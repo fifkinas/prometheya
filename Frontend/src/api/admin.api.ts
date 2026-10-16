@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { api } from '@/api/client';
 import { validate, validateList } from '@/api/validate';
+import { PermissionGroupSchema, PermissionInfoSchema } from '@/api/permissions.schema';
 
 /**
  * Staff roster and admin-side reports.
@@ -367,7 +368,18 @@ export const WorkerRightsSchema = z.object({
     locked: z.array(z.string()),
     editable: z.boolean(),
     refusal: z.string().nullable(),
-    all_permissions: z.array(z.object({ code: z.string(), label: z.string() })),
+    /** Every right in group order, with what it needs («Ч-2», «Ч-3»). */
+    all_permissions: z.array(PermissionInfoSchema),
+    /** The headings the matrix draws them under; absent on an older server. */
+    permission_groups: z.array(PermissionGroupSchema).optional(),
+    /** The person's own bundle step — the rank-5 rows read it. */
+    rank: z.number().optional(),
+    /**
+     * The grants this person's card refuses whoever asks, with the server's
+     * own sentence: a rank-5 key below rank 5, a programmer's key on anybody
+     * else. The row is grey with the reason instead of answering 403.
+     */
+    blocked: z.record(z.string(), z.string()).optional(),
     viewer_permissions: z.array(z.string()),
 });
 export type WorkerRights = z.infer<typeof WorkerRightsSchema>;

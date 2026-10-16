@@ -519,3 +519,98 @@ def test_admin_code_header_is_gone_from_the_codebase():
                     offenders.append(f"{path.relative_to(root)}:{node.lineno} ({node.name})")
 
     assert not offenders, f"admin-code повернувся в код: {offenders}"
+
+
+# «Ч-2» / «Ч-3»: the «Права» tab draws every right under a heading and says
+# what else it needs. The structure below is the server's, and these tests
+# keep it complete and acyclic as the enum grows.
+
+
+def test_every_permission_sits_in_exactly_one_group():
+    from core.permissions import PERMISSION_GROUPS
+
+    placed = [p for group in PERMISSION_GROUPS for p in group.members]
+
+    assert len(placed) == len(set(placed)), "право в двох групах одразу"
+    assert set(placed) == set(Permission), "право без групи не з'явиться на вкладці"
+
+
+def test_the_groups_are_the_five_the_design_names_in_order():
+    from core.permissions import PERMISSION_GROUPS
+
+    assert [g.label_uk for g in PERMISSION_GROUPS] == [
+        "Явка і кабінет",
+        "Панель бригадира",
+        "Панель керування",
+        "Дії над людьми",
+        "Лише програміст",
+    ]
+    by_code = {g.code: g for g in PERMISSION_GROUPS}
+    assert by_code["control_panel"].members[0] is Permission.ACCESS_CONTROL_PANEL
+    assert by_code["attendance"].flags == ("can_mark_self", "is_hidden_from_rating")
+    assert set(by_code["programmer"].members) == set(PROGRAMMER_ONLY_PERMISSIONS)
+    assert {Permission.VIEW_AS_OTHER, Permission.ERASE_LABELS} <= set(by_code["people"].members)
+    assert all(g.opens_uk for g in PERMISSION_GROUPS), "заголовок групи каже, що вона відкриває"
+
+
+def test_every_flag_a_group_draws_has_its_words():
+    from core.permissions import CARD_FLAGS, PERMISSION_GROUPS
+
+    flags = [f for group in PERMISSION_GROUPS for f in group.flags]
+    assert sorted(flags) == sorted(CARD_FLAGS)
+    assert "HR-менеджер себе не відмічає" in CARD_FLAGS["can_mark_self"][1]
+
+
+def test_every_requirement_names_a_right_that_exists_and_never_loops():
+    from core.permissions import PERMISSION_REQUIRES, PERMISSION_REQUIRES_FOR
+
+    for permission, needs in PERMISSION_REQUIRES.items():
+        assert isinstance(permission, Permission)
+        assert all(isinstance(n, Permission) for n in needs)
+        assert permission not in needs
+
+    def reaches(start: Permission, target: Permission, seen: frozenset = frozenset()) -> bool:
+        for nxt in PERMISSION_REQUIRES.get(start, ()):
+            if nxt is target or (nxt not in seen and reaches(nxt, target, seen | {nxt})):
+                return True
+        return False
+
+    assert not [p for p in PERMISSION_REQUIRES if reaches(p, p)], "кільце вимог"
+    for permission, needed in PERMISSION_REQUIRES_FOR:
+        assert needed in PERMISSION_REQUIRES[permission], "часткова вимога — теж вимога"
+
+
+def test_every_panel_section_right_requires_the_door():
+    from core.permissions import PANEL_SECTION_RIGHTS, PERMISSION_GROUPS, PERMISSION_REQUIRES
+
+    panel = next(g for g in PERMISSION_GROUPS if g.code == "control_panel")
+    for permission in PANEL_SECTION_RIGHTS:
+        assert permission in panel.members
+        assert Permission.ACCESS_CONTROL_PANEL in PERMISSION_REQUIRES[permission], permission
+    assert Permission.ACCESS_CONTROL_PANEL not in PERMISSION_REQUIRES
+    # The journal's card tab needs «Люди»: the one partial requirement.
+    assert Permission.VIEW_ALL_LOGS in PERMISSION_REQUIRES[Permission.VIEW_ACTION_LOGS]
+
+
+def test_the_catalog_ships_every_right_once_in_group_order():
+    from services.admin_rights import permission_catalog
+
+    catalog = permission_catalog()
+    rows = catalog["all_permissions"]
+
+    assert sorted(r["code"] for r in rows) == sorted(p.value for p in Permission)
+    assert [r["order"] for r in rows] == list(range(len(rows)))
+    groups = [g["code"] for g in catalog["permission_groups"]]
+    assert [groups.index(r["group"]) for r in rows] == sorted(
+        groups.index(r["group"]) for r in rows
+    )
+    by_code = {r["code"]: r for r in rows}
+    assert by_code["view_as_other"]["min_rank"] == SUPERVISOR_RANK
+    assert by_code["erase_labels"]["min_rank"] == SUPERVISOR_RANK
+    assert by_code["delete_action_logs"]["programmer_only"] is True
+    assert by_code["print_for_others"]["condition_uk"]
+    assert by_code["assign_trade_posts"]["condition_uk"]
+    assert by_code["view_warehouse"]["requires"] == ["access_control_panel"]
+    assert by_code["view_action_logs"]["requires_partial"] == {
+        "view_all_logs": "вкладки «Журнал» у картці людини"
+    }

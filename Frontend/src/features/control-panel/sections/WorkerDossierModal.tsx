@@ -18,6 +18,7 @@ import DossierContacts from '@/features/control-panel/sections/dossier/DossierCo
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights, {
+    DossierFlagsBlock,
     RIGHTS_TAB_REFUSAL,
 } from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierBadge from '@/features/control-panel/sections/dossier/DossierBadge';
@@ -169,9 +170,9 @@ export default function WorkerDossierModal({
     // Three buttons rather than two, because «прибрати людину» is two different
     // acts and the owner asked for the choice at the moment of pressing
     // (20.08.2026). The archive is the calm one and sits in the middle; the
-    // irreversible one keeps its red and its place at the edge. They cover
-    // «Дані» and only «Дані»: the rights are immediate mutations, and there is
-    // nothing on that tab waiting to be saved.
+    // irreversible one keeps its red and its place at the edge. They sit on
+    // «Дані»: the rights are immediate mutations, and the two card switches
+    // «Права» draws since «Ч-2» carry their own «Зберегти» there.
     const actions = (
         <div className="flex w-full flex-wrap gap-3 border-t border-line pt-4">
             <Button
@@ -391,13 +392,19 @@ export default function WorkerDossierModal({
                         canOpenTablet={d.canOpenTablet}
                         onReopenFirstPassword={d.reopenFirstPassword}
                         isReopeningFirstPassword={d.isReopeningFirstPassword}
+                        // «Ч-2»: the card's two switches moved here from
+                        // «Дані», behind the same `manage_system` line.
+                        flags={canManageSystem ? d.flags : null}
                     />
                 ) : (
-                    <EmptyState
-                        icon={<ShieldOff size={20} aria-hidden="true" />}
-                        title="Права цієї людини змінює не ви"
-                        description={RIGHTS_TAB_REFUSAL}
-                    />
+                    <>
+                        <EmptyState
+                            icon={<ShieldOff size={20} aria-hidden="true" />}
+                            title="Права цієї людини змінює не ви"
+                            description={RIGHTS_TAB_REFUSAL}
+                        />
+                        {canManageSystem && <DossierFlagsBlock flags={d.flags} />}
+                    </>
                 )}
             </TabPanel>
         </Modal>

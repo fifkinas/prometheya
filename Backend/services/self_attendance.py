@@ -55,6 +55,15 @@ SELF_MARK_RANK = 1
 # hours are entered the way any office worker's are, by whoever runs payroll.
 SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
 
+# The same exclusion by post. The roles set above matches the builtin `hr`
+# bundle only, and the «HR-менеджер» post points at a hidden bundle of its own
+# (`post_<id>`), so a new HR registered on that post wore a bundle the set
+# could not see and followed her switch like a senior. The owner, 16.10.2026
+# («Никогда сам»): his rule of 28.08.2026 («кроме ейчар менеджер», migration
+# `a3f7c81b5d24`) holds for the post as well — HR never marks herself, whichever
+# bundle she wears.
+SELF_MARK_EXCLUDED_POSTS = frozenset({"hr_manager"})
+
 # The posts whose switch starts ON («Ч-1», the owner's voice note of
 # 15.10.2026): the two seniors and the group leader watch their people AND
 # work beside them, so their own row belongs in the list they look at from the
@@ -96,7 +105,9 @@ def follow_post_default(worker: Worker, post_code: str | None) -> str | None:
 def self_mark_is_offered(worker: Worker) -> bool:
     """Whether the per-person switch means anything on this person's card.
 
-    The two halves above the switch: the rank floor and the named exclusion.
+    The two halves above the switch: the rank floor and the named exclusion —
+    by bundle (`SELF_MARK_EXCLUDED_ROLES`) and by post
+    (`SELF_MARK_EXCLUDED_POSTS`, 16.10.2026).
     Deliberately WITHOUT `can_mark_self`, because this is the question the
     dossier asks before drawing that very switch — reading the switch to decide
     whether to draw the switch would leave it off for good.
@@ -110,6 +121,7 @@ def self_mark_is_offered(worker: Worker) -> bool:
     return (
         role_rank(worker.system_role) >= SELF_MARK_RANK
         and worker.system_role not in SELF_MARK_EXCLUDED_ROLES
+        and worker.specialization not in SELF_MARK_EXCLUDED_POSTS
     )
 
 

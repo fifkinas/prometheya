@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import DossierRights from './DossierRights';
+import DossierRights, { type DossierFlags } from './DossierRights';
 import { adminApi, type WorkerRights } from '@/api/admin.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -267,5 +268,202 @@ describe('DossierRights and the first-password door', () => {
         expect(
             screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
         ).not.toBeInTheDocument();
+    });
+});
+
+/** The two card switches as the frame hands them over («Ч-2»). */
+function cardFlags(over: Partial<DossierFlags> = {}): DossierFlags {
+    return {
+        canMarkSelf: true,
+        hiddenFromRating: false,
+        offersSelfMark: true,
+        selfMarkDefault: true,
+        onChange: vi.fn(),
+        dirty: false,
+        onSave: vi.fn(),
+        isSaving: false,
+        ...over,
+    };
+}
+
+/** The payload as the server groups it since «Ч-2». */
+const grouped: Partial<WorkerRights> = {
+    all_permissions: [
+        { code: 'print_for_others', label: 'Друкує етикетки за інших', group: 'attendance' },
+        { code: 'submit_reports', label: 'Здає зміни', group: 'foreman_panel' },
+        {
+            code: 'access_control_panel',
+            label: 'Відкриває панель керування',
+            group: 'control_panel',
+        },
+        {
+            code: 'view_warehouse',
+            label: 'Бачить склад',
+            group: 'control_panel',
+            requires: ['access_control_panel'],
+        },
+        { code: 'view_as_other', label: 'Дивиться сайт очима іншого', group: 'people' },
+    ],
+    permission_groups: [
+        {
+            code: 'attendance',
+            label: 'Явка і кабінет',
+            description: 'Власна явка людини і її кабінет.',
+            flags: [
+                {
+                    code: 'can_mark_self',
+                    label: 'Може відмічати себе',
+                    condition_uk: 'Діє в панелі бригадира; HR-менеджер себе не відмічає.',
+                },
+                { code: 'is_hidden_from_rating', label: 'Поза рейтингом', condition_uk: '…' },
+            ],
+        },
+        { code: 'foreman_panel', label: 'Панель бригадира', description: 'Панель бригадира.' },
+        {
+            code: 'control_panel',
+            label: 'Панель керування',
+            description: 'Кожне право відкриває свій розділ.',
+        },
+        { code: 'people', label: 'Дії над людьми', description: 'Картки інших.' },
+    ],
+    viewer_permissions: [
+        'print_for_others',
+        'submit_reports',
+        'access_control_panel',
+        'view_warehouse',
+        'view_as_other',
+    ],
+    blocked: {
+        view_as_other: '«Дивиться сайт очима іншого» — ключ обслуговування: рівня 5 і вище.',
+    },
+};
+
+function renderWithFlags(over: Partial<WorkerRights>, flags: DossierFlags) {
+    vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(over));
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <DossierRights
+                        workerId={28}
+                        isSelf={false}
+                        onChangePassword={vi.fn()}
+                        canResetPassword={false}
+                        onResetPassword={vi.fn()}
+                        isResettingPassword={false}
+                        canReopenFirstPassword={false}
+                        canOpenTablet={false}
+                        onReopenFirstPassword={vi.fn()}
+                        isReopeningFirstPassword={false}
+                        flags={flags}
+                    />
+                </ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>,
+    );
+}
+
+/**
+ * «Ч-2»: every switch of a person in one tab, sorted by what it opens. The
+ * two card switches moved here from «Дані» and are drawn first, in
+ * «Явка і кабінет»; they still write the card's edit buffer and the card's
+ * save.
+ */
+describe('DossierRights grouped, with the card switches', () => {
+    it('draws the groups in the server’s order, the card switches in the first', async () => {
+        renderWithFlags(grouped, cardFlags());
+
+        const headings = await screen.findAllByRole('heading', { level: 4 });
+        expect(headings.map((h) => h.textContent)).toEqual([
+            'Явка і кабінет',
+            'Панель бригадира',
+            'Панель керування',
+            'Дії над людьми',
+        ]);
+        const first = screen.getByRole('region', { name: 'Явка і кабінет' });
+        expect(within(first).getByRole('switch', { name: /Може відмічати себе/ })).toBeChecked();
+        expect(within(first).getByRole('switch', { name: /Поза рейтингом/ })).not.toBeChecked();
+        expect(
+            within(first).getByRole('switch', { name: /Друкує етикетки за інших/ }),
+        ).toBeInTheDocument();
+    });
+
+    it('says where the self-mark switch starts on the post, and where it acts', async () => {
+        renderWithFlags(grouped, cardFlags({ selfMarkDefault: false }));
+
+        expect(await screen.findByText('За посадою: вимкнено')).toBeInTheDocument();
+        expect(screen.getByText(/HR-менеджер себе не відмічає/)).toBeInTheDocument();
+    });
+
+    it('says «увімкнено» for a post whose switch starts on', async () => {
+        renderWithFlags(grouped, cardFlags({ selfMarkDefault: true }));
+
+        expect(await screen.findByText('За посадою: увімкнено')).toBeInTheDocument();
+    });
+
+    it('says nothing about the post when an older backend sends no default', async () => {
+        renderWithFlags(grouped, cardFlags({ selfMarkDefault: undefined }));
+
+        expect(
+            await screen.findByRole('switch', { name: /Може відмічати себе/ }),
+        ).toBeInTheDocument();
+        expect(screen.queryByTestId('self-mark-default')).toBeNull();
+    });
+
+    it('writes a flipped card switch into the card, not into the rights', async () => {
+        const flags = cardFlags();
+        renderWithFlags(grouped, flags);
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Може відмічати себе/ }));
+        await userEvent.click(screen.getByRole('switch', { name: /Поза рейтингом/ }));
+
+        expect(flags.onChange).toHaveBeenCalledWith({ can_mark_self: false });
+        expect(flags.onChange).toHaveBeenCalledWith({ is_hidden_from_rating: true });
+        expect(adminApi.setWorkerPermission).not.toHaveBeenCalled();
+    });
+
+    it('offers the card’s save while a switch is unsaved, and only then', async () => {
+        const flags = cardFlags({ dirty: true });
+        const { unmount } = renderWithFlags(grouped, flags);
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Зберегти' }));
+        expect(flags.onSave).toHaveBeenCalledTimes(1);
+        unmount();
+
+        renderWithFlags(grouped, cardFlags({ dirty: false }));
+        await screen.findByRole('switch', { name: /Поза рейтингом/ });
+        expect(screen.queryByRole('button', { name: 'Зберегти' })).toBeNull();
+    });
+
+    it('leaves the self-mark switch off a card it means nothing on', async () => {
+        renderWithFlags(grouped, cardFlags({ offersSelfMark: false }));
+
+        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(screen.queryByRole('switch', { name: /Може відмічати себе/ })).toBeNull();
+        expect(screen.queryByText(/За посадою/)).toBeNull();
+    });
+
+    it('greys a grant this card refuses, with the server’s sentence', async () => {
+        renderWithFlags(grouped, cardFlags());
+
+        const row = await screen.findByRole('switch', { name: /Дивиться сайт очима іншого/ });
+        expect(row).toBeDisabled();
+        expect(screen.getByText(/ключ обслуговування: рівня 5 і вище/)).toBeInTheDocument();
+    });
+
+    it('says what a right lacks the moment it is flipped, before the answer lands', async () => {
+        // The answer never comes: the hint is drawn from the asked-for state.
+        vi.mocked(adminApi.setWorkerPermission).mockReturnValue(new Promise(() => undefined));
+        renderWithFlags(grouped, cardFlags());
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Бачить склад/ }));
+
+        expect(
+            screen.getByText('Увімкнено, але не діє: потрібно «Відкриває панель керування»'),
+        ).toBeInTheDocument();
+        expect(adminApi.setWorkerPermission).toHaveBeenCalledWith(28, 'view_warehouse', true);
     });
 });

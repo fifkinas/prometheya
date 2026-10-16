@@ -5,9 +5,10 @@ import type { StaffMember } from '@/api/admin.api';
 import DossierVisibility from './DossierVisibility';
 
 /**
- * «Ч-1»: the switch «Може відмічати себе» follows the post, and the card says
- * where it starts on this person's post, so a hand-set deviation is visible.
- * The value is the server's (`self_mark_default` on the staff row).
+ * «Ч-2» (16.10.2026): the card's «Видимість» keeps the stealth level and its
+ * paperwork, and nothing else. «Поза рейтингом» and «Може відмічати себе»
+ * moved to «Права», where the owner asked for every switch of a person —
+ * their «За посадою» line went with them (`DossierRights.test.tsx`).
  */
 const senior = (over: Partial<StaffMember> = {}): StaffMember => ({
     id: 5,
@@ -19,44 +20,28 @@ const senior = (over: Partial<StaffMember> = {}): StaffMember => ({
     today_total: 0,
     today_output: 0,
     marks_own_hours: true,
+    can_mark_self: true,
+    self_mark_default: true,
     ...over,
 });
 
 const renderCard = (form: StaffMember) =>
     render(<DossierVisibility form={form} onChange={() => undefined} />);
 
-describe('DossierVisibility — the post default beside «Може відмічати себе»', () => {
-    it('says «увімкнено» for a senior, whose post starts with it on', () => {
-        renderCard(senior({ can_mark_self: true, self_mark_default: true }));
+describe('DossierVisibility — the stealth level alone', () => {
+    it('is headed «Видимість» and offers the stealth level', () => {
+        renderCard(senior());
 
-        expect(screen.getByRole('switch', { name: /Може відмічати себе/ })).toBeChecked();
-        expect(screen.getByText('За посадою: увімкнено')).toBeInTheDocument();
+        expect(screen.getByText('Видимість')).toBeInTheDocument();
+        expect(screen.getByDisplayValue('Видимий усім')).toBeInTheDocument();
     });
 
-    it('says «вимкнено» for a shift lead, and shows the hand-set deviation as it stands', () => {
-        renderCard(
-            senior({
-                specialization: 'shift_supervisor',
-                can_mark_self: true,
-                self_mark_default: false,
-            }),
-        );
+    it('draws neither card switch, whatever the card holds', () => {
+        renderCard(senior({ is_hidden_from_rating: true }));
 
-        expect(screen.getByRole('switch', { name: /Може відмічати себе/ })).toBeChecked();
-        expect(screen.getByText('За посадою: вимкнено')).toBeInTheDocument();
-    });
-
-    it('says nothing when an older backend sends no default', () => {
-        renderCard(senior({ can_mark_self: false }));
-
-        expect(screen.getByRole('switch', { name: /Може відмічати себе/ })).toBeInTheDocument();
-        expect(screen.queryByTestId('self-mark-default')).not.toBeInTheDocument();
-    });
-
-    it('is not drawn where the switch is not drawn', () => {
-        renderCard(senior({ marks_own_hours: false, self_mark_default: false }));
-
-        expect(screen.queryByRole('switch', { name: /Може відмічати себе/ })).toBeNull();
+        expect(screen.queryByRole('switch')).toBeNull();
+        expect(screen.queryByText(/Може відмічати себе/)).toBeNull();
+        expect(screen.queryByText(/Поза рейтингом/)).toBeNull();
         expect(screen.queryByText(/За посадою/)).toBeNull();
     });
 });

@@ -15,6 +15,7 @@ untouched.
 
 from collections.abc import Iterable
 from enum import Enum
+from typing import NamedTuple
 
 
 class Permission(str, Enum):
@@ -316,3 +317,202 @@ PERMISSION_LABELS = {
         "Веде всіх поза ділянками старших: різноробочі, фідери й посади без старшого"
     ),
 }
+
+
+class PermissionGroup(NamedTuple):
+    """One heading of the «Права» tab, and the rights drawn under it.
+
+    «Ч-2» (the owner's voice note of 15.10.2026: «сейчас всё вразброс»): the
+    tab was every right in declaration order, so «Відкриває панель керування»
+    sat between «Керує системою» and a programmer's maintenance key, and the
+    sections it opens were scattered over the list. The groups are in the order
+    a person meets them — their own day, the foreman's panel, the control
+    panel, what they may do to other people, the programmer's pair — and the
+    members inside a group follow the screen they open.
+
+    `flags` are the two worker-row switches the tab draws in the first group
+    («Може відмічати себе», «Поза рейтингом»). They are columns on `workers`,
+    not permissions — saved through the card's own form, gated by the card's
+    own route — and they sit here only so one structure says where each switch
+    is drawn. `notes` are information rows: a door the tab explains but no
+    switch opens.
+    """
+
+    code: str
+    label_uk: str
+    opens_uk: str
+    members: tuple[Permission, ...]
+    flags: tuple[str, ...] = ()
+    notes: tuple[tuple[str, str], ...] = ()
+
+
+# The two worker-row switches the first group draws, with where each one acts:
+# (label, the sentence under the switch).
+CARD_FLAGS: dict[str, tuple[str, str]] = {
+    "can_mark_self": (
+        "Може відмічати себе",
+        "Діє в панелі бригадира («Здає звіти змін») або в «Огляді» панелі керування "
+        "(«Відкриває панель керування» + «Бачить явку і виробіток усіх»); HR-менеджер "
+        "себе не відмічає.",
+    ),
+    "is_hidden_from_rating": (
+        "Поза рейтингом",
+        "Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається.",
+    ),
+}
+
+PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
+    PermissionGroup(
+        code="attendance",
+        label_uk="Явка і кабінет",
+        opens_uk=(
+            "Власна явка людини і її кабінет на телефоні: чи бачить вона себе у списку явки, "
+            "за кого друкує і кого веде."
+        ),
+        flags=("can_mark_self", "is_hidden_from_rating"),
+        members=(
+            Permission.PRINT_FOR_OTHERS,
+            Permission.ASSIGN_TRADE_POSTS,
+            Permission.LEAD_OUTSIDE_TRADES,
+            Permission.LEAD_EVERYONE,
+            # Not named by the owner: the person's own output read back in
+            # the cabinet, which is what this group is about.
+            Permission.VIEW_OWN_LOGS,
+        ),
+    ),
+    PermissionGroup(
+        code="foreman_panel",
+        label_uk="Панель бригадира",
+        opens_uk="Відкривають панель бригадира: явку і звіт зміни, друк етикеток.",
+        members=(
+            Permission.SUBMIT_REPORTS,
+            Permission.PRINT_LABELS,
+            # Not named by the owner: printed from the same «Друк» form the
+            # panel carries, beside PRINT_LABELS.
+            Permission.PRINT_TRAINEE_LABELS,
+        ),
+    ),
+    PermissionGroup(
+        code="control_panel",
+        label_uk="Панель керування",
+        opens_uk=(
+            "Кожне право відкриває свій розділ; без «Відкриває панель керування» жодне не діє."
+        ),
+        # The door first, then the sections in the panel's own order
+        # (`Frontend/src/features/control-panel/nav.ts`), each write right
+        # beside the read it rides on.
+        members=(
+            Permission.ACCESS_CONTROL_PANEL,
+            Permission.VIEW_ALL_LOGS,
+            Permission.VIEW_PRODUCTION,
+            Permission.MANAGE_PRODUCTION,
+            Permission.VIEW_WAREHOUSE,
+            # Not named by the owner: the write of «Склад», beside its read.
+            Permission.MANAGE_WAREHOUSE,
+            Permission.MANAGE_ORDERS,
+            # Not named by the owner: the plant's two acts on an order, drawn
+            # in «Замовлення».
+            Permission.APPROVE_ORDERS,
+            Permission.EXPORT_SALARY,
+            # Not named by the owner: the attendance workbooks, the reports
+            # beside the payroll one.
+            Permission.DOWNLOAD_EXCEL,
+            Permission.MANAGE_SYSTEM,
+            Permission.MANAGE_PRINTERS,
+            Permission.MANAGE_DEVICES,
+            Permission.VIEW_ACTION_LOGS,
+        ),
+        notes=(
+            (
+                "Розподіл",
+                "Не перемикач: розділ відкривається за посадою, від «Керівник зміни» і вище.",
+            ),
+        ),
+    ),
+    PermissionGroup(
+        code="people",
+        label_uk="Дії над людьми",
+        opens_uk=(
+            "Що людина робить із картками інших: реєструє, призначає набори прав і посади, "
+            "архівує, виправляє явку."
+        ),
+        members=(
+            Permission.REGISTER_WORKERS,
+            Permission.ASSIGN_ROLES,
+            # Not named by the owner: the post dictionary every card picks from.
+            Permission.MANAGE_POSTS,
+            # Not named by the owner: the archive and the deletion of a card.
+            Permission.ARCHIVE_WORKERS,
+            Permission.DELETE_WORKERS,
+            # Not named by the owner: rewriting somebody else's attendance.
+            Permission.OVERRIDE_ATTENDANCE,
+            Permission.VIEW_AS_OTHER,
+            Permission.ERASE_LABELS,
+        ),
+    ),
+    PermissionGroup(
+        code="programmer",
+        label_uk="Лише програміст",
+        opens_uk="Ці права тримає лише «Програміст»; нікому іншому їх не видають.",
+        members=(
+            Permission.DELETE_ACTION_LOGS,
+            Permission.ASSIGN_EXTERNAL_POSTS,
+        ),
+    ),
+)
+
+# «Ч-3» (the owner's voice note of 15.10.2026: a switch turned on should say
+# what else must be on before it shows anything): what else a right needs.
+# A hint and never a guard — no route reads this, and a right held without its
+# prerequisite stays a legal, saved state; the «Права» tab only says it does
+# nothing yet. Every section right of the control panel needs the door,
+# because the door is the route the sections are drawn on.
+PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
+    Permission.VIEW_ALL_LOGS: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.VIEW_PRODUCTION: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.VIEW_WAREHOUSE: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.MANAGE_WAREHOUSE: (Permission.VIEW_WAREHOUSE,),
+    Permission.MANAGE_ORDERS: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.APPROVE_ORDERS: (Permission.MANAGE_ORDERS,),
+    Permission.EXPORT_SALARY: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.MANAGE_SYSTEM: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.MANAGE_PRINTERS: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.MANAGE_DEVICES: (Permission.ACCESS_CONTROL_PANEL,),
+    Permission.VIEW_ACTION_LOGS: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_ALL_LOGS),
+}
+
+# A requirement that holds back one part of what a right opens, not all of it:
+# the plant-wide «Журнал» opens on the door alone, the tab of the same name in
+# a person's card needs «Люди» too. The text completes «для … потрібно ще».
+PERMISSION_REQUIRES_FOR: dict[tuple[Permission, Permission], str] = {
+    (Permission.VIEW_ACTION_LOGS, Permission.VIEW_ALL_LOGS): "вкладки «Журнал» у картці людини",
+}
+
+# The rights whose reach depends on the holder's post rather than on another
+# right — a condition the server already applies (`foreman_service.reach_of`),
+# said under the switch in words.
+PERMISSION_CONDITIONS: dict[Permission, str] = {
+    Permission.PRINT_FOR_OTHERS: (
+        "Діє лише на посаді, що веде ділянку, або разом із «Веде всіх працівників» чи "
+        "«Веде всіх поза ділянками старших»: інакше в списку друку нікого немає."
+    ),
+    Permission.ASSIGN_TRADE_POSTS: (
+        "Діє лише на посаді, що веде ділянку, і лише для людей цієї ділянки; хто має "
+        "«Додає нових працівників», змінює посаду в картці людини."
+    ),
+}
+
+# The rights the control panel's sections are behind (`nav.ts`, plus the
+# production panel inside «Огляд»). Each requires the door; the structural
+# test reads this, so a section right added without that requirement fails CI.
+PANEL_SECTION_RIGHTS: tuple[Permission, ...] = (
+    Permission.VIEW_ALL_LOGS,
+    Permission.VIEW_PRODUCTION,
+    Permission.VIEW_WAREHOUSE,
+    Permission.MANAGE_ORDERS,
+    Permission.EXPORT_SALARY,
+    Permission.MANAGE_SYSTEM,
+    Permission.MANAGE_PRINTERS,
+    Permission.MANAGE_DEVICES,
+    Permission.VIEW_ACTION_LOGS,
+)

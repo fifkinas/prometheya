@@ -5,7 +5,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminApi, type WorkerRights } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
 import { Badge, Button, useConfirm, useToast } from '@/components/ui';
-import PermissionMatrix from '@/features/control-panel/sections/widgets/PermissionMatrix';
+import PermissionMatrix, {
+    type PermissionMatrixRow,
+} from '@/features/control-panel/sections/widgets/PermissionMatrix';
+import { catalogFields } from '@/features/control-panel/sections/widgets/permissionHints';
 import { sectionsFor } from '@/features/control-panel/nav';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import { rightsExceptions } from '@/features/staff/rightsExceptions';
@@ -40,6 +43,145 @@ function panelHint(effective: readonly string[], allowed: readonly string[] | nu
     return `Відкриє розділи: ${sections.join(', ')}.`;
 }
 
+/**
+ * The two worker-row switches «Права» draws in its first group («Ч-2»).
+ *
+ * They used to sit in «Дані» beside the stealth level, and the owner asked for
+ * every switch of a person in one tab, sorted by what it opens. They are still
+ * the card's own fields: written into the dossier's edit buffer and saved by
+ * the card's save — the same diff that sends a flag only when it changed, the
+ * same route and the same gates — so nothing about who may change them moved.
+ */
+export interface DossierFlags {
+    canMarkSelf: boolean;
+    hiddenFromRating: boolean;
+    /** Whether «Може відмічати себе» means anything on this card (`marks_own_hours`). */
+    offersSelfMark: boolean;
+    /** Where the switch starts on this person's post («Ч-1»); absent on an older server. */
+    selfMarkDefault?: boolean | undefined;
+    onChange: (patch: { can_mark_self?: boolean; is_hidden_from_rating?: boolean }) => void;
+    /** Whether either switch differs from the saved card. */
+    dirty: boolean;
+    onSave: () => void;
+    isSaving: boolean;
+}
+
+/** The group the two switches belong to, as the server names it. */
+const FLAGS_GROUP = 'attendance';
+
+/** What each switch does, under its label — the card's own words. */
+const FLAG_TEXT = {
+    can_mark_self: {
+        label: 'Може відмічати себе',
+        description:
+            'Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться ' +
+            'сама, коли вона здає звіт',
+    },
+    is_hidden_from_rating: {
+        label: 'Поза рейтингом',
+        description:
+            'Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається',
+    },
+} as const;
+
+type FlagCode = keyof typeof FLAG_TEXT;
+const isFlag = (code: string): code is FlagCode => code in FLAG_TEXT;
+
+/**
+ * The two switches as matrix rows, in the server's words where it sent them.
+ *
+ * «Може відмічати себе» is drawn only where `self_mark_is_offered` says it
+ * means anything — a line worker never looks at an attendance list, and HR
+ * never marks herself, by bundle or by post (16.10.2026).
+ */
+function flagRows(
+    flags: DossierFlags,
+    serverFlags: readonly { code: string; label: string; condition_uk: string }[],
+): PermissionMatrixRow[] {
+    const server = (code: FlagCode) => serverFlags.find((f) => f.code === code);
+    const rows: PermissionMatrixRow[] = [];
+    if (flags.offersSelfMark) {
+        rows.push({
+            code: 'can_mark_self',
+            label: server('can_mark_self')?.label ?? FLAG_TEXT.can_mark_self.label,
+            checked: flags.canMarkSelf,
+            disabled: flags.isSaving,
+            group: FLAGS_GROUP,
+            description: (
+                <>
+                    {FLAG_TEXT.can_mark_self.description}
+                    {/* «Ч-1»: where the switch starts on this post, so a hand-set
+                        deviation is visible. Absent on an older backend. */}
+                    {flags.selfMarkDefault !== undefined && (
+                        <span className="block" data-testid="self-mark-default">
+                            За посадою: {flags.selfMarkDefault ? 'увімкнено' : 'вимкнено'}
+                        </span>
+                    )}
+                </>
+            ),
+            condition: server('can_mark_self')?.condition_uk ?? null,
+        });
+    }
+    rows.push({
+        code: 'is_hidden_from_rating',
+        label: server('is_hidden_from_rating')?.label ?? FLAG_TEXT.is_hidden_from_rating.label,
+        checked: flags.hiddenFromRating,
+        disabled: flags.isSaving,
+        group: FLAGS_GROUP,
+        description: FLAG_TEXT.is_hidden_from_rating.description,
+    });
+    return rows;
+}
+
+/** The two switches are saved with the card, so an unsaved flip says so. */
+function FlagsSaveBar({ flags }: { flags: DossierFlags }) {
+    if (!flags.dirty) return null;
+    return (
+        <div
+            role="status"
+            className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning px-3 py-2"
+        >
+            <p className="text-sm text-ink">
+                «Може відмічати себе» і «Поза рейтингом» зберігаються разом із карткою — ще не
+                збережено.
+            </p>
+            <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                isLoading={flags.isSaving}
+                onClick={flags.onSave}
+            >
+                Зберегти
+            </Button>
+        </div>
+    );
+}
+
+const toggleFlag = (flags: DossierFlags, code: FlagCode, next: boolean) =>
+    flags.onChange(
+        code === 'can_mark_self' ? { can_mark_self: next } : { is_hidden_from_rating: next },
+    );
+
+/**
+ * The two switches alone, for a reader who keeps the card but may not change
+ * rights (`manage_system` without `assign_roles`): the rights payload is not
+ * theirs to read, and the switches were theirs before «Ч-2» moved them here.
+ */
+export function DossierFlagsBlock({ flags }: { flags: DossierFlags }) {
+    return (
+        <div className="mt-4">
+            <FlagsSaveBar flags={flags} />
+            <PermissionMatrix
+                rows={flagRows(flags, [])}
+                onToggle={(code, next) => {
+                    if (isFlag(code)) toggleFlag(flags, code, next);
+                }}
+            />
+        </div>
+    );
+}
+
 interface DossierRightsProps {
     workerId: number;
     /** Whether this dossier is the viewer's own — the password tools hide. */
@@ -70,6 +212,12 @@ interface DossierRightsProps {
     canOpenTablet: boolean;
     onReopenFirstPassword: () => void;
     isReopeningFirstPassword: boolean;
+    /**
+     * The card's two switches, drawn in the first group («Ч-2»). Null for a
+     * reader the card does not offer them to — the same `manage_system` line
+     * «Дані» drew them behind.
+     */
+    flags?: DossierFlags | null;
 }
 
 /** «до 14:35» — the same clock every other panel here prints. */
@@ -154,6 +302,7 @@ export default function DossierRights({
     canOpenTablet,
     onReopenFirstPassword,
     isReopeningFirstPassword,
+    flags = null,
 }: DossierRightsProps) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -171,7 +320,11 @@ export default function DossierRights({
     // whole matrix used to lock on any one click, which made ticking five
     // rights five waits. Only the row in flight is held now — enough to stop a
     // double click from sending two opposite PUTs for one right.
-    const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+    //
+    // A map to the asked-for state rather than a set since «Ч-3»: the row
+    // draws the state it is going to, so the hint about what else it needs
+    // appears the moment the switch is flipped, not when the answer lands.
+    const [pending, setPending] = useState<ReadonlyMap<string, boolean>>(() => new Map());
 
     // The burst's tally, written only from the mutation's callbacks and the
     // timer — never during a render.
@@ -228,9 +381,9 @@ export default function DossierRights({
     const toggleMut = useMutation({
         mutationFn: ({ code, enabled }: { code: string; enabled: boolean }) =>
             adminApi.setWorkerPermission(workerId, code, enabled),
-        onMutate: ({ code }) => {
+        onMutate: ({ code, enabled }) => {
             inFlightRef.current += 1;
-            setPending((prev) => new Set(prev).add(code));
+            setPending((prev) => new Map(prev).set(code, enabled));
         },
         onSuccess: (res, { code }) => {
             const { changed, sessions_ended, granted, revoked, effective } = res.data;
@@ -265,7 +418,7 @@ export default function DossierRights({
         onSettled: (_res, _err, { code }) => {
             inFlightRef.current -= 1;
             setPending((prev) => {
-                const next = new Set(prev);
+                const next = new Map(prev);
                 next.delete(code);
                 return next;
             });
@@ -398,55 +551,84 @@ export default function DossierRights({
                         </p>
                     )}
 
+                    {flags && <FlagsSaveBar flags={flags} />}
+
                     <PermissionMatrix
-                        rows={rights.all_permissions.map(({ code, label }) => {
-                            const checked = rights.effective.includes(code);
-                            const isLocked = rights.locked.includes(code);
-                            const held = rights.viewer_permissions.includes(code);
-                            // Granting needs the right in the viewer's own
-                            // hands; taking away does not — the server draws
-                            // the same line in set_worker_permission.
-                            const unreachable = !checked && !held;
-                            return {
-                                code,
-                                label,
-                                checked,
-                                disabled:
-                                    !rights.editable ||
-                                    isLocked ||
-                                    unreachable ||
-                                    pending.has(code),
-                                ...(isLocked
-                                    ? {
-                                          description:
-                                              '«Директор» — аварійний доступ, це право незнімне',
-                                      }
-                                    : unreachable
-                                      ? { description: 'Цього права немає у вас' }
-                                      : // The one right that opens a door and
-                                        // nothing behind it — so the row says
-                                        // what is behind it for this person.
-                                        code === 'access_control_panel'
+                        groups={rights.permission_groups}
+                        rows={[
+                            ...(flags
+                                ? flagRows(
+                                      flags,
+                                      rights.permission_groups?.find((g) => g.code === FLAGS_GROUP)
+                                          ?.flags ?? [],
+                                  )
+                                : []),
+                            ...rights.all_permissions.map((permission): PermissionMatrixRow => {
+                                const { code, label } = permission;
+                                const saved = rights.effective.includes(code);
+                                const checked = pending.get(code) ?? saved;
+                                const isLocked = rights.locked.includes(code);
+                                const held = rights.viewer_permissions.includes(code);
+                                // Granting needs the right in the viewer's own
+                                // hands; taking away does not — the server draws
+                                // the same line in set_worker_permission.
+                                const unreachable = !saved && !held;
+                                // «Ч-2»: the grants this card refuses whoever
+                                // asks — a rank-5 key below rank 5, a
+                                // programmer's key on anybody else — in the
+                                // server's own sentence.
+                                const blocked = saved ? undefined : rights.blocked?.[code];
+                                return {
+                                    code,
+                                    label,
+                                    checked,
+                                    ...catalogFields(permission),
+                                    disabled:
+                                        !rights.editable ||
+                                        isLocked ||
+                                        unreachable ||
+                                        blocked !== undefined ||
+                                        pending.has(code),
+                                    ...(isLocked
                                         ? {
-                                              description: panelHint(
-                                                  rights.effective,
-                                                  rights.panel_sections ?? null,
-                                              ),
+                                              description:
+                                                  '«Директор» — аварійний доступ, це право незнімне',
                                           }
-                                        : {}),
-                                // A deviation, and only a deviation: a right
-                                // the base already carries is not «змінено вручну»
-                                // just because somebody also ticked it by hand,
-                                // and marking it that way sent readers looking
-                                // for a decision nobody made.
-                                ...(rights.granted.includes(code) && !rights.base.includes(code)
-                                    ? { badge: 'змінено вручну' }
-                                    : rights.revoked.includes(code)
-                                      ? { badge: 'знято вручну' }
-                                      : {}),
-                            };
-                        })}
-                        onToggle={(code, enabled) => toggleMut.mutate({ code, enabled })}
+                                        : blocked
+                                          ? { description: blocked }
+                                          : unreachable
+                                            ? { description: 'Цього права немає у вас' }
+                                            : // The one right that opens a door and
+                                              // nothing behind it — so the row says
+                                              // what is behind it for this person.
+                                              code === 'access_control_panel'
+                                              ? {
+                                                    description: panelHint(
+                                                        rights.effective,
+                                                        rights.panel_sections ?? null,
+                                                    ),
+                                                }
+                                              : {}),
+                                    // A deviation, and only a deviation: a right
+                                    // the base already carries is not
+                                    // «змінено вручну» just because somebody also ticked it
+                                    // by hand, and marking it that way sent readers
+                                    // looking for a decision nobody made.
+                                    ...(rights.granted.includes(code) && !rights.base.includes(code)
+                                        ? { badge: 'змінено вручну' }
+                                        : rights.revoked.includes(code)
+                                          ? { badge: 'знято вручну' }
+                                          : {}),
+                                };
+                            }),
+                        ]}
+                        onToggle={(code, enabled) => {
+                            if (isFlag(code)) {
+                                if (flags) toggleFlag(flags, code, enabled);
+                                return;
+                            }
+                            toggleMut.mutate({ code, enabled });
+                        }}
                     />
 
                     {/* Only when there is something to give back, and only to

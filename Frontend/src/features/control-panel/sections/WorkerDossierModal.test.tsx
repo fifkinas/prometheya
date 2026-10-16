@@ -1048,13 +1048,15 @@ describe('WorkerDossierModal rights tab gate', () => {
  *
  * The switch decides whether somebody appears in the attendance list THEY are
  * looking at. A line worker never looks at one, so on their card it is a
- * control with nothing behind it.
+ * control with nothing behind it. Since «Ч-2» (16.10.2026) it and
+ * «Поза рейтингом» are drawn in «Права», in the group «Явка і кабінет».
  */
 describe('WorkerDossierModal self-marking switch', () => {
     const selfMark = () => screen.queryByRole('switch', { name: /Може відмічати себе/ });
 
-    it('is not on a line worker card, next to the stealth switch that is', async () => {
+    it('is not on a line worker card, next to «Поза рейтингом» that is', async () => {
         renderDossier({ canManageSystem: true });
+        await showTab('Права');
 
         expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
         expect(selfMark()).not.toBeInTheDocument();
@@ -1065,6 +1067,7 @@ describe('WorkerDossierModal self-marking switch', () => {
             worker: { ...worker, id: 21, system_role: 'sub_admin' },
             canManageSystem: true,
         });
+        await showTab('Права');
 
         expect(
             await screen.findByRole('switch', { name: /Може відмічати себе/ }),
@@ -1086,9 +1089,57 @@ describe('WorkerDossierModal self-marking switch', () => {
             worker: { ...worker, id: 22, system_role: 'hr' },
             canManageSystem: true,
         });
+        await showTab('Права');
 
         expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
         expect(selfMark()).not.toBeInTheDocument();
+    });
+
+    /**
+     * Nor on an HR card on the «HR-менеджер» post's own bundle (16.10.2026):
+     * the server says so through `marks_own_hours`, whichever bundle she wears.
+     */
+    it('is not on the card of an HR on her post’s own bundle', async () => {
+        renderDossier({
+            worker: {
+                ...worker,
+                id: 23,
+                system_role: 'post_31',
+                specialization: 'hr_manager',
+                marks_own_hours: false,
+            },
+            canManageSystem: true,
+        });
+        await showTab('Права');
+
+        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(selfMark()).not.toBeInTheDocument();
+    });
+
+    it('leaves «Дані» with the stealth level alone', async () => {
+        renderDossier({
+            worker: { ...worker, id: 21, system_role: 'sub_admin' },
+            canManageSystem: true,
+        });
+
+        expect(await screen.findByDisplayValue('Видимий усім')).toBeInTheDocument();
+        expect(screen.getByText('Видимість')).toBeInTheDocument();
+        expect(screen.queryByRole('switch', { name: /Поза рейтингом/ })).toBeNull();
+        expect(selfMark()).toBeNull();
+    });
+
+    it('keeps both switches for a card keeper who may not change rights', async () => {
+        renderDossier({
+            worker: { ...worker, id: 21, system_role: 'sub_admin' },
+            canManageSystem: true,
+            canAssignRoles: false,
+        });
+        await showTab('Права');
+
+        expect(await screen.findByText('Права цієї людини змінює не ви')).toBeInTheDocument();
+        expect(screen.getByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(selfMark()).toBeInTheDocument();
+        expect(adminApi.getWorkerRights).not.toHaveBeenCalled();
     });
 });
 
@@ -1140,8 +1191,10 @@ describe('WorkerDossierModal stealth paperwork', () => {
     it('leaves the paperwork out entirely when nobody is hidden', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
         renderDossier({ canManageSystem: true });
+        await showTab('Права');
 
         await userEvent.click(await screen.findByRole('switch', { name: /Поза рейтингом/ }));
+        // The switch is the card's field, so «Права» offers the card's save.
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => {
@@ -1167,18 +1220,40 @@ describe('WorkerDossierModal stealth paperwork', () => {
             canManageSystem: true,
         });
 
-        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Зберегти' }));
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
         expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
             'can_mark_self',
         );
 
+        await showTab('Права');
+        // Nothing unsaved yet, so «Права» offers no save of its own.
+        expect(screen.queryByRole('button', { name: 'Зберегти' })).toBeNull();
         await userEvent.click(await screen.findByRole('switch', { name: /Може відмічати себе/ }));
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => {
             expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[1]?.[1]).toMatchObject({
                 can_mark_self: true,
+            });
+        });
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[1]?.[1]).not.toHaveProperty(
+            'is_hidden_from_rating',
+        );
+    });
+
+    it('carries a switch flipped on «Права» with the save pressed on «Дані»', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ canManageSystem: true });
+        await showTab('Права');
+
+        await userEvent.click(await screen.findByRole('switch', { name: /Поза рейтингом/ }));
+        await showTab('Дані');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => {
+            expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+                is_hidden_from_rating: true,
             });
         });
     });

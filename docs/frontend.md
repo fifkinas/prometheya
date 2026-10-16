@@ -638,11 +638,14 @@ them was the dialog's own content.
   actually sends, which snapshot is being shown — and renders the sections
   from `sections/dossier/`: `DossierAttendance`, `DossierFinances`,
   `DossierVisibility`, `DossierRights`, `DossierPanelAccess` and the
-  `DossierPasswordStep` screen. Under «Може відмічати себе» `DossierVisibility`
-  says where the switch starts on the person's post — «За посадою: увімкнено» or
-  «За посадою: вимкнено», from `self_mark_default` on the staff row («Ч-1») — so
-  a hand-set deviation reads at a glance; absent on an older server, it says
-  nothing. They are presentational and take answers,
+  `DossierPasswordStep` screen. Since «Ч-2» (16.10.2026) `DossierVisibility`
+  («Видимість» on «Дані») holds the stealth level and its paperwork and nothing
+  else: «Може відмічати себе» and «Поза рейтингом» moved to «Права» (below).
+  Under «Може відмічати себе» the tab says where the switch starts on the
+  person's post — «За посадою: увімкнено» or «За посадою: вимкнено», from
+  `self_mark_default` on the staff row («Ч-1») — so a hand-set deviation reads
+  at a glance; absent on an older server, it says nothing. They are
+  presentational and take answers,
   not the data to work them out from, so a second opinion about the ladder
   cannot grow in one of them. It was one 1380-line file where a change to
   the pay rates sat forty lines from a change to somebody's rights. The
@@ -1052,6 +1055,53 @@ strip reads as a broken build — but with `print_for` at «nobody» its body is
 server's own refusal, word for word, and one line saying where a person prints
 their own labels. No roster request is made at all: `useWorkersQuery` is handed
 `null`. A refusal said before the request beats the same refusal four taps later.
+
+### «Права»: grouped by what a right opens, and what it still lacks
+
+The owner's voice note of 15.10.2026 — «сейчас всё вразброс», and «если
+включил это, нужно включить ещё панель управления, чтобы отображалось то-то».
+Built as «Ч-2» and «Ч-3» on 16.10.2026.
+
+- **One matrix, grouped by the server.** `widgets/PermissionMatrix` takes
+  `groups` and draws each row under the heading its `group` names, in the
+  server's order (`PERMISSION_GROUPS`, `core/permissions.py`): «Явка і
+  кабінет», «Панель бригадира», «Панель керування» (the door first, then the
+  sections in `nav.ts` order, and «Розподіл» as an information row — it opens by
+  post, from «Керівник зміни» up, not by a switch), «Дії над людьми», «Лише
+  програміст». Each heading says in one sentence what its rights open. The
+  person's card, «Системні ролі» (`RoleBundleModal`) and «Права посади»
+  (`PostRightsModal`) all read `all_permissions` / `permission_groups` from
+  their payloads (`api/permissions.schema.ts`); `PanelSectionsField` uses the
+  same component flat. The search box filters inside the groups and keeps the
+  heading of every group that still has a match.
+- **The two card switches live in «Права».** «Може відмічати себе» (with its
+  «За посадою» line and the sentence where it acts) and «Поза рейтингом» are
+  drawn first, in «Явка і кабінет», for the same `manage_system` reader «Дані»
+  drew them for. They are still the card's fields: `useWorkerDossier().flags`
+  writes them into the edit buffer, and the card's own save sends them — the
+  diff that sends a flag only when it moved, the same route, the same server
+  gates. While one is unsaved the tab shows «… ще не збережено» with
+  «Зберегти»; «Зберегти» on «Дані» carries them too. A card keeper without
+  `assign_roles` gets the two switches under the refusal (`DossierFlagsBlock`),
+  since the rights payload is not theirs to read.
+- **Greyed with the server's reason.** The rank-5 keys (`view_as_other`,
+  `erase_labels`) below rank 5 and the programmer's pair on anybody but a
+  programmer are grey before the click: on a card from the payload's `blocked`
+  (the server's own sentences), in a bundle editor from `min_rank` /
+  `programmer_only` against the form's rank (`permissionHints.bundleBlock`).
+- **A right says what it lacks** (`permissionHints.hintsFor`). A row that is on
+  while a right it `requires` is off shows «Увімкнено, але не діє: потрібно
+  «…»» under its switch, and the row it waits for is outlined; a partial
+  requirement says «Діє не повністю: для вкладки «Журнал» у картці людини
+  потрібно ще «…»». The door turned off while section rights stay on says once,
+  under itself, «Без панелі не діятимуть: …». Computed from the rows as they
+  stand — on the card from the asked-for state of a click still in flight — so
+  the hint appears the moment the switch is flipped and goes when the
+  requirement is met or the switch is off. The save is never refused for it.
+  `print_for_others` and `assign_trade_posts` carry their post condition under
+  the switch (`condition_uk`). The empty-panel `EmptyState`, the door's
+  «Відкриє розділи: …» and `PanelSectionsField`'s «Потрібне право «X»» keep
+  their sentences.
 
 ### A tab that vanishes, a panel that opens empty, a switch that does nothing
 

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.permissions import PERMISSION_LABELS, Permission
+from core.permissions import Permission
 from core.post_groups import POST_GROUP_LABELS
 from core.ratelimit import RateLimit
 from core.role_registry import (
@@ -419,9 +419,9 @@ async def list_system_roles(
     return {
         "status": "success",
         "data": data,
-        "all_permissions": [
-            {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
-        ],
+        # «Ч-2»: the rows in group order with their prerequisites, and the
+        # groups — one builder for the card and both bundle editors.
+        **admin_rights.permission_catalog(),
         "viewer_rank": role_rank(current_user.system_role),
         "viewer_permissions": [p.value for p in viewer_permissions],
         "full_authority_rank": FULL_AUTHORITY_RANK,

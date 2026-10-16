@@ -838,6 +838,28 @@ export function useWorkerDossier({
         setEditData,
         /** Merge a section's change back into the edit buffer. */
         patchEdit: (patch: Partial<StaffMember>) => setEditData((prev) => ({ ...prev, ...patch })),
+        /**
+         * «Може відмічати себе» and «Поза рейтингом» for the «Права» tab
+         * («Ч-2»): read from and written into the same edit buffer, and saved by
+         * the same «Зберегти» — its diff still sends a flag only when it moved.
+         */
+        flags: {
+            canMarkSelf: Boolean(editData.can_mark_self),
+            hiddenFromRating: Boolean(editData.is_hidden_from_rating),
+            // The server's `self_mark_is_offered`; the name test is the fallback
+            // for an older backend, as «Дані» read it before the move.
+            offersSelfMark:
+                editData.marks_own_hours ??
+                (editData.system_role !== 'worker' && editData.system_role !== 'hr'),
+            selfMarkDefault: editData.self_mark_default,
+            onChange: (patch: { can_mark_self?: boolean; is_hidden_from_rating?: boolean }) =>
+                setEditData((prev) => ({ ...prev, ...patch })),
+            dirty:
+                Boolean(editData.can_mark_self) !== Boolean(worker.can_mark_self) ||
+                Boolean(editData.is_hidden_from_rating) !== Boolean(worker.is_hidden_from_rating),
+            onSave: () => void handleSaveWorker(),
+            isSaving: saveMutation.isPending,
+        },
         modalError,
         setModalError,
         specOptions,

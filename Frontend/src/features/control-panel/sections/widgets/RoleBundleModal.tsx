@@ -6,6 +6,7 @@ import { staffApi, type SystemRole, type SystemRolesPayload } from '@/api/staff.
 import { staffKeys } from '@/api/queryKeys';
 import PanelSectionsField from './PanelSectionsField';
 import PermissionMatrix from './PermissionMatrix';
+import { bundleBlock, catalogFields } from './permissionHints';
 import { SECTIONS_OPEN_FROM_RANK, sameSections } from './panelSections';
 import { rankOptions } from './rankOptions';
 import { BUNDLE_KIND_LABEL, canManageRank, roleCodeFromLabel } from '@/lib/roles';
@@ -316,19 +317,32 @@ export default function RoleBundleModal({ bundle, payload, onClose }: RoleBundle
                         Видати право, якого немає у вас, не можна — такі рядки неактивні.
                     </p>
                     <PermissionMatrix
+                        groups={payload.permission_groups}
+                        headingLevel={5}
                         rows={payload.all_permissions.map((permission) => {
                             const held = payload.viewer_permissions.includes(permission.code);
                             const isLocked = locked.includes(permission.code);
+                            const checked = toSave.includes(permission.code);
+                            // «Ч-2»: the rank-5 keys and the programmer's pair,
+                            // greyed with the reason `role_service` would give.
+                            const blocked = bundleBlock(permission, {
+                                rank,
+                                checked,
+                                isProgrammer: bundle?.role === 'programmer',
+                            });
                             return {
                                 code: permission.code,
                                 label: permission.label,
-                                checked: toSave.includes(permission.code),
-                                disabled: !editable || !held || isLocked,
+                                checked,
+                                ...catalogFields(permission),
+                                disabled: !editable || !held || isLocked || blocked !== undefined,
                                 ...(isLocked
                                     ? { description: 'Незнімне: цим правом систему відновлюють' }
-                                    : held
-                                      ? {}
-                                      : { description: 'Цього права немає у вас' }),
+                                    : !held
+                                      ? { description: 'Цього права немає у вас' }
+                                      : blocked
+                                        ? { description: blocked }
+                                        : {}),
                             };
                         })}
                         onToggle={(code, next) =>

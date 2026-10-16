@@ -249,3 +249,40 @@ async def test_the_schema_refuses_an_overlapping_pair(db, make_worker):
     with pytest.raises(IntegrityError) as e:
         await db.flush()
     assert "ck_workers_permission_overlap" in str(e.value)
+
+
+async def test_the_payload_ships_the_rights_grouped_with_their_prerequisites(db, make_worker):
+    """«Ч-2» / «Ч-3»: the server owns the grouping and the hints' data.
+
+    Every right arrives once, in group order, naming its group and what it
+    requires; the groups arrive beside them with the two card switches in the
+    first one; and the person's own rank and refused grants travel too, so the
+    rank-5 and programmer rows are grey with the server's own sentence.
+    """
+    director = await make_worker(role="super_admin")
+    worker = await make_worker(role="worker")
+
+    payload = await worker_rights_payload(db, worker.id, director)
+
+    rows = payload["all_permissions"]
+    assert sorted(r["code"] for r in rows) == sorted(p.value for p in Permission)
+    assert {"code", "label", "group", "order", "requires", "condition_uk"} <= set(rows[0])
+    groups = payload["permission_groups"]
+    assert groups[0]["code"] == "attendance"
+    assert [f["code"] for f in groups[0]["flags"]] == ["can_mark_self", "is_hidden_from_rating"]
+    panel = next(g for g in groups if g["code"] == "control_panel")
+    assert panel["notes"][0]["label"] == "Розподіл"
+    assert payload["rank"] == 0
+    assert "ключ обслуговування" in payload["blocked"]["view_as_other"]
+    assert "ключ обслуговування" in payload["blocked"]["erase_labels"]
+    assert "Програміст" in payload["blocked"]["assign_external_posts"]
+
+
+async def test_a_programmer_card_blocks_nothing(db, make_worker):
+    """The rank-5 keys and the programmer's pair are open on a programmer's card."""
+    programmer = await make_worker(role="programmer")
+    other = await make_worker(role="programmer")
+
+    payload = await worker_rights_payload(db, other.id, programmer)
+
+    assert payload["blocked"] == {}

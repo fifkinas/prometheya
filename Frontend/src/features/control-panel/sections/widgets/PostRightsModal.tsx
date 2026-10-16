@@ -11,6 +11,7 @@ import {
 import { staffKeys } from '@/api/queryKeys';
 import PanelSectionsField from './PanelSectionsField';
 import PermissionMatrix from './PermissionMatrix';
+import { bundleBlock, catalogFields } from './permissionHints';
 import { SECTIONS_OPEN_FROM_RANK, sameSections } from './panelSections';
 import { rankOptions } from './rankOptions';
 
@@ -187,16 +188,29 @@ function PostRightsForm({
                         : 'Усе, що може кожен, хто обіймає цю посаду.'}
                 </p>
                 <PermissionMatrix
+                    groups={rights.permission_groups}
+                    headingLevel={5}
                     rows={rights.all_permissions.map((permission) => {
                         const held = rights.viewer_permissions.includes(permission.code);
+                        const checked = granted.includes(permission.code);
+                        // «Ч-2»: a post's bundle is never «Програміст», and the
+                        // rank-5 keys need the post's bundle at rank 5.
+                        const blocked = bundleBlock(permission, {
+                            rank,
+                            checked,
+                            isProgrammer: false,
+                        });
                         return {
                             code: permission.code,
                             label: permission.label,
-                            checked: granted.includes(permission.code),
-                            disabled: !editable || !held,
+                            checked,
+                            ...catalogFields(permission),
+                            disabled: !editable || !held || blocked !== undefined,
                             ...(editable && !held
                                 ? { description: 'Цього права немає у вас' }
-                                : {}),
+                                : editable && blocked
+                                  ? { description: blocked }
+                                  : {}),
                         };
                     })}
                     onToggle={(code, next) =>

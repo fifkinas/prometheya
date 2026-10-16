@@ -38,10 +38,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
-from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
+from core.permissions import (
+    CARD_FLAGS,
+    PERMISSION_CONDITIONS,
+    PERMISSION_GROUPS,
+    PERMISSION_LABELS,
+    PERMISSION_REQUIRES,
+    PERMISSION_REQUIRES_FOR,
+    Permission,
+    ordered_permissions,
+)
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
+    PROGRAMMER_ONLY_PERMISSIONS,
     SUPERVISOR_RANK,
     get_role,
     panel_sections_for_role,
@@ -60,6 +70,7 @@ from services.admin_authority import (
     can_manage,
     role_grant_refusal,
     self_role_change_refusal,
+    wears_programmer,
 )
 
 # From admin_roles and not the other way round: that module owns the credential
@@ -138,6 +149,97 @@ def _locked_for(worker: Worker) -> tuple[Permission, ...]:
     if worker.id == FIRST_CREATOR_ID or worker.system_role == PROTECTED_ROLE_CODE:
         return PROTECTED_PERMISSIONS
     return ()
+
+
+def top_tier_refusal(label: str) -> str:
+    """The sentence a grant of a rank-5 key below rank 5 is refused with.
+
+    One sentence for the refusal and for the greyed row of the «Права» tab
+    («Ч-2»), so the reason drawn before the click is the reason the server
+    would give after it.
+    """
+    return (
+        f"«{label}» — ключ обслуговування: його тримає лише людина з набором прав рівня "
+        f"{SUPERVISOR_RANK} і вище. Спершу переведіть її на «Керівник зміни», «Директор» "
+        "або «Програміст»."
+    )
+
+
+PROGRAMMER_ONLY_REASON = "Це право тримає лише «Програміст»; іншим його не видають."
+
+
+def permission_catalog() -> dict:
+    """Every right with where the «Права» tab draws it, and the groups.
+
+    «Ч-2» / «Ч-3»: the server owns the grouping and the prerequisites, so the
+    three screens that draw the matrix (a person's card, a bundle in
+    «Системні ролі», a post's «Права посади») cannot each keep a list that
+    drifts.
+    `all_permissions` is in group order, each row naming its `group`, its
+    `order`, what it `requires`, a partial requirement's part
+    (`requires_partial`), the post condition in words (`condition_uk`), the
+    rank floor (`min_rank`) and whether only «Програміст» holds it.
+    """
+    rows: list[dict] = []
+    for group in PERMISSION_GROUPS:
+        for permission in group.members:
+            requires = PERMISSION_REQUIRES.get(permission, ())
+            rows.append(
+                {
+                    "code": permission.value,
+                    "label": PERMISSION_LABELS.get(permission, permission.value),
+                    "group": group.code,
+                    "order": len(rows),
+                    "requires": [r.value for r in requires],
+                    "requires_partial": {
+                        r.value: PERMISSION_REQUIRES_FOR[(permission, r)]
+                        for r in requires
+                        if (permission, r) in PERMISSION_REQUIRES_FOR
+                    },
+                    "condition_uk": PERMISSION_CONDITIONS.get(permission),
+                    "min_rank": (
+                        SUPERVISOR_RANK if permission in TOP_TIER_ONLY_PERMISSIONS else None
+                    ),
+                    "programmer_only": permission in PROGRAMMER_ONLY_PERMISSIONS,
+                }
+            )
+    groups = [
+        {
+            "code": group.code,
+            "label": group.label_uk,
+            "description": group.opens_uk,
+            "flags": [
+                {"code": code, "label": CARD_FLAGS[code][0], "condition_uk": CARD_FLAGS[code][1]}
+                for code in group.flags
+            ],
+            "notes": [{"label": label, "description": text} for label, text in group.notes],
+        }
+        for group in PERMISSION_GROUPS
+    ]
+    return {"all_permissions": rows, "permission_groups": groups}
+
+
+def _person_blocks(worker: Worker) -> dict[str, str]:
+    """The grants this person's card refuses whoever asks, with the reason.
+
+    A rank-5 key on somebody below rank 5 is refused by `set_worker_permission`;
+    a programmer's right on anybody but a programmer is a key nobody else
+    holds. A right already held is left out: taking it away stays open, the
+    asymmetry that lets a key come off without moving the person first.
+    """
+    held = set(permissions_for(worker))
+    blocked: dict[str, str] = {}
+    if role_rank(worker.system_role) < SUPERVISOR_RANK:
+        for permission in TOP_TIER_ONLY_PERMISSIONS:
+            if permission not in held:
+                blocked[permission.value] = top_tier_refusal(
+                    PERMISSION_LABELS.get(permission, permission.value)
+                )
+    if not wears_programmer(worker):
+        for permission in PROGRAMMER_ONLY_PERMISSIONS:
+            if permission not in held:
+                blocked[permission.value] = PROGRAMMER_ONLY_REASON
+    return blocked
 
 
 def _same_rights(current_code: str | None, target_code: str) -> bool:
@@ -424,9 +526,14 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         "locked": [p.value for p in locked],
         "editable": refusal is None,
         "refusal": refusal,
-        "all_permissions": [
-            {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
-        ],
+        # «Ч-2» / «Ч-3»: the rows in group order with their prerequisites,
+        # and the groups the tab draws them under.
+        **permission_catalog(),
+        # The person's own step and the grants their card refuses, so the
+        # rank-5 and programmer rows are grey with the server's reason before
+        # the click rather than refused after it.
+        "rank": role_rank(worker.system_role),
+        "blocked": _person_blocks(worker),
         "viewer_permissions": [p.value for p in permissions_for(viewer)],
     }
 
@@ -477,11 +584,7 @@ async def set_worker_permission(
         # key off somebody without first having to move them up the ladder.
         # The floor was rank 6 until «Х-2» (07.10.2026) put «Керівник зміни»
         # beside the director.
-        raise ForbiddenError(
-            f"«{label}» — ключ обслуговування: його тримає лише людина з набором прав рівня "
-            f"{SUPERVISOR_RANK} і вище. Спершу переведіть її на «Керівник зміни», «Директор» "
-            "або «Програміст»."
-        )
+        raise ForbiddenError(top_tier_refusal(label))
     if not enabled and permission in _locked_for(worker):
         raise ForbiddenError(f"«Директор» — аварійний доступ, це право незнімне: {label}")
 
@@ -1003,9 +1106,7 @@ async def post_rights_payload(db: AsyncSession, spec_id: int, viewer: Worker) ->
             None if row.control_panel_sections is None else list(row.control_panel_sections)
         ),
         "permissions": [p.value for p in _known(list(permission_codes))],
-        "all_permissions": [
-            {"code": p.value, "label": PERMISSION_LABELS.get(p, p.value)} for p in Permission
-        ],
+        **permission_catalog(),
         "viewer_permissions": [p.value for p in viewer_permissions],
         # Whether the PUT behind this screen would be accepted, and the
         # sentence to print instead of the save button when it would not.

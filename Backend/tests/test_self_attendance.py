@@ -467,6 +467,62 @@ async def test_hr_stays_refused_with_the_switch_on_whatever_its_post_says(db, ma
         await self_attendance.mark_own_attendance(db, hr, mark())
 
 
+async def _post_bundle(db, code: str, rank: int) -> str:
+    """A post's own hidden bundle, the way «Довідник посад» seeds one."""
+    from core.role_registry import refresh_roles
+    from database.models import Role
+
+    db.add(
+        Role(
+            code=code,
+            label_uk="HR-менеджер",
+            rank=rank,
+            display_order=900,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+            is_post_base=True,
+        )
+    )
+    await db.flush()
+    await refresh_roles(db)
+    return code
+
+
+async def test_hr_on_her_posts_own_bundle_is_refused_with_the_switch_on(db, make_worker):
+    """The owner, 16.10.2026 («Никогда сам»): HR never marks herself, by post too.
+
+    The «HR-менеджер» post points at a hidden bundle of its own (`post_31` on
+    the plant), which the roles set cannot see — so a new HR registered on the
+    post sat at rank 4 above the floor and followed her switch. The post code
+    is what excludes her now; a senior on the very same bundle stays offered.
+    """
+    from services.admin_leaderboard import get_leaderboard_data
+
+    bundle = await _post_bundle(db, "post_931", rank=4)
+    hr = await make_worker(bundle, specialization="hr_manager", can_mark_self=True)
+    control = await make_worker(bundle, specialization="senior_solderer", can_mark_self=True)
+
+    assert self_attendance.self_mark_is_offered(hr) is False
+    assert self_attendance.may_mark_self(hr) is False
+    with pytest.raises(ForbiddenError):
+        await self_attendance.mark_own_attendance(db, hr, mark())
+    assert await own_row(db, hr) is None
+    assert self_attendance.self_mark_is_offered(control) is True
+
+    # The card reads the same predicate: no switch is drawn on hers.
+    rows = {row["id"]: row for row in await get_leaderboard_data(db)}
+    assert rows[hr.id]["marks_own_hours"] is False
+    assert rows[control.id]["marks_own_hours"] is True
+
+
+async def test_the_post_exclusion_and_the_default_posts_never_meet():
+    """A post whose switch starts on cannot be a post that never marks itself."""
+    assert frozenset({"hr_manager"}) == self_attendance.SELF_MARK_EXCLUDED_POSTS
+    assert not self_attendance.SELF_MARK_DEFAULT_POSTS & self_attendance.SELF_MARK_EXCLUDED_POSTS
+    assert self_attendance.default_can_mark_self("hr_manager") is False
+
+
 async def test_a_trainee_promoted_onto_a_senior_post_gets_the_switch(db, make_worker):
     """`apply_post_rights` moves the bundle only, so the promotion sets the switch itself."""
     from types import SimpleNamespace

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { api } from '@/api/client';
 import { validate, validateList } from '@/api/validate';
+import { PermissionGroupSchema, PermissionInfoSchema } from '@/api/permissions.schema';
 import { canAssignRank, canRegisterRank } from '@/lib/roles';
 import type { TraineeAnswer } from '@/lib/traineePick';
 
@@ -233,8 +234,8 @@ async function fetchPostDictionary(): Promise<PostDictionary> {
     };
 }
 
-export const PermissionInfoSchema = z.object({ code: z.string(), label: z.string() });
-export type PermissionInfo = z.infer<typeof PermissionInfoSchema>;
+// «Ч-2»: one description of a right for every matrix, the card's included.
+export { PermissionInfoSchema, type PermissionInfo } from '@/api/permissions.schema';
 
 /**
  * A «набір прав» — one row of `roles` with everything the panel needs to edit
@@ -298,6 +299,8 @@ const SystemRolesResponseSchema = z.object({
     data: z.array(SystemRoleSchema),
     /** Every right that exists — the columns of the matrix, in the code's order. */
     all_permissions: z.array(PermissionInfoSchema),
+    /** The headings the matrix draws the rights under («Ч-2»); absent on an older server. */
+    permission_groups: z.array(PermissionGroupSchema).optional(),
     /** The viewer's own step on the ladder: they may only edit bundles below it. */
     viewer_rank: z.number(),
     /** And only hand out rights they hold themselves. */
@@ -346,6 +349,7 @@ export const PostRightsSchema = z.object({
     control_panel_sections: z.array(z.string()).nullable().optional(),
     permissions: z.array(z.string()),
     all_permissions: z.array(PermissionInfoSchema),
+    permission_groups: z.array(PermissionGroupSchema).optional(),
     viewer_permissions: z.array(z.string()),
     /**
      * Whether this viewer may SAVE the matrix below («Л-2d», fix 1).

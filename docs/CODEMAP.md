@@ -22,7 +22,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`; the server queue for a model over 6 MB («Р-25») `ModelQueueBlock`, `useModelQueue`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav`, `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`; the one rights matrix, grouped and hinted («Ч-2», «Ч-3») `PermissionMatrix`, `permissionHints.hintsFor`, the card's two switches in «Права» `DossierRights`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, arranged by whoever manages the floor — `HallPlan`, `HallCanvas`, `hallCodes`
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
@@ -61,6 +61,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/foreman.api.ts` — the shift, the roster, the batteries and the defect reasons — `foremanApi`, `CurrentShiftSchema`, `WorkerInfoSchema`
 - `Frontend/src/api/instructions.api.ts` — the instruction base and its attachments — `instructionsApi`, `InstructionSummarySchema`, `InstructionMediaSchema`
 - `Frontend/src/api/notificationPrefs.schema.ts` — what a person may mute and what always reaches them — `NotificationPrefsSchema`, `NotificationModeSchema`
+- `Frontend/src/api/permissions.schema.ts` — one right as every rights matrix reads it: its group, what it needs, its rank floor («Ч-2», «Ч-3») — `PermissionInfoSchema`, `PermissionGroupSchema`
 - `Frontend/src/api/orders.api.ts` — the orders from Dnipro: the list, one order with its stage counts, the bar and the date, the files — `ordersApi`, `OrderSchema`, `OrderDetailSchema`, `OrderEtaSchema`
 - `Frontend/src/api/payments.schema.ts` — the pay day and the worker request, shared by office and phone — `PayDaySchema`, `WorkerRequestSchema`
 - `Frontend/src/api/productivity.api.ts` — productivity over a range, a person × a stage, and one person's card («У-3») — `productivityApi`, `ProductivityPersonSchema`, `PersonProductivitySchema`
@@ -107,7 +108,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/admin_people.py` — creating and editing a worker card, and refusing a duplicate contact — `create_worker_manually`, `update_worker_profile`
 - `Backend/services/admin_posts.py` — the post dictionary: the assignable posts and their order — `create_specialization`, `reorder_specializations`
 - `Backend/services/admin_reports.py` — the admin panel's dataframes and the day's shift merge — `get_logs_dataframe`, `get_daily_shift_data`
-- `Backend/services/admin_rights.py` — a post's base rights and one person's overrides on top — `post_base_plan`, `set_worker_permission`, `apply_post_rights`
+- `Backend/services/admin_rights.py` — a post's base rights and one person's overrides on top — `post_base_plan`, `set_worker_permission`, `apply_post_rights`; every matrix payload's grouped rights («Ч-2») `permission_catalog`, the rank-5 refusal in one sentence `top_tier_refusal`
 - `Backend/services/admin_roles.py` — moving somebody between bundles, and their password — `update_worker_role`, `change_worker_password`, `reset_worker_password`
 - `Backend/services/admin_service.py` — the facade that re-exports the split admin modules
 - `Backend/services/announce_service.py` — scheduling, synthesising and playing the plant's announcements — `announce_due_slots`, `effective_tempo`
@@ -168,7 +169,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/retention_settings.py` — the one retention window left after «Ш-1», finished device sessions, as a row a director may edit; everything else is kept for all time — `windows`, `set_windows`, `FIELD_BOUNDS`
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
 - `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
-- `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`; where the switch starts by post and the repair for the cards before it («Ч-1», run by hand through `scripts/apply_self_mark_defaults.py`) — `SELF_MARK_DEFAULT_POSTS`, `default_can_mark_self`, `follow_post_default`, `cards_below_post_default`, `apply_post_defaults`
+- `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`; where the switch starts by post and the repair for the cards before it («Ч-1», run by hand through `scripts/apply_self_mark_defaults.py`) — `SELF_MARK_DEFAULT_POSTS`, `default_can_mark_self`, `follow_post_default`, `cards_below_post_default`, `apply_post_defaults`; HR never marks herself, by bundle or by post (16.10.2026) — `SELF_MARK_EXCLUDED_ROLES`, `SELF_MARK_EXCLUDED_POSTS`, `self_mark_is_offered`
 - `Backend/services/self_mark_repair.py` — closing the drafts «ДФ-1» left behind, run by hand through `scripts/repair_self_marked_drafts.py` — `plan_repair`, `apply_repair`
 - `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`
 - `Backend/services/self_profile.py` — what a person may change about their own account — `own_profile`
@@ -232,7 +233,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/observability.py` — wiring error reporting for the backend
 - `Backend/core/output.py` — pure: two foremen's books consolidated into one figure — `consolidate_output`
 - `Backend/core/passwords.py` — pure: hashing and verifying a management password — `hash_secret`, `verify_secret`, `verify_and_upgrade_secret`
-- `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`
+- `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`; the «Права» tab's groups, what each right needs and the post conditions in words («Ч-2», «Ч-3») — `PERMISSION_GROUPS`, `PERMISSION_REQUIRES`, `PERMISSION_CONDITIONS`, `CARD_FLAGS`
 - `Backend/core/plural.py` — pure: the Ukrainian count form of a number — `plural`
 - `Backend/core/post_groups.py` — pure: the four trades and management a post belongs to, their names, and a senior's trade by group and rank («Л-2a») — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`, `trade_group_of`, `trade_of`
 - `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`

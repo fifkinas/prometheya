@@ -18,6 +18,7 @@ import DossierContacts from '@/features/control-panel/sections/dossier/DossierCo
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
 import DossierRights, {
+    DossierFlagsBlock,
     RIGHTS_TAB_REFUSAL,
 } from '@/features/control-panel/sections/dossier/DossierRights';
 import DossierBadge from '@/features/control-panel/sections/dossier/DossierBadge';
@@ -352,9 +353,10 @@ export default function PersonCard({
                         />
                     )}
 
-                    {/* «Зберегти» covers this tab and only this tab: the rights
-                        below are immediate mutations, and always were — there
-                        is nothing on «Права» waiting to be saved. */}
+                    {/* «Зберегти» saves the card: this tab, and the two card
+                        switches «Права» draws since «Ч-2» (which offers its own
+                        «Зберегти» while one is unsaved). The rights there are
+                        immediate mutations, and always were. */}
                     <div className="flex flex-wrap gap-3 border-t border-line pt-4">
                         <Button
                             variant="primary"
@@ -455,13 +457,19 @@ export default function PersonCard({
                         canOpenTablet={d.canOpenTablet}
                         onReopenFirstPassword={d.reopenFirstPassword}
                         isReopeningFirstPassword={d.isReopeningFirstPassword}
+                        // «Ч-2»: the card's two switches moved here from
+                        // «Дані», behind the same `manage_system` line.
+                        flags={canManageSystem ? d.flags : null}
                     />
                 ) : (
-                    <EmptyState
-                        icon={<ShieldOff size={20} aria-hidden="true" />}
-                        title="Права цієї людини змінює не ви"
-                        description={RIGHTS_TAB_REFUSAL}
-                    />
+                    <>
+                        <EmptyState
+                            icon={<ShieldOff size={20} aria-hidden="true" />}
+                            title="Права цієї людини змінює не ви"
+                            description={RIGHTS_TAB_REFUSAL}
+                        />
+                        {canManageSystem && <DossierFlagsBlock flags={d.flags} />}
+                    </>
                 )}
             </TabPanel>
 
