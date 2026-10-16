@@ -50,6 +50,64 @@ docker compose cp scripts/check_backup_restore.py backend:/app/
 docker compose exec -T -w /app backend python check_backup_restore.py
 ```
 
+## Restoring days a purge removed (Ш-2)
+
+Until «Ш-1» (16.10.2026) two night jobs deleted business rows: at 03:00 every **exported** shift older than sixty days with its `attendances` and `work_logs` (`attendance_audit` went with the attendances by `ON DELETE CASCADE`; `material_transactions` kept their rows and lost only `shift_id`, `ON DELETE SET NULL`), at 03:35 `attendance_history` and `worker_journal` rows older than sixty days. On the plant on 16.10.2026 the exported shifts started at 18.08 although the first shift is 28.07. Every Drive copy dated **16.09–26.09.2026** still holds those rows: the first night the sixty-day rule deleted a day was 27.09.
+
+`scripts/restore_purged_days.py` brings them back from one such copy. It decrypts the file with the container's own `BACKUP_ENCRYPTION_KEY`, restores it into `prometheya_restore_check` with the night check's own helpers (`ON_ERROR_STOP=1`; it refuses when that database already exists — the 04:00 or 18:10 job may be using it — and never drops one it did not create), and copies into the live database **only what the purge took**:
+
+| Table | Copied | Reported, never copied |
+|---|---|---|
+| `shifts` | absent live, `exported` in the copy | absent live and not exported (a draft, a closed day) |
+| `attendances`, `work_logs` | of those shifts, absent live | absent live while their shift is live — the author removed them |
+| `attendance_audit` | of the attendances above, absent live | any other absent row |
+| `attendance_history`, `worker_journal` | absent live and older than the live table's oldest row (the purge's edge) | absent live and newer than that edge |
+| `material_transactions` | nothing | the count of live rows with `shift_id` NULL whose copy row points at a shift being restored — the owner decides about them later |
+
+Columns go by the names the copy and the live table share, so a copy older than the live schema works: a live column the copy lacks takes its server default, and a live NOT NULL column without a default that the copy lacks stops the run. Original ids are kept, sequences are not touched (the ids are below the live maximum). A row whose foreign key points at a row absent live — a worker deleted before «Ш-3», or a shift skipped for that reason — is skipped and listed by id, and so is a row that would collide with a live row on a unique key. Before anything is planned, every foreign key in the copy to `shifts.id` or `attendances.id` is listed; a table the script does not know stops the run, because it may have cascaded too. Nothing is updated, nothing is deleted. The dry run prints per table the count, the days and the skipped and reported counts; `--apply` writes the same rows in one transaction and one line in the action journal under «Система» from «Скрипт «Ш-2»»: «Відновлено з копії від 26.09.2026: N змін, M відміток явки, …». Exit 0 on success, «nothing to restore» included; 1 on a refusal, with nothing written.
+
+**The owner's steps, in order:**
+
+1. **Download one copy.** In the Drive backup folder (the link is in every night's Telegram report) take one `prometheya_db_backup_2026-09-DD_HH-MM.sql.enc` dated **16.09–26.09.2026**, keeping its name — the date in the name goes into the journal line. Each one holds every shift since 28.07; a later one holds the rows as they were later (a correction made after 16.09 is in it), so 26.09 is the best if it is still there. The rotation removes one a day; the 26.09 copy leaves the Drive ≈ 26.10.
+2. **Put it and the script on the server** — from the computer the file was downloaded to, in the repo checkout (`dev` holds the script; it needs nothing the plant's image lacks):
+
+   ```bash
+   scp ~/Downloads/prometheya_db_backup_2026-09-26_04-00.sql.enc scripts/restore_purged_days.py svob@192.168.0.109:/tmp/
+   ```
+
+3. **Into the backend container:**
+
+   ```bash
+   ssh svob@192.168.0.109
+   docker cp /tmp/prometheya_db_backup_2026-09-26_04-00.sql.enc prometheya_backend:/tmp/
+   docker cp /tmp/restore_purged_days.py prometheya_backend:/app/
+   ```
+
+4. **The dry run** — it restores the copy into the scratch database (a minute or two), reads, prints, and writes nothing:
+
+   ```bash
+   docker exec -w /app prometheya_backend python restore_purged_days.py \
+       /tmp/prometheya_db_backup_2026-09-26_04-00.sql.enc
+   ```
+
+5. **Read the counts.** «Зміни: до копіювання N (дні 28.07.2026 – 17.08.2026)» is the expected shape; the days must end before the live table's oldest exported day (18.08 on 16.10.2026). Skipped and reported rows are listed by id only. The run ends with «Сухий прогін: нічого не записано. Для запису — --apply». A refusal names its cause and writes nothing.
+6. **`--apply` at a quiet hour** — not 17:20–18:20 (the reminder, the 17:40 export, the 18:10 backup), not 02:50–03:45 (the night jobs), not while the 04:00 or 18:10 backup is running; the plan's window is 06:30:
+
+   ```bash
+   docker exec -w /app prometheya_backend python restore_purged_days.py \
+       /tmp/prometheya_db_backup_2026-09-26_04-00.sql.enc --apply
+   ```
+
+   A second `--apply` with the same copy restores nothing (every id is live by then) and writes no journal line, so running it again is harmless; a second copy can be run the same way and adds only what the first did not have.
+7. **Remove the file** — it is the whole plant, encrypted:
+
+   ```bash
+   docker exec -u 0 prometheya_backend rm -f /tmp/prometheya_db_backup_2026-09-26_04-00.sql.enc /app/restore_purged_days.py
+   rm -f /tmp/prometheya_db_backup_2026-09-26_04-00.sql.enc /tmp/restore_purged_days.py
+   ```
+
+The script drops the scratch database and the decrypted plaintext (`/tmp/prometheya_restore_check_sh2.sql`, not the night job's path) in `finally`, after a refusal too; if the drop itself fails it says so, and the next night's job drops it. Pinned by `Backend/tests/test_restore_purged_days.py` — two real databases in the test server, a copy built from the models with a column missing, and the whole run (pg_dump → encrypt → the script) where the client tools match the server.
+
 ## The second machine (И-2)
 
 **Three copies, three places.** The live database on the primary's disk; the standby's pulls on the second box in the server room (`scripts/standby/`); the nightly `.sql.enc` on Drive. The Drive chain above is untouched — it stays the off-site copy. The standby exists because the server keeps none of its own backups (`backup_job.py` deletes both files in its `finally`) and the Drive token that uploads them can also delete them: a threat that reaches the token reaches every copy. The standby holds no Drive token and pulls nothing from Drive.

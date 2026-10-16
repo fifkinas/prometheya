@@ -551,6 +551,10 @@ shape it:
 keeps the lines and forgets only which card they pointed at. Since «Ш-1»
 (16.10.2026) nothing erases this table. `tests/test_worker_journal.py`.
 
+The rows the sixty-day purges took before Ш-1 — exported shifts with their marks, work logs and
+audit, and both journals — are brought back from a September copy by
+`scripts/restore_purged_days.py` («Ш-2»): `docs/backups.md`, «Restoring days a purge removed (Ш-2)».
+
 ## A worker's ask (`worker_requests`, `c2d7f4b8e163`)
 
 The cabinet's «Оплата» tab (owner, 03.09.2026 — reversing the 25.08.2026

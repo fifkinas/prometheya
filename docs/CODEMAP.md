@@ -115,6 +115,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/audio_pipeline.py` — ElevenLabs synthesis and the two-pass loudness normalisation — `synthesize`, `normalize_loudness`
 - `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `set_first_password`
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it — `auto_backup_database`
+- `scripts/restore_purged_days.py` — «Ш-2»: the days the pre-Ш-1 purges deleted, copied back from one September copy restored into `prometheya_restore_check` with the job's own helpers; only what the purge took, dry run by default (`docs/backups.md`) — `scratch_copy`, `plan_restore`, `apply_plan`, `run`
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
 - `Backend/services/canvas_service.py` — the canvases saved whole: the hall plan and the personnel board, one `CanvasProfile` each (item rules, cross-check, journal), the version lock and the workbook seed — `CanvasProfile`, `load_document`, `save_document`, `seed_hall`
