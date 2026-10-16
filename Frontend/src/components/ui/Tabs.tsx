@@ -314,13 +314,21 @@ export function Tabs({
 export function TabPanel({
     id,
     active,
+    nested = false,
     children,
 }: {
     id: string;
     active: string;
+    /**
+     * Inside a panel that already is the tab panel (the control panel's
+     * `AppShell` draws `panel-{id}` round every section): a plain box with an
+     * id of its own, so the page holds one `panel-{id}`, not two.
+     */
+    nested?: boolean;
     children: ReactNode;
 }) {
     if (id !== active) return null;
+    if (nested) return <div id={`section-${id}`}>{children}</div>;
     return (
         <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} tabIndex={0}>
             {children}

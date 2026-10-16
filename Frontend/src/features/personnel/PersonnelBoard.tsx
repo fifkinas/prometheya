@@ -47,6 +47,7 @@ import {
     dayWords,
     dropPerson,
     firstPlaceIn,
+    fitAtMost,
     frameCounts,
     makeFrame,
     makeTable,
@@ -56,6 +57,7 @@ import {
     rosterCounts,
     ruleChip,
     seatedAt,
+    settleTable,
     SIZES,
     stripDays,
 } from './personnelCodes';
@@ -63,6 +65,9 @@ import {
 /** The server's own refusal (`personnel.BOARD_REFUSAL`), said before a request is made. */
 export const BOARD_REFUSAL =
     'Дошку розподілу персоналу відкривають лише керівник зміни, директор і програміст.';
+
+/** Said as `/personnel` sends away somebody without the panel's right. */
+export const ROUTE_REFUSAL = 'Розподіл персоналу відкривається з посади керівника зміни і вище';
 
 const CANVAS_LABEL =
     'Дошка розподілу персоналу. Стрілки пересувають вибране, Delete прибирає його з дошки, Escape знімає вибір.';
@@ -140,8 +145,10 @@ interface Draft {
  * for a link straight to it.
  */
 export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardProps = {}) {
-    const { isLoading, isReady, rank, role, permissions } =
-        useManagementSession('access_control_panel');
+    const { isLoading, isReady, rank, role, permissions } = useManagementSession(
+        'access_control_panel',
+        ROUTE_REFUSAL,
+    );
 
     if (isLoading || !isReady) return embedded ? <Skeleton lines={8} /> : <FullScreenLoader />;
     if (rankOf(rank, role) < SUPERVISOR_RANK) {
@@ -321,8 +328,7 @@ function BoardScreen({
     }, []);
 
     const view =
-        camera ??
-        (items.length > 0 ? fitView(bounds(items), frame.width, frame.height) : START_VIEW);
+        camera ?? (items.length > 0 ? fitAtMost(items, frame.width, frame.height) : START_VIEW);
 
     const rosterById = useMemo(
         () => new Map<number, StaffMember>((roster.data ?? []).map((w) => [w.id, w])),
@@ -384,11 +390,15 @@ function BoardScreen({
 
     // A person card let go may land on a table card or leave one («И-6d»);
     // every other change is the item as it now stands.
+    // A table card changed in the inspector moves out the person cards it no
+    // longer names.
     const patch = (item: PersonnelItem) =>
         change((current) =>
             item.kind === 'person'
                 ? dropPerson(current, item)
-                : current.map((existing) => (existing.id === item.id ? item : existing)),
+                : item.kind === 'workplace'
+                  ? settleTable(current, item)
+                  : current.map((existing) => (existing.id === item.id ? item : existing)),
         );
     const remove = (id: string) => {
         change((current) => current.filter((item) => item.id !== id));
@@ -626,20 +636,31 @@ function BoardScreen({
                 <DayButton active={day === null} onClick={() => onDay(null)}>
                     Типовий план
                 </DayButton>
-                {stripDays(today).map((date) => (
-                    <DayButton key={date} active={day === date} onClick={() => onDay(date)}>
-                        {dayLabel(date, today)}
-                        {days.data?.includes(date) && (
-                            <>
+                {stripDays(today).map((date) => {
+                    const own = days.data?.includes(date) === true;
+                    const words = dayLabel(date, today);
+                    return (
+                        <DayButton
+                            key={date}
+                            active={day === date}
+                            onClick={() => onDay(date)}
+                            // Named whole: a separate hidden «, має свій план»
+                            // was read with a space before its comma.
+                            {...(own && { label: `${words}, має свій план` })}
+                        >
+                            {words}
+                            {own && (
                                 <span
                                     aria-hidden="true"
-                                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent"
+                                    data-testid="own-plan-dot"
+                                    // On the pressed day the button is the
+                                    // accent itself: the dot takes its ink.
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${day === date ? 'bg-on-accent' : 'bg-accent'}`}
                                 />
-                                <span className="sr-only">, має свій план</span>
-                            </>
-                        )}
-                    </DayButton>
-                ))}
+                            )}
+                        </DayButton>
+                    );
+                })}
                 <label className="ml-1 flex items-center gap-2 text-xs text-ink-muted">
                     Інший день
                     <input
@@ -783,20 +804,26 @@ function BoardScreen({
                     ref={frameRef}
                     className="relative min-h-[55dvh] flex-1 overflow-hidden lg:min-h-0"
                 >
-                    <HallCanvas<PersonnelItem>
-                        items={items}
-                        selectedId={selectedId}
-                        editable={!stale}
-                        view={view}
-                        onView={setCamera}
-                        onSelect={select}
-                        onChange={patch}
-                        onPoint={(x, y) => setPoint({ x, y })}
-                        onRemove={remove}
-                        renderItem={renderItem}
-                        label={CANVAS_LABEL}
-                        idPrefix="canvas-personnel"
-                    />
+                    {/* Pinned to the frame's four sides: inside the panel below
+                        `lg` the frame has only a minimum height, so a canvas
+                        sized `h-full` resolved to the SVG's default 150px and
+                        the cards fell out of sight under it. */}
+                    <div data-testid="board-canvas-box" className="absolute inset-0">
+                        <HallCanvas<PersonnelItem>
+                            items={items}
+                            selectedId={selectedId}
+                            editable={!stale}
+                            view={view}
+                            onView={setCamera}
+                            onSelect={select}
+                            onChange={patch}
+                            onPoint={(x, y) => setPoint({ x, y })}
+                            onRemove={remove}
+                            renderItem={renderItem}
+                            label={CANVAS_LABEL}
+                            idPrefix="canvas-personnel"
+                        />
+                    </div>
                     {items.length === 0 && (
                         <p className="pointer-events-none absolute inset-x-4 top-1/3 m-0 text-center text-sm text-ink-muted">
                             На дошці ще нікого. «Додати людину» — перша картка.
@@ -939,16 +966,20 @@ function SaveLine({
 function DayButton({
     active,
     onClick,
+    label,
     children,
 }: {
     active: boolean;
     onClick: () => void;
+    /** The name read aloud, when the drawn words alone do not carry it. */
+    label?: string;
     children: ReactNode;
 }) {
     return (
         <button
             type="button"
             aria-pressed={active}
+            aria-label={label}
             onClick={onClick}
             className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm md:min-h-8 ${
                 active

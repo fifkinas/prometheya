@@ -56,7 +56,11 @@ vi.mock('@/components/layout/AppShell', () => ({
     ),
 }));
 vi.mock('@/features/control-panel/GlobalSearch', () => ({ default: () => null }));
-vi.mock('@/features/control-panel/ChangesCard', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/ChangesCard', () => ({
+    default: ({ collapsed }: { collapsed?: boolean }) => (
+        <p>changes:{collapsed ? 'collapsed' : 'open'}</p>
+    ),
+}));
 vi.mock('@/features/profile/MyProfileModal', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/widgets/MainTab.tsx', () => ({
     default: () => <div>main-tab-stub</div>,
@@ -384,5 +388,27 @@ describe('ControlPanel and «Розподіл»', () => {
         ).not.toBeInTheDocument();
         expect(screen.queryByText(/personnel-board/)).not.toBeInTheDocument();
         expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+    });
+
+    it('folds «Нововведення» to one line on «Розподіл» alone', async () => {
+        remember('personnel');
+        withSession(rights, 'nobody', null, false, false, 5);
+        const { unmount } = render(<ControlPanel />);
+        expect(await screen.findByText('changes:collapsed')).toBeInTheDocument();
+        unmount();
+
+        remember('people');
+        render(<ControlPanel />);
+        expect(screen.getByText('changes:open')).toBeInTheDocument();
+    });
+
+    it('leaves `panel-personnel` to the shell and gives the section an id of its own', async () => {
+        remember('personnel');
+        withSession(rights, 'nobody', null, false, false, 5);
+        const { container } = render(<ControlPanel />);
+
+        await screen.findByText('personnel-board:embedded');
+        expect(container.querySelector('#panel-personnel')).toBeNull();
+        expect(container.querySelector('#section-personnel')).not.toBeNull();
     });
 });

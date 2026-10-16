@@ -288,8 +288,11 @@ type Who = 'anyone' | 'posts' | 'people';
 /**
  * «Хто може сісти» for a table card («И-6d»): anybody, the posts ticked, or
  * up to three people by name. The same fields a drop of a person card sets,
- * in words; switching the choice clears the other list, so a card states one
- * rule a person reads at a glance.
+ * in words. What is saved is the chosen list alone (the other empty), so a
+ * card states one rule a person reads at a glance — exactly its chip. While
+ * the inspector stays open, the list left behind is kept here, so switching
+ * «Люди…» → «Посади…» → «Люди…» brings the people back instead of losing
+ * them; somebody seated at another table meanwhile is not brought back.
  */
 function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: PersonnelInspectorProps) {
     const p = item.payload;
@@ -303,12 +306,30 @@ function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: Personn
     const put = (payload: Partial<PersonnelItem['payload']>) =>
         onPatch({ ...item, payload: { ...p, ...payload } });
 
+    // The lists as last seen in their own mode; the chosen mode's is the card's.
+    const [kept, setKept] = useState({ people, posts });
+
     const choose = (next: Who) => {
+        if (next === who) return;
+        const memory = {
+            people: who === 'people' ? people : kept.people,
+            posts: who === 'posts' ? posts : kept.posts,
+        };
+        setKept(memory);
         setWho(next);
-        const cleared: Partial<PersonnelItem['payload']> = {};
-        if (next !== 'people' && people.length > 0) cleared.people = [];
-        if (next !== 'posts' && posts.length > 0) cleared.posts = [];
-        if (Object.keys(cleared).length > 0) put(cleared);
+        const nextPeople =
+            next === 'people'
+                ? memory.people.filter((id) => {
+                      const seat = seats?.get(id);
+                      return seat === undefined || seat.id === item.id;
+                  })
+                : [];
+        const nextPosts = next === 'posts' ? memory.posts : [];
+        const same = (a: readonly unknown[], b: readonly unknown[]) =>
+            a.length === b.length && a.every((value, index) => value === b[index]);
+        if (!same(nextPeople, people) || !same(nextPosts, posts)) {
+            put({ people: nextPeople, posts: nextPosts });
+        }
     };
 
     const offered = roster

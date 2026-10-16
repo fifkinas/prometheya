@@ -272,7 +272,8 @@ export default function ControlPanel() {
                 onGo={goToHit}
             />
 
-            <ChangesCard />
+            {/* On «Розподіл» one line, so the board starts on the first screen. */}
+            <ChangesCard collapsed={activeTab === 'personnel'} />
 
             {hasNoSection && (
                 <Card padding="md" className="w-full max-w-2xl">
@@ -288,7 +289,7 @@ export default function ControlPanel() {
                 </Card>
             )}
 
-            <TabPanel id="main" active={activeTab}>
+            <TabPanel nested id="main" active={activeTab}>
                 {!hasNoSection && dashboardData && (
                     <MainTab
                         data={dashboardData}
@@ -316,10 +317,10 @@ export default function ControlPanel() {
                     />
                 )}
             </TabPanel>
-            <TabPanel id="quality" active={activeTab}>
+            <TabPanel nested id="quality" active={activeTab}>
                 <QualityTab canManage={permissions.includes('manage_system')} />
             </TabPanel>
-            <TabPanel id="warehouse" active={activeTab}>
+            <TabPanel nested id="warehouse" active={activeTab}>
                 {dashboardData && (
                     <WarehouseTab
                         materials={dashboardData.materials}
@@ -329,17 +330,17 @@ export default function ControlPanel() {
                     />
                 )}
             </TabPanel>
-            <TabPanel id="batteries" active={activeTab}>
+            <TabPanel nested id="batteries" active={activeTab}>
                 <BatteriesTab
                     canManage={permissions.includes('manage_system')}
                     canViewWarehouse={permissions.includes('view_warehouse')}
                     canManageWarehouse={permissions.includes('manage_warehouse')}
                 />
             </TabPanel>
-            <TabPanel id="orders" active={activeTab}>
+            <TabPanel nested id="orders" active={activeTab}>
                 <OrdersTab live={permissions.includes('view_all_logs')} />
             </TabPanel>
-            <TabPanel id="people" active={activeTab}>
+            <TabPanel nested id="people" active={activeTab}>
                 {dashboardData && (
                     <PeopleTab
                         workers={dashboardData.workers}
@@ -370,7 +371,7 @@ export default function ControlPanel() {
             {/* «Розподіл» («И-6e»): the board itself, without its page's top
                 bar. «Відкрити картку» opens «Люди» here instead of reloading
                 the panel through `?worker=`. */}
-            <TabPanel id="personnel" active={activeTab}>
+            <TabPanel nested id="personnel" active={activeTab}>
                 <Suspense fallback={<Skeleton lines={8} />}>
                     <PersonnelBoard
                         embedded
@@ -378,7 +379,7 @@ export default function ControlPanel() {
                     />
                 </Suspense>
             </TabPanel>
-            <TabPanel id="payments" active={activeTab}>
+            <TabPanel nested id="payments" active={activeTab}>
                 <PaymentsTab
                     canPay={permissions.includes('export_salary')}
                     canOverride={permissions.includes('override_attendance')}
@@ -389,7 +390,7 @@ export default function ControlPanel() {
                 `printFor` is the server's own answer and is threaded through:
                 without it the panel fell back to «nobody» and told a
                 whole-plant printer they had no trade («Р-1»). */}
-            <TabPanel id="print" active={activeTab}>
+            <TabPanel nested id="print" active={activeTab}>
                 <PrintPanel
                     foremanCode={adminCode || ''}
                     permissions={permissions}
@@ -398,26 +399,26 @@ export default function ControlPanel() {
                     selfPrintRole={printRole}
                 />
             </TabPanel>
-            <TabPanel id="instructions" active={activeTab}>
+            <TabPanel nested id="instructions" active={activeTab}>
                 <InstructionsTab />
             </TabPanel>
-            <TabPanel id="printers" active={activeTab}>
+            <TabPanel nested id="printers" active={activeTab}>
                 <PrintersTab
                     viewerRole={role || ''}
                     viewerRank={viewerRank}
                     canManageSystem={permissions.includes('manage_system')}
                 />
             </TabPanel>
-            <TabPanel id="audio" active={activeTab}>
+            <TabPanel nested id="audio" active={activeTab}>
                 <AudioTab />
             </TabPanel>
-            <TabPanel id="system" active={activeTab}>
+            <TabPanel nested id="system" active={activeTab}>
                 <SystemTab viewerRole={role || ''} viewerRank={viewerRank} />
             </TabPanel>
-            <TabPanel id="devices" active={activeTab}>
+            <TabPanel nested id="devices" active={activeTab}>
                 <DevicesTab />
             </TabPanel>
-            <TabPanel id="audit" active={activeTab}>
+            <TabPanel nested id="audit" active={activeTab}>
                 <AuditTab />
             </TabPanel>
         </AppShell>

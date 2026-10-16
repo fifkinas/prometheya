@@ -31,12 +31,12 @@ function session(seen: string | null | undefined): SessionCheck {
     return seen === undefined ? answer : { ...answer, seen_changes_at: seen };
 }
 
-function renderCard() {
+function renderCard(collapsed = false) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
             <ToastProvider>
-                <ChangesCard />
+                <ChangesCard collapsed={collapsed} />
             </ToastProvider>
         </QueryClientProvider>,
     );
@@ -118,5 +118,22 @@ describe('ChangesCard («Р-24»)', () => {
             await screen.findByText('Забагато запитів. Спробуйте за хвилину.'),
         ).toBeInTheDocument();
         expect(screen.getByText('Нововведення')).toBeInTheDocument();
+    });
+
+    // «Розподіл» (16.10.2026): one line, so the board starts on the first screen.
+    it('collapsed, says how many are unread in one line and opens the list on «Показати»', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(session(null));
+
+        renderCard(true);
+
+        expect(
+            await screen.findByRole('heading', { name: 'Нововведення: 3 непрочитані' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Показати' }));
+
+        expect(screen.getAllByRole('listitem')).toHaveLength(3);
+        expect(screen.getByRole('button', { name: 'Прочитано' })).toBeInTheDocument();
     });
 });

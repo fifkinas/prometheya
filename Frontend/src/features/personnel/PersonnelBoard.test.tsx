@@ -18,7 +18,8 @@ import { useManagementSession } from '@/features/auth/hooks/useManagementSession
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 import { AUTOSAVE_DEBOUNCE_MS } from './boardAutosave';
-import PersonnelBoard, { BOARD_REFUSAL } from './PersonnelBoard';
+import PersonnelBoard, { BOARD_REFUSAL, ROUTE_REFUSAL } from './PersonnelBoard';
+import { slotFor } from './personnelCodes';
 
 vi.mock('@/api/personnel.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/personnel.api')>();
@@ -157,6 +158,16 @@ describe('PersonnelBoard and its door', () => {
         expect(personnelApi.getBoard).not.toHaveBeenCalled();
     });
 
+    it('names what it needs when the route sends somebody away', () => {
+        signIn(4);
+        renderBoard();
+
+        expect(useManagementSession).toHaveBeenCalledWith('access_control_panel', ROUTE_REFUSAL);
+        expect(ROUTE_REFUSAL).toBe(
+            'Розподіл персоналу відкривається з посади керівника зміни і вище',
+        );
+    });
+
     it('opens for the shift lead on an empty board with the first step said', async () => {
         signIn(5);
         vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
@@ -191,6 +202,21 @@ describe('PersonnelBoard inside the control panel', () => {
             screen.queryByRole('heading', { name: 'Розподіл персоналу' }),
         ).not.toBeInTheDocument();
         expect(screen.getByText('Зберігається сама після кожної зміни')).toBeInTheDocument();
+    });
+
+    // At 375 inside the panel the frame has a minimum height only: a canvas
+    // sized by percentage fell back to the SVG's 150px.
+    it('pins the canvas to the four sides of its frame', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        renderBoard({ embedded: true });
+
+        const canvas = await screen.findByRole('application', {
+            name: /Дошка розподілу персоналу/,
+        });
+        const box = screen.getByTestId('board-canvas-box');
+        expect(box).toHaveClass('absolute', 'inset-0');
+        expect(box).toContainElement(canvas);
     });
 
     it('draws both on its own page', async () => {
@@ -645,5 +671,86 @@ describe('PersonnelBoard and its days', () => {
             'noopener',
         );
         open.mockRestore();
+    });
+
+    // The browser look of 16.10.2026 at «И-6d».
+    it('draws the own-plan dot in the button’s ink on the pressed day, and names it whole', async () => {
+        signIn(5);
+        const tomorrow = daysBeforeISO(todayKyivISO(), -1);
+        vi.mocked(personnelApi.getDays).mockResolvedValue([todayKyivISO(), tomorrow]);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        renderBoard();
+
+        const strip = await screen.findByRole('navigation', { name: 'День плану' });
+        const pressed = await within(strip).findByRole('button', {
+            name: 'Сьогодні, має свій план',
+        });
+        expect(pressed).toHaveAttribute('aria-pressed', 'true');
+        expect(within(pressed).getByTestId('own-plan-dot')).toHaveClass('bg-on-accent');
+        const other = within(strip).getByRole('button', { name: 'Завтра, має свій план' });
+        expect(within(other).getByTestId('own-plan-dot')).toHaveClass('bg-accent');
+    });
+
+    it('never opens a day magnified past life size', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 2));
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
+        );
+        const camera = () =>
+            container
+                .querySelector('[role="application"] g[transform^="scale("]')
+                ?.getAttribute('transform');
+        expect(camera()).toMatch(/^scale\(1\) /);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Завтра' }));
+        await waitFor(() =>
+            expect(personnelApi.getBoard).toHaveBeenCalledWith(daysBeforeISO(todayKyivISO(), -1)),
+        );
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
+        );
+        expect(camera()).toMatch(/^scale\(1\) /);
+    });
+
+    it('keeps both lists while the inspector is open and moves the card the table no longer names', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({
+            tables: [TABLE],
+            posts: [{ code: 'solderer', label_uk: 'Паяльник' }],
+        });
+        const table = desk({ people: [1] });
+        const seated = card(1, { ...slotFor(table, 0), z: 1 });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([table, seated], 2));
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="workplace-1"]')).not.toBeNull(),
+        );
+        const shape = container.querySelector('[data-hall-item="workplace-1"]');
+        if (!shape) throw new Error('no table card');
+        fireEvent.pointerDown(shape, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+        fireEvent.pointerUp(shape, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+        const personX = () =>
+            container.querySelector('[data-hall-item="person-1"]')?.getAttribute('x');
+
+        fireEvent.click(screen.getByRole('radio', { name: 'Посади…' }));
+        // The chip says «Будь-хто» beside the radio of that name.
+        expect(screen.queryByText('Закріплено: Бондар І. П.')).not.toBeInTheDocument();
+        expect(screen.getAllByText('Будь-хто')).toHaveLength(2);
+        // Beside the table card, still on the board.
+        expect(personX()).toBe(String(table.x + table.w + 20));
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Паяльник' }));
+        expect(screen.getByText('Лише: Паяльник')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('radio', { name: 'Люди…' }));
+        expect(screen.getByText('Закріплено: Бондар І. П.')).toBeInTheDocument();
+        expect(personX()).toBe(String(seated.x));
+
+        fireEvent.click(screen.getByRole('radio', { name: 'Посади…' }));
+        expect(screen.getByText('Лише: Паяльник')).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Паяльник' })).toBeChecked();
     });
 });

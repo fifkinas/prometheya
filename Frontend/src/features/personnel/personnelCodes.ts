@@ -4,7 +4,15 @@ import {
     formatTime,
     type AttendanceStatus,
 } from '@/features/control-panel/sections/director.utils';
-import { GRID, newItemId, snap, SNAP } from '@/features/hall/hallCodes';
+import {
+    bounds,
+    fitView,
+    GRID,
+    newItemId,
+    snap,
+    SNAP,
+    type HallView,
+} from '@/features/hall/hallCodes';
 import { daysBeforeISO } from '@/lib/date';
 import { compareWorkers } from '@/lib/roles';
 
@@ -264,6 +272,56 @@ export function dropPerson(items: readonly PersonnelItem[], moved: PersonnelItem
     return next.map((item) => (item.id === moved.id ? placed : item));
 }
 
+/**
+ * A table card changed: the drawing follows its data.
+ *
+ * A person card standing in the card whose worker has just left its `people`
+ * (the inspector removed him, or switched the table to posts or to anybody)
+ * moves out, into a column beside the card — kept on the board, not deleted,
+ * so the plan still shows him without a table. A worker who has just joined
+ * (named in the inspector, or the people list brought back by switching to
+ * «Люди…» again) has his card, when the board holds one, snapped into his
+ * slot, the way a drop puts it. Only those who left or joined move: dragging
+ * the table card over somebody else's card moves nobody.
+ */
+export function settleTable(
+    items: readonly PersonnelItem[],
+    table: PersonnelItem,
+): PersonnelItem[] {
+    const before = items.find((item) => item.id === table.id);
+    if (table.kind !== 'workplace' || !before) {
+        return items.map((item) => (item.id === table.id ? table : item));
+    }
+    const now = peopleOf(table);
+    const was = new Set(peopleOf(before));
+    const left = new Set([...was].filter((id) => !now.includes(id)));
+    const joined = new Set(now.filter((id) => !was.has(id)));
+    const settled =
+        joined.size > 0 ? { ...table, h: Math.max(table.h, heightFor(now.length)) } : table;
+    if (left.size === 0 && joined.size === 0) {
+        return items.map((item) => (item.id === table.id ? settled : item));
+    }
+    let moved = 0;
+    return items.map((item) => {
+        if (item.id === table.id) return settled;
+        const workerId = item.payload.worker_id;
+        if (item.kind !== 'person' || typeof workerId !== 'number') return item;
+        if (left.has(workerId) && insideFrame(settled, item)) {
+            const at = { x: settled.x + settled.w + SNAP, y: settled.y + moved * SLOT_STEP };
+            moved += 1;
+            return { ...item, ...at };
+        }
+        if (joined.has(workerId)) {
+            return {
+                ...item,
+                ...slotFor(settled, now.indexOf(workerId)),
+                z: Math.max(item.z, settled.z + 1),
+            };
+        }
+        return item;
+    });
+}
+
 /** The rule a table card states, in the words of its chip. */
 export function ruleChip(
     item: PersonnelItem,
@@ -496,4 +554,24 @@ export function removeRow(rows: readonly string[][]): string[][] {
 export function removeColumn(rows: readonly string[][]): string[][] {
     if (!canRemoveColumn(rows)) return rows.map((cells) => [...cells]);
     return rows.map((cells) => cells.slice(0, -1));
+}
+
+/**
+ * The camera a day opens with: the whole board in the frame, but never
+ * magnified past life size — a lone card fitted to a wide frame used to come
+ * up at three times its size. Below 100 % it is the plain fit.
+ */
+export function fitAtMost(
+    items: readonly PersonnelItem[],
+    width: number,
+    height: number,
+): HallView {
+    const box = bounds(items);
+    const fit = fitView(box, width, height);
+    if (!box || fit.scale <= 1) return fit;
+    return {
+        x: box.x + box.w / 2 - width / 2,
+        y: box.y + box.h / 2 - height / 2,
+        scale: 1,
+    };
 }

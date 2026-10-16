@@ -15,8 +15,12 @@ import { UI_SETTINGS_DEFAULTS } from '@/features/auth/hooks/useUiSettings';
  * the session's permissions and redirects with the backend's own message.
  * Re-listing roles on the frontend is the bug that once locked the director
  * out of /director — gate on permissions, never on role names.
+ *
+ * `refusal` is what a signed-in person lacking the right is told as he is
+ * sent away, when the screen can say what it needs better than the bare
+ * «Недостатньо прав», which names nothing.
  */
-export function useManagementSession(requiredPermission?: string) {
+export function useManagementSession(requiredPermission?: string, refusal?: string) {
     const navigate = useNavigate();
     const toast = useToast();
     const confirm = useConfirm();
@@ -68,7 +72,7 @@ export function useManagementSession(requiredPermission?: string) {
         const reject = async () => {
             if (data.status === 'success') {
                 // Authenticated but lacking the permission.
-                toast.error('Недостатньо прав', 6000);
+                toast.error(refusal ?? 'Недостатньо прав', 6000);
             } else if (data.detail?.includes('Telegram')) {
                 const openBot = await confirm({
                     title: "Прив'яжіть Telegram",
@@ -87,7 +91,7 @@ export function useManagementSession(requiredPermission?: string) {
         };
 
         void reject();
-    }, [data, isLoading, isError, permitted, confirm, toast, navigate]);
+    }, [data, isLoading, isError, permitted, confirm, toast, navigate, refusal]);
 
     return {
         isLoading,

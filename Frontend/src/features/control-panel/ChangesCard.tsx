@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
@@ -5,6 +6,7 @@ import { foremanApi, type SessionCheck } from '@/api/foreman.api';
 import { foremanKeys } from '@/api/queryKeys';
 import { Button, Card, useToast } from '@/components/ui';
 import { unseenChanges } from '@/data/changes';
+import { plural } from '@/lib/plural';
 
 const dayOf = (iso: string) =>
     new Date(iso).toLocaleDateString('uk-UA', {
@@ -30,8 +32,12 @@ const dayOf = (iso: string) =>
  * Not drawn at all when the session answer carries no such field (an older
  * server): a card whose «Прочитано» cannot be saved would come back on every
  * page load.
+ *
+ * `collapsed` («Розподіл», 16.10.2026): one line — how many are unread and
+ * «Показати» — so a long list does not push the board off the first screen.
  */
-export default function ChangesCard() {
+export default function ChangesCard({ collapsed = false }: { collapsed?: boolean } = {}) {
+    const [shown, setShown] = useState(false);
     const queryClient = useQueryClient();
     const toast = useToast();
 
@@ -60,6 +66,22 @@ export default function ChangesCard() {
     const entries = unseenChanges(data.seen_changes_at);
     const newest = entries[0];
     if (!newest) return null;
+
+    if (collapsed && !shown) {
+        const n = entries.length;
+        return (
+            <Card padding="sm" className="w-full">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="m-0 text-sm font-semibold text-ink">
+                        {`Нововведення: ${n} ${plural(n, 'непрочитане', 'непрочитані', 'непрочитаних')}`}
+                    </h2>
+                    <Button variant="secondary" size="sm" onClick={() => setShown(true)}>
+                        Показати
+                    </Button>
+                </div>
+            </Card>
+        );
+    }
 
     return (
         <Card padding="md" className="w-full">

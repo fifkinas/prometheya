@@ -226,7 +226,10 @@ export default function PeopleTab({
             />
 
             <TabPanel id="roster" active={section}>
-                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
+                {/* `grid-cols-1` is `minmax(0, 1fr)`: without it the phone's one
+                    implicit column grew to the cards' min-content width and
+                    pushed the page to 385px on a 375 screen (16.10.2026). */}
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
                     <Card padding="sm" className="lg:sticky lg:top-4">
                         <PeopleList
                             workers={workers}

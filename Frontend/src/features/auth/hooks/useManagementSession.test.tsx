@@ -19,7 +19,7 @@ vi.mock('@/api/foreman.api', () => ({
     foremanApi: { checkSession: vi.fn() },
 }));
 
-function renderSession(requiredPermission?: string) {
+function renderSession(requiredPermission?: string, refusal?: string) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
     });
@@ -32,7 +32,9 @@ function renderSession(requiredPermission?: string) {
             </QueryClientProvider>
         </MemoryRouter>
     );
-    return renderHook(() => useManagementSession(requiredPermission), { wrapper });
+    return renderHook(() => useManagementSession(requiredPermission, refusal), {
+        wrapper,
+    });
 }
 
 beforeEach(() => {
@@ -69,6 +71,28 @@ describe('useManagementSession', () => {
         await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/'));
         expect(result.current.isReady).toBe(false);
         expect(await screen.findByText('Недостатньо прав')).toBeInTheDocument();
+    });
+
+    it('says what the screen needs when it names its own refusal', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'success',
+            worker_id: 'H001',
+            role: 'hr',
+            permissions: ['view_own_logs'],
+        });
+
+        renderSession(
+            'access_control_panel',
+            'Розподіл персоналу відкривається з посади керівника зміни і вище',
+        );
+
+        expect(
+            await screen.findByText(
+                'Розподіл персоналу відкривається з посади керівника зміни і вище',
+            ),
+        ).toBeInTheDocument();
+        expect(navigateMock).toHaveBeenCalledWith('/');
+        expect(screen.queryByText('Недостатньо прав')).not.toBeInTheDocument();
     });
 
     it('redirects home when the session check itself fails', async () => {
