@@ -50,7 +50,7 @@ const device = (over: Partial<Device>): Device => ({
     ...over,
 });
 
-function renderModal(onClose = vi.fn(), rank?: number) {
+function renderModal(onClose = vi.fn()) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -62,15 +62,9 @@ function renderModal(onClose = vi.fn(), rank?: number) {
                         <Routes>
                             <Route
                                 path="/control-panel"
-                                element={
-                                    <MyProfileModal
-                                        onClose={onClose}
-                                        {...(rank === undefined ? {} : { rank })}
-                                    />
-                                }
+                                element={<MyProfileModal onClose={onClose} />}
                             />
                             <Route path="/" element={<div>login-page</div>} />
-                            <Route path="/personnel" element={<div>personnel-board</div>} />
                         </Routes>
                     </MemoryRouter>
                 </ConfirmProvider>
@@ -308,29 +302,5 @@ describe('MyProfileModal', () => {
         expect(
             screen.queryByRole('button', { name: 'Вийти з усіх інших пристроїв' }),
         ).not.toBeInTheDocument();
-    });
-});
-
-/**
- * The door to «Розподіл персоналу» («И-6»): the owner put it at the bottom of
- * the profile, and rank 5 and up — shift lead, director, programmer — opens it.
- */
-describe('MyProfileModal and the personnel board', () => {
-    it('ends the «me» tab with the board for the shift lead and up, and closes on the way', async () => {
-        const user = userEvent.setup();
-        const { onClose } = renderModal(vi.fn(), 5);
-
-        const link = await screen.findByRole('link', { name: 'Розподіл персоналу' });
-        await user.click(link);
-
-        expect(onClose).toHaveBeenCalled();
-        expect(await screen.findByText('personnel-board')).toBeInTheDocument();
-    });
-
-    it('offers no board below rank 5 or where no rank is given', async () => {
-        renderModal(vi.fn(), 4);
-        await screen.findByText('Погорєлов Сергій');
-
-        expect(screen.queryByRole('link', { name: 'Розподіл персоналу' })).not.toBeInTheDocument();
     });
 });

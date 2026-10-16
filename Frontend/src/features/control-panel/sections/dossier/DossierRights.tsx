@@ -31,9 +31,15 @@ export const RIGHTS_TAB_REFUSAL =
  * the panel carries a right of its own, so somebody handed the panel alone
  * lands on an empty shell. The row says which sections this person's other
  * rights already open, and says so before the tick rather than after it.
+ * `rank` is the person's step: «Розподіл» («И-6e») opens by it, and an older
+ * server that sends none leaves that section off the list.
  */
-function panelHint(effective: readonly string[], allowed: readonly string[] | null): string {
-    const sections = sectionsFor(effective, allowed);
+function panelHint(
+    effective: readonly string[],
+    allowed: readonly string[] | null,
+    rank: number | undefined,
+): string {
+    const sections = sectionsFor(effective, allowed, rank);
     if (sections.length === 0) {
         return (
             'Жодного розділу: панель відкриється порожньою. Кожен розділ відкриває окреме ' +
@@ -606,6 +612,7 @@ export default function DossierRights({
                                                     description: panelHint(
                                                         rights.effective,
                                                         rights.panel_sections ?? null,
+                                                        rights.rank,
                                                     ),
                                                 }
                                               : {}),

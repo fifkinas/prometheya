@@ -3,18 +3,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import Sidebar from '@/components/layout/Sidebar';
-import { NAV, sectionsFor } from './nav';
+import type { NavItem } from '@/components/layout/types';
+import { NAV, opensSection, sectionsFor } from './nav';
 
 /**
  * «Система» («К-N13»): the panel's own gate is `access_control_panel`; the
  * section is `manage_system`'s. Rendered through the real sidebar and the real
  * NAV, so the test fails if either the entry or its permission goes missing.
  */
-function renderNav(permissions: string[]) {
+function renderNav(permissions: string[], rank?: number) {
     return render(
         <MemoryRouter>
             <Sidebar
-                nav={[...NAV]}
+                // The panel's own filter for what the sidebar cannot know:
+                // the bundle list and the rank («И-6e»).
+                nav={NAV.filter((item: NavItem) => opensSection(item, permissions, null, rank))}
                 active="main"
                 onSelect={vi.fn()}
                 userName="Директор"
@@ -42,6 +45,31 @@ describe('sectionsFor', () => {
         expect(
             sectionsFor(['view_all_logs', 'manage_printers'], ['main', 'printers', 'audit']),
         ).toEqual(['Огляд', 'Принтери']);
+    });
+
+    it('leaves «Розподіл» out without a rank and below 5, and lists it from 5', () => {
+        const rights = ['view_all_logs'];
+        expect(sectionsFor(rights)).not.toContain('Розподіл');
+        expect(sectionsFor(rights, null, 4)).not.toContain('Розподіл');
+        expect(sectionsFor(rights, null, 6)).toEqual([
+            'Огляд',
+            'Якість',
+            'Батареї',
+            'Люди',
+            'Розподіл',
+        ]);
+    });
+});
+
+describe('the «Розподіл» section («И-6e»)', () => {
+    it('is hidden at rank 4 whatever the rights', () => {
+        renderNav(['access_control_panel', 'view_all_logs', 'manage_system'], 4);
+        expect(screen.queryByRole('button', { name: 'Розподіл' })).not.toBeInTheDocument();
+    });
+
+    it('is shown at rank 5 without any right of its own', () => {
+        renderNav(['access_control_panel'], 5);
+        expect(screen.getByRole('button', { name: 'Розподіл' })).toBeInTheDocument();
     });
 });
 

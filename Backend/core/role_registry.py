@@ -820,6 +820,9 @@ PANEL_SECTIONS: dict[str, str] = {
     "batteries": "Батареї",
     "orders": "Замовлення",
     "people": "Люди",
+    # «И-6e»: opened by rank 5, not by a right, so no list (rank < 5) ever
+    # opens it; here because the two copies must agree.
+    "personnel": "Розподіл",
     "payments": "Оплати",
     "print": "Друк",
     "instructions": "Інструкції",

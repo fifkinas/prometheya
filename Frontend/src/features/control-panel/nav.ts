@@ -6,6 +6,7 @@ import {
     Computer,
     Headphones,
     LayoutDashboard,
+    LayoutGrid,
     Package,
     Printer,
     Server,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 
 import type { NavItem } from '@/components/layout/types';
+import { SUPERVISOR_RANK } from '@/lib/roles';
 
 // One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
 // The permission on each item only hides the section from the chrome — the
@@ -39,6 +41,10 @@ export const NAV = [
     // the director's. MANAGE_ORDERS, the right every /api/v1/orders route checks.
     { id: 'orders', label: 'Замовлення', icon: ClipboardList, permission: 'manage_orders' },
     { id: 'people', label: 'Люди', icon: Users, permission: 'view_all_logs' },
+    // «Розподіл персоналу» («И-6e», 16.10.2026): the board as a section, by
+    // rank and not by a right — the owner gave it to the shift lead and up in
+    // «Х», and its routes check exactly that (`RequireRank(5)`).
+    { id: 'personnel', label: 'Розподіл', icon: LayoutGrid, minRank: SUPERVISOR_RANK },
     // export_salary, the same right the payroll workbook is behind: this IS
     // salary information, and the owner hands that right out without a deploy,
     // from «Системні ролі».
@@ -71,6 +77,24 @@ export const sectionLabel = (id: TabId): string =>
     NAV.find((item) => item.id === id)?.label ?? 'Панель керування';
 
 /**
+ * Does a section open for these rights, this bundle list and this rank?
+ *
+ * The panel and the dossier ask the same three questions: the section's own
+ * right, its id on the bundle's list when the bundle was narrowed («Р-16»),
+ * and — for a section behind a rank («И-6e») — the rank. An unknown rank opens
+ * no rank-gated section: never listed for somebody it would refuse.
+ */
+export const opensSection = (
+    item: NavItem,
+    permissions: readonly string[],
+    allowed?: readonly string[] | null,
+    rank?: number,
+): boolean =>
+    (!item.permission || permissions.includes(item.permission)) &&
+    (!allowed || allowed.includes(item.id)) &&
+    (item.minRank === undefined || (rank !== undefined && rank >= item.minRank));
+
+/**
  * The sections a given set of rights opens, in nav order («Л-2d», fix 5).
  *
  * Two screens ask this and must not answer it differently: the panel itself,
@@ -81,14 +105,14 @@ export const sectionLabel = (id: TabId): string =>
  *
  * `allowed` is the bundle's own section list («Р-16»), null or absent for
  * «every one the rights open»: the panel draws the overlap of the two, so the
- * row must name the overlap too.
+ * row must name the overlap too. `rank` is the person's step: without it a
+ * section behind a rank is left out.
  */
 export const sectionsFor = (
     permissions: readonly string[],
     allowed?: readonly string[] | null,
+    rank?: number,
 ): string[] =>
-    NAV.filter(
-        (item) =>
-            (!item.permission || permissions.includes(item.permission)) &&
-            (!allowed || allowed.includes(item.id)),
-    ).map((item) => item.label);
+    NAV.filter((item: NavItem) => opensSection(item, permissions, allowed, rank)).map(
+        (item) => item.label,
+    );

@@ -46,6 +46,12 @@ interface PersonnelInspectorProps {
     onRemove: (id: string) => void;
     onRestack: (id: string, where: 'front' | 'back') => void;
     onDone: () => void;
+    /**
+     * «Відкрити картку» inside the control panel («И-6e»): the panel opens
+     * «Люди» with this person itself. Absent on the board's own page, where
+     * the button is a link back through `?worker=`.
+     */
+    onOpenCard?: (workerId: number) => void;
 }
 
 /**
@@ -106,7 +112,13 @@ export default function PersonnelInspector(props: PersonnelInspectorProps) {
     );
 }
 
-function PersonSection({ item, member, rosterLoaded, postLabel }: PersonnelInspectorProps) {
+function PersonSection({
+    item,
+    member,
+    rosterLoaded,
+    postLabel,
+    onOpenCard,
+}: PersonnelInspectorProps) {
     const p = item.payload;
     if (!member) {
         const name = p.name_copy || 'Без імені';
@@ -137,12 +149,19 @@ function PersonSection({ item, member, rosterLoaded, postLabel }: PersonnelInspe
                     <p className="m-0 text-xs text-ink-subtle">№ {member.unique_code}</p>
                 </div>
             </div>
-            {/* The board saves itself before the page changes: leaving through
-                this link loses nothing. */}
-            <Link to={`/control-panel?worker=${member.id}`} className={CARD_LINK}>
-                <IdCard size={16} aria-hidden="true" />
-                Відкрити картку
-            </Link>
+            {/* The board saves itself before the page changes, and as its tab
+                closes: leaving through either loses nothing. */}
+            {onOpenCard ? (
+                <button type="button" onClick={() => onOpenCard(member.id)} className={CARD_LINK}>
+                    <IdCard size={16} aria-hidden="true" />
+                    Відкрити картку
+                </button>
+            ) : (
+                <Link to={`/control-panel?worker=${member.id}`} className={CARD_LINK}>
+                    <IdCard size={16} aria-hidden="true" />
+                    Відкрити картку
+                </Link>
+            )}
         </div>
     );
 }

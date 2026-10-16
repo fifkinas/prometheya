@@ -6,6 +6,12 @@ export interface NavItem {
     icon: LucideIcon;
     permission?: string; // hidden without it (server still enforces)
     /**
+     * The lowest rank the section opens for («И-6e»). A door decided by rank,
+     * not by a right — «Розподіл» is the shift lead's and up, and its routes
+     * refuse everybody below whatever rights they hold.
+     */
+    minRank?: number;
+    /**
      * A count on the label — «скільки тут на мене чекає».
      *
      * Zero and undefined are the same thing and draw nothing: a badge reading

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { AlertTriangle, Search } from 'lucide-react';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
@@ -12,14 +12,16 @@ import {
     ConnectionBadge,
     EmptyState,
     FullScreenLoader,
+    Skeleton,
     TabPanel,
 } from '@/components/ui';
 import AppShell from '@/components/layout/AppShell';
+import type { NavItem } from '@/components/layout/types';
 
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
 import ChangesCard from '@/features/control-panel/ChangesCard';
 import MyProfileModal from '@/features/profile/MyProfileModal';
-import { NAV, type TabId } from '@/features/control-panel/nav';
+import { NAV, opensSection, type TabId } from '@/features/control-panel/nav';
 
 import MainTab from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import WarehouseTab from '@/features/control-panel/sections/WarehouseTab';
@@ -35,6 +37,9 @@ import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 import SystemTab from '@/features/control-panel/sections/SystemTab';
 import DevicesTab from '@/features/control-panel/sections/DevicesTab';
+// Lazy, as on its own route: the canvas is the heaviest screen of the panel and
+// only rank 5 and up ever open it.
+const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard'));
 
 import { todayLocalISO } from '@/lib/date';
 import { bundleLabel, rankOf } from '@/lib/roles';
@@ -102,16 +107,18 @@ export default function ControlPanel() {
         askedAboutTrials && permissions.includes('register_workers'),
     );
 
-    const visibleNav = NAV.filter(
-        (item) =>
-            (!item.permission || permissions.includes(item.permission)) &&
-            (!sections || sections.includes(item.id)),
+    //
+    // A third for «Розподіл» («И-6e»): the viewer's rank, read the way every
+    // screen of the panel reads it — the server's, else the built-in table.
+    const viewerStep = rankOf(viewerRank, role);
+    const visibleNav = NAV.filter((item: NavItem) =>
+        opensSection(item, permissions, sections, viewerStep),
     ).map((item) =>
         item.id === 'people' && openTrials > 0 ? { ...item, badge: openTrials } : item,
     );
     // Nothing at all is a state of its own, and it is reachable: every section
-    // in NAV carries a right, and `access_control_panel` opens none of them —
-    // it opens the door. Somebody handed only that (which is exactly how the
+    // in NAV but «Розподіл» (a rank's) carries a right, and
+    // `access_control_panel` opens none of them — it opens the door. Somebody handed only that (which is exactly how the
     // panel is given out per person) used to land on «Огляд» drawn out of an
     // empty list and read it as a broken build. Said instead, with the rights
     // that open each section — see the EmptyState below.
@@ -253,12 +260,7 @@ export default function ControlPanel() {
         >
             {/* Owned here rather than by the shell: `components/` does not
                 import from `features/`, so the shell only raises the event. */}
-            {profileOpen && (
-                <MyProfileModal
-                    onClose={() => setProfileOpen(false)}
-                    rank={rankOf(viewerRank, role)}
-                />
-            )}
+            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
 
             <GlobalSearch
                 isOpen={searchOpen}
@@ -277,7 +279,11 @@ export default function ControlPanel() {
                     <EmptyState
                         icon={<AlertTriangle size={20} aria-hidden="true" />}
                         title="Панель відкрито, але жоден розділ вам не доступний"
-                        description={`Право «Відкриває панель керування» відчиняє двері, а кожен розділ за ними відкриває окреме право: ${NAV.map((item) => item.label).join(', ')}. Попросіть директора додати потрібне право вашій посаді.`}
+                        description={`Право «Відкриває панель керування» відчиняє двері, а кожен розділ за ними відкриває окреме право: ${NAV.filter(
+                            (item: NavItem) => item.permission,
+                        )
+                            .map((item) => item.label)
+                            .join(', ')}. Попросіть директора додати потрібне право вашій посаді.`}
                     />
                 </Card>
             )}
@@ -360,6 +366,17 @@ export default function ControlPanel() {
                         focusWorkerId={focusWorkerId}
                     />
                 )}
+            </TabPanel>
+            {/* «Розподіл» («И-6e»): the board itself, without its page's top
+                bar. «Відкрити картку» opens «Люди» here instead of reloading
+                the panel through `?worker=`. */}
+            <TabPanel id="personnel" active={activeTab}>
+                <Suspense fallback={<Skeleton lines={8} />}>
+                    <PersonnelBoard
+                        embedded
+                        onOpenCard={(workerId) => goToHit({ section: 'people', workerId })}
+                    />
+                </Suspense>
             </TabPanel>
             <TabPanel id="payments" active={activeTab}>
                 <PaymentsTab

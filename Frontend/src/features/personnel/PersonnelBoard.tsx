@@ -65,6 +65,13 @@ const NO_MARKS: LiveAttendanceRow[] = [];
 /** Where the camera starts on an empty board: the first cell in the corner. */
 const START_VIEW: HallView = { x: -GRID, y: -GRID, scale: 1 };
 
+interface BoardProps {
+    /** Inside the control panel: no top bar, the canvas sized to the panel. */
+    embedded?: boolean;
+    /** «Відкрити картку» handled by the panel rather than by a page change. */
+    onOpenCard?: (workerId: number) => void;
+}
+
 /** The board as it stands on this screen, and the version it was drawn over. */
 interface Draft {
     base: number;
@@ -84,15 +91,20 @@ interface Draft {
  * screen shows the server's board — so a board somebody else saved arrives by
  * itself on the next poll. A save over a newer board is refused with the
  * saver's name, and nothing more is sent until the newer one is loaded.
+ *
+ * Two homes since «И-6e» (16.10.2026): the section «Розподіл» of the control
+ * panel (`embedded` — the panel's chrome stands around it, so the page's own
+ * top bar and its link back are not drawn), and its own route `/personnel`
+ * for a link straight to it.
  */
-export default function PersonnelBoard() {
+export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardProps = {}) {
     const { isLoading, isReady, rank, role, permissions } =
         useManagementSession('access_control_panel');
 
-    if (isLoading || !isReady) return <FullScreenLoader />;
+    if (isLoading || !isReady) return embedded ? <Skeleton lines={8} /> : <FullScreenLoader />;
     if (rankOf(rank, role) < SUPERVISOR_RANK) {
         return (
-            <Page>
+            <Page embedded={embedded}>
                 <p role="alert" className="m-0 p-4 text-sm text-ink">
                     {BOARD_REFUSAL}
                 </p>
@@ -101,10 +113,24 @@ export default function PersonnelBoard() {
     }
     // Rank 5 and up hold the roster's right by the bundle rule; a custom bundle
     // without it gets the board without the marks rather than a 403 a minute.
-    return <BoardScreen seesAttendance={permissions.includes('view_all_logs')} />;
+    return (
+        <BoardScreen
+            seesAttendance={permissions.includes('view_all_logs')}
+            embedded={embedded}
+            {...(onOpenCard && { onOpenCard })}
+        />
+    );
 }
 
-function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
+function BoardScreen({
+    seesAttendance,
+    embedded,
+    onOpenCard,
+}: {
+    seesAttendance: boolean;
+    embedded: boolean;
+    onOpenCard?: (workerId: number) => void;
+}) {
     const queryClient = useQueryClient();
     const board = useQuery({
         queryKey: personnelKeys.board(),
@@ -298,7 +324,7 @@ function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
 
     if (board.isError && !doc) {
         return (
-            <Page>
+            <Page embedded={embedded}>
                 <div
                     role="alert"
                     className="flex flex-col items-start gap-3 p-4 text-sm text-danger"
@@ -313,7 +339,7 @@ function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
     }
     if (!doc) {
         return (
-            <Page>
+            <Page embedded={embedded}>
                 <div className="p-4">
                     <Skeleton lines={8} />
                 </div>
@@ -342,11 +368,13 @@ function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
             onRemove={remove}
             onRestack={(id, where) => change((current) => restack(current, id, where))}
             onDone={closePanel}
+            {...(onOpenCard && { onOpenCard })}
         />
     ) : null;
 
+    const saveLine = <SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />;
     return (
-        <Page status={<SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />}>
+        <Page embedded={embedded} status={embedded ? undefined : saveLine}>
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
                 <Button
                     size="sm"
@@ -388,6 +416,9 @@ function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
                         Явку на сьогодні не прочитано: {stationErrorText(marks.error)}
                     </span>
                 )}
+                {/* No top bar inside the panel: what the server holds is said
+                    at the end of the tools instead. */}
+                {embedded && <span className="ml-auto text-xs text-ink-muted">{saveLine}</span>}
             </div>
 
             {stale && (
@@ -489,7 +520,31 @@ function BoardScreen({ seesAttendance }: { seesAttendance: boolean }) {
     );
 }
 
-function Page({ status, children }: { status?: ReactNode; children: ReactNode }) {
+/**
+ * The board's frame. On its own route, the whole screen under a top bar with
+ * the way back to the panel and the save line. Inside the panel («И-6e»), a
+ * box filling what the panel's chrome leaves of the screen: the top bar (57px
+ * from `md`; ≈ 124px below it, with the role line and the section strip) and
+ * the content padding (32px, 48px from `lg`) — 6rem, 10rem and 7rem leave a
+ * few pixels to spare. Below `lg` the plan and the inspector stack, so the box
+ * only starts at that height and grows with the inspector, as the page does.
+ */
+function Page({
+    status,
+    embedded = false,
+    children,
+}: {
+    status?: ReactNode;
+    embedded?: boolean;
+    children: ReactNode;
+}) {
+    if (embedded) {
+        return (
+            <div className="flex min-h-[calc(100dvh-10rem)] flex-col overflow-hidden rounded-lg border border-line bg-canvas text-ink md:min-h-[calc(100dvh-6rem)] lg:h-[calc(100dvh-7rem)] lg:min-h-[28rem]">
+                {children}
+            </div>
+        );
+    }
     return (
         <div className="flex h-dvh flex-col bg-canvas text-ink">
             <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line bg-surface px-4 py-3">

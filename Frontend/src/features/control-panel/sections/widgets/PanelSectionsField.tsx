@@ -3,6 +3,15 @@ import { NAV } from '@/features/control-panel/nav';
 import PermissionMatrix from './PermissionMatrix';
 import { SECTIONS_OPEN_FROM_RANK } from './panelSections';
 
+/**
+ * The sections a list can name: the ones behind a right. A section behind a
+ * rank («Розподіл», «И-6e») opens from rank 5, and a list exists only below
+ * it — a tick for it would be a switch on a door that stays shut.
+ */
+const LISTABLE = NAV.filter(
+    (item): item is Extract<(typeof NAV)[number], { permission: string }> => 'permission' in item,
+);
+
 interface PanelSectionsFieldProps {
     /** null — every section the rights open; a list — those and no others. */
     value: string[] | null;
@@ -53,7 +62,7 @@ export default function PanelSectionsField({
     }
 
     const opens = (permission: string) => granted.includes(permission);
-    const openedNow = NAV.filter((item) => opens(item.permission));
+    const openedNow = LISTABLE.filter((item) => opens(item.permission));
 
     return (
         <div className="border-t border-line pt-4">
@@ -77,7 +86,7 @@ export default function PanelSectionsField({
             {value !== null && (
                 <div className="mt-3">
                     <PermissionMatrix
-                        rows={NAV.map((item) => ({
+                        rows={LISTABLE.map((item) => ({
                             code: item.id,
                             label: item.label,
                             checked: value.includes(item.id),
@@ -89,7 +98,7 @@ export default function PanelSectionsField({
                         onToggle={(id, next) =>
                             onChange(
                                 next
-                                    ? NAV.map((item) => item.id as string).filter(
+                                    ? LISTABLE.map((item) => item.id as string).filter(
                                           (existing) => existing === id || value.includes(existing),
                                       )
                                     : value.filter((existing) => existing !== id),

@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -81,6 +82,24 @@ vi.mock('@/features/control-panel/sections/widgets/AuditTab', () => ({ default: 
 vi.mock('@/features/control-panel/sections/InstructionsTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/SystemTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/OrdersTab', () => ({ default: () => null }));
+// «Розподіл» («И-6e»): the board says how it was mounted and hands back the
+// one call the panel gives it.
+vi.mock('@/features/personnel/PersonnelBoard', () => ({
+    default: ({
+        embedded,
+        onOpenCard,
+    }: {
+        embedded?: boolean;
+        onOpenCard?: (workerId: number) => void;
+    }) => (
+        <div>
+            <p>personnel-board:{embedded ? 'embedded' : 'page'}</p>
+            <button type="button" onClick={() => onOpenCard?.(31)}>
+                open-card-31
+            </button>
+        </div>
+    ),
+}));
 
 /** What check-session answers for whoever opened the panel. */
 function withSession(
@@ -89,6 +108,7 @@ function withSession(
     sections: string[] | null = null,
     askedAboutTrials = false,
     isExternal = false,
+    rank = 4,
 ) {
     vi.mocked(useManagementSession).mockReturnValue({
         isLoading: false,
@@ -97,7 +117,7 @@ function withSession(
         fullName: isExternal ? 'Партнер Із Дніпра' : 'Груп Лідер',
         isExternal,
         role: 'post_12',
-        rank: 4,
+        rank,
         roleLabel: 'Груп лідер',
         permissions,
         printFor,
@@ -317,5 +337,52 @@ describe('ControlPanel opened for one person', () => {
         render(<ControlPanel />);
 
         expect(screen.queryByText(/people-tab:/)).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Розподіл» («И-6e»): the personnel board as a section, opened by rank and
+ * not by a right — the shift lead (5) and up. A tab remembered by somebody
+ * below falls back like any section the session cannot see.
+ */
+describe('ControlPanel and «Розподіл»', () => {
+    const rights = ['access_control_panel', 'view_all_logs'];
+    const remember = (tab: string) =>
+        window.localStorage.setItem('director_active_tab', JSON.stringify(tab));
+
+    it('offers the section right of «Люди» from rank 5 and draws the board inside', async () => {
+        remember('personnel');
+        withSession(rights, 'nobody', null, false, false, 5);
+        render(<ControlPanel />);
+
+        const labels = within(screen.getByRole('list', { name: 'Розділи' }))
+            .getAllByRole('listitem')
+            .map((item) => item.textContent);
+        expect(labels.indexOf('Розподіл')).toBe(labels.indexOf('Люди') + 1);
+        expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
+    });
+
+    it('opens «Люди» on the person when the board asks for his card', async () => {
+        const user = userEvent.setup();
+        remember('personnel');
+        withSession(rights, 'nobody', null, false, false, 5);
+        render(<ControlPanel />);
+
+        await user.click(await screen.findByRole('button', { name: 'open-card-31' }));
+
+        expect(screen.getByText('people-tab:31')).toBeInTheDocument();
+        expect(screen.queryByText('personnel-board:embedded')).not.toBeInTheDocument();
+    });
+
+    it('is absent at rank 4, and a remembered «Розподіл» falls back to the first section', () => {
+        remember('personnel');
+        withSession(rights, 'nobody', null, false, false, 4);
+        render(<ControlPanel />);
+
+        expect(
+            within(screen.getByRole('list', { name: 'Розділи' })).queryByText('Розподіл'),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText(/personnel-board/)).not.toBeInTheDocument();
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
     });
 });

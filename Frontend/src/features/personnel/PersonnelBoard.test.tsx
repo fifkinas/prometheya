@@ -105,7 +105,7 @@ const marked = (
     ],
 });
 
-function renderBoard() {
+function renderBoard(props: { embedded?: boolean; onOpenCard?: (workerId: number) => void } = {}) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -114,7 +114,7 @@ function renderBoard() {
             <QueryClientProvider client={client}>{children}</QueryClientProvider>
         </MemoryRouter>
     );
-    return render(<PersonnelBoard />, { wrapper });
+    return render(<PersonnelBoard {...props} />, { wrapper });
 }
 
 beforeEach(() => {
@@ -154,6 +154,60 @@ describe('PersonnelBoard and its door', () => {
             screen.getByRole('application', { name: /Дошка розподілу персоналу/ }),
         ).toBeInTheDocument();
         expect(screen.getByText('Зберігається сама після кожної зміни')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Розподіл» in the control panel («И-6e»): the panel's chrome stands around
+ * the board, so the page's own top bar and its way back are not drawn — and
+ * the save line moves into the tools.
+ */
+describe('PersonnelBoard inside the control panel', () => {
+    it('draws no back link and no page heading, and still says what is saved', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        renderBoard({ embedded: true });
+
+        expect(
+            await screen.findByRole('application', { name: /Дошка розподілу персоналу/ }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Панель керування' })).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('heading', { name: 'Розподіл персоналу' }),
+        ).not.toBeInTheDocument();
+        expect(screen.getByText('Зберігається сама після кожної зміни')).toBeInTheDocument();
+    });
+
+    it('draws both on its own page', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        renderBoard();
+
+        await screen.findByRole('application', { name: /Дошка розподілу персоналу/ });
+        expect(screen.getByRole('link', { name: 'Панель керування' })).toHaveAttribute(
+            'href',
+            '/control-panel',
+        );
+        expect(screen.getByRole('heading', { name: 'Розподіл персоналу' })).toBeInTheDocument();
+    });
+
+    it('hands «Відкрити картку» to the panel instead of a link', async () => {
+        signIn(6);
+        const onOpenCard = vi.fn();
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
+        const { container } = renderBoard({ embedded: true, onOpenCard });
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
+        );
+        const target = container.querySelector('[data-hall-item="person-1"]');
+        if (!target) throw new Error('no card');
+        fireEvent.pointerDown(target, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+        fireEvent.pointerUp(target, { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+
+        expect(screen.queryByRole('link', { name: 'Відкрити картку' })).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Відкрити картку' }));
+        expect(onOpenCard).toHaveBeenCalledWith(1);
     });
 });
 

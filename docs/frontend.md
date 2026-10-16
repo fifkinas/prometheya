@@ -342,6 +342,16 @@ one feature.
   `undefined` both draw nothing — a badge reading «0» is a screen asking to be
   visited about nothing — and the accessible name carries the number, since the
   pill itself is `aria-hidden`.
+- **`NavItem.minRank`** («И-6e», 16.10.2026) hides a section below a rung of the
+  ladder, whatever is ticked: «Розподіл», the personnel board, opens from
+  `SUPERVISOR_RANK` the way its routes do (`RequireRank(5)`). One predicate,
+  `nav.opensSection(item, permissions, allowed, rank)`, decides for the panel
+  (`ControlPanel`'s `visibleNav`, the rank from `rankOf(viewerRank, role)`) and
+  for the dossier (`sectionsFor(…, rights.rank)`); without a rank a rank-gated
+  section is left out, never named for somebody it would refuse. A remembered
+  `director_active_tab` of `personnel` below rank 5 falls back to the first
+  visible section like any other hidden tab, and `PanelSectionsField` never
+  offers it — a bundle's list exists only below rank 5.
 
 ## What belongs to the account and what belongs to the browser
 
@@ -350,6 +360,9 @@ one feature.
 бригадира и в панели управления»; the dialog is already mounted in all three
 shells, so a tab here is a settings screen in the control panel, in HR and in
 the foreman's panel at once, with nothing routed and nothing duplicated.
+The dialog takes `onClose` and nothing else: the door to «Розподіл персоналу»
+that ended the «me» tab from rank 5 (И-6, 09.10.2026) left with its `rank`
+prop in «И-6e» (16.10.2026) and is the panel's section «Розподіл» now.
 
 The tab holds two sections and the split between them is the point.
 
@@ -1085,8 +1098,9 @@ Built as «Ч-2» and «Ч-3» on 16.10.2026.
   `groups` and draws each row under the heading its `group` names, in the
   server's order (`PERMISSION_GROUPS`, `core/permissions.py`): «Явка і
   кабінет», «Панель бригадира», «Панель керування» (the door first, then the
-  sections in `nav.ts` order, and «Розподіл» as an information row — it opens by
-  post, from «Керівник зміни» up, not by a switch), «Дії над людьми», «Лише
+  sections in `nav.ts` order, and «Розподіл» as an information row — the
+  section of that name opens by post, from «Керівник зміни» up, not by a
+  switch), «Дії над людьми», «Лише
   програміст». Each heading says in one sentence what its rights open. The
   person's card, «Системні ролі» (`RoleBundleModal`) and «Права посади»
   (`PostRightsModal`) all read `all_permissions` / `permission_groups` from
@@ -1294,7 +1308,7 @@ Three steps are the exception and are sanitized back to `QR_SCAN` on load. `PRIN
 
 **`/hall` («О-5», 26.09.2026) is an ordinary signed-in route too**: the page gates itself on `view_production` through `useManagementSession`, arranges only for `manage_production`, and is not in `UNATTENDED_ROUTES` — the hall plan is looked at by a person at a desk or a tablet in hand, never left running on a wall. The plan is SVG with pointer events, not dnd-kit: it is a camera over coordinates, and a kit that moves DOM boxes would have to be told the zoom at every step (`features/hall/HallCanvas.tsx`); the arithmetic — snap, codes, fit, stacking — is `features/hall/hallCodes.ts` with no React in it. What the page does is in `docs/stations.md`, «The hall plan».
 
-**`/personnel` («И-6», 09.10.2026) is the hall's canvas with another document on it.** The page (`features/personnel/PersonnelBoard.tsx`) gates itself on the session's rank — below `SUPERVISOR_RANK` it says the server's own sentence and asks nothing — and is opened from the bottom of «Мій профіль». It draws through `HallCanvas`, generic over `CanvasItem` since И-6b: `renderItem` draws a kind as HTML in a `<foreignObject>` under a transparent grab rectangle, so pan, pinch, drag and resize stay one piece of code; `label` and `idPrefix` keep two canvases' SVG ids apart; `onRemove` is Delete or Backspace while the plan has the focus. A frame is drawn under every card whatever its `z` (`hallCodes.drawingOrder`, `BACKGROUND_KINDS`): a frame brought forward would lay its grab area over the cards inside it. Words and cells are edited in the inspector beside the plan (under it on a phone), never on the canvas — a tap on a card is a selection and a drag a move on every device. **The board saves itself, the first canvas here that does:** `boardAutosave.ts` is a plain controller with no React in it — 1,5 s after the last change, at least 3 s between saves, one request on the wire and one queued; a 409 (`stale_version`) stops it until «Завантажити нову версію»; a hidden tab and leaving the page flush. While nothing waits, the screen shows the server's board, so another keeper's save arrives on the next 30-second poll. «У рамці: N» and each card's mark for today are computed on the client and never stored — `personnelCodes.frameCounts` counts the person cards whose centre lies inside, `attendanceLine` words `resolveAttendanceStatus` the way the roster does, with the roster's own «Показати чернетки»; the marks are read again once a minute. `?worker=<id>` on `/control-panel` opens that person in «Люди» once, read from `window.location` as the panel mounts — the panel's tests render it without a router.
+**`/personnel` («И-6», 09.10.2026) is the hall's canvas with another document on it.** The page (`features/personnel/PersonnelBoard.tsx`) gates itself on the session's rank — below `SUPERVISOR_RANK` it says the server's own sentence and asks nothing. Since «И-6e» (16.10.2026) it is a section of the control panel, «Розподіл», right after «Люди» (`NavItem.minRank`): `<PersonnelBoard embedded onOpenCard>` drops the page's top bar and its link back, says the save line at the end of the tools, and sizes itself to what the panel's chrome leaves of the screen (`min-h-[calc(100dvh-10rem)]`, `md:` 6rem, `lg:h-[calc(100dvh-7rem)]` — the top bar, the phone's section strip and the content padding, measured); «Відкрити картку» there is a button that opens «Люди» on the person in place, and the tab's unmount flushes the autosave. The route `/personnel` stays, unchanged, for a link straight to the board; the profile no longer links it. It draws through `HallCanvas`, generic over `CanvasItem` since И-6b: `renderItem` draws a kind as HTML in a `<foreignObject>` under a transparent grab rectangle, so pan, pinch, drag and resize stay one piece of code; `label` and `idPrefix` keep two canvases' SVG ids apart; `onRemove` is Delete or Backspace while the plan has the focus. A frame is drawn under every card whatever its `z` (`hallCodes.drawingOrder`, `BACKGROUND_KINDS`): a frame brought forward would lay its grab area over the cards inside it. Words and cells are edited in the inspector beside the plan (under it on a phone), never on the canvas — a tap on a card is a selection and a drag a move on every device. **The board saves itself, the first canvas here that does:** `boardAutosave.ts` is a plain controller with no React in it — 1,5 s after the last change, at least 3 s between saves, one request on the wire and one queued; a 409 (`stale_version`) stops it until «Завантажити нову версію»; a hidden tab and leaving the page flush. While nothing waits, the screen shows the server's board, so another keeper's save arrives on the next 30-second poll. «У рамці: N» and each card's mark for today are computed on the client and never stored — `personnelCodes.frameCounts` counts the person cards whose centre lies inside, `attendanceLine` words `resolveAttendanceStatus` the way the roster does, with the roster's own «Показати чернетки»; the marks are read again once a minute. `?worker=<id>` on `/control-panel` opens that person in «Люди» once, read from `window.location` as the panel mounts — the panel's tests render it without a router.
 
 **«Потік» reads the racks by age and finds a pack («П-2», 26.09.2026).** `StageWipCard` names the three rack columns by what they wait for (`rackWords.ts`) and makes each count a button into `RackSheet` (one `Modal`, bottom sheet on a phone, the list and a pack's history in the same sheet with «До стелажа» — never a dialog on a dialog). `FindUnitCard` sits above the board's own loading and error states, so a pack can be looked up while the board fails; text becomes a serial only through `readSerial` (`features/workplace/scannedCode.ts`). `UnitTimeline` is the one drawing of a pack's history, used by both. Ages are words, not durations (`rackAge.ts`: «менше години», «5 год», «3 дн»).
 

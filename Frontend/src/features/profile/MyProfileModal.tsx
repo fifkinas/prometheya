@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Skeleton, TabPanel, Tabs, useToast } from '@/components/ui';
 import { emailError, firstError, normalizePhone, phoneError } from '@/lib/validators';
-import { getRoleLabel, SUPERVISOR_RANK } from '@/lib/roles';
+import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
 import NotificationsPanel from './NotificationsPanel';
 import SettingsPanel from './SettingsPanel';
@@ -36,21 +35,19 @@ import SettingsPanel from './SettingsPanel';
  * («К-N17», 11.09.2026) joined on exactly that argument: what the phone in
  * somebody's pocket is allowed to do is a question about themselves, and the
  * foreman whose evening it interrupts opens this modal on a tablet.
+ *
+ * The door to «Розподіл персоналу» stood at the bottom of the «me» tab from
+ * 09.10.2026 («И-6»). Since «И-6e» (16.10.2026) it is a section of the control
+ * panel, «Розподіл», right of «Люди», for rank 5 and up — the owner's words:
+ * «нужно отдельный раздел, перенеси кнопку». Nothing of the board is left here.
  */
 type Tab = 'me' | 'devices' | 'notifications' | 'settings';
 
 interface MyProfileModalProps {
     onClose: () => void;
-    /**
-     * The viewer's rank, from the control panel. From rank 5 the «me» tab ends
-     * with the door to «Розподіл персоналу» («И-6»: the owner put it at the
-     * bottom of the profile). The other screens that mount this modal leave
-     * it out — nobody of that rank lands on them.
-     */
-    rank?: number;
 }
 
-export default function MyProfileModal({ onClose, rank }: MyProfileModalProps) {
+export default function MyProfileModal({ onClose }: MyProfileModalProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
 
@@ -231,22 +228,6 @@ export default function MyProfileModal({ onClose, rank }: MyProfileModalProps) {
                                 Порожні телефон і пошта — теж відповідь. Контакти потрібні, щоб
                                 увійти з власного телефона і щоб з вами зв'язалися.
                             </p>
-
-                            {rank !== undefined && rank >= SUPERVISOR_RANK && (
-                                <div className="flex flex-col gap-1 border-t border-line pt-4">
-                                    <Link
-                                        to="/personnel"
-                                        onClick={onClose}
-                                        className="inline-flex min-h-11 items-center self-start text-sm font-semibold text-accent underline-offset-4 hover:underline md:min-h-0"
-                                    >
-                                        Розподіл персоналу
-                                    </Link>
-                                    <p className="m-0 text-xs text-ink-subtle">
-                                        Дошка для керівника зміни, директора й програміста: люди,
-                                        рамки, тексти, таблиці.
-                                    </p>
-                                </div>
-                            )}
                         </div>
                     )}
                 </TabPanel>
