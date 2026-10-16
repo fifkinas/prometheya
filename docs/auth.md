@@ -1886,6 +1886,38 @@ Three conditions, and all of them must hold:
   Turning it off for one person takes the card away and leaves everything else
   alone.
 
+**Where the switch starts is the post** («Ч-1», 16.10.2026; the owner's voice
+note of 15.10). `SELF_MARK_DEFAULT_POSTS` in `services/self_attendance.py` —
+`senior_solderer`, `senior_welder`, `group_leader` — start with it on; every
+other post starts with it off, the shift lead, HR, the brigadier (`sub_admin`)
+and the line included («изначально нельзя», «все остальные»). One predicate,
+`default_can_mark_self(post_code)`, and `follow_post_default(worker, post)`
+sets it and returns the journal fragment only when the value moved. Three
+writers read it: `create_worker_manually` (a new card), the post change in
+`update_worker_profile` (the NEW post's default, right after
+`apply_post_rights`; the existing «може відмічати себе: Так/Ні» line is written
+only on a change, and a value the same save sends is applied later and wins),
+the trainee promotion (`trainee_promotions._apply_promotion`, because
+`apply_post_rights` moves the bundle and nothing on the row), and «Повернути
+права посади» (`admin_rights.apply_post_base`, which names the switch in its
+journal line when it moved). The switch alone does not make that button
+appear — `has_custom_rights` still counts the bundle and the two arrays — the
+deviation is visible instead beside the switch, «За посадою: увімкнено /
+вимкнено», from `self_mark_default` on the staff row. It is a default, not a
+rule: the rank floor and the `hr` exclusion above still decide whether the
+switch means anything, and live rows are untouched by the deploy — the shift
+lead and HR keep what `d4a8f2c6e917` gave them (the owner's answer of
+07.10.2026).
+
+The cards that reached the three posts before the deploy are found by
+`scripts/apply_self_mark_defaults.py`: dry run by default, it prints the live
+rows on those posts whose switch is off, names masked as `<ПІБ>`;
+`--apply` turns them on in one transaction with one «Профіль» line per person,
+actor «Скрипт «Ч-1»». Nothing on another post is read. On the plant on
+16.10.2026 every live senior and the group leader already held true, so the
+script answers 0 there; it exists for a row that turns up later. Tests:
+`test_self_attendance.py`, `test_post_change_rights.py`, `test_staff_rows.py`.
+
 An exported day is refused like every other timesheet write
 (`assert_day_not_exported`, `ShiftStateError`), the mark lands in «Журнал дій»
 as `action_type="Явка"`, and the row is written by the same

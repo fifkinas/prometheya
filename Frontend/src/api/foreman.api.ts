@@ -226,6 +226,13 @@ export const SessionCheckSchema = z.object({
     // Present only on success; the error answer carries `detail` instead.
     worker_id: z.string().optional(),
     full_name: z.string().optional(),
+    /**
+     * The sticker series the person's own post suggests («Ч-4») — the same
+     * value `print_role` carries on a roster row. The «Друк» tab prefills
+     * «Роль» from it when the holder picks his own «Я — …» row. Absent or null:
+     * the post is silent, and the person chooses.
+     */
+    print_role: z.enum(['solderer', 'welder']).nullable().optional(),
     role: z.string().optional(),
     permissions: z.array(z.string()).optional(),
     detail: z.string().optional(),

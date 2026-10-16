@@ -7,14 +7,16 @@ export claims `closed` shifts and nothing else (services/export_job.py), so a
 manager's day left in a draft nobody submits is a day that is never paid.
 """
 
+import uuid
+
 import pytest
 from fastapi import BackgroundTasks
 from sqlalchemy import select
 
 from core.errors import ForbiddenError, ShiftStateError
 from core.schemas import AttendanceItem, AttendanceUpdate, SyncShiftRequest
-from core.timeutils import today_kyiv
-from database.models import AdminActionLog, Attendance, Shift
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import AdminActionLog, Attendance, Shift, WorkerJournalEntry
 from services import self_attendance
 from services.foreman_service import get_or_create_shift, process_offline_sync, reopen_shift
 
@@ -394,3 +396,196 @@ async def test_the_route_refuses_a_line_worker_with_a_sentence_he_can_act_on(
 
     assert refused.status_code == 403, refused.text
     assert "зверніться до керівництва" in refused.json()["detail"]
+
+
+# ── «Ч-1»: the switch follows the post ──────────────────────────────────────
+#
+# The owner, 15.10.2026: a new senior solderer, senior welder or group leader
+# starts with «Може відмічати себе» on; everybody else — the shift lead, HR,
+# the brigadier, the line — starts with it off. The rule is one frozenset in
+# `self_attendance`; what is pinned here is that every door onto a post reads
+# it, and that the repair script touches exactly the rows it names.
+
+
+class _NewCard:
+    """What the router's payload looks like to `create_worker_manually`."""
+
+    def __init__(self, full_name: str, specialization: str | None, phone: str | None = None):
+        self.full_name = full_name
+        self.specialization = specialization
+        self.phone = phone
+        self.email = None
+        self.unique_code = None
+        self.starts_on = None
+
+
+def test_the_default_is_the_three_posts_the_owner_named():
+    on = {"senior_solderer", "senior_welder", "group_leader"}
+    off = {"shift_supervisor", "hr_manager", "solderer", "welder", "sub_admin", "director"}
+
+    assert on == self_attendance.SELF_MARK_DEFAULT_POSTS
+    assert all(self_attendance.default_can_mark_self(code) for code in on)
+    assert not any(self_attendance.default_can_mark_self(code) for code in off)
+    # No post at all is «Працівник», the line.
+    assert self_attendance.default_can_mark_self(None) is False
+
+
+@pytest.mark.parametrize(
+    ("post", "expected"),
+    [
+        ("senior_solderer", True),
+        ("senior_welder", True),
+        ("group_leader", True),
+        ("shift_supervisor", False),
+        ("hr_manager", False),
+        ("solderer", False),
+        ("director", False),
+        (None, False),
+    ],
+)
+async def test_a_new_card_starts_with_its_posts_default(db, make_worker, post, expected):
+    from services.admin_people import create_worker_manually
+
+    registrar = await make_worker("programmer")
+    suffix = str(post or "none").replace("_", " ").title().replace(" ", "")
+    # A phone on every card: a password post refuses a card nobody could sign in to.
+    phone = f"+38050{uuid.uuid4().int % 10_000_000:07d}"
+
+    card = await create_worker_manually(
+        db, _NewCard(f"Новий {suffix}", post, phone=phone), registrar
+    )
+
+    assert card.can_mark_self is expected
+
+
+async def test_hr_stays_refused_with_the_switch_on_whatever_its_post_says(db, make_worker):
+    """The default never widens `may_mark_self`: the exclusion still decides."""
+    hr = await make_worker("hr", specialization="hr_manager", can_mark_self=True)
+
+    assert self_attendance.self_mark_is_offered(hr) is False
+    with pytest.raises(ForbiddenError):
+        await self_attendance.mark_own_attendance(db, hr, mark())
+
+
+async def test_a_trainee_promoted_onto_a_senior_post_gets_the_switch(db, make_worker):
+    """`apply_post_rights` moves the bundle only, so the promotion sets the switch itself."""
+    from types import SimpleNamespace
+
+    from services import trainee_promotions
+
+    boss = await make_worker("super_admin")
+    trainee = await make_worker("worker", specialization="trainee", can_mark_self=False)
+    promotion = SimpleNamespace(
+        worker_id=trainee.id,
+        qualifying_days=5,
+        ended_on=today_kyiv(),
+        resolved_at=None,
+        resolved_by_id=None,
+        resolved_by_name=None,
+        chosen_spec=None,
+        outcome=None,
+    )
+
+    await trainee_promotions._apply_promotion(
+        db, promotion, "senior_solderer", actor=boss, actor_name=boss.full_name
+    )
+
+    assert trainee.specialization == "senior_solderer"
+    assert trainee.can_mark_self is True
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(AdminActionLog.action_type == "Посади")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert any(
+        trainee.full_name in line and line.endswith("може відмічати себе: Так") for line in lines
+    )
+
+
+def _load_script():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[2] / "scripts" / "apply_self_mark_defaults.py"
+    spec = importlib.util.spec_from_file_location("apply_self_mark_defaults", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _seeded_cards(make_worker):
+    """One row the script must flip and five it must leave exactly as they are."""
+    return {
+        "flip": await make_worker(
+            "senior",
+            specialization="senior_solderer",
+            can_mark_self=False,
+            full_name="Сеньйор Вимкнений",
+        ),
+        "already_on": await make_worker(
+            "senior", specialization="senior_welder", can_mark_self=True
+        ),
+        "archived": await make_worker(
+            "senior",
+            specialization="group_leader",
+            can_mark_self=False,
+            archived_at=now_kyiv(),
+        ),
+        # The live management of «Х-M» keeps true; the script never reads another post.
+        "shift_lead": await make_worker(
+            "shift_lead", specialization="shift_supervisor", can_mark_self=True
+        ),
+        "hr": await make_worker("hr", specialization="hr_manager", can_mark_self=True),
+        "solderer": await make_worker("worker", specialization="solderer", can_mark_self=False),
+    }
+
+
+async def test_the_defaults_script_dry_run_names_the_row_and_writes_nothing(db, make_worker):
+    cards = await _seeded_cards(make_worker)
+    script = _load_script()
+
+    found = await self_attendance.cards_below_post_default(db)
+
+    ids = {w.id for w in found}
+    assert cards["flip"].id in ids
+    assert ids.isdisjoint({c.id for k, c in cards.items() if k != "flip"})
+    await db.refresh(cards["flip"])
+    assert cards["flip"].can_mark_self is False
+    line = script.report_line(cards["flip"].id, cards["flip"].unique_code, "senior_solderer")
+    assert "<ПІБ>" in line and "Сеньйор" not in line and "Ні → Так" in line
+
+
+async def test_the_defaults_script_apply_flips_only_that_row_and_journals_it(db, make_worker):
+    cards = await _seeded_cards(make_worker)
+
+    flipped = await self_attendance.apply_post_defaults(db)
+
+    assert cards["flip"].id in {w.id for w in flipped}
+    for card in cards.values():
+        await db.refresh(card)
+    assert cards["flip"].can_mark_self is True
+    assert cards["already_on"].can_mark_self is True
+    assert cards["archived"].can_mark_self is False
+    assert cards["shift_lead"].can_mark_self is True
+    assert cards["hr"].can_mark_self is True
+    assert cards["solderer"].can_mark_self is False
+
+    journal = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry.details).where(
+                    WorkerJournalEntry.worker_id == cards["flip"].id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert journal == ["Змінено профіль 'Сеньйор Вимкнений': може відмічати себе: Так"]
+    # A second run finds nothing: the script is safe to run twice.
+    assert cards["flip"].id not in {w.id for w in await self_attendance.apply_post_defaults(db)}

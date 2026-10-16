@@ -70,13 +70,17 @@ const NO_TRADE =
     'Ділянку задає група на картці посади (Огляд → Посади): посада веде посади ' +
     'своєї групи нижчого рівня. Попросіть директора вказати групу або додати ' +
     'вашій посаді право «Веде всіх працівників: явка і друк за всіх».';
-const SELF_PRINT = 'Етикетку собі друкують у кабінеті: вкладка «Друк» → «Друк етикетки».';
+// «Ч-4» retired the third sentence, «Етикетку собі друкують у кабінеті…»: the
+// holder's own row is on this form now, whatever his reach.
 
 export default function PrintPanel({
     foremanCode,
     permissions = [],
     printFor = 'nobody',
+    selfName = '',
+    selfPrintRole = null,
 }: {
+    /** The holder's own payroll number — the session's `worker_id`. */
     foremanCode: string;
     // From the session, never from a role name on the client: gating on roles
     // here is what once locked the director out of a panel built for them.
@@ -91,9 +95,22 @@ export default function PrintPanel({
      * nothing rather than offering a list of names the print route refuses.
      */
     printFor?: PrintFor;
+    /**
+     * The holder's own name, from the session («Ч-4»). With it the worker form
+     * always starts with his own row, «Я — …», regardless of the switch
+     * «Може відмічати себе» and of `printFor`: the roster drops him unless
+     * that switch is on, and a senior who solders beside his people prints his
+     * own stickers too.
+     * The print route admits oneself always. Empty — a caller not taught to
+     * pass it — draws no such row.
+     */
+    selfName?: string;
+    /** The sticker series his own post suggests, as `print_role` on a roster row. */
+    selfPrintRole?: PrintRole | null;
 }) {
     const toast = useToast();
     const canPrintForOthers = printFor !== 'nobody';
+    const self = foremanCode && selfName ? { code: foremanCode, fullName: selfName } : null;
     // No roster request at all when nobody may be printed for: the route is
     // gated on `submit_reports`, which such a bundle may well hold, so it
     // would answer with the plant's names and payroll numbers for a screen
@@ -105,16 +122,25 @@ export default function PrintPanel({
     const [tab, setTab] = useState<PrintTab>('worker');
 
     // --- Worker labels ---
-    const [targetCode, setTargetCode] = useState('');
-    const [role, setRole] = useState<PrintRole>('solderer');
+    // With nobody else to print for, his own row is the only choice, so it
+    // starts chosen and its sticker is on screen at once.
+    const selfOnly = !canPrintForOthers && self !== null;
+    const [targetCode, setTargetCode] = useState(selfOnly ? foremanCode : '');
+    const [role, setRole] = useState<PrintRole>(
+        selfOnly && selfPrintRole ? selfPrintRole : 'solderer',
+    );
     const [amount, setAmount] = useState('1');
     const [startFrom, setStartFrom] = useState('1');
     const [targetError, setTargetError] = useState<string | null>(null);
 
-    const picked = targetCode
-        ? workersQuery.data?.find((w) => w.unique_code === targetCode)
-        : undefined;
-    const hintedRole = printRoleOf(picked);
+    const pickedSelf = self !== null && targetCode === self.code;
+    const picked =
+        targetCode && !pickedSelf
+            ? workersQuery.data?.find((w) => w.unique_code === targetCode)
+            : undefined;
+    // His own row suggests from his own post, the way a picked row does.
+    const hintedRole = pickedSelf ? selfPrintRole : printRoleOf(picked);
+    const hasPick = pickedSelf || !!picked;
 
     // One request for both battery tabs. Its own route under
     // `print_labels`, not the director's catalogue — that one asks for
@@ -208,21 +234,28 @@ export default function PrintPanel({
                         Етикетки працівника
                     </h2>
 
-                    {!canPrintForOthers ? (
-                        <div className="flex flex-col gap-3">
-                            <p className="m-0 text-sm font-semibold text-ink">
-                                {permissions.includes('print_for_others') ? NO_TRADE : NO_RIGHT}
-                            </p>
-                            <p className="m-0 text-sm text-ink-muted">{SELF_PRINT}</p>
-                        </div>
+                    {!canPrintForOthers && !self ? (
+                        <p className="m-0 text-sm font-semibold text-ink">
+                            {permissions.includes('print_for_others') ? NO_TRADE : NO_RIGHT}
+                        </p>
                     ) : (
                         <>
-                            <p className="mb-5 text-sm text-ink-muted">
-                                Друк за працівника — без сканування QR-коду на планшеті.
-                            </p>
+                            {canPrintForOthers ? (
+                                <p className="mb-5 text-sm text-ink-muted">
+                                    Друк за працівника — без сканування QR-коду на планшеті.
+                                </p>
+                            ) : (
+                                // Why nobody else is on the list, under the one
+                                // row that is.
+                                <p className="mb-5 text-sm text-ink-muted">
+                                    {permissions.includes('print_for_others') ? NO_TRADE : NO_RIGHT}
+                                </p>
+                            )}
 
                             <form onSubmit={submitWorker} className="flex flex-col gap-4">
                                 <PrintTargetList
+                                    self={self}
+                                    showRoster={canPrintForOthers}
                                     workers={workersQuery.data}
                                     loadError={workersQuery.error ?? null}
                                     onRetry={() => void workersQuery.refetch()}
@@ -234,9 +267,14 @@ export default function PrintPanel({
                                         // through three welders must not carry
                                         // the second man's hand-changed role
                                         // onto the third.
-                                        const hinted = printRoleOf(
-                                            workersQuery.data?.find((w) => w.unique_code === code),
-                                        );
+                                        const hinted =
+                                            code === self?.code
+                                                ? selfPrintRole
+                                                : printRoleOf(
+                                                      workersQuery.data?.find(
+                                                          (w) => w.unique_code === code,
+                                                      ),
+                                                  );
                                         if (hinted) setRole(hinted);
                                     }}
                                     error={targetError}
@@ -252,7 +290,7 @@ export default function PrintPanel({
                                     value={role}
                                     onChange={(e) => setRole(e.target.value as PrintRole)}
                                     options={ROLES}
-                                    hint={roleHint(hintedRole, !!picked)}
+                                    hint={roleHint(hintedRole, hasPick)}
                                 />
 
                                 <div className="flex gap-3">

@@ -34,6 +34,7 @@ from core.role_registry import role_rank
 from core.schemas import AttendanceUpdate
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import AdminActionLog, Attendance, Shift, Worker
+from services import worker_journal
 from services.director_common import assert_day_not_exported
 from services.foreman_service import get_or_insert_shift, write_attendance_row
 
@@ -53,6 +54,43 @@ SELF_MARK_RANK = 1
 # HR keeps the calendar and the paperwork for everybody else, and their own
 # hours are entered the way any office worker's are, by whoever runs payroll.
 SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
+
+# The posts whose switch starts ON («Ч-1», the owner's voice note of
+# 15.10.2026): the two seniors and the group leader watch their people AND
+# work beside them, so their own row belongs in the list they look at from the
+# first day. Everybody else starts OFF — the shift lead and HR by his words
+# («изначально нельзя»), the brigadier and the line by «все остальные».
+#
+# Codes rather than a rank, for the reason the exclusion above is a code: the
+# line the owner drew does not follow rank (the group leader sits at 4, the
+# shift lead at 5, and only the first is on). A column on «Довідник посад» is
+# the step if a fourth post ever joins — three rows did not earn a migration.
+#
+# A default, not a rule: the switch stays a per-person setting the dossier
+# changes by hand, and `self_mark_is_offered` above still decides whether it
+# means anything at all.
+SELF_MARK_DEFAULT_POSTS = frozenset({"senior_solderer", "senior_welder", "group_leader"})
+
+
+def default_can_mark_self(post_code: str | None) -> bool:
+    """Whether a card on this post starts with «Може відмічати себе» on."""
+    return post_code in SELF_MARK_DEFAULT_POSTS
+
+
+def follow_post_default(worker: Worker, post_code: str | None) -> str | None:
+    """Set the switch to the post's default. No commit.
+
+    Returns the journal fragment — the same «може відмічати себе: Так/Ні» the
+    dossier's own save writes — when the value moved, and None when it was
+    already the default, so a caller journals a change and never a no-op.
+    Called by every act that lands a person on a post's base: the post change,
+    the trainee promotion and «Повернути права посади».
+    """
+    target = default_can_mark_self(post_code)
+    if bool(worker.can_mark_self) == target:
+        return None
+    worker.can_mark_self = target
+    return f"може відмічати себе: {'Так' if target else 'Ні'}"
 
 
 def self_mark_is_offered(worker: Worker) -> bool:
@@ -212,3 +250,59 @@ async def mark_own_attendance(
     logger.info("[ЯВКА] %s відмітив(ла) себе: %s", worker.full_name, spent)
 
     return _state(worker, *await _own_row(db, worker))
+
+
+# Who the repair below writes as, in both journals: a script the owner ran,
+# named so a reader of the card's «Журнал» does not look for a person.
+DEFAULTS_REPAIR_ACTOR = "Скрипт «Ч-1»"
+
+
+async def cards_below_post_default(db: AsyncSession) -> list[Worker]:
+    """Live cards on a default-on post whose switch is still off. Reads only.
+
+    The rows `default_can_mark_self` never reached: a senior or a group leader
+    created or moved onto the post before «Ч-1» was deployed. Only false → true
+    is a repair; a card on any other post that holds true is somebody's hand
+    (or the backfill of «Х-M» for the live management, the owner's answer
+    of 07.10.2026) and is not this script's business. Archived cards wait for the
+    day they come back, when the post change sets them anyway.
+    """
+    res = await db.execute(
+        select(Worker)
+        .where(
+            Worker.specialization.in_(SELF_MARK_DEFAULT_POSTS),
+            Worker.can_mark_self.is_(False),
+            Worker.archived_at.is_(None),
+        )
+        .order_by(Worker.id)
+    )
+    return list(res.scalars().all())
+
+
+async def apply_post_defaults(db: AsyncSession) -> list[Worker]:
+    """Turn the switch on for every card `cards_below_post_default` finds. Commits.
+
+    One journal line per person, the same «може відмічати себе: Так» the
+    dossier's own save writes, so the card's «Журнал» reads the repair the way
+    it reads a hand on the switch.
+    """
+    cards = await cards_below_post_default(db)
+    for worker in cards:
+        note = follow_post_default(worker, worker.specialization)
+        if note is None:
+            continue
+        line = f"Змінено профіль '{worker.full_name}': {note}"
+        db.add(
+            AdminActionLog(
+                admin_name=DEFAULTS_REPAIR_ACTOR, action_type="Профіль", description=line
+            )
+        )
+        worker_journal.record(
+            db,
+            worker_id=worker.id,
+            actor_name=DEFAULTS_REPAIR_ACTOR,
+            action_type="other",
+            details=line,
+        )
+    await db.commit()
+    return cards

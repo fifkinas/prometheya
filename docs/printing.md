@@ -383,6 +383,21 @@ management is off the senior's attendance roster too** — the owner: «стар
 day («Моя явка сьогодні»; `d4a8f2c6e917` switched `can_mark_self` on for every live management
 wearer), and a `LEAD_EVERYONE` holder — a foreman — still has them on his roster.
 
+**Oneself always, on every screen** («Ч-4», 16.10.2026; the owner, 15.10: «почему старший
+сейчас не может распечатать себе наклейку?»). The server never refused it —
+`assert_may_print_for` returns at once for one's own code, and `test_print_for_others.py`
+pins it — but the «Друк» tab of both panels (`PrintPanel`, mounted in the control panel and
+the foreman panel) drew its targets from `GET /foreman/workers`, the attendance roster, which
+drops the holder unless «Може відмічати себе» is on. A senior with the switch off had no row of
+his own and was sent to the phone. Now the worker form always starts with «Я — {ПІБ}» and his
+number, built from the session (`check-session` ships `worker_id`, `full_name` and, since
+«Ч-4», `print_role` — his own post's sticker series, prefilled into «Роль» exactly as a
+picked row's is). His own row in the roster, when the switch put him there, is left out so he
+is not offered twice. Without reach the form shows that row alone — the refusal sentence stays
+above it to say why nobody else is listed, and the roster is still never requested. The
+attendance roster itself is unchanged, and the phone cabinet (`CabinetPrintTargets`) already
+drew the own-labels form for everybody.
+
 **Л-1 carries no migration.** No table, no column, no constraint: there is no harness stage for
 it and no `CONSTRAINT_MESSAGES` line, and the stage count stays where К wave 1 left it. Nothing
 is missing — do not go looking for it.

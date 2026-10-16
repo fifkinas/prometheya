@@ -64,7 +64,7 @@ from services.admin_authority import has_supervisor_authority
 from services.admin_people import STEALTH_REFUSAL
 from services.admin_posts import trade_line_posts
 from services.photo_service import photo_versions
-from services.post_roles import post_trades
+from services.post_roles import post_trades, print_role_of
 from services.role_service import is_management_worker
 from services.spec_order import spec_priority_map, spec_rank
 from services.ws_manager import manager
@@ -389,6 +389,10 @@ async def check_session(
         # The root page fills its auth store from this answer after a password
         # login — without the name it cannot render the greeting dashboards.
         "full_name": worker.full_name,
+        # The sticker series the person's own post suggests («Ч-4»): the «Друк»
+        # tab draws its «Я — …» row from this answer, not from the roster, and
+        # prefills «Роль» from here exactly as `print_role` on a roster row does.
+        "print_role": await print_role_of(db, worker.specialization),
         "role": worker.system_role,
         # What that bundle is called. For the seven builtins the client has the
         # name already; for a post bundle it has nothing, and its caption for

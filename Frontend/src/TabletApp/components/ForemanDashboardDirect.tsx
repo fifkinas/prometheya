@@ -137,6 +137,8 @@ export default function ForemanDashboardDirect() {
             // Absent on an older bundle answering a newer server, and the
             // other way round; «nobody» is the honest reading of silence.
             printFor={data.print_for ?? 'nobody'}
+            selfName={data.full_name ?? ''}
+            selfPrintRole={data.print_role ?? null}
             // Same reading of silence: an older server that does not say
             // whom the trial question is for puts it to nobody here.
             askedAboutTrials={data.asked_about_trials ?? false}

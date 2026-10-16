@@ -80,7 +80,11 @@ const ROSTER: WorkerInfo[] = [
 
 const SENIOR = ['print_labels', 'print_for_others'];
 
-function renderPanel(permissions: string[] = SENIOR, printFor: PrintFor = 'trade') {
+function renderPanel(
+    permissions: string[] = SENIOR,
+    printFor: PrintFor = 'trade',
+    self: { name?: string; printRole?: 'solderer' | 'welder' | null } = {},
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -89,9 +93,16 @@ function renderPanel(permissions: string[] = SENIOR, printFor: PrintFor = 'trade
             <ToastProvider>{children}</ToastProvider>
         </QueryClientProvider>
     );
-    return render(<PrintPanel foremanCode="090" permissions={permissions} printFor={printFor} />, {
-        wrapper,
-    });
+    return render(
+        <PrintPanel
+            foremanCode="090"
+            permissions={permissions}
+            printFor={printFor}
+            selfName={self.name ?? ''}
+            selfPrintRole={self.printRole ?? null}
+        />,
+        { wrapper },
+    );
 }
 
 const searchBox = () =>
@@ -268,14 +279,10 @@ describe('when this session prints for nobody but itself', () => {
         ).toBeInTheDocument();
     });
 
-    it('says where a person prints their own labels', () => {
-        renderPanel(SENIOR, 'nobody');
+    it('no longer sends the holder to the phone for his own labels («Ч-4»)', () => {
+        renderPanel(SENIOR, 'nobody', { name: 'Старший Степан' });
 
-        expect(
-            screen.getByText(
-                'Етикетку собі друкують у кабінеті: вкладка «Друк» → «Друк етикетки».',
-            ),
-        ).toBeInTheDocument();
+        expect(screen.queryByText(/Етикетку собі друкують у кабінеті/)).not.toBeInTheDocument();
     });
 
     it('never asks the roster route for names it could not use', () => {
@@ -290,5 +297,83 @@ describe('when this session prints for nobody but itself', () => {
 
         expect(screen.getByRole('tab', { name: 'Працівники' })).toBeInTheDocument();
         expect(screen.getByText('Етикетки працівника')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ч-4» (owner, 15.10.2026): the holder's own row never depends on the
+ * switch «Може відмічати себе». The roster is the attendance list and drops him unless that
+ * switch is on, so the row is built from the session and comes first.
+ */
+describe('the holder’s own row', () => {
+    const SELF = { name: 'Старший Степан', printRole: 'solderer' as const };
+    const selfRow = () => screen.getByRole('button', { name: /Я — Старший Степан.*№ 090/ });
+
+    it('comes first, above the roster', () => {
+        renderPanel(SENIOR, 'trade', SELF);
+
+        const rows = screen
+            .getAllByRole('button')
+            .filter((b) => b.hasAttribute('aria-pressed'))
+            .map((b) => b.textContent ?? '');
+        expect(rows[0]).toMatch(/^Я — Старший Степан/);
+        expect(rows.slice(1).some((t) => t.includes('Петренко Іван'))).toBe(true);
+    });
+
+    it('is the only row when this session prints for nobody else, and asks for no roster', () => {
+        renderPanel(SENIOR, 'nobody', SELF);
+
+        expect(selfRow()).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.queryByText('Петренко Іван')).not.toBeInTheDocument();
+        expect(
+            screen.queryByLabelText('Пошук працівника за прізвищем або табельним номером'),
+        ).not.toBeInTheDocument();
+        expect(roster.askedFor.every((code) => code === null)).toBe(true);
+        // Why nobody else is listed stays said, under the one row that is.
+        expect(
+            screen.getByText(/Ділянку задає група на картці посади \(Огляд → Посади\)/),
+        ).toBeInTheDocument();
+    });
+
+    it('is there while the switch keeps him out of the roster', () => {
+        // `marks_own_hours = false` / `can_mark_self = false`: the roster the
+        // server sends carries everybody but him.
+        roster.workers = ROSTER.filter((w) => w.unique_code !== '090');
+        renderPanel(SENIOR, 'trade', SELF);
+
+        expect(selfRow()).toBeInTheDocument();
+    });
+
+    it('is not offered twice when the switch put him in the roster too', () => {
+        roster.workers = [
+            ...ROSTER,
+            welder({ id: 90, unique_code: '090', full_name: 'Старший Степан' }),
+        ];
+        renderPanel(SENIOR, 'trade', SELF);
+
+        expect(screen.getAllByText(/Старший Степан/)).toHaveLength(1);
+    });
+
+    it('sends his own number and prefills «Роль» from his own post', async () => {
+        const user = userEvent.setup();
+        renderPanel(SENIOR, 'trade', { name: 'Старший Степан', printRole: 'welder' });
+
+        await user.click(selfRow());
+        expect(roleBox()).toHaveValue('welder');
+        expect(screen.getByText(/Роль підставлено з посади — «Зварник»\./)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
+
+        await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));
+        expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('090', 'welder', 1, 1);
+    });
+
+    it('prints for himself with no reach at all', async () => {
+        const user = userEvent.setup();
+        renderPanel(['print_labels'], 'nobody', SELF);
+
+        await user.click(screen.getByRole('button', { name: 'Друкувати етикетки' }));
+
+        await waitFor(() => expect(staffApi.printWorkerLabels).toHaveBeenCalledTimes(1));
+        expect(staffApi.printWorkerLabels).toHaveBeenCalledWith('090', 'solderer', 1, 1);
     });
 });

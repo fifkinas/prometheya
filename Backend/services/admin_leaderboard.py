@@ -226,6 +226,10 @@ async def get_leaderboard_data(
                 # management, so a welder on his post's own bundle was offered a
                 # switch that saves and then does nothing.
                 "marks_own_hours": self_attendance.self_mark_is_offered(w),
+                # Where that switch starts on this person's post («Ч-1»), so the
+                # dossier can say «За посадою: увімкнено / вимкнено» beside it
+                # and a hand-set deviation is visible at a glance.
+                "self_mark_default": self_attendance.default_can_mark_self(w.specialization),
                 "starts_on": w.starts_on.isoformat() if w.starts_on else None,
                 # Labels PRINTED today. Kept under its old name because every
                 # roster in the panel reads it, and renamed nowhere on purpose:

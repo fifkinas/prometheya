@@ -76,6 +76,7 @@ from services.role_service import (
     default_role_for_specialization,
     update_role,
 )
+from services.self_attendance import follow_post_default
 
 # The first «Творець» account, recoverable by nobody above it — the same id
 # every deletion guard already spares. Its repair pair is locked like the
@@ -792,6 +793,8 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         # `has_custom_rights` inverted, deliberately: the button is drawn on
         # that flag, so this is a double click or a second panel that got here
         # first — never somebody the dossier offered the button to in vain.
+        # The switch is not part of that flag: the dossier shows its deviation
+        # beside it («За посадою: …») and the card's own save moves it.
         return {"changed": False, "removed_overrides": 0, "sessions_ended": 0}
 
     if plan.quiet:
@@ -803,6 +806,24 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
         # guard, no bump, no journal and nobody logged off: honouring it loudly
         # would end a tablet session mid-shift over a bundle's name.
         worker.system_role = target
+        # «Ч-1»: the post's base includes where the self-mark switch starts.
+        # Nobody's access moved, so the repoint stays silent — but a switch
+        # that did move is a change somebody reads the card's journal for.
+        quiet_note = follow_post_default(worker, worker.specialization)
+        if quiet_note:
+            quiet_line = f"Повернуто права посади '{worker.full_name}': {quiet_note}"
+            db.add(
+                AdminActionLog(
+                    admin_name=actor.full_name, action_type="Доступ", description=quiet_line
+                )
+            )
+            worker_journal.record(
+                db,
+                worker_id=worker.id,
+                actor_name=actor.full_name,
+                action_type="rights",
+                details=quiet_line,
+            )
         await db.commit()
         return {
             "changed": True,
@@ -819,6 +840,9 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
     rights_before = set(permissions_for(worker))
     worker.granted_permissions = []
     worker.revoked_permissions = []
+    # «Ч-1»: the post's base includes where the self-mark switch starts. After
+    # the refusal above, so a refused press leaves the row untouched.
+    self_mark_note = follow_post_default(worker, worker.specialization)
     ended = 0
     if plan.moves_bundle:
         _old_role, ended = await _land_on_bundle(
@@ -837,7 +861,8 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
     post = post_label(worker.specialization) if worker.specialization else "Без посади"
     overrides = plan.overrides
     removed = f" — знято винятків: {overrides}" if overrides else ""
-    line = f"Повернуто права посади '{worker.full_name}' ({post}){removed}"
+    self_mark = f"; {self_mark_note}" if self_mark_note else ""
+    line = f"Повернуто права посади '{worker.full_name}' ({post}){removed}{self_mark}"
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,

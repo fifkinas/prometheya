@@ -29,7 +29,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/features/personnel` — «Розподіл персоналу», the board of people for rank 5 and up: cards with today's mark, frames that count the cards inside, notes and tables, saved by itself — `PersonnelBoard`, `boardAutosave.createAutosave`, `personnelCodes` (`frameCounts`, `attendanceLine`, `pickerGroups`), `PersonnelInspector`, `PersonnelPicker`
 - `Frontend/src/features/production` — pure labels and row state shared by every production screen — `stageLabels`, `unitRowState`, `printerLine`; «до норми» in words `normClock.clockLines`, `boardCell`, `segmentText` («У-5»); refused scans in words `refusals.refusalLine` («СК-2»)
 - `Frontend/src/features/profile` — «Мій профіль», which any signed-in person opens about themselves — `MyProfileModal`, `DevicesPanel`, `NotificationsPanel`
-- `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`
+- `Frontend/src/features/staff` — the HR panels inside the control panel: register, archive, print for somebody — `RegisterWorkerPanel`, `ArchivedWorkersPanel`, `PrintPanel`; the targets with the holder's own «Я — …» row first («Ч-4») `PrintTargetList`
 - `Frontend/src/features/stations` — the wall PC at one bench: assembly, weld or solder, testing — `StationApp`, `AssemblyStation`, `TestingStation`; the seated person's cabinet panel `StationCabinet` and the burst classifier `scans.classifyScan` («Т-2a»); the tablet's minute beat and its two acts `useTabletBeat` («Т-2b»); the pilot's wedge meter `wedgeMeter` — every burst's length, slowest pause and shape, carried on the beat («СК-3»); the pick by order and the run card `OrderPicker`, `RunConfirmCard`, `runSubject.checkRows`, the article preview `BatteryPreview`, the article-change watch `scanWatch.useArticleWatch` («У-4»)
 - `Frontend/src/features/workplace` — the worker's phone screen that binds them to a table and lets them leave it, and what every door to a table shares: the take, the camera, reading a scanned code — `WorkplaceBindScreen`, `useTakeTable`, `QrScanner`, `readTableCode`, `OccupiedDialog`
 
@@ -169,7 +169,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/retention_settings.py` — how long each kind of row is kept, as a row a director may edit
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
 - `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
-- `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`
+- `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`; where the switch starts by post and the repair for the cards before it («Ч-1», run by hand through `scripts/apply_self_mark_defaults.py`) — `SELF_MARK_DEFAULT_POSTS`, `default_can_mark_self`, `follow_post_default`, `cards_below_post_default`, `apply_post_defaults`
 - `Backend/services/self_mark_repair.py` — closing the drafts «ДФ-1» left behind, run by hand through `scripts/repair_self_marked_drafts.py` — `plan_repair`, `apply_repair`
 - `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`
 - `Backend/services/self_profile.py` — what a person may change about their own account — `own_profile`

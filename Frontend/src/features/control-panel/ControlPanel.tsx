@@ -53,6 +53,7 @@ export default function ControlPanel() {
         isReady,
         workerId: adminCode,
         fullName,
+        printRole,
         isExternal,
         role,
         // The rank of the bundle behind that code, from the server («Л-2d»,
@@ -378,6 +379,8 @@ export default function ControlPanel() {
                     foremanCode={adminCode || ''}
                     permissions={permissions}
                     printFor={printFor}
+                    selfName={fullName}
+                    selfPrintRole={printRole}
                 />
             </TabPanel>
             <TabPanel id="instructions" active={activeTab}>

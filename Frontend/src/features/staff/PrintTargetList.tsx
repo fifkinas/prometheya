@@ -41,6 +41,16 @@ import type { WorkerInfo } from '@/types';
  * all three, sending a senior whose request had failed to HR for people who
  * were already there. A roster already on screen stays when a later refetch
  * fails, since it is still the list he was choosing from.
+ *
+ * «Ч-4» (owner, 15.10.2026): the holder himself is the FIRST row, «Я — …»,
+ * whenever the screen passes `self`. The roster is the attendance list, which
+ * drops the holder's own row unless «Може відмічати себе» is on — so a senior
+ * with the switch off had no row of his own and walked to the phone for every
+ * label of his. The server always prints for oneself
+ * (`printer_service.assert_may_print_for`); the row is built from the session,
+ * not the roster, and his own row is left out of the roster below it so he is
+ * never offered twice. `showRoster={false}` is the screen with no reach: the
+ * self row alone, no search and no roster states.
  */
 
 export default function PrintTargetList({
@@ -50,6 +60,8 @@ export default function PrintTargetList({
     selectedCode,
     onSelect,
     error,
+    self = null,
+    showRoster = true,
 }: {
     /** `undefined` until the roster has arrived. */
     workers: WorkerInfo[] | undefined;
@@ -58,6 +70,10 @@ export default function PrintTargetList({
     selectedCode: string;
     onSelect: (code: string) => void;
     error: string | null;
+    /** The holder, from the session — drawn first as «Я — …» («Ч-4»). */
+    self?: { code: string; fullName: string } | null;
+    /** False when the holder prints for nobody else: the self row alone. */
+    showRoster?: boolean;
 }) {
     const [query, setQuery] = useState('');
     const labelId = useId();
@@ -73,9 +89,16 @@ export default function PrintTargetList({
     const roster = useMemo(
         () =>
             (Array.isArray(workers) ? workers : []).filter(
-                (w: WorkerInfo) => w && !w.is_hidden && w.unique_code && w.can_print_for !== false,
+                (w: WorkerInfo) =>
+                    w &&
+                    !w.is_hidden &&
+                    w.unique_code &&
+                    w.can_print_for !== false &&
+                    // His own row, when the switch put him in the roster, is
+                    // the «Я — …» row above it.
+                    w.unique_code !== self?.code,
             ),
-        [workers],
+        [workers, self?.code],
     );
 
     // Whom the labels will go to, looked up in the whole roster rather than
@@ -83,6 +106,7 @@ export default function PrintTargetList({
     // scrolled out of the list box, while the print button still prints for
     // him.
     const picked = selectedCode ? roster.find((w) => w.unique_code === selectedCode) : undefined;
+    const pickedSelf = selectedCode !== '' && selectedCode === self?.code;
 
     const found = useMemo(() => {
         // «№ 014» is how the number is printed, so it is also how somebody may
@@ -111,100 +135,131 @@ export default function PrintTargetList({
                 Працівник
             </span>
 
-            {/* No autofocus: on a phone the keyboard would open over the list
-                this field exists to narrow down. */}
-            <Input
-                type="search"
-                inputMode="search"
-                aria-label="Пошук працівника за прізвищем або табельним номером"
-                placeholder="Пошук: прізвище або номер…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                    // Enter in a field inside a form submits the form, which
-                    // here would print for whoever was picked before the
-                    // search. It picks the only match instead, and with more
-                    // than one on screen it leaves the choice to a tap.
-                    if (e.key !== 'Enter') return;
-                    e.preventDefault();
-                    const only = found.length === 1 ? found[0] : undefined;
-                    if (only) onSelect(only.unique_code);
-                }}
-            />
-
-            {workers === undefined && loadError ? (
-                // The server's own sentence, word for word (invariant 29), with
-                // the way to ask again directly under it. `type="button"`: a
-                // kit button inside the print form would otherwise submit it.
-                <div className="flex flex-col items-start gap-2 px-2 py-2">
-                    <p className="m-0 text-sm font-semibold text-danger">
-                        Список працівників не завантажився: {loadError.message}
-                    </p>
-                    <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
-                        Спробувати ще раз
-                    </Button>
-                </div>
-            ) : workers === undefined ? (
-                <Skeleton lines={3} className="h-14 w-full" />
-            ) : roster.length === 0 ? (
-                <p className="m-0 px-2 py-4 text-sm text-ink-muted">
-                    У списку ще нікого немає. Працівників додає бригадир або відділ кадрів.
-                </p>
-            ) : found.length === 0 ? (
-                <p className="m-0 px-2 py-4 text-sm text-ink-muted">
-                    Нікого не знайдено. Спробуйте частину прізвища або табельний номер.
-                </p>
-            ) : (
-                // Its own scroll box: the director's roster is the whole plant,
-                // and the role, the run and the preview below have to stay a
-                // short scroll away on a phone. The padding keeps the focus
-                // ring of the first and last row inside the clipped box.
-                <ul
-                    aria-labelledby={labelId}
-                    className="m-0 flex max-h-[50vh] list-none flex-col gap-2 overflow-y-auto p-1"
-                >
-                    {found.map((w) => {
-                        const isSelected = w.unique_code === selectedCode;
-                        // A 56px row with a 48px face: tapped with a thumb,
-                        // often in a glove. The face is its own button beside
-                        // the row rather than inside it («Р-11») — a button
-                        // within a button is markup the keyboard cannot
-                        // resolve, so the row lost its outer element and the
-                        // two controls became siblings. The border and the
-                        // hover live on the `li` now, so the row still reads
-                        // and highlights as one thing.
-                        return (
-                            <li
-                                key={w.id}
-                                className={`flex min-h-14 items-center gap-3 rounded-md border px-3 py-2 transition-colors ${
-                                    isSelected
-                                        ? 'border-accent bg-accent/10'
-                                        : 'border-line hover:border-line-strong hover:bg-surface-raised'
-                                }`}
-                            >
-                                <Avatar
-                                    name={w.full_name}
-                                    src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
-                                    fullSrc={workerPhotoUrl(w.id, 'full', w.photo_version)}
-                                    size="md"
-                                />
-                                <button
-                                    type="button"
-                                    aria-pressed={isSelected}
-                                    onClick={() => onSelect(w.unique_code)}
-                                    className="-my-2 min-w-0 flex-1 rounded-md py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                                >
-                                    <span className="block truncate text-base font-semibold text-ink">
-                                        {w.full_name}
-                                    </span>
-                                    <span className="tnum block text-sm text-ink-muted">
-                                        № {w.unique_code}
-                                    </span>
-                                </button>
-                            </li>
-                        );
-                    })}
+            {/* The holder first, whatever the roster holds or whether it came
+                at all: no photo is fetched, the session carries no id for it. */}
+            {self && (
+                <ul aria-label="Ваші етикетки" className="m-0 flex list-none flex-col p-1">
+                    <li
+                        className={`flex min-h-14 items-center gap-3 rounded-md border px-3 py-2 transition-colors ${
+                            pickedSelf
+                                ? 'border-accent bg-accent/10'
+                                : 'border-line hover:border-line-strong hover:bg-surface-raised'
+                        }`}
+                    >
+                        <Avatar name={self.fullName} size="md" />
+                        <button
+                            type="button"
+                            aria-pressed={pickedSelf}
+                            onClick={() => onSelect(self.code)}
+                            className="-my-2 min-w-0 flex-1 rounded-md py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        >
+                            <span className="block truncate text-base font-semibold text-ink">
+                                Я — {self.fullName}
+                            </span>
+                            <span className="tnum block text-sm text-ink-muted">№ {self.code}</span>
+                        </button>
+                    </li>
                 </ul>
+            )}
+
+            {showRoster && (
+                <>
+                    {/* No autofocus: on a phone the keyboard would open over the list
+                this field exists to narrow down. */}
+                    <Input
+                        type="search"
+                        inputMode="search"
+                        aria-label="Пошук працівника за прізвищем або табельним номером"
+                        placeholder="Пошук: прізвище або номер…"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                            // Enter in a field inside a form submits the form, which
+                            // here would print for whoever was picked before the
+                            // search. It picks the only match instead, and with more
+                            // than one on screen it leaves the choice to a tap.
+                            if (e.key !== 'Enter') return;
+                            e.preventDefault();
+                            const only = found.length === 1 ? found[0] : undefined;
+                            if (only) onSelect(only.unique_code);
+                        }}
+                    />
+
+                    {workers === undefined && loadError ? (
+                        // The server's own sentence, word for word (invariant 29), with
+                        // the way to ask again directly under it. `type="button"`: a
+                        // kit button inside the print form would otherwise submit it.
+                        <div className="flex flex-col items-start gap-2 px-2 py-2">
+                            <p className="m-0 text-sm font-semibold text-danger">
+                                Список працівників не завантажився: {loadError.message}
+                            </p>
+                            <Button type="button" variant="secondary" size="sm" onClick={onRetry}>
+                                Спробувати ще раз
+                            </Button>
+                        </div>
+                    ) : workers === undefined ? (
+                        <Skeleton lines={3} className="h-14 w-full" />
+                    ) : roster.length === 0 ? (
+                        <p className="m-0 px-2 py-4 text-sm text-ink-muted">
+                            У списку ще нікого немає. Працівників додає бригадир або відділ кадрів.
+                        </p>
+                    ) : found.length === 0 ? (
+                        <p className="m-0 px-2 py-4 text-sm text-ink-muted">
+                            Нікого не знайдено. Спробуйте частину прізвища або табельний номер.
+                        </p>
+                    ) : (
+                        // Its own scroll box: the director's roster is the whole plant,
+                        // and the role, the run and the preview below have to stay a
+                        // short scroll away on a phone. The padding keeps the focus
+                        // ring of the first and last row inside the clipped box.
+                        <ul
+                            aria-labelledby={labelId}
+                            className="m-0 flex max-h-[50vh] list-none flex-col gap-2 overflow-y-auto p-1"
+                        >
+                            {found.map((w) => {
+                                const isSelected = w.unique_code === selectedCode;
+                                // A 56px row with a 48px face: tapped with a thumb,
+                                // often in a glove. The face is its own button beside
+                                // the row rather than inside it («Р-11») — a button
+                                // within a button is markup the keyboard cannot
+                                // resolve, so the row lost its outer element and the
+                                // two controls became siblings. The border and the
+                                // hover live on the `li` now, so the row still reads
+                                // and highlights as one thing.
+                                return (
+                                    <li
+                                        key={w.id}
+                                        className={`flex min-h-14 items-center gap-3 rounded-md border px-3 py-2 transition-colors ${
+                                            isSelected
+                                                ? 'border-accent bg-accent/10'
+                                                : 'border-line hover:border-line-strong hover:bg-surface-raised'
+                                        }`}
+                                    >
+                                        <Avatar
+                                            name={w.full_name}
+                                            src={workerPhotoUrl(w.id, 'thumb', w.photo_version)}
+                                            fullSrc={workerPhotoUrl(w.id, 'full', w.photo_version)}
+                                            size="md"
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-pressed={isSelected}
+                                            onClick={() => onSelect(w.unique_code)}
+                                            className="-my-2 min-w-0 flex-1 rounded-md py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                        >
+                                            <span className="block truncate text-base font-semibold text-ink">
+                                                {w.full_name}
+                                            </span>
+                                            <span className="tnum block text-sm text-ink-muted">
+                                                № {w.unique_code}
+                                            </span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )}
+                </>
             )}
 
             {/* Always mounted, only the sentence inside it conditional: a live
@@ -213,6 +268,12 @@ export default function PrintTargetList({
                 search has hidden the picked card (review of «К-N8»,
                 11.09.2026). Empty, it is a flex item of no height. */}
             <p aria-live="polite" className="m-0 pl-2 text-sm text-ink">
+                {pickedSelf && self && (
+                    <>
+                        Обрано: <span className="font-semibold">ви самі</span>,{' '}
+                        <span className="tnum">№ {self.code}</span>
+                    </>
+                )}
                 {picked && (
                     <>
                         Обрано: <span className="font-semibold">{picked.full_name}</span>,{' '}

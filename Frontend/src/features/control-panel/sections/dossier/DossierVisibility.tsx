@@ -179,13 +179,23 @@ export default function DossierVisibility({
                 above him nobody is ticked in at all. The owner,
                 22.08.2026: «нужно добавить опцию в досье, может ли он себя отмечать». */}
             {marksAnyList && (
-                <Switch
-                    checked={Boolean(form.can_mark_self)}
-                    onChange={(next) => onChange({ can_mark_self: next })}
-                    label="Може відмічати себе"
-                    description="Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться сама, коли вона здає звіт"
-                    className="mt-4 border-t border-line-strong pt-4"
-                />
+                <>
+                    <Switch
+                        checked={Boolean(form.can_mark_self)}
+                        onChange={(next) => onChange({ can_mark_self: next })}
+                        label="Може відмічати себе"
+                        description="Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться сама, коли вона здає звіт"
+                        className="mt-4 border-t border-line-strong pt-4"
+                    />
+                    {/* «Ч-1»: where the switch starts on this person's post,
+                        from the server, so a hand-set deviation is visible.
+                        Absent on an older backend, and then nothing is said. */}
+                    {form.self_mark_default !== undefined && (
+                        <p className="mt-1 text-xs text-ink-muted" data-testid="self-mark-default">
+                            За посадою: {form.self_mark_default ? 'увімкнено' : 'вимкнено'}
+                        </p>
+                    )}
+                </>
             )}
         </div>
     );

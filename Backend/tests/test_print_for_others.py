@@ -721,3 +721,23 @@ async def test_the_roster_of_a_whole_plant_holder_flags_every_row(client, make_w
     assert res.status_code == 200, res.text
     flags = {row["unique_code"]: row["can_print_for"] for row in res.json()}
     assert flags[director.unique_code] is True
+
+
+@pytest.mark.parametrize(
+    ("post", "expected"),
+    [("senior_solderer", "solderer"), ("senior_welder", "welder"), ("shift_supervisor", None)],
+)
+async def test_the_session_says_which_sticker_ones_own_post_suggests(
+    client, make_worker, auth_cookie, post, expected
+):
+    """«Ч-4»: the «Друк» tab's «Я — …» row prefills «Роль» from the session,
+    since the roster drops the holder unless «Може відмічати себе» is on."""
+    holder = await make_worker("senior", specialization=post, can_mark_self=False)
+
+    res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(holder))
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["worker_id"] == holder.unique_code
+    assert body["full_name"] == holder.full_name
+    assert body["print_role"] == expected

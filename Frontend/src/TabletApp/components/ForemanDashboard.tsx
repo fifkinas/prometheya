@@ -31,6 +31,7 @@ import TraineePromotionModal from '@/TabletApp/components/modals/TraineePromotio
 import { useTraineeSnooze } from '@/TabletApp/components/useTraineeSnooze';
 import PrintPanel from '@/features/staff/PrintPanel';
 import type { PrintFor } from '@/features/staff/printTargets';
+import type { PrintRole } from '@/api/staff.api';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
 
@@ -80,6 +81,8 @@ export default function ForemanDashboard({
     foremanCode,
     permissions,
     printFor = 'nobody',
+    selfName = '',
+    selfPrintRole = null,
     askedAboutTrials = false,
     onLogout,
     logoutLabel = 'Вийти',
@@ -92,6 +95,13 @@ export default function ForemanDashboard({
      * AND a post's trade, and only the server holds both.
      */
     printFor?: PrintFor;
+    /**
+     * The holder's own name and the sticker series his post suggests, from
+     * check-session («Ч-4»): «Друк» draws his «Я — …» row from them, so his own
+     * labels never depend on «Може відмічати себе».
+     */
+    selfName?: string;
+    selfPrintRole?: PrintRole | null;
     /**
      * Whether the trial question is put to this session at all («Р-17»,
      * owner 20.09.2026: «Груп лідер» and «Керівник зміни»). Straight from
@@ -383,6 +393,8 @@ export default function ForemanDashboard({
                                 foremanCode={foremanCode}
                                 permissions={permissions}
                                 printFor={printFor}
+                                selfName={selfName}
+                                selfPrintRole={selfPrintRole}
                             />
                         </TabPanel>
                     )}

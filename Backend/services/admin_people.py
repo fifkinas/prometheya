@@ -55,6 +55,7 @@ from services.auth_service import (
 from services.role_service import (
     default_role_for_specialization,
 )
+from services.self_attendance import default_can_mark_self, follow_post_default
 from services.trainee_promotions import note_post_change
 
 
@@ -417,6 +418,9 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
         # his row would let whoever knows his number set it for him.
         first_password_open_until=(now_kyiv() + FIRST_PASSWORD_WINDOW if born_external else None),
         is_hidden=False,
+        # «Ч-1»: the seniors and the group leader start with their own row in
+        # the list they look at; every other post starts without it.
+        can_mark_self=default_can_mark_self(specialization),
         starts_on=starts_on,
         employment_kind=employment_kind,
         # The paperwork holds from the day the person is in — the planned
@@ -646,6 +650,12 @@ async def update_worker_profile(
             keep_overrides=bool(getattr(data, "keep_overrides", False)),
         )
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
+        # «Ч-1»: the switch follows the NEW post's default, as the rights just
+        # did. A value this same payload sends is applied further down and
+        # wins — the hand on the card is the later, more specific word.
+        self_mark_note = follow_post_default(worker, new_spec)
+        if self_mark_note:
+            changes.append(self_mark_note)
     worker.specialization = new_spec
     if old_spec != new_spec:
         # Moving onto or off the trainee post stamps the internship dates and

@@ -219,3 +219,25 @@ async def test_the_switch_itself_is_not_what_decides_it(client, make_worker, aut
 
     assert row["can_mark_self"] is False
     assert row["marks_own_hours"] is True
+
+
+async def test_the_row_says_where_the_switch_starts_on_the_post(client, make_worker, auth_cookie):
+    """«Ч-1»: «За посадою: увімкнено / вимкнено» beside the switch, from the server."""
+    boss = await make_worker("super_admin")
+    await make_worker(
+        "senior", specialization="senior_welder", can_mark_self=False, full_name="Старший Зиновій"
+    )
+    await make_worker(
+        "shift_lead",
+        specialization="shift_supervisor",
+        can_mark_self=True,
+        full_name="Керівник Кирило",
+    )
+
+    senior = await row_for(client, auth_cookie, boss, "Старший Зиновій")
+    lead = await row_for(client, auth_cookie, boss, "Керівник Кирило")
+
+    assert senior["self_mark_default"] is True
+    assert senior["can_mark_self"] is False
+    assert lead["self_mark_default"] is False
+    assert lead["can_mark_self"] is True

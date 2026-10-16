@@ -487,6 +487,21 @@ either screen offers the list at all is decided by one server flag,
 post's ділянка, so a client that recomputed it would get it wrong for exactly
 the person this batch was about.
 
+**«Ч-4» (16.10.2026): the holder's own row is the first row of «Друк», always.**
+`PrintPanel` takes `selfName` and `selfPrintRole` from the session (the control
+panel's `useManagementSession`, the foreman panel's check-session answer through
+`ForemanDashboardDirect` → `ForemanDashboard`) and hands `PrintTargetList` a
+`self`, drawn above the search as «Я — {ПІБ}» with «№ {код}» under it. The
+roster is the attendance list and drops the holder unless «Може відмічати себе»
+is on, which left a senior with the switch off no row of his own; the row now
+never depends on the switch or on `print_for`. With `print_for = 'nobody'` the
+list is that row alone, chosen from the start, under the sentence that says why
+nobody else is listed — `showRoster={false}` hides the search and the roster
+states, and the roster is still not requested. The old pointer to the phone
+(«Етикетку собі друкують у кабінеті…») is retired. Picking it prefills «Роль»
+from `print_role` on check-session, the way a roster row's `print_role` does.
+The cabinet's `CabinetPrintTargets` is unchanged.
+
 **«Л-2d» (16.09.2026) finished that argument for the role code itself: no screen
 works out a rank, a caption or a landing from `system_role` any more.** The code
 is `post_{spec.id}` for most of the plant, and the client's own table of role
@@ -623,7 +638,11 @@ them was the dialog's own content.
   actually sends, which snapshot is being shown — and renders the sections
   from `sections/dossier/`: `DossierAttendance`, `DossierFinances`,
   `DossierVisibility`, `DossierRights`, `DossierPanelAccess` and the
-  `DossierPasswordStep` screen. They are presentational and take answers,
+  `DossierPasswordStep` screen. Under «Може відмічати себе» `DossierVisibility`
+  says where the switch starts on the person's post — «За посадою: увімкнено» or
+  «За посадою: вимкнено», from `self_mark_default` on the staff row («Ч-1») — so
+  a hand-set deviation reads at a glance; absent on an older server, it says
+  nothing. They are presentational and take answers,
   not the data to work them out from, so a second opinion about the ladder
   cannot grow in one of them. It was one 1380-line file where a change to
   the pay rates sat forty lines from a change to somebody's rights. The

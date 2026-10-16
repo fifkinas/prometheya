@@ -97,6 +97,9 @@ export function useManagementSession(requiredPermission?: string) {
         // panel used to read it from needs `view_all_logs`, which the order
         // partner («У-1») does not hold.
         fullName: data?.status === 'success' ? (data.full_name ?? '') : '',
+        // The sticker series his own post suggests, for the «Я — …» row of
+        // «Друк» («Ч-4»). Null when the post is silent or the server older.
+        printRole: data?.status === 'success' ? (data.print_role ?? null) : null,
         role: data?.status === 'success' ? data.role : null,
         // The rank of the bundle behind that code, answered by the server
         // («Л-2d», fix 8). The screens used to look the code up in

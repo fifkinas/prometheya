@@ -70,6 +70,7 @@ from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.admin_rights import apply_post_rights
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
+from services.self_attendance import follow_post_default
 from services.telegram_service import escape_html, notify_chats
 from services.ws_manager import manager
 
@@ -372,6 +373,10 @@ async def _apply_promotion(
         actor=actor,
     )
     worker.specialization = chosen
+    # «Ч-1»: `apply_post_rights` moves the bundle and nothing on the row, so the
+    # self-mark switch follows the new post here — a trainee promoted to senior
+    # solderer has his own row the next morning, without a hand on the card.
+    self_mark_note = follow_post_default(worker, chosen)
     # The internship is over the day a person said so, not the day the fifth
     # qualifying shift fell — the gap between those two is real time the card
     # should not erase. The start is left alone: evidence stamped it (or
@@ -398,6 +403,7 @@ async def _apply_promotion(
         f"'{post_label(old)}' на '{post_label(chosen)}' "
         f"({promotion.qualifying_days} {worked_days}, "
         f"з {promotion.ended_on.strftime('%d.%m.%Y')})"
+        + (f", {self_mark_note}" if self_mark_note else "")
     )
     db.add(
         AdminActionLog(

@@ -547,3 +547,135 @@ async def test_a_pre_d1_senior_keeps_his_password_and_loses_the_plant(
     assert losing == {p.value for p in _bundle("sub_admin") - _bundle(spec.default_role_code)}
     assert Permission.VIEW_ALL_LOGS.value in losing
     assert Permission.PRINT_LABELS.value not in losing
+
+
+# ── «Ч-1»: the self-mark switch follows the post ─────────────────────────────
+
+
+async def _profile_lines(db, worker_id: int) -> list[str]:
+    return [line for line in await _journal(db, worker_id) if "може відмічати себе" in line]
+
+
+async def test_a_move_onto_a_senior_post_turns_the_switch_on_and_says_so(
+    db, client, make_worker, auth_cookie
+):
+    boss = await make_worker("super_admin")
+    worker = await make_worker("worker", specialization="solderer", can_mark_self=False)
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(boss),
+        json={"specialization": "senior_solderer"},
+    )
+
+    assert res.status_code == 200, res.text
+    fresh = await _fresh(db, worker.id)
+    assert fresh.can_mark_self is True
+    lines = await _profile_lines(db, worker.id)
+    assert len(lines) == 1 and lines[0].endswith("може відмічати себе: Так")
+
+
+async def test_a_move_off_it_turns_the_switch_off_and_says_so(db, client, make_worker, auth_cookie):
+    boss = await make_worker("super_admin")
+    senior = await make_worker(
+        "senior", specialization="senior_solderer", can_mark_self=True, phone="+380501110011"
+    )
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{senior.id}/specialization",
+        headers=auth_cookie(boss),
+        json={"specialization": "solderer"},
+    )
+
+    assert res.status_code == 200, res.text
+    fresh = await _fresh(db, senior.id)
+    assert fresh.can_mark_self is False
+    lines = await _profile_lines(db, senior.id)
+    assert len(lines) == 1 and lines[0].endswith("може відмічати себе: Ні")
+
+
+async def test_a_move_between_two_default_on_posts_writes_no_switch_line(
+    db, client, make_worker, auth_cookie
+):
+    boss = await make_worker("super_admin")
+    senior = await make_worker(
+        "senior", specialization="senior_welder", can_mark_self=True, phone="+380501110012"
+    )
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{senior.id}/specialization",
+        headers=auth_cookie(boss),
+        json={"specialization": "senior_solderer"},
+    )
+
+    assert res.status_code == 200, res.text
+    assert (await _fresh(db, senior.id)).can_mark_self is True
+    assert await _profile_lines(db, senior.id) == []
+
+
+async def test_a_hand_on_the_switch_in_the_same_save_wins_over_the_default(
+    db, client, make_worker, auth_cookie
+):
+    boss = await make_worker("super_admin")
+    worker = await make_worker("worker", specialization="solderer", can_mark_self=False)
+
+    res = await client.put(
+        f"/api/v1/admin/worker/{worker.id}/specialization",
+        headers=auth_cookie(boss),
+        json={"specialization": "senior_solderer", "can_mark_self": False},
+    )
+
+    assert res.status_code == 200, res.text
+    assert (await _fresh(db, worker.id)).can_mark_self is False
+
+
+async def test_apply_post_base_returns_the_switch_to_the_posts_default(
+    db, client, make_worker, auth_cookie
+):
+    """«Повернути права посади» puts the switch back where the post starts it."""
+    boss = await make_worker("super_admin")
+    spec = await _spec(db, "senior_solderer")
+    senior = await make_worker(
+        spec.default_role_code,
+        specialization="senior_solderer",
+        granted_permissions=[GRANTED],
+        can_mark_self=False,
+        phone="+380501110013",
+    )
+
+    res = await client.post(
+        f"/api/v1/admin/worker/{senior.id}/rights/apply-post-base",
+        headers=auth_cookie(boss),
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["data"]["changed"] is True
+    fresh = await _fresh(db, senior.id)
+    assert fresh.can_mark_self is True
+    assert any(
+        line.startswith(f"Повернуто права посади '{fresh.full_name}'")
+        and line.endswith("може відмічати себе: Так")
+        for line in await _journal(db, senior.id)
+    )
+
+
+async def test_apply_post_base_leaves_an_unmoved_switch_out_of_the_line(
+    db, client, make_worker, auth_cookie
+):
+    boss = await make_worker("super_admin")
+    spec = await _spec(db, "solderer")
+    worker = await make_worker(
+        spec.default_role_code,
+        specialization="solderer",
+        granted_permissions=[GRANTED],
+        can_mark_self=False,
+    )
+
+    res = await client.post(
+        f"/api/v1/admin/worker/{worker.id}/rights/apply-post-base",
+        headers=auth_cookie(boss),
+    )
+
+    assert res.status_code == 200, res.text
+    assert (await _fresh(db, worker.id)).can_mark_self is False
+    assert await _profile_lines(db, worker.id) == []

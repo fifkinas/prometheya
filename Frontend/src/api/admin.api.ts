@@ -127,6 +127,10 @@ export const StaffMemberSchema = z.object({
     // — which calls every post bundle management, so a welder on his post's own
     // bundle was shown a switch that saves and then changes nothing.
     marks_own_hours: z.boolean().optional(),
+    // Where that switch starts on this person's post («Ч-1»): on for the two
+    // seniors and the group leader, off for everybody else. The dossier writes
+    // «За посадою: увімкнено / вимкнено» beside the switch from it.
+    self_mark_default: z.boolean().optional(),
     // Which photograph is current, or null when the person has none. The
     // number, never the image: this roster is refetched every two minutes on
     // every management screen. It goes into the <img> URL, and that is what
