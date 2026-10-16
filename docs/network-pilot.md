@@ -93,6 +93,50 @@ the print host for the USB Godex until that table's printer is a network one.
 6. The two TL-SG108 give each zone the eight outlets the owner asked for now, and become the desk
    switches of the hundred-point design later, when a zone switch takes their uplink.
 
+## Installing the Deco X50 set (the owner's steps, 16.10.2026)
+
+The 3-pack arrived on 16.10.2026; the layout is the owner's of 11.10 (the plan file, «11.10.2026 ≈
+14:30», decision 7). Checked against TP-Link's own pages (FAQ 1464 the LEDs, 1842 and 2399 AP mode
+and what stops working in it, 1794 wired backhaul, 1446 the signal, 3753 the old router's radio,
+1447 a unit that will not join; the X50 setup guide, document 27326).
+
+1. **Where.** Deco 1 (main) beside the AX53 on a 2 m cable into any AX53 LAN port — all three X50
+   ports are auto-sensing. Deco 2 at soldering and holder assembly, near the server; no cable to
+   the router. Deco 3 at welding, at the far end of the hall; it takes its signal from Deco 2 by
+   itself. All three on a shelf or a table at one height, never on the floor, a metal rack or
+   inside a cabinet.
+2. **Setup.** The Deco app under the owner's own TP-Link ID (a «manager» account cannot add
+   units). Deco 1 powered first; after ≈ 2 min its LED pulses blue → «Add Deco» → Deco X50;
+   connection type DHCP. **The SSID and the password are the AX53's own** (the owner types them),
+   so phones, the TV and the server reconnect without being touched. Then Deco 2 and Deco 3 one
+   at a time, each powered at its place, each «Add Deco» when it pulses blue. A firmware update
+   offered by the app is installed (pulsing green — do not unplug).
+3. **AP mode.** More → Advanced → Operation Mode → Access Point; ≈ 2 min, solid green. The AX53
+   keeps DHCP, the MAC reservations and the forwards; nothing is configured on the Decos
+   (rule 1 above). In AP mode the Deco's own parental controls, QoS, reservations and port
+   forwarding are off — the plant uses none of them.
+4. **The AX53's radio off the same hour** (rule 3): Wireless → untick «Enable» on 2.4 GHz and
+   5 GHz → Save. A minute later a phone on Wi-Fi opens the site and the server answers on
+   `192.168.0.109`.
+5. **The PCs.** The solderer's and the holder assembler's PCs into two ports of Deco 2; the
+   welder's into a port of Deco 3. The server stays on Wi-Fi until its `eno1` reservation
+   (rule 4), an idle-hour step of its own.
+6. **Check.** All three units green in the app; Deco 2 and Deco 3 each show their source and
+   ≥ 2 bars («Fair Signal» = move it closer); each PC appears in «Пристрої» within a minute of
+   booting.
+7. **If.** A unit that will not join: bring it next to Deco 1 (or cable it to Deco 1) while it
+   is added, then take it back. Pulsing red: it lost the main — closer to Deco 2 or Deco 1. Solid
+   red: press Reset for 1 s, wait 2 min, add it again. Deco 3 weak from Deco 2: move Deco 2
+   towards the middle of the hall or run a cable Deco 2 → Deco 3 into any port — in AP mode a
+   satellite may be wired to another satellite and the cable takes over by itself. A TL-SG108
+   between a Deco and the PCs is on TP-Link's verified list.
+8. **Later, not on install day:** a long cable AX53 → Deco 2 (a wired backhaul: the wireless hop
+   halves the throughput — nothing for scans, something for the TV and the phones); the server's
+   cable into Deco 2 with its new reservation; the split DNS step below does not depend on the
+   Decos.
+
+What the app showed (the bars per unit, the hops) is written back here when the owner reports it.
+
 ## The six tests that end the pilot day
 
 | # | Test | Passes when |
