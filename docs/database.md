@@ -2088,7 +2088,13 @@ without a place; the owner kept the hall in «СХЕМА ЗАЛУ НАРЯД.xls
   version 0. The board gained the kind `workplace` — a table by id with the
   day's rule (`people` ≤ 3 worker ids, `posts` codes, `note` ≤ 120), checked
   against `workplaces`, `workers` and `specializations` on every save; it is
-  what `services/day_plan.py` reads at every seat.
+  what `services/day_plan.py` reads at every seat. Since «Я-1» (17.10.2026, no
+  schema change) a board `workplace` carries exactly one of `workplace_id` and
+  `planned_code` (a table still on paper in the hall; a code twice on one board
+  is refused, and it is re-keyed to the row once the row exists), and its box is
+  copied from the hall item it stands on at every save. A hall `zone` carries
+  `posts` (≤ 20 `specializations` codes, deduplicated): the default posts its
+  tables take when their card names nobody and no post («Я-4»).
 - **`items`** (JSONB NOT NULL, default `[]`, `ck_canvas_documents_items`: an
   array) — the whole drawing, `{id, kind, x, y, w, h, z, payload}` per item, in
   pixels of the constructor's 40 px grid. One document rather than a row per
@@ -2118,7 +2124,9 @@ workbook). `POST /api/v1/production/hall/seed` («Заповнити з книг
 empty plan) gives the 56 soldering and welding benches `workplaces` rows,
 **switched off** — on no QR sheet, taking no scan — links a code that already
 has a row without touching it, and leaves the other 36 tables on paper until
-somebody presses «Створити стіл». A plan that is not empty is refused.
+somebody presses «Створити стіл». A plan that is not empty is refused unless
+the body says `{replace: true, version}` («Перезаповнити зі схеми заводу»,
+«Я-2»): then the drawing is replaced whole at that version, nothing merged.
 
 `scripts/check_migration_repairs.py` stage `[42/52]` is the rehearsal, before the
 final downgrade stage. It first reads the empty hall a fresh chain leaves, then
