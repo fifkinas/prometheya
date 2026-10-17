@@ -32,10 +32,12 @@ from core.security import permissions_for
 from core.spec_registry import refresh_specs, slugify_post_code
 from database.models import (
     AdminActionLog,
+    PayRate,
     Role,
     Specialization,
     Worker,
 )
+from services import pay_rates
 from services.admin_authority import external_refusal
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
@@ -241,6 +243,7 @@ async def create_specialization(
     group_code: str | None = None,
     rights_from_post: str | None = None,
     rights_from_worker: int | None = None,
+    pay_rate_id: int | None = None,
 ):
     """A new assignable post. The director types it in Ukrainian; that becomes
     `label_uk`, and the stored code is its transliterated slug — the database
@@ -274,6 +277,12 @@ async def create_specialization(
     # Resolved before anything is written: a refused source must leave no
     # half-made post behind.
     source = await _rights_source(db, current_user, rights_from_post, rights_from_worker)
+    # «Щ»: the rate the form picked, or the plant's default one.
+    if pay_rate_id is not None:
+        rate = await pay_rates.assert_live_rate(db, pay_rate_id)
+    else:
+        settings = await pay_rates.payroll_settings(db)
+        rate = await pay_rates.assert_live_rate(db, settings.default_pay_rate_id)
 
     slug = slugify_post_code(label)
     if not slug:
@@ -314,7 +323,13 @@ async def create_specialization(
     max_order = (
         await db.execute(select(func.coalesce(func.max(Specialization.display_order), 0)))
     ).scalar_one()
-    spec = Specialization(code=slug, label_uk=label, display_order=max_order + 1, group_code=group)
+    spec = Specialization(
+        code=slug,
+        label_uk=label,
+        display_order=max_order + 1,
+        group_code=group,
+        pay_rate_id=rate.id,
+    )
     db.add(spec)
     # Flushed for its id: the bundle's code is `post_{id}`, so the row has to
     # exist before its bundle can be named after it.
@@ -329,7 +344,10 @@ async def create_specialization(
         AdminActionLog(
             admin_name=current_user.full_name,
             action_type="Посади",
-            description=f"Додано посаду «{label}» — {rights_text}; група: {group_label(group)}",
+            description=(
+                f"Додано посаду «{label}» — {rights_text}; група: {group_label(group)}; "
+                f"ставка: {rate.label_uk}"
+            ),
         )
     )
     # A race between two directors lands on uq_specializations_code and the
@@ -405,16 +423,17 @@ async def update_specialization_flags(
     db: AsyncSession,
     spec_id: int,
     retired: bool | None,
-    high_rate: bool | None,
+    pay_rate_id: int | None,
     current_user: Worker,
     group: GroupEdit = KEEP_GROUP,
     group_default: bool | None = None,
 ):
-    """Retire/restore a post, or flip its pay tier. Never touches holders (D-5).
+    """Retire/restore a post, or move it to another rate. Never touches holders (D-5).
 
     None means "leave unchanged" — the same partial-payload contract as the
     worker profile: an is_retired-only payload must not silently reset the
-    rate flag, and vice versa.
+    rate, and vice versa. The rate link is live («Щ»): the post's unpaid days
+    reprice, its paid ones are frozen on their receipt lines.
 
     The rights the post grants are no longer a field here: since D1 the post
     owns its bundle, edited in «Права посади» through role_service.update_role
@@ -431,7 +450,7 @@ async def update_specialization_flags(
     # Then retirement, which below rank 5 is a request (`post_requests`).
     wants_edit = (
         retired is not None
-        or high_rate is not None
+        or pay_rate_id is not None
         or not isinstance(group, _KeepGroup)
         or group_default is not None
     )
@@ -461,14 +480,18 @@ async def update_specialization_flags(
         )
         changed = True
 
-    if high_rate is not None and bool(spec.is_high_rate) != high_rate:
-        spec.is_high_rate = high_rate
-        tier = "висока" if high_rate else "звичайна"
+    if pay_rate_id is not None and spec.pay_rate_id != pay_rate_id:
+        rate = await pay_rates.assert_live_rate(db, pay_rate_id)
+        was = await db.get(PayRate, spec.pay_rate_id)
+        spec.pay_rate_id = rate.id
         db.add(
             AdminActionLog(
                 admin_name=current_user.full_name,
                 action_type="Посади",
-                description=f"Ставка: посада «{spec.label_uk}» → {tier}",
+                description=(
+                    f"Ставка: посада «{spec.label_uk}»: "
+                    f"{was.label_uk if was is not None else '—'} → {rate.label_uk}"
+                ),
             )
         )
         changed = True

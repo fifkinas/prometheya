@@ -308,7 +308,7 @@ async def paid_twice(db, make_worker):
     days = [a_past_day(3), a_past_day(2)]
     for day in days:
         await mark(db, foreman, person, day, is_present=True, hours=8, spec_code="sh6_pay")
-    paid = await payments.pay_days(db, person.id, days, Decimal(200), Decimal(160), boss)
+    paid = await payments.pay_days(db, person.id, days, boss)
     return boss, person, days, paid
 
 
@@ -344,7 +344,7 @@ class TestThePayoutVoidIsAStatus:
         assert row["debt_days"] == 2
         assert not any(cell["paid"] for cell in row["cells"].values())
 
-        again = await payments.pay_days(db, person.id, days, Decimal(200), Decimal(160), boss)
+        again = await payments.pay_days(db, person.id, days, boss)
 
         assert again["days"] == 2
         data = await payments.worker_payments(db, person.id, today_kyiv())
@@ -387,7 +387,7 @@ class TestThePayoutVoidIsAStatus:
         assert voided["payout_id"] == paid["payout_id"]
         assert voided["voided_by_name"] == "Касир Скасувальник"
         assert voided["voided_at"]
-        assert voided["amount"] == Decimal("1280.00")
+        assert voided["amount"] == Decimal("1200.00")
 
     async def test_the_journal_lines_stay_as_they_were(self, db, paid_twice):
         boss, _person, _days, paid = paid_twice

@@ -31,6 +31,7 @@ from services import (
     export_settings,
     host_metrics,
     merge_settings,
+    pay_rates,
     payments,
     retention_windows,
     worker_requests,
@@ -575,14 +576,12 @@ async def export_salary_report(
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
 
     # The rates used to arrive as two query parameters, filled from whatever
-    # `localStorage` in that browser happened to hold — so which computer the
-    # workbook was made on decided what the plant paid. They now come from the
-    # one row every screen edits (batch «Д6»).
-    rate_high, rate_low = await payments.current_rates(db)
-
+    # `localStorage` in that browser happened to hold (until «Д6»), then from
+    # one pair on the server; since «Щ» every day is priced from the rates list
+    # by the rate in force that day — nothing is passed in.
     try:
         output = await director_service.generate_salary_report(
-            db, start_date, end_date, rate_high, rate_low, current_user
+            db, start_date, end_date, current_user
         )
         headers = content_disposition(f"Зарплата_{start_date}_{end_date}.xlsx")
         return StreamingResponse(
@@ -613,51 +612,127 @@ async def list_salary_runs(
     return {"status": "success", "data": data}
 
 
-class PayrollRatesPayload(BaseModel):
-    """Whole hryvnia. The column is an integer and every rate the plant has
-    used is a round number; a kopiyka an hour is not a price anybody sets.
+class PayRateCreate(BaseModel):
+    """A new rate of the list («Щ»): its name, its amount and the date it starts.
 
-    The ceiling is a typo guard, not a business rule: 100 000 an hour is a
-    missing decimal point or a fat finger, and the CHECK behind it only refuses
-    zero and negatives.
+    The amount's ceiling is a typo guard, not a business rule: 100 000 an hour
+    is a missing decimal point, and the CHECK behind it refuses only zero and
+    negatives.
     """
 
-    rate_high: int = Field(gt=0, le=100_000)
-    rate_low: int = Field(gt=0, le=100_000)
+    label: str = Field(min_length=1, max_length=60)
+    amount: Decimal = Field(gt=0, le=100_000, decimal_places=2)
+    valid_from: date
 
 
-@router.get("/payroll-rates")
-async def get_payroll_rates(
+class PayRateRename(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+
+
+class PayRateAmountSet(BaseModel):
+    amount: Decimal = Field(gt=0, le=100_000, decimal_places=2)
+    valid_from: date
+
+
+# One budget for every write on the list, the class the pair's PUT had.
+RATES_LIMIT = [Depends(RateLimit("payroll_rates", limit=30, window=600))]
+
+
+@router.get("/pay-rates")
+async def list_pay_rates(
     db: AsyncSession = Depends(get_db),
+    # The same right as the workbook and the payments: whoever may see what
+    # the plant pays is whoever may say what it pays.
     current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
 ):
-    """What an hour costs, for the whole office rather than for one browser."""
-    settings = await payments.payroll_settings(db)
-    return {
-        "status": "success",
-        "data": {
-            "rate_high": settings.rate_high,
-            "rate_low": settings.rate_low,
-            "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
-        },
-    }
-
-
-@router.put(
-    "/payroll-rates",
-    dependencies=[Depends(RateLimit("payroll_rates", limit=30, window=600))],
-)
-async def put_payroll_rates(
-    payload: PayrollRatesPayload,
-    db: AsyncSession = Depends(get_db),
-    # The same right as reading them and as the workbook itself: whoever may
-    # see what the plant pays is whoever may say what it pays.
-    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
-):
-    """Set both rates. Nothing already calculated or paid moves."""
-    data = await payments.set_rates(db, payload.rate_high, payload.rate_low, current_user)
+    """The card «Ставки зарплати»: every rate, and the personal rates in force."""
+    data = await pay_rates.list_rates(db)
     await db.commit()
-    return {"status": "success", **data}
+    return {"status": "success", "data": data}
+
+
+@router.post("/pay-rates", status_code=201, dependencies=RATES_LIMIT)
+async def create_pay_rate(
+    payload: PayRateCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    data = await pay_rates.create_rate(
+        db, payload.label, payload.amount, payload.valid_from, current_user
+    )
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.patch("/pay-rates/{rate_id}", dependencies=RATES_LIMIT)
+async def rename_pay_rate(
+    rate_id: int,
+    payload: PayRateRename,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    data = await pay_rates.rename_rate(db, rate_id, payload.label, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.post("/pay-rates/{rate_id}/amounts", dependencies=RATES_LIMIT)
+async def set_pay_rate_amount(
+    rate_id: int,
+    payload: PayRateAmountSet,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """A new amount from a date. Unpaid days from that date reprice; paid ones do not."""
+    data = await pay_rates.set_amount(db, rate_id, payload.amount, payload.valid_from, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.delete("/pay-rates/{rate_id}/amounts/{valid_from}", dependencies=RATES_LIMIT)
+async def withdraw_pay_rate_amount(
+    rate_id: int,
+    valid_from: date,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Withdraws an amount that has not started yet; a started one is history."""
+    data = await pay_rates.withdraw_amount(db, rate_id, valid_from, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.post("/pay-rates/{rate_id}/retire", dependencies=RATES_LIMIT)
+async def retire_pay_rate(
+    rate_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    data = await pay_rates.retire_rate(db, rate_id, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.post("/pay-rates/{rate_id}/restore", dependencies=RATES_LIMIT)
+async def restore_pay_rate(
+    rate_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    data = await pay_rates.restore_rate(db, rate_id, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.post("/pay-rates/{rate_id}/make-default", dependencies=RATES_LIMIT)
+async def make_default_pay_rate(
+    rate_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    data = await pay_rates.make_default(db, rate_id, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
 
 
 # ==========================================
@@ -1672,21 +1747,22 @@ async def get_action_logs(
 
 
 class PayDaysRequest(BaseModel):
-    """The days a person is being paid for, and the rates they were confirmed at.
+    """The days a person is being paid for.
 
-    No amounts. The client sends dates and the two rates the modal showed;
-    every figure is recomputed on the server from the attendance, because a
-    screen that names its own price is a screen that can be made to name any
-    price.
+    No amounts and, since «Щ», no rates: every day is priced on the server at
+    the rate in force that day, because a screen that names its own price is a
+    screen that can be made to name any price. The one exception is
+    `rate_override` (the owner's answer (B), 16.10.2026): one typed amount for
+    the whole selection, frozen «вручну» and journaled with what the list
+    would have paid.
     """
 
     # A month at a time is the realistic shape; the cap is a guard against a
     # request that would price a decade in one transaction, not a business rule.
     work_dates: list[date] = Field(min_length=1, max_length=400)
-    # Decimal, not float: these two multiply into money (invariant 5's reason,
-    # from the other side).
-    rate_high: Decimal = Field(gt=0)
-    rate_low: Decimal = Field(gt=0)
+    # Decimal, not float: it multiplies into money (invariant 5's reason, from
+    # the other side). The ceiling is a typo guard, as on the rates list.
+    rate_override: Decimal | None = Field(default=None, gt=0, le=100_000, decimal_places=2)
     comment: str | None = Field(default=None, max_length=500)
 
 
@@ -1747,10 +1823,9 @@ async def pay_worker_days(
         db,
         worker_id,
         payload.work_dates,
-        payload.rate_high,
-        payload.rate_low,
         current_user,
         payload.comment,
+        rate_override=payload.rate_override,
     )
     return {"status": "success", **data}
 

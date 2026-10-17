@@ -199,7 +199,9 @@ async def test_moving_the_default_to_another_group_takes_the_mark_off_it(
     assert row["is_group_default"] is False
 
 
-async def test_an_absent_group_leaves_it_and_null_clears_it(client, make_worker, auth_cookie):
+async def test_an_absent_group_leaves_it_and_null_clears_it(
+    client, make_worker, auth_cookie, pay_rate
+):
     director = await make_worker("super_admin")
     post = await _row(
         client,
@@ -210,7 +212,9 @@ async def test_an_absent_group_leaves_it_and_null_clears_it(client, make_worker,
         ],
     )
 
-    await _update(client, director, auth_cookie, post["id"], {"is_high_rate": True})
+    await _update(
+        client, director, auth_cookie, post["id"], {"pay_rate_id": await pay_rate(high=True)}
+    )
     assert (await _row(client, director, auth_cookie, post["value"]))["group_code"] == "handyman"
 
     await _update(client, director, auth_cookie, post["id"], {"group_code": None})

@@ -16,19 +16,19 @@ import xlsxwriter.utility
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.money import PER_HOUR, hryvnia
-from core.schemas import post_label
+from core.money import PER_HOUR, per_hour
 from core.timeutils import now_kyiv
 from database.models import (
     SalaryReportRun,
+    Specialization,
     Worker,
 )
 from services.excel_service import SAFE_STRINGS
+from services.pay_rates import PERSONAL_LABEL, Pricing, load_pricing
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 from services.worked_days import (
     WorkedDay,
     closed_shift_exists,
-    load_high_rate_codes,
     load_worked_days,
 )
 
@@ -146,38 +146,50 @@ def _generate_salary_excel(
     return output
 
 
-def _sum_worker_hours(days: list[WorkedDay]) -> tuple[dict, dict, dict, dict]:
-    """Fold the settled days into totals per (person, post).
+def _sum_worker_hours(days: list[WorkedDay], pricing: Pricing) -> dict:
+    """Fold the settled days into one priced row per person.
 
-    Hours are not summed per person but per (person, post). Until 26.08.2026
-    the post came from the most recent record in the whole period --
-    `max(pool, key=submitted_at)` over the month -- so somebody promoted on the
-    15th was priced at the new post's rate for the first fourteen days as well
-    (audit H-2). A promotion is not retroactive, and neither is a demotion.
+    Each day is priced on its own through `Pricing.rate_for` («Щ»): the post
+    stamped that day (H-2 — a promotion on the 15th does not reprice the 1st),
+    the amount in force that day (a raise mid-period), and the person's own
+    rate when one was in force. So a period may hold three prices, and the row
+    keeps the distinct ones in the order the days ran — the story of the cell.
 
-    The days themselves are settled in `services/worked_days.py`, which the
-    payments panel reads too: one figure for a day, whichever screen asks.
+    The money is the exact sum over days, quantized once by the caller, as it
+    was when a person's period split by post. The days themselves are settled
+    in `services/worked_days.py`, which «Оплати» reads too: one figure for a
+    day, whichever screen asks.
     """
-    hours_by_post: dict = {}
-    post_labels: dict = {}
-    # Which posts a person worked under, in the order the days ran. It is what
-    # the sheet prints as «Стажер паяльщик -> Паяльщик», and the order is the
-    # story: it says which way the change went.
-    post_order: dict = {}
-    worker_names: dict = {}
-
-    # Oldest first, which is the order load_worked_days() returns them in, so
-    # the arrow in the sheet reads left to right and the name kept below is the
-    # one from the last day worked.
+    people: dict = {}
+    # Oldest first per person, which is the order load_worked_days() returns
+    # them in, so «Стажер паяльщик → Паяльщик» reads left to right and the name
+    # kept is the one from the last day worked.
     for day in days:
-        segment = (day.worker_id, day.spec_code)
-        hours_by_post[segment] = hours_by_post.get(segment, Decimal(0)) + day.hours
-        post_labels[segment] = day.spec_label
-        if day.spec_code not in post_order.setdefault(day.worker_id, []):
-            post_order[day.worker_id].append(day.spec_code)
-        worker_names[day.worker_id] = day.worker_name
-
-    return hours_by_post, post_labels, post_order, worker_names
+        rate = pricing.rate_for(day)
+        person = people.setdefault(
+            day.worker_id,
+            {
+                "name": day.worker_name,
+                "codes": [],
+                "labels": {},
+                "hours": Decimal(0),
+                "money": Decimal(0),
+                "rates": [],
+                "personal": False,
+            },
+        )
+        person["name"] = day.worker_name
+        person["hours"] += day.hours
+        person["money"] += day.hours * rate.amount
+        mark = (rate.amount, rate.source == "personal")
+        if mark not in person["rates"]:
+            person["rates"].append(mark)
+        if rate.source == "personal":
+            person["personal"] = True
+        if day.spec_code not in person["codes"]:
+            person["codes"].append(day.spec_code)
+        person["labels"][day.spec_code] = day.spec_label
+    return people
 
 
 def _format_rate(rate: Decimal) -> str:
@@ -185,97 +197,111 @@ def _format_rate(rate: Decimal) -> str:
     return str(int(rate)) if rate == rate.to_integral_value() else f"{rate:.2f}"
 
 
-def _report_stamp(
-    rate_high: Decimal,
-    rate_low: Decimal,
-    high_rate_codes: set[str],
-    generated_by: Worker | None,
+def _people_word(count: int) -> str:
+    if count % 10 == 1 and count % 100 != 11:
+        return "особа"
+    if count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14):
+        return "особи"
+    return "осіб"
+
+
+def _amounts_in_period(pricing: Pricing, rate_id: int, start: date, end: date) -> str:
+    """«180 ₴/год», or «180 ₴/год, з 01.11.2026 — 190 ₴/год» when it changed inside."""
+    parts = [per_hour(pricing.amount_of(rate_id, start))]
+    for valid_from, amount in pricing.amounts.get(rate_id, []):
+        if start < valid_from <= end:
+            parts.append(f"з {valid_from:%d.%m.%Y} — {per_hour(amount)}")
+    return ", ".join(parts)
+
+
+async def _pricing_note(
+    db: AsyncSession, pricing: Pricing, start: date, end: date, personal_people: int
 ) -> str:
-    """The line printed under the title: what this copy was priced with.
+    """The stamp's rates sentence: every rate a post is on, its amount, its posts.
 
     Two printouts of the same period used to be indistinguishable, while the
-    numbers on them could differ — the rates are typed into a modal that
-    remembers them in the browser, and the high-rate set is whatever the posts
-    dictionary says at the moment the button is pressed (audit H-2).
+    numbers on them could differ (audit H-2); the sentence is also what the
+    run row keeps (`salary_report_runs.pricing_note`).
     """
-    labels = sorted(post_label(code) for code in high_rate_codes)
     posts = (
-        f"Висока ставка діє для посад: {', '.join(labels)}."
-        if labels
-        else "Жодна посада не на високій ставці."
-    )
+        await db.execute(
+            select(Specialization.label_uk, Specialization.pay_rate_id)
+            .where(Specialization.is_retired.is_(False))
+            .order_by(Specialization.display_order, Specialization.id)
+        )
+    ).all()
+    on_rate: dict[int, list[str]] = {}
+    for row in posts:
+        on_rate.setdefault(row.pay_rate_id, []).append(row.label_uk)
+    shown = [rate_id for rate_id in pricing.labels if rate_id in on_rate]
+    if pricing.default_rate_id not in shown:
+        shown.append(pricing.default_rate_id)
+    parts = []
+    for rate_id in shown:
+        names = on_rate.get(rate_id, [])
+        if rate_id == pricing.default_rate_id:
+            names = [*names, "типова"]
+        parts.append(
+            f"{pricing.labels.get(rate_id, '')} {_amounts_in_period(pricing, rate_id, start, end)}"
+            f" ({', '.join(names)})"
+        )
+    note = f"Ставки: {', '.join(parts)}"
+    if personal_people:
+        note += f"; особисті ставки: {personal_people} {_people_word(personal_people)}"
+    return f"{note}."
+
+
+def _report_stamp(note: str, generated_by: Worker | None) -> str:
+    """The line printed under the title: what this copy was priced with, who, when."""
     who = f" — {generated_by.full_name}" if generated_by is not None else ""
-    return (
-        f"Ставки: висока {hryvnia(rate_high)}/год, "
-        f"звичайна {hryvnia(rate_low)}/год. {posts} "
-        f"Сформовано {now_kyiv():%d.%m.%Y %H:%M}{who}"
-    )
+    return f"{note} Сформовано {now_kyiv():%d.%m.%Y %H:%M}{who}"
 
 
-def _salary_rows(
-    hours_by_post: dict,
-    post_labels: dict,
-    post_order: dict,
-    worker_names: dict,
-    rate_high: Decimal,
-    rate_low: Decimal,
-    high_rate_codes: set[str],
-) -> tuple[list, Decimal, Decimal]:
+def _salary_rows(people: dict) -> tuple[list, Decimal, Decimal]:
     """Price the totals into sheet rows; returns (rows, hours sum, salary sum).
 
     One row per person, as before -- a second row under the same name is how a
-    bookkeeper pays somebody twice. When the period contains a post change, the
-    two posts and the two rates are printed in the cells that already exist
-    («Стажер паяльщик -> Паяльщик», «150 -> 180») and «Зароблено» is the exact
-    sum of the two stretches, each priced at its own rate.
+    bookkeeper pays somebody twice. When the period holds more than one price
+    the «Ставка» cell prints them as text in the order the days ran («150 →
+    180», «180 → 200 (особиста)»), because no one number is the rate; with one
+    price it is a number.
     """
     data = []
     kop = Decimal("0.01")
     total_hours_sum = Decimal(0)
     total_salary_sum = Decimal(0)
 
-    for w_id, codes in post_order.items():
-        # Membership on the RAW dictionary code, never a substring on the
-        # translated label — «Стажер паяльщик» contains «паяльщик» and still
-        # must be paid LOW. Unknown/legacy codes price low: under-guessing pay
-        # is recoverable, over-guessing is not.
-        rates = [rate_high if code in high_rate_codes else rate_low for code in codes]
-        hours = [hours_by_post[(w_id, code)] for code in codes]
-
-        total_hours = sum(hours, Decimal(0))
-        # Quantized once, over the exact sum of the stretches -- not per
-        # stretch and then added, which can differ by a kopiyka from what the
-        # same person was paid before the period was split by post.
-        salary = sum((h * rate for h, rate in zip(hours, rates, strict=True)), Decimal(0)).quantize(
-            kop, rounding=ROUND_HALF_UP
-        )
-
-        total_hours_sum += total_hours
+    for person in people.values():
+        # Quantized once, over the exact sum of the days -- not per stretch and
+        # then added, which can differ by a kopiyka from the same person's sum.
+        salary = person["money"].quantize(kop, rounding=ROUND_HALF_UP)
+        total_hours_sum += person["hours"]
         total_salary_sum += salary
 
+        rates = person["rates"]
         # float() only at the very edge, AFTER Decimal rounding: xlsxwriter
         # writes numbers, and a float of an already-quantized value is exact.
-        # A period with two rates in it writes text instead, because there is
-        # no one number that is the rate -- printing either would be a receipt
-        # for money nobody was paid.
         rate_cell: float | str = (
-            float(rates[0])
-            if len(set(rates)) == 1
-            else " → ".join(_format_rate(rate) for rate in rates)
+            float(rates[0][0])
+            if len(rates) == 1
+            else " → ".join(
+                _format_rate(amount) + (f" ({PERSONAL_LABEL})" if personal else "")
+                for amount, personal in rates
+            )
         )
-
+        codes = person["codes"]
         data.append(
             {
-                "Працівник": worker_names[w_id],
-                "Спеціалізація": " → ".join(post_labels[(w_id, code)] for code in codes),
-                "Всього год": float(total_hours.quantize(kop, rounding=ROUND_HALF_UP)),
+                "Працівник": person["name"],
+                "Спеціалізація": " → ".join(person["labels"][code] for code in codes),
+                "Всього год": float(person["hours"].quantize(kop, rounding=ROUND_HALF_UP)),
                 f"Ставка, {PER_HOUR}": rate_cell,
                 "Зароблено, ₴": float(salary),
                 # Not printed: the post a person ENDS the period on, which is
                 # what the sheet is sorted by. A joined «A -> B» label matches
                 # no row of the posts dictionary, so sorting on the printed
                 # cell would drop every promoted person to the bottom.
-                "_Посада": post_labels[(w_id, codes[-1])],
+                "_Посада": person["labels"][codes[-1]],
             }
         )
 
@@ -286,16 +312,14 @@ async def generate_salary_report(
     db: AsyncSession,
     start_date: date,
     end_date: date,
-    rate_high: Decimal,
-    rate_low: Decimal,
     generated_by: Worker | None = None,
 ) -> io.BytesIO:
     """Build the payroll workbook, and record what it was built from.
 
-    `generated_by` is who pressed the button. It is optional only so that a
-    test can call this without inventing a director; every route passes it.
+    The rates come from the list («Щ»), day by day — nobody types a pair for
+    the sheet. `generated_by` is who pressed the button; optional only so a
+    test can call this without inventing a director.
     """
-    # The dates arrive already parsed: FastAPI validates the format at the boundary.
     s_date, e_date = start_date, end_date
 
     # Asked before the days are loaded, because «the period holds no handed-in
@@ -305,46 +329,32 @@ async def generate_salary_report(
         raise ValueError("Немає закритих змін за цей період")
 
     days = await load_worked_days(db, s_date, e_date)
+    pricing = await load_pricing(db, None, e_date)
 
-    # The high-rate set comes from the dictionary the director manages, not
-    # from a hardcoded marker list — flipping «Висока ставка» in the panel is
-    # all it takes to change how a post is priced.
-    high_codes = await load_high_rate_codes(db)
-
-    hours_by_post, post_labels, post_order, worker_names = _sum_worker_hours(days)
-    data, total_hours_sum, total_salary_sum = _salary_rows(
-        hours_by_post,
-        post_labels,
-        post_order,
-        worker_names,
-        rate_high,
-        rate_low,
-        high_codes,
-    )
+    people = _sum_worker_hours(days, pricing)
+    data, total_hours_sum, total_salary_sum = _salary_rows(people)
     kop = Decimal("0.01")
 
     # Closed shifts with nobody present in them is a different answer from no
-    # shifts at all, and both are answers rather than faults. Without this the
-    # empty frame below reached `df["Спеціалізація"]` and the director got a
-    # 500 where the route already has a sentence for the case.
+    # shifts at all, and both are answers rather than faults.
     if not data:
         raise ValueError("За цей період ніхто не має відпрацьованих годин")
 
     df = pd.DataFrame(data)
     spec_priority = await spec_priority_map(db)
     # Ranked by «_Посада» — the post the person ENDS the period on — and not by
-    # the printed cell, which may now read «Стажер паяльщик → Паяльщик» and
-    # matches no row of the dictionary.
+    # the printed cell, which may read «Стажер паяльщик → Паяльщик».
     df["Пріоритет"] = df["_Посада"].map(lambda x: spec_priority.get(x, UNKNOWN_ORDER))
     # The sheet is read next to the screen, so it has to agree with it: same
-    # rank, same Ukrainian collation. Sorting by the raw name put every «І» and
-    # «Ї» surname below «Я».
+    # rank, same Ukrainian collation.
     df["_Прізвище"] = df["Працівник"].map(name_sort_key)
     df = df.sort_values(by=["Пріоритет", "_Прізвище"]).drop(
         columns=["Пріоритет", "_Прізвище", "_Посада"]
     )
 
-    stamp = _report_stamp(rate_high, rate_low, high_codes, generated_by)
+    personal_people = sum(1 for person in people.values() if person["personal"])
+    note = await _pricing_note(db, pricing, s_date, e_date, personal_people)
+    stamp = _report_stamp(note, generated_by)
 
     output = await asyncio.to_thread(
         _generate_salary_excel,
@@ -359,18 +369,17 @@ async def generate_salary_report(
     )
 
     # Written after the workbook exists, so a run that failed to build is not
-    # recorded as one that was issued.
+    # recorded as one that was issued. No pair since «Щ»: the note says it.
     db.add(
         SalaryReportRun(
             period_start=start_date,
             period_end=end_date,
             generated_by_id=generated_by.id if generated_by is not None else None,
             generated_by_name=generated_by.full_name if generated_by is not None else None,
-            rate_high=rate_high,
-            rate_low=rate_low,
-            # Codes, not labels: this is the dictionary's own answer, and a
-            # label can be renamed afterwards.
-            high_rate_codes=", ".join(sorted(high_codes)),
+            rate_high=None,
+            rate_low=None,
+            pricing_note=note,
+            high_rate_codes="",
             row_count=len(data),
             total_hours=total_hours_sum.quantize(kop, rounding=ROUND_HALF_UP),
             total_salary=total_salary_sum,
@@ -384,10 +393,8 @@ async def generate_salary_report(
 async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
     """The last payroll runs, newest first — «за якими ставками ми платили».
 
-    Read by the salary modal in the panel, so that the two rates a director is
-    about to type are shown next to the ones the plant actually used last time.
-    They are not the same thing: the pair lives in the browser (H-2), so a
-    second director on a second machine has a second pair of defaults.
+    A run made since «Щ» carries `pricing_note` (the stamp's sentence) and no
+    pair; an older one carries its pair and the high-rate codes.
     """
     res = await db.execute(
         select(SalaryReportRun).order_by(desc(SalaryReportRun.generated_at)).limit(limit)
@@ -403,6 +410,7 @@ async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
             "generated_by": run.generated_by_name,
             "rate_high": run.rate_high,
             "rate_low": run.rate_low,
+            "pricing_note": run.pricing_note,
             "high_rate_codes": [code for code in run.high_rate_codes.split(", ") if code],
             "row_count": run.row_count,
             "total_hours": run.total_hours,

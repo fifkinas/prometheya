@@ -17,10 +17,35 @@ import pytest
 from sqlalchemy import select
 
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import Attendance, SalaryReportRun, Shift
+from database.models import (
+    Attendance,
+    PayRate,
+    PayRateAmount,
+    PayrollSettings,
+    SalaryReportRun,
+    Shift,
+)
+from services import pay_rates
 from services.director_service import generate_salary_report, list_salary_runs
 
 pytestmark = pytest.mark.db
+
+
+async def prices(db, high, low) -> None:
+    """Every amount of the two seeded rates set to `high` / `low` («Щ»): the
+    workbook reads the list, so a test that wants round numbers sets the list."""
+    for label, amount in (("Висока", high), ("Звичайна", low)):
+        rate_id = (
+            await db.execute(select(PayRate.id).where(PayRate.label_uk == label))
+        ).scalar_one()
+        rows = (
+            (await db.execute(select(PayRateAmount).where(PayRateAmount.rate_id == rate_id)))
+            .scalars()
+            .all()
+        )
+        for row in rows:
+            row.amount = Decimal(amount)
+    await db.flush()
 
 
 def _sheet_numbers(buffer: io.BytesIO) -> list[str]:
@@ -48,9 +73,8 @@ async def test_half_kopiyka_rounds_up_like_an_accountant(db, make_worker):
     db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=0, minutes=30))
     await db.flush()
 
-    buffer = await generate_salary_report(
-        db, target_date, target_date, rate_high=Decimal("5.35"), rate_low=Decimal("5.35")
-    )
+    await prices(db, Decimal("5.35"), Decimal("5.35"))
+    buffer = await generate_salary_report(db, target_date, target_date)
 
     numbers = _sheet_numbers(buffer)
     assert "2.68" in numbers, f"expected the half-kopiyka to round UP, got {numbers}"
@@ -84,9 +108,8 @@ async def test_the_rate_comes_from_the_dictionary_not_the_label(db, make_worker)
     )
     await db.flush()
 
-    buffer = await generate_salary_report(
-        db, target_date, target_date, rate_high=Decimal("200"), rate_low=Decimal("100")
-    )
+    await prices(db, Decimal("200"), Decimal("100"))
+    buffer = await generate_salary_report(db, target_date, target_date)
 
     numbers = _sheet_numbers(buffer)
     # The trainee's 1 h at the LOW rate: pay 100. Were the trainee wrongly
@@ -129,19 +152,20 @@ async def test_the_sheet_says_what_it_was_priced_with(db, make_worker):
     target_date = await _one_paid_day(db, make_worker)
     director = await make_worker("super_admin", full_name="Керівник Кирило")
 
+    await prices(db, Decimal("180"), Decimal("150"))
     buffer = await generate_salary_report(
         db,
         target_date,
         target_date,
-        rate_high=Decimal("180"),
-        rate_low=Decimal("150"),
         generated_by=director,
     )
 
     texts = _sheet_texts(buffer)
     # «Ж-1d»: a hard space before the sign, as every screen writes a sum.
-    assert "Ставки: висока 180\u00a0₴/год, звичайна 150\u00a0₴/год." in texts
-    assert "Висока ставка діє для посад:" in texts
+    # «Щ»: each rate named with its amount and the posts on it.
+    assert "Ставки: Висока 180\u00a0₴/год (" in texts
+    assert "Звичайна 150\u00a0₴/год (" in texts
+    assert "типова)" in texts
     assert "Керівник Кирило" in texts
 
 
@@ -151,37 +175,35 @@ async def test_every_run_leaves_a_row_the_panel_can_list(db, make_worker):
     target_date = await _one_paid_day(db, make_worker)
     director = await make_worker("super_admin", full_name="Керівник Кирило")
 
+    await prices(db, Decimal("180"), Decimal("150"))
     await generate_salary_report(
         db,
         target_date,
         target_date,
-        rate_high=Decimal("180"),
-        rate_low=Decimal("150"),
         generated_by=director,
     )
 
     run = (await db.execute(select(SalaryReportRun))).scalars().one()
     assert run.period_start == target_date and run.period_end == target_date
-    assert (run.rate_high, run.rate_low) == (Decimal("180.00"), Decimal("150.00"))
+    # «Щ»: no pair on a new run — the note says what the sheet was priced with.
+    assert (run.rate_high, run.rate_low) == (None, None)
+    assert run.pricing_note.startswith("Ставки: Висока 180\u00a0₴/год (")
     assert run.generated_by_name == "Керівник Кирило"
-    # Codes, not labels: the dictionary's own answer, rename-proof.
-    assert "senior_welder" in run.high_rate_codes
     assert run.row_count == 1
 
     listed = await list_salary_runs(db)
     assert listed[0]["generated_by"] == "Керівник Кирило"
-    assert "senior_welder" in listed[0]["high_rate_codes"]
+    assert listed[0]["pricing_note"] == run.pricing_note
 
 
 async def test_a_report_that_failed_to_build_is_not_recorded_as_issued(db, make_worker):
     """No shifts, no workbook — and no run row pretending there was one."""
     with pytest.raises(ValueError):
+        await prices(db, Decimal("180"), Decimal("150"))
         await generate_salary_report(
             db,
             today_kyiv() - timedelta(days=3),
             today_kyiv() - timedelta(days=3),
-            rate_high=Decimal("180"),
-            rate_low=Decimal("150"),
         )
 
     assert (await db.execute(select(SalaryReportRun))).scalars().first() is None
@@ -232,9 +254,8 @@ async def test_a_promotion_is_not_retroactive(db, make_worker):
     )
     await db.flush()
 
-    buffer = await generate_salary_report(
-        db, day_one, day_two, rate_high=Decimal("200"), rate_low=Decimal("100")
-    )
+    await prices(db, Decimal("200"), Decimal("100"))
+    buffer = await generate_salary_report(db, day_one, day_two)
 
     numbers = _sheet_numbers(buffer)
     assert "500" in numbers, f"день стажером — 100, два дні зварником — 400, аркуш: {numbers}"
@@ -267,8 +288,96 @@ async def test_a_mark_without_a_stamp_prices_at_the_live_post(db, make_worker):
     )
     await db.flush()
 
-    buffer = await generate_salary_report(
-        db, target_date, target_date, rate_high=Decimal("200"), rate_low=Decimal("100")
-    )
+    await prices(db, Decimal("200"), Decimal("100"))
+    buffer = await generate_salary_report(db, target_date, target_date)
 
     assert "200" in _sheet_numbers(buffer), "без штампа — жива посада, як і раніше"
+
+
+async def _worked(db, foreman, worker, day, hours: int) -> None:
+    shift = Shift(foreman_id=foreman.id, date=day, status="closed", submitted_at=now_kyiv())
+    db.add(shift)
+    await db.flush()
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            is_present=True,
+            hours=hours,
+            minutes=0,
+            spec_code=worker.specialization,
+        )
+    )
+    await db.flush()
+
+
+async def _raise_from(db, label: str, amount: int, day) -> None:
+    """The seeded amounts moved a month back, then a new amount from `day`."""
+    rate_id = (await db.execute(select(PayRate.id).where(PayRate.label_uk == label))).scalar_one()
+    for row in (
+        (await db.execute(select(PayRateAmount).where(PayRateAmount.rate_id == rate_id)))
+        .scalars()
+        .all()
+    ):
+        row.valid_from = day - timedelta(days=30)
+    await db.flush()
+    db.add(PayRateAmount(rate_id=rate_id, amount=Decimal(amount), valid_from=day))
+    await db.flush()
+
+
+async def test_a_raise_inside_the_period_prices_each_day_at_its_own_amount(db, make_worker):
+    """«Щ», decision 8: a raise from a date mid-period — «150 → 180» in the
+    cell, and the exact sum of the days in «Зароблено»."""
+    await prices(db, Decimal("150"), Decimal("150"))
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker", specialization="solderer", full_name="Підвищення Тест")
+    day_one = today_kyiv() - timedelta(days=3)
+    day_two = today_kyiv() - timedelta(days=1)
+    await _worked(db, foreman, worker, day_one, 1)
+    await _worked(db, foreman, worker, day_two, 1)
+    await _raise_from(db, "Висока", 180, day_two)
+
+    buffer = await generate_salary_report(db, day_one, day_two)
+
+    assert "150 → 180" in _sheet_texts(buffer)
+    assert "330" in _sheet_numbers(buffer)
+
+
+async def test_a_personal_rate_inside_the_period_is_named_in_the_cell(db, make_worker):
+    await prices(db, Decimal("180"), Decimal("150"))
+    director = await make_worker("super_admin")
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker", specialization="solderer", full_name="Особистий Тест")
+    day_one = today_kyiv() - timedelta(days=3)
+    day_two = today_kyiv() - timedelta(days=1)
+    await _worked(db, foreman, worker, day_one, 1)
+    await _worked(db, foreman, worker, day_two, 1)
+    await pay_rates.set_personal(db, worker.id, Decimal(200), day_two, None, director)
+    await db.flush()
+
+    buffer = await generate_salary_report(db, day_one, day_two, director)
+
+    texts = _sheet_texts(buffer)
+    assert "180 → 200 (особиста)" in texts
+    assert "особисті ставки: 1 особа" in texts
+    assert "380" in _sheet_numbers(buffer)
+    run = (await db.execute(select(SalaryReportRun))).scalars().one()
+    assert run.pricing_note.endswith("особисті ставки: 1 особа.")
+
+
+async def test_the_default_rate_prices_a_day_with_no_post(db, make_worker):
+    """No stamp and no live post: the default rate."""
+    await prices(db, Decimal("180"), Decimal("150"))
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker", specialization=None, full_name="Без Посади")
+    day = today_kyiv() - timedelta(days=1)
+    await _worked(db, foreman, worker, day, 2)
+    settings = await db.get(PayrollSettings, 1)
+    label = (
+        await db.execute(select(PayRate.label_uk).where(PayRate.id == settings.default_pay_rate_id))
+    ).scalar_one()
+    assert label == "Звичайна"
+
+    buffer = await generate_salary_report(db, day, day)
+
+    assert "300" in _sheet_numbers(buffer)

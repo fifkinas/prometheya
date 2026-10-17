@@ -109,16 +109,16 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
         note = rule.note or ""
         if rule.people:
             for pid in rule.people:
-                worker = known.get(pid)
+                person = known.get(pid)
                 plan.append(
                     [
                         len(plan) + 1,
                         zone,
                         table.label_uk,
                         table.code,
-                        worker.full_name if worker else f"№{pid}",
-                        worker.unique_code if worker else "",
-                        post_label(worker.specialization) if worker else "",
+                        person.full_name if person else f"№{pid}",
+                        person.unique_code if person else "",
+                        post_label(person.specialization) if person else "",
                         note,
                     ]
                 )

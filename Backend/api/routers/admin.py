@@ -1,5 +1,6 @@
 import asyncio
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import (
@@ -41,7 +42,7 @@ from core.security import (
 )
 from core.timeutils import content_disposition
 from database.config import get_db
-from database.models import Worker
+from database.models import PayRate, Worker
 from services import (
     admin_incomplete,
     admin_posts,
@@ -50,6 +51,7 @@ from services import (
     device_admin,
     kiosk_service,
     label_layout_admin,
+    pay_rates,
     photo_service,
     post_requests,
     printer_admin_service,
@@ -176,13 +178,16 @@ class SpecializationCreate(BaseModel):
     group_code: str | None = Field(default=None, max_length=16)
     rights_from_post: str | None = Field(default=None, max_length=64)
     rights_from_worker: int | None = None
+    # «Щ»: the rate of the list the post is paid at; none given — the default.
+    pay_rate_id: int | None = None
 
 
 class SpecializationUpdate(BaseModel):
     # None = leave unchanged, same partial-payload contract as SpecUpdate:
-    # a retire-only payload must not reset the pay tier, and vice versa.
+    # a retire-only payload must not reset the rate, and vice versa.
     is_retired: bool | None = None
-    is_high_rate: bool | None = None
+    # «Щ»: the rate of the list, replacing the high-rate flag.
+    pay_rate_id: int | None = None
     # «Р-20». The group is the one three-way field here: absent leaves it,
     # null clears it — read off `model_fields_set`, like the section list.
     group_code: str | None = Field(default=None, max_length=16)
@@ -299,6 +304,11 @@ async def list_specializations_for_management(
         .group_by(Worker.specialization)
     )
     holders = dict(holders_res.tuples().all())
+    # «Щ»: the live rates for the post's Select, with their amount today. Sent
+    # here because MANAGE_POSTS does not open the rates list (EXPORT_SALARY).
+    rate_options = await pay_rates.live_rate_options(db)
+    rate_names = dict((await db.execute(select(PayRate.id, PayRate.label_uk))).tuples().all())
+    amounts = {row["id"]: row["amount"] for row in rate_options}
     return {
         "status": "success",
         "data": [
@@ -307,7 +317,9 @@ async def list_specializations_for_management(
                 "value": row.code,
                 "label": row.label_uk,
                 "is_retired": row.is_retired,
-                "is_high_rate": row.is_high_rate,
+                "pay_rate_id": row.pay_rate_id,
+                "pay_rate_label": rate_names.get(row.pay_rate_id),
+                "pay_rate_amount": amounts.get(row.pay_rate_id),
                 "display_order": row.display_order,
                 "holders": holders.get(row.code, 0),
                 # «Р-20»: the post's group and whether the trainee picker
@@ -324,6 +336,7 @@ async def list_specializations_for_management(
         # The group names in the order the card offers them — sent rather
         # than copied into the client, so the two cannot drift.
         "groups": [{"code": code, "label": label} for code, label in POST_GROUP_LABELS.items()],
+        "pay_rates": rate_options,
         # «Р-16»: rank 5 and above retire a post and answer the requests;
         # everybody else asks. One flag for both, because it is one rule.
         "may_retire": admin_posts.may_retire_posts(current_user),
@@ -875,6 +888,7 @@ async def create_specialization(
         group_code=data.group_code,
         rights_from_post=data.rights_from_post,
         rights_from_worker=data.rights_from_worker,
+        pay_rate_id=data.pay_rate_id,
     )
     return {
         "status": "success",
@@ -893,7 +907,7 @@ async def update_specialization(
         db,
         spec_id,
         data.is_retired,
-        data.is_high_rate,
+        data.pay_rate_id,
         current_user,
         group=(
             data.group_code if "group_code" in data.model_fields_set else admin_posts.KEEP_GROUP
@@ -1112,6 +1126,45 @@ async def update_worker_specialization(
     # new base with them kept (`kept_overrides` counts those). None when the
     # post did not change or the move landed on the bundle already worn.
     return {"status": "success", "data": {"rights_reset": rights_reset}}
+
+
+class PersonalPayRate(BaseModel):
+    """A person's own hourly amount from a date («Щ»); null returns him to the post's."""
+
+    amount: Decimal | None = Field(default=None, gt=0, le=100_000, decimal_places=2)
+    valid_from: date
+    note: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/worker/{worker_id}/pay-rate")
+async def get_worker_pay_rate(
+    worker_id: int,
+    db: AsyncSession = Depends(get_db),
+    # EXPORT_SALARY, not the post-change right: a brigadier who may re-post a
+    # person must not re-price him (decision 4 of «Щ»).
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """The «Ставка» block of the person's «Оплати» tab: now, the post's, the history."""
+    data = await pay_rates.worker_rate(db, worker_id)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
+@router.post(
+    "/worker/{worker_id}/pay-rate",
+    dependencies=[Depends(RateLimit("payroll_rates", limit=30, window=600))],
+)
+async def set_worker_pay_rate(
+    worker_id: int,
+    payload: PersonalPayRate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    data = await pay_rates.set_personal(
+        db, worker_id, payload.amount, payload.valid_from, payload.note, current_user
+    )
+    await db.commit()
+    return {"status": "success", "data": data}
 
 
 @router.post("/worker/{worker_id}/rights/apply-post-base")

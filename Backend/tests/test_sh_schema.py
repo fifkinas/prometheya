@@ -468,3 +468,41 @@ class TestTheVoidedHistoryMigration:
             "Причина архівації — «звільнено», «не пройшов стажування» або «дубль реєстрації»"
         )
         assert CONSTRAINT_MESSAGES[LIVE_UNIQUE] == "Цей день уже оплачено — оновіть сторінку"
+
+
+class TestThePayRatesList:
+    """c5e8a2f4d716 («Щ»): the list refuses by name, and each name has its sentence."""
+
+    async def test_an_amount_of_nought_and_a_twin_date_are_refused(self, db):
+        rate = await one(db, "SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1")
+        started = await one(
+            db,
+            f"SELECT min(valid_from) FROM pay_rate_amounts WHERE rate_id = {rate}",  # noqa: S608
+        )
+        zero = f"INSERT INTO pay_rate_amounts (rate_id, amount, valid_from) VALUES ({rate}, 0, DATE '2099-01-01')"  # noqa: S608
+        twin = f"INSERT INTO pay_rate_amounts (rate_id, amount, valid_from) VALUES ({rate}, 1, DATE '{started}')"  # noqa: S608
+        assert await refusal(db, zero) == "ck_pay_rate_amounts_amount"
+        assert await refusal(db, twin) == "uq_pay_rate_amounts_from"
+        assert await refusal(db, "INSERT INTO pay_rates (label_uk) VALUES ('ЗВИЧАЙНА')") == (
+            "uq_pay_rates_label"
+        )
+
+    async def test_a_receipt_carries_both_rates_or_none(self, db):
+        half = (
+            "INSERT INTO payouts (worker_name, rate_high, total_amount) VALUES ('Пів пари', 200, 0)"
+        )
+        assert await refusal(db, half) == "ck_payouts_rates"
+        await accepted(db, "INSERT INTO payouts (worker_name, total_amount) VALUES ('Без пари', 0)")
+
+    def test_the_messages_are_the_plans(self):
+        assert (
+            CONSTRAINT_MESSAGES["ck_pay_rate_amounts_amount"] == "Ставка має бути більшою за нуль"
+        )
+        assert CONSTRAINT_MESSAGES["uq_pay_rates_label"] == "Ставка з такою назвою вже є"
+        assert CONSTRAINT_MESSAGES["uq_pay_rate_amounts_from"] == (
+            "На цю дату сума для цієї ставки вже задана"
+        )
+        assert CONSTRAINT_MESSAGES["uq_worker_pay_rates_from"] == (
+            "На цю дату особиста ставка вже задана"
+        )
+        assert "ck_payroll_settings_rate_high" not in CONSTRAINT_MESSAGES

@@ -139,10 +139,20 @@ Two things this deliberately does **not** touch. «Зарплата» and the pa
 
 ## The payroll workbook prices a day at the post held that day
 
-«Зарплата» multiplies each person's hours by one of two rates typed into its
-modal, and which of the two depends on whether their post is flagged «Висока
-ставка» in «Довідник посад». Three things decide every figure on the sheet, and
-until 26.08.2026 none of them was recorded anywhere (audit H-2):
+«Зарплата» multiplies each person's hours by the rate in force that day. Since
+«Щ» (16.10.2026, `c5e8a2f4d716`) the rates are a list — «Оплати» → «Ставки
+зарплати» — and the order for one person's day is: **his own rate** in force
+that day (`worker_pay_rates`, set on the «Оплати» tab of his card) → **the rate
+of the post stamped on the day** (`specializations.pay_rate_id`) at its amount
+in force that day (`pay_rate_amounts`, «діє з») → **the default rate**
+(`payroll_settings.default_pay_rate_id`) for an unknown, legacy or empty code
+and the pooled deleted rows. One function answers it, `services/pay_rates.py`
+`Pricing.rate_for`, for the workbook and for «Оплати» alike. A period may
+therefore hold three prices — the post's, a raise mid-period, a personal rate —
+and the «Ставка» cell prints the distinct amounts in date order as text
+(«150 → 180», «180 → 200 (особиста)»), a number when there is one; «Зароблено»
+is the exact sum over days, quantized once. The history below is why each of
+these is recorded (audit H-2):
 
 - **The post moved under the report.** It was read off the live
   `workers.specialization`, so a person promoted on the 15th was priced at the
@@ -167,18 +177,19 @@ until 26.08.2026 none of them was recorded anywhere (audit H-2):
   no rate parameters at all now, so a browser that still sends the old pair is
   ignored rather than obeyed: the period is priced the same whichever computer
   asked for it.
-- **The high-rate set is read live.** Flipping «Висока ставка» on a post today
-  changed what last month's payroll would print.
+- **The post's rate is read live.** Moving a post to another rate today changes
+  what last month's unpaid days are worth; a paid day is frozen on its receipt
+  line.
 
-The last two are not bugs to remove — the rates are meant to be typed, and the
-dictionary is meant to be editable — they are facts that have to be written
-down. Every run now records them: a `salary_report_runs` row (period, both
-rates, the high-rate set as **codes** rather than labels, who pressed the
-button and when, plus the totals), and the same sentence stamped under the
-sheet's own title. `GET /director/salary/runs` reads the last ten back into the
-salary modal, so the numbers about to be typed sit next to the ones the plant
-actually paid by. The row is written **after** the workbook is built, so a run
-that failed is not recorded as one that was issued.
+Neither is a bug to remove — the list is meant to be editable — they are facts
+that have to be written down. Every run records them: a `salary_report_runs`
+row (period, `pricing_note` — «Ставки: Висока 180 ₴/год (Паяльник, Зварник),
+Звичайна 150 ₴/год (…, типова); особисті ставки: 2 особи.» — who pressed the
+button and when, plus the totals; runs before «Щ» keep their pair and the
+high-rate codes), and the same sentence stamped under the sheet's own title.
+`GET /director/salary/runs` reads the last ten back into «Оплати». The row is
+written **after** the workbook is built, so a run that failed is not recorded
+as one that was issued.
 
 The workbook itself is not stored. Re-running a period with the same three
 inputs reproduces it from `attendances`, which is where the hours have always
@@ -196,7 +207,8 @@ day.** The function that turns closed shifts and attendance rows into
 `WorkedDay(worker, date, hours, post)` used to be private to
 `director_salary.py`; `services/payments.py` needed exactly the same answer, and
 a second copy of it is a plant where the workbook and the cash disagree about a
-Tuesday. `day_amount()` beside it applies the rate the post carries that day.
+Tuesday. `day_amount(day, pricing)` beside it applies the rate in force that day
+(`services/pay_rates.py`).
 The one difference between the two callers is deliberate and documented at the
 function: payments rounds **per day**, because each day is a line on a receipt,
 while the workbook quantizes once per person per period.
@@ -225,10 +237,15 @@ The consequences worth knowing:
   person who wrote it has been deleted, and the day modal says so out loud —
   a blank line there would read as «nobody marked it», which is the one thing
   it cannot mean about a day on the calendar.
-- **The rates are prefilled from the last `salary_report_runs` row** and
-  confirmed before use, so the cash matches the sheet without either being
-  copied out of the other by hand. With no run yet recorded, the fallback pair
-  in `services/payments.py` is used and the field says so.
+- **Nothing is typed at pay time** («Щ»). `POST /director/payments/worker/{id}`
+  carries the dates and a comment; each day is priced at its own rate, the pay
+  panel shows one line per rate in the selection as the server sent it
+  («Висока 180 ₴/год × 56 год = 10 080 ₴»), and every `paid_days` line freezes
+  `rate_amount` / `rate_label`; the receipt's `rate_high` / `rate_low` stay NULL
+  and its header is derived from the lines. The one exception is the owner's
+  answer (B): an optional `rate_override` prices every selected day at one
+  amount, the lines freeze «вручну», and the journal line says what the list
+  would have paid («за списком було б …»).
 
 `tests/test_payments.py`, `tests/test_salary_report.py`.
 

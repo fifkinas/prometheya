@@ -1343,14 +1343,14 @@ async def my_pay(
 ):
     """Your own «Оплата» tab: the month's days, the totals, the whole debt.
 
-    The same `worker_payments` the office reads, minus the plant-wide rate
-    pair: the phone draws days and sums, and a number the screen never draws
-    has no business in its payload (the M-6 lesson). Your own day amounts are
+    The same `worker_payments` the office reads. Since «Щ» it carries no
+    plant-wide figure at all — the pair it used to strip is gone — only your
+    own rate (`rate_now`, each day's `rate`): the M-6 lesson, a number about
+    other people has no business in this payload. Your own day amounts are
     yours to see — that is the tab — on your own phone: a session a table PIN
     or a badge opened is refused («Т-1»).
     """
     data = await payments.worker_payments(db, current_user.id, month or today_kyiv())
-    data.pop("rates", None)
     return {"status": "success", "data": data}
 
 

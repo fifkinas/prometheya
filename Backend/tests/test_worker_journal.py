@@ -26,7 +26,6 @@ that are decisions rather than plumbing:
 import io
 import re
 from datetime import timedelta
-from decimal import Decimal
 
 import pytest
 import pytest_asyncio
@@ -55,12 +54,16 @@ JOURNAL = "/api/v1/admin/worker/{id}/journal"
 
 
 @pytest.fixture
-def make_post(db):
+def make_post(db, pay_rate):
     """A row in «Довідник посад» with a code no other test can be holding."""
 
     made: list[str] = []
 
     async def _make(code: str, **kwargs) -> Specialization:
+        # «Щ»: the old flag picks one of the two seeded rates.
+        high = kwargs.pop("is_high_rate", None)
+        if high is not None:
+            kwargs["pay_rate_id"] = await pay_rate(high=high)
         spec = Specialization(
             code=code,
             label_uk=kwargs.pop("label_uk", f"Посада {code}"),
@@ -374,7 +377,7 @@ class TestPayingSomebodyWritesOne:
         await db.flush()
         actor = await make_worker("super_admin", full_name="Керівник Сидоров")
 
-        await payments.pay_days(db, person.id, [day], Decimal(180), Decimal(150), actor)
+        await payments.pay_days(db, person.id, [day], actor)
 
         written = await lines_for(db, person.id)
         assert [row.action_type for row in written] == ["payout"]

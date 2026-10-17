@@ -52,6 +52,11 @@ def hryvnia(amount: Decimal | int | float) -> str:
     return f"{_digits(amount)}{NBSP}₴"
 
 
+def per_hour(amount: Decimal | int | float) -> str:
+    """«180 ₴/год» — one hourly rate inside a sentence."""
+    return f"{_digits(amount)}{NBSP}{PER_HOUR}"
+
+
 def rate_pair(high: Decimal | int | float, low: Decimal | int | float) -> str:
     """«180 / 150 ₴/год» — the two hourly rates side by side, one sign for both."""
     return f"{_digits(high)}{NBSP}/{NBSP}{_digits(low)}{NBSP}{PER_HOUR}"

@@ -374,8 +374,15 @@ CONSTRAINT_MESSAGES = {
     # Same shape as the audio singleton: one row, upserted by the service.
     "ck_kiosk_settings_singleton": "Пароль планшетів зберігається одним записом",
     "ck_payroll_settings_singleton": "Ставки ЗП зберігаються одним записом",
-    "ck_payroll_settings_rate_high": "Висока ставка має бути більшою за нуль",
-    "ck_payroll_settings_rate_low": "Звичайна ставка має бути більшою за нуль",
+    # «Щ»: the rates list.
+    "ck_pay_rate_amounts_amount": "Ставка має бути більшою за нуль",
+    "ck_worker_pay_rates_amount": "Ставка має бути більшою за нуль",
+    "uq_pay_rates_label": "Ставка з такою назвою вже є",
+    "uq_pay_rate_amounts_from": "На цю дату сума для цієї ставки вже задана",
+    "uq_worker_pay_rates_from": "На цю дату особиста ставка вже задана",
+    "fk_pay_rate_amounts_rate_id": "Ставку не знайдено — оновіть сторінку",
+    "fk_payroll_settings_default_pay_rate_id": "Типова ставка має бути зі списку ставок",
+    "fk_specializations_pay_rate_id": "Посада має стояти на ставці зі списку",
     "ck_payroll_settings_bonus_threshold": "Поріг преміювання — від 100 до 200 відсотків норми",
     "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
     # «К-N1»: the pause is a closed range, an end needs a start.

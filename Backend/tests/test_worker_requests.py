@@ -56,12 +56,16 @@ STATS = "/api/v1/stats/{code}"
 
 
 @pytest.fixture
-def make_post(db):
+def make_post(db, pay_rate):
     """A row in «Довідник посад» with a code no other test can be holding."""
 
     made: list[str] = []
 
     async def _make(code: str, **kwargs) -> Specialization:
+        # «Щ»: the old flag picks one of the two seeded rates.
+        high = kwargs.pop("is_high_rate", None)
+        if high is not None:
+            kwargs["pay_rate_id"] = await pay_rate(high=high)
         spec = Specialization(
             code=code,
             label_uk=kwargs.pop("label_uk", f"Посада {code}"),
@@ -779,8 +783,9 @@ class TestTheMoneyTheCabinetShows:
         person = await make_worker("worker", specialization="req_t1")
         await worked(foreman, person, today_kyiv())
         await worked(foreman, person, days_ago(2))
-        # Settled at 160/hour, which is not the 150 the day would be repriced at.
-        await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+        # Settled at 160/hour typed by hand («Щ», the one-off amount), which is
+        # not the 150 the day would be repriced at.
+        await payments.pay_days(db, person.id, [days_ago(2)], boss, rate_override=Decimal(160))
 
         data = await payments.worker_payments(db, person.id, today_kyiv())
 

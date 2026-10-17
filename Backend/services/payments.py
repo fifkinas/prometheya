@@ -33,7 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from core.errors import ConflictError, NotFoundError, ValidationError
-from core.money import hryvnia, rate_pair
+from core.money import hryvnia, per_hour
 from core.post_groups import POST_GROUP_LABELS
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
@@ -41,27 +41,20 @@ from database.models import (
     PaidDay,
     Payout,
     PayrollSettings,
-    SalaryReportRun,
     Specialization,
     Worker,
 )
-from services import worker_journal
+from services import pay_rates, worker_journal
+from services.pay_rates import PricedRate, Pricing, load_pricing, rates_sentence
 from services.spec_order import spec_priority_map, worker_sort_key
 from services.worked_days import (
     WorkedDay,
-    day_amount,
+    hours_amount,
     load_absent_days,
-    load_high_rate_codes,
     load_worked_days,
 )
 
 logger = logging.getLogger(f"prometheya.{__name__}")
-
-# What `payroll_settings` is seeded with, and therefore what the plant reads
-# until somebody types the real numbers into «Оплати». The same pair the export
-# route has defaulted to since it was written.
-FALLBACK_HIGH = Decimal(180)
-FALLBACK_LOW = Decimal(150)
 
 # The longest stretch «Оплати» draws as a grid («Р-21», owner 20.09.2026,
 # item #31). A quarter: long enough for «what did the summer cost», short
@@ -71,62 +64,8 @@ MAX_PERIOD_DAYS = 92
 
 
 async def payroll_settings(db: AsyncSession) -> PayrollSettings:
-    """The single rates row, created if this database has never had one.
-
-    Same shape and same reasoning as `announce_service.get_settings`: the
-    migration seeds it, so in the plant it always exists, and the upsert is for
-    a schema built straight from the models — a test database, an empty stack.
-    A service with two code paths for «the settings may be missing» gets one of
-    them wrong.
-    """
-    await db.execute(
-        pg_insert(PayrollSettings)
-        .values(id=1, rate_high=int(FALLBACK_HIGH), rate_low=int(FALLBACK_LOW))
-        .on_conflict_do_nothing(index_elements=["id"])
-    )
-    settings = await db.get(PayrollSettings, 1)
-    assert settings is not None  # noqa: S101 — just inserted if it was missing
-    return settings
-
-
-async def current_rates(db: AsyncSession) -> tuple[Decimal, Decimal]:
-    """What an hour costs right now, high post and ordinary post.
-
-    Decimal at the boundary although the column is an integer: everything
-    downstream multiplies these into money, and `Decimal * Decimal` is the only
-    arithmetic allowed to touch a wage (invariant 5).
-    """
-    settings = await payroll_settings(db)
-    return Decimal(settings.rate_high), Decimal(settings.rate_low)
-
-
-async def set_rates(db: AsyncSession, rate_high: int, rate_low: int, actor: Worker) -> dict:
-    """Change what the plant pays for an hour, for everybody at once.
-
-    The journal line names both pairs. «Змінено ставки ЗП» with only the new
-    numbers would answer «скільки зараз», which the screen already answers; the
-    question a journal is read for is what it was before.
-    """
-    if rate_high < 1 or rate_low < 1:
-        raise ValidationError("Ставка має бути більшою за нуль")
-
-    settings = await payroll_settings(db)
-    was_high, was_low = settings.rate_high, settings.rate_low
-    if (was_high, was_low) == (rate_high, rate_low):
-        return {"rate_high": rate_high, "rate_low": rate_low, "changed": False}
-
-    settings.rate_high = rate_high
-    settings.rate_low = rate_low
-    db.add(
-        AdminActionLog(
-            admin_name=actor.full_name,
-            action_type="Оплати",
-            description=(
-                f"Змінено ставки ЗП: {rate_pair(was_high, was_low)} → {rate_pair(rate_high, rate_low)}"
-            ),
-        )
-    )
-    return {"rate_high": rate_high, "rate_low": rate_low, "changed": True}
+    """The singleton row — `pay_rates.payroll_settings`, kept here for its readers."""
+    return await pay_rates.payroll_settings(db)
 
 
 def month_bounds(month: date) -> tuple[date, date]:
@@ -150,32 +89,6 @@ def month_bounds(month: date) -> tuple[date, date]:
         else first.replace(month=first.month + 1)
     )
     return first, next_first - timedelta(days=1)
-
-
-async def default_rates(db: AsyncSession) -> dict:
-    """The pair the last payroll run was priced with, for the modal to prefill.
-
-    A suggestion and nothing more — the rates are confirmed before every
-    payment, and what is stored on the payout is what was confirmed, not this.
-    Reading them from `salary_report_runs` rather than from the director's
-    browser is the point: the sheet and the cash should be the same money.
-    """
-    run = (
-        await db.execute(
-            select(SalaryReportRun).order_by(desc(SalaryReportRun.generated_at)).limit(1)
-        )
-    ).scalar_one_or_none()
-    if run is None:
-        # Never calculated here: the plant's own rates, which is a better
-        # suggestion than a constant and is where the next workbook would
-        # start too.
-        high, low = await current_rates(db)
-        return {"rate_high": high, "rate_low": low, "source": "ставки з «Оплати»"}
-    return {
-        "rate_high": run.rate_high,
-        "rate_low": run.rate_low,
-        "source": f"розрахунок {run.period_start:%d.%m.%Y}–{run.period_end:%d.%m.%Y}",
-    }
 
 
 async def _paid_by_date(db: AsyncSession, worker_id: int) -> dict[date, PaidDay]:
@@ -240,9 +153,17 @@ async def _marker_names(db: AsyncSession, days: Sequence[WorkedDay]) -> dict[int
     return {row.id: row.full_name for row in rows}
 
 
+def _frozen_rate(paid: PaidDay) -> dict | None:
+    """The rate a receipt line was priced with; None on a line paid before «Щ»."""
+    if paid.rate_amount is None:
+        return None
+    return {"amount": paid.rate_amount, "label": paid.rate_label or "", "source": "receipt"}
+
+
 def _day_view(
     day: WorkedDay,
     amount: Decimal,
+    rate: PricedRate,
     paid: PaidDay | None,
     markers: dict[int, str],
     voided: list[dict] | None = None,
@@ -264,6 +185,9 @@ def _day_view(
         "spec_code": day.spec_code,
         "spec_label": day.spec_label,
         "amount": paid.amount if paid is not None else amount,
+        # «Щ»: what an hour of this day costs and why — the person's own rate,
+        # the post's, the default — or, once paid, what the line froze.
+        "rate": _frozen_rate(paid) if paid is not None else rate.view(),
         "paid": paid is not None,
         "payout_id": paid.payout_id if paid is not None else None,
         "receipt": (
@@ -307,10 +231,9 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
     # definition, and the month view is a slice of the same list. Cheap because
     # load_worked_days() reads only the shifts this person was marked in.
     days = await load_worked_days(db, worker_ids=[worker_id])
-    high_codes = await load_high_rate_codes(db)
+    pricing = await load_pricing(db, [worker_id])
     paid = await _paid_by_date(db, worker_id)
     voided = await _voided_by_date(db, worker_id)
-    rates = await default_rates(db)
     # Absences are drawn only for the month on screen: they explain a gap in
     # the calendar, and a gap is only visible where the calendar is. The debt,
     # by contrast, stays unbounded — an absent day owes nothing and never
@@ -331,16 +254,36 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
         "month": Decimal(0),
     }
 
+    # The unpaid set grouped by rate («Щ», decision 6): the pay panel shows a
+    # line per rate in the selection, narrowed to the ticked days on the client
+    # from the per-day figures below, and never asks which rate to use.
+    by_rate: dict[tuple[str, Decimal, str], dict] = {}
+
     for day in days:
-        amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
+        rate = pricing.rate_for(day)
+        amount = hours_amount(day.hours, rate.amount)
         receipt = paid.get(day.work_date)
         cancelled = voided.get(day.work_date)
         if first <= day.work_date <= last:
-            month_days.append(_day_view(day, amount, receipt, markers, cancelled))
+            month_days.append(_day_view(day, amount, rate, receipt, markers, cancelled))
         if receipt is None:
-            unpaid.append(_day_view(day, amount, None, markers, cancelled))
+            unpaid.append(_day_view(day, amount, rate, None, markers, cancelled))
             debt_hours += day.hours
             debt_amount += amount
+            group = by_rate.setdefault(
+                (rate.label, rate.amount, rate.source),
+                {
+                    "label": rate.label,
+                    "amount": rate.amount,
+                    "source": rate.source,
+                    "days": 0,
+                    "hours": Decimal(0),
+                    "total": Decimal(0),
+                },
+            )
+            group["days"] += 1
+            group["hours"] += day.hours
+            group["total"] += amount
         # A settled day counts at the receipt's figure, an open one at the
         # recomputed price — the same rule _day_view draws by, so the header
         # is always the sum of the cells under it.
@@ -362,7 +305,8 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
             "is_archived": worker.archived_at is not None,
         },
         "month": f"{first:%Y-%m}",
-        "rates": rates,
+        # The person's rate today («Щ»): the same shape a day's `rate` carries.
+        "rate_now": pricing.rate_on(worker.id, worker.specialization or "", today).view(),
         "days": month_days,
         "absences": [{"date": a.work_date.isoformat(), "reason": a.reason} for a in absent],
         "unpaid": unpaid,
@@ -372,6 +316,10 @@ async def worker_payments(db: AsyncSession, worker_id: int, month: date) -> dict
             "hours": debt_hours.quantize(Decimal("0.01")),
             "amount": debt_amount,
             "oldest": unpaid[0]["date"] if unpaid else None,
+            "by_rate": [
+                {**group, "hours": group["hours"].quantize(Decimal("0.01"))}
+                for group in by_rate.values()
+            ],
         },
     }
 
@@ -380,22 +328,28 @@ async def pay_days(
     db: AsyncSession,
     worker_id: int,
     work_dates: list[date],
-    rate_high: Decimal,
-    rate_low: Decimal,
     actor: Worker,
     comment: str | None = None,
+    rate_override: Decimal | None = None,
 ) -> dict:
-    """Settle the named days at the confirmed rates, or settle none of them.
+    """Settle the named days, each at the rate in force that day, or none of them.
 
-    The client sends dates and rates; it never sends amounts. Every figure is
-    recomputed here from the attendance, because a screen that could name its
-    own price is a screen that can be made to name any price.
+    The client sends dates; it never sends amounts. Every figure is recomputed
+    here from the attendance and the rates list («Щ»), because a screen that
+    could name its own price is a screen that can be made to name any price.
+
+    The one exception is the director's own: `rate_override` (the owner's
+    answer (B), 16.10.2026) prices every selected day at one typed amount. The
+    lines then freeze «вручну», and the journal line says what the list would
+    have paid, so the difference is on record.
     """
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if worker is None:
         raise NotFoundError("Працівника не знайдено")
     if not work_dates:
         raise ValidationError("Не обрано жодного дня")
+    if rate_override is not None and rate_override <= 0:
+        raise ValidationError("Ставка має бути більшою за нуль")
 
     wanted = sorted(set(work_dates))
     if wanted[-1] > today_kyiv():
@@ -411,17 +365,24 @@ async def pay_days(
         shown = ", ".join(f"{d:%d.%m}" for d in missing[:5])
         raise ValidationError(f"Ці дні не відпрацьовані, платити нема за що: {shown}")
 
-    high_codes = await load_high_rate_codes(db)
-    priced = [(by_date[d], day_amount(by_date[d], rate_high, rate_low, high_codes)) for d in wanted]
-    total = sum((amount for _, amount in priced), Decimal(0))
+    pricing = await load_pricing(db, [worker_id], wanted[-1])
+    by_list = [(by_date[d], pricing.rate_for(by_date[d])) for d in wanted]
+    list_total = sum((hours_amount(day.hours, rate.amount) for day, rate in by_list), Decimal(0))
+    override = pay_rates.manual(rate_override) if rate_override is not None else None
+    priced = [
+        (day, override or rate, hours_amount(day.hours, (override or rate).amount))
+        for day, rate in by_list
+    ]
+    total = sum((amount for _, _, amount in priced), Decimal(0))
 
     payout = Payout(
         worker_id=worker.id,
         worker_name=worker.full_name,
         paid_by_id=actor.id,
         paid_by_name=actor.full_name,
-        rate_high=rate_high,
-        rate_low=rate_low,
+        # NULL pair since «Щ»: the lines carry the rate each day was priced at.
+        rate_high=None,
+        rate_low=None,
         total_amount=total,
         comment=comment or None,
     )
@@ -450,8 +411,10 @@ async def pay_days(
                             "hours": day.hours.quantize(Decimal("0.01")),
                             "spec_code": day.spec_code,
                             "amount": amount,
+                            "rate_amount": rate.amount,
+                            "rate_label": rate.label,
                         }
-                        for day, amount in priced
+                        for day, rate, amount in priced
                     ]
                 )
                 .on_conflict_do_nothing(
@@ -477,10 +440,20 @@ async def pay_days(
         if first_day == last_day
         else f"{first_day:%d.%m.%Y}–{last_day:%d.%m.%Y}"
     )
-    settled = (
-        f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
-        f"{hryvnia(total)} (ставки {rate_pair(rate_high, rate_low)})"
-    )
+    hours = sum((day.hours for day, _, _ in priced), Decimal(0))
+    if override is not None:
+        settled = (
+            f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, {hryvnia(total)}, "
+            f"за сумою, введеною вручну: {per_hour(override.amount)} "
+            f"(за списком було б {hryvnia(list_total)})"
+        )
+        header = f"ставка вручну: {per_hour(override.amount)} × {pay_rates.hours_text(hours)} год"
+    else:
+        header = f"ставки: {rates_sentence((rate, day.hours) for day, rate, _ in priced)}"
+        settled = (
+            f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
+            f"{hryvnia(total)} ({header})"
+        )
     db.add(
         AdminActionLog(
             admin_name=actor.full_name,
@@ -509,6 +482,8 @@ async def pay_days(
         "days": len(wanted),
         "total_amount": total,
         "period": period,
+        # The receipt's header, derived from its lines.
+        "rates": header,
     }
 
 
@@ -645,8 +620,7 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
     check_period(first, last)
 
     days = await load_worked_days(db)
-    high_codes = await load_high_rate_codes(db)
-    rates = await default_rates(db)
+    pricing: Pricing = await load_pricing(db, None, last)
 
     markers = await _marker_names(db, days)
     # Live lines only («Ш-6»): a voided receipt settles nothing.
@@ -699,7 +673,7 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
                 "debt_amount": Decimal(0),
             },
         )
-        amount = day_amount(day, rates["rate_high"], rates["rate_low"], high_codes)
+        amount = hours_amount(day.hours, pricing.rate_for(day).amount)
         receipt = paid_keys.get((day.worker_id, day.work_date))
 
         if first <= day.work_date <= last:
@@ -745,7 +719,6 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
             for offset in range((last - first).days + 1)
         ],
         "groups": [{"code": code, "label": label} for code, label in POST_GROUP_LABELS.items()],
-        "rates": rates,
         "people": people,
         "totals": {
             "debt_days": sum(r["debt_days"] for r in people),

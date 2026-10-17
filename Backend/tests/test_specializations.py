@@ -431,7 +431,7 @@ async def test_the_merged_trainee_post_is_seeded_on_the_low_rate(client, make_wo
 
     assert "trainee" in rows, "посада «Стажер» має бути посіяна міграцією"
     assert rows["trainee"]["label"] == "Стажер"
-    assert rows["trainee"]["is_high_rate"] is False, "«Стажер» не сміє мати високу ставку"
+    assert rows["trainee"]["pay_rate_label"] == "Звичайна", "«Стажер» не сміє мати високу ставку"
     assert rows["trainee"]["is_retired"] is False
 
     # The merged-away rows, named by what they read as: neither may survive,
@@ -442,12 +442,14 @@ async def test_the_merged_trainee_post_is_seeded_on_the_low_rate(client, make_wo
 
     # The backfill half of the same migration: real solder/weld posts ARE high.
     for post in ("solderer", "welder", "senior_solderer", "senior_welder"):
-        assert rows[post]["is_high_rate"] is True, f"«{post}» має бути на високій ставці"
+        assert rows[post]["pay_rate_label"] == "Висока", f"«{post}» має бути на високій ставці"
 
 
-async def test_the_rate_flag_flips_without_touching_retirement(client, make_worker, auth_cookie):
+async def test_the_rate_moves_without_touching_retirement(
+    client, make_worker, auth_cookie, pay_rate
+):
     """
-    A partial payload changes only what it names: an is_high_rate-only PUT
+    A partial payload changes only what it names: a pay_rate_id-only PUT
     must not restore a retired post, and a retire-only PUT must not reset the
     rate — the same None-means-unchanged contract as the worker profile.
     """
@@ -455,12 +457,13 @@ async def test_the_rate_flag_flips_without_touching_retirement(client, make_work
 
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
     packer = next(r for r in manage.json()["data"] if r["value"] == "packer")
-    assert packer["is_high_rate"] is False
+    assert packer["pay_rate_label"] == "Звичайна"
+    high = await pay_rate(high=True)
 
-    # Flip the rate alone…
+    # Move the rate alone…
     raised = await client.put(
         f"/api/v1/admin/specializations/{packer['id']}",
-        json={"is_high_rate": True},
+        json={"pay_rate_id": high},
         headers=auth_cookie(director),
     )
     assert raised.status_code == 200, raised.text
@@ -475,7 +478,8 @@ async def test_the_rate_flag_flips_without_touching_retirement(client, make_work
 
     manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
     row = next(r for r in manage.json()["data"] if r["value"] == "packer")
-    assert row["is_high_rate"] is True, "тихий payload скинув ставку"
+    assert row["pay_rate_id"] == high, "тихий payload скинув ставку"
+    assert row["pay_rate_label"] == "Висока"
     assert row["is_retired"] is True
 
 

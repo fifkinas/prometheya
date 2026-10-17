@@ -74,21 +74,23 @@ class TestWhoRetiresAPost:
         assert res.json()["detail"] == RETIRE_REFUSAL
         assert (await _spec(db, post["value"])).is_retired is False
 
-    async def test_but_still_rates_a_post_below_her(self, client, make_worker, auth_cookie):
+    async def test_but_still_rates_a_post_below_her(
+        self, client, make_worker, auth_cookie, pay_rate
+    ):
         director = await make_worker("super_admin")
         hr = await make_worker("hr")
         post = await _new_post(client, auth_cookie, director)
 
         res = await client.put(
             f"/api/v1/admin/specializations/{post['id']}",
-            json={"is_high_rate": True},
+            json={"pay_rate_id": await pay_rate(high=True)},
             headers=auth_cookie(hr),
         )
 
         assert res.status_code == 200, res.text
 
     async def test_a_post_level_with_her_is_not_hers_to_edit(
-        self, client, db, make_worker, auth_cookie
+        self, client, db, make_worker, auth_cookie, pay_rate
     ):
         """«Лише ті, до яких має доступ»: rank 4 edits the posts of ranks 0–3."""
         hr = await make_worker("hr")
@@ -96,7 +98,7 @@ class TestWhoRetiresAPost:
 
         res = await client.put(
             f"/api/v1/admin/specializations/{own.id}",
-            json={"is_high_rate": True},
+            json={"pay_rate_id": await pay_rate(high=True)},
             headers=auth_cookie(hr),
         )
 

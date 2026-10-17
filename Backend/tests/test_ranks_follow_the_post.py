@@ -107,8 +107,8 @@ async def plant_post(db, code: str, label: str, *, rank: int, rights: list[str])
     spec_id = await one(
         db,
         "INSERT INTO specializations "
-        "(code, label_uk, display_order, is_high_rate, is_retired, default_role_code) "
-        "VALUES (:code, :label, 10, false, false, 'worker') "
+        "(code, label_uk, display_order, pay_rate_id, is_retired, default_role_code) "
+        "VALUES (:code, :label, 10, (SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1), false, 'worker') "
         "ON CONFLICT (code) DO UPDATE SET label_uk = EXCLUDED.label_uk, "
         "is_retired = false RETURNING id",
         code=code,
@@ -213,6 +213,17 @@ async def world(db):
     of «Працівник» — a shape only «Права посади» could have left, and the one
     every «raise-only, add-only» promise is measured against.
     """
+    # The migration under test is frozen at 15.09.2026 and writes a post with
+    # the `is_high_rate` flag c5e8a2f4d716 («Щ») later replaced by a rate. The
+    # shape it wrote into comes back for this transaction only — DDL rolls back
+    # with the fixture — so the frozen code runs against what it was written for.
+    await db.execute(
+        text(
+            "ALTER TABLE specializations ADD COLUMN IF NOT EXISTS is_high_rate BOOLEAN "
+            "NOT NULL DEFAULT false"
+        )
+    )
+    await db.execute(text("ALTER TABLE specializations ALTER COLUMN pay_rate_id DROP NOT NULL"))
     for code, rank in (("worker", 0), ("sub_admin", 3), ("hr", 4)):
         await plant_bundle(db, code, rank=rank, flags=code != "worker")
     base = await plant_post(

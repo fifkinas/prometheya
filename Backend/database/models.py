@@ -637,11 +637,18 @@ class Specialization(Base):
     # are rewritten 1..N on each reorder; create_specialization appends max+1.
     # 9999 = "end of the list", relied on only by raw SQL inserts.
     display_order: Mapped[int] = mapped_column(Integer, server_default="9999", nullable=False)
-    # Whether the post is paid the high solder/weld rate in the salary report.
-    # Lives in the dictionary, not as a substring match on the label:
-    # «Стажер паяльщик» contains «паяльщик» yet must be paid the LOW rate.
-    is_high_rate: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default="false", nullable=False
+    # The rate this post is paid at («Щ», 16.10.2026), one row of `pay_rates`.
+    # The link is live: moving a post to another rate reprices its unpaid days,
+    # and a paid day keeps the amount frozen on its receipt line. A row written
+    # without one is born on the plant's default rate -- a SQL default, so a
+    # test fixture or a script that knows nothing about rates still lands on a
+    # valid post (`services/pay_rates.py` names the rate explicitly).
+    pay_rate_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("pay_rates.id", name="fk_specializations_pay_rate_id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=sa_text("(SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1)"),
     )
     # The permission bundle a person gets when they are registered onto this
     # post — the one field that joins «що людина робить» to «що вона може».
@@ -3020,9 +3027,12 @@ class SalaryReportRun(Base):
     generated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     # Numeric, like every other money column here: these two multiply into
-    # wages, and a float that arrived as 150.10 does not stay 150.10.
-    rate_high: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
-    rate_low: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    # wages, and a float that arrived as 150.10 does not stay 150.10. NULL on a
+    # run made since «Щ»: the rates are a list, and `pricing_note` says what
+    # the sheet was priced with in the words its stamp prints.
+    rate_high: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rate_low: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    pricing_note: Mapped[str | None] = mapped_column(String, nullable=True)
 
     # The high-rate set as the dictionary held it, codes joined by ", " in sort
     # order. A text column rather than JSON because the question it answers is
@@ -4388,33 +4398,32 @@ class KioskSettings(Base):
 
 
 class PayrollSettings(Base):
-    """The two hourly rates the whole plant is priced at, in one row.
+    """The plant's payroll settings, in one row: the default rate and the piece bonus.
 
-    They used to live in `localStorage` — `director_rate_high` and
-    `director_rate_low`, one copy per browser. Two computers in the office
-    therefore held two different pairs of numbers, clearing the browser reset
-    them to 180/150 with no warning, and no database anywhere knew what the
-    plant currently pays. The owner asked on 29.08.2026 for the rates to be
-    somewhere the whole office shares.
+    It held the two hourly rates from 29.08.2026 (batch «Д6», out of the
+    browser's `localStorage`) until «Щ» (16.10.2026) made the rates a list,
+    `pay_rates`, with a post pointing at one. What stays here is the one fact
+    that is a singleton: which rate prices a day with no known post.
 
-    Which post is on which rate is not here: that is `specializations.
-    is_high_rate`, a per-post flag the panel already edits. This row answers
-    only «скільки коштує година» for each of the two.
-
-    What was actually paid is not here either. `salary_report_runs` records
-    the pair each workbook was priced with, and `payouts` freezes the pair on
-    every receipt — because the rate can change tomorrow and a receipt handed
-    over yesterday must keep saying what was handed over.
+    What was actually paid is not here. `salary_report_runs` records what each
+    workbook was priced with, and `paid_days` freezes the rate on every receipt
+    line — because the rate can change tomorrow and a receipt handed over
+    yesterday must keep saying what was handed over.
     """
 
     __tablename__ = "payroll_settings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Integer hryvnia. Every rate the plant has ever used is a round number,
-    # and the two Decimal columns that hold what was actually paid
-    # (`salary_report_runs`, `payouts`) are where fractions would matter.
-    rate_high: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("180"))
-    rate_low: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("150"))
+    # The rate that prices a day whose post is unknown, legacy or empty and the
+    # pooled deleted rows, and the one a new post is born on («Щ»). The pair of
+    # integers it replaces became the two seeded rows of `pay_rates`.
+    default_pay_rate_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(
+            "pay_rates.id", name="fk_payroll_settings_default_pay_rate_id", ondelete="RESTRICT"
+        ),
+        nullable=False,
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -4438,12 +4447,121 @@ class PayrollSettings(Base):
             "piece_bonus_threshold BETWEEN 100 AND 200",
             name="ck_payroll_settings_bonus_threshold",
         ),
-        # No upper bound: the plant sets its own prices and inflation is not a
-        # thing a CHECK should have an opinion about. Zero and negative are
-        # refused because they are not prices, they are mistakes — and a zero
-        # rate silently pays a month of work nothing.
-        CheckConstraint("rate_high > 0", name="ck_payroll_settings_rate_high"),
-        CheckConstraint("rate_low > 0", name="ck_payroll_settings_rate_low"),
+    )
+
+
+class PayRate(Base):
+    """One salary rate of the list «Ставки зарплати» («Щ», 16.10.2026).
+
+    The two hourly prices of `payroll_settings` became rows: a post points at
+    one (`specializations.pay_rate_id`), the singleton names the default. The
+    amount is not here -- it is dated, in `pay_rate_amounts`, so a raise
+    «з 1 листопада» prices October's unpaid days at October's amount.
+
+    Retired, never deleted (the «Ш» rule): days were priced by it. Retiring is
+    refused while a post points at it or while it is the default
+    (`services/pay_rates.py`), so a retired rate prices nothing live.
+    """
+
+    __tablename__ = "pay_rates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label_uk: Mapped[str] = mapped_column(String(60), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    created_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_pay_rates_created_by_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_pay_rates_retired_by_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    retired_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        # Over every row, retired ones included: a retired name comes back
+        # through «Повернути», never as a second row.
+        Index("uq_pay_rates_label", func.lower(sa_text("label_uk")), unique=True),
+    )
+
+
+class PayRateAmount(Base):
+    """A rate's amount per hour from a date.
+
+    The amount on a day is the row with the greatest `valid_from` not after
+    it, or the earliest row when the day precedes them all -- a rate prices
+    every day that exists. A row that has not started may be replaced or
+    withdrawn; one that has started is history, corrected by a new row.
+    """
+
+    __tablename__ = "pay_rate_amounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rate_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("pay_rates.id", name="fk_pay_rate_amounts_rate_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    set_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_pay_rate_amounts_set_by_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    set_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_pay_rate_amounts_amount"),
+        UniqueConstraint("rate_id", "valid_from", name="uq_pay_rate_amounts_from"),
+    )
+
+
+class WorkerPayRate(Base):
+    """One person's own hourly amount from a date («Щ», the owner's answer (2)).
+
+    It wins over the post's rate on every day from `valid_from` until the
+    person's next entry. A NULL amount is the entry «за посадою» that ends a
+    personal rate from its date. Never deleted: the list is the history the
+    «Оплати» tab of the person's card shows.
+    """
+
+    __tablename__ = "worker_pay_rates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # CASCADE: persons are archive-only since «Ш-3», so it never fires on the
+    # plant; a test database deleting a fixture person must not trip on it.
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_pay_rates_worker_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    set_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_worker_pay_rates_set_by_id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    set_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("amount IS NULL OR amount > 0", name="ck_worker_pay_rates_amount"),
+        UniqueConstraint("worker_id", "valid_from", name="uq_worker_pay_rates_from"),
     )
 
 
@@ -4837,9 +4955,12 @@ class Payout(Base):
     )
     paid_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
-    # Numeric, never float: these two multiplied into the amounts below.
-    rate_high: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
-    rate_low: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    # Numeric, never float: these two multiplied into the amounts below. NULL
+    # on a receipt written since «Щ» -- its lines carry the rate each day was
+    # priced with (`paid_days.rate_amount` / `rate_label`), and the header is
+    # derived from them. An old receipt keeps its pair.
+    rate_high: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rate_low: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
 
     # The sum of this payout's days, stored rather than derived: deleting a
     # worker nulls the day rows' worker_id but the receipt must still add up.
@@ -4862,7 +4983,10 @@ class Payout(Base):
 
     __table_args__ = (
         CheckConstraint("total_amount >= 0", name="ck_payouts_total"),
-        CheckConstraint("rate_high > 0 AND rate_low > 0", name="ck_payouts_rates"),
+        CheckConstraint(
+            "(rate_high IS NULL AND rate_low IS NULL) OR (rate_high IS NOT NULL AND rate_low IS NOT NULL AND rate_high > 0 AND rate_low > 0)",
+            name="ck_payouts_rates",
+        ),
         # How the payments panel reads a person's history: newest first.
         Index("ix_payouts_worker_paid", "worker_id", "paid_at"),
     )
@@ -4902,6 +5026,11 @@ class PaidDay(Base):
     # answers a question about the amount that the amount alone cannot.
     spec_code: Mapped[str] = mapped_column(String, nullable=False, server_default="")
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    # The hourly amount and the rate's name this line was priced with («Щ»):
+    # «Висока», «Звичайна», «особиста», «вручну» or any later rate's name, as
+    # it read that day. NULL on every line paid before «Щ».
+    rate_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    rate_label: Mapped[str | None] = mapped_column(String(60), nullable=True)
 
     # The payout's `voided_at`, stamped with it («Ш-6»). On this table as well
     # because the unique index below needs it here.

@@ -44,12 +44,16 @@ MY_PAY = "/api/v1/auth/profile/pay"
 
 
 @pytest.fixture
-def make_post(db):
+def make_post(db, pay_rate):
     """A row in «Довідник посад» with a code no other test can be holding."""
 
     made: list[str] = []
 
     async def _make(code: str, **kwargs) -> Specialization:
+        # «Щ»: the old flag picks one of the two seeded rates.
+        high = kwargs.pop("is_high_rate", None)
+        if high is not None:
+            kwargs["pay_rate_id"] = await pay_rate(high=high)
         spec = Specialization(
             code=code,
             # `label_uk` is NOT NULL since f3b8d2c6a917 and `code` may hold
@@ -196,9 +200,11 @@ class TestWhatADayIsWorth:
         assert [d["hours"] for d in data["unpaid"]] == [Decimal("6.00")]
         assert data["debt"]["amount"] == Decimal("900.00")
 
-    async def test_the_rates_come_from_the_last_payroll_run(
+    async def test_the_price_comes_from_the_list_not_from_the_last_payroll_run(
         self, db, make_worker, make_post, worked
     ):
+        """«Щ»: a workbook made at another pair no longer prices the office screen —
+        the screen and the sheet read the one list (the gap of F3 closed)."""
         await make_post("pay_welder2", is_high_rate=False)
         foreman = await make_worker("sub_admin")
         person = await make_worker("worker", specialization="pay_welder2")
@@ -219,9 +225,23 @@ class TestWhatADayIsWorth:
 
         data = await payments.worker_payments(db, person.id, today_kyiv())
 
-        assert data["rates"]["rate_low"] == Decimal("175.00")
-        assert data["rates"]["source"] is not None
-        assert data["debt"]["amount"] == Decimal("1400.00")
+        assert data["rate_now"] == {
+            "amount": Decimal("150.00"),
+            "label": "Звичайна",
+            "source": "post",
+        }
+        assert data["unpaid"][0]["rate"]["label"] == "Звичайна"
+        assert data["debt"]["amount"] == Decimal("1200.00")
+        assert data["debt"]["by_rate"] == [
+            {
+                "label": "Звичайна",
+                "amount": Decimal("150.00"),
+                "source": "post",
+                "days": 1,
+                "hours": Decimal("8.00"),
+                "total": Decimal("1200.00"),
+            }
+        ]
 
 
 class TestPayingThem:
@@ -233,16 +253,12 @@ class TestPayingThem:
         for n in (2, 3, 4):
             await worked(foreman, person, days_ago(n))
 
-        result = await payments.pay_days(
-            db, person.id, [days_ago(4), days_ago(3)], Decimal(200), Decimal(160), boss
-        )
+        result = await payments.pay_days(db, person.id, [days_ago(4), days_ago(3)], boss)
 
         assert result["days"] == 2
-        assert result["total_amount"] == Decimal("2560.00")
+        assert result["total_amount"] == Decimal("2400.00")
         data = await payments.worker_payments(db, person.id, today_kyiv())
         assert [d["date"] for d in data["unpaid"]] == [days_ago(2).isoformat()]
-        # What is LEFT owing is quoted at the suggested rates, not at the ones
-        # this payout happened to use: the next payment confirms its own pair.
         assert data["debt"]["amount"] == Decimal("1200.00")
 
     async def test_the_same_day_cannot_be_paid_twice(self, db, make_worker, make_post, worked):
@@ -251,10 +267,10 @@ class TestPayingThem:
         boss = await make_worker("super_admin")
         person = await make_worker("worker", specialization="pay_p2")
         await worked(foreman, person, days_ago(2))
-        await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+        await payments.pay_days(db, person.id, [days_ago(2)], boss)
 
         with pytest.raises(ConflictError) as exc:
-            await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+            await payments.pay_days(db, person.id, [days_ago(2)], boss)
 
         assert "вже оплачені" in str(exc.value)
         assert len((await db.execute(select(PaidDay))).scalars().all()) == 1
@@ -267,12 +283,10 @@ class TestPayingThem:
         person = await make_worker("worker", specialization="pay_p3")
         for n in (2, 3):
             await worked(foreman, person, days_ago(n))
-        await payments.pay_days(db, person.id, [days_ago(3)], Decimal(200), Decimal(160), boss)
+        await payments.pay_days(db, person.id, [days_ago(3)], boss)
 
         with pytest.raises(ConflictError):
-            await payments.pay_days(
-                db, person.id, [days_ago(3), days_ago(2)], Decimal(200), Decimal(160), boss
-            )
+            await payments.pay_days(db, person.id, [days_ago(3), days_ago(2)], boss)
 
         paid = (await db.execute(select(PaidDay))).scalars().all()
         assert [row.work_date for row in paid] == [days_ago(3)]
@@ -286,9 +300,7 @@ class TestPayingThem:
         await worked(foreman, person, days_ago(2))
 
         with pytest.raises(ValidationError) as exc:
-            await payments.pay_days(
-                db, person.id, [days_ago(2), days_ago(9)], Decimal(200), Decimal(160), boss
-            )
+            await payments.pay_days(db, person.id, [days_ago(2), days_ago(9)], boss)
 
         assert f"{days_ago(9):%d.%m}" in str(exc.value)
 
@@ -298,9 +310,7 @@ class TestPayingThem:
         person = await make_worker("worker", specialization="pay_p5")
 
         with pytest.raises(ValidationError) as exc:
-            await payments.pay_days(
-                db, person.id, [today_kyiv() + timedelta(days=1)], Decimal(200), Decimal(160), boss
-            )
+            await payments.pay_days(db, person.id, [today_kyiv() + timedelta(days=1)], boss)
 
         assert "ще не настав" in str(exc.value)
 
@@ -311,7 +321,7 @@ class TestPayingThem:
         person = await make_worker("worker", specialization="pay_p6", full_name="Отримувач Тест")
         await worked(foreman, person, days_ago(2))
 
-        await payments.pay_days(db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss)
+        await payments.pay_days(db, person.id, [days_ago(2)], boss)
 
         entry = (
             (await db.execute(select(AdminActionLog).where(AdminActionLog.action_type == "Оплати")))
@@ -323,7 +333,7 @@ class TestPayingThem:
         # «Ж-1d»: the sum and the rate pair as the screens write them, hard
         # spaces and one sign for the pair, so the journal line and the
         # «Оплати» tile beside it read as one number.
-        assert "\u00a0₴ (ставки 200\u00a0/\u00a0160\u00a0₴/год)" in entry.description
+        assert "\u00a0₴ (ставки: Звичайна 150\u00a0₴/год × 8 год)" in entry.description
         # Never purged: «Оплати» is not on the cosmetic list, and the default
         # for anything unnamed is forever.
         assert entry.keep_forever is True
@@ -346,7 +356,7 @@ class TestPayingThem:
         person = await make_worker("worker", specialization="pay_p7")
         day = in_this_month(2)
         await worked(foreman, person, day)
-        await payments.pay_days(db, person.id, [day], Decimal(200), Decimal(160), boss)
+        await payments.pay_days(db, person.id, [day], boss)
 
         mark = (
             await db.execute(select(Attendance).where(Attendance.worker_id == person.id))
@@ -357,7 +367,7 @@ class TestPayingThem:
         data = await payments.worker_payments(db, person.id, today_kyiv())
         settled = [d for d in data["days"] if d["date"] == day.isoformat()]
         assert settled and settled[0]["paid"] is True
-        assert settled[0]["amount"] == Decimal("1280.00")
+        assert settled[0]["amount"] == Decimal("1200.00")
 
 
 class TestWhoMarkedTheDay:
@@ -514,7 +524,7 @@ class TestTheArchivedAndTheGrid:
             pytest.skip("the month is one day old; there is no pair of past days in it")
         await worked(foreman, person, early)
         await worked(foreman, person, later)
-        await payments.pay_days(db, person.id, [early], Decimal(200), Decimal(160), boss)
+        await payments.pay_days(db, person.id, [early], boss)
 
         grid = await payments.month_grid(db, today_kyiv())
 
@@ -602,7 +612,7 @@ class TestFlexiblePayments:
         person = await make_worker("worker", specialization="pay_f3")
         day = in_this_month(2)
         await worked(foreman, person, day)
-        await payments.pay_days(db, person.id, [day], Decimal(200), Decimal(160), boss)
+        await payments.pay_days(db, person.id, [day], boss)
 
         mark = (
             await db.execute(select(Attendance).where(Attendance.worker_id == person.id))
@@ -613,7 +623,7 @@ class TestFlexiblePayments:
         data = await payments.worker_payments(db, person.id, today_kyiv())
         settled = next(d for d in data["days"] if d["date"] == day.isoformat())
         assert settled["hours"] == Decimal("4.00")
-        assert settled["receipt"] == {"hours": Decimal("8.00"), "amount": Decimal("1280.00")}
+        assert settled["receipt"] == {"hours": Decimal("8.00"), "amount": Decimal("1200.00")}
         # An unpaid day has no receipt to show.
         unpaid_views = data["unpaid"]
         assert all(d["receipt"] is None for d in unpaid_views)
@@ -627,14 +637,12 @@ class TestFlexiblePayments:
         person = await make_worker("worker", specialization="pay_f4")
         for n in (2, 3):
             await worked(foreman, person, days_ago(n))
-        paid = await payments.pay_days(
-            db, person.id, [days_ago(3), days_ago(2)], Decimal(200), Decimal(160), boss
-        )
+        paid = await payments.pay_days(db, person.id, [days_ago(3), days_ago(2)], boss)
 
         result = await payments.void_payout(db, paid["payout_id"], boss)
 
         assert result["days"] == 2
-        assert result["total_amount"] == Decimal("2560.00")
+        assert result["total_amount"] == Decimal("2400.00")
         # «Ш-6»: the receipt and its day rows are stamped together, never
         # deleted, and the debt definition — a worked day with no LIVE receipt
         # line — recovers both.
@@ -656,9 +664,7 @@ class TestFlexiblePayments:
         boss = await make_worker("super_admin", full_name="Скасувальник Тест")
         person = await make_worker("worker", specialization="pay_f5")
         await worked(foreman, person, days_ago(2))
-        paid = await payments.pay_days(
-            db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss
-        )
+        paid = await payments.pay_days(db, person.id, [days_ago(2)], boss)
 
         await payments.void_payout(db, paid["payout_id"], boss)
 
@@ -688,9 +694,7 @@ class TestFlexiblePayments:
         boss = await make_worker("super_admin")
         person = await make_worker("worker", specialization="pay_f6")
         await worked(foreman, person, days_ago(2))
-        paid = await payments.pay_days(
-            db, person.id, [days_ago(2)], Decimal(200), Decimal(160), boss
-        )
+        paid = await payments.pay_days(db, person.id, [days_ago(2)], boss)
         url = f"/api/v1/director/payments/payout/{paid['payout_id']}"
 
         refused = await client.delete(url, headers=auth_cookie(foreman))
@@ -725,8 +729,6 @@ class TestWhoMayLook:
             CARD.format(id=person.id),
             json={
                 "work_dates": [days_ago(2).isoformat()],
-                "rate_high": "200",
-                "rate_low": "160",
             },
             headers=auth_cookie(foreman),
         )
@@ -754,8 +756,6 @@ class TestWhoMayLook:
             CARD.format(id=person.id),
             json={
                 "work_dates": [days_ago(2).isoformat()],
-                "rate_high": "200",
-                "rate_low": "160",
             },
             headers=auth_cookie(boss),
         )
@@ -772,8 +772,6 @@ class TestWhoMayLook:
         await worked(foreman, person, days_ago(2))
         body = {
             "work_dates": [days_ago(2).isoformat()],
-            "rate_high": "200",
-            "rate_low": "160",
         }
         await client.post(CARD.format(id=person.id), json=body, headers=auth_cookie(boss))
 

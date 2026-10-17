@@ -143,16 +143,19 @@ class TestTheGroupsRefuseWhatTheyMust:
     async def test_a_sixth_group_is_refused(self, db):
         name = await refusal(
             db,
-            "INSERT INTO specializations (code, label_uk, default_role_code, group_code) "
-            "VALUES ('p_test_kuznia', 'Тест групи', 'worker', 'kuznia')",
+            "INSERT INTO specializations (code, label_uk, default_role_code, group_code, pay_rate_id) "
+            "VALUES ('p_test_kuznia', 'Тест групи', 'worker', 'kuznia', "
+            "(SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1))",
         )
         assert name == MIGRATION.CK_GROUP
 
     async def test_a_default_post_outside_every_group_is_refused(self, db):
         name = await refusal(
             db,
-            "INSERT INTO specializations (code, label_uk, default_role_code, is_group_default) "
-            "VALUES ('p_test_stray', 'Тест замовчування', 'worker', true)",
+            "INSERT INTO specializations "
+            "(code, label_uk, default_role_code, is_group_default, pay_rate_id) "
+            "VALUES ('p_test_stray', 'Тест замовчування', 'worker', true, "
+            "(SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1))",
         )
         assert name == MIGRATION.CK_GROUP_DEFAULT
 
@@ -168,8 +171,9 @@ class TestTheGroupsRefuseWhatTheyMust:
         name = await refusal(
             db,
             "INSERT INTO specializations "
-            "(code, label_uk, default_role_code, group_code, is_group_default) "
-            "VALUES ('p_test_second', 'Другий за замовчуванням', 'worker', :group, true)",
+            "(code, label_uk, default_role_code, group_code, is_group_default, pay_rate_id) "
+            "VALUES ('p_test_second', 'Другий за замовчуванням', 'worker', :group, true, "
+            "(SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1))",
             group=group,
         )
         assert name == MIGRATION.UQ_GROUP_DEFAULT
@@ -179,8 +183,9 @@ class TestTheGroupsRefuseWhatTheyMust:
         default, and the two CHECKs above must not stand in its way."""
         await accepted(
             db,
-            "INSERT INTO specializations (code, label_uk, default_role_code, group_code) "
-            "VALUES ('p_test_plain', 'Звичайна посада', 'worker', 'handyman')",
+            "INSERT INTO specializations (code, label_uk, default_role_code, group_code, pay_rate_id) "
+            "VALUES ('p_test_plain', 'Звичайна посада', 'worker', 'handyman', "
+            "(SELECT default_pay_rate_id FROM payroll_settings WHERE id = 1))",
         )
 
 

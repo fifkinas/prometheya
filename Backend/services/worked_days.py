@@ -13,15 +13,15 @@ re-derived anywhere.
 
 What this module adds on top of that rule is the DAY as a unit: which post the
 person held on it (`attendances.spec_code`, not the live `workers.specialization`,
-because a promotion is not retroactive), and how much that day is worth at a
-given pair of rates.
+because a promotion is not retroactive), and how much that day is worth at the
+rate in force that day (`services/pay_rates.py`, «Щ»).
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Row, Select, select
@@ -29,8 +29,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import post_label
 from core.timesheet import DEFAULT_RULE, MergeRule, consolidate_attendance, manual_records
-from database.models import Attendance, Shift, Specialization, Worker
+from database.models import Attendance, Shift, Worker
 from services import merge_settings
+
+if TYPE_CHECKING:
+    from services.pay_rates import Pricing
 
 # Sort floor for shifts not yet submitted: an aware value, so a naive
 # datetime.min is never mixed with a timestamptz from the database (otherwise
@@ -65,7 +68,7 @@ class WorkedDay:
     hours: Decimal
     # The dictionary code as it was stamped on the mark, and its Ukrainian
     # label. Empty code means the mark predates the stamp and the person had no
-    # post on their card either: priced LOW, printed «Різноробочий».
+    # post on their card either: priced at the default rate, printed «Різноробочий».
     spec_code: str
     spec_label: str
     worker_name: str
@@ -113,7 +116,7 @@ def _daily_records(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> dic
             continue
 
         # Deleted workers pool per day under one id (D-3): SET NULL erases
-        # which worker it was. «Різноробочий» prices them at the LOW rate —
+        # which worker it was. «Різноробочий» prices them at the default rate —
         # under-guessing pay is recoverable, over-guessing is not.
         wid = w.id if w else DELETED
         # The post stamped on the mark itself, when there is one: the live
@@ -138,8 +141,8 @@ def _daily_records(shifts: Sequence[Shift], attendances: Sequence[_Mark]) -> dic
                 "submitted_at": shift_time_map.get(att.shift_id, EPOCH),
                 "spec": post_label(day_code) if day_code else "Різноробочий",
                 # The RAW dictionary code, kept alongside the translated label:
-                # the pay rate is decided against specializations.is_high_rate,
-                # which stores codes, not labels. Deleted workers price LOW.
+                # the pay rate is the post's `pay_rate_id`, looked up by code,
+                # never by label. Deleted workers price at the default rate.
                 "spec_code": day_code,
                 "name": w.full_name if w else "Видалений працівник",
                 # «Р-12». The corrector outranks the submitter: a director who
@@ -341,23 +344,12 @@ async def closed_shift_exists(db: AsyncSession, start_date: date, end_date: date
     return found.scalar_one_or_none() is not None
 
 
-async def load_high_rate_codes(db: AsyncSession) -> set[str]:
-    """The posts on the high rate, as the dictionary holds them right now.
-
-    Codes, never labels: «Стажер паяльщик» contains «паяльщик» and is paid LOW,
-    which is exactly the substring match this avoids. Flipping «Висока ставка»
-    on a post in the panel is all it takes to change how it is priced.
-    """
-    res = await db.execute(select(Specialization.code).where(Specialization.is_high_rate.is_(True)))
-    return set(res.scalars().all())
+def hours_amount(hours: Decimal, rate: Decimal) -> Decimal:
+    """Hours times an hourly amount, rounded to the kopiyka (the one rounding)."""
+    return (hours * rate).quantize(KOPIYKA, rounding=ROUND_HALF_UP)
 
 
-def day_amount(
-    day: WorkedDay,
-    rate_high: Decimal,
-    rate_low: Decimal,
-    high_codes: set[str],
-) -> Decimal:
+def day_amount(day: WorkedDay, pricing: "Pricing") -> Decimal:
     """What one day is worth, rounded to the kopiyka.
 
     Rounded PER DAY, unlike the payroll workbook, which quantizes once over a
@@ -366,8 +358,9 @@ def day_amount(
     day, each one a figure somebody was handed, and re-rounding the total
     afterwards would produce a sum that matches none of them.
 
-    Unknown and legacy codes price LOW: under-guessing pay is recoverable,
-    over-guessing is not.
+    The rate is `Pricing.rate_for` («Щ»): the person's own amount in force that
+    day, else the stamped post's rate that day, else the default rate — which
+    is what an unknown, legacy or empty code and the pooled deleted rows get
+    (under-guessing pay is recoverable, over-guessing is not).
     """
-    rate = rate_high if day.spec_code in high_codes else rate_low
-    return (day.hours * rate).quantize(KOPIYKA, rounding=ROUND_HALF_UP)
+    return hours_amount(day.hours, pricing.rate_for(day).amount)

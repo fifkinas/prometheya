@@ -397,6 +397,22 @@ def make_worker(db: AsyncSession):
     return _make
 
 
+@pytest_asyncio.fixture
+def pay_rate(db: AsyncSession):
+    """The id of a rate of the list by its name — «Висока» and «Звичайна» are
+    seeded by c5e8a2f4d716 («Щ»); `high=` maps the old flag onto them."""
+    from sqlalchemy import select
+
+    from database.models import PayRate
+
+    async def _id(label: str | None = None, *, high: bool | None = None) -> int:
+        name = label or ("Висока" if high else "Звичайна")
+        found = await db.execute(select(PayRate.id).where(PayRate.label_uk == name))
+        return found.scalar_one()
+
+    return _id
+
+
 @pytest.fixture
 def auth_cookie():
     """
