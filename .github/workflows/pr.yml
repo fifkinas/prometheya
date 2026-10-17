@@ -1,250 +1,151 @@
-name: 🔍 PR checks
+name: 🔍 Gates
 
-# The same gates deploy.yml runs on main, applied to every pull request —
-# plus the backend lint/format/type gates that only exist since Phase B.
-# A PR that is red here would have been red on main; better to know before merge.
+# The one definition of the gates. Every push to `dev` runs it, and deploy.yml
+# calls it (`workflow_call`) before the deploy job, so a green `dev` run has
+# proved exactly the jobs a `main` push will run.
 #
-# And to every push to `dev`, because that is how this repository is actually
-# worked: code goes to `dev` directly and `main` is the deploy button. Gated on
-# pull requests alone, eight commits reached `main` unchecked and the first
+# Code goes to `dev` directly and `main` is the deploy button. Gated on pull
+# requests alone, eight commits once reached `main` unchecked and the first
 # thing that ran them was the deploy the owner was waiting for (20.08.2026).
-# Green here is what makes `dev` -> `main` a formality rather than a gamble.
+#
+# Where it runs (docs/ci.md, «The gates on the plant runner»). Since 17.10.2026
+# on the plant's self-hosted runner, because GitHub's hosted runners stopped
+# starting jobs (billing). That runner's workspace for this repository IS the
+# production compose checkout (`Backend/.env`, the Drive token, the logs), and a
+# `container:` job always gets the Docker socket and that workspace mounted.
+# So, in every job here:
+#   * no actions/checkout, no `container:`, no setup-* or cache actions;
+#   * the host step runs in runner.temp and only drives `docker`;
+#   * the gate runs in a throwaway container that clones the commit itself,
+#     with no host path, no socket, no --privileged, no host network;
+#   * postgres and redis are throwaway containers on a per-run bridge network
+#     with no published port (5432 and 6379 on the host are production's);
+#   * an `if: always()` step removes the run's containers and network.
+# `pull_request` is deliberately not a trigger: a pull request's code would run
+# on the production host.
 
 on:
-  pull_request:
   push:
     branches: [ "dev" ]
   workflow_dispatch:
+  workflow_call:
 
+permissions:
+  contents: read
+
+# A newer dev push supersedes the older run; main is never cancelled here
+# (deploy.yml has its own block for it).
 concurrency:
-  group: pr-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  frontend:
-    name: 🛡️ Frontend gate
-    runs-on: ubuntu-latest
+  gate:
+    name: ${{ matrix.name }}
+    runs-on: [ self-hosted, Linux, X64, prod, docker ]
+    timeout-minutes: 30
 
-    # The plant runs on Kyiv time and so do its screens. `todayLocalISO` and
-    # every `toLocaleTimeString` in the app deliberately print the DEVICE's
-    # clock, because the tablets and the office desktops are bolted to the
-    # plant — `DossierRights.tsx` says so in as many words, and six components
-    # do it. A runner in UTC therefore renders times this plant never shows,
-    # so this gate disagreed with the very same suite run on a developer's
-    # machine: «до 11:35» passed locally and failed here (12.09.2026). The
-    # backend gate below has pinned the zone since it was written.
+    strategy:
+      # Every gate reports, and one at a time: the box has four cores and
+      # runs the plant.
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - gate: secrets
+            name: 🔑 No credential in the tree
+            image: python:3.11-bookworm
+            services: false
+          - gate: language
+            name: 🗣️ Comment language
+            image: python:3.11-bookworm
+            services: false
+          - gate: frontend
+            name: 🛡️ Frontend gate
+            image: node:24-bookworm
+            services: false
+          - gate: backend
+            name: 🧪 Backend gate
+            image: python:3.11-bookworm
+            services: true
+
     env:
-      TZ: Europe/Kyiv
+      # Per run, attempt and gate, so a re-run never meets a leftover.
+      CI_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.gate }}
+      GATE: ${{ matrix.gate }}
+      IMAGE: ${{ matrix.image }}
+      SERVICES: ${{ matrix.services }}
+      # The coverage floor and the two audits block everywhere but main.
+      CI_STRICT: ${{ github.ref != 'refs/heads/main' && '1' || '0' }}
 
     steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      # Node version comes from .nvmrc — the single place that states it
-      # (see deploy.yml for the undici/Node-20 war story).
-      - name: 📦 Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: './Frontend/.nvmrc'
-          cache: 'npm'
-          cache-dependency-path: './Frontend/package-lock.json'
-
-      - name: 🔨 Install dependencies
-        working-directory: ./Frontend
-        run: npm ci
-
-      # tsc -b, never bare tsc --noEmit: the solution-style tsconfig compiles
-      # zero files under --noEmit and exits 0 (invariant 1).
-      - name: 🔎 TypeScript
-        working-directory: ./Frontend
-        run: npx tsc -b --force
-
-      - name: 🧹 ESLint (0 warnings)
-        working-directory: ./Frontend
-        run: npm run lint -- --max-warnings=0
-
-      - name: 🎨 Prettier
-        working-directory: ./Frontend
-        run: npm run format:check
-
-      # With coverage, and the thresholds in vitest.config.ts are what make it
-      # a gate. They were written down on 2026-08-11 and never enforced by
-      # anything, so by today the tree had drifted three times past them and
-      # nobody would have noticed a batch of code landing with no tests at all.
-      #
-      # `deploy.yml` still runs the plain `npm test`, on the same reasoning as
-      # the audit split below: a deploy is an emergency button, and a coverage
-      # floor must not be able to stop the owner shipping a fix. Whatever is
-      # being deployed has already passed this gate on `dev`.
-      - name: 🧪 Vitest (with the coverage floor)
-        working-directory: ./Frontend
-        run: npm run test:coverage
-
-      - name: 🏗️ Production build
-        working-directory: ./Frontend
-        run: npm run build
-
-      # Blocking here, advisory in deploy.yml, and the split is deliberate.
-      #
-      # This job runs on every push to `dev`, which is how this repository is
-      # actually worked, so nothing new lands carrying a known high CVE. The
-      # production path stays advisory because a deploy is an emergency button:
-      # an advisory published by a stranger at 17:00 must not be able to stop
-      # the owner shipping a fix for something the plant is standing on. The
-      # code being deployed has already passed this gate on `dev`.
-      - name: 🔎 npm audit (blocking)
-        working-directory: ./Frontend
-        run: npm audit --omit=dev --audit-level=high
-
-  backend:
-    name: 🧪 Backend gate
-    runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:15-alpine
+      - name: Run the gate in a throwaway container
+        working-directory: ${{ runner.temp }}
         env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: prometheya_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    env:
-      DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/prometheya_test
-      REDIS_URL: redis://localhost:6379/0
-      # A test-only key. The real one lives in GitHub Secrets and never comes here.
-      JWT_SECRET_KEY: ci-test-key-0000000000000000000000000000
-      TZ: Europe/Kyiv
-
-    steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      # Before anything is installed, because this is what decides whether the
-      # install is complete — see the script's own docstring for the deploy it
-      # cost.
-      - name: 📋 The dev pins carry the runtime pins
-        run: python3 scripts/check_requirements_sync.py
-
-      - name: 🐍 Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-          cache-dependency-path: './Backend/requirements-dev.txt'
-
-      - name: 📦 Install dependencies
-        working-directory: ./Backend
-        run: pip install -r requirements-dev.txt
-
-      # The big labels are DRAWN (services/label_render.py) and `_font()` raises
-      # instead of falling back: a missing glyph does not fail, it prints a box.
-      - name: 🔤 DejaVu Sans
+          # Read-only (permissions above), and it dies with the job.
+          GH_TOKEN: ${{ github.token }}
         run: |
-          ls /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf 2>/dev/null \
-            || (sudo apt-get update -qq \
-                && sudo apt-get install -y --no-install-recommends fonts-dejavu-core)
+          set -euo pipefail
+          docker network create --label "prometheya-ci=$CI_NAME" "$CI_NAME" > /dev/null
 
-      - name: 🧹 ruff check
-        working-directory: ./Backend
-        run: ruff check .
+          extra=()
+          if [ "$SERVICES" = "true" ]; then
+            # Throwaway, never leaves this box, gone with the container.
+            pg_password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+            docker run -d --name "$CI_NAME-pg" --network "$CI_NAME" \
+              --label "prometheya-ci=$CI_NAME" --cpus 1 --memory 1g \
+              --tmpfs /var/lib/postgresql/data:rw,size=1g \
+              -e POSTGRES_USER=test -e POSTGRES_PASSWORD="$pg_password" \
+              -e POSTGRES_DB=prometheya_test \
+              postgres:15-alpine > /dev/null
+            docker run -d --name "$CI_NAME-redis" --network "$CI_NAME" \
+              --label "prometheya-ci=$CI_NAME" --cpus 0.5 --memory 128m \
+              redis:7-alpine > /dev/null
+            # Over TCP: during initdb the entrypoint's temporary server
+            # listens on the socket only, and would answer too early.
+            for _ in $(seq 60); do
+              docker exec "$CI_NAME-pg" pg_isready -q -h 127.0.0.1 -U test -d prometheya_test && break
+              sleep 1
+            done
+            extra+=(
+              -e "DATABASE_URL=postgresql+psycopg://test:$pg_password@$CI_NAME-pg:5432/prometheya_test"
+              -e "REDIS_URL=redis://$CI_NAME-redis:6379/0"
+              # A test-only key. The real one lives in GitHub Secrets.
+              -e "JWT_SECRET_KEY=ci-test-key-0000000000000000000000000000"
+            )
+          fi
 
-      - name: 🎨 ruff format --check
-        working-directory: ./Backend
-        run: ruff format --check .
+          # The script inside is single-quoted: nothing in it expands here.
+          docker run -d --name "$CI_NAME-gate" --network "$CI_NAME" \
+            --label "prometheya-ci=$CI_NAME" \
+            --cpus 2 --memory 2560m --pids-limit 4096 \
+            --security-opt no-new-privileges \
+            -e GH_TOKEN -e GITHUB_SHA -e GITHUB_REPOSITORY -e GATE -e CI_STRICT \
+            -e CI=true -e TZ=Europe/Kyiv "${extra[@]}" \
+            -v ci_npm_cache:/root/.npm -v ci_pip_cache:/root/.cache/pip \
+            "$IMAGE" bash -c '
+              set -euo pipefail
+              git init -q /src && cd /src
+              git fetch -q --depth 1 --no-tags \
+                "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
+              unset GH_TOKEN
+              git checkout -q FETCH_HEAD
+              echo "commit $(git rev-parse HEAD)"
+              # Ends itself even if nothing on the host is left to stop it.
+              exec timeout 28m bash "scripts/ci/$GATE.sh"
+            ' > /dev/null
 
-      - name: 🔎 mypy
-        working-directory: ./Backend
-        run: python -m mypy .
+          docker logs -f "$CI_NAME-gate" 2>&1 || true
+          code=$(docker wait "$CI_NAME-gate")
+          echo "gate container exited with $code"
+          exit "$code"
 
-      # Migrations apply the schema exactly as on the production server.
-      - name: 🗃️ Apply migrations
-        working-directory: ./Backend
-        run: alembic upgrade head
-
-      - name: 🧪 pytest
-        working-directory: ./Backend
-        run: python -m pytest -q
-
-      # An empty database satisfies every constraint ever written — this one
-      # damages a previous-revision database and migrates that (invariant 10).
-      - name: 🗃️ Migrations survive a damaged database
-        run: python scripts/check_migration_repairs.py
-
-      # «И-8»: the three database roles (scripts/db_roles.sql) — the app writes
-      # rows and changes no table, alembic runs as the schema owner, the backup
-      # reads everything. A new migration that creates an object the app cannot
-      # reach, or a function owned by the wrong role, fails here.
-      - name: 🔐 Database roles hold
-        run: python scripts/check_db_roles.py
-
-      # Blocking here, advisory in deploy.yml, and the split is deliberate.
-      #
-      # This job runs on every push to `dev`, which is how this repository is
-      # actually worked, so nothing new lands carrying a known high CVE. The
-      # production path stays advisory because a deploy is an emergency button:
-      # an advisory published by a stranger at 17:00 must not be able to stop
-      # the owner shipping a fix for something the plant is standing on. The
-      # code being deployed has already passed this gate on `dev`.
-      #
-      # PYSEC-2026-2132 (CVE-2026-7246) is ignored, and it is the only one.
-      # It is command injection in `click.edit()`. Nothing in this repository
-      # imports click; it arrives under uvicorn's CLI and gTTS's, and neither
-      # of them calls `edit()`. There is also no way out of it: gTTS 2.5.4, the
-      # newest there is, pins `click<8.2`, and the fix is 8.3.3. Remove this
-      # flag the day gTTS relaxes that pin — and check then that nothing has
-      # started calling `click.edit()` in the meantime.
-      - name: 🔎 pip-audit (blocking)
-        working-directory: ./Backend
+      - name: Remove the run's containers and network
+        if: always()
+        working-directory: ${{ runner.temp }}
         run: |
-          pip install -q pip-audit
-          pip-audit -r requirements.txt --ignore-vuln PYSEC-2026-2132
-
-  language:
-    name: 🗣️ Comment language
-    runs-on: ubuntu-latest
-    steps:
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      - name: 🗣️ Comments English, UI Ukrainian
-        run: python3 scripts/check_comment_language.py
-
-  # deploy.yml searches the built IMAGE for the Google keys (🔍 Verify no secrets
-  # baked into the image). This searches the REPOSITORY, which is a different
-  # question: the image is what runs, and the tree is what anyone with read
-  # access can pull. A key pushed to `dev` is burned whether or not an image
-  # ever carried it — and two of them already were, which is why the script
-  # exists at all.
-  #
-  # Its own job rather than a step in the language one: it must stay a distinct
-  # red tick, and a job added is a job added — renaming an existing one would
-  # quietly drop whatever branch protection names it.
-  secrets:
-    name: 🔑 No credential in the tree
-    runs-on: ubuntu-latest
-    steps:
-      # Depth 1 on purpose. This gate is about what is tracked at this commit,
-      # not about history — history already carries the two Google keys and the
-      # answer to that is rotation, not a red tick on every push.
-      - name: 📥 Checkout repository
-        uses: actions/checkout@v4
-
-      - name: 🔑 Nothing tracked that looks like a key
-        run: python3 scripts/check_committed_secrets.py
+          docker rm -f "$CI_NAME-gate" "$CI_NAME-pg" "$CI_NAME-redis" > /dev/null 2>&1 || true
+          docker network rm "$CI_NAME" > /dev/null 2>&1 || true
+          left=$(docker ps -aq --filter "label=prometheya-ci=$CI_NAME")
+          if [ -n "$left" ]; then echo "left behind: $left"; exit 1; fi
+          echo "nothing of $CI_NAME is left"
