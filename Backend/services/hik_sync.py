@@ -631,11 +631,13 @@ async def _link_pass(run: _Run, row_ids: list[int]) -> None:
         label = _label(row)
         row.status = ABSENT
         row.access_level_id = None
-        row.revoked_via = None
         row.face_seen = None
         row.face_version = None
-        # Deleted by hand in the portal (amendment C): the re-add brings a new id.
-        await _claim(run, row, "hik_person_id", run.row_by_person_id, None)
+        # The platform's id and the way the door was taken stay. A person one
+        # list missed is matched by that id when they come back -- a leaver's
+        # door is taken again rather than the person becoming a stranger, which
+        # a row without a code would otherwise be. Deleted by hand in the
+        # portal (amendment C), the re-add claims the new id.
         row.updated_at = now
         if person is not None:
             sentence = f"Hik-Connect: {person.full_name} ({label}) відсутній у порталі"
@@ -932,7 +934,9 @@ async def _desired_acts(run: _Run, person: _Person, row_id: int) -> list[str]:
             acts.append("renamed")
         row.synced_name = name
 
-        if row.status == REVOKED:
+        if row.status == REVOKED or row.revoked_via is not None:
+            # A door taken away and not yet given back -- a restore the portal
+            # refused last time leaves the row `failed` with the way still on it.
             await _restore(run, ref, row, level)
             sentence = f"Hik-Connect: доступ повернуто — {person.full_name} ({label})"
             _journal(run, person.id, sentence)
@@ -1037,7 +1041,9 @@ async def _revoke_walk(run: _Run) -> None:
         if person is None or person.desired:
             continue
         row = await run.row(row_id)
-        if row.status == REVOKED or _waiting(row, run.now):
+        # No ladder here: a refused add or rename must not keep a leaver's door
+        # open for a day, so a revoke the portal refused is tried on every run.
+        if row.status == REVOKED:
             continue
         portal_person = run.matched.get(row_id)
         if portal_person is None:

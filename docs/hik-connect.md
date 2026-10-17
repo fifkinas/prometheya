@@ -36,6 +36,9 @@ The design's §8. Each rule is held in the code, and a test shows it.
   running one to go round once more.
 - **Every act is idempotent.** A re-run after a crash does the rest, never anything twice. A grant
   the portal refused after the add is granted on the next run without a second add.
+- **A refusal never delays taking a door away.** The retry ladder holds back adds and renames,
+  but a revoke is tried on every run. A person one list missed keeps their platform id, so the
+  door is taken the run they reappear, and they are never recorded as a stranger.
 - **It never guesses an endpoint.** An operation the guide has not been read for raises
   `HikContractPending` by its name, and the run stops on it without failing anybody.
 - **The suite never reaches the Hik cloud.** The plant's keys are in the container's `.env`.

@@ -609,6 +609,7 @@ async def test_a_portal_deletion_is_absent_and_only_staff_come_back(db, hire, po
     await hik_sync.reconcile(db, portal)
     portal.seed("Prs0000009", "Монтажник", "Інсталятор")
     old_id = portal.by_code(olena.code).person_id
+    leaver_id = portal.by_code(leaver.code).person_id
     portal.lose_by_hand(olena.code)
     portal.lose_by_hand(leaver.code)
 
@@ -623,13 +624,38 @@ async def test_a_portal_deletion_is_absent_and_only_staff_come_back(db, hire, po
     new_id = portal.by_code(olena.code).person_id
     assert new_id != old_id
     assert rows[olena.code].hik_person_id == new_id
-    assert rows[leaver.code].hik_person_id is None
+    # The leaver's row keeps the platform's id, should the person come back.
+    assert rows[leaver.code].hik_person_id == leaver_id
 
     await hik_sync.reconcile(db, portal)
     gone = f"Hik-Connect: Звільнений Петро ({leaver.code}) відсутній у порталі"
     assert (await person_lines(db, leaver.id)).count(gone) == 1
     olena_gone = f"Hik-Connect: Коваленко Олена Петрівна ({olena.code}) відсутній у порталі"
     assert (await person_lines(db, olena.id)).count(olena_gone) == 1
+
+
+async def test_a_leaver_one_list_missed_loses_the_door_when_back_not_a_stranger(db, hire):
+    """A platform that keeps no code: only the kept id tells the returning person apart."""
+    await switch_on(db)
+    portal = FakeHikGateway(returns_code=False)
+    portal.seed("Prs0000009", "Монтажник", "Інсталятор")
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    her = portal.by_code(olena.code)
+    her.code = None
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    del portal.persons[her.person_id]
+
+    await hik_sync.reconcile(db, portal)
+    row = await row_of(db, olena.id)
+    assert (row.status, row.hik_code, row.hik_person_id) == ("absent", None, her.person_id)
+
+    portal.persons[her.person_id] = her
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.revoked, report.foreign) == (1, 0)
+    assert her.valid_until == today_kyiv() - timedelta(days=1)
+    assert (await row_of(db, olena.id)).status == "revoked"
 
 
 async def test_an_empty_portal_list_is_an_outage_not_a_mass_deletion(db, hire, portal):
@@ -1131,6 +1157,45 @@ async def test_without_a_period_the_archive_moves_to_the_archive_department(db, 
     assert portal.writes()[-1] == ("move_person", olena.code)
     assert portal.by_code(olena.code).department_id == "dep-1"
     assert (await mirror(db))[olena.code].revoked_via is None
+
+
+async def test_a_refusal_on_the_ladder_never_delays_taking_the_door(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, full_name="Шевчук Олена Петрівна")
+    portal.refuse_next(olena.code, "Name is too long", op="rename_person")
+    await hik_sync.reconcile(db, portal)
+    row = (await mirror(db))[olena.code]
+    assert row.status == "failed" and row.next_attempt_at > now_kyiv()
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert report.revoked == 1
+    assert portal.by_code(olena.code).valid_until == today_kyiv() - timedelta(days=1)
+    assert (await mirror(db))[olena.code].status == "revoked"
+
+
+async def test_a_refused_restore_reopens_the_period_on_the_next_try(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=None)
+    portal.refuse_next(olena.code, "Validity busy", op="set_validity")
+
+    first = await hik_sync.reconcile(db, portal)
+    row = await db.get(HikPerson, (await mirror(db))[olena.code].id)
+    assert (first.failed, row.status, row.revoked_via) == (1, "failed", "validity")
+    row.next_attempt_at = None
+    await db.commit()
+    await hik_sync.reconcile(db, portal)
+
+    assert portal.by_code(olena.code).valid_until is None
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.revoked_via) == ("active", None)
 
 
 async def test_without_a_period_or_an_archive_the_own_level_is_taken(db, hire):
