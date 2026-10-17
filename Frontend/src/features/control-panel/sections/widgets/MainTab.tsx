@@ -74,6 +74,8 @@ interface MainTabProps {
      * search jumps between them through a callback.
      */
     goToJournal?: (() => void) | undefined;
+    /** «Схема залу» on «Виробництво»: «Розподіл» in «Схема»; absent below rank 5. */
+    openScheme?: (() => void) | undefined;
     /** The viewer's own system role — the dossier offers only roles below it. */
     viewerRole: string;
     /**
@@ -135,6 +137,7 @@ export default function MainTab({
     canEraseLabels,
     canArchive,
     goToJournal,
+    openScheme,
     viewerRole,
     viewerRank = null,
     viewerCode,
@@ -352,6 +355,7 @@ export default function MainTab({
                             attDate={attDate}
                             canManage={canManageProduction}
                             canErase={canEraseLabels}
+                            onOpenScheme={openScheme}
                         />
                     )}
                 </div>

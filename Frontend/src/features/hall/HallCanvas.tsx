@@ -1,13 +1,14 @@
 import {
     useRef,
     useState,
+    type CSSProperties,
     type KeyboardEvent,
     type PointerEvent,
     type ReactNode,
     type WheelEvent,
 } from 'react';
 
-import type { HallItem, HallPayload } from '@/api/production.api';
+import type { HallItem, HallPayload, ZoneColor } from '@/api/production.api';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import {
     clampScale,
@@ -20,6 +21,9 @@ import {
     snap,
     SNAP,
     surnameOf,
+    tintVar,
+    wallWidth,
+    zoneColorAt,
     type CanvasItem,
     type HallView,
 } from './hallCodes';
@@ -73,7 +77,12 @@ interface HallCanvasProps<T extends CanvasItem> {
     onSelect: (id: string | null) => void;
     /** A drag ended: the item where it now stands. */
     onChange: (item: T) => void;
-    /** A click on empty floor, in plan coordinates — where «Додати» puts the next thing. */
+    /**
+     * A click on empty floor, in plan coordinates — where «Додати» puts the
+     * next thing. A press inside a zone or on a room's floor reports it too
+     * («Я-3»): the hall is rooms and zones edge to edge, and a table is added
+     * where the person last pointed inside one.
+     */
     onPoint?: (x: number, y: number) => void;
     /**
      * Delete or Backspace on the selected item («И-6»). The hall leaves it out
@@ -86,6 +95,8 @@ interface HallCanvasProps<T extends CanvasItem> {
      * `<text>` line can hold. When given, it draws every item.
      */
     renderItem?: (item: T, selected: boolean) => ReactNode;
+    /** A post's words, for a zone's «лише: …» line («Я-3»). Without it the line is left out. */
+    postLabel?: (code: string) => string;
     /** What a screen reader hears for the plan. */
     label?: string;
     /** Prefix of the SVG pattern ids, so two canvases on one page never share one. */
@@ -94,10 +105,15 @@ interface HallCanvasProps<T extends CanvasItem> {
 
 /** Screen pixels the background grid covers: wider than any monitor on the plant. */
 const GRID_REACH = 4000;
+/** Every fifth line of the grid is darker: 200 px, 2,5 m on the floor. */
+const MAJOR = 5 * GRID;
 
 const NO_TABLES: ReadonlyMap<number, HallTable> = new Map();
 
 const HALL_LABEL = 'Схема залу. Стрілки пересувають вибране, Escape знімає вибір.';
+
+/** The scale the owner's workbook implies: one cell is half a metre on the floor. */
+export const SCALE_NOTE = '1 клітинка = 0,5 м';
 
 type Drag<T> =
     | { mode: 'pan'; startX: number; startY: number; origin: HallView }
@@ -110,6 +126,15 @@ interface Point {
 }
 
 const distanceOf = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** The kinds a press on reports where it landed, besides picking them. */
+const FLOOR_KINDS: ReadonlySet<string> = new Set(['zone', 'room']);
+
+/** The pattern ids one canvas defines, by what they hatch. */
+interface Patterns {
+    rack: string;
+    brick: string;
+}
 
 /**
  * The hall drawn in plan pixels (40 to a workbook cell), panned and zoomed.
@@ -125,6 +150,12 @@ const distanceOf = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
  * The personnel board («И-6») is a second document on the same camera: its
  * items share the geometry (`CanvasItem`) and bring their own drawing
  * through `renderItem`, so pan, pinch, drag and resize stay one piece of code.
+ *
+ * Since «Я-3» (17.10.2026) the hall is drawn as a floor plan, not a diagram:
+ * rooms with a floor, walls as bands by material, doors with their leaf,
+ * windows, zones in eight named tints, tables in real proportions with their
+ * state, equipment. Every screen that shows the hall — «Люди» and «Схема» in
+ * «Розподіл», the phone's «Стіл» tab, the print — draws it here.
  */
 export default function HallCanvas<T extends CanvasItem = HallItem>({
     items,
@@ -141,6 +172,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
     onPoint,
     onRemove,
     renderItem,
+    postLabel,
     label = HALL_LABEL,
     idPrefix = 'hall',
 }: HallCanvasProps<T>) {
@@ -210,6 +242,10 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
         if (event.button !== 0) return;
         event.stopPropagation();
         onSelect(item.id);
+        if (mode === 'move' && FLOOR_KINDS.has(item.kind)) {
+            const point = toPlan(event.clientX, event.clientY);
+            onPoint?.(snap(point.x), snap(point.y));
+        }
         if (!editable || locked?.(item)) return;
         svgRef.current?.setPointerCapture?.(event.pointerId);
         setDrag({ mode, startX: event.clientX, startY: event.clientY, item, moved: false });
@@ -312,6 +348,8 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
     };
 
     const drawn = drawingOrder(items).map((item) => (ghost?.id === item.id ? ghost : item));
+    const patterns: Patterns = { rack: `${idPrefix}-rack`, brick: `${idPrefix}-brick` };
+    const ownHall = renderItem ? [] : (items as unknown as HallItem[]);
 
     return (
         <svg
@@ -335,7 +373,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
             <defs>
                 {/* Racks are storage, not benches: a hatch tells them apart from a table at a glance. */}
                 <pattern
-                    id={`${idPrefix}-rack`}
+                    id={patterns.rack}
                     width="8"
                     height="8"
                     patternUnits="userSpaceOnUse"
@@ -350,31 +388,59 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                         strokeWidth="2"
                     />
                 </pattern>
+                {/* Brick walls: the architect's diagonal hatch, in the warm ink. */}
+                <pattern
+                    id={patterns.brick}
+                    width="5"
+                    height="5"
+                    patternUnits="userSpaceOnUse"
+                    patternTransform="rotate(45)"
+                >
+                    <line
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="5"
+                        className="stroke-hall-brick"
+                        strokeWidth="1.5"
+                    />
+                </pattern>
+                {/* The workbook's cells, and every fifth line darker: a ruler
+                    to count metres by, 1 cell = 0,5 m. */}
                 <pattern
                     id={`${idPrefix}-grid`}
-                    width={GRID}
-                    height={GRID}
+                    width={MAJOR}
+                    height={MAJOR}
                     patternUnits="userSpaceOnUse"
                 >
+                    {[GRID, 2 * GRID, 3 * GRID, 4 * GRID].map((at) => (
+                        <path
+                            key={at}
+                            d={`M ${at} 0 L ${at} ${MAJOR} M 0 ${at} L ${MAJOR} ${at}`}
+                            fill="none"
+                            className="stroke-line"
+                            strokeWidth="0.5"
+                        />
+                    ))}
                     <path
-                        d={`M ${GRID} 0 L 0 0 0 ${GRID}`}
+                        d={`M ${MAJOR} 0 L 0 0 0 ${MAJOR}`}
                         fill="none"
-                        className="stroke-line"
-                        strokeWidth="0.5"
+                        className="stroke-line-strong"
+                        strokeWidth="1"
                     />
                 </pattern>
             </defs>
             <g transform={`scale(${view.scale}) translate(${-view.x} ${-view.y})`}>
-                {/* The workbook's cells under everything, wide enough for any screen at this zoom. */}
+                {/* The grid under everything, wide enough for any screen at this zoom. */}
                 <rect
-                    x={Math.floor(view.x / GRID) * GRID - GRID}
-                    y={Math.floor(view.y / GRID) * GRID - GRID}
-                    width={GRID_REACH / view.scale + 2 * GRID}
-                    height={GRID_REACH / view.scale + 2 * GRID}
+                    x={Math.floor(view.x / MAJOR) * MAJOR - MAJOR}
+                    y={Math.floor(view.y / MAJOR) * MAJOR - MAJOR}
+                    width={GRID_REACH / view.scale + 2 * MAJOR}
+                    height={GRID_REACH / view.scale + 2 * MAJOR}
                     fill={`url(#${idPrefix}-grid)`}
                     pointerEvents="none"
                 />
-                {under && <Passive layer={under} rackFill={`url(#${idPrefix}-rack)`} />}
+                {under && <Passive layer={under} patterns={patterns} postLabel={postLabel} />}
                 {drawn.map((item) => {
                     const selected = item.id === selectedId;
                     const movable = editable && !locked?.(item);
@@ -406,15 +472,34 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                                     ? tables.get(payload.workplace_id)
                                     : undefined
                             }
-                            rackFill={`url(#${idPrefix}-rack)`}
+                            tint={
+                                hallItem.kind === 'workplace'
+                                    ? zoneColorAt(ownHall, hallItem)
+                                    : null
+                            }
+                            patterns={patterns}
+                            postLabel={postLabel}
                             selected={selected}
                             editable={movable}
                             onGrab={onGrab}
                         />
                     );
                 })}
-                {over && <Passive layer={over} rackFill={`url(#${idPrefix}-rack)`} />}
+                {over && <Passive layer={over} patterns={patterns} postLabel={postLabel} />}
             </g>
+            {/* The scale, in the corner of the screen rather than of the plan:
+                it holds at every zoom, and on paper too. */}
+            <text
+                x="12"
+                y="100%"
+                dy="-12"
+                fontSize="11"
+                className="fill-ink-subtle"
+                style={HALO_CANVAS}
+                pointerEvents="none"
+            >
+                {SCALE_NOTE}
+            </text>
         </svg>
     );
 }
@@ -422,11 +507,20 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
 const noGrab = () => undefined;
 
 /** A passive layer: drawn in the camera, untouchable, at its own opacity. */
-function Passive({ layer, rackFill }: { layer: PassiveLayer; rackFill: string }) {
+function Passive({
+    layer,
+    patterns,
+    postLabel,
+}: {
+    layer: PassiveLayer;
+    patterns: Patterns;
+    postLabel: ((code: string) => string) | undefined;
+}) {
     const tables = layer.tables ?? NO_TABLES;
+    const hall = layer.hall ?? [];
     return (
         <g pointerEvents="none" opacity={layer.opacity ?? 1} data-testid="passive-layer">
-            {drawingOrder(layer.hall ?? []).map((item) => (
+            {drawingOrder(hall).map((item) => (
                 <HallShape
                     key={`h-${item.id}`}
                     item={item}
@@ -435,7 +529,9 @@ function Passive({ layer, rackFill }: { layer: PassiveLayer; rackFill: string })
                             ? tables.get(item.payload.workplace_id)
                             : undefined
                     }
-                    rackFill={rackFill}
+                    tint={item.kind === 'workplace' ? zoneColorAt(hall, item) : null}
+                    patterns={patterns}
+                    postLabel={postLabel}
                     selected={false}
                     editable={false}
                     onGrab={noGrab}
@@ -506,233 +602,833 @@ function HtmlShape({ item, selected, editable, onGrab, children }: HtmlShapeProp
     );
 }
 
+// =============================================================================
+// «Я-3»: the floor plan's shapes
+// =============================================================================
+
+/**
+ * A label laid over a hatch or a band keeps a rim of the floor round its
+ * letters: legible over anything without a box behind it.
+ */
+const HALO_FLOOR: CSSProperties = {
+    paintOrder: 'stroke',
+    stroke: 'var(--p-hall-floor)',
+    strokeWidth: 3,
+    strokeLinejoin: 'round',
+};
+const HALO_CANVAS: CSSProperties = { ...HALO_FLOOR, stroke: 'var(--p-canvas)' };
+
+interface Segment {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+}
+
+const segmentOf = (item: CanvasItem): Segment => ({
+    x1: item.x,
+    y1: item.y,
+    x2: item.x + item.w,
+    y2: item.y + item.h,
+});
+
+/** The unit normal on the segment's left (y down, as the screen), and its length. */
+function leftNormal({ x1, y1, x2, y2 }: Segment): { nx: number; ny: number; length: number } {
+    const length = Math.hypot(x2 - x1, y2 - y1) || 1;
+    return { nx: (y2 - y1) / length, ny: -(x2 - x1) / length, length };
+}
+
+const offset = (s: Segment, by: number): Segment => {
+    const { nx, ny } = leftNormal(s);
+    return { x1: s.x1 + nx * by, y1: s.y1 + ny * by, x2: s.x2 + nx * by, y2: s.y2 + ny * by };
+};
+
+function Line({
+    s,
+    className,
+    width,
+    stroke,
+    dash,
+    cap = 'butt',
+}: {
+    s: Segment;
+    className?: string;
+    width: number;
+    stroke?: string;
+    dash?: string;
+    cap?: 'butt' | 'square';
+}) {
+    return (
+        <line
+            x1={s.x1}
+            y1={s.y1}
+            x2={s.x2}
+            y2={s.y2}
+            className={className}
+            stroke={stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            strokeLinecap={cap}
+            pointerEvents="none"
+        />
+    );
+}
+
+/**
+ * A wall as it is drawn on a builder's plan: concrete solid, brick hatched in
+ * the warm ink inside a thin outline, a partition two thin lines, glass a
+ * blue band with one line in it. 12 px thick, 6 px thin.
+ */
+function WallBand({
+    s,
+    material,
+    thickness,
+    brick,
+}: {
+    s: Segment;
+    material: HallPayload['material'];
+    thickness: HallPayload['thickness'];
+    brick: string;
+}) {
+    const width = wallWidth(thickness);
+    switch (material) {
+        case 'brick':
+            return (
+                <g data-wall="brick">
+                    <Line s={s} className="stroke-hall-brick" width={width} cap="square" />
+                    <Line s={s} className="stroke-hall-floor" width={width - 2} />
+                    <Line s={s} stroke={`url(#${brick})`} width={width - 2} />
+                </g>
+            );
+        case 'partition':
+            return (
+                <g data-wall="partition">
+                    <Line
+                        s={offset(s, width / 2 - 0.75)}
+                        className="stroke-hall-wall"
+                        width={1.5}
+                    />
+                    <Line
+                        s={offset(s, -(width / 2 - 0.75))}
+                        className="stroke-hall-wall"
+                        width={1.5}
+                    />
+                </g>
+            );
+        case 'glass':
+            return (
+                <g data-wall="glass">
+                    <Line s={s} className="stroke-hall-glass" width={width} />
+                    <Line s={s} className="stroke-hall-wall" width={1} />
+                </g>
+            );
+        default:
+            return (
+                <g data-wall="concrete">
+                    <Line s={s} className="stroke-hall-wall" width={width} cap="square" />
+                </g>
+            );
+    }
+}
+
+/** The opening in a wall and its leaf: the line's length is the door's width. */
+function DoorMark({ s, swing }: { s: Segment; swing: HallPayload['swing'] }) {
+    const { nx, ny, length } = leftNormal(s);
+    const side = swing === 'right' ? -1 : 1;
+    const tipX = s.x1 + nx * length * side;
+    const tipY = s.y1 + ny * length * side;
+    // Turning from the opening towards the left normal is anticlockwise on a
+    // screen whose y runs down.
+    const sweep = side === 1 ? 0 : 1;
+    return (
+        <g data-door={swing ?? 'left'}>
+            {/* The gap: the floor laid over whatever wall runs under the door. */}
+            <Line s={s} className="stroke-hall-floor" width={14} />
+            <Line
+                s={{ x1: s.x1, y1: s.y1, x2: tipX, y2: tipY }}
+                className="stroke-hall-wall"
+                width={2}
+            />
+            <path
+                d={`M ${s.x2} ${s.y2} A ${length} ${length} 0 0 ${sweep} ${tipX} ${tipY}`}
+                fill="none"
+                className="stroke-hall-wall"
+                strokeWidth={1}
+                pointerEvents="none"
+            />
+        </g>
+    );
+}
+
+/** A window: two thin lines with the glass between, over the wall it sits in. */
+function WindowMark({ s }: { s: Segment }) {
+    return (
+        <g data-window="">
+            <Line s={s} className="stroke-hall-floor" width={12} />
+            <Line s={s} className="stroke-hall-glass" width={8} />
+            <Line s={offset(s, 4)} className="stroke-hall-wall" width={1} />
+            <Line s={offset(s, -4)} className="stroke-hall-wall" width={1} />
+        </g>
+    );
+}
+
 interface HallShapeProps {
     item: HallItem;
     table: HallTable | undefined;
-    rackFill: string;
+    /** The tint of the zone a table stands in, for its reserved fill. */
+    tint: ZoneColor | null;
+    patterns: Patterns;
+    postLabel: ((code: string) => string) | undefined;
     selected: boolean;
     editable: boolean;
     onGrab: (event: PointerEvent, mode: 'move' | 'resize') => void;
 }
 
-function HallShape({ item, table, rackFill, selected, editable, onGrab }: HallShapeProps) {
-    const outline = selected ? 'stroke-accent' : '';
+const KIND_WORDS: Partial<Record<HallItem['kind'], string>> = {
+    wall: 'Стіна',
+    door: 'Двері',
+    window: 'Вікно',
+};
+
+function HallShape({
+    item,
+    table,
+    tint,
+    patterns,
+    postLabel,
+    selected,
+    editable,
+    onGrab,
+}: HallShapeProps) {
     const grab = (event: PointerEvent) => onGrab(event, 'move');
     const cursor = editable ? 'cursor-move' : 'cursor-pointer';
+    const p = item.payload;
+    const handle = selected && editable && (
+        <Handle x={item.x + item.w} y={item.y + item.h} onGrab={(e) => onGrab(e, 'resize')} />
+    );
+    /** The whole box: what a click picks and a drag moves. */
+    const grabBox = (
+        <rect
+            x={item.x}
+            y={item.y}
+            width={item.w}
+            height={item.h}
+            fill="transparent"
+            className={cursor}
+            data-hall-item={item.id}
+            onPointerDown={grab}
+        />
+    );
+    const outline = selected && (
+        <rect
+            x={item.x - 2}
+            y={item.y - 2}
+            width={item.w + 4}
+            height={item.h + 4}
+            fill="none"
+            className="stroke-accent"
+            strokeWidth={2}
+            pointerEvents="none"
+        />
+    );
 
     if (isLine(item)) {
-        const door = item.kind === 'door';
+        const s = segmentOf(item);
         return (
-            <g>
-                <title>{item.payload.label ?? (door ? 'Двері' : 'Стіна')}</title>
-                {/* A wide transparent stroke under the line: a 6 px wall is too thin to grab. */}
+            <g data-kind={item.kind}>
+                <title>{p.label ?? KIND_WORDS[item.kind] ?? ''}</title>
+                {item.kind === 'door' ? (
+                    <DoorMark s={s} swing={p.swing} />
+                ) : item.kind === 'window' ? (
+                    <WindowMark s={s} />
+                ) : (
+                    <WallBand
+                        s={s}
+                        material={p.material}
+                        thickness={p.thickness}
+                        brick={patterns.brick}
+                    />
+                )}
+                {selected && <Line s={s} className="stroke-accent" width={2} dash="6 4" />}
+                {/* A wide transparent stroke over the line: a 6 px wall is too thin to grab. */}
                 <line
-                    x1={item.x}
-                    y1={item.y}
-                    x2={item.x + item.w}
-                    y2={item.y + item.h}
+                    x1={s.x1}
+                    y1={s.y1}
+                    x2={s.x2}
+                    y2={s.y2}
                     stroke="transparent"
                     strokeWidth={20}
                     className={cursor}
                     data-hall-item={item.id}
                     onPointerDown={grab}
                 />
-                <line
-                    x1={item.x}
-                    y1={item.y}
-                    x2={item.x + item.w}
-                    y2={item.y + item.h}
-                    className={selected ? 'stroke-accent' : door ? 'stroke-warning' : 'stroke-ink'}
-                    strokeWidth={door ? 4 : 6}
-                    strokeDasharray={door ? '10 6' : undefined}
-                    pointerEvents="none"
-                />
-                {selected && editable && (
-                    <Handle
-                        x={item.x + item.w}
-                        y={item.y + item.h}
-                        onGrab={(e) => onGrab(e, 'resize')}
-                    />
-                )}
+                {handle}
             </g>
         );
     }
 
-    if (item.kind === 'text') {
-        return (
-            <g>
-                <rect
-                    x={item.x}
-                    y={item.y}
-                    width={item.w}
-                    height={item.h}
-                    fill="transparent"
-                    className={`${cursor} ${outline}`}
-                    strokeWidth={selected ? 2 : 0}
-                    data-hall-item={item.id}
-                    onPointerDown={grab}
-                />
-                <text
-                    x={item.x + 4}
-                    y={item.y + 16}
-                    className="fill-ink"
-                    fontSize={13}
-                    pointerEvents="none"
-                >
-                    {item.payload.text}
-                </text>
-                {selected && editable && (
-                    <Handle
-                        x={item.x + item.w}
-                        y={item.y + item.h}
-                        onGrab={(e) => onGrab(e, 'resize')}
-                    />
-                )}
-            </g>
-        );
-    }
-
-    const look = shapeLook(item, table);
-    return (
-        <g>
-            <title>{look.title}</title>
-            <rect
-                x={item.x}
-                y={item.y}
-                width={item.w}
-                height={item.h}
-                rx={item.kind === 'zone' ? 0 : 3}
-                fill={item.kind === 'rack' ? rackFill : undefined}
-                className={`${look.box} ${outline} ${cursor}`}
-                strokeWidth={selected ? 3 : look.stroke}
-                strokeDasharray={look.dashed ? '6 4' : undefined}
-                data-hall-item={item.id}
-                onPointerDown={grab}
-            />
-            {look.lines.map((line, index) => (
-                <text
-                    key={index}
-                    x={item.kind === 'zone' ? item.x + 8 : item.x + item.w / 2}
-                    y={
-                        item.kind === 'zone'
-                            ? item.y + 18 + index * 14
-                            : item.y + item.h / 2 + 4 + (index - (look.lines.length - 1) / 2) * 11
-                    }
-                    textAnchor={item.kind === 'zone' ? 'start' : 'middle'}
-                    fontSize={item.kind === 'zone' ? 14 : index === 0 ? 10 : 8}
-                    fontWeight={index === 0 ? 600 : 400}
-                    className={look.ink}
-                    pointerEvents="none"
-                >
-                    {line}
-                </text>
-            ))}
-            {selected && editable && (
-                <Handle
-                    x={item.x + item.w}
-                    y={item.y + item.h}
-                    onGrab={(e) => onGrab(e, 'resize')}
-                />
-            )}
-        </g>
-    );
-}
-
-interface Look {
-    box: string;
-    ink: string;
-    stroke: number;
-    dashed: boolean;
-    lines: string[];
-    title: string;
-}
-
-/**
- * How an item reads at arm's length: a zone is a dashed frame with its name; a
- * table standing in the hall is a solid box, filled with the accent while
- * somebody sits at it and greyed while it is switched off; a table still on
- * paper is dashed and muted; feeders are tinted, racks hatched.
- */
-function shapeLook(item: HallItem, table: HallTable | undefined): Look {
-    const p = item.payload;
     switch (item.kind) {
-        case 'zone': {
-            const label = p.label ?? 'Ділянка';
-            return {
-                box: 'fill-surface-raised/40 stroke-line-strong',
-                ink: 'fill-ink-muted',
-                stroke: 1.5,
-                dashed: true,
-                lines: [p.letter ? `${label} · ${p.letter}` : label],
-                title: label,
-            };
+        case 'room': {
+            const { x, y, w, h } = item;
+            const edges: Segment[] = [
+                { x1: x, y1: y, x2: x + w, y2: y },
+                { x1: x + w, y1: y, x2: x + w, y2: y + h },
+                { x1: x + w, y1: y + h, x2: x, y2: y + h },
+                { x1: x, y1: y + h, x2: x, y2: y },
+            ];
+            return (
+                <g data-kind="room">
+                    <title>{p.label ?? 'Приміщення'}</title>
+                    <rect
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        className="fill-hall-floor"
+                        pointerEvents="none"
+                    />
+                    {edges.map((edge, index) => (
+                        <WallBand
+                            key={index}
+                            s={edge}
+                            material={p.material}
+                            thickness={p.thickness}
+                            brick={patterns.brick}
+                        />
+                    ))}
+                    {p.label && (
+                        <text
+                            x={x}
+                            y={y - wallWidth(p.thickness) / 2 - 6}
+                            fontSize={12}
+                            fontWeight={600}
+                            className="fill-ink-muted"
+                            pointerEvents="none"
+                        >
+                            {p.label}
+                        </text>
+                    )}
+                    {/* Only the walls pick the room: its floor is where people
+                        pan, point and add, so the inside takes no pointer. */}
+                    <rect
+                        x={x}
+                        y={y}
+                        width={w}
+                        height={h}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth={16}
+                        pointerEvents="stroke"
+                        className={cursor}
+                        data-hall-item={item.id}
+                        onPointerDown={grab}
+                    />
+                    {outline}
+                    {handle}
+                </g>
+            );
         }
-        case 'feeder':
-            return {
-                box: 'fill-warning/15 stroke-warning',
-                ink: 'fill-ink',
-                stroke: 1,
-                dashed: false,
-                lines: [p.label ?? 'Фідер'],
-                title: p.label ?? 'Фідер',
-            };
+        case 'zone': {
+            const name = p.label ?? 'Зона';
+            const posts = (p.posts ?? []).filter(Boolean);
+            const color = tintVar(p.color);
+            return (
+                <g data-kind="zone" data-tint={p.color ?? 'graphite'}>
+                    <title>{name}</title>
+                    <rect
+                        x={item.x}
+                        y={item.y}
+                        width={item.w}
+                        height={item.h}
+                        style={{ fill: color, fillOpacity: 0.18, stroke: color }}
+                        strokeWidth={1}
+                        className={cursor}
+                        data-hall-item={item.id}
+                        onPointerDown={grab}
+                    />
+                    <text
+                        x={item.x + 8}
+                        y={item.y + 17}
+                        fontSize={13}
+                        fontWeight={600}
+                        style={{
+                            fill: color,
+                            fontVariantCaps: 'all-small-caps',
+                            letterSpacing: '0.04em',
+                        }}
+                        pointerEvents="none"
+                    >
+                        {p.letter ? `${name} · ${p.letter}` : name}
+                    </text>
+                    {postLabel && posts.length > 0 && (
+                        <text
+                            x={item.x + 8}
+                            y={item.y + 31}
+                            fontSize={10}
+                            className="fill-ink-muted"
+                            pointerEvents="none"
+                        >
+                            {`лише: ${posts.map(postLabel).join(', ')}`}
+                        </text>
+                    )}
+                    {outline}
+                    {handle}
+                </g>
+            );
+        }
+        case 'text':
+            return (
+                <g data-kind="text">
+                    <rect
+                        x={item.x}
+                        y={item.y}
+                        width={item.w}
+                        height={item.h}
+                        fill="transparent"
+                        className={`${cursor} ${selected ? 'stroke-accent' : ''}`}
+                        strokeWidth={selected ? 2 : 0}
+                        data-hall-item={item.id}
+                        onPointerDown={grab}
+                    />
+                    <text
+                        x={item.x + 4}
+                        y={item.y + 16}
+                        className="fill-ink"
+                        fontSize={13}
+                        pointerEvents="none"
+                    >
+                        {p.text}
+                    </text>
+                    {handle}
+                </g>
+            );
+        case 'feeder': {
+            const side = Math.min(24, item.h - 8, item.w - 8);
+            const top = item.y + (item.h - side) / 2;
+            return (
+                <g data-kind="feeder">
+                    <title>{p.label ?? 'Фідер'}</title>
+                    <rect
+                        x={item.x + 4}
+                        y={top}
+                        width={side}
+                        height={side}
+                        rx={2}
+                        className="fill-surface stroke-warning"
+                        strokeWidth={1.5}
+                        pointerEvents="none"
+                    />
+                    <text
+                        x={item.x + 4 + side / 2}
+                        y={top + side / 2 + 4}
+                        textAnchor="middle"
+                        fontSize={12}
+                        fontWeight={700}
+                        className="fill-ink"
+                        pointerEvents="none"
+                    >
+                        Ф
+                    </text>
+                    <text
+                        x={item.x + side + 10}
+                        y={item.y + item.h / 2 + 4}
+                        fontSize={10}
+                        className="fill-ink"
+                        style={HALO_FLOOR}
+                        pointerEvents="none"
+                    >
+                        {p.label}
+                    </text>
+                    {grabBox}
+                    {outline}
+                    {handle}
+                </g>
+            );
+        }
         case 'rack':
-            return {
-                box: 'stroke-line-strong',
-                ink: 'fill-ink',
-                stroke: 1,
-                dashed: false,
-                lines: [p.label ?? 'Стелаж'],
-                title: p.label ?? 'Стелаж',
-            };
+            return (
+                <g data-kind="rack">
+                    <title>{p.label ?? 'Стелаж'}</title>
+                    <rect
+                        x={item.x}
+                        y={item.y}
+                        width={item.w}
+                        height={item.h}
+                        rx={2}
+                        fill={`url(#${patterns.rack})`}
+                        className="stroke-line-strong"
+                        strokeWidth={1}
+                        pointerEvents="none"
+                    />
+                    <CentredLabel item={item} text={p.label ?? 'Стелаж'} className="fill-ink" />
+                    {grabBox}
+                    {outline}
+                    {handle}
+                </g>
+            );
+        case 'fixture':
+            return (
+                <g data-kind="fixture" data-fixture={p.kind ?? 'other'}>
+                    <title>{p.label ?? 'Обладнання'}</title>
+                    <FixtureDrawing item={item} />
+                    {p.label && p.kind !== 'column' && (
+                        <CentredLabel item={item} text={p.label} className="fill-ink-muted" />
+                    )}
+                    {grabBox}
+                    {outline}
+                    {handle}
+                </g>
+            );
         default:
             break;
     }
 
     // A table.
+    const face = hallTableFace(item, table, tint);
+    return (
+        <g data-kind="workplace">
+            <title>{face.title}</title>
+            <foreignObject
+                x={item.x}
+                y={item.y}
+                width={item.w}
+                height={item.h}
+                pointerEvents="none"
+            >
+                <TableFace {...face} />
+            </foreignObject>
+            {grabBox}
+            {outline}
+            {handle}
+        </g>
+    );
+}
+
+/** A small label in the middle of a box, turned along a tall narrow one. */
+function CentredLabel({
+    item,
+    text,
+    className,
+}: {
+    item: CanvasItem;
+    text: string;
+    className: string;
+}) {
+    const cx = item.x + item.w / 2;
+    const cy = item.y + item.h / 2;
+    const upright = item.h > item.w * 1.5;
+    return (
+        <text
+            x={cx}
+            y={cy + 4}
+            textAnchor="middle"
+            fontSize={10}
+            fontWeight={600}
+            className={className}
+            style={HALO_FLOOR}
+            transform={upright ? `rotate(-90 ${cx} ${cy})` : undefined}
+            pointerEvents="none"
+        >
+            {text}
+        </text>
+    );
+}
+
+/**
+ * Equipment by its kind: a tunnel is a long box with chevrons along its run,
+ * a belt a box with its dashed centre line, a machine a box with a corner
+ * mark, a column a solid square, a cabinet a box split down the middle.
+ */
+function FixtureDrawing({ item }: { item: HallItem }) {
+    const { x, y, w, h } = item;
+    const kind = item.payload.kind ?? 'other';
+    const tall = h >= w;
+    const box = (
+        <rect
+            x={x}
+            y={y}
+            width={w}
+            height={h}
+            rx={2}
+            className={
+                kind === 'column' ? 'fill-hall-wall' : 'fill-surface-raised stroke-hall-wall'
+            }
+            strokeWidth={1.5}
+            pointerEvents="none"
+        />
+    );
+    if (kind === 'tunnel') {
+        const run = tall ? h : w;
+        const marks: string[] = [];
+        for (let at = GRID / 2; at < run - 4; at += GRID) {
+            marks.push(
+                tall
+                    ? `${x + w * 0.25},${y + at - 5} ${x + w / 2},${y + at + 3} ${x + w * 0.75},${y + at - 5}`
+                    : `${x + at - 5},${y + h * 0.25} ${x + at + 3},${y + h / 2} ${x + at - 5},${y + h * 0.75}`,
+            );
+        }
+        return (
+            <g>
+                {box}
+                {marks.map((points) => (
+                    <polyline
+                        key={points}
+                        points={points}
+                        fill="none"
+                        className="stroke-ink-subtle"
+                        strokeWidth={1.5}
+                        pointerEvents="none"
+                    />
+                ))}
+            </g>
+        );
+    }
+    if (kind === 'belt') {
+        const centre: Segment = tall
+            ? { x1: x + w / 2, y1: y + 4, x2: x + w / 2, y2: y + h - 4 }
+            : { x1: x + 4, y1: y + h / 2, x2: x + w - 4, y2: y + h / 2 };
+        return (
+            <g>
+                {box}
+                <Line s={centre} className="stroke-ink-subtle" width={1.5} dash="6 4" />
+            </g>
+        );
+    }
+    if (kind === 'machine') {
+        const mark = Math.min(12, w / 2, h / 2);
+        return (
+            <g>
+                {box}
+                <path
+                    d={`M ${x} ${y} L ${x + mark} ${y} L ${x} ${y + mark} Z`}
+                    className="fill-hall-wall"
+                    pointerEvents="none"
+                />
+            </g>
+        );
+    }
+    if (kind === 'cabinet') {
+        return (
+            <g>
+                {box}
+                <Line
+                    s={{ x1: x + w / 2, y1: y, x2: x + w / 2, y2: y + h }}
+                    className="stroke-hall-wall"
+                    width={1}
+                />
+            </g>
+        );
+    }
+    return box;
+}
+
+// =============================================================================
+// «Я-3»: a table, drawn once for every screen
+// =============================================================================
+
+/** Where a table stands in its life: in the hall, off, still on paper, or lost. */
+export type TableState = 'on' | 'off' | 'stub' | 'gone';
+
+/** One person on a table: the photo dot and the surname. */
+export interface TableChip {
+    name: string;
+    photo?: string | undefined;
+}
+
+export interface TableFaceProps {
+    /** The code, large: what a manager reads the floor by. */
+    code: string;
+    /** The table's name, small, when nothing else claims the line. */
+    label?: string | null | undefined;
+    state: TableState;
+    /** A scanning station stands on it: the monitor mark on the top edge. */
+    monitor: boolean;
+    /** The tint of the zone it stands in; graphite outside every zone. */
+    tint?: ZoneColor | null | undefined;
+    /** People or posts set for the day, or somebody sitting there: the zone's tint at full. */
+    reserved?: boolean | undefined;
+    /** Who the plan seats there («Люди»). */
+    seated?: readonly TableChip[] | undefined;
+    /** The rule in a word or two when it names posts: «лише: Паяльник». */
+    short?: string | undefined;
+    /** The surname at the table now, from the open binding (today only). */
+    live?: string | null | undefined;
+    title?: string | undefined;
+}
+
+const STATE_WORDS: Record<Exclude<TableState, 'on'>, string> = {
+    off: 'вимкнено',
+    stub: 'ще немає в книзі залу',
+    gone: 'немає в списку столів',
+};
+
+/** The off state's grey hatch, in the line token. */
+const OFF_HATCH =
+    'repeating-linear-gradient(45deg, var(--p-line-strong) 0 1px, transparent 1px 6px), var(--p-surface)';
+
+const sameName = (a: string, b: string) =>
+    surnameOf(a).toLocaleLowerCase('uk') === surnameOf(b).toLocaleLowerCase('uk');
+
+function PhotoDot({ chip }: { chip: TableChip }) {
+    return chip.photo ? (
+        <img
+            src={chip.photo}
+            alt=""
+            width={12}
+            height={12}
+            className="h-3 w-3 shrink-0 rounded-full object-cover"
+        />
+    ) : (
+        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-current opacity-60" />
+    );
+}
+
+/**
+ * A table in real proportions («Я-3»): a rounded 4 px box with a hairline,
+ * the code large in tabular figures, then one or two small lines — who is
+ * planned there, what the rule says, its state, its name — and «зараз: …»
+ * when somebody sits there now. Reserved for the day it takes its zone's tint
+ * at full strength, with the ink chosen for that tint (`on-zone`); switched
+ * off it is hatched grey; still on paper it is dashed.
+ *
+ * HTML inside the plan rather than SVG text: a surname must truncate inside
+ * 80 px and a photo dot sit beside it, which one `<text>` line cannot do.
+ */
+export function TableFace({
+    code,
+    label,
+    state,
+    monitor,
+    tint,
+    reserved = false,
+    seated = [],
+    short,
+    live,
+    title,
+}: TableFaceProps) {
+    const filled = reserved && state !== 'gone';
+    const style: CSSProperties = filled
+        ? {
+              background: tintVar(tint),
+              color: 'var(--p-on-zone)',
+              borderColor: tintVar(tint),
+          }
+        : state === 'off'
+          ? { background: OFF_HATCH }
+          : {};
+    const tone = filled
+        ? ''
+        : state === 'on'
+          ? 'bg-surface-raised text-ink'
+          : state === 'off'
+            ? 'text-ink-muted'
+            : 'bg-canvas text-ink-subtle';
+    const border =
+        state === 'stub' || state === 'gone'
+            ? 'border-dashed border-line-strong'
+            : filled
+              ? ''
+              : 'border-ink-subtle';
+
+    const liveSeated = live ? seated.find((chip) => sameName(chip.name, live)) : undefined;
+    const others = liveSeated ? seated.filter((chip) => chip !== liveSeated) : seated;
+    const stateWords = state === 'on' ? null : STATE_WORDS[state];
+    let primary: ReactNode = null;
+    const [first] = others;
+    if (first) {
+        primary = (
+            <span className="flex min-w-0 items-center gap-0.5" data-chip="">
+                <PhotoDot chip={first} />
+                <span className="truncate">
+                    {surnameOf(first.name)}
+                    {others.length > 1 ? ` +${others.length - 1}` : ''}
+                </span>
+            </span>
+        );
+    } else if (!liveSeated && short) {
+        primary = <span className="truncate">{short}</span>;
+    } else if (!liveSeated && stateWords) {
+        primary = <span className="truncate">{stateWords}</span>;
+    } else if (!liveSeated && label) {
+        primary = <span className="truncate opacity-80">{label}</span>;
+    }
+    const liveLine = live ? (
+        <span className="flex min-w-0 items-center gap-0.5 font-semibold" data-live="">
+            {liveSeated && <PhotoDot chip={liveSeated} />}
+            <span className="truncate">{`зараз: ${surnameOf(live)}`}</span>
+        </span>
+    ) : null;
+    const lines = [primary, liveLine].filter(Boolean);
+    if (lines.length < 2 && stateWords && primary !== null && others.length > 0) {
+        lines.push(<span className="truncate">{stateWords}</span>);
+    }
+
+    return (
+        <div
+            title={title}
+            data-table-state={state}
+            data-reserved={filled ? '' : undefined}
+            style={style}
+            className={`relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-[4px] border px-1 text-center leading-none ${tone} ${border}`}
+        >
+            {monitor && (
+                // A monitor on its stand, on the top edge: a scanning station.
+                <span
+                    aria-hidden="true"
+                    className="absolute right-1 top-0.5 flex flex-col items-center"
+                >
+                    <span className="block h-1.5 w-2.5 rounded-[1px] border border-current opacity-70" />
+                    <span className="block h-0.5 w-px bg-current opacity-70" />
+                </span>
+            )}
+            <span className="max-w-full truncate text-[13px] font-semibold tabular-nums">
+                {code}
+            </span>
+            {lines.map((line, index) => (
+                <span key={index} className="mt-0.5 flex max-w-full justify-center text-[10px]">
+                    {line}
+                </span>
+            ))}
+        </div>
+    );
+}
+
+/** A hall table's face from its row and who sits there now (the phone, «Схема»). */
+function hallTableFace(
+    item: HallItem,
+    table: HallTable | undefined,
+    tint: ZoneColor | null,
+): TableFaceProps & { title: string } {
+    const p = item.payload;
     if (!table) {
-        const code = p.planned_code ?? '?';
         const ghostRow = typeof p.workplace_id === 'number';
+        const code = ghostRow ? `№${p.workplace_id}` : (p.planned_code ?? '?');
         return {
-            box: 'fill-canvas stroke-ink-subtle',
-            ink: 'fill-ink-subtle',
-            stroke: 1,
-            dashed: true,
-            lines: [ghostRow ? `№${p.workplace_id}` : code],
+            code,
+            label: p.label_uk,
+            state: ghostRow ? 'gone' : 'stub',
+            monitor: Boolean(p.station_kind),
+            tint,
             title: ghostRow
                 ? `Стола №${p.workplace_id} немає в списку столів`
-                : `${p.label_uk ?? code} — ще не створено`,
+                : `${p.label_uk ?? code} — ще немає в книзі залу`,
         };
     }
     const person = table.binding;
     const kind = table.station_kind ? stationKindLabel(table.station_kind) : 'без етапу';
-    if (!table.is_active) {
-        return {
-            box: 'fill-surface-hover stroke-line-strong',
-            ink: 'fill-ink-subtle',
-            stroke: 1,
-            dashed: false,
-            lines: [table.code],
-            title: `${table.label_uk} (${table.code}) — вимкнений`,
-        };
-    }
-    if (person) {
-        return {
-            box: 'fill-accent stroke-accent',
-            ink: 'fill-on-accent',
-            stroke: 1,
-            dashed: false,
-            lines: [table.code, surnameOf(person.full_name)],
-            title: `${table.label_uk} (${table.code}), ${kind} — ${person.full_name}`,
-        };
-    }
     return {
-        box: 'fill-surface stroke-ink-muted',
-        ink: 'fill-ink',
-        stroke: 1.5,
-        dashed: false,
-        lines: [table.code],
-        title: `${table.label_uk} (${table.code}), ${kind} — вільний`,
+        code: table.code,
+        label: table.label_uk,
+        state: table.is_active ? 'on' : 'off',
+        monitor: Boolean(table.station_kind),
+        tint,
+        reserved: Boolean(person),
+        live: person?.full_name ?? null,
+        title: !table.is_active
+            ? `${table.label_uk} (${table.code}) — вимкнений`
+            : person
+              ? `${table.label_uk} (${table.code}), ${kind} — ${person.full_name}`
+              : `${table.label_uk} (${table.code}), ${kind} — вільний`,
     };
 }
 

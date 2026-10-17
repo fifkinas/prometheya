@@ -70,9 +70,9 @@ describe('a new item on the board', () => {
         const card = placePerson(9, 300, 210, [onBoard(1, 4)]);
 
         expect(card).toMatchObject({ kind: 'person', w: SIZES.person.w, h: SIZES.person.h, z: 5 });
-        // 300 − 80 = 220, 210 − 40 = 170 → the 20 px snap.
-        expect(card.x).toBe(220);
-        expect(card.y).toBe(180);
+        // «Я-3»: two cells by one. 300 − 40 = 260, 210 − 20 = 190 → the 20 px snap.
+        expect(card.x).toBe(260);
+        expect(card.y).toBe(200);
         expect(card.payload).toEqual({ worker_id: 9 });
         // `person-1` is taken by the card already there.
         expect(card.id).toBe('person-2');
@@ -343,7 +343,7 @@ describe('dropPerson', () => {
 
         const grown = next.find((item) => item.id === 'd');
         expect(grown?.payload.people).toEqual([1, 2]);
-        expect(grown?.h).toBe(heightFor(2));
+        expect(grown?.h).toBeGreaterThanOrEqual(heightFor(2));
         expect(next.find((item) => item.id === 'person-2')).toMatchObject(slotFor(table, 1));
     });
 

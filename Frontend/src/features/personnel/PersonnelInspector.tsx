@@ -5,8 +5,11 @@ import { ArrowDownToLine, ArrowUpToLine, IdCard, QrCode, Trash2 } from 'lucide-r
 import type { StaffMember } from '@/api/admin.api';
 import type { BoardTable, BoardTables, LiveSeat, PersonnelItem } from '@/api/personnel.api';
 import {
+    FixtureKindSchema,
     productionApi,
     StationKindSchema,
+    WallMaterialSchema,
+    WallThicknessSchema,
     type HallItem,
     type StationKind,
 } from '@/api/production.api';
@@ -14,7 +17,16 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, Button, Input, Select, type SelectOption } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
-import { CODE_RULE, codeIsValid } from '@/features/hall/hallCodes';
+import {
+    CODE_RULE,
+    codeIsValid,
+    FIXTURE_WORDS,
+    MATERIAL_WORDS,
+    rotateItem,
+    THICKNESS_WORDS,
+    tintVar,
+    ZONE_TINTS,
+} from '@/features/hall/hallCodes';
 import { STATION_KIND_LABELS, stationKindLabel } from '@/features/production/stageLabels';
 import {
     addColumn,
@@ -82,6 +94,11 @@ interface BoardInspectorProps {
     stub?: HallItem | undefined;
     /** Who sits at the table now (today's plan only). */
     live?: LiveSeat | undefined;
+    /**
+     * The scheme's zone the card stands in («Я» review, low b): when it names
+     * posts, an empty card means «за зоною» and «Будь-хто» must be said.
+     */
+    zone?: { label: string; posts: readonly string[] } | undefined;
 }
 
 /** «Схема» («Я-2»): the hall's own items, as `/hall` edited them. */
@@ -332,7 +349,7 @@ function FrameSection({ item, onPatch }: BoardInspectorProps) {
     );
 }
 
-type Who = 'anyone' | 'posts' | 'people';
+type Who = 'zone' | 'anyone' | 'posts' | 'people';
 
 /**
  * «Хто може сісти» for a table card («И-6d»): anybody, the posts ticked, or
@@ -351,12 +368,21 @@ function WorkplaceSection({
     seats,
     stub,
     live,
+    zone,
+    postLabel,
 }: BoardInspectorProps) {
     const p = item.payload;
     const people = p.people ?? [];
     const posts = p.posts ?? [];
+    const zonePosts = zone?.posts ?? [];
     const [who, setWho] = useState<Who>(
-        people.length > 0 ? 'people' : posts.length > 0 ? 'posts' : 'anyone',
+        people.length > 0
+            ? 'people'
+            : posts.length > 0
+              ? 'posts'
+              : p.open_to_all || zonePosts.length === 0
+                ? 'anyone'
+                : 'zone',
     );
     const table = tables?.tables.find((row) => row.id === p.workplace_id);
     const byId = new Map(roster.map((worker) => [worker.id, worker]));
@@ -382,12 +408,34 @@ function WorkplaceSection({
                   })
                 : [];
         const nextPosts = next === 'posts' ? memory.posts : [];
+        // «Будь-хто» inside a zone that names posts is said on the card;
+        // «За зоною» is the card saying nothing.
+        const open = next === 'anyone' && zonePosts.length > 0;
         const same = (a: readonly unknown[], b: readonly unknown[]) =>
             a.length === b.length && a.every((value, index) => value === b[index]);
-        if (!same(nextPeople, people) || !same(nextPosts, posts)) {
-            put({ people: nextPeople, posts: nextPosts });
+        if (
+            !same(nextPeople, people) ||
+            !same(nextPosts, posts) ||
+            open !== Boolean(p.open_to_all)
+        ) {
+            const payload = { ...p, people: nextPeople, posts: nextPosts };
+            if (open) payload.open_to_all = true;
+            else delete payload.open_to_all;
+            onPatch({ ...item, payload });
         }
     };
+    const choices: readonly (readonly [Who, string])[] =
+        zonePosts.length > 0
+            ? [
+                  [
+                      'zone',
+                      `За зоною «${zone?.label ?? ''}»: ${zonePosts.map(postLabel).join(', ')}`,
+                  ],
+                  ['anyone', 'Будь-хто (замість зони)'],
+                  ['posts', 'Посади…'],
+                  ['people', 'Люди…'],
+              ]
+            : WHO_CHOICES;
 
     const offered = roster
         .filter((worker) => !worker.is_external && !worker.is_hidden)
@@ -449,7 +497,7 @@ function WorkplaceSection({
 
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
                 <legend className="mb-1 pl-2 overline">Хто може сісти</legend>
-                {WHO_CHOICES.map(([value, label]) => (
+                {choices.map(([value, label]) => (
                     <label
                         key={value}
                         className="flex min-h-11 items-center gap-2 text-sm text-ink md:min-h-8"
@@ -506,7 +554,10 @@ function WorkplaceSection({
                             options={offered}
                             onChange={(e) => {
                                 const id = Number(e.target.value);
-                                if (id) put({ people: [...people, id], posts: [] });
+                                if (!id) return;
+                                const payload = { ...p, people: [...people, id], posts: [] };
+                                delete payload.open_to_all;
+                                onPatch({ ...item, payload });
                             }}
                         />
                     ) : (
@@ -594,14 +645,34 @@ const STATION_OPTIONS: SelectOption[] = [
 ];
 
 const HALL_KIND_WORDS: Record<HallItem['kind'], string> = {
+    room: 'Приміщення',
     zone: 'Зона',
     workplace: 'Стіл',
     feeder: 'Фідер',
     rack: 'Стелаж',
+    fixture: 'Обладнання',
     wall: 'Стіна',
     door: 'Двері',
+    window: 'Вікно',
     text: 'Напис',
 };
+
+const MATERIAL_OPTIONS: SelectOption[] = WallMaterialSchema.options.map((value) => ({
+    value,
+    label: MATERIAL_WORDS[value],
+}));
+const THICKNESS_OPTIONS: SelectOption[] = WallThicknessSchema.options.map((value) => ({
+    value,
+    label: `${THICKNESS_WORDS[value]} (${value === 'thin' ? '6' : '12'} px)`,
+}));
+const SWING_OPTIONS: SelectOption[] = [
+    { value: 'left', label: 'Ліворуч від початку лінії' },
+    { value: 'right', label: 'Праворуч від початку лінії' },
+];
+const FIXTURE_OPTIONS: SelectOption[] = FixtureKindSchema.options.map((value) => ({
+    value,
+    label: FIXTURE_WORDS[value],
+}));
 
 /**
  * A hall item and what can be done to it. A table that stands in the hall is
@@ -643,7 +714,18 @@ function SchemeInspector(props: SchemeInspectorProps) {
             </div>
 
             {item.kind === 'workplace' ? (
-                <HallTableSection key={item.id} {...props} />
+                <>
+                    <HallTableSection key={item.id} {...props} />
+                    {/* «Я-3»: a table is two cells by one; a quarter turn stands it the other way. */}
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="self-start"
+                        onClick={() => props.onPatch(rotateItem(item))}
+                    >
+                        Повернути стіл
+                    </Button>
+                </>
             ) : (
                 <HallDrawnSection {...props} />
             )}
@@ -687,6 +769,88 @@ function HallDrawnSection({ item, posts, onPatch }: SchemeInspectorProps) {
                 maxLength={LABEL_MAX}
                 onChange={(e) => onPatch({ ...item, payload: { ...p, label: e.target.value } })}
             />
+            {(item.kind === 'wall' || item.kind === 'room') && (
+                <>
+                    <Select
+                        label="Матеріал"
+                        options={MATERIAL_OPTIONS}
+                        value={p.material ?? 'concrete'}
+                        onChange={(e) => {
+                            const parsed = WallMaterialSchema.safeParse(e.target.value);
+                            if (parsed.success) {
+                                onPatch({ ...item, payload: { ...p, material: parsed.data } });
+                            }
+                        }}
+                    />
+                    <Select
+                        label="Товщина"
+                        options={THICKNESS_OPTIONS}
+                        value={p.thickness ?? 'thick'}
+                        onChange={(e) => {
+                            const parsed = WallThicknessSchema.safeParse(e.target.value);
+                            if (parsed.success) {
+                                onPatch({ ...item, payload: { ...p, thickness: parsed.data } });
+                            }
+                        }}
+                    />
+                </>
+            )}
+            {item.kind === 'door' && (
+                <Select
+                    label="Куди відчиняються"
+                    options={SWING_OPTIONS}
+                    value={p.swing ?? 'left'}
+                    onChange={(e) =>
+                        onPatch({
+                            ...item,
+                            payload: { ...p, swing: e.target.value === 'right' ? 'right' : 'left' },
+                        })
+                    }
+                />
+            )}
+            {item.kind === 'fixture' && (
+                <Select
+                    label="Що це"
+                    options={FIXTURE_OPTIONS}
+                    value={p.kind ?? 'other'}
+                    onChange={(e) => {
+                        const parsed = FixtureKindSchema.safeParse(e.target.value);
+                        if (parsed.success) {
+                            onPatch({ ...item, payload: { ...p, kind: parsed.data } });
+                        }
+                    }}
+                />
+            )}
+            {item.kind === 'zone' && (
+                <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                    <legend className="mb-1 pl-2 overline">Колір</legend>
+                    <div className="grid grid-cols-2 gap-1">
+                        {ZONE_TINTS.map((tint) => {
+                            const chosen = (p.color ?? 'graphite') === tint.color;
+                            return (
+                                <button
+                                    key={tint.color}
+                                    type="button"
+                                    aria-pressed={chosen}
+                                    onClick={() =>
+                                        onPatch({ ...item, payload: { ...p, color: tint.color } })
+                                    }
+                                    className={`flex min-h-11 items-center gap-2 rounded-sm border px-2 text-left text-sm text-ink md:min-h-8 ${
+                                        chosen ? 'border-accent font-semibold' : 'border-line'
+                                    }`}
+                                >
+                                    <span
+                                        aria-hidden="true"
+                                        className="h-4 w-4 shrink-0 rounded-[3px]"
+                                        style={{ background: tintVar(tint.color) }}
+                                    />
+                                    {tint.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </fieldset>
+            )}
             {item.kind === 'zone' && (
                 <>
                     <Input

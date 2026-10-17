@@ -2,20 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import type { HallItem, WorkplaceWithBinding } from '@/api/production.api';
 import {
+    ADDABLE,
     bounds,
     drawingOrder,
     fitView,
+    isLine,
     makeItem,
     moveItem,
     pinchView,
     placeTable,
     resizeItem,
     restack,
+    rotateItem,
     suggestCode,
     TABLE_NEEDS_A_ZONE,
     tablesOffPlan,
     takenCodes,
     zoneAt,
+    zoneColorAt,
     zoomAbout,
 } from './hallCodes';
 
@@ -80,7 +84,8 @@ describe('zoneAt and makeItem', () => {
             label_uk: 'Пайка 1_3',
             station_kind: 'soldering',
         });
-        expect([item.x, item.y, item.w, item.h]).toEqual([40, 40, 40, 40]);
+        // «Я-3»: a new table is two cells by one.
+        expect([item.x, item.y, item.w, item.h]).toEqual([40, 40, 80, 40]);
     });
 
     it('gives a packing table no stage: it scans nothing until somebody says so', () => {
@@ -226,5 +231,73 @@ describe('pinchView', () => {
         expect(pinchView(origin, anchor, 100, 10_000, { x: 0, y: 0 }).scale).toBe(4);
         expect(pinchView(origin, anchor, 100, 1, { x: 0, y: 0 }).scale).toBe(0.2);
         expect(pinchView(origin, anchor, 0, 50, { x: 0, y: 0 }).scale).toBe(1);
+    });
+});
+
+describe('the floor plan’s new things («Я-3»)', () => {
+    const none: HallItem[] = [];
+    const add = (...args: Parameters<typeof makeItem>) => {
+        const made = makeItem(...args);
+        if (typeof made === 'string') throw new Error(made);
+        return made;
+    };
+
+    it('adds a room, a window, a door, a zone and each piece of equipment at its own size', () => {
+        const room = add('room', 0, 0, none, new Set());
+        expect([room.w, room.h, room.payload.material, room.payload.thickness]).toEqual([
+            480,
+            320,
+            'concrete',
+            'thick',
+        ]);
+        const window = add('window', 0, 0, none, new Set());
+        expect([window.w, window.h]).toEqual([80, 0]);
+        const tunnel = add('fixture', 0, 0, none, new Set(), 'tunnel');
+        expect([tunnel.w, tunnel.h, tunnel.payload.kind, tunnel.payload.label]).toEqual([
+            40,
+            320,
+            'tunnel',
+            'Тунель',
+        ]);
+        const column = add('fixture', 0, 0, none, new Set(), 'column');
+        expect([column.w, column.h]).toEqual([40, 40]);
+        expect(add('door', 0, 0, none, new Set()).payload.swing).toBe('left');
+        expect(add('zone', 0, 0, none, new Set()).payload.color).toBe('graphite');
+    });
+
+    it('offers six equipment tools and draws a window as a line', () => {
+        expect(ADDABLE.filter((tool) => tool.kind === 'fixture').map((tool) => tool.label)).toEqual(
+            ['Тунель', 'Стрічка', 'Верстат', 'Колона', 'Шафа', 'Інше'],
+        );
+        expect(isLine({ id: 'w', kind: 'window', x: 0, y: 0, w: 80, h: 0, z: 0 })).toBe(true);
+    });
+
+    it('draws rooms under everything, reads a table’s zone tint and turns a table', () => {
+        const room: HallItem = {
+            id: 'r',
+            kind: 'room',
+            x: 0,
+            y: 0,
+            w: 800,
+            h: 800,
+            z: 9,
+            payload: {},
+        };
+        const amber: HallItem = {
+            id: 'z',
+            kind: 'zone',
+            x: 0,
+            y: 0,
+            w: 400,
+            h: 400,
+            z: 0,
+            payload: { label: 'Пайка', color: 'amber' },
+        };
+        expect(drawingOrder([amber, room]).map((item) => item.id)).toEqual(['r', 'z']);
+        expect(zoneColorAt([room, amber], { x: 40, y: 40, w: 80, h: 40 })).toBe('amber');
+        expect(zoneColorAt([room, amber], { x: 600, y: 600, w: 80, h: 40 })).toBeNull();
+        expect(
+            rotateItem({ id: 't', kind: 'workplace', x: 0, y: 0, w: 80, h: 40, z: 0 }),
+        ).toMatchObject({ w: 40, h: 80 });
     });
 });

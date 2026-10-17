@@ -72,6 +72,14 @@
   --color-warning: var(--p-warning);
   --color-info: var(--p-info);
 
+  /* «Я-3»: the hall drawn as a floor plan. The floor, the walls by material,
+     the text on a table filled with its zone's tint. */
+  --color-hall-floor: var(--p-hall-floor);
+  --color-hall-wall: var(--p-hall-wall);
+  --color-hall-brick: var(--p-hall-brick);
+  --color-hall-glass: var(--p-hall-glass);
+  --color-on-zone: var(--p-on-zone);
+
   /* Radius scale — the only three radii components may use (+ rounded-full).
      Overrides Tailwind's defaults for these names on purpose. */
   --radius-sm: 8px;   /* chips, badges, small inner elements */
@@ -125,6 +133,26 @@
   --p-warning: #f59e0b;
   --p-info: #3b82f6;
 
+  /* «Я-3», the hall as a floor plan. The floor is one step above the canvas
+     so a room reads as a room; walls are near-white ink, brick a warm hatch,
+     glass a blue band. The eight zone tints are light on the dark canvas:
+     at 18 % they tint the floor, at full strength a reserved table takes
+     dark text (on-zone 7.9–11.2 : 1, the tint as text on its own 18 % fill
+     5.6–7.4 : 1). */
+  --p-hall-floor: #111114;
+  --p-hall-wall: #d4d4d8;
+  --p-hall-brick: #c47a4a;
+  --p-hall-glass: #5b8fd1;
+  --p-on-zone: #0a0a0a;
+  --p-zone-amber: #f0b54a;
+  --p-zone-sky: #6cb4ee;
+  --p-zone-green: #6fcf86;
+  --p-zone-sand: #d9c08f;
+  --p-zone-lavender: #b9a3f0;
+  --p-zone-graphite: #a3a3ad;
+  --p-zone-coral: #f2917a;
+  --p-zone-mint: #62d3bd;
+
   --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --p-shadow-2: 0 4px 16px rgb(0 0 0 / 0.35);
   --p-shadow-3: 0 16px 48px rgb(0 0 0 / 0.5);
@@ -167,6 +195,23 @@
   --p-warning: #d97706;
   --p-info: #2563eb;
 
+  /* «Я-3» on white: the tints are deep, so 18 % is a pale wash and a
+     reserved table at full strength carries white text (6.2–7.7 : 1; the
+     tint as text on its 18 % fill 4.8–5.9 : 1). */
+  --p-hall-floor: #ffffff;
+  --p-hall-wall: #27272a;
+  --p-hall-brick: #a4502a;
+  --p-hall-glass: #7fb2ea;
+  --p-on-zone: #ffffff;
+  --p-zone-amber: #8a5100;
+  --p-zone-sky: #1f62a8;
+  --p-zone-green: #226e36;
+  --p-zone-sand: #6e5630;
+  --p-zone-lavender: #6a4aa8;
+  --p-zone-graphite: #52525b;
+  --p-zone-coral: #a23a26;
+  --p-zone-mint: #106b5b;
+
   --p-shadow-1: 0 1px 2px rgb(24 24 27 / 0.06);
   --p-shadow-2: 0 4px 16px rgb(24 24 27 / 0.08);
   --p-shadow-3: 0 16px 48px rgb(24 24 27 / 0.16);
@@ -176,6 +221,39 @@
      was already at 0.78 and needed nothing. */
   --p-overlay: rgb(24 24 27 / 0.62);
   --p-shadow: rgb(24 24 27 / 0.12);
+}
+
+/* «И-6f», «Я-6»: the personnel board on paper. Black on white whatever the
+   theme -- the shop floor's default is the dark one and a printer has no dark
+   paper -- with the zone tints kept at their light-theme values, so a zone
+   on paper is the colour it is on a light screen. */
+@media print {
+  .personnel-print {
+    color-scheme: light;
+    --p-canvas: #ffffff;
+    --p-surface: #ffffff;
+    --p-surface-raised: #ffffff;
+    --p-surface-hover: #f0f0f0;
+    --p-ink: #000000;
+    --p-ink-muted: #333333;
+    --p-ink-subtle: #555555;
+    --p-line: #bbbbbb;
+    --p-line-strong: #333333;
+    --p-accent-text: #6b3d00;
+    --p-hall-floor: #ffffff;
+    --p-hall-wall: #000000;
+    --p-hall-brick: #7a3a1c;
+    --p-hall-glass: #7fb2ea;
+    --p-on-zone: #ffffff;
+    --p-zone-amber: #8a5100;
+    --p-zone-sky: #1f62a8;
+    --p-zone-green: #226e36;
+    --p-zone-sand: #6e5630;
+    --p-zone-lavender: #6a4aa8;
+    --p-zone-graphite: #52525b;
+    --p-zone-coral: #a23a26;
+    --p-zone-mint: #106b5b;
+  }
 }
 
 /* The shop-floor TV: OLED true black, always dark regardless of the theme

@@ -20,7 +20,8 @@ import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 import { AUTOSAVE_DEBOUNCE_MS } from './boardAutosave';
 import PersonnelBoard, { BOARD_REFUSAL, ROUTE_REFUSAL, SCHEME_LOCKED } from './PersonnelBoard';
-import { slotFor } from './personnelCodes';
+import { printDayWords, slotFor } from './personnelCodes';
+import { keepScheme } from './schemeCodes';
 
 vi.mock('@/api/personnel.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/personnel.api')>();
@@ -147,6 +148,8 @@ function renderBoard(props: { embedded?: boolean; onOpenCard?: (workerId: number
 
 beforeEach(() => {
     vi.clearAllMocks();
+    // «Я» review D4: the scheme draft outlives a board; no test inherits one.
+    keepScheme(null);
     vi.mocked(useStaffQuery).mockReturnValue({
         data: ROSTER,
         isLoading: false,
@@ -618,6 +621,8 @@ describe('PersonnelBoard and its days', () => {
         renderBoard();
 
         fireEvent.click(await screen.findByRole('button', { name: /Друкувати/ }));
+        expect(print).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Вся схема' }));
         expect(print).toHaveBeenCalledTimes(1);
 
         act(() => {
@@ -625,11 +630,14 @@ describe('PersonnelBoard and its days', () => {
         });
         const sheet = document.body.querySelector('.personnel-print');
         expect(sheet).not.toBeNull();
-        expect(sheet).toHaveTextContent(
-            `Розподіл персоналу — План на ${todayKyivISO().split('-').reverse().join('.')}`,
-        );
+        // «Я-6»: «Четвер, 16.10.2026», the counts, the scale, the legend.
+        expect(sheet).toHaveTextContent(`Розподіл персоналу — ${printDayWords(todayKyivISO())}`);
+        expect(sheet).toHaveTextContent(/^Розподіл персоналу — \S+, \d{2}\.\d{2}\.\d{4}/);
         expect(sheet).toHaveTextContent('Розставлено 1 з 2; без стола: 1');
-        expect(sheet).toHaveTextContent('Рамка: зона і скільки людей у ній');
+        expect(sheet).toHaveTextContent('1 клітинка = 0,5 м');
+        expect(sheet).toHaveTextContent('Стіл вимкнено');
+        expect(sheet).toHaveTextContent('Заготовка — ще немає в книзі залу');
+        expect(document.body.querySelectorAll('[data-testid="print-page"]')).toHaveLength(1);
 
         act(() => {
             window.dispatchEvent(new Event('afterprint'));
@@ -893,7 +901,8 @@ describe('PersonnelBoard over the hall’s scheme', () => {
         expect(container.querySelector('[data-hall-item="person-1"]')).toBeNull();
     });
 
-    it('re-keys a card on paper to its table once «Створити стіл» is saved on the scheme', async () => {
+    it('saves nothing by itself on a day that runs on «Типовий план», a card on paper included', async () => {
+        // «Я» review D2, D3: the re-key is the server's, in the scheme's save.
         vi.useFakeTimers({ shouldAdvanceTime: true });
         signIn(5);
         vi.mocked(personnelApi.getTables).mockResolvedValue({
@@ -910,27 +919,131 @@ describe('PersonnelBoard over the hall’s scheme', () => {
             z: 0,
             payload: { planned_code: 'p1_1', people: [1], posts: [], note: null },
         };
-        vi.mocked(personnelApi.getBoard).mockResolvedValue(
-            withScheme([stub], [hallTable({ workplace_id: 9 })]),
-        );
-        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
-            Promise.resolve(board(items, version + 1)),
-        );
+        vi.mocked(personnelApi.getBoard).mockResolvedValue({
+            ...withScheme([stub], [hallTable({ workplace_id: 9 })], 0),
+            key: `personnel_${todayKyivISO().replaceAll('-', '_')}`,
+            from_default: true,
+        });
         renderBoard();
 
         await waitFor(() => expect(personnelApi.getTables).toHaveBeenCalled());
         await act(async () => {
-            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS * 3);
         });
 
-        await waitFor(() => expect(personnelApi.saveBoard).toHaveBeenCalled());
-        const [, items] = vi.mocked(personnelApi.saveBoard).mock.calls[0] ?? [];
-        expect(items).toEqual([
-            expect.objectContaining({
-                id: 'workplace-1',
-                payload: { workplace_id: 9, people: [1], posts: [], note: null },
-            }),
+        expect(personnelApi.saveBoard).not.toHaveBeenCalled();
+        expect(screen.getByText(/Цей день іде за типовим планом/)).toBeInTheDocument();
+    });
+
+    it('keeps the scheme being drawn when the section is left and opened again', async () => {
+        // «Я» review D4: the panel unmounts the board on another section.
+        signIn(6, SCHEME_RIGHTS);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        const first = renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Схема' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Стелаж' }));
+        expect(screen.getByText('Схему не збережено: змін 1')).toBeInTheDocument();
+        first.unmount();
+
+        const second = renderBoard();
+
+        expect(await screen.findByText('Схему не збережено: змін 1')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зберегти схему' })).toBeEnabled();
+        expect(second.container.querySelector('[data-hall-item="rack-1"]')).not.toBeNull();
+    });
+
+    it('fills a reserved table with its zone’s tint and marks who sits there now', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        const amber: HallItem = { ...ZONE, payload: { ...ZONE.payload, color: 'amber' } };
+        const seated: PersonnelItem = {
+            id: 'table-7',
+            kind: 'workplace',
+            x: 400,
+            y: 0,
+            w: 80,
+            h: 40,
+            z: 0,
+            payload: { workplace_id: 7, people: [1], posts: [], note: null },
+        };
+        vi.mocked(personnelApi.getBoard).mockResolvedValue({
+            ...withScheme([seated], [amber, { ...hallTable({ workplace_id: 7 }), w: 80 }]),
+            live: { '7': { full_name: 'Шевчук Олег', since: null } },
+        });
+        const { container } = renderBoard();
+
+        await screen.findByText('s1_1');
+        const face = container.querySelector('[data-table-state="on"]');
+        expect(face).toHaveAttribute('data-reserved');
+        expect(face?.getAttribute('style')).toContain('var(--p-zone-amber)');
+        expect(face).toHaveTextContent('Бондар');
+        expect(face).toHaveTextContent('зараз: Шевчук');
+    });
+
+    it('prints a page per zone, each with its own zone in the legend', async () => {
+        signIn(5);
+        const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+        const welding: HallItem = {
+            ...ZONE,
+            id: 'zone-2',
+            y: 400,
+            payload: { label: 'Зварка', letter: 'w', posts: [], color: 'sky' },
+        };
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], [ZONE, welding]));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Друкувати/ }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Кожна зона на окремій сторінці' }));
+        act(() => {
+            window.dispatchEvent(new Event('beforeprint'));
+        });
+
+        const pages = [...document.body.querySelectorAll('[data-testid="print-page"]')];
+        expect(pages).toHaveLength(2);
+        expect(pages[0]).toHaveTextContent('— Пайка');
+        expect(pages[1]).toHaveTextContent('— Зварка');
+        const zonesOf = (page: Element) =>
+            within(page as HTMLElement)
+                .getByRole('list', { name: 'Зони' })
+                .querySelectorAll('li');
+        expect(pages.map((page) => [...zonesOf(page)].map((li) => li.textContent))).toEqual([
+            ['Пайка'],
+            ['Зварка'],
         ]);
+        act(() => {
+            window.dispatchEvent(new Event('afterprint'));
+        });
+        print.mockRestore();
+    });
+
+    it('lists in the legend only the zones the scheme has', async () => {
+        signIn(5);
+        const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], [ZONE]));
+        renderBoard();
+
+        await screen.findByRole('button', { name: /Друкувати/ });
+        act(() => {
+            window.dispatchEvent(new Event('beforeprint'));
+        });
+
+        const legend = within(document.body).getByRole('list', { name: 'Зони' });
+        expect([...legend.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Пайка']);
+        act(() => {
+            window.dispatchEvent(new Event('afterprint'));
+        });
+        print.mockRestore();
+    });
+
+    it('refuses `?mode=scheme` below rank 5 like the board itself', () => {
+        window.history.replaceState(null, '', '/personnel?mode=scheme');
+        signIn(4, SCHEME_RIGHTS);
+        renderBoard();
+
+        expect(screen.getByRole('alert')).toHaveTextContent(BOARD_REFUSAL);
+        expect(screen.queryByRole('group', { name: 'Режим розподілу' })).not.toBeInTheDocument();
+        expect(personnelApi.getBoard).not.toHaveBeenCalled();
     });
 
     it('greys «Схема» out at rank 5 without the hall’s right, and says why', async () => {

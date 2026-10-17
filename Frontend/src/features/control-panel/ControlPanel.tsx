@@ -198,6 +198,13 @@ export default function ControlPanel() {
     }, [arrivedFor, arrivedWithMode]);
     // Leaving «Розподіл» forgets the ask: the tab seen last render is kept,
     // and a move away from «Розподіл» drops it.
+    // «Схема залу» on «Виробництво»: the same ask, made in place («Я» review).
+    const canOpenBoard = visibleNav.some((item) => item.id === 'personnel');
+    const openScheme = () => {
+        setBoardAsk('scheme');
+        setBoardAskSeen(true);
+        setActiveTab('personnel');
+    };
     const [lastTab, setLastTab] = useState<TabId>(activeTab);
     if (lastTab !== activeTab) {
         setLastTab(activeTab);
@@ -328,6 +335,7 @@ export default function ControlPanel() {
                         canEraseLabels={permissions.includes('erase_labels')}
                         canArchive={permissions.includes('archive_workers')}
                         goToJournal={() => setActiveTab('audit')}
+                        openScheme={canOpenBoard ? openScheme : undefined}
                         viewerRole={role || ''}
                         viewerRank={viewerRank}
                         viewerCode={adminCode ?? null}

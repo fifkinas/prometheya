@@ -160,3 +160,196 @@ describe('HallCanvas without tables', () => {
         expect(screen.getByRole('application', { name: /Схема залу/ })).toBeInTheDocument();
     });
 });
+
+const hallItem = (
+    id: string,
+    kind: HallItem['kind'],
+    box: Partial<HallItem>,
+    payload: HallItem['payload'] = {},
+): HallItem => ({ id, kind, x: 0, y: 0, w: 80, h: 40, z: 1, payload, ...box });
+
+function renderHall(
+    items: HallItem[],
+    extra: Partial<Parameters<typeof HallCanvas<HallItem>>[0]> = {},
+) {
+    const props = {
+        items,
+        selectedId: null,
+        editable: true,
+        view: VIEW,
+        onView: vi.fn(),
+        onSelect: vi.fn(),
+        onChange: vi.fn(),
+        onPoint: vi.fn(),
+        ...extra,
+    };
+    const view = render(<HallCanvas {...props} />);
+    return { ...view, props };
+}
+
+describe('HallCanvas and its layers («Я-1», «Я-2»)', () => {
+    it('picks a locked item and never moves it', () => {
+        const { container, props } = renderBoard({ locked: () => true });
+        const svg = screen.getByRole('application');
+
+        fireEvent.pointerDown(grab(container, 'person-1'), {
+            button: 0,
+            clientX: 100,
+            clientY: 100,
+            pointerId: 1,
+        });
+        fireEvent.pointerMove(svg, { clientX: 200, clientY: 200, pointerId: 1 });
+        fireEvent.pointerUp(svg, { clientX: 200, clientY: 200, pointerId: 1 });
+
+        expect(props.onSelect).toHaveBeenCalledWith('person-1');
+        expect(props.onChange).not.toHaveBeenCalled();
+    });
+
+    it('draws the layer under and the layer over, neither of them reachable', () => {
+        const under = [hallItem('zone-u', 'zone', { w: 400, h: 200, z: 0 }, { label: 'Пайка' })];
+        const { container } = renderBoard({
+            under: { hall: under },
+            over: {
+                html: [{ ...CARD, id: 'over-1' }],
+                render: () => <span>Над схемою</span>,
+                opacity: 0.5,
+            },
+        });
+
+        const layers = screen.getAllByTestId('passive-layer');
+        expect(layers).toHaveLength(2);
+        for (const layer of layers) expect(layer).toHaveAttribute('pointer-events', 'none');
+        expect(layers[0]?.querySelector('[data-kind="zone"]')).not.toBeNull();
+        expect(screen.getByText('Над схемою').closest('[data-testid="passive-layer"]')).toBe(
+            layers[1],
+        );
+        expect(layers[1]).toHaveAttribute('opacity', '0.5');
+        // The active layer is still the only thing a press reaches.
+        const reachable = [...container.querySelectorAll('[data-hall-item]')].filter(
+            (node) => !node.closest('[data-testid="passive-layer"]'),
+        );
+        expect(reachable.map((node) => node.getAttribute('data-hall-item'))).toEqual(['person-1']);
+    });
+});
+
+describe('HallCanvas drawing the floor plan («Я-3»)', () => {
+    it('draws a wall by its material, a door with its leaf and a window with its glass', () => {
+        const { container } = renderHall([
+            hallItem('wall-1', 'wall', { w: 400, h: 0 }, { material: 'brick', thickness: 'thin' }),
+            hallItem('wall-2', 'wall', { y: 200, w: 400, h: 0 }, {}),
+            hallItem('door-1', 'door', { w: 80, h: 0, z: 2 }, { swing: 'right' }),
+            hallItem('window-1', 'window', { x: 200, w: 80, h: 0, z: 2 }, {}),
+        ]);
+
+        expect(container.querySelector('[data-wall="brick"]')).not.toBeNull();
+        // A wall drawn before «Я-3» has no material: it reads as concrete.
+        expect(container.querySelector('[data-wall="concrete"]')).not.toBeNull();
+        const door = container.querySelector('[data-door="right"]');
+        expect(door?.querySelector('path')?.getAttribute('d')).toMatch(/^M 80 0 A 80 80 0 0 1 /);
+        expect(container.querySelector('[data-window]')).not.toBeNull();
+    });
+
+    it('tints a zone by its colour and names it in the corner with its posts', () => {
+        const { container } = renderHall(
+            [
+                hallItem(
+                    'zone-1',
+                    'zone',
+                    { w: 400, h: 200, z: 0 },
+                    { label: 'Пайка', letter: 's', posts: ['solderer'], color: 'amber' },
+                ),
+            ],
+            { postLabel: (code: string) => (code === 'solderer' ? 'Паяльник' : code) },
+        );
+
+        expect(container.querySelector('[data-kind="zone"]')).toHaveAttribute('data-tint', 'amber');
+        expect(screen.getByText('Пайка · s')).toBeInTheDocument();
+        expect(screen.getByText('лише: Паяльник')).toBeInTheDocument();
+    });
+
+    it('draws a table two cells by one with its state, an occupied one in its zone’s tint', () => {
+        const tables = new Map([
+            [
+                1,
+                {
+                    code: 's1_1',
+                    label_uk: 'Пайка 1_1',
+                    station_kind: 'soldering',
+                    is_active: true,
+                    binding: { full_name: 'Бондар Ірина' },
+                },
+            ],
+            [2, { code: 's1_2', label_uk: 'Пайка 1_2', station_kind: null, is_active: false }],
+        ]);
+        const { container } = renderHall(
+            [
+                hallItem('zone-1', 'zone', { w: 400, h: 200, z: 0 }, { color: 'sky' }),
+                hallItem('wp-1', 'workplace', { x: 40, y: 40 }, { workplace_id: 1 }),
+                hallItem('wp-2', 'workplace', { x: 160, y: 40 }, { workplace_id: 2 }),
+                hallItem('wp-3', 'workplace', { x: 280, y: 40 }, { planned_code: 'p1_1' }),
+            ],
+            { tables },
+        );
+
+        const busy = container.querySelector('[data-reserved]');
+        expect(busy).toHaveTextContent('s1_1');
+        expect(busy).toHaveTextContent('зараз: Бондар');
+        expect(busy?.getAttribute('style')).toContain('var(--p-zone-sky)');
+        expect(container.querySelector('[data-table-state="off"]')).toHaveTextContent('вимкнено');
+        expect(container.querySelector('[data-table-state="stub"]')).toHaveTextContent(
+            'ще немає в книзі залу',
+        );
+        const box = screen.getByText('s1_1').closest('foreignObject');
+        expect([box?.getAttribute('width'), box?.getAttribute('height')]).toEqual(['80', '40']);
+    });
+
+    it('draws equipment by its kind and a room as floor inside four walls', () => {
+        const { container } = renderHall([
+            hallItem('room-1', 'room', { w: 800, h: 400, z: -1 }, { label: 'Цех 1' }),
+            hallItem(
+                'fixture-1',
+                'fixture',
+                { w: 40, h: 320 },
+                { kind: 'tunnel', label: 'Тунель 1' },
+            ),
+            hallItem(
+                'fixture-2',
+                'fixture',
+                { x: 100, w: 40, h: 160 },
+                { kind: 'belt', label: 'Стрічка' },
+            ),
+        ]);
+
+        expect(container.querySelector('[data-fixture="tunnel"] polyline')).not.toBeNull();
+        expect(container.querySelector('[data-fixture="belt"] line')).toHaveAttribute(
+            'stroke-dasharray',
+            '6 4',
+        );
+        expect(
+            container.querySelectorAll('[data-kind="room"] [data-wall="concrete"]'),
+        ).toHaveLength(4);
+        expect(container.querySelector('[data-kind="room"] text')).toHaveTextContent('Цех 1');
+    });
+
+    it('reports where a press inside a zone landed, so «Стіл» goes there', () => {
+        const { container, props } = renderHall([
+            hallItem('zone-1', 'zone', { w: 400, h: 200, z: 0 }, { label: 'Пайка', letter: 's' }),
+        ]);
+
+        fireEvent.pointerDown(grab(container, 'zone-1'), {
+            button: 0,
+            clientX: 121,
+            clientY: 59,
+            pointerId: 1,
+        });
+
+        expect(props.onSelect).toHaveBeenCalledWith('zone-1');
+        expect(props.onPoint).toHaveBeenCalledWith(120, 60);
+    });
+
+    it('notes the scale in the corner', () => {
+        renderHall([]);
+
+        expect(screen.getByText('1 клітинка = 0,5 м')).toBeInTheDocument();
+    });
+});

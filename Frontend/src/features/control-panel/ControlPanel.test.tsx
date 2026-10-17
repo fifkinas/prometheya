@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,8 +62,19 @@ vi.mock('@/features/control-panel/ChangesCard', () => ({
     ),
 }));
 vi.mock('@/features/profile/MyProfileModal', () => ({ default: () => null }));
+// «Схема залу» on «Виробництво» lives inside the tab; the stub only says
+// whether the panel handed the tab the way to it.
 vi.mock('@/features/control-panel/sections/widgets/MainTab.tsx', () => ({
-    default: () => <div>main-tab-stub</div>,
+    default: ({ openScheme }: { openScheme?: () => void }) => (
+        <>
+            <div>main-tab-stub</div>
+            {openScheme && (
+                <button type="button" onClick={openScheme}>
+                    open-scheme
+                </button>
+            )}
+        </>
+    ),
 }));
 vi.mock('@/features/control-panel/sections/WarehouseTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/BatteriesTab', () => ({ default: () => null }));
@@ -434,6 +445,34 @@ describe('ControlPanel opened for the hall scheme', () => {
         expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
         expect(screen.getByText('board-mode:scheme')).toBeInTheDocument();
         expect(window.location.search).toBe('');
+    });
+
+    it('opens no board from `?mode=scheme` below rank 5', async () => {
+        window.history.replaceState(null, '', '/control-panel?mode=scheme');
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 4);
+        render(<ControlPanel />);
+
+        await waitFor(() => expect(screen.queryByText(/Завантажуємо панель/)).toBeNull());
+        expect(screen.queryByText('personnel-board:embedded')).not.toBeInTheDocument();
+        expect(screen.queryByText('board-mode:scheme')).not.toBeInTheDocument();
+    });
+
+    it('switches to «Розподіл» in «Схема» from «Схема залу», without a page load', async () => {
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 5);
+        render(<ControlPanel />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'open-scheme' }));
+
+        expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
+        expect(screen.getByText('board-mode:scheme')).toBeInTheDocument();
+    });
+
+    it('hands «Виробництво» no «Схема залу» below rank 5', () => {
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 4);
+        render(<ControlPanel />);
+
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'open-scheme' })).not.toBeInTheDocument();
     });
 
     it('leaves the board to its remembered mode without the parameter', async () => {

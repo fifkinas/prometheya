@@ -47,6 +47,11 @@ export const PersonnelPayloadSchema = z.object({
     people: z.array(z.number().int()).nullish(),
     /** …or by post: post codes. Neither = «Будь-хто». */
     posts: z.array(z.string()).nullish(),
+    /**
+     * «Будь-хто» said on the card, over a zone that names posts (review of
+     * «Я», 17.10.2026): kept by the server only while people and posts are empty.
+     */
+    open_to_all: z.boolean().nullish(),
     /** One line on the card, up to 120 characters. */
     note: z.string().nullish(),
 });

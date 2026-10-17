@@ -1,4 +1,12 @@
-import type { HallItem, HallItemKind, StationKind } from '@/api/production.api';
+import type {
+    FixtureKind,
+    HallItem,
+    HallItemKind,
+    StationKind,
+    WallMaterial,
+    WallThickness,
+    ZoneColor,
+} from '@/api/production.api';
 
 /**
  * The hall plan's arithmetic («О-5»): grid, codes, geometry. No React here, so
@@ -27,9 +35,9 @@ export interface CanvasItem {
     z: number;
 }
 
-const LINE_KINDS: ReadonlySet<string> = new Set<HallItemKind>(['wall', 'door']);
+const LINE_KINDS: ReadonlySet<string> = new Set<HallItemKind>(['wall', 'door', 'window']);
 
-/** Walls and doors are lines from (x, y) to (x + w, y + h); everything else is a box. */
+/** Walls, doors and windows are lines from (x, y) to (x + w, y + h); everything else is a box. */
 export const isLine = (item: CanvasItem): boolean => LINE_KINDS.has(item.kind);
 
 /**
@@ -101,11 +109,12 @@ export function zoneAt(items: readonly HallItem[], x: number, y: number): HallIt
 
 /**
  * The kinds drawn under everything else whatever their `z`: the personnel
- * board's frame («И-6»). A frame brought to the front would lay its grab
- * area over every card inside it, and nothing in it could be picked up again.
+ * board's frame («И-6») and the hall's room («Я-3»). A frame brought to the
+ * front would lay its grab area over every card inside it, and nothing in it
+ * could be picked up again; a room is the floor everything else stands on.
  * The hall's zone is not here: the hall keeps the order it always had.
  */
-const BACKGROUND_KINDS: ReadonlySet<string> = new Set(['frame']);
+const BACKGROUND_KINDS: ReadonlySet<string> = new Set(['frame', 'room']);
 
 const layerOf = (item: CanvasItem) => (BACKGROUND_KINDS.has(item.kind) ? 0 : 1);
 
@@ -268,17 +277,110 @@ export function zoomAbout(view: HallView, factor: number, width: number, height:
     return { scale, x: cx - width / 2 / scale, y: cy - height / 2 / scale };
 }
 
+// =============================================================================
+// «Я-3»: the floor plan's closed lists, in the words the inspector shows
+// =============================================================================
+
+/**
+ * The eight zone tints, by name. A fixed list rather than a picker: the owner
+ * asked for «максимально просто», and eight names a manager can say aloud
+ * («бурштинова зона») are what a colour field would never give.
+ */
+export const ZONE_TINTS: readonly { color: ZoneColor; label: string }[] = [
+    { color: 'amber', label: 'Бурштин' },
+    { color: 'sky', label: 'Блакить' },
+    { color: 'green', label: 'Зелень' },
+    { color: 'sand', label: 'Пісок' },
+    { color: 'lavender', label: 'Лаванда' },
+    { color: 'graphite', label: 'Графіт' },
+    { color: 'coral', label: 'Корал' },
+    { color: 'mint', label: "М'ята" },
+];
+
+/** The CSS colour of a zone tint: the token, never a value. */
+export const tintVar = (color: ZoneColor | null | undefined): string =>
+    `var(--p-zone-${color ?? 'graphite'})`;
+
+/** The tint at 18 %: what a zone's floor and its legend swatch are filled with. */
+export const tintWash = (color: ZoneColor | null | undefined): string =>
+    `color-mix(in srgb, ${tintVar(color)} 18%, transparent)`;
+
+export const MATERIAL_WORDS: Readonly<Record<WallMaterial, string>> = {
+    concrete: 'Бетон',
+    brick: 'Цегла',
+    partition: 'Перегородка',
+    glass: 'Скло',
+};
+
+export const THICKNESS_WORDS: Readonly<Record<WallThickness, string>> = {
+    thick: 'Товста',
+    thin: 'Тонка',
+};
+
+export const FIXTURE_WORDS: Readonly<Record<FixtureKind, string>> = {
+    tunnel: 'Тунель',
+    belt: 'Стрічка',
+    machine: 'Верстат',
+    column: 'Колона',
+    cabinet: 'Шафа',
+    other: 'Інше',
+};
+
+/** A band's width on the plan: a thick wall is 12 px, a thin one 6. */
+export const wallWidth = (thickness: WallThickness | null | undefined): number =>
+    thickness === 'thin' ? 6 : 12;
+
+/** The tint of the zone a box's centre stands in, or null outside every zone. */
+export function zoneColorAt(items: readonly HallItem[], box: Box): ZoneColor | null {
+    const zone = zoneAt(items, box.x + box.w / 2, box.y + box.h / 2);
+    return zone ? (zone.payload.color ?? 'graphite') : null;
+}
+
+/** «Повернути»: a table turned a quarter, about its top-left corner. */
+export function rotateItem<T extends CanvasItem>(item: T): T {
+    return { ...item, w: item.h, h: item.w };
+}
+
+/** One tool of «Додати»: the kind it adds and, for equipment, which. */
+export interface AddTool {
+    kind: HallItemKind;
+    label: string;
+    fixture?: FixtureKind;
+}
+
 /** The kinds «Додати» offers, in the order the toolbar shows them. */
-export const ADDABLE: readonly { kind: HallItemKind; label: string }[] = [
+export const ADDABLE: readonly AddTool[] = [
     { kind: 'workplace', label: 'Стіл' },
     // «Я-2»: «Зона» on the screen; the kind stays `zone`.
     { kind: 'zone', label: 'Зона' },
-    { kind: 'feeder', label: 'Фідер' },
-    { kind: 'rack', label: 'Стелаж' },
+    { kind: 'room', label: 'Приміщення' },
     { kind: 'wall', label: 'Стіна' },
     { kind: 'door', label: 'Двері' },
+    { kind: 'window', label: 'Вікно' },
+    { kind: 'feeder', label: 'Фідер' },
+    { kind: 'rack', label: 'Стелаж' },
+    { kind: 'fixture', fixture: 'tunnel', label: 'Тунель' },
+    { kind: 'fixture', fixture: 'belt', label: 'Стрічка' },
+    { kind: 'fixture', fixture: 'machine', label: 'Верстат' },
+    { kind: 'fixture', fixture: 'column', label: 'Колона' },
+    { kind: 'fixture', fixture: 'cabinet', label: 'Шафа' },
+    { kind: 'fixture', fixture: 'other', label: 'Інше' },
     { kind: 'text', label: 'Напис' },
 ];
+
+/** A new fixture's box in cells: a tunnel is long, a column one cell. */
+const FIXTURE_CELLS: Readonly<Record<FixtureKind, readonly [number, number]>> = {
+    tunnel: [1, 8],
+    belt: [1, 4],
+    machine: [2, 2],
+    column: [1, 1],
+    cabinet: [2, 1],
+    other: [2, 2],
+};
+
+/** A new table's box: two cells by one, a bench as it stands on the floor. */
+export const TABLE_W = 2 * GRID;
+export const TABLE_H = GRID;
 
 /** Said when «Стіл» is pressed with the last click outside every zone. */
 export const TABLE_NEEDS_A_ZONE =
@@ -297,9 +399,10 @@ export function makeItem(
     y: number,
     items: readonly HallItem[],
     taken: ReadonlySet<string>,
+    fixture: FixtureKind = 'other',
 ): HallItem | string {
     const z =
-        kind === 'zone'
+        kind === 'zone' || kind === 'room'
             ? Math.min(0, ...items.map((item) => item.z))
             : Math.max(0, ...items.map((item) => item.z)) + 1;
     const base = { id: newItemId(kind, items), kind, x: snap(x), y: snap(y), z };
@@ -313,8 +416,8 @@ export function makeItem(
             const words = LETTER_WORDS[letter];
             return {
                 ...base,
-                w: GRID,
-                h: GRID,
+                w: TABLE_W,
+                h: TABLE_H,
                 payload: {
                     planned_code: code,
                     label_uk: words ? `${words} ${place}` : code,
@@ -327,15 +430,38 @@ export function makeItem(
                 ...base,
                 w: 8 * GRID,
                 h: 4 * GRID,
-                payload: { label: 'Нова зона', letter: null, posts: [] },
+                payload: { label: 'Нова зона', letter: null, posts: [], color: 'graphite' },
+            };
+        case 'room':
+            return {
+                ...base,
+                w: 12 * GRID,
+                h: 8 * GRID,
+                payload: { label: null, material: 'concrete', thickness: 'thick' },
             };
         case 'feeder':
             return { ...base, w: 2 * GRID, h: GRID, payload: { label: 'Фідер' } };
         case 'rack':
             return { ...base, w: 3 * GRID, h: 2 * GRID, payload: { label: 'Стелаж' } };
+        case 'fixture': {
+            const [cols, rows] = FIXTURE_CELLS[fixture];
+            return {
+                ...base,
+                w: cols * GRID,
+                h: rows * GRID,
+                payload: { kind: fixture, label: FIXTURE_WORDS[fixture] },
+            };
+        }
         case 'wall':
-            return { ...base, w: 8 * GRID, h: 0, payload: { label: null } };
+            return {
+                ...base,
+                w: 8 * GRID,
+                h: 0,
+                payload: { label: null, material: 'concrete', thickness: 'thick' },
+            };
         case 'door':
+            return { ...base, w: 2 * GRID, h: 0, payload: { label: null, swing: 'left' } };
+        case 'window':
             return { ...base, w: 2 * GRID, h: 0, payload: { label: null } };
         case 'text':
             return { ...base, w: 4 * GRID, h: GRID, payload: { text: 'Напис' } };
@@ -354,8 +480,8 @@ export function placeTable(
         kind: 'workplace',
         x: snap(x),
         y: snap(y),
-        w: GRID,
-        h: GRID,
+        w: TABLE_W,
+        h: TABLE_H,
         z: Math.max(0, ...items.map((item) => item.z)) + 1,
         payload: { workplace_id: table.id },
     };

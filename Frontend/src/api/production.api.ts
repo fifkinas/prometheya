@@ -526,20 +526,52 @@ export const WorkplaceWithBindingSchema = WorkplaceSchema.extend({
 export type WorkplaceWithBinding = z.infer<typeof WorkplaceWithBindingSchema>;
 
 /**
- * The hall plan's item kinds («О-5»). A `workplace` names its table row by id,
- * or is a table still on paper with a `planned_code`; `wall` and `door` are
- * lines from (x, y) to (x + w, y + h); everything else is a box.
+ * The hall plan's item kinds («О-5», «Я-3»). A `workplace` names its table row
+ * by id, or is a table still on paper with a `planned_code`; `wall`, `door`
+ * and `window` are lines from (x, y) to (x + w, y + h); everything else is a
+ * box. A `room` is a box whose border is a wall; a `fixture` is equipment
+ * with no row (a tunnel, a belt …).
  */
 export const HallItemKindSchema = z.enum([
+    'room',
     'zone',
     'workplace',
     'feeder',
     'rack',
+    'fixture',
     'wall',
     'door',
+    'window',
     'text',
 ]);
 export type HallItemKind = z.infer<typeof HallItemKindSchema>;
+
+/** What a wall or a room's border is made of («Я-3»); concrete when not said. */
+export const WallMaterialSchema = z.enum(['concrete', 'brick', 'partition', 'glass']);
+export type WallMaterial = z.infer<typeof WallMaterialSchema>;
+export const WallThicknessSchema = z.enum(['thick', 'thin']);
+export type WallThickness = z.infer<typeof WallThicknessSchema>;
+/** The eight named zone tints («Я-3»); graphite when not said. No free picker. */
+export const ZoneColorSchema = z.enum([
+    'graphite',
+    'amber',
+    'sky',
+    'green',
+    'sand',
+    'lavender',
+    'coral',
+    'mint',
+]);
+export type ZoneColor = z.infer<typeof ZoneColorSchema>;
+export const FixtureKindSchema = z.enum([
+    'tunnel',
+    'belt',
+    'machine',
+    'column',
+    'cabinet',
+    'other',
+]);
+export type FixtureKind = z.infer<typeof FixtureKindSchema>;
 
 /**
  * One payload shape for every kind, each key optional: the server keeps the
@@ -555,6 +587,15 @@ export const HallPayloadSchema = z.object({
     text: z.string().nullish(),
     /** A zone's «Посади за замовчуванням» («Я-4»): post codes. */
     posts: z.array(z.string()).nullish(),
+    /** A zone's tint («Я-3»). */
+    color: ZoneColorSchema.nullish(),
+    /** A wall's or a room's border («Я-3»). */
+    material: WallMaterialSchema.nullish(),
+    thickness: WallThicknessSchema.nullish(),
+    /** The side a door's leaf opens to, seen from its start point («Я-3»). */
+    swing: z.enum(['left', 'right']).nullish(),
+    /** A fixture's kind («Я-3»). */
+    kind: FixtureKindSchema.nullish(),
 });
 export type HallPayload = z.infer<typeof HallPayloadSchema>;
 

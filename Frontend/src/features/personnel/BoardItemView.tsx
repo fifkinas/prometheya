@@ -1,8 +1,11 @@
 import type { StaffMember } from '@/api/admin.api';
 import type { BoardTable, PersonnelItem } from '@/api/personnel.api';
+import type { ZoneColor } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
+import { TableFace, type TableChip } from '@/features/hall/HallCanvas';
+import { surnameOf } from '@/features/hall/hallCodes';
 import type { AttendanceLine } from './personnelCodes';
 
 interface BoardItemViewProps {
@@ -29,11 +32,19 @@ interface BoardItemViewProps {
     stub?: { code: string; label: string | null } | undefined;
     /** The rule in a word or two, for a card drawn at a table's own size. */
     short?: string | undefined;
+    /** «Я-3»: the tint of the scheme's zone the table stands in. */
+    tint?: ZoneColor | null | undefined;
+    /** «Я-3»: who the plan seats at the table, as chips on it. */
+    seated?: readonly TableChip[] | undefined;
+    /** «Я-3»: who sits there now (today's plan only). */
+    live?: string | null | undefined;
 }
 
 /** Below this a table card is a table on the scheme, not a card: code and one line. */
 const COMPACT_W = 120;
 const COMPACT_H = 100;
+/** A person card shorter than this is the 2 × 1 one («Я-3»); older 4 × 2 cards keep the face. */
+const PERSON_FULL_H = 60;
 
 /**
  * How one item reads on the board («И-6»), drawn as HTML inside the plan.
@@ -58,6 +69,9 @@ export default function BoardItemView({
     chip,
     stub,
     short,
+    tint,
+    seated,
+    live,
 }: BoardItemViewProps) {
     const p = item.payload;
     switch (item.kind) {
@@ -65,6 +79,56 @@ export default function BoardItemView({
             const gone = rosterLoaded && !member;
             const name = member?.full_name ?? p.name_copy ?? '';
             const post = member ? postLabel(member.specialization) : (p.post_copy ?? '');
+            if (item.h < PERSON_FULL_H) {
+                // «Я-3»: a free card is two cells by one, never larger than a
+                // table — the photo dot, the surname, the post, today's mark.
+                const photo = member
+                    ? workerPhotoUrl(member.id, 'thumb', member.photo_version)
+                    : undefined;
+                return (
+                    <div
+                        className={`flex h-full w-full items-center gap-1 overflow-hidden rounded-[4px] border px-1 leading-none ${
+                            gone
+                                ? 'border-dashed border-line bg-canvas text-ink-subtle'
+                                : 'border-line-strong bg-surface text-ink'
+                        }`}
+                    >
+                        {photo ? (
+                            <img
+                                src={photo}
+                                alt=""
+                                width={16}
+                                height={16}
+                                className="h-4 w-4 shrink-0 rounded-full object-cover"
+                            />
+                        ) : (
+                            <span
+                                aria-hidden="true"
+                                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-surface-hover text-[9px] font-semibold"
+                            >
+                                {(name.trim()[0] ?? '?').toUpperCase()}
+                            </span>
+                        )}
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <p className="m-0 truncate text-[11px] font-semibold">
+                                {surnameOf(name) || '—'}
+                            </p>
+                            <p className="m-0 truncate text-[9px] text-ink-muted">
+                                {gone ? 'немає в списку працівників' : post}
+                            </p>
+                            {!gone && attendance && (
+                                <p className="m-0 flex items-center gap-1 truncate text-[9px] font-semibold text-ink-muted">
+                                    <span
+                                        aria-hidden="true"
+                                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${attendance.dot}`}
+                                    />
+                                    {attendance.text}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                );
+            }
             return (
                 <div
                     className={`flex h-full w-full items-center gap-2 overflow-hidden rounded-md border px-2 ${
@@ -138,26 +202,27 @@ export default function BoardItemView({
             const code = stub?.code ?? table?.code;
             const label = stub ? (stub.label ?? stub.code) : table?.label_uk;
             if (item.w < COMPACT_W || item.h < COMPACT_H) {
-                // «Я-1»: the card at the scheme's box — a 40 px table holds
-                // its code and one line; the rest is in the inspector.
+                // «Я-1», «Я-3»: the card at the scheme's box is the table as
+                // the hall draws it — the code, who is planned there, «зараз».
                 const reserved = !empty || (p.posts ?? []).length > 0;
+                const words = stub
+                    ? `${label ?? stub.code} — ще немає в книзі залу`
+                    : gone
+                      ? 'Стола немає в списку столів'
+                      : `${label ?? ''}${off ? ' — вимкнено' : ''}`;
                 return (
-                    <div
-                        className={`flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-sm border px-0.5 text-center leading-none ${
-                            stub || gone || off
-                                ? 'border-dashed border-line text-ink-subtle'
-                                : reserved
-                                  ? 'border-accent bg-accent/20 text-ink'
-                                  : 'border-line-strong bg-surface text-ink'
-                        }`}
-                    >
-                        <span className="max-w-full truncate font-mono text-[9px] font-semibold">
-                            {code ?? (gone ? '—' : '…')}
-                        </span>
-                        {short && (
-                            <span className="mt-0.5 max-w-full truncate text-[7px]">{short}</span>
-                        )}
-                    </div>
+                    <TableFace
+                        code={code ?? (gone ? '—' : '…')}
+                        label={label}
+                        state={stub ? 'stub' : gone ? 'gone' : off ? 'off' : 'on'}
+                        monitor={Boolean(table?.station_kind)}
+                        tint={tint}
+                        reserved={reserved}
+                        seated={seated}
+                        short={(p.people ?? []).length === 0 ? short : undefined}
+                        live={live}
+                        title={words}
+                    />
                 );
             }
             return (

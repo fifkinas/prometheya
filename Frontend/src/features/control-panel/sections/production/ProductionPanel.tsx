@@ -36,6 +36,13 @@ interface ProductionPanelProps {
     /** manage_production — the defect shelf's exits and the «Столи» tab. */
     canManage: boolean;
     /**
+     * «Схема залу» («Я»): opens «Розподіл» in its «Схема» mode in place, the
+     * way the panel switches sections. Given only to whoever may open
+     * «Розподіл» (rank 5 and up); without it the link is not drawn, rather
+     * than drawn to land on another section.
+     */
+    onOpenScheme?: (() => void) | undefined;
+    /**
      * erase_labels — whether the bin offers «Стерти назавжди».
      *
      * Separate from `canManage` because the two acts are not degrees of one
@@ -76,7 +83,12 @@ function isEmptyDay(d: ProductionDashboard): boolean {
  * die quietly and a board that looks live while showing the morning is worse
  * than a slow one.
  */
-export default function ProductionPanel({ attDate, canManage, canErase }: ProductionPanelProps) {
+export default function ProductionPanel({
+    attDate,
+    canManage,
+    canErase,
+    onOpenScheme,
+}: ProductionPanelProps) {
     const [storedTab, setTab] = useState('flow');
     // «Люди»: the day above the tabs, or any range up to 92 days («У-3»).
     const [peopleSpan, setPeopleSpan] = useState<'day' | 'period'>('day');
@@ -153,17 +165,32 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
                             {live ? 'Оновлюється з кожним скануванням' : 'Оновлюється раз на 2 хв'}
                         </span>
                         {/* The hall plan («О-5») is drawn in «Розподіл» since «Я»
-                            (17.10.2026): the link opens that section in «Схема». A
-                            document load, because the panel reads `?mode=` as it
-                            mounts. */}
-                        <Link
-                            to="/control-panel?mode=scheme"
-                            reloadDocument
-                            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface-hover md:min-h-9"
-                        >
-                            <MapIcon size={16} aria-hidden="true" />
-                            Схема залу
-                        </Link>
+                            (17.10.2026). A router link to the board's own route,
+                            so a middle click opens it in a tab; a plain click
+                            switches the panel's section in place, as
+                            «Відкрити картку» does — no page load. */}
+                        {onOpenScheme && (
+                            <Link
+                                to="/personnel?mode=scheme"
+                                onClick={(event) => {
+                                    if (
+                                        event.button !== 0 ||
+                                        event.metaKey ||
+                                        event.ctrlKey ||
+                                        event.shiftKey ||
+                                        event.altKey
+                                    ) {
+                                        return;
+                                    }
+                                    event.preventDefault();
+                                    onOpenScheme();
+                                }}
+                                className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface-hover md:min-h-9"
+                            >
+                                <MapIcon size={16} aria-hidden="true" />
+                                Схема залу
+                            </Link>
+                        )}
                     </span>
                 }
             />

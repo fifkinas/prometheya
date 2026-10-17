@@ -161,3 +161,114 @@ describe('PersonnelInspector in «Люди»', () => {
         expect(screen.getByText(/Зараз за столом: Сидоренко Ольга, з 06:05/)).toBeInTheDocument();
     });
 });
+
+/** «Я-3»: the floor plan's sections — material, thickness, swing, tint, equipment, the turn. */
+describe('PersonnelInspector and the floor plan', () => {
+    it('sets a wall’s material and thickness', () => {
+        const props = renderScheme(hall('wall', { label: null }));
+
+        expect(screen.getByLabelText('Матеріал')).toHaveValue('concrete');
+        fireEvent.change(screen.getByLabelText('Матеріал'), { target: { value: 'brick' } });
+        expect(props.onPatch).toHaveBeenLastCalledWith(
+            expect.objectContaining({ payload: expect.objectContaining({ material: 'brick' }) }),
+        );
+        fireEvent.change(screen.getByLabelText('Товщина'), { target: { value: 'thin' } });
+        expect(props.onPatch).toHaveBeenLastCalledWith(
+            expect.objectContaining({ payload: expect.objectContaining({ thickness: 'thin' }) }),
+        );
+    });
+
+    it('turns a door’s leaf to the other side', () => {
+        const props = renderScheme(hall('door', { label: null, swing: 'left' }));
+
+        fireEvent.change(screen.getByLabelText('Куди відчиняються'), {
+            target: { value: 'right' },
+        });
+
+        expect(props.onPatch).toHaveBeenCalledWith(
+            expect.objectContaining({ payload: expect.objectContaining({ swing: 'right' }) }),
+        );
+    });
+
+    it('paints a zone with one of eight named tints, and no free picker', () => {
+        const props = renderScheme(hall('zone', { label: 'Пайка', letter: 's', posts: [] }));
+
+        const swatches = screen
+            .getAllByRole('button')
+            .filter((button) => button.hasAttribute('aria-pressed'));
+        expect(swatches.map((button) => button.textContent)).toEqual([
+            'Бурштин',
+            'Блакить',
+            'Зелень',
+            'Пісок',
+            'Лаванда',
+            'Графіт',
+            'Корал',
+            "М'ята",
+        ]);
+        expect(screen.getByRole('button', { name: 'Графіт' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(document.querySelector('input[type="color"]')).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Бурштин' }));
+        expect(props.onPatch).toHaveBeenCalledWith(
+            expect.objectContaining({ payload: expect.objectContaining({ color: 'amber' }) }),
+        );
+    });
+
+    it('names what a piece of equipment is', () => {
+        const props = renderScheme(hall('fixture', { kind: 'other', label: '?' }));
+
+        expect(screen.getByText('Обладнання')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText('Що це'), { target: { value: 'tunnel' } });
+
+        expect(props.onPatch).toHaveBeenCalledWith(
+            expect.objectContaining({ payload: expect.objectContaining({ kind: 'tunnel' }) }),
+        );
+    });
+
+    it('turns a table a quarter: width and height swap', () => {
+        const table = { ...hall('workplace', { workplace_id: 7 }), w: 80, h: 40 };
+        const props = renderScheme(table, { table: TABLE });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Повернути стіл' }));
+
+        expect(props.onPatch).toHaveBeenCalledWith(expect.objectContaining({ w: 40, h: 80 }));
+    });
+});
+
+/** «Я» review, low b: «Будь-хто» on a card over a zone that names posts. */
+describe('PersonnelInspector and a zone’s posts on the card', () => {
+    const zone = { label: 'Пайка', posts: ['solderer'] };
+
+    it('reads an empty card in a posted zone as «за зоною», and stores «Будь-хто» when chosen', () => {
+        const props = renderBoard(card({ workplace_id: 7 }), { zone });
+
+        expect(screen.getByRole('radio', { name: 'За зоною «Пайка»: solderer' })).toBeChecked();
+        fireEvent.click(screen.getByRole('radio', { name: 'Будь-хто (замість зони)' }));
+
+        expect(props.onPatch).toHaveBeenCalledWith(
+            expect.objectContaining({
+                payload: expect.objectContaining({ open_to_all: true, people: [], posts: [] }),
+            }),
+        );
+    });
+
+    it('drops «Будь-хто» when the card goes back to the zone', () => {
+        const props = renderBoard(card({ workplace_id: 7, open_to_all: true }), { zone });
+
+        expect(screen.getByRole('radio', { name: 'Будь-хто (замість зони)' })).toBeChecked();
+        fireEvent.click(screen.getByRole('radio', { name: 'За зоною «Пайка»: solderer' }));
+
+        const patched = vi.mocked(props.onPatch).mock.calls[0]?.[0] as PersonnelItem;
+        expect(patched.payload.open_to_all).toBeUndefined();
+    });
+
+    it('offers the three choices it always had outside a posted zone', () => {
+        renderBoard(card({ workplace_id: 7 }));
+
+        expect(screen.getByRole('radio', { name: 'Будь-хто' })).toBeChecked();
+        expect(screen.queryByRole('radio', { name: /За зоною/ })).not.toBeInTheDocument();
+    });
+});

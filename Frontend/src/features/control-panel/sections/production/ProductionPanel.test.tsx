@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi } from '@/api/production.api';
@@ -22,10 +22,10 @@ vi.mock('@/api/production.api', async (importOriginal) => {
 // The socket is the hook's own test; here it only has to be asked for.
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: vi.fn(() => false) }));
 
-function renderPanel() {
+function renderPanel(onOpenScheme?: () => void) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <MemoryRouter>
+        <MemoryRouter initialEntries={['/control-panel']}>
             <QueryClientProvider client={client}>
                 <ToastProvider>
                     <ConfirmProvider>{children}</ConfirmProvider>
@@ -33,9 +33,23 @@ function renderPanel() {
             </QueryClientProvider>
         </MemoryRouter>
     );
-    return render(<ProductionPanel attDate={DAY} canManage={false} canErase={false} />, {
-        wrapper,
-    });
+    return render(
+        <Routes>
+            <Route
+                path="/control-panel"
+                element={
+                    <ProductionPanel
+                        attDate={DAY}
+                        canManage={false}
+                        canErase={false}
+                        onOpenScheme={onOpenScheme}
+                    />
+                }
+            />
+            <Route path="/personnel" element={<p>Сторінка розподілу</p>} />
+        </Routes>,
+        { wrapper },
+    );
 }
 
 beforeEach(() => {
@@ -102,5 +116,40 @@ describe('ProductionPanel', () => {
             'Люди',
             'Звірка',
         ]);
+    });
+});
+
+/** «Схема залу» («Я», review): a router link, shown from rank 5, switching the section in place. */
+describe('ProductionPanel and «Схема залу»', () => {
+    it('is not drawn for whoever cannot open «Розподіл» (below rank 5)', async () => {
+        vi.mocked(productionApi.getDashboard).mockResolvedValue(emptyDashboard({}));
+        renderPanel();
+
+        await waitFor(() => expect(productionApi.getDashboard).toHaveBeenCalled());
+        expect(screen.queryByRole('link', { name: /Схема залу/ })).not.toBeInTheDocument();
+    });
+
+    it('opens «Розподіл» in «Схема» in place, with the board’s own route as its address', async () => {
+        vi.mocked(productionApi.getDashboard).mockResolvedValue(emptyDashboard({}));
+        const open = vi.fn();
+        renderPanel(open);
+
+        const link = await screen.findByRole('link', { name: /Схема залу/ });
+        expect(link).toHaveAttribute('href', '/personnel?mode=scheme');
+        fireEvent.click(link);
+
+        expect(open).toHaveBeenCalledTimes(1);
+        // No navigation, no page load: the panel stays and switches its section.
+        expect(screen.queryByText('Сторінка розподілу')).not.toBeInTheDocument();
+    });
+
+    it('leaves a modified click to the browser: the board’s route through the router', async () => {
+        vi.mocked(productionApi.getDashboard).mockResolvedValue(emptyDashboard({}));
+        const open = vi.fn();
+        renderPanel(open);
+
+        fireEvent.click(await screen.findByRole('link', { name: /Схема залу/ }), { ctrlKey: true });
+
+        expect(open).not.toHaveBeenCalled();
     });
 });

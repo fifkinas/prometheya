@@ -32,10 +32,12 @@ import {
 } from '@/api/personnel.api';
 import {
     productionApi,
+    type FixtureKind,
     type HallDocument,
     type HallItem,
     type HallItemKind,
 } from '@/api/production.api';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { personnelKeys } from '@/api/queryKeys';
 import { Button, FullScreenLoader, Skeleton, useConfirm } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
@@ -44,7 +46,7 @@ import {
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
-import HallCanvas from '@/features/hall/HallCanvas';
+import HallCanvas, { SCALE_NOTE, type TableChip } from '@/features/hall/HallCanvas';
 import {
     ADDABLE,
     bounds,
@@ -56,7 +58,12 @@ import {
     SNAP,
     tablesOffPlan,
     takenCodes,
+    tintVar,
+    tintWash,
+    zoneAt,
+    zoneColorAt,
     zoomAbout,
+    type Box,
     type CanvasItem,
     type HallView,
 } from '@/features/hall/hallCodes';
@@ -83,6 +90,7 @@ import {
     makeText,
     pickerGroups,
     placePerson,
+    printDayWords,
     rosterCounts,
     ruleChip,
     seatedAt,
@@ -96,10 +104,15 @@ import {
     hallTables,
     modeFromAddress,
     offSchemeLine,
+    keepScheme,
+    keptScheme,
     overScheme,
-    rekeyStubs,
+    printPages,
     toStored,
+    type PrintChoice,
+    type PrintPage,
     type BoardMode,
+    type KeptScheme,
 } from './schemeCodes';
 
 /** The server's own refusal (`personnel.BOARD_REFUSAL`), said before a request is made. */
@@ -132,31 +145,28 @@ const START_VIEW: HallView = { x: -GRID, y: -GRID, scale: 1 };
 
 /*
  * «И-6f» — the board on an A4 sheet, landscape. The sheet's copy of the
- * canvas is 277 × 160 mm (the page less its 10 mm margins, a header line and
- * the legend); at 96 px an inch that is the box the camera is fitted to.
+ * canvas is 277 × 150 mm (the page less its 10 mm margins, a header line and
+ * the legend's two lines, «Я-6»); at 96 px an inch that is the box the camera
+ * is fitted to.
  */
 const PRINT_WIDTH = 1047;
-const PRINT_HEIGHT = 605;
+const PRINT_HEIGHT = 567;
 const ignore = () => undefined;
 
 /**
  * Only the sheet's copy prints: everything else under `body` (the app, the
  * panel around it, any dialog) is taken out of the layout, so the paper holds
- * one page. Black on white whatever the theme, since the shop floor's default
- * is the dark one and a printer has no dark paper.
+ * the sheet's pages and nothing else. The colours — black on white with the
+ * zone tints kept — are tokens, set for `.personnel-print` in `index.css`.
  */
 const PRINT_CSS = `
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
-  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
+  html, body { background: white !important; height: auto !important; overflow: visible !important; }
   body > *:not(.personnel-print) { display: none !important; }
-  .personnel-print {
-    display: flex !important;
-    color-scheme: light;
-    --p-canvas: #ffffff; --p-surface: #ffffff; --p-surface-raised: #ffffff;
-    --p-ink: #000000; --p-ink-muted: #333333; --p-ink-subtle: #555555;
-    --p-line: #bbbbbb; --p-line-strong: #333333; --p-accent-text: #6b3d00;
-  }
+  .personnel-print { display: block !important; }
+  .personnel-print-page { break-after: page; page-break-after: always; }
+  .personnel-print-page:last-child { break-after: auto; page-break-after: auto; }
 }
 `;
 
@@ -180,11 +190,7 @@ interface Draft {
 }
 
 /** The scheme being drawn («Я-2»), the hall version it was taken from, and the edits since. */
-interface SchemeDraft {
-    base: number;
-    items: HallItem[];
-    changes: number;
-}
+type SchemeDraft = KeptScheme;
 
 /**
  * «Розподіл персоналу» («И-6»): the plant's people arranged on one board —
@@ -272,7 +278,10 @@ function DayBoard({
             modeFromAddress(window.location.search) ??
             (stored === 'scheme' ? 'scheme' : 'people'),
     );
-    const [schemeDraft, setSchemeDraft] = useState<SchemeDraft | null>(null);
+    const [schemeDraft, setSchemeDraft] = useState<SchemeDraft | null>(() => keptScheme());
+    useEffect(() => {
+        keepScheme(schemeDraft);
+    }, [schemeDraft]);
     const setMode = (next: BoardMode) => {
         setModeState(next);
         setStored(next);
@@ -363,9 +372,12 @@ function BoardScreen({
     // camera shows the whole board in whatever space the frame has.
     const [camera, setCamera] = useState<HallView | null>(null);
     const [frame, setFrame] = useState({ width: 800, height: 600 });
-    // «И-6f»: true from the browser's `beforeprint` to its `afterprint`, while
-    // the sheet's own copy of the board is in the document.
-    const [printing, setPrinting] = useState(false);
+    // «И-6f»: set from the browser's `beforeprint` to its `afterprint`, while
+    // the sheet's own copy of the board is in the document — which copy is
+    // what «Друкувати» was asked for («Я-6»); Ctrl+P prints the whole scheme.
+    const [printing, setPrinting] = useState<PrintChoice | null>(null);
+    const printWhat = useRef<PrintChoice>('all');
+    const [printMenu, setPrintMenu] = useState(false);
 
     const frameRef = useRef<HTMLDivElement>(null);
 
@@ -439,21 +451,13 @@ function BoardScreen({
     const savedHall = savedScheme?.items ?? NO_HALL;
     const schemeVersion = savedScheme?.version ?? 0;
     const schemeItems = schemeDraft?.items ?? savedHall;
-    // «Я-1»: a card for a table on paper whose table has since been created
-    // and saved on the scheme follows the row: shown re-keyed at once, and
-    // handed to the autosave, whose save brings the server's copy back.
+    // A card for a table on paper follows its row on the server, in the one
+    // save that makes the stub a table (review D3): nothing is re-keyed or
+    // saved here by itself, so a day that runs on «Типовий план» stays that
+    // until somebody changes it (review D2).
     const stale = status.kind === 'stale';
-    const rekeyed = useMemo(
-        () =>
-            tables.data && doc && !stale ? rekeyStubs(items, tables.data.tables, savedHall) : null,
-        [tables.data, doc, stale, items, savedHall],
-    );
-    const shown = rekeyed ?? items;
-    const over = useMemo(() => overScheme(shown, savedHall), [shown, savedHall]);
+    const over = useMemo(() => overScheme(items, savedHall), [items, savedHall]);
     const tableList = tables.data?.tables ?? NO_TABLES;
-    useEffect(() => {
-        if (rekeyed) autosave.change(rekeyed, base);
-    }, [rekeyed, base, autosave]);
 
     // The frame's size, measured as it changes: the fit and «+» / «−» work in it.
     const hasDoc = doc !== undefined;
@@ -474,8 +478,11 @@ function BoardScreen({
     // sheet's copy is committed synchronously; Ctrl+P takes the same road as
     // the button.
     useEffect(() => {
-        const before = () => flushSync(() => setPrinting(true));
-        const after = () => setPrinting(false);
+        const before = () => flushSync(() => setPrinting(printWhat.current));
+        const after = () => {
+            setPrinting(null);
+            printWhat.current = 'all';
+        };
         window.addEventListener('beforeprint', before);
         window.addEventListener('afterprint', after);
         return () => {
@@ -794,9 +801,16 @@ function BoardScreen({
         onSettled: refreshTables,
     });
 
-    const addHall = (kind: HallItemKind) => {
+    const addHall = (kind: HallItemKind, fixture?: FixtureKind) => {
         const at = target();
-        const made = makeItem(kind, at.x, at.y, schemeItems, takenCodes(schemeItems, tableList));
+        const made = makeItem(
+            kind,
+            at.x,
+            at.y,
+            schemeItems,
+            takenCodes(schemeItems, tableList),
+            fixture,
+        );
         if (typeof made === 'string') {
             setSchemeFailure(made);
             return;
@@ -946,8 +960,27 @@ function BoardScreen({
             const name = nameOf(people[0]) ?? `№${people[0]}`;
             return `${name.split(' ')[0] ?? name}${more(people.length)}`;
         }
-        if (posts[0] !== undefined) return `${postLabel(posts[0])}${more(posts.length)}`;
+        if (posts[0] !== undefined) return `лише: ${postLabel(posts[0])}${more(posts.length)}`;
+        if (item.payload.open_to_all) return 'Будь-хто';
         return undefined;
+    };
+    /** «Я-3»: the people the plan seats at a table, as the chips on it. */
+    const chipsOf = (item: PersonnelItem): TableChip[] =>
+        (item.payload.people ?? []).map((id) => {
+            const member = rosterById.get(id);
+            return {
+                name: member?.full_name ?? `№${id}`,
+                photo: member
+                    ? workerPhotoUrl(member.id, 'thumb', member.photo_version)
+                    : undefined,
+            };
+        });
+    /** The scheme's zone a card stands in, for its rule choice («Я» review, low b). */
+    const zoneOfCard = (item: PersonnelItem) => {
+        const zone = zoneAt(savedHall, item.x + item.w / 2, item.y + item.h / 2);
+        return zone
+            ? { label: zone.payload.label ?? 'Зона', posts: zone.payload.posts ?? [] }
+            : undefined;
     };
 
     const panel: ReactNode = schemeMode ? (
@@ -1004,6 +1037,7 @@ function BoardScreen({
             pinned={over.pinned.has(selected.id)}
             stub={over.stubs.get(selected.id)}
             live={liveAt(selected.payload.workplace_id)}
+            zone={selected.kind === 'workplace' ? zoneOfCard(selected) : undefined}
         />
     ) : null;
 
@@ -1023,6 +1057,9 @@ function BoardScreen({
                 chip={isCard ? ruleChip(item, nameOf, postLabel) : undefined}
                 stub={isCard ? stubOf(item) : undefined}
                 short={isCard ? shortRule(item) : undefined}
+                tint={isCard ? zoneColorAt(savedHall, item) : undefined}
+                seated={isCard ? chipsOf(item) : undefined}
+                live={isCard ? liveAt(item.payload.workplace_id)?.full_name : undefined}
             />
         );
     };
@@ -1043,29 +1080,27 @@ function BoardScreen({
             {printing &&
                 createPortal(
                     <PrintSheet
-                        title={day === null ? 'Типовий план' : `План на ${dayWords(day)}`}
+                        title={day === null ? 'Типовий план' : printDayWords(day)}
                         counts={roster.isSuccess ? rosterCounts(roster.data, over.items) : null}
-                        canvas={
+                        pages={printPages(printing, savedHall, everything)}
+                        canvas={(box, index) => (
                             <HallCanvas<PersonnelItem>
                                 items={drawnCards}
                                 under={{ hall: schemeUnder }}
                                 selectedId={null}
                                 editable={false}
-                                view={
-                                    everything.length > 0
-                                        ? fitView(bounds(everything), PRINT_WIDTH, PRINT_HEIGHT)
-                                        : START_VIEW
-                                }
+                                view={box ? fitView(box, PRINT_WIDTH, PRINT_HEIGHT) : START_VIEW}
                                 onView={ignore}
                                 onSelect={ignore}
                                 onChange={ignore}
                                 onPoint={ignore}
                                 onRemove={ignore}
                                 renderItem={renderItem}
+                                postLabel={postLabel}
                                 label={CANVAS_LABEL}
-                                idPrefix="print-personnel"
+                                idPrefix={`print-personnel-${index}`}
                             />
-                        }
+                        )}
                     />,
                     document.body,
                 )}
@@ -1160,11 +1195,11 @@ function BoardScreen({
                         <span className="text-sm text-ink-muted">Додати:</span>
                         {ADDABLE.map((entry) => (
                             <Button
-                                key={entry.kind}
+                                key={entry.label}
                                 size="sm"
                                 variant="outline"
                                 disabled={schemeStale !== null}
-                                onClick={() => addHall(entry.kind)}
+                                onClick={() => addHall(entry.kind, entry.fixture)}
                             >
                                 {entry.label}
                             </Button>
@@ -1244,11 +1279,53 @@ function BoardScreen({
                             Рамка
                         </Button>
                         {/* «И-6f»: the plan on paper (the browser's dialog also saves
-                            it as PDF) and as the managers' workbook. */}
-                        <Button size="sm" variant="outline" onClick={() => window.print()}>
-                            <Printer size={16} aria-hidden="true" />
-                            Друкувати
-                        </Button>
+                            it as PDF) and as the managers' workbook. «Я-6»: the
+                            whole scheme, or a page per zone at a size a table's
+                            code reads at. */}
+                        <span className="relative">
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                aria-expanded={printMenu}
+                                aria-haspopup="menu"
+                                onClick={() => setPrintMenu((open) => !open)}
+                            >
+                                <Printer size={16} aria-hidden="true" />
+                                Друкувати
+                            </Button>
+                            {printMenu && (
+                                <span
+                                    role="menu"
+                                    aria-label="Що друкувати"
+                                    className="absolute left-0 top-full z-20 mt-1 flex w-64 flex-col rounded-md border border-line bg-surface p-1 shadow-2"
+                                >
+                                    {(
+                                        [
+                                            ['all', 'Вся схема'],
+                                            ['zones', 'Кожна зона на окремій сторінці'],
+                                        ] as const
+                                    ).map(([choice, words]) => (
+                                        <button
+                                            key={choice}
+                                            type="button"
+                                            role="menuitem"
+                                            disabled={
+                                                choice === 'zones' &&
+                                                !savedHall.some((item) => item.kind === 'zone')
+                                            }
+                                            onClick={() => {
+                                                setPrintMenu(false);
+                                                printWhat.current = choice;
+                                                window.print();
+                                            }}
+                                            className="min-h-11 rounded-sm px-3 text-left text-sm text-ink hover:bg-surface-hover disabled:text-ink-subtle md:min-h-9"
+                                        >
+                                            {words}
+                                        </button>
+                                    ))}
+                                </span>
+                            )}
+                        </span>
                         <Button
                             size="sm"
                             variant="outline"
@@ -1368,6 +1445,7 @@ function BoardScreen({
                                 onSelect={setSchemeSelectedId}
                                 onChange={schemePatch}
                                 onPoint={(x, y) => setPoint({ x, y })}
+                                postLabel={postLabel}
                                 label={SCHEME_LABEL}
                                 idPrefix="canvas-scheme"
                             />
@@ -1385,6 +1463,7 @@ function BoardScreen({
                                 onPoint={(x, y) => setPoint({ x, y })}
                                 onRemove={remove}
                                 renderItem={renderItem}
+                                postLabel={postLabel}
                                 label={CANVAS_LABEL}
                                 idPrefix="canvas-personnel"
                             />
@@ -1654,54 +1733,293 @@ function DayButton({
     );
 }
 
-/** The sheet the print dialog lays out: the day, the counts, the board, the legend. */
+/** The sheet the print dialog lays out: per page the day, the counts, the plan, the legend. */
 function PrintSheet({
     title,
     counts,
+    pages,
     canvas,
 }: {
     title: string;
     counts: { placed: number; total: number; without: number } | null;
-    canvas: ReactNode;
+    pages: readonly PrintPage[];
+    canvas: (box: Box | null, index: number) => ReactNode;
 }) {
     return (
-        <div className="personnel-print hidden w-[277mm] flex-col gap-2 bg-canvas text-ink">
-            <p className="m-0 flex items-baseline justify-between gap-4 text-sm">
-                <span className="font-semibold">Розподіл персоналу — {title}</span>
-                {counts && (
-                    <span className="text-ink-muted">
-                        {`Розставлено ${counts.placed} з ${counts.total}; без стола: ${counts.without}`}
-                    </span>
-                )}
-            </p>
-            <div className="h-[160mm] w-[277mm] overflow-hidden border border-line">{canvas}</div>
-            <ul className="m-0 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-xs text-ink-muted">
-                <LegendEntry swatch="rounded-md border border-line-strong">
-                    Людина: ім'я, посада, сьогоднішня відмітка
-                </LegendEntry>
-                <LegendEntry swatch="rounded-md border-2 border-line-strong">
-                    Стіл: «Закріплено» — хто сідає, «Лише» — посади, «Будь-хто» — відкритий
-                </LegendEntry>
-                <LegendEntry swatch="rounded-md border-2 border-dashed border-line">
-                    Стіл вимкнено
-                </LegendEntry>
-                <LegendEntry swatch="rounded-md border-2 border-dashed border-line-strong">
-                    Рамка: зона і скільки людей у ній
-                </LegendEntry>
-                <LegendEntry swatch="rounded-sm border border-dashed border-line">
-                    Текст
-                </LegendEntry>
-                <LegendEntry swatch="rounded-sm border border-line">Таблиця</LegendEntry>
+        <div className="personnel-print hidden w-[277mm] bg-canvas text-ink">
+            {pages.map((page, index) => (
+                <section
+                    key={page.zone ?? 'all'}
+                    data-testid="print-page"
+                    className="personnel-print-page flex flex-col gap-2"
+                >
+                    <p className="m-0 flex items-baseline justify-between gap-4 text-sm">
+                        <span className="font-semibold">
+                            Розподіл персоналу — {title}
+                            {page.zone ? ` — ${page.zone}` : ''}
+                        </span>
+                        <span className="text-ink-muted">
+                            {counts &&
+                                `Розставлено ${counts.placed} з ${counts.total}; без стола: ${counts.without}. `}
+                            {SCALE_NOTE}
+                        </span>
+                    </p>
+                    <div className="h-[150mm] w-[277mm] overflow-hidden border border-line">
+                        {canvas(page.box, index)}
+                    </div>
+                    <PrintLegend zones={page.zones} />
+                </section>
+            ))}
+        </div>
+    );
+}
+
+/**
+ * «Я-6»: the legend under the plan — the zones on the page in their tints,
+ * then the symbols, each drawn the way the plan draws it.
+ */
+function PrintLegend({ zones }: { zones: PrintPage['zones'] }) {
+    return (
+        <div className="flex flex-col gap-1 text-xs text-ink-muted" data-testid="print-legend">
+            {zones.length > 0 && (
+                <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" aria-label="Зони">
+                    {zones.map((zone) => (
+                        <li key={zone.label} className="flex items-center gap-1.5">
+                            <span
+                                aria-hidden="true"
+                                className="inline-block h-3 w-5 shrink-0 rounded-[2px] border"
+                                style={{
+                                    background: tintWash(zone.color),
+                                    borderColor: tintVar(zone.color),
+                                }}
+                            />
+                            {zone.label}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" aria-label="Позначки">
+                {LEGEND_SYMBOLS.map(([key, words]) => (
+                    <li key={key} className="flex items-center gap-1.5">
+                        <LegendSymbol symbol={key} />
+                        {words}
+                    </li>
+                ))}
             </ul>
         </div>
     );
 }
 
-function LegendEntry({ swatch, children }: { swatch: string; children: ReactNode }) {
-    return (
-        <li className="flex items-center gap-1.5">
-            <span aria-hidden="true" className={`inline-block h-3 w-5 shrink-0 ${swatch}`} />
-            {children}
-        </li>
-    );
+type LegendKey =
+    | 'person'
+    | 'table'
+    | 'stub'
+    | 'off'
+    | 'reserved'
+    | 'feeder'
+    | 'rack'
+    | 'door'
+    | 'window'
+    | 'tunnel'
+    | 'belt';
+
+const LEGEND_SYMBOLS: readonly (readonly [LegendKey, string])[] = [
+    ['person', 'Людина без стола'],
+    ['table', 'Стіл'],
+    ['stub', 'Заготовка — ще немає в книзі залу'],
+    ['off', 'Стіл вимкнено'],
+    ['reserved', 'Стіл на сьогодні зайнятий (колір зони)'],
+    ['feeder', 'Фідер'],
+    ['rack', 'Стелаж'],
+    ['door', 'Двері'],
+    ['window', 'Вікно'],
+    ['tunnel', 'Тунель'],
+    ['belt', 'Стрічка'],
+];
+
+/** One symbol of the legend at 24 × 14 px, in the tokens the plan uses. */
+function LegendSymbol({ symbol }: { symbol: LegendKey }) {
+    const frame = 'h-3.5 w-6 shrink-0';
+    switch (symbol) {
+        case 'person':
+            return (
+                <span
+                    aria-hidden="true"
+                    className={`${frame} rounded-[4px] border border-line-strong bg-surface`}
+                />
+            );
+        case 'table':
+            return (
+                <span
+                    aria-hidden="true"
+                    className={`${frame} rounded-[4px] border border-ink-subtle bg-surface-raised`}
+                />
+            );
+        case 'stub':
+            return (
+                <span
+                    aria-hidden="true"
+                    className={`${frame} rounded-[4px] border border-dashed border-line-strong`}
+                />
+            );
+        case 'off':
+            return (
+                <span
+                    aria-hidden="true"
+                    className={`${frame} rounded-[4px] border border-ink-subtle`}
+                    style={{
+                        background:
+                            'repeating-linear-gradient(45deg, var(--p-line-strong) 0 1px, transparent 1px 6px)',
+                    }}
+                />
+            );
+        case 'reserved':
+            return (
+                <span
+                    aria-hidden="true"
+                    className={`${frame} rounded-[4px]`}
+                    style={{ background: tintVar('graphite') }}
+                />
+            );
+        default:
+            return (
+                <svg
+                    aria-hidden="true"
+                    width="24"
+                    height="14"
+                    viewBox="0 0 24 14"
+                    className="shrink-0"
+                >
+                    {symbol === 'feeder' && (
+                        <>
+                            <rect
+                                x="1"
+                                y="1"
+                                width="12"
+                                height="12"
+                                rx="1"
+                                className="fill-surface stroke-warning"
+                                strokeWidth="1.5"
+                            />
+                            <text
+                                x="7"
+                                y="10.5"
+                                textAnchor="middle"
+                                fontSize="9"
+                                fontWeight="700"
+                                className="fill-ink"
+                            >
+                                Ф
+                            </text>
+                        </>
+                    )}
+                    {symbol === 'rack' &&
+                        [3, 8, 13, 18].map((x) => (
+                            <line
+                                key={x}
+                                x1={x}
+                                y1="13"
+                                x2={x + 5}
+                                y2="1"
+                                className="stroke-line-strong"
+                                strokeWidth="1.5"
+                            />
+                        ))}
+                    {symbol === 'rack' && (
+                        <rect
+                            x="1"
+                            y="1"
+                            width="22"
+                            height="12"
+                            fill="none"
+                            className="stroke-line-strong"
+                        />
+                    )}
+                    {symbol === 'door' && (
+                        <>
+                            <line
+                                x1="2"
+                                y1="13"
+                                x2="2"
+                                y2="2"
+                                className="stroke-hall-wall"
+                                strokeWidth="2"
+                            />
+                            <path
+                                d="M 13 13 A 11 11 0 0 0 2 2"
+                                fill="none"
+                                className="stroke-hall-wall"
+                            />
+                            <line
+                                x1="0"
+                                y1="13"
+                                x2="24"
+                                y2="13"
+                                className="stroke-hall-wall"
+                                strokeWidth="1"
+                            />
+                        </>
+                    )}
+                    {symbol === 'window' && (
+                        <>
+                            <line
+                                x1="0"
+                                y1="7"
+                                x2="24"
+                                y2="7"
+                                className="stroke-hall-glass"
+                                strokeWidth="6"
+                            />
+                            <line x1="0" y1="4" x2="24" y2="4" className="stroke-hall-wall" />
+                            <line x1="0" y1="10" x2="24" y2="10" className="stroke-hall-wall" />
+                        </>
+                    )}
+                    {symbol === 'tunnel' && (
+                        <>
+                            <rect
+                                x="1"
+                                y="1"
+                                width="22"
+                                height="12"
+                                rx="1"
+                                className="fill-surface-raised stroke-hall-wall"
+                            />
+                            <polyline
+                                points="6,4 10,7 6,10"
+                                fill="none"
+                                className="stroke-ink-subtle"
+                                strokeWidth="1.5"
+                            />
+                            <polyline
+                                points="14,4 18,7 14,10"
+                                fill="none"
+                                className="stroke-ink-subtle"
+                                strokeWidth="1.5"
+                            />
+                        </>
+                    )}
+                    {symbol === 'belt' && (
+                        <>
+                            <rect
+                                x="1"
+                                y="1"
+                                width="22"
+                                height="12"
+                                rx="1"
+                                className="fill-surface-raised stroke-hall-wall"
+                            />
+                            <line
+                                x1="3"
+                                y1="7"
+                                x2="21"
+                                y2="7"
+                                className="stroke-ink-subtle"
+                                strokeDasharray="3 2"
+                                strokeWidth="1.5"
+                            />
+                        </>
+                    )}
+                </svg>
+            );
+    }
 }

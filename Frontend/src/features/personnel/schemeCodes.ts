@@ -1,7 +1,7 @@
-import type { HallItem } from '@/api/production.api';
+import type { HallItem, ZoneColor } from '@/api/production.api';
 import type { BoardTable, LiveSeat, PersonnelItem } from '@/api/personnel.api';
 import type { HallTable } from '@/features/hall/HallCanvas';
-import { newItemId } from '@/features/hall/hallCodes';
+import { bounds, newItemId, type Box, type CanvasItem } from '@/features/hall/hallCodes';
 
 /**
  * The plan over the hall's scheme («Я-1», 17.10.2026). No React here.
@@ -45,6 +45,7 @@ export interface SchemeView {
 const emptyRule = (item: PersonnelItem) =>
     (item.payload.people ?? []).length === 0 &&
     (item.payload.posts ?? []).length === 0 &&
+    !item.payload.open_to_all &&
     !item.payload.note?.trim();
 
 /** The id a scheme table's card takes until it is stored: stable across renders. */
@@ -158,45 +159,9 @@ export function toStored(
 
 /** A card cleared of its rule: what «Прибрати» does to a table on the scheme. */
 export function clearedCard(item: PersonnelItem): PersonnelItem {
-    return { ...item, payload: { ...item.payload, people: [], posts: [], note: null } };
-}
-
-/**
- * A card for a table on paper whose table has since been created
- * («Створити стіл»): re-keyed to the row by its code, the code dropped.
- * Null when no card needs it. A card is left alone while the scheme still holds the stub (the
- * scheme is not saved yet) or another card already names the row.
- */
-export function rekeyStubs(
-    stored: readonly PersonnelItem[],
-    tables: readonly BoardTable[],
-    scheme: readonly HallItem[],
-): PersonnelItem[] | null {
-    const stubCodes = new Set(
-        scheme
-            .filter((item) => item.kind === 'workplace' && item.payload.planned_code)
-            .map((item) => item.payload.planned_code),
-    );
-    const byCode = new Map(tables.map((table) => [table.code, table]));
-    const named = new Set(
-        stored
-            .filter((item) => item.kind === 'workplace')
-            .map((item) => item.payload.workplace_id)
-            .filter((id): id is number => typeof id === 'number'),
-    );
-    let changed = false;
-    const next = stored.map((item) => {
-        const code = item.payload.planned_code;
-        if (item.kind !== 'workplace' || !code || stubCodes.has(code)) return item;
-        const table = byCode.get(code);
-        if (!table || named.has(table.id)) return item;
-        named.add(table.id);
-        changed = true;
-        const payload = { ...item.payload, workplace_id: table.id };
-        delete payload.planned_code;
-        return { ...item, payload };
-    });
-    return changed ? next : null;
+    const payload = { ...item.payload, people: [], posts: [], note: null };
+    delete payload.open_to_all;
+    return { ...item, payload };
 }
 
 /** The scheme's tables as its shapes read them: the row, and who sits there now. */
@@ -225,4 +190,72 @@ export function offSchemeLine(
 ): string | null {
     if (off.length === 0) return null;
     return `Поза схемою: ${off.length} — ${off.map(labelOf).join(', ')}`;
+}
+
+// =============================================================================
+// «Я» review D4: the scheme being drawn outlives the section
+// =============================================================================
+
+/** The scheme being drawn, the hall version it was taken from, and the edits since. */
+export interface KeptScheme {
+    base: number;
+    items: HallItem[];
+    changes: number;
+}
+
+/**
+ * The control panel unmounts «Розподіл» when another section is opened, and
+ * the draft lived in the board's state. It is kept here, with the hall
+ * version it was drawn over, and given back when the board mounts again —
+ * «Зберегти схему» still names that version, so a scheme saved meanwhile by
+ * somebody else is refused as it would have been without the trip.
+ */
+let kept: KeptScheme | null = null;
+
+export const keptScheme = (): KeptScheme | null => kept;
+
+export function keepScheme(draft: KeptScheme | null): void {
+    kept = draft;
+}
+
+// =============================================================================
+// «Я-6»: the print's pages
+// =============================================================================
+
+/** What «Друкувати» puts on paper: the whole scheme, or a page per zone. */
+export type PrintChoice = 'all' | 'zones';
+
+/** One page of the print: what it shows, the zone it is about, and the zones on it. */
+export interface PrintPage {
+    box: Box | null;
+    /** The zone's name on a page per zone; null for the whole scheme. */
+    zone: string | null;
+    /** The zones the legend names: only those on this page. */
+    zones: readonly { label: string; color: ZoneColor }[];
+}
+
+/**
+ * The pages «Друкувати» lays out. «Вся схема» is one page fitted to
+ * everything; «Кожна зона на окремій сторінці» one page per zone of the
+ * scheme, fitted to the zone with a margin — the whole hall on one A4 makes a
+ * table 11 × 6 mm.
+ */
+export function printPages(
+    choice: PrintChoice,
+    scheme: readonly HallItem[],
+    everything: readonly CanvasItem[],
+): PrintPage[] {
+    const zones = scheme.filter((item) => item.kind === 'zone');
+    const named = (zone: HallItem) => ({
+        label: zone.payload.label ?? 'Зона',
+        color: zone.payload.color ?? 'graphite',
+    });
+    if (choice === 'zones' && zones.length > 0) {
+        return zones.map((zone) => ({
+            box: { x: zone.x, y: zone.y, w: zone.w, h: zone.h },
+            zone: zone.payload.label ?? 'Зона',
+            zones: [named(zone)],
+        }));
+    }
+    return [{ box: bounds(everything), zone: null, zones: zones.map(named) }];
 }

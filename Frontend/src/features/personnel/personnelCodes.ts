@@ -39,12 +39,13 @@ export const WORKPLACE_NOTE_MAX = 120;
 export const TABLE_CAPS = 'Таблиця — до 20 рядків і 10 стовпців, комірка до 200 знаків';
 
 /**
- * Where a new item lands, in grid cells. A person card is four cells by two:
- * a face, a short name and a post at arm's length, and twenty of them in a
- * column still fit a monitor at the default zoom.
+ * Where a new item lands, in grid cells. A person card is two cells by one
+ * since «Я-3» (17.10.2026) — the size of a table on the scheme, so a card is
+ * never larger than the table it is dropped on: the photo dot, the surname
+ * and the post, one line each.
  */
 export const SIZES: Readonly<Record<PersonnelItemKind, { w: number; h: number }>> = {
-    person: { w: 4 * GRID, h: 2 * GRID },
+    person: { w: 2 * GRID, h: GRID },
     text: { w: 6 * GRID, h: 3 * GRID },
     table: { w: 8 * GRID, h: 4 * GRID },
     frame: { w: 12 * GRID, h: 8 * GRID },
@@ -320,7 +321,11 @@ export function settleTable(
         if (item.id === table.id) return settled;
         const workerId = item.payload.worker_id;
         if (item.kind !== 'person' || typeof workerId !== 'number') return item;
-        if (left.has(workerId) && insideFrame(settled, item)) {
+        // Out beside the table where it stands now, wherever his card was
+        // left: a table moved on the scheme leaves the seated card at the
+        // old place, so its box says nothing about who sat there (review,
+        // low c). A card the board drew on the table is always his seat.
+        if (left.has(workerId)) {
             const at = { x: settled.x + settled.w + SNAP, y: settled.y + moved * SLOT_STEP };
             moved += 1;
             return { ...item, ...at };
@@ -348,6 +353,8 @@ export function ruleChip(
     }
     const posts = item.payload.posts ?? [];
     if (posts.length > 0) return `Лише: ${posts.map(postLabel).join(', ')}`;
+    // «Будь-хто» said on the card, over the zone's default posts.
+    if (item.payload.open_to_all) return 'Будь-хто (замість зони)';
     return 'Будь-хто';
 }
 
@@ -393,6 +400,16 @@ export function dayLabel(day: string, today: string): string {
 export function dayWords(day: string): string {
     const [y, m, d] = day.split('-');
     return y && m && d ? `${d}.${m}.${y}` : day;
+}
+
+const WEEKDAY_NAMES = ['Неділя', 'Понеділок', 'Вівторок', 'Середа', 'Четвер', "П'ятниця", 'Субота'];
+
+/** «Четвер, 16.10.2026»: the day as the print's header names it («Я-6»). */
+export function printDayWords(day: string): string {
+    const [y, m, d] = day.split('-').map(Number);
+    if (!y || !m || !d) return day;
+    const weekday = WEEKDAY_NAMES[new Date(Date.UTC(y, m - 1, d, 12)).getUTCDay()] ?? '';
+    return `${weekday}, ${dayWords(day)}`;
 }
 
 /** The worker ids that already have a card. */
