@@ -35,10 +35,12 @@ import {
     type ManagedSpecialization,
     type PostDeletionRequest,
     type PostDictionary,
+    type PostRateOption,
     type SystemRole,
 } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
+import { perHour } from '@/lib/money';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import PostRequestBand from './PostRequestBand';
 import PostRightsModal from './PostRightsModal';
@@ -97,6 +99,30 @@ function defaultRefusal(spec: ManagedSpecialization): string | null {
     return null;
 }
 
+/** «Висока — 180 ₴/год»: one rate as a Select offers it. */
+function rateOptionLabel(label: string, amount: number | null): string {
+    return amount === null ? label : `${label} — ${perHour(amount)}`;
+}
+
+/**
+ * The row's «Ставка» options: the live rates, plus the post's own when it is
+ * not among them — the server refuses to retire a rate a post is on, so that
+ * is a stale list, and the Select must still name what the post is paid at.
+ */
+function rateOptions(payRates: PostRateOption[], spec: ManagedSpecialization) {
+    const options = payRates.map((rate) => ({
+        value: rate.id,
+        label: rateOptionLabel(rate.label, rate.amount),
+    }));
+    if (!payRates.some((rate) => rate.id === spec.pay_rate_id)) {
+        options.push({
+            value: spec.pay_rate_id,
+            label: rateOptionLabel(spec.pay_rate_label ?? 'Ставка', spec.pay_rate_amount),
+        });
+    }
+    return options;
+}
+
 function SortableSpecRow({
     spec,
     groupLabel,
@@ -106,6 +132,7 @@ function SortableSpecRow({
     ratePending,
     onRetire,
     onRate,
+    payRates,
     mayRetire,
     openRequest,
     decidedRequest,
@@ -128,7 +155,9 @@ function SortableSpecRow({
     retirePending: boolean;
     ratePending: boolean;
     onRetire: (spec: ManagedSpecialization) => void;
-    onRate: (spec: ManagedSpecialization, next: boolean) => void;
+    onRate: (spec: ManagedSpecialization, payRateId: number) => void;
+    /** «Щ»: the live rates of the list, which the row's «Ставка» offers. */
+    payRates: PostRateOption[];
     /** Rank 5 and above retire directly; everybody else asks («Р-16»). */
     mayRetire: boolean;
     openRequest: PostDeletionRequest | undefined;
@@ -215,15 +244,19 @@ function SortableSpecRow({
                 </div>
                 {/* Lower storey on a phone, the tail of the line from `sm` up. */}
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pl-9 sm:gap-3 sm:pl-0">
-                    {/* The pay tier the salary report uses — a dictionary flag, not
-                    a name match, so «Стажер паяльщик» can stay on the low rate. */}
-                    <Switch
-                        label={<span className="whitespace-nowrap text-xs">Висока ставка</span>}
-                        checked={spec.is_high_rate}
-                        disabled={ratePending || !mayEdit}
-                        onChange={(next) => onRate(spec, next)}
-                        className="shrink-0"
-                    />
+                    {/* «Щ»: the rate of the list the post is paid at — a link,
+                    not a name match, so «Стажер паяльщик» can stay on another
+                    rate. Moving it reprices the post's unpaid days. */}
+                    <div className="w-56 shrink-0">
+                        <Select
+                            selectSize="sm"
+                            aria-label={`Ставка посади: ${spec.label}`}
+                            value={spec.pay_rate_id}
+                            disabled={ratePending || !mayEdit}
+                            onChange={(e) => onRate(spec, Number(e.target.value))}
+                            options={rateOptions(payRates, spec)}
+                        />
+                    </div>
                     <Badge tone={spec.is_retired ? 'warning' : 'success'} size="sm">
                         {spec.is_retired ? 'Виведена' : 'В ужитку'}
                     </Badge>
@@ -293,6 +326,8 @@ export default function SpecializationsPanel({
     const queryClient = useQueryClient();
     const [newName, setNewName] = useState('');
     const [newGroup, setNewGroup] = useState('');
+    /** «Щ»: '' — the plant's default rate. */
+    const [newRate, setNewRate] = useState('');
     /** «Права як у»: '' = «Працівник», `post:<code>` or FROM_PERSON. */
     const [newSource, setNewSource] = useState('');
     const [newPerson, setNewPerson] = useState('');
@@ -313,6 +348,8 @@ export default function SpecializationsPanel({
     const dictionary = dictionaryData?.rows ?? [];
     const groups = dictionaryData?.groups ?? [];
     const mayRetire = dictionaryData?.mayRetire ?? true;
+    const payRates = dictionaryData?.payRates ?? [];
+    const defaultRate = payRates.find((rate) => rate.is_default);
 
     // «Запросити видалення» («Р-16»): the open ask and the latest answer per
     // post, matched by the post's code — the request keeps a copy of it.
@@ -375,6 +412,7 @@ export default function SpecializationsPanel({
             toast.success(`Посаду «${res.data.label}» додано`);
             setNewName('');
             setNewGroup('');
+            setNewRate('');
             setNewSource('');
             setNewPerson('');
             refresh();
@@ -423,13 +461,12 @@ export default function SpecializationsPanel({
     });
 
     const rateMut = useMutation({
-        mutationFn: ({ id, isHighRate }: { id: number; isHighRate: boolean }) =>
-            staffApi.setSpecializationHighRate(id, isHighRate),
-        onSuccess: (_res, { isHighRate }) => {
+        mutationFn: ({ id, payRateId }: { id: number; label: string; payRateId: number }) =>
+            staffApi.setSpecializationRate(id, payRateId),
+        onSuccess: (_res, { label, payRateId }) => {
+            const rate = payRates.find((r) => r.id === payRateId);
             toast.success(
-                isHighRate
-                    ? 'Посаду переведено на високу ставку'
-                    : 'Посаду переведено на звичайну ставку',
+                `Посаду «${label}» переведено на ставку «${rate?.label ?? payRateId}» — неоплачені дні перераховано`,
             );
             refresh();
         },
@@ -497,6 +534,7 @@ export default function SpecializationsPanel({
             rows: next,
             groups,
             mayRetire,
+            payRates,
         });
         reorderMut.mutate(next.map((s) => s.id));
     };
@@ -510,6 +548,7 @@ export default function SpecializationsPanel({
         }
         const options: CreatePostOptions = {};
         if (newGroup) options.groupCode = newGroup;
+        if (newRate) options.payRateId = Number(newRate);
         if (newSource.startsWith(FROM_POST_PREFIX)) {
             options.rightsFromPost = newSource.slice(FROM_POST_PREFIX.length);
         } else if (newSource === FROM_PERSON) {
@@ -549,7 +588,7 @@ export default function SpecializationsPanel({
                 holding a right the creator lacks, is refused with the reason —
                 so MANAGE_POSTS alone still cannot assemble authority. */}
             <form onSubmit={submit} className="mb-5 flex flex-col gap-3">
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <Input
                         label="Назва нової посади"
                         placeholder="Напр. «Фрезерувальник»"
@@ -564,6 +603,25 @@ export default function SpecializationsPanel({
                         options={[
                             { value: '', label: 'Не задана' },
                             ...groups.map((g) => ({ value: g.code, label: g.label })),
+                        ]}
+                    />
+                    <Select
+                        label="Ставка"
+                        value={newRate}
+                        onChange={(e) => setNewRate(e.target.value)}
+                        options={[
+                            {
+                                value: '',
+                                label: defaultRate
+                                    ? `Типова: ${rateOptionLabel(defaultRate.label, defaultRate.amount)}`
+                                    : 'Типова',
+                            },
+                            ...payRates
+                                .filter((rate) => !rate.is_default)
+                                .map((rate) => ({
+                                    value: rate.id,
+                                    label: rateOptionLabel(rate.label, rate.amount),
+                                })),
                         ]}
                     />
                     <Select
@@ -648,9 +706,10 @@ export default function SpecializationsPanel({
                                     onRetire={(s) =>
                                         retireMut.mutate({ id: s.id, isRetired: !s.is_retired })
                                     }
-                                    onRate={(s, next) =>
-                                        rateMut.mutate({ id: s.id, isHighRate: next })
+                                    onRate={(s, payRateId) =>
+                                        rateMut.mutate({ id: s.id, label: s.label, payRateId })
                                     }
+                                    payRates={payRates}
                                     mayRetire={mayRetire}
                                     openRequest={openByCode.get(spec.value)}
                                     decidedRequest={decidedByCode.get(spec.value)}
@@ -811,9 +870,12 @@ export default function SpecializationsPanel({
                             </Badge>
                         </div>
                         <div className="flex items-center justify-between gap-3">
-                            <span className="text-ink-muted">Ставка у зарплатному звіті</span>
+                            <span className="text-ink-muted">Ставка</span>
                             <span className="shrink-0 font-semibold">
-                                {infoRow.is_high_rate ? 'Висока' : 'Звичайна'}
+                                {rateOptionLabel(
+                                    infoRow.pay_rate_label ?? '—',
+                                    infoRow.pay_rate_amount,
+                                )}
                             </span>
                         </div>
                         <div className="flex items-center justify-between gap-3">

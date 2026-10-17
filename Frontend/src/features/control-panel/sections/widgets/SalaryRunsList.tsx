@@ -41,6 +41,16 @@ const stamp = (iso: string) => {
  * that record, so the numbers about to be typed can be compared with the ones
  * the plant actually paid.
  */
+/**
+ * The pair a run made before «Щ» was priced at; null on a run made since,
+ * which carries the stamp's sentence (`pricing_note`) on its own line.
+ */
+function runPair(run: SalaryRun): string | null {
+    if (run.rate_high !== null && run.rate_low !== null)
+        return ratePair(run.rate_high, run.rate_low);
+    return null;
+}
+
 export default function SalaryRunsList() {
     const { data: runs = [], isLoading } = useQuery({
         queryKey: directorKeys.salaryRuns(),
@@ -67,8 +77,10 @@ export default function SalaryRunsList() {
                 {runs.map((run) => (
                     <li key={run.id} className="text-sm">
                         <p className="font-semibold text-ink">
-                            {period(run)} — {ratePair(run.rate_high, run.rate_low)}
+                            {period(run)}
+                            {runPair(run) ? ` — ${runPair(run)}` : ''}
                         </p>
+                        {run.pricing_note && <p className="text-xs text-ink">{run.pricing_note}</p>}
                         <p className="text-xs text-ink-muted">
                             {stamp(run.generated_at)}
                             {run.generated_by ? `, ${run.generated_by}` : ''} · людей:{' '}

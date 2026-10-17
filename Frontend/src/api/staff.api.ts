@@ -141,9 +141,11 @@ export const ManagedSpecializationSchema = z.object({
     value: z.string(),
     label: z.string(),
     is_retired: z.boolean(),
-    // Paid the high solder/weld rate in the salary report. A dictionary flag,
-    // not a name match — «Стажер паяльщик» stays on the low rate.
-    is_high_rate: z.boolean(),
+    // «Щ»: the rate of the list the post is paid at — its id, name and amount
+    // today. The link is live: moving a post reprices its unpaid days.
+    pay_rate_id: z.number(),
+    pay_rate_label: z.string().nullable(),
+    pay_rate_amount: z.number().nullable(),
     // The director's drag-order; the server returns rows already sorted by it.
     display_order: z.number().optional(),
     // How many people currently hold the post — for the info modal.
@@ -162,6 +164,44 @@ export const ManagedSpecializationSchema = z.object({
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
+/** What priced a day, or a person's rate now («Щ»). */
+const RateViewSchema = z.object({
+    amount: z.number(),
+    label: z.string(),
+    source: z.string(),
+});
+
+const PersonalEntrySchema = z.object({
+    amount: z.number().nullable(),
+    valid_from: z.string(),
+    note: z.string().nullable(),
+    set_by_name: z.string().nullable(),
+    set_at: z.string().nullable(),
+});
+
+/**
+ * The «Ставка» block of a person's «Оплати» tab («Щ»): the rate now, the
+ * post's, the personal one in force (if any), the next entry and the whole
+ * history, newest first. A history entry with `amount: null` is «за посадою».
+ */
+export const WorkerPayRateSchema = z.object({
+    worker_id: z.number(),
+    now: RateViewSchema,
+    post: RateViewSchema,
+    personal: PersonalEntrySchema.nullable(),
+    next: z.object({ amount: z.number().nullable(), valid_from: z.string() }).nullable(),
+    history: z.array(PersonalEntrySchema.extend({ id: z.number() })),
+});
+export type WorkerPayRate = z.infer<typeof WorkerPayRateSchema>;
+
+/** One live rate as the posts' Select offers it («Висока — 180 ₴/год»). */
+export const PostRateOptionSchema = z.object({
+    id: z.number(),
+    label: z.string(),
+    amount: z.number().nullable(),
+    is_default: z.boolean(),
+});
+export type PostRateOption = z.infer<typeof PostRateOptionSchema>;
 /** One post group, as the server names it («Р-20»). */
 export const PostGroupSchema = z.object({ code: z.string(), label: z.string() });
 export type PostGroup = z.infer<typeof PostGroupSchema>;
@@ -174,6 +214,8 @@ const ManagedSpecializationsResponseSchema = z.object({
     groups: z.array(PostGroupSchema).optional(),
     // «Р-16»: rank 5 and above retire a post and answer the requests.
     may_retire: z.boolean().optional(),
+    // «Щ»: the live rates the post's Select offers, with their amount today.
+    pay_rates: z.array(PostRateOptionSchema),
 });
 
 /** The dictionary together with the group names it is filed under. */
@@ -182,6 +224,8 @@ export interface PostDictionary {
     groups: PostGroup[];
     /** Whether this viewer retires posts directly; false — they ask. */
     mayRetire: boolean;
+    /** «Щ»: the live rates a post may be put on. */
+    payRates: PostRateOption[];
 }
 
 /** «Запросити видалення» («Р-16»): one ask about one post, and its answer. */
@@ -216,6 +260,8 @@ export interface CreatePostOptions {
     groupCode?: string | null;
     rightsFromPost?: string;
     rightsFromWorker?: number;
+    /** «Щ»: the rate the post is born on; absent — the plant's default. */
+    payRateId?: number;
 }
 
 async function fetchPostDictionary(): Promise<PostDictionary> {
@@ -231,6 +277,7 @@ async function fetchPostDictionary(): Promise<PostDictionary> {
         // Yesterday's server did not say: its rule was that everybody who saw
         // the dictionary retired from it.
         mayRetire: res.may_retire ?? true,
+        payRates: res.pay_rates,
     };
 }
 
@@ -798,6 +845,7 @@ export const staffApi = {
                 ...(options.rightsFromWorker !== undefined && {
                     rights_from_worker: options.rightsFromWorker,
                 }),
+                ...(options.payRateId !== undefined && { pay_rate_id: options.payRateId }),
             },
         ),
 
@@ -819,10 +867,32 @@ export const staffApi = {
             is_retired: isRetired,
         }),
 
-    /** Flip the post's pay tier — high solder/weld rate or the ordinary one. */
-    setSpecializationHighRate: (id: number, isHighRate: boolean) =>
+    /** Put the post on another rate of the list («Щ»); its unpaid days reprice. */
+    setSpecializationRate: (id: number, payRateId: number) =>
         api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
-            is_high_rate: isHighRate,
+            pay_rate_id: payRateId,
+        }),
+
+    /** The «Ставка» block of a person's «Оплати» tab («Щ», EXPORT_SALARY). */
+    getWorkerPayRate: async (workerId: number): Promise<WorkerPayRate> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/admin/worker/${workerId}/pay-rate`,
+        );
+        return validate(WorkerPayRateSchema, res.data, 'admin/worker/pay-rate');
+    },
+
+    /**
+     * A personal amount from a date, or `amount: null` — back to the post's
+     * rate from that date. Every entry stays as history.
+     */
+    setWorkerPayRate: (
+        workerId: number,
+        body: { amount: number | null; valid_from: string; note?: string },
+    ) =>
+        api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/pay-rate`, {
+            amount: body.amount,
+            valid_from: body.valid_from,
+            ...(body.note ? { note: body.note } : {}),
         }),
 
     /**

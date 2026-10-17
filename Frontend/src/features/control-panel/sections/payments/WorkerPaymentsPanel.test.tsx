@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WorkerPaymentsPanel from './WorkerPaymentsPanel';
 import { directorApi, type WorkerPayments } from '@/api/director.api';
+import { staffApi, type WorkerPayRate } from '@/api/staff.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 vi.mock('@/api/director.api', () => ({
@@ -17,12 +18,42 @@ vi.mock('@/api/director.api', () => ({
     },
 }));
 
+vi.mock('@/api/staff.api', () => ({
+    staffApi: {
+        getWorkerPayRate: vi.fn(),
+        setWorkerPayRate: vi.fn(),
+    },
+}));
+
+const HIGH = { amount: 180, label: 'Висока', source: 'post' };
+
+/** «Ставка» on top of the panel: the post's rate, no personal one yet. */
+const payRate = (over: Partial<WorkerPayRate> = {}): WorkerPayRate => ({
+    worker_id: 7,
+    now: HIGH,
+    post: HIGH,
+    personal: null,
+    next: null,
+    history: [],
+    ...over,
+});
+
+const PAID = {
+    status: 'success',
+    payout_id: 3,
+    days: 1,
+    total_amount: 1440,
+    period: '04.08.2026',
+    rates: 'ставки: Висока 180 ₴/год × 8 год',
+};
+
 const day = (date: string, over: Partial<WorkerPayments['days'][number]> = {}) => ({
     date,
     hours: 8,
     spec_code: 'welder',
     spec_label: 'Зварник',
     amount: 1440,
+    rate: HIGH,
     paid: false,
     payout_id: null,
     receipt: null,
@@ -37,11 +68,11 @@ const payload = (over: Partial<WorkerPayments> = {}): WorkerPayments => ({
         is_archived: false,
     },
     month: '2026-08-01',
-    rates: { rate_high: 180, rate_low: 150, source: 'розрахунок 01.07.2026–31.07.2026' },
+    rate_now: HIGH,
     days: [day('2026-08-03', { paid: true }), day('2026-08-04')],
     absences: [],
     unpaid: [day('2026-08-04')],
-    debt: { days: 1, hours: 8, amount: 1440, oldest: '2026-08-04' },
+    debt: { days: 1, hours: 8, amount: 1440, oldest: '2026-08-04', by_rate: [] },
     ...over,
 });
 
@@ -66,12 +97,13 @@ const twoOwed = () =>
     payload({
         days: [day('2026-08-03'), day('2026-08-04')],
         unpaid: [day('2026-08-03'), day('2026-08-04')],
-        debt: { days: 2, hours: 16, amount: 2880, oldest: '2026-08-03' },
+        debt: { days: 2, hours: 16, amount: 2880, oldest: '2026-08-03', by_rate: [] },
     });
 
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(payload());
+    vi.mocked(staffApi.getWorkerPayRate).mockResolvedValue(payRate());
 });
 
 describe('WorkerPaymentsPanel', () => {
@@ -79,12 +111,15 @@ describe('WorkerPaymentsPanel', () => {
         renderPanel();
 
         expect(await screen.findByText(/Не оплачено/)).toBeInTheDocument();
-        expect(screen.getByText(/1 440 ₴/)).toBeInTheDocument();
+        expect(screen.getAllByText(/1 440 ₴/).length).toBeGreaterThan(0);
     });
 
     it('says so plainly when everything is settled, and offers nothing to press', async () => {
         vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
-            payload({ unpaid: [], debt: { days: 0, hours: 0, amount: 0, oldest: null } }),
+            payload({
+                unpaid: [],
+                debt: { days: 0, hours: 0, amount: 0, oldest: null, by_rate: [] },
+            }),
         );
         renderPanel();
 
@@ -96,46 +131,62 @@ describe('WorkerPaymentsPanel', () => {
         renderPanel();
         await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
 
-        expect(screen.getByText(/04\.08 · Зварник · 8 год/)).toBeInTheDocument();
+        expect(screen.getByText(/04\.08 · Зварник · 8 год × 180 ₴ \(Висока\)/)).toBeInTheDocument();
     });
 
-    it('sends the dates and the rates, and never an amount', async () => {
-        vi.mocked(directorApi.payWorkerDays).mockResolvedValue({
-            status: 'success',
-            payout_id: 3,
-            days: 1,
-            total_amount: 1440,
-            period: '04.08.2026',
-        });
+    it('sends the dates and nothing typed: each day at the rate of its day («Щ»)', async () => {
+        vi.mocked(directorApi.payWorkerDays).mockResolvedValue(PAID);
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: /Оплатити зараз/ }));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         await waitFor(() =>
-            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-04'], 180, 150),
+            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-04'], {}),
         );
+        expect(await screen.findByText(/ставки: Висока 180/)).toBeInTheDocument();
     });
 
-    it('pays at the rates that were typed over the suggestion', async () => {
-        vi.mocked(directorApi.payWorkerDays).mockResolvedValue({
-            status: 'success',
-            payout_id: 3,
-            days: 1,
-            total_amount: 1600,
-            period: '04.08.2026',
-        });
+    it('offers no rate fields, only the one-off amount', async () => {
         renderPanel();
 
-        const high = await screen.findByLabelText('Висока ставка');
-        await userEvent.clear(high);
-        await userEvent.type(high, '200');
+        await screen.findByText(/Не оплачено/);
+        expect(screen.queryByLabelText('Висока ставка')).not.toBeInTheDocument();
+        expect(screen.getByLabelText(/Інша сума для цих днів/)).toBeInTheDocument();
+    });
+
+    it('pays every selected day at the one-off amount and previews it', async () => {
+        vi.mocked(directorApi.payWorkerDays).mockResolvedValue(PAID);
+        renderPanel();
+
+        await userEvent.type(await screen.findByLabelText(/Інша сума для цих днів/), '200');
+        expect(screen.getByText(/Попередньо: 8 год × 200/)).toHaveTextContent('1 600');
         await userEvent.click(screen.getByRole('button', { name: /Оплатити зараз/ }));
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         await waitFor(() =>
-            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-04'], 200, 150),
+            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-04'], {
+                rateOverride: 200,
+            }),
         );
+    });
+
+    it('draws one line per rate, and the total follows the ticks', async () => {
+        const low = { amount: 150, label: 'Звичайна', source: 'post' };
+        const owed = [day('2026-08-03'), day('2026-08-04', { rate: low, amount: 1200 })];
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({ days: owed, unpaid: owed }),
+        );
+        renderPanel();
+
+        expect(await screen.findByText(/Висока 180 ₴\/год × 8 год/)).toBeInTheDocument();
+        expect(screen.getByText(/Звичайна 150 ₴\/год × 8 год/)).toBeInTheDocument();
+        expect(screen.getByText('Разом').nextSibling).toHaveTextContent('2 640');
+
+        await userEvent.click(screen.getByRole('button', { name: 'Розрахувати зараз' }));
+        await userEvent.click(screen.getAllByRole('checkbox')[1]!);
+        expect(screen.queryByText(/Висока 180 ₴\/год ×/)).not.toBeInTheDocument();
+        expect(screen.getByText('Разом за обрані дні').nextSibling).toHaveTextContent('1 200');
     });
 
     it('says what the server refused, and does not report the payment as done', async () => {
@@ -155,13 +206,89 @@ describe('WorkerPaymentsPanel', () => {
 
         expect(await screen.findByText(/Не оплачено/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Оплатити зараз/ })).not.toBeInTheDocument();
-        expect(screen.queryByLabelText('Висока ставка')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText(/Інша сума/)).not.toBeInTheDocument();
+        expect(screen.queryByText('Ставка')).not.toBeInTheDocument();
     });
+});
 
-    it('names where the suggested rates came from', async () => {
+/** «Щ», decision 7: the «Ставка» block on top of a person's «Оплати». */
+describe("the person's rate", () => {
+    it('says the person is paid by the post', async () => {
         renderPanel();
 
-        expect(await screen.findByText('З: розрахунок 01.07.2026–31.07.2026')).toBeInTheDocument();
+        expect(await screen.findByText('За посадою: Висока 180 ₴/год')).toBeInTheDocument();
+    });
+
+    it('sets a personal amount from a date', async () => {
+        vi.mocked(staffApi.setWorkerPayRate).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Задати особисту ставку' }),
+        );
+        await userEvent.type(screen.getByLabelText(/^Сума/), '200');
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-10-01' } });
+        await userEvent.type(screen.getByLabelText('Примітка'), 'за стаж');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти особисту ставку' }));
+
+        await waitFor(() =>
+            expect(staffApi.setWorkerPayRate).toHaveBeenCalledWith(7, {
+                amount: 200,
+                valid_from: '2026-10-01',
+                note: 'за стаж',
+            }),
+        );
+    });
+
+    it('returns to the post with an entry «за посадою», and shows the history', async () => {
+        const entry = {
+            amount: 200,
+            valid_from: '2026-10-01',
+            note: 'за стаж',
+            set_by_name: 'Директор',
+            set_at: '2026-10-01T10:00:00+03:00',
+        };
+        vi.mocked(staffApi.getWorkerPayRate).mockResolvedValue(
+            payRate({
+                now: { amount: 200, label: 'особиста', source: 'personal' },
+                personal: entry,
+                history: [{ ...entry, id: 1 }],
+            }),
+        );
+        vi.mocked(staffApi.setWorkerPayRate).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        expect(await screen.findByText('Особиста: 200 ₴/год з 01.10.2026')).toBeInTheDocument();
+        expect(screen.getByText(/Історія ставки \(1\)/)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Повернути ставку посади' }));
+        fireEvent.change(screen.getByLabelText('Діє з'), { target: { value: '2026-11-01' } });
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Повернути ставку посади з 01.11.2026' }),
+        );
+
+        await waitFor(() =>
+            expect(staffApi.setWorkerPayRate).toHaveBeenCalledWith(7, {
+                amount: null,
+                valid_from: '2026-11-01',
+            }),
+        );
+    });
+
+    it("shows the server's refusal as it came", async () => {
+        vi.mocked(staffApi.setWorkerPayRate).mockRejectedValue(
+            new Error('На цю дату особиста ставка вже задана'),
+        );
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Задати особисту ставку' }),
+        );
+        await userEvent.type(screen.getByLabelText(/^Сума/), '200');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти особисту ставку' }));
+
+        expect(
+            await screen.findByText('На цю дату особиста ставка вже задана'),
+        ).toBeInTheDocument();
     });
 });
 
@@ -176,13 +303,7 @@ describe('picking the days to pay', () => {
     });
 
     it('pays only the ticked days, and unticks them once the payment lands', async () => {
-        vi.mocked(directorApi.payWorkerDays).mockResolvedValue({
-            status: 'success',
-            payout_id: 3,
-            days: 1,
-            total_amount: 1440,
-            period: '03.08.2026',
-        });
+        vi.mocked(directorApi.payWorkerDays).mockResolvedValue({ ...PAID, period: '03.08.2026' });
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
@@ -191,7 +312,7 @@ describe('picking the days to pay', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Оплатити' }));
 
         await waitFor(() =>
-            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-03'], 180, 150),
+            expect(directorApi.payWorkerDays).toHaveBeenCalledWith(7, ['2026-08-03'], {}),
         );
         // The selection is spent: the next press offers the whole debt again.
         expect(await screen.findByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
@@ -336,7 +457,7 @@ describe('a day opened from the calendar', () => {
                     }),
                 ],
                 unpaid: [],
-                debt: { days: 0, hours: 0, amount: 0, oldest: null },
+                debt: { days: 0, hours: 0, amount: 0, oldest: null, by_rate: [] },
             }),
         );
         vi.mocked(directorApi.voidPayout).mockResolvedValue({

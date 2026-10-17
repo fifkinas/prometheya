@@ -6,6 +6,7 @@ import {
     money,
     moneyFromKopecks,
     moneyInput,
+    perHour,
     ratePair,
 } from './money';
 
@@ -61,6 +62,17 @@ describe('ratePair — the two hourly rates', () => {
 
     it('keeps a fractional rate to the kopeck', () => {
         expect(ratePair(5.35, 4)).toBe(`5,35${NBSP}/${NBSP}4${NBSP}₴/год`);
+    });
+});
+
+describe('perHour — one hourly rate («Щ»)', () => {
+    it('writes the amount with the unit', () => {
+        expect(perHour(180)).toBe(`180${NBSP}₴/год`);
+        expect(perHour(162.5)).toBe(`162,50${NBSP}₴/год`);
+    });
+
+    it('writes a dash for a value that is not a number', () => {
+        expect(perHour(Number.NaN)).toBe('—');
     });
 });
 

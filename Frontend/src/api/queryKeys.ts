@@ -283,8 +283,10 @@ export const directorKeys = {
     actionLogs: () => ['director', 'action-logs'] as const,
     /** What the last payroll workbooks were priced with (H-2). */
     salaryRuns: () => ['director', 'salary-runs'] as const,
-    /** What an hour costs, shared by the whole office rather than per browser. */
-    payrollRates: () => ['director', 'payroll-rates'] as const,
+    /** «Щ»: the rates list and the personal rates in force. */
+    payRates: () => ['director', 'pay-rates'] as const,
+    /** «Щ»: one person's «Ставка» block — now, the post's, the history. */
+    workerPayRate: (workerId: number) => ['director', 'pay-rates', 'worker', workerId] as const,
     /** The four preconditions for a spoken announcement, probed on the server. */
     audioStatus: () => ['director', 'audio-status'] as const,
     batteries: () => ['director', 'batteries'] as const,

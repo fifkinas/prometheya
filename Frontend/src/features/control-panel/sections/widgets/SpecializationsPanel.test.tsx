@@ -23,7 +23,7 @@ vi.mock('@/api/staff.api', () => ({
         setSpecializationGroup: vi.fn(),
         setSpecializationGroupDefault: vi.fn(),
         setSpecializationRetired: vi.fn(),
-        setSpecializationHighRate: vi.fn(),
+        setSpecializationRate: vi.fn(),
         reorderSpecializations: vi.fn(),
         getPostRights: vi.fn(),
         updatePostRights: vi.fn(),
@@ -133,7 +133,9 @@ function dictionaryAs(options: { mayRetire: boolean; firstMayEdit?: boolean }) {
             value: 'solderer',
             label: 'Паяльщик',
             is_retired: false,
-            is_high_rate: true,
+            pay_rate_id: 1,
+            pay_rate_label: 'Висока',
+            pay_rate_amount: 180,
             display_order: 1,
             holders: 7,
             group_code: 'solderer',
@@ -145,7 +147,9 @@ function dictionaryAs(options: { mayRetire: boolean; firstMayEdit?: boolean }) {
             value: 'мотальник',
             label: 'мотальник',
             is_retired: true,
-            is_high_rate: false,
+            pay_rate_id: 2,
+            pay_rate_label: 'Звичайна',
+            pay_rate_amount: 150,
             display_order: 2,
             holders: 0,
             group_code: null,
@@ -157,6 +161,10 @@ function dictionaryAs(options: { mayRetire: boolean; firstMayEdit?: boolean }) {
         groups: GROUPS,
         mayRetire: options.mayRetire,
         rows,
+        payRates: [
+            { id: 1, label: 'Висока', amount: 180, is_default: false },
+            { id: 2, label: 'Звичайна', amount: 150, is_default: true },
+        ],
     });
 }
 
@@ -169,13 +177,19 @@ beforeEach(() => {
     vi.mocked(staffApi.getPostDictionary).mockResolvedValue({
         groups: GROUPS,
         mayRetire: true,
+        payRates: [
+            { id: 1, label: 'Висока', amount: 180, is_default: false },
+            { id: 2, label: 'Звичайна', amount: 150, is_default: true },
+        ],
         rows: [
             {
                 id: 1,
                 value: 'solderer',
                 label: 'Паяльщик',
                 is_retired: false,
-                is_high_rate: true,
+                pay_rate_id: 1,
+                pay_rate_label: 'Висока',
+                pay_rate_amount: 180,
                 display_order: 1,
                 holders: 7,
                 group_code: 'solderer',
@@ -186,7 +200,9 @@ beforeEach(() => {
                 value: 'мотальник',
                 label: 'мотальник',
                 is_retired: true,
-                is_high_rate: false,
+                pay_rate_id: 2,
+                pay_rate_label: 'Звичайна',
+                pay_rate_amount: 150,
                 display_order: 2,
                 holders: 0,
                 group_code: null,
@@ -266,20 +282,41 @@ describe('SpecializationsPanel', () => {
         });
     });
 
-    it('flips the pay tier through the API', async () => {
-        vi.mocked(staffApi.setSpecializationHighRate).mockResolvedValue({ status: 'success' });
+    it('moves a post to another rate of the list through its Select («Щ»)', async () => {
+        vi.mocked(staffApi.setSpecializationRate).mockResolvedValue({ status: 'success' });
         renderPanel();
 
-        await screen.findByText('Паяльщик', { selector: 'span' });
-        // Two rows, two switches, roster order: solderer (high) first.
-        const switches = screen.getAllByRole('switch');
-        expect(switches[0]).toBeChecked();
-        expect(switches[1]).not.toBeChecked();
+        const select = await screen.findByLabelText('Ставка посади: мотальник');
+        expect(select).toHaveValue('2');
+        expect(screen.getByLabelText('Ставка посади: Паяльщик')).toHaveValue('1');
 
-        await userEvent.click(switches[1]!);
+        await userEvent.selectOptions(select, '1');
 
         await waitFor(() => {
-            expect(staffApi.setSpecializationHighRate).toHaveBeenCalledWith(2, true);
+            expect(staffApi.setSpecializationRate).toHaveBeenCalledWith(2, 1);
+        });
+    });
+
+    it('creates a post on a chosen rate, the default when none is chosen', async () => {
+        vi.mocked(staffApi.createSpecialization).mockResolvedValue({
+            status: 'success',
+            data: { id: 3, value: 'фрезерувальник', label: 'Фрезерувальник' },
+        });
+        renderPanel();
+
+        expect(
+            await screen.findByRole('option', { name: /^Типова: Звичайна/ }),
+        ).toBeInTheDocument();
+        const rate = screen.getByLabelText('Ставка');
+        await userEvent.type(screen.getByLabelText('Назва нової посади'), 'Фрезерувальник');
+        await userEvent.selectOptions(rate, '1');
+        await userEvent.click(screen.getByRole('button', { name: /Додати$/ }));
+
+        await waitFor(() => {
+            expect(staffApi.createSpecialization).toHaveBeenCalledWith(
+                'Фрезерувальник',
+                expect.objectContaining({ payRateId: 1 }),
+            );
         });
     });
 
@@ -338,9 +375,9 @@ describe('SpecializationsPanel', () => {
 
         expect(screen.getByText('Осіб на посаді')).toBeInTheDocument();
         expect(screen.getByText('7')).toBeInTheDocument();
-        expect(screen.getByText('Висока')).toBeInTheDocument();
         // No bundle Select since D1 — the modal points at «Права посади».
         const dialog = within(screen.getByRole('dialog'));
+        expect(dialog.getByText(/^Висока — 180/)).toBeInTheDocument();
         expect(dialog.getByRole('button', { name: /Права посади/ })).toBeInTheDocument();
     });
 });
@@ -982,7 +1019,7 @@ describe('SpecializationsPanel — post requests («Р-16»)', () => {
         renderPanel();
 
         await screen.findByText('Паяльщик', { selector: 'span' });
-        expect(screen.getAllByRole('switch')[0]).toBeDisabled();
+        expect(screen.getByLabelText('Ставка посади: Паяльщик')).toBeDisabled();
         expect(screen.getByText('Змінює той, хто стоїть вище за рівнем')).toBeInTheDocument();
         // The only active post is the one above the viewer, so no «Вивести»;
         // the retired one below is still restorable.

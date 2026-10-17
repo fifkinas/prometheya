@@ -996,14 +996,28 @@ and compares the five labels — `focusRoster` addresses `'today'` by id.
 answers its question.** Neither is a copy: a second rate editor would be two
 controls writing one setting.
 
-- «Ставки» → «Оплати», directly under the `StatCard` of nearly the same name.
-  The two disagree on purpose and each says which it means: the card is
-  «Ставки останнього розрахунку», read out of `SalaryReportRun`, and the editor
-  applies to the next run. Batch «Д6» finished the move: `SalaryRatesPanel`
-  takes no props at all and reads `GET /director/payroll-rates`, so the pair is
-  the plant's rather than the browser's, and the header's «Зарплата» button —
-  which was drawn on `main || payments` and nowhere else — is now «Розрахунок
-  ЗП» inside «Оплати», beside the rates it prices with.
+- «Ставки» → «Оплати». Batch «Д6» put the pair on the server, and the header's
+  «Зарплата» button — which was drawn on `main || payments` and nowhere else —
+  became «Розрахунок ЗП» inside «Оплати», beside the rates it prices with.
+  Since batch «Щ» (16.10.2026) `SalaryRatesPanel` is the **list of rates**
+  (`GET /director/pay-rates`): a table «Назва · Зараз, ₴/год · Діє з · Посади ·
+  Людей», the default marked «типова», a not-yet-started amount under the
+  current one («з 01.11.2026 — 190 ₴/год», with «скасувати»). Row actions are
+  inline, never a dialog: «Змінити суму» (amount + «Діє з», today by default),
+  «Перейменувати», «Зробити типовою», «Списати». A refusal — a post is on the
+  rate, or it is the default — is the server's sentence under the row
+  (`role="alert"`), not a toast, because the row stays as it was. «Списані
+  ставки» is a collapsed `<details>` with «Повернути»; «Видалити» does not
+  exist (the Ш rule: days were priced by it). Under the table, «Особисті ставки
+  зараз»: each name opens that person's `WorkerPaymentsPanel` in the payments
+  dialog — the same panel the card's «Оплати» tab draws, so the jump keeps the
+  director on the rates screen. The `StatCard` «Ставки останнього розрахунку»
+  went: one pair no longer describes the plant, and `SalaryRunsList` shows a
+  new run's `pricing_note` (the old pair for an old run).
+  In «Довідник посад» the «Висока ставка» switch became a Select «Ставка
+  посади: …» over the live rates (`pay_rates` on `/admin/specializations/manage`,
+  `setSpecializationRate`), the create form has a «Ставка» Select defaulting to
+  «Типова: …», and the info dialog names the rate and its amount.
 - «Оголошення» → «Звук», where the schedule and the volume already are. See
   the card order in that tab below.
 
@@ -1258,14 +1272,25 @@ the dossier and as a dialog opened out of the payments grid — because «скі
   server, which reprices each unsettled day from the attendance and reads the
   frozen figure for a settled one. The total under the day list is a sum of what
   the server sent, so a stale screen shows a stale total rather than an invented
-  one — and the POST carries dates and rates, never an amount.
-- **A cleared rate field is not «0 ₴ per hour».** The two inputs are prefilled
-  from the last payroll run, and their state is `string | null`: `null` until
-  touched, an empty string once it is. Written the obvious way — falling back to
-  the suggestion whenever the field reads empty — clearing the box re-displays
-  «180» under the cursor and typing «200» produces «180200». `usableRate()` is
-  the fallback, applied once, above the early returns, so the confirmation
-  dialog quotes exactly the rates the payment will use.
+  one — and the POST carries dates, never an amount.
+- **Nothing is typed by default («Щ», 16.10.2026).** The two rate inputs went:
+  each day carries `rate` (amount, label, source) from the server, the debt
+  carries `by_rate`, and above «Оплатити зараз» the panel draws one line per rate
+  in the selection — «Висока 180 ₴/год × 56 год = 10 080 ₴» — grouped from the
+  ticked days (`rateLines`), then «Разом». An unpaid row reads «8 год × 180 ₴
+  (Висока)». The one field left is the owner's answer (B): «Інша сума для цих
+  днів, ₴/год», empty by default; filled, the POST sends `rate_override`, the
+  preview «Попередньо: 16 год × 200 ₴/год = 3 200 ₴ — сервер перерахує» is the
+  only arithmetic in the browser, and the receipt line is frozen «вручну». The
+  toast repeats the receipt's header (`rates`).
+- **«Ставка» on top (`PersonPayRate`, behind `canPay`).** «За посадою: Висока
+  180 ₴/год» or «Особиста: 200 ₴/год з 01.10.2026», the next entry if one is
+  dated later, and two inline forms: «Задати особисту ставку» (amount, «Діє з»
+  = the plant's today, a note) and «Повернути ставку посади з …» (an entry «за
+  посадою»). The history is a collapsed `<details>`, newest first, with who set
+  each entry. A refusal is the server's sentence; success invalidates
+  `directorKeys.payRates()` (the person's key sits under it) and
+  `allPayments`.
 - **The refusal is the invalidation.** A 409 means somebody else settled those
   days, so the list on screen is the thing that is wrong: the mutation
   invalidates `directorKeys.allPayments` in `onSettled`, on failure as well as

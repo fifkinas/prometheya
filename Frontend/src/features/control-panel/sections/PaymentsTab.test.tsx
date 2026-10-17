@@ -15,11 +15,15 @@ vi.mock('@/api/director.api', () => ({
     directorApi: {
         getPaymentsMonth: vi.fn(),
         getPaymentsPeriod: vi.fn(),
-        getPayrollRates: vi.fn(),
-        savePayrollRates: vi.fn(),
         exportSalary: vi.fn(),
         getSalaryRuns: vi.fn(),
     },
+}));
+
+// The rates card has its own tests (SalaryRatesPanel.test.tsx); here it is a
+// stand-in, so the grid stays the only table these tests look inside.
+vi.mock('@/features/control-panel/sections/widgets/SalaryRatesPanel', () => ({
+    default: () => <section>Ставки зарплати</section>,
 }));
 
 const AUGUST = Array.from({ length: 31 }, (_, i) => `2026-08-${String(i + 1).padStart(2, '0')}`);
@@ -35,7 +39,6 @@ const MONTH = {
         { code: 'handyman', label: 'Різноробочі' },
     ],
     totals: { debt_amount: 0, debt_days: 0, period_amount: 0 },
-    rates: { rate_high: 90, rate_low: 70, source: 'розрахунок 01.08.2026–15.08.2026' },
     people: [],
 };
 
@@ -60,87 +63,21 @@ beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue(MONTH);
     vi.mocked(directorApi.getPaymentsPeriod).mockResolvedValue({ ...MONTH, month: null });
-    vi.mocked(directorApi.getPayrollRates).mockResolvedValue({
-        rate_high: 120,
-        rate_low: 95,
-        updated_at: '2026-09-01T10:00:00+03:00',
-    });
-    vi.mocked(directorApi.savePayrollRates).mockResolvedValue({
-        status: 'success',
-        rate_high: 130,
-        rate_low: 95,
-        changed: true,
-    });
     vi.mocked(directorApi.getSalaryRuns).mockResolvedValue([]);
 });
 
 /**
- * The rate editor moved here from «Огляд» on 28.08.2026, onto the screen whose
- * numbers it decides. Batch «Д6» moved the numbers themselves off the browser
- * and onto the server.
+ * The rate card moved here from «Огляд» on 28.08.2026, onto the screen whose
+ * numbers it decides. Since «Щ» it is the list of rates, and the card
+ * «Ставки останнього розрахунку» is gone: one pair no longer describes the plant.
  */
-describe('the rate editor on «Оплати»', () => {
-    it('sends a new rate to the server rather than to this browser', async () => {
-        const user = userEvent.setup();
+describe('the rates on «Оплати»', () => {
+    it('draws the rates card and no pair of the last run', async () => {
         renderTab();
 
-        await user.click(await screen.findByRole('button', { name: 'Змінити' }));
-        const high = screen.getByLabelText('Висока ставка, ₴/год');
-        await user.clear(high);
-        await user.type(high, '130');
-        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
-
-        await waitFor(() => expect(directorApi.savePayrollRates).toHaveBeenCalledWith(130, 95));
-        // Invariant 29: the editor closes because the write was accepted, and
-        // the figure on screen is the one the server confirmed.
-        await waitFor(() =>
-            expect(screen.queryByLabelText('Висока ставка, ₴/год')).not.toBeInTheDocument(),
-        );
-    });
-
-    it('refuses to send a rate of nought and says nothing was saved', async () => {
-        const user = userEvent.setup();
-        renderTab();
-
-        await user.click(await screen.findByRole('button', { name: 'Змінити' }));
-        await user.clear(screen.getByLabelText('Низька ставка, ₴/год'));
-
-        expect(screen.getByRole('button', { name: 'Зберегти' })).toBeDisabled();
-        expect(directorApi.savePayrollRates).not.toHaveBeenCalled();
-    });
-
-    it('keeps the editor open and names the reason when the server refuses', async () => {
-        const user = userEvent.setup();
-        vi.mocked(directorApi.savePayrollRates).mockRejectedValue(
-            new Error('Ставка має бути більшою за нуль'),
-        );
-        renderTab();
-
-        await user.click(await screen.findByRole('button', { name: 'Змінити' }));
-        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
-
-        expect(await screen.findByRole('alert')).toHaveTextContent('більшою за нуль');
-        expect(screen.getByLabelText('Висока ставка, ₴/год')).toBeInTheDocument();
-    });
-
-    it('does not read as the same figure the month above was priced at', async () => {
-        // Two rate numbers on one screen, and they disagree whenever somebody
-        // changed a rate since the last run — 90/70 there, 120/95 here. Each
-        // card has to say which run it is talking about or the reader picks
-        // whichever they saw first.
-        renderTab();
-
-        expect(await screen.findByText('90 / 70 ₴/год')).toBeInTheDocument();
-        expect(screen.getByText('Ставки останнього розрахунку')).toBeInTheDocument();
-        expect(screen.getByText('розрахунок 01.08.2026–15.08.2026')).toBeInTheDocument();
-
-        expect(screen.getByText('Ставки зарплати')).toBeInTheDocument();
-        expect(
-            screen.getByText(
-                'Спільні для всієї контори; застосуються під час наступного розрахунку ЗП',
-            ),
-        ).toBeInTheDocument();
-        expect(await screen.findByText('120')).toBeInTheDocument();
+        expect(await screen.findByText('Ставки зарплати')).toBeInTheDocument();
+        expect(await screen.findByText('Борг заводу')).toBeInTheDocument();
+        expect(screen.queryByText('Ставки останнього розрахунку')).not.toBeInTheDocument();
     });
 });
 

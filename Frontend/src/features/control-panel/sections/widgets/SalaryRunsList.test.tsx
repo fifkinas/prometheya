@@ -29,6 +29,7 @@ const run = (over: Partial<SalaryRun> = {}): SalaryRun => ({
     rate_high: 180,
     rate_low: 150,
     high_rate_codes: ['senior_solderer', 'welder'],
+    pricing_note: null,
     row_count: 61,
     total_hours: 9880,
     total_salary: 1583200,
@@ -55,6 +56,17 @@ describe('SalaryRunsList', () => {
         renderList();
 
         expect(await screen.findByText('01.08 — 31.08 — 180 / 150 ₴/год')).toBeInTheDocument();
+    });
+
+    it('names a run made since «Щ» by its rates sentence, not by a pair', async () => {
+        const note = 'Ставки: Висока 180 ₴/год (Паяльник), Звичайна 150 ₴/год (типова).';
+        vi.mocked(directorApi.getSalaryRuns).mockResolvedValue([
+            run({ rate_high: null, rate_low: null, high_rate_codes: [], pricing_note: note }),
+        ]);
+        renderList();
+
+        expect(await screen.findByText(note)).toBeInTheDocument();
+        expect(screen.getByText('01.08 — 31.08')).toBeInTheDocument();
     });
 
     it('says who made the workbook and when', async () => {

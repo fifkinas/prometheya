@@ -7,6 +7,7 @@ import { directorKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, EmptyState, Input, useConfirm, useToast } from '@/components/ui';
 import { REASON_LABELS, findAbsenceReason } from '@/features/control-panel/sections/director.utils';
 import PayDayModal from '@/features/control-panel/sections/payments/PayDayModal';
+import PersonPayRate from '@/features/control-panel/sections/payments/PersonPayRate';
 import {
     WEEKDAY_LABELS,
     dayMonth,
@@ -16,7 +17,7 @@ import {
     monthWeeks,
     shiftMonth,
 } from '@/features/control-panel/sections/payments/payments.utils';
-import { money, ratePair } from '@/lib/money';
+import { money, PER_HOUR, perHour } from '@/lib/money';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
 
 interface WorkerPaymentsPanelProps {
@@ -27,18 +28,52 @@ interface WorkerPaymentsPanelProps {
     canOverride: boolean;
 }
 
+/** One line of the pay panel: the days of one rate in the selection («Щ»). */
+interface RateLine {
+    label: string;
+    amount: number;
+    hours: number;
+    total: number;
+}
+
 /**
- * The rate to pay by: what was typed, or the suggestion when nothing usable was.
- *
- * A cleared field is not "nothing an hour" - it is a person part-way through
- * retyping a number, and the server refuses a zero anyway. So an empty or
- * nonsensical field falls back to the figure the last payroll run used, which
- * is what the field was showing before it was touched.
+ * The selection grouped by the rate each day is priced at, as the server sent
+ * it. A sum of figures the server sent — the panel's own rule — so nothing
+ * here prices a day; a day the server sent without a rate is left out of the
+ * lines and still counted in the total by its amount.
  */
-function usableRate(typed: string | null, suggested: number): number {
-    if (typed === null || typed.trim() === '') return suggested;
-    const value = Number(typed);
-    return Number.isFinite(value) && value > 0 ? value : suggested;
+function rateLines(days: PayDay[]): RateLine[] {
+    const lines = new Map<string, RateLine>();
+    for (const day of days) {
+        if (!day.rate) continue;
+        const key = `${day.rate.label}|${day.rate.amount}`;
+        const line = lines.get(key) ?? {
+            label: day.rate.label,
+            amount: day.rate.amount,
+            hours: 0,
+            total: 0,
+        };
+        line.hours += day.hours;
+        line.total += day.amount;
+        lines.set(key, line);
+    }
+    return [...lines.values()];
+}
+
+/** «8 год × 180 ₴ (Висока)» — what one day's hours cost, as the server priced it. */
+function dayRate(day: PayDay): string {
+    if (!day.rate) return hours(day.hours);
+    return `${hours(day.hours)} × ${money(day.rate.amount)} (${day.rate.label})`;
+}
+
+/**
+ * The one-off amount typed for the selection, or null when the field is empty
+ * or not a price — empty means each day at its own rate.
+ */
+function overrideAmount(typed: string): number | null {
+    if (typed.trim() === '') return null;
+    const value = Number(typed.replace(',', '.'));
+    return Number.isFinite(value) && value > 0 ? value : null;
 }
 
 /**
@@ -56,13 +91,15 @@ function usableRate(typed: string | null, suggested: number): number {
  *   somebody opening this screen is looking for. The month is for reading; the
  *   debt line underneath is the answer.
  * - **Nothing here computes a price.** Every amount arrives from the server,
- *   which reprices each day from the attendance at the confirmed rates. The
- *   total under the day list is a sum of figures the server sent, so a stale
- *   screen shows a stale total rather than an invented one.
- * - **The rates are shown before they are used, not after.** They are
- *   prefilled from the last payroll run and editable, because the modal that
- *   prints the workbook has always let them be typed and the cash has to match
- *   the sheet.
+ *   which prices each day at the rate in force that day («Щ»). The lines
+ *   above «Оплатити зараз» — one per rate in the selection — and the total
+ *   are sums of figures the server sent, so a stale screen shows a stale total
+ *   rather than an invented one.
+ * - **Nothing is typed by default.** A person whose days carry two rates is
+ *   shown, not asked. The one field, «Інша сума для цих днів», is the owner's
+ *   one-off amount (his answer (B), 16.10.2026): filled, every selected day is
+ *   priced at it on the server and frozen «вручну»; its preview line is the
+ *   only arithmetic here, and it says «сервер перерахує».
  *
  * The selection (batch «Г4») rides on top without changing the default: nothing
  * ticked means «Оплатити зараз» pays everything owed, exactly as before, and a
@@ -85,11 +122,8 @@ export default function WorkerPaymentsPanel({
     const [rangeTo, setRangeTo] = useState('');
     /** The calendar cell opened for correction, as an ISO date. */
     const [editingDate, setEditingDate] = useState<string | null>(null);
-    // null until the field is touched, and an empty string once it is. The
-    // two are not the same: a field that re-shows the suggestion the moment it
-    // is cleared turns typing 200 into 180200.
-    const [rateHigh, setRateHigh] = useState<string | null>(null);
-    const [rateLow, setRateLow] = useState<string | null>(null);
+    // «Інша сума для цих днів, ₴/год»: empty — each day at its own rate.
+    const [override, setOverride] = useState('');
     const confirm = useConfirm();
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -99,21 +133,23 @@ export default function WorkerPaymentsPanel({
         queryFn: () => directorApi.getWorkerPayments(workerId, month),
     });
 
-    // Above the early returns, because the mutation below pays at exactly the
-    // rates the screen is showing - reading them twice is how the two drift.
-    const effectiveHigh = usableRate(rateHigh, query.data?.rates.rate_high ?? 0);
-    const effectiveLow = usableRate(rateLow, query.data?.rates.rate_low ?? 0);
+    // Above the early returns: the mutation pays at exactly the amount the
+    // field is showing — reading it twice is how the two drift.
+    const typedOverride = overrideAmount(override);
 
     const pay = useMutation({
         mutationFn: (dates: string[]) =>
-            directorApi.payWorkerDays(workerId, dates, effectiveHigh, effectiveLow),
+            directorApi.payWorkerDays(workerId, dates, {
+                ...(typedOverride !== null ? { rateOverride: typedOverride } : {}),
+            }),
         onSuccess: (result) => {
             toast.success(
-                `Оплачено ${result.days} дн. за ${result.period} — ${money(result.total_amount)}`,
+                `Оплачено ${result.days} дн. за ${result.period} — ${money(result.total_amount)} (${result.rates})`,
             );
             // Only on success (invariant 29): a refused payment leaves the
             // ticks standing, because the days are still owed.
             setSelected(new Set());
+            setOverride('');
         },
         onError: (error: Error) => toast.error(error.message),
         // On failure too: a 409 means somebody else already settled these days,
@@ -171,9 +207,13 @@ export default function WorkerPaymentsPanel({
         });
     };
 
+    // A subset when days are ticked; the whole debt when none are.
+    const paying = selectedDays.length > 0 ? selectedDays : data.unpaid;
+    const lines = rateLines(paying);
+    const payingHours = paying.reduce((sum, day) => sum + day.hours, 0);
+    const payingAmount = paying.reduce((sum, day) => sum + day.amount, 0);
+
     const settle = async () => {
-        // A subset when days are ticked; the whole debt when none are.
-        const paying = selectedDays.length > 0 ? selectedDays : data.unpaid;
         const dates = paying.map((day) => day.date);
         if (dates.length === 0) return;
         const ok = await confirm({
@@ -182,9 +222,11 @@ export default function WorkerPaymentsPanel({
                 <span>
                     {data.worker.full_name}, з {formatFullDate(dates[0] ?? '')} по{' '}
                     {formatFullDate(dates[dates.length - 1] ?? '')}
-                    {selectedDays.length > 0 && ' (лише обрані дні)'}. Ставки{' '}
-                    {ratePair(effectiveHigh, effectiveLow)}. Суму порахує сервер за посадою кожного
-                    дня.
+                    {selectedDays.length > 0 && ' (лише обрані дні)'}.{' '}
+                    {typedOverride !== null
+                        ? `Сума, введена вручну: ${perHour(typedOverride)} за кожну годину.`
+                        : 'Кожен день — за ставкою, що діяла того дня.'}{' '}
+                    Суму порахує сервер.
                 </span>
             ),
             confirmLabel: 'Оплатити',
@@ -194,6 +236,9 @@ export default function WorkerPaymentsPanel({
 
     return (
         <div className="flex flex-col gap-4">
+            {/* THE RATE («Щ»): behind export_salary, the right its route asks for. */}
+            {canPay && <PersonPayRate workerId={workerId} />}
+
             {/* MONTH */}
             <div className="flex items-center justify-between gap-2">
                 <Button
@@ -322,6 +367,43 @@ export default function WorkerPaymentsPanel({
                             </span>
                             <Badge tone="warning">{money(data.debt.amount)}</Badge>
                         </div>
+                        {canPay && (
+                            <div className="flex flex-col gap-1 text-sm">
+                                {lines.map((line) => (
+                                    <div
+                                        key={`${line.label}|${line.amount}`}
+                                        className="flex flex-wrap justify-between gap-2"
+                                    >
+                                        <span className="text-ink-muted">
+                                            {line.label} {perHour(line.amount)} ×{' '}
+                                            {hours(line.hours)}
+                                        </span>
+                                        <span className="font-semibold">{money(line.total)}</span>
+                                    </div>
+                                ))}
+                                <div className="flex justify-between gap-2 border-t border-line pt-1">
+                                    <span>
+                                        Разом
+                                        {selectedDays.length > 0 ? ' за обрані дні' : ''}
+                                    </span>
+                                    <span className="font-semibold">{money(payingAmount)}</span>
+                                </div>
+                                <Input
+                                    label={`Інша сума для цих днів, ${PER_HOUR}`}
+                                    inputSize="sm"
+                                    inputMode="decimal"
+                                    value={override}
+                                    onChange={(e) => setOverride(e.target.value)}
+                                    hint="Порожньо — кожен день за своєю ставкою"
+                                />
+                                {typedOverride !== null && (
+                                    <div className="text-xs text-ink-muted">
+                                        Попередньо: {hours(payingHours)} × {perHour(typedOverride)}{' '}
+                                        = {money(payingHours * typedOverride)} — сервер перерахує
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         <div className="flex flex-wrap gap-2">
                             <Button
                                 variant="secondary"
@@ -414,7 +496,7 @@ export default function WorkerPaymentsPanel({
                                                     />
                                                     <span className="truncate text-ink-muted">
                                                         {dayMonth(day.date)} · {day.spec_label} ·{' '}
-                                                        {hours(day.hours)}
+                                                        {dayRate(day)}
                                                     </span>
                                                 </span>
                                                 <span className="font-semibold">
@@ -428,7 +510,7 @@ export default function WorkerPaymentsPanel({
                                             >
                                                 <span className="text-ink-muted">
                                                     {dayMonth(day.date)} · {day.spec_label} ·{' '}
-                                                    {hours(day.hours)}
+                                                    {dayRate(day)}
                                                 </span>
                                                 <span className="font-semibold">
                                                     {money(day.amount)}
@@ -442,31 +524,6 @@ export default function WorkerPaymentsPanel({
                     </div>
                 )}
             </Card>
-
-            {/* THE RATES */}
-            {canPay && data.debt.days > 0 && (
-                <div className="grid grid-cols-2 gap-3">
-                    <Input
-                        label="Висока ставка"
-                        inputSize="sm"
-                        type="number"
-                        min={1}
-                        value={rateHigh ?? String(data.rates.rate_high)}
-                        onChange={(e) => setRateHigh(e.target.value)}
-                        // Named, because the pair is not a preference: it is
-                        // what the plant last actually paid by.
-                        hint={data.rates.source ? `З: ${data.rates.source}` : 'Ще не рахували ЗП'}
-                    />
-                    <Input
-                        label="Звичайна ставка"
-                        inputSize="sm"
-                        type="number"
-                        min={1}
-                        value={rateLow ?? String(data.rates.rate_low)}
-                        onChange={(e) => setRateLow(e.target.value)}
-                    />
-                </div>
-            )}
 
             {/* ONE DAY, OPENED */}
             {editingDate && (

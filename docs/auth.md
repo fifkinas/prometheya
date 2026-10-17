@@ -992,6 +992,16 @@ was a change nobody asked for. «Бригадир» is the bundle the right exis
 exclude. `GET /director/salary/runs` — what the last workbooks were priced with
 — sits behind the same right, because a list of payroll parameters is payroll
 information. `tests/test_export_salary_right.py`.
+Since batch «Щ» (16.10.2026) the same right opens the rates list —
+`GET/POST /director/pay-rates`, `PATCH /director/pay-rates/{id}`, `POST
+…/{id}/amounts`, `DELETE …/{id}/amounts/{valid_from}`, `POST …/retire`,
+`…/restore`, `…/make-default` — and one person's rate, `GET/POST
+/admin/worker/{id}/pay-rate`, beside the post route on purpose: a personal rate
+is payroll information, not a post's, so `MANAGE_POSTS` does not reach it. The
+writes share the rate class `payroll_rates` (30 per 600 s). Moving a post to
+another rate stays on `MANAGE_POSTS` (the post's own update route) — the post
+editor already decided who is paid as a solderer. No new gate class:
+`test_route_gates` is unchanged.
 
 **`MANAGE_SYSTEM` — the action journal** (finding L-1). `GET
 /director/action-logs` was on `VIEW_ALL_LOGS` as well, and it carries temporary

@@ -40,7 +40,7 @@ import {
     type PaymentsFilters,
     type PostFilter,
 } from '@/features/control-panel/sections/payments/payments.utils';
-import { money, ratePair } from '@/lib/money';
+import { money } from '@/lib/money';
 import { todayLocalISO } from '@/lib/date';
 import { EMPLOYMENT_OPTIONS } from '@/lib/employment';
 import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
@@ -176,7 +176,7 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <StatCard
                     label="Борг заводу"
                     value={data ? money(data.totals.debt_amount) : '—'}
@@ -188,21 +188,14 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                     value={data ? money(data.totals.period_amount) : '—'}
                     hint={data ? spanTitle : undefined}
                 />
-                {/* Named for the run it came from, because the editor below
-                    now carries the word «Ставки» too. */}
-                <StatCard
-                    label="Ставки останнього розрахунку"
-                    value={data ? ratePair(data.rates.rate_high, data.rates.rate_low) : '—'}
-                    hint={data?.rates.source ?? 'Ще не рахували ЗП'}
-                />
             </div>
 
             {/* «Ставки» moved off «Огляд» on the owner's instruction,
                 28.08.2026, and this is the screen it belongs on: it decides
-                the money in the grid below. Both cards say which rates they
-                mean — the one above is what the last run used, this one is
-                what the next run will. */}
-            <SalaryRatesPanel />
+                the money in the grid below. Since «Щ» it is the list itself,
+                and the card «Ставки останнього розрахунку» is gone — a pair
+                no longer describes the plant. */}
+            <SalaryRatesPanel onOpenPerson={setOpenWorker} />
 
             {/* Directly under the rates, because the two are read together:
                 somebody asking for a raise is asking about the numbers in the

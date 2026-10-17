@@ -94,7 +94,7 @@ export default defineConfig([
                 ].map((selector) => ({
                     selector,
                     message:
-                        'Money is written by @/lib/money (money, moneyFromKopecks, ratePair, PER_HOUR, PER_UNIT); «₴» and «грн» do not belong in a string literal.',
+                        'Money is written by @/lib/money (money, moneyFromKopecks, perHour, ratePair, PER_HOUR, PER_UNIT); «₴» and «грн» do not belong in a string literal.',
                 })),
             ],
         },

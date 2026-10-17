@@ -60,6 +60,12 @@ export function money(hryvnia: number): string {
     return moneyFromKopecks(Math.round(hryvnia * 100));
 }
 
+/** «180 ₴/год» / «162,50 ₴/год» — one hourly rate («Щ»: the rates are a list). */
+export function perHour(value: number): string {
+    if (!Number.isFinite(value)) return '—';
+    return `${digits(Math.round(value * 100))}${NBSP}${PER_HOUR}`;
+}
+
 /**
  * «180 / 150 ₴/год» — the two hourly rates side by side, one sign for both.
  *

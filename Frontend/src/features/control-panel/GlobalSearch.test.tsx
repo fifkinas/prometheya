@@ -192,7 +192,15 @@ beforeEach(() => {
         },
     ]);
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([
-        { id: 2, value: 'solderer', label: 'Паяльщик', is_retired: false, is_high_rate: true },
+        {
+            id: 2,
+            value: 'solderer',
+            label: 'Паяльщик',
+            is_retired: false,
+            pay_rate_id: 1,
+            pay_rate_label: 'Висока',
+            pay_rate_amount: 180,
+        },
     ]);
     vi.mocked(staffApi.getPrinters).mockResolvedValue({
         status: 'success',

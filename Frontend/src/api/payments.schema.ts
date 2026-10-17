@@ -17,6 +17,18 @@ import { z } from 'zod';
  * Decimal in a `response_model`, so these arrive as JSON numbers.
  */
 
+/**
+ * What priced a day, or a person's rate now («Щ»): the amount per hour, the
+ * name a person reads («Висока», «особиста», «вручну») and why — `personal`,
+ * `post`, `default`, `manual`, or `receipt` for a line frozen on payment.
+ */
+export const DayRateSchema = z.object({
+    amount: z.number(),
+    label: z.string(),
+    source: z.string(),
+});
+export type DayRate = z.infer<typeof DayRateSchema>;
+
 /** One worked day, as both «Оплати» and the cabinet's «Оплата» tab draw it. */
 export const PayDaySchema = z.object({
     date: z.string(),
@@ -29,6 +41,12 @@ export const PayDaySchema = z.object({
      * it was paid, the amount handed over is the true one.
      */
     amount: z.number(),
+    /**
+     * «Щ»: the rate the day is priced at; for a settled day the one its
+     * receipt line froze, null on a line paid before the rates list. Optional
+     * so a rolled-back server still validates.
+     */
+    rate: DayRateSchema.nullish(),
     paid: z.boolean(),
     payout_id: z.number().nullable(),
     /**

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { CatalogMediaSchema } from '@/api/catalog.api';
 import { api } from '@/api/client';
-import { PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
+import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList, validateStrict } from '@/api/validate';
 
@@ -402,11 +402,10 @@ export type ActionLog = z.infer<typeof ActionLogSchema>;
 /**
  * One payroll workbook that was actually generated, and what it was priced with.
  *
- * The two rates are typed into the modal below and remembered in THIS browser,
- * and the high-rate set is whatever «Довідник посад» says at the moment the
- * button is pressed — so two copies of the same period could differ and
- * neither said why (audit 26.08.2026, H-2). The server records every run now,
- * and the modal shows the last few of them.
+ * Two copies of the same period used to differ with nothing saying why (audit
+ * 26.08.2026, H-2), so the server records every run. A run made since «Щ»
+ * carries `pricing_note` — the stamp's sentence — and no pair; an older one
+ * carries its pair and the high-rate codes.
  */
 export const SalaryRunSchema = z.object({
     id: z.number(),
@@ -415,10 +414,11 @@ export const SalaryRunSchema = z.object({
     generated_at: z.string(),
     /** The name as it was then: the person may since have left. */
     generated_by: z.string().nullable(),
-    rate_high: z.number(),
-    rate_low: z.number(),
+    rate_high: z.number().nullable(),
+    rate_low: z.number().nullable(),
     /** Post CODES, as the dictionary held them — labels can be renamed. */
     high_rate_codes: z.array(z.string()),
+    pricing_note: z.string().nullish(),
     row_count: z.number(),
     total_hours: z.number(),
     total_salary: z.number(),
@@ -426,19 +426,39 @@ export const SalaryRunSchema = z.object({
 export type SalaryRun = z.infer<typeof SalaryRunSchema>;
 
 /**
- * What an hour costs at this plant, high post and ordinary post.
+ * One rate of the list «Ставки зарплати» («Щ», 16.10.2026).
  *
- * One row on the server since batch «Д6». Before that the pair lived in
- * `localStorage` under `director_rate_high`/`director_rate_low`, which meant
- * the office computer and the laptop could price the same month differently
- * and neither of them was wrong about anything except being alone.
+ * The amount is dated: `amount_now` from `valid_from_now`, and `next` the
+ * entry that has not started yet. `people` counts the non-archived persons
+ * whose post is on the rate — personal rates excluded. A retired rate prices
+ * nothing live (no post may point at it) and comes back through «Повернути».
  */
-export const PayrollRatesSchema = z.object({
-    rate_high: z.number(),
-    rate_low: z.number(),
-    updated_at: z.string().nullable(),
+export const PayRateRowSchema = z.object({
+    id: z.number(),
+    label: z.string(),
+    amount_now: z.number().nullable(),
+    valid_from_now: z.string().nullable(),
+    next: z.object({ amount: z.number(), valid_from: z.string() }).nullable(),
+    posts: z.array(z.object({ code: z.string(), label: z.string() })),
+    people: z.number(),
+    is_default: z.boolean(),
+    retired_at: z.string().nullable(),
 });
-export type PayrollRates = z.infer<typeof PayrollRatesSchema>;
+export type PayRateRow = z.infer<typeof PayRateRowSchema>;
+
+/** The card: every rate, and the personal rates in force today. */
+export const PayRatesListSchema = z.object({
+    rates: z.array(PayRateRowSchema),
+    personal: z.array(
+        z.object({
+            worker_id: z.number(),
+            full_name: z.string(),
+            amount: z.number(),
+            valid_from: z.string(),
+        }),
+    ),
+});
+export type PayRatesList = z.infer<typeof PayRatesListSchema>;
 
 /**
  * Which days the merged reports are allowed onto Google Drive, and whether
@@ -471,19 +491,18 @@ export type ExportUploadSettings = z.infer<typeof ExportUploadSettingsSchema>;
 export type UploadDay = keyof ExportUploadSettings['days'];
 
 /**
- * The rates a payment is offered at, and where they came from.
- *
- * A suggestion, not a setting: they are read off the last payroll run so the
- * cash and the sheet are the same money, and the person paying confirms them
- * before anything is written. When the plant has never run payroll, the pair
- * is the shared setting above and `source` says so.
+ * The unpaid days of one rate («Щ»): the pay panel shows one line per rate in
+ * the selection, narrowed to the ticked days from the per-day figures.
  */
-export const PayRatesSchema = z.object({
-    rate_high: z.number(),
-    rate_low: z.number(),
-    source: z.string().nullable(),
+export const DebtByRateSchema = z.object({
+    label: z.string(),
+    amount: z.number(),
+    source: z.string(),
+    days: z.number(),
+    hours: z.number(),
+    total: z.number(),
 });
-export type PayRates = z.infer<typeof PayRatesSchema>;
+export type DebtByRate = z.infer<typeof DebtByRateSchema>;
 
 export const WorkerPaymentsSchema = z.object({
     worker: z.object({
@@ -493,7 +512,8 @@ export const WorkerPaymentsSchema = z.object({
         is_archived: z.boolean(),
     }),
     month: z.string(),
-    rates: PayRatesSchema,
+    /** «Щ»: the person's rate today — his own, his post's, or the default. */
+    rate_now: DayRateSchema,
     /** The days of the month on screen — worked days only, absences are not days. */
     days: z.array(PayDaySchema),
     /**
@@ -509,6 +529,7 @@ export const WorkerPaymentsSchema = z.object({
         hours: z.number(),
         amount: z.number(),
         oldest: z.string().nullable(),
+        by_rate: z.array(DebtByRateSchema),
     }),
 });
 export type WorkerPayments = z.infer<typeof WorkerPaymentsSchema>;
@@ -572,7 +593,6 @@ export const PaymentsGridSchema = z.object({
     days: z.array(z.string()),
     /** The post groups the filter offers, named by the server. */
     groups: z.array(z.object({ code: z.string(), label: z.string() })),
-    rates: PayRatesSchema,
     people: z.array(PaymentsRowSchema),
     totals: z.object({
         debt_days: z.number(),
@@ -1261,19 +1281,40 @@ export const directorApi = {
             params: { start_date: startDate, end_date: endDate },
         }),
 
-    /** What an hour costs, shared by the whole office. */
-    getPayrollRates: async (): Promise<PayrollRates> => {
-        const res = await api.get<{ status: string; data: unknown }>(
-            '/api/v1/director/payroll-rates',
-        );
-        return validate(PayrollRatesSchema, res.data, 'director/payroll-rates');
+    /** The card «Ставки зарплати» («Щ»): every rate and the personal ones in force. */
+    getPayRates: async (): Promise<PayRatesList> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/pay-rates');
+        return validate(PayRatesListSchema, res.data, 'director/pay-rates');
     },
 
-    savePayrollRates: (rateHigh: number, rateLow: number) =>
-        api.put<{ status: string; rate_high: number; rate_low: number; changed: boolean }>(
-            '/api/v1/director/payroll-rates',
-            { rate_high: rateHigh, rate_low: rateLow },
+    createPayRate: (label: string, amount: number, validFrom: string) =>
+        api.post<{ status: string; data: { id: number; label: string } }>(
+            '/api/v1/director/pay-rates',
+            { label, amount, valid_from: validFrom },
         ),
+
+    renamePayRate: (id: number, label: string) =>
+        api.patch<{ status: string }>(`/api/v1/director/pay-rates/${id}`, { label }),
+
+    /** A new amount from a date; a not-started entry on that date is replaced. */
+    setPayRateAmount: (id: number, amount: number, validFrom: string) =>
+        api.post<{ status: string }>(`/api/v1/director/pay-rates/${id}/amounts`, {
+            amount,
+            valid_from: validFrom,
+        }),
+
+    /** Withdraw an amount that has not started yet. */
+    withdrawPayRateAmount: (id: number, validFrom: string) =>
+        api.delete<{ status: string }>(`/api/v1/director/pay-rates/${id}/amounts/${validFrom}`),
+
+    retirePayRate: (id: number) =>
+        api.post<{ status: string }>(`/api/v1/director/pay-rates/${id}/retire`),
+
+    restorePayRate: (id: number) =>
+        api.post<{ status: string }>(`/api/v1/director/pay-rates/${id}/restore`),
+
+    makeDefaultPayRate: (id: number) =>
+        api.post<{ status: string }>(`/api/v1/director/pay-rates/${id}/make-default`),
 
     /** Which weekdays upload to Drive, and whether today is being skipped. */
     getExportSettings: async (): Promise<ExportUploadSettings> => {
@@ -1728,16 +1769,15 @@ export const directorApi = {
     /**
      * Settle the named days.
      *
-     * Dates and the two rates the modal showed, and nothing else — no amounts.
-     * The server prices every day again from the attendance, so a screen
-     * cannot name its own price.
+     * Dates, and nothing else — no amounts and, since «Щ», no rates: the
+     * server prices every day at the rate in force that day, so a screen
+     * cannot name its own price. `rateOverride` is the one-off amount for the
+     * whole selection (the owner's answer (B)), frozen «вручну».
      */
     payWorkerDays: (
         workerId: number,
         workDates: string[],
-        rateHigh: number,
-        rateLow: number,
-        comment?: string,
+        options: { comment?: string; rateOverride?: number } = {},
     ) =>
         api.post<{
             status: string;
@@ -1745,11 +1785,12 @@ export const directorApi = {
             days: number;
             total_amount: number;
             period: string;
+            /** The receipt's header, derived from its lines («Щ»). */
+            rates: string;
         }>(`/api/v1/director/payments/worker/${workerId}`, {
             work_dates: workDates,
-            rate_high: rateHigh,
-            rate_low: rateLow,
-            ...(comment ? { comment } : {}),
+            ...(options.rateOverride !== undefined ? { rate_override: options.rateOverride } : {}),
+            ...(options.comment ? { comment: options.comment } : {}),
         }),
 
     /**
