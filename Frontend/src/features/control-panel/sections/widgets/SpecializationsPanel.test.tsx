@@ -305,7 +305,7 @@ describe('SpecializationsPanel', () => {
         renderPanel();
 
         expect(
-            await screen.findByRole('option', { name: /^Типова: Звичайна/ }),
+            await screen.findByRole('option', { name: /^Звичайна .*\(типова\)$/ }),
         ).toBeInTheDocument();
         const rate = screen.getByLabelText('Ставка');
         await userEvent.type(screen.getByLabelText('Назва нової посади'), 'Фрезерувальник');

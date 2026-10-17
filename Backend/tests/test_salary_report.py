@@ -164,8 +164,9 @@ async def test_the_sheet_says_what_it_was_priced_with(db, make_worker):
     # «Ж-1d»: a hard space before the sign, as every screen writes a sum.
     # «Щ»: each rate named with its amount and the posts on it.
     assert "Ставки: Висока 180\u00a0₴/год (" in texts
-    assert "Звичайна 150\u00a0₴/год (" in texts
-    assert "типова)" in texts
+    # «типова» after the name, not among the posts (the browser look, 17.10.2026).
+    assert "Звичайна (типова) 150\u00a0₴/год (" in texts
+    assert ", типова)" not in texts
     assert "Керівник Кирило" in texts
 
 

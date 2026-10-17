@@ -184,7 +184,7 @@ these is recorded (audit H-2):
 Neither is a bug to remove — the list is meant to be editable — they are facts
 that have to be written down. Every run records them: a `salary_report_runs`
 row (period, `pricing_note` — «Ставки: Висока 180 ₴/год (Паяльник, Зварник),
-Звичайна 150 ₴/год (…, типова); особисті ставки: 2 особи.» — who pressed the
+Звичайна (типова) 150 ₴/год (…); особисті ставки: 2 особи.» — who pressed the
 button and when, plus the totals; runs before «Щ» keep their pair and the
 high-rate codes), and the same sentence stamped under the sheet's own title.
 `GET /director/salary/runs` reads the last ten back into «Оплати». The row is
@@ -245,9 +245,31 @@ The consequences worth knowing:
   and its header is derived from the lines. The one exception is the owner's
   answer (B): an optional `rate_override` prices every selected day at one
   amount, the lines freeze «вручну», and the journal line says what the list
-  would have paid («за списком було б …»).
+  would have paid («за списком було б …»). `rate_override` is a number > 0, at
+  most 100 000 and two decimals; anything else is a 422 naming the field
+  («Інша сума для цих днів — …»), and the panel refuses it before the POST
+  (below).
+- **A personal entry that has not started may be replaced or withdrawn**
+  (the review of 17.10.2026; decision 1's rule for a rate's amounts, applied to
+  a person's). `POST /admin/worker/{id}/pay-rate` on a future date that already
+  holds an entry replaces it (the journal line adds «замінено запис …, що ще не
+  діяв»); `DELETE /admin/worker/{id}/pay-rate/{valid_from}` withdraws it — 200
+  while `valid_from > today_kyiv()`, 409 «Запис з {дата} уже діє — задайте нову
+  ставку з іншої дати» once it has started, 404 when there is none; the same
+  `EXPORT_SALARY` and rate class, and the line «Особиста ставка {ПІБ}: запис …
+  з {дата} скасовано — не почав діяти» lands in «Оплати» and in the person's
+  own journal (`payout`). A started entry is history and keeps its 409.
+- **The grid's debt column prices like «Оплати».** `period_grid` loads every
+  personal entry, not only those up to the period's last day: the debt column
+  counts every unpaid day, after the period too, and must name the sum the
+  person's own tab names.
+- **The stamp is stable.** `load_pricing` reads the rates `ORDER BY id`, so
+  two runs over the same list print the same `pricing_note`; the note prints
+  the amount in force at the period's start once, then only real changes
+  inside it, and the default rate as «Звичайна (типова) 150 ₴/год (…)» — after
+  the name, not among the posts.
 
-`tests/test_payments.py`, `tests/test_salary_report.py`.
+`tests/test_payments.py`, `tests/test_salary_report.py`, `tests/test_pay_rates.py`.
 
 ## Two books during the pilot (batch «З»)
 

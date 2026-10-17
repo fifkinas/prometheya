@@ -443,7 +443,7 @@ async def pay_days(
     hours = sum((day.hours for day, _, _ in priced), Decimal(0))
     if override is not None:
         settled = (
-            f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, {hryvnia(total)}, "
+            f"Оплачено «{worker.full_name}»: {len(wanted)} дн. за {period}, {hryvnia(total)}, "
             f"за сумою, введеною вручну: {per_hour(override.amount)} "
             f"(за списком було б {hryvnia(list_total)})"
         )
@@ -451,7 +451,7 @@ async def pay_days(
     else:
         header = f"ставки: {rates_sentence((rate, day.hours) for day, rate, _ in priced)}"
         settled = (
-            f"Оплачено '{worker.full_name}': {len(wanted)} дн. за {period}, "
+            f"Оплачено «{worker.full_name}»: {len(wanted)} дн. за {period}, "
             f"{hryvnia(total)} ({header})"
         )
     db.add(
@@ -529,7 +529,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     for line in payout.days:
         line.voided_at = stamp
     voided = (
-        f"Скасував виплату №{payout_id} '{worker_name}': "
+        f"Скасував виплату №{payout_id} «{worker_name}»: "
         f"{days_count} дн., {hryvnia(total)} — дні повернуто в борг"
     )
     db.add(
@@ -620,7 +620,10 @@ async def period_grid(db: AsyncSession, first: date, last: date) -> dict:
     check_period(first, last)
 
     days = await load_worked_days(db)
-    pricing: Pricing = await load_pricing(db, None, last)
+    # Unbounded on purpose: the debt column prices every unpaid day, after
+    # `last` as well, and a personal entry that starts after the period must
+    # price those days here exactly as «Оплати» prices them for the person.
+    pricing: Pricing = await load_pricing(db, None)
 
     markers = await _marker_names(db, days)
     # Live lines only («Ш-6»): a voided receipt settles nothing.

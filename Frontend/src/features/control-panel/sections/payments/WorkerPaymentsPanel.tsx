@@ -63,17 +63,27 @@ function rateLines(days: PayDay[]): RateLine[] {
 /** «8 год × 180 ₴ (Висока)» — what one day's hours cost, as the server priced it. */
 function dayRate(day: PayDay): string {
     if (!day.rate) return hours(day.hours);
-    return `${hours(day.hours)} × ${money(day.rate.amount)} (${day.rate.label})`;
+    return `${hours(day.hours)} × ${perHour(day.rate.amount)} (${day.rate.label})`;
 }
 
+/** The line under «Інша сума для цих днів» when what is typed is not a price. */
+const OVERRIDE_INVALID =
+    'Введіть суму більшу за нуль (не більше двох знаків після коми) або залиште поле порожнім';
+
 /**
- * The one-off amount typed for the selection, or null when the field is empty
- * or not a price — empty means each day at its own rate.
+ * What the one-off field holds: empty (each day at its own rate), a price, or
+ * something that is neither — never silently read as empty, because a typo
+ * that pays at the list is a payment nobody chose.
  */
-function overrideAmount(typed: string): number | null {
-    if (typed.trim() === '') return null;
-    const value = Number(typed.replace(',', '.'));
-    return Number.isFinite(value) && value > 0 ? value : null;
+type Override = { kind: 'empty' } | { kind: 'amount'; value: number } | { kind: 'invalid' };
+
+function readOverride(typed: string): Override {
+    const text = typed.trim();
+    if (text === '') return { kind: 'empty' };
+    // Digits, then at most two after a comma or a dot — the server's own rule.
+    if (!/^\d+([.,]\d{1,2})?$/.test(text)) return { kind: 'invalid' };
+    const value = Number(text.replace(',', '.'));
+    return value > 0 ? { kind: 'amount', value } : { kind: 'invalid' };
 }
 
 /**
@@ -135,7 +145,9 @@ export default function WorkerPaymentsPanel({
 
     // Above the early returns: the mutation pays at exactly the amount the
     // field is showing — reading it twice is how the two drift.
-    const typedOverride = overrideAmount(override);
+    const overrideField = readOverride(override);
+    const typedOverride = overrideField.kind === 'amount' ? overrideField.value : null;
+    const overrideInvalid = overrideField.kind === 'invalid';
 
     const pay = useMutation({
         mutationFn: (dates: string[]) =>
@@ -212,10 +224,17 @@ export default function WorkerPaymentsPanel({
     const lines = rateLines(paying);
     const payingHours = paying.reduce((sum, day) => sum + day.hours, 0);
     const payingAmount = paying.reduce((sum, day) => sum + day.amount, 0);
+    // What the button names is what will be paid: the one-off amount's preview
+    // when the field holds one (the server's figure may differ by kopiyky, so
+    // it says «попередньо» as the preview line does), the list's sum otherwise.
+    const selectedSum =
+        typedOverride !== null
+            ? `попередньо ${money(payingHours * typedOverride)}`
+            : money(selectedAmount);
 
     const settle = async () => {
         const dates = paying.map((day) => day.date);
-        if (dates.length === 0) return;
+        if (dates.length === 0 || overrideInvalid) return;
         const ok = await confirm({
             title: `Оплатити ${dates.length} дн.?`,
             message: (
@@ -297,7 +316,7 @@ export default function WorkerPaymentsPanel({
                                             <div className="text-[11px] leading-tight">
                                                 <div>{day.hours}</div>
                                                 <div className="font-semibold">
-                                                    {Math.round(day.amount)}
+                                                    {money(day.amount)}
                                                 </div>
                                             </div>
                                         )}
@@ -395,6 +414,7 @@ export default function WorkerPaymentsPanel({
                                     value={override}
                                     onChange={(e) => setOverride(e.target.value)}
                                     hint="Порожньо — кожен день за своєю ставкою"
+                                    error={overrideInvalid ? OVERRIDE_INVALID : undefined}
                                 />
                                 {typedOverride !== null && (
                                     <div className="text-xs text-ink-muted">
@@ -418,10 +438,12 @@ export default function WorkerPaymentsPanel({
                                     size="sm"
                                     onClick={() => void settle()}
                                     isLoading={pay.isPending}
+                                    // The reason is the line under the field.
+                                    disabled={overrideInvalid}
                                 >
                                     <Banknote size={16} aria-hidden="true" />
                                     {selectedDays.length > 0
-                                        ? `Оплатити вибрані: ${selectedDays.length} дн. — ${money(selectedAmount)}`
+                                        ? `Оплатити вибрані: ${selectedDays.length} дн. — ${selectedSum}`
                                         : 'Оплатити зараз'}
                                 </Button>
                             )}
@@ -485,16 +507,19 @@ export default function WorkerPaymentsPanel({
                                         canPay ? (
                                             <label
                                                 key={day.date}
-                                                className="flex cursor-pointer items-center justify-between gap-2 text-sm"
+                                                className="flex cursor-pointer items-start justify-between gap-2 text-sm"
                                             >
-                                                <span className="flex min-w-0 items-center gap-2">
+                                                <span className="flex min-w-0 items-start gap-2">
                                                     <input
                                                         type="checkbox"
                                                         className="accent-accent"
                                                         checked={selected.has(day.date)}
                                                         onChange={() => toggleSelected(day.date)}
                                                     />
-                                                    <span className="truncate text-ink-muted">
+                                                    {/* Wraps rather than truncates: at 375 px the
+                                                        cut fell on the rate, the one thing the
+                                                        line is there to say. */}
+                                                    <span className="min-w-0 break-words text-ink-muted">
                                                         {dayMonth(day.date)} · {day.spec_label} ·{' '}
                                                         {dayRate(day)}
                                                     </span>
@@ -506,9 +531,9 @@ export default function WorkerPaymentsPanel({
                                         ) : (
                                             <div
                                                 key={day.date}
-                                                className="flex items-center justify-between gap-2 text-sm"
+                                                className="flex items-start justify-between gap-2 text-sm"
                                             >
-                                                <span className="text-ink-muted">
+                                                <span className="min-w-0 break-words text-ink-muted">
                                                     {dayMonth(day.date)} · {day.spec_label} ·{' '}
                                                     {dayRate(day)}
                                                 </span>

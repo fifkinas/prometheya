@@ -14,7 +14,7 @@ const JOURNAL_ROW: WorkerJournalRow = {
     kind: 'journal',
     action_type: 'payout',
     actor_name: 'Іванов Іван Петрович',
-    details: "Оплачено 'Коваль Петро': 3 дн. за 01.09.2026–03.09.2026, 3600 ₴",
+    details: 'Оплачено «Коваль Петро»: 3 дн. за 01.09.2026–03.09.2026, 3600 ₴',
     created_at: '2026-09-03T14:30:00+03:00',
 };
 

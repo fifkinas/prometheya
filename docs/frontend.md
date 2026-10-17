@@ -1000,9 +1000,11 @@ controls writing one setting.
   «Зарплата» button — which was drawn on `main || payments` and nowhere else —
   became «Розрахунок ЗП» inside «Оплати», beside the rates it prices with.
   Since batch «Щ» (16.10.2026) `SalaryRatesPanel` is the **list of rates**
-  (`GET /director/pay-rates`): a table «Назва · Зараз, ₴/год · Діє з · Посади ·
-  Людей», the default marked «типова», a not-yet-started amount under the
-  current one («з 01.11.2026 — 190 ₴/год», with «скасувати»). Row actions are
+  (`GET /director/pay-rates`): from `md:` a grid «Назва · Зараз, ₴/год · Діє з ·
+  Посади · Людей», below it a card per rate with each figure labelled (no
+  sideways scroll at 375 px), the default marked «типова», a not-yet-started
+  amount under the current one («з 01.11.2026 — 190 ₴/год», with «скасувати»,
+  whose accessible name is «Скасувати суму 190 ₴/год з 01.11.2026»). Row actions are
   inline, never a dialog: «Змінити суму» (amount + «Діє з», today by default),
   «Перейменувати», «Зробити типовою», «Списати». A refusal — a post is on the
   rate, or it is the default — is the server's sentence under the row
@@ -1017,7 +1019,8 @@ controls writing one setting.
   In «Довідник посад» the «Висока ставка» switch became a Select «Ставка
   посади: …» over the live rates (`pay_rates` on `/admin/specializations/manage`,
   `setSpecializationRate`), the create form has a «Ставка» Select defaulting to
-  «Типова: …», and the info dialog names the rate and its amount.
+  «Звичайна — 150 ₴/год (типова)» (the name first, so a narrow Select still
+  shows it), and the info dialog names the rate and its amount.
 - «Оголошення» → «Звук», where the schedule and the volume already are. See
   the card order in that tab below.
 
@@ -1277,18 +1280,28 @@ the dossier and as a dialog opened out of the payments grid — because «скі
   each day carries `rate` (amount, label, source) from the server, the debt
   carries `by_rate`, and above «Оплатити зараз» the panel draws one line per rate
   in the selection — «Висока 180 ₴/год × 56 год = 10 080 ₴» — grouped from the
-  ticked days (`rateLines`), then «Разом». An unpaid row reads «8 год × 180 ₴
-  (Висока)». The one field left is the owner's answer (B): «Інша сума для цих
-  днів, ₴/год», empty by default; filled, the POST sends `rate_override`, the
-  preview «Попередньо: 16 год × 200 ₴/год = 3 200 ₴ — сервер перерахує» is the
-  only arithmetic in the browser, and the receipt line is frozen «вручну». The
-  toast repeats the receipt's header (`rates`).
+  ticked days (`rateLines`), then «Разом». An unpaid row reads «8 год × 180
+  ₴/год (Висока)» and wraps rather than truncates at 375 px. The one field left
+  is the owner's answer (B): «Інша сума для цих днів, ₴/год», empty by default;
+  filled, the POST sends `rate_override`, the preview «Попередньо: 16 год ×
+  200 ₴/год = 3 200 ₴ — сервер перерахує» is the only arithmetic in the
+  browser, the button over ticked days names the same figure («Оплатити
+  вибрані: 2 дн. — попередньо 4 500 ₴»), and the receipt line is frozen
+  «вручну». Nothing typed is ignored (`readOverride`): empty, a number > 0 with
+  at most two decimals, or the line under the field «Введіть суму більшу за
+  нуль (не більше двох знаків після коми) або залиште поле порожнім» with
+  «Оплатити» disabled. The toast repeats the receipt's header (`rates`).
+  Calendar cells print the day's sum through `money()`.
 - **«Ставка» on top (`PersonPayRate`, behind `canPay`).** «За посадою: Висока
   180 ₴/год» or «Особиста: 200 ₴/год з 01.10.2026», the next entry if one is
   dated later, and two inline forms: «Задати особисту ставку» (amount, «Діє з»
   = the plant's today, a note) and «Повернути ставку посади з …» (an entry «за
-  посадою»). The history is a collapsed `<details>`, newest first, with who set
-  each entry. A refusal is the server's sentence; success invalidates
+  посадою»). Under a personal rate two sentences: the post's rate as a fact,
+  then the personal entry with its amount, date, author and note. The history
+  is a collapsed `<details>`, newest first, with who set each entry; an entry
+  not started yet reads «з 01.11.2026 — 200 ₴/год · ще не діє» beside a text
+  button «Скасувати запис» (`DELETE …/pay-rate/{valid_from}`, no confirm — it
+  priced nothing and can be set again). A refusal is the server's sentence; success invalidates
   `directorKeys.payRates()` (the person's key sits under it) and
   `allPayments`.
 - **The refusal is the invalidation.** A 409 means somebody else settled those

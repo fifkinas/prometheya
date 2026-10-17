@@ -2892,6 +2892,20 @@ INSERT INTO salary_report_runs (id, period_start, period_end, rate_high, rate_lo
     (9894, DATE '2026-09-01', DATE '2026-09-30', 205, 165, 'rate_probe_high', 1, 8, 1320);
 """
 
+# Planted at head, after the rates list is verified («Щ»). Receipt 9895 is one
+# a director paid at two rates of the list (its lines say 200 and 180); 9898
+# has no line at all, the case `COALESCE` exists for. Both carry the NULL pair
+# every receipt since c5e8a2f4d716 writes.
+NULL_PAIR_RECEIPTS = """
+INSERT INTO payouts (id, worker_id, worker_name, rate_high, rate_low, total_amount) VALUES
+    (9895, 9891, 'Отримувач Старої Пари', NULL, NULL, 3040),
+    (9898, 9891, 'Отримувач Старої Пари', NULL, NULL, 0);
+INSERT INTO paid_days (id, payout_id, worker_id, work_date, hours, spec_code, amount,
+    rate_amount, rate_label) VALUES
+    (9896, 9895, 9891, DATE '2026-10-06', 8, 'rate_probe_low', 1600, 200, 'особиста'),
+    (9897, 9895, 9891, DATE '2026-10-07', 8, 'rate_probe_high', 1440, 180, 'висока');
+"""
+
 
 def main() -> int:
     base_url = os.getenv("DATABASE_URL")
@@ -4671,6 +4685,9 @@ def main() -> int:
             return 1
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             verify_pay_rates(conn, result.stdout, receipts_before)
+            # Two receipts written the «Щ» way, with no pair: the downgrade
+            # has to give each one back, or `ck_payouts_rates` refuses it.
+            conn.execute(NULL_PAIR_RECEIPTS)
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_PAY_RATES],
             cwd=backend,
@@ -4684,6 +4701,7 @@ def main() -> int:
         else:
             with psycopg.connect(scratch_url, autocommit=True) as conn:
                 verify_pay_rates_downgrade(conn, result.stdout)
+                verify_null_pair_receipts_downgrade(conn, result.stdout)
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -4938,6 +4956,32 @@ def verify_pay_rates_downgrade(conn: psycopg.Connection, log: str | None = None)
         "and the flag from the rate each post pointed at",
     )
     check("Ставки повернуто парою 205/165" in log, "and the log says what came back")
+
+
+def verify_null_pair_receipts_downgrade(conn: psycopg.Connection, log: str) -> None:
+    """The «Щ» receipts with no pair got one on the way down, from their own lines."""
+    one = lambda sql: conn.execute(sql).fetchone()  # noqa: E731
+
+    print("\n and the receipts written without a pair")
+    check(
+        one("SELECT rate_high, rate_low FROM payouts WHERE id = 9895")
+        == (Decimal("200.00"), Decimal("180.00")),
+        "a receipt paid at two rates of the list took its highest and lowest line as the pair",
+    )
+    check(
+        one("SELECT rate_high, rate_low FROM payouts WHERE id = 9898")
+        == (Decimal("205.00"), Decimal("165.00")),
+        "a receipt with no line took the pair restored from the amounts in force",
+    )
+    check(
+        one("SELECT count(*) FROM payouts WHERE rate_high IS NULL OR rate_low IS NULL")[0] == 0
+        and one("SELECT total_amount FROM payouts WHERE id = 9895")[0] == Decimal("3040.00"),
+        "no receipt is left half-paired, and none changed its total",
+    )
+    check(
+        "нових квитанцій, яким пару взято з їхніх рядків: 2" in log,
+        "and the log counts the two receipts it paired",
+    )
 
 
 def payroll_columns(conn: psycopg.Connection) -> int:

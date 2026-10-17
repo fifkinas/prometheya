@@ -425,7 +425,7 @@ CONSTRAINT_MESSAGES = {
     "ck_paid_days_hours": "День без годин оплатити не можна",
     "ck_paid_days_amount": "Сума оплати не може бути відʼємною",
     "ck_payouts_total": "Сума оплати не може бути відʼємною",
-    "ck_payouts_rates": "Ставка має бути більшою за нуль",
+    "ck_payouts_rates": "У квитанції ставки задаються обидві або жодна, кожна більша за нуль",
     # «Ш-6»: a voided mark says which of the two reset buttons removed it.
     "ck_voided_attendances_reason": (
         "Скинута відмітка — або скидання явки однієї людини, або скидання явки всім за день"

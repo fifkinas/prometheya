@@ -613,7 +613,7 @@ export default function SpecializationsPanel({
                             {
                                 value: '',
                                 label: defaultRate
-                                    ? `Типова: ${rateOptionLabel(defaultRate.label, defaultRate.amount)}`
+                                    ? `${rateOptionLabel(defaultRate.label, defaultRate.amount)} (типова)`
                                     : 'Типова',
                             },
                             ...payRates

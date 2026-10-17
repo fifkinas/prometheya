@@ -22,6 +22,7 @@ vi.mock('@/api/staff.api', () => ({
     staffApi: {
         getWorkerPayRate: vi.fn(),
         setWorkerPayRate: vi.fn(),
+        withdrawWorkerPayRate: vi.fn(),
     },
 }));
 
@@ -131,7 +132,9 @@ describe('WorkerPaymentsPanel', () => {
         renderPanel();
         await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
 
-        expect(screen.getByText(/04\.08 · Зварник · 8 год × 180 ₴ \(Висока\)/)).toBeInTheDocument();
+        expect(
+            screen.getByText(/04\.08 · Зварник · 8 год × 180\s₴\/год \(Висока\)/),
+        ).toBeInTheDocument();
     });
 
     it('sends the dates and nothing typed: each day at the rate of its day («Щ»)', async () => {
@@ -170,6 +173,38 @@ describe('WorkerPaymentsPanel', () => {
             }),
         );
     });
+
+    it('leaves the field empty: each day at its own rate, the button open', async () => {
+        renderPanel();
+
+        await screen.findByText(/Не оплачено/);
+        expect(screen.getByText('Порожньо — кожен день за своєю ставкою')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Оплатити зараз/ })).toBeEnabled();
+    });
+
+    it('takes a comma and two decimals as a price', async () => {
+        renderPanel();
+
+        await userEvent.type(await screen.findByLabelText(/Інша сума для цих днів/), '200,50');
+        expect(screen.getByText(/Попередньо: 8 год × 200,5/)).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Оплатити зараз/ })).toBeEnabled();
+    });
+
+    it.each(['0', 'двісті', '200,555'])(
+        'never ignores «%s»: it names the repair and holds the payment',
+        async (typed) => {
+            renderPanel();
+
+            await userEvent.type(await screen.findByLabelText(/Інша сума для цих днів/), typed);
+            expect(screen.getByRole('alert')).toHaveTextContent(
+                'Введіть суму більшу за нуль (не більше двох знаків після коми) або залиште поле порожнім',
+            );
+            expect(screen.queryByText(/Попередньо/)).not.toBeInTheDocument();
+            expect(screen.getByRole('button', { name: /Оплатити зараз/ })).toBeDisabled();
+            expect(directorApi.payWorkerDays).not.toHaveBeenCalled();
+        },
+    );
 
     it('draws one line per rate, and the total follows the ticks', async () => {
         const low = { amount: 150, label: 'Звичайна', source: 'post' };
@@ -274,6 +309,49 @@ describe("the person's rate", () => {
         );
     });
 
+    it('offers «Скасувати запис» beside an entry that has not started, and only there', async () => {
+        const started = {
+            amount: 200,
+            valid_from: '2026-10-01',
+            note: null,
+            set_by_name: 'Директор',
+            set_at: '2026-10-01T10:00:00+03:00',
+        };
+        const future = {
+            ...started,
+            valid_from: '2099-11-01',
+            set_at: '2026-10-17T10:00:00+03:00',
+        };
+        vi.mocked(staffApi.getWorkerPayRate).mockResolvedValue(
+            payRate({
+                now: { amount: 200, label: 'особиста', source: 'personal' },
+                personal: started,
+                next: { amount: 200, valid_from: '2099-11-01' },
+                history: [
+                    { ...future, id: 2 },
+                    { ...started, id: 1 },
+                ],
+            }),
+        );
+        vi.mocked(staffApi.withdrawWorkerPayRate).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        // The block's current line is unchanged by a future entry.
+        expect(await screen.findByText('Особиста: 200 ₴/год з 01.10.2026')).toBeInTheDocument();
+        const line = screen.getByText(/з 01\.11\.2099 —/);
+        expect(line).toHaveTextContent('з 01.11.2099 — 200 ₴/год · ще не діє');
+        const buttons = screen.getAllByRole('button', { name: 'Скасувати запис' });
+        expect(buttons).toHaveLength(1);
+        await userEvent.click(buttons[0]!);
+
+        await waitFor(() =>
+            expect(staffApi.withdrawWorkerPayRate).toHaveBeenCalledWith(7, '2099-11-01'),
+        );
+        expect(
+            await screen.findByText('Скасовано запис з 01.11.2099, що ще не діяв'),
+        ).toBeInTheDocument();
+    });
+
     it("shows the server's refusal as it came", async () => {
         vi.mocked(staffApi.setWorkerPayRate).mockRejectedValue(
             new Error('На цю дату особиста ставка вже задана'),
@@ -316,6 +394,28 @@ describe('picking the days to pay', () => {
         );
         // The selection is spent: the next press offers the whole debt again.
         expect(await screen.findByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+    });
+
+    it('names the one-off sum on the button when the field holds one, the list sum otherwise', async () => {
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Розрахувати зараз' }));
+        await userEvent.click(screen.getAllByRole('checkbox')[0]!);
+        await userEvent.click(screen.getAllByRole('checkbox')[1]!);
+        expect(
+            screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\. — 2\s880\s₴/ }),
+        ).toBeInTheDocument();
+
+        await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), '281,25');
+        expect(
+            screen.getByRole('button', {
+                name: /Оплатити вибрані: 2 дн\. — попередньо 4\s500\s₴/,
+            }),
+        ).toBeEnabled();
+
+        await userEvent.clear(screen.getByLabelText(/Інша сума для цих днів/));
+        await userEvent.type(screen.getByLabelText(/Інша сума для цих днів/), '0');
+        expect(screen.getByRole('button', { name: /Оплатити вибрані: 2 дн\./ })).toBeDisabled();
     });
 
     it('offers the whole selection through «Обрати всі» and takes it back through «Очистити»', async () => {

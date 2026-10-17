@@ -1762,8 +1762,24 @@ class PayDaysRequest(BaseModel):
     work_dates: list[date] = Field(min_length=1, max_length=400)
     # Decimal, not float: it multiplies into money (invariant 5's reason, from
     # the other side). The ceiling is a typo guard, as on the rates list.
-    rate_override: Decimal | None = Field(default=None, gt=0, le=100_000, decimal_places=2)
+    # Checked by the validator below rather than by Field constraints, so a
+    # refusal reads as one Ukrainian sentence naming the field instead of
+    # Pydantic's English «Decimal input should have no more than 2 decimal places».
+    rate_override: Decimal | None = Field(default=None, allow_inf_nan=False)
     comment: str | None = Field(default=None, max_length=500)
+
+    @field_validator("rate_override")
+    @classmethod
+    def _override_is_money(cls, value: Decimal | None) -> Decimal | None:
+        if value is None:
+            return None
+        exponent = value.normalize().as_tuple().exponent
+        if value <= 0 or value > 100_000 or (isinstance(exponent, int) and exponent < -2):
+            raise ValueError(
+                "Інша сума для цих днів — число більше за нуль і не більше 100 000, "
+                "не більше двох знаків після коми; або залиште поле порожнім"
+            )
+        return value
 
 
 @router.get("/payments")

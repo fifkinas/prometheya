@@ -4531,8 +4531,9 @@ class WorkerPayRate(Base):
 
     It wins over the post's rate on every day from `valid_from` until the
     person's next entry. A NULL amount is the entry «за посадою» that ends a
-    personal rate from its date. Never deleted: the list is the history the
-    «Оплати» tab of the person's card shows.
+    personal rate from its date. A started entry is never deleted: the list is
+    the history the «Оплати» tab of the person's card shows. One that has not
+    started yet may be replaced or withdrawn (journaled), as a rate's amount may.
     """
 
     __tablename__ = "worker_pay_rates"

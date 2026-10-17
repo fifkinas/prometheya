@@ -883,7 +883,8 @@ export const staffApi = {
 
     /**
      * A personal amount from a date, or `amount: null` — back to the post's
-     * rate from that date. Every entry stays as history.
+     * rate from that date. A started entry stays as history; one that has not
+     * started yet is replaced by a new one on its date.
      */
     setWorkerPayRate: (
         workerId: number,
@@ -894,6 +895,10 @@ export const staffApi = {
             valid_from: body.valid_from,
             ...(body.note ? { note: body.note } : {}),
         }),
+
+    /** «Скасувати запис» — a personal entry that has not started yet; a started one is 409. */
+    withdrawWorkerPayRate: (workerId: number, validFrom: string) =>
+        api.delete<{ status: string }>(`/api/v1/admin/worker/${workerId}/pay-rate/${validFrom}`),
 
     /**
      * «Права посади»: the post's own bundle, read fresh from the tables.

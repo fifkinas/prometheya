@@ -22,6 +22,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
+from core.money import per_hour
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -33,6 +34,7 @@ from database.models import (
     Shift,
     Specialization,
     WorkerJournalEntry,
+    WorkerPayRate,
 )
 from services import pay_rates, payments
 from services.pay_rates import Pricing
@@ -45,6 +47,24 @@ EXPORT = "/api/v1/director/export/salary"
 PERSON = "/api/v1/admin/worker/{id}/pay-rate"
 
 D = date
+
+
+@pytest.fixture(autouse=True)
+def a_fresh_rates_budget():
+    """Every write here shares the one `payroll_rates` budget (30 per ten
+    minutes, one address), and this file alone makes more than thirty. The
+    suite clears the counters once per session; this clears the rates' own
+    before each test, synchronously, as that fixture does."""
+    import os
+
+    import redis as redis_sync
+
+    client = redis_sync.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
+    try:
+        for key in client.scan_iter("rl:payroll_rates:*"):
+            client.delete(key)
+    finally:
+        client.close()
 
 
 def _day(worker_id, on: date, code: str = "post_a", hours: str = "8") -> WorkedDay:
@@ -596,6 +616,9 @@ class TestThePostsSelect:
             headers=auth_cookie(boss),
         )
         assert refused.status_code == 409
+        assert refused.json()["detail"] == (
+            "Ставку «Списувана» списано — оберіть іншу або спершу поверніть її"
+        )
         moved = await client.put(
             f"/api/v1/admin/specializations/{packer['id']}",
             json={"pay_rate_id": await pay_rate(high=True)},
@@ -636,3 +659,329 @@ class TestThePostsSelect:
             headers=auth_cookie(foreman),
         )
         assert res.status_code == 403
+
+
+# ------------------------------------------------------------------------------
+# the review of 17.10.2026: the grid's pricing, a future personal entry, the
+# override field, the voided receipt paid again, the cabinet, the stamp
+# ------------------------------------------------------------------------------
+
+CARD = "/api/v1/director/payments/worker/{id}"
+GRID = "/api/v1/director/payments"
+MY_PAY = "/api/v1/auth/profile/pay"
+PAY = "/api/v1/director/payments/worker/{id}"
+
+
+def _last_month_day(today: date) -> date:
+    """A day of the month before today's — the grid's period in the tests below."""
+    return today.replace(day=1) - timedelta(days=3)
+
+
+class TestTheGridPricesLikeTheCard:
+    async def test_a_dated_rate_and_a_personal_rate_after_the_period(
+        self, db, client, make_worker, auth_cookie, worked, pay_rate
+    ):
+        """Last month's grid owes this month's unpaid days at this month's rules —
+        the debt column is the person's whole debt, the sum «Оплати» names."""
+        boss = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        raised = await make_worker("worker", specialization="solderer", full_name="Дата Ставки")
+        own = await make_worker("worker", specialization="packer", full_name="Своя Пізніше")
+        today = today_kyiv()
+        before, this_month = _last_month_day(today), today.replace(day=1)
+        for person in (raised, own):
+            await worked(foreman, person, before)
+            await worked(foreman, person, today)
+        high = await pay_rate(high=True)
+        await _move_seed_back(db, high, before)
+        db.add(PayRateAmount(rate_id=high, amount=Decimal(190), valid_from=this_month))
+        await pay_rates.set_personal(db, own.id, Decimal(200), this_month, None, boss)
+        await db.commit()
+
+        grid = await client.get(
+            GRID, params={"month": before.isoformat()}, headers=auth_cookie(boss)
+        )
+        assert grid.status_code == 200, grid.text
+        rows = {row["worker_id"]: row for row in grid.json()["data"]["people"]}
+        for person, expected, in_period in (
+            (raised, 8 * 180 + 8 * 190, 8 * 180),
+            (own, 8 * 150 + 8 * 200, 8 * 150),
+        ):
+            card = await client.get(
+                CARD.format(id=person.id),
+                params={"month": today.isoformat()},
+                headers=auth_cookie(boss),
+            )
+            assert card.json()["data"]["debt"]["amount"] == expected
+            assert rows[person.id]["debt_amount"] == expected
+            # The period's own cell is the day's price under the period's rule.
+            assert rows[person.id]["cells"][before.isoformat()]["amount"] == in_period
+
+
+class TestAFuturePersonalEntry:
+    async def test_replaced_on_its_date_while_it_has_not_started(
+        self, db, client, make_worker, auth_cookie
+    ):
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", full_name="Майбутня Ставка")
+        later = today_kyiv() + timedelta(days=10)
+
+        first = await client.post(
+            PERSON.format(id=person.id),
+            json={"amount": "2000", "valid_from": later.isoformat()},
+            headers=auth_cookie(boss),
+        )
+        assert first.status_code == 200, first.text
+        fixed = await client.post(
+            PERSON.format(id=person.id),
+            json={"amount": "200", "valid_from": later.isoformat(), "note": "описка"},
+            headers=auth_cookie(boss),
+        )
+        assert fixed.status_code == 200, fixed.text
+
+        history = (await client.get(PERSON.format(id=person.id), headers=auth_cookie(boss))).json()
+        assert [(e["valid_from"], e["amount"]) for e in history["data"]["history"]] == [
+            (later.isoformat(), 200)
+        ]
+        assert history["data"]["history"][0]["note"] == "описка"
+        assert history["data"]["next"] == {"amount": 200, "valid_from": later.isoformat()}
+        assert any(
+            f"Майбутня Ставка: за посадою → {per_hour(Decimal(200))}" in line
+            and f"замінено запис {per_hour(Decimal(2000))}, що ще не діяв" in line
+            for line in await _journal(db)
+        )
+
+    async def test_a_started_date_keeps_its_409(self, client, make_worker, auth_cookie):
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker")
+        today = today_kyiv().isoformat()
+        made = await client.post(
+            PERSON.format(id=person.id),
+            json={"amount": "200", "valid_from": today},
+            headers=auth_cookie(boss),
+        )
+        assert made.status_code == 200, made.text
+        again = await client.post(
+            PERSON.format(id=person.id),
+            json={"amount": "210", "valid_from": today},
+            headers=auth_cookie(boss),
+        )
+        assert again.status_code == 409
+        assert again.json()["detail"] == "На цю дату особиста ставка вже задана"
+
+    async def test_withdrawn_while_it_has_not_started_and_journaled_twice(
+        self, db, client, make_worker, auth_cookie
+    ):
+        boss = await make_worker("super_admin")
+        person = await make_worker("worker", full_name="Скасований Запис")
+        now, later = today_kyiv(), today_kyiv() + timedelta(days=15)
+        for amount, day in (("200", now), ("250", later)):
+            res = await client.post(
+                PERSON.format(id=person.id),
+                json={"amount": amount, "valid_from": day.isoformat()},
+                headers=auth_cookie(boss),
+            )
+            assert res.status_code == 200, res.text
+
+        gone = await client.delete(
+            f"{PERSON.format(id=person.id)}/{later.isoformat()}", headers=auth_cookie(boss)
+        )
+        assert gone.status_code == 200, gone.text
+        history = (await client.get(PERSON.format(id=person.id), headers=auth_cookie(boss))).json()
+        assert [e["valid_from"] for e in history["data"]["history"]] == [now.isoformat()]
+        assert history["data"]["next"] is None
+
+        line = (
+            f"Особиста ставка Скасований Запис: запис {per_hour(Decimal(250))} з {later:%d.%m.%Y} "
+            "скасовано — не почав діяти"
+        )
+        assert line in await _journal(db)
+        own_tab = (
+            (
+                await db.execute(
+                    select(WorkerJournalEntry)
+                    .where(WorkerJournalEntry.worker_id == person.id)
+                    .order_by(WorkerJournalEntry.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert (own_tab[-1].action_type, own_tab[-1].details) == ("payout", line)
+
+        started = await client.delete(
+            f"{PERSON.format(id=person.id)}/{now.isoformat()}", headers=auth_cookie(boss)
+        )
+        assert started.status_code == 409
+        assert started.json()["detail"] == (
+            f"Запис з {now:%d.%m.%Y} уже діє — задайте нову ставку з іншої дати"
+        )
+        missing = await client.delete(
+            f"{PERSON.format(id=person.id)}/{later.isoformat()}", headers=auth_cookie(boss)
+        )
+        assert missing.status_code == 404
+
+    async def test_withdrawing_needs_export_salary(self, db, client, make_worker, auth_cookie):
+        boss = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker")
+        later = today_kyiv() + timedelta(days=5)
+        await pay_rates.set_personal(db, person.id, Decimal(200), later, None, boss)
+        await db.commit()
+        res = await client.delete(
+            f"{PERSON.format(id=person.id)}/{later.isoformat()}", headers=auth_cookie(foreman)
+        )
+        assert res.status_code == 403
+        left = (
+            await db.execute(select(WorkerPayRate).where(WorkerPayRate.worker_id == person.id))
+        ).scalar_one()
+        assert left.valid_from == later
+
+
+class TestTheOverrideField:
+    async def test_a_bad_amount_is_a_422_naming_the_field(
+        self, client, make_worker, auth_cookie, worked
+    ):
+        boss = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="packer")
+        day = today_kyiv() - timedelta(days=1)
+        await worked(foreman, person, day)
+
+        for typed in ("200.555", "0", "-5"):
+            res = await client.post(
+                PAY.format(id=person.id),
+                json={"work_dates": [day.isoformat()], "rate_override": typed},
+                headers=auth_cookie(boss),
+            )
+            assert res.status_code == 422, typed
+            assert "Інша сума для цих днів" in res.text
+            assert "не більше двох знаків після коми" in res.text
+
+
+class TestAVoidedReceiptPaidAgain:
+    async def test_the_new_lines_are_priced_by_todays_rule(
+        self, db, client, make_worker, auth_cookie, worked, pay_rate
+    ):
+        boss = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        person = await make_worker("worker", specialization="solderer", full_name="Двічі Оплачений")
+        day = today_kyiv() - timedelta(days=2)
+        await worked(foreman, person, day)
+        await _move_seed_back(db, await pay_rate(high=True), day)
+        await db.commit()
+
+        dates = {"work_dates": [day.isoformat()]}
+        paid = await client.post(PAY.format(id=person.id), json=dates, headers=auth_cookie(boss))
+        assert paid.status_code == 200, paid.text
+        # The rule changes after the receipt: a personal amount from that day.
+        await pay_rates.set_personal(db, person.id, Decimal(200), day, None, boss)
+        await db.commit()
+        voided = await client.delete(
+            f"/api/v1/director/payments/payout/{paid.json()['payout_id']}",
+            headers=auth_cookie(boss),
+        )
+        assert voided.status_code == 200, voided.text
+
+        again = await client.post(PAY.format(id=person.id), json=dates, headers=auth_cookie(boss))
+        assert again.status_code == 200, again.text
+        assert again.json()["total_amount"] == 8 * 200
+
+        lines = (
+            await db.execute(
+                select(PaidDay.rate_amount, PaidDay.rate_label, PaidDay.voided_at.isnot(None))
+                .where(PaidDay.worker_id == person.id)
+                .order_by(PaidDay.id)
+            )
+        ).all()
+        assert [tuple(row) for row in lines] == [
+            (Decimal("180.00"), "Висока", True),
+            (Decimal("200.00"), "особиста", False),
+        ]
+
+
+class TestTheCabinet:
+    async def test_the_worker_sees_his_own_rate_and_nothing_of_another(
+        self, db, client, make_worker, auth_cookie, worked
+    ):
+        boss = await make_worker("super_admin")
+        foreman = await make_worker("sub_admin")
+        me = await make_worker("worker", specialization="packer", full_name="Мій Кабінет")
+        other = await make_worker("worker", specialization="packer", full_name="Чужий Сусід")
+        day = today_kyiv() - timedelta(days=1)
+        for person in (me, other):
+            await worked(foreman, person, day)
+        await pay_rates.set_personal(db, me.id, Decimal(210), day, None, boss)
+        await pay_rates.set_personal(db, other.id, Decimal(777), day, None, boss)
+        await db.commit()
+
+        res = await client.get(
+            MY_PAY, params={"month": today_kyiv().isoformat()}, headers=auth_cookie(me)
+        )
+        assert res.status_code == 200, res.text
+        data = res.json()["data"]
+        mine = {"amount": 210, "label": "особиста", "source": "personal"}
+        assert data["worker"]["id"] == me.id
+        assert data["rate_now"] == mine
+        assert [d["rate"] for d in data["unpaid"]] == [mine]
+        assert [d["rate"] for d in data["days"]] == [mine]
+        assert "Чужий Сусід" not in res.text
+        assert "777" not in res.text
+
+
+class TestTheStamp:
+    async def test_two_runs_give_the_same_sentence_in_id_order(
+        self, db, client, make_worker, auth_cookie, pay_rate
+    ):
+        """A rename rewrites the row, and Postgres may then return it last unless
+        the query says otherwise; the stamp must not follow the heap."""
+        from services.director_salary import _pricing_note
+
+        boss = await make_worker("super_admin")
+        high = await pay_rate(high=True)
+        renamed = await client.patch(
+            f"{RATES}/{high}", json={"label": "Висока нова"}, headers=auth_cookie(boss)
+        )
+        assert renamed.status_code == 200, renamed.text
+        day = today_kyiv()
+
+        first = await pay_rates.load_pricing(db, None, day)
+        second = await pay_rates.load_pricing(db, None, day)
+        assert list(first.labels) == sorted(first.labels)
+        assert await _pricing_note(db, first, day, day, 0) == await _pricing_note(
+            db, second, day, day, 0
+        )
+
+    async def test_the_note_names_each_change_once_and_the_default_by_its_name(self, db, pay_rate):
+        """«Висока 180 ₴/год, з 16.10 — 180 ₴/год, з 17.10 — 200 ₴/год» repeated
+        the starting amount; «типова» sat among the posts as if it were one."""
+        from services.director_salary import _pricing_note
+
+        start = today_kyiv() - timedelta(days=10)
+        first, raised = start + timedelta(days=5), start + timedelta(days=6)
+        for rate_id, rows in (
+            (await pay_rate(high=True), ((first, 180), (raised, 200))),
+            (await pay_rate(high=False), ((first, 150),)),
+        ):
+            for row in (
+                (await db.execute(select(PayRateAmount).where(PayRateAmount.rate_id == rate_id)))
+                .scalars()
+                .all()
+            ):
+                await db.delete(row)
+            await db.flush()
+            for valid_from, amount in rows:
+                db.add(
+                    PayRateAmount(rate_id=rate_id, amount=Decimal(amount), valid_from=valid_from)
+                )
+        await db.flush()
+
+        pricing = await pay_rates.load_pricing(db, None, start + timedelta(days=9))
+        note = await _pricing_note(db, pricing, start, start + timedelta(days=9), 0)
+        assert (
+            f"Висока {per_hour(Decimal(180))}, з {raised:%d.%m.%Y} — {per_hour(Decimal(200))} ("
+            in note
+        )
+        assert f"з {first:%d.%m.%Y}" not in note
+        assert f"Звичайна (типова) {per_hour(Decimal(150))}" in note
+        assert ", типова" not in note

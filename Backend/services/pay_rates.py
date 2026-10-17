@@ -178,7 +178,9 @@ async def load_pricing(
     the workbook); `last` drops entries that start after the window.
     """
     settings = await payroll_settings(db)
-    rates = (await db.execute(select(PayRate.id, PayRate.label_uk))).all()
+    # By id: the workbook's stamp walks `labels` in this order, and two runs
+    # over the same list must print the same sentence.
+    rates = (await db.execute(select(PayRate.id, PayRate.label_uk).order_by(PayRate.id))).all()
     amounts: dict[int, list[tuple[date, Decimal]]] = {}
     for row in (
         await db.execute(
@@ -562,8 +564,12 @@ async def make_default(db: AsyncSession, rate_id: int, actor: Worker) -> dict:
 
 
 async def assert_live_rate(db: AsyncSession, rate_id: int) -> PayRate:
-    """The rate a post is being put on: it must exist and not be retired."""
-    rate = await _rate(db, rate_id)
+    """The rate a post is being put on: it must exist and not be retired.
+
+    Locked, as `retire_rate` locks it: otherwise a post could be moved onto a
+    rate in the same instant it is retired, and both transactions would pass.
+    """
+    rate = await _rate(db, rate_id, lock=True)
     if rate.retired_at is not None:
         raise ConflictError(
             f"Ставку «{rate.label_uk}» списано — оберіть іншу або спершу поверніть її"
@@ -642,6 +648,35 @@ async def worker_rate(db: AsyncSession, worker_id: int) -> dict:
     }
 
 
+def _personal_text(amount: Decimal | None) -> str:
+    return per_hour(amount) if amount is not None else "за посадою"
+
+
+async def _personal_entries(db: AsyncSession, worker_id: int) -> list[WorkerPayRate]:
+    """The person's entries oldest first, locked: two writers serialise on them."""
+    return list(
+        (
+            await db.execute(
+                select(WorkerPayRate)
+                .where(WorkerPayRate.worker_id == worker_id)
+                .order_by(WorkerPayRate.valid_from)
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _record_personal(db: AsyncSession, worker: Worker, actor: Worker, text: str) -> None:
+    _journal(db, actor, text)
+    # «payout»: the line names money, and that code is the one the journal's
+    # reader withholds from a caller without EXPORT_SALARY.
+    worker_journal.record(
+        db, worker_id=worker.id, actor_name=actor.full_name, action_type="payout", details=text
+    )
+
+
 async def set_personal(
     db: AsyncSession,
     worker_id: int,
@@ -650,22 +685,17 @@ async def set_personal(
     note: str | None,
     actor: Worker,
 ) -> dict:
-    """A personal amount from a date, or (None) the return to the post's rate."""
+    """A personal amount from a date, or (None) the return to the post's rate.
+
+    An entry that has not started yet is replaced by a new one on its date —
+    decision 1's rule for a rate's amounts, applied to a person's: a typo in
+    a future entry must not pay its first day. A started entry is history.
+    """
     worker = await _worker(db, worker_id)
     value = _check_amount(amount) if amount is not None else None
-    entries = list(
-        (
-            await db.execute(
-                select(WorkerPayRate)
-                .where(WorkerPayRate.worker_id == worker.id)
-                .order_by(WorkerPayRate.valid_from)
-                .with_for_update()
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if any(entry.valid_from == valid_from for entry in entries):
+    entries = await _personal_entries(db, worker.id)
+    same_day = next((entry for entry in entries if entry.valid_from == valid_from), None)
+    if same_day is not None and valid_from <= today_kyiv():
         raise ConflictError("На цю дату особиста ставка вже задана")
     earlier = [entry.amount for entry in entries if entry.valid_from < valid_from]
     was = earlier[-1] if earlier else None
@@ -677,25 +707,57 @@ async def set_personal(
         raise ConflictError(f"Особиста ставка на {valid_from:%d.%m.%Y} уже {per_hour(value)}")
 
     clean_note = " ".join((note or "").split()) or None
-    db.add(
-        WorkerPayRate(
-            worker_id=worker.id,
-            amount=value,
-            valid_from=valid_from,
-            note=clean_note,
-            set_by_id=actor.id,
-            set_by_name=actor.full_name,
+    replaced = None
+    if same_day is not None:
+        replaced = _personal_text(same_day.amount)
+        same_day.amount = value
+        same_day.note = clean_note
+        same_day.set_at = now_kyiv()
+        same_day.set_by_id = actor.id
+        same_day.set_by_name = actor.full_name
+    else:
+        db.add(
+            WorkerPayRate(
+                worker_id=worker.id,
+                amount=value,
+                valid_from=valid_from,
+                note=clean_note,
+                set_by_id=actor.id,
+                set_by_name=actor.full_name,
+            )
         )
+    text = (
+        f"Особиста ставка {worker.full_name}: {_personal_text(was)} → {_personal_text(value)}"
+        f" з {valid_from:%d.%m.%Y}"
     )
-    before = per_hour(was) if was is not None else "за посадою"
-    after = per_hour(value) if value is not None else "за посадою"
-    text = f"Особиста ставка {worker.full_name}: {before} → {after} з {valid_from:%d.%m.%Y}"
     if clean_note:
         text += f" ({clean_note})"
-    _journal(db, actor, text)
-    # «payout»: the line names money, and that code is the one the journal's
-    # reader withholds from a caller without EXPORT_SALARY.
-    worker_journal.record(
-        db, worker_id=worker.id, actor_name=actor.full_name, action_type="payout", details=text
-    )
+    if replaced is not None:
+        text += f"; замінено запис {replaced}, що ще не діяв"
+    _record_personal(db, worker, actor, text)
     return {"worker_id": worker.id, "amount": value, "valid_from": valid_from.isoformat()}
+
+
+async def withdraw_personal(
+    db: AsyncSession, worker_id: int, valid_from: date, actor: Worker
+) -> dict:
+    """Withdraw a personal entry that has not started yet; a started one is history."""
+    worker = await _worker(db, worker_id)
+    entries = await _personal_entries(db, worker.id)
+    entry = next((row for row in entries if row.valid_from == valid_from), None)
+    if entry is None:
+        raise NotFoundError(f"Особистого запису з {valid_from:%d.%m.%Y} у цієї людини немає")
+    if valid_from <= today_kyiv():
+        raise ConflictError(
+            f"Запис з {valid_from:%d.%m.%Y} уже діє — задайте нову ставку з іншої дати"
+        )
+    shown = _personal_text(entry.amount)
+    await db.delete(entry)
+    _record_personal(
+        db,
+        worker,
+        actor,
+        f"Особиста ставка {worker.full_name}: запис {shown} з {valid_from:%d.%m.%Y}"
+        " скасовано — не почав діяти",
+    )
+    return {"worker_id": worker.id, "valid_from": valid_from.isoformat()}

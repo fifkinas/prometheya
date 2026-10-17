@@ -71,10 +71,10 @@ function renderPanel(onOpenPerson?: (person: { id: number; name: string }) => vo
     return render(<SalaryRatesPanel {...(onOpenPerson ? { onOpenPerson } : {})} />, { wrapper });
 }
 
-/** The table body of one rate: its data row and its actions row. */
+/** One rate's line: its figures and its actions. */
 const rateBody = async (name: string) => {
     const cell = await screen.findByText(name);
-    return within(cell.closest('tbody')!);
+    return within(cell.closest('li')!);
 };
 
 beforeEach(() => {
@@ -136,7 +136,9 @@ describe('SalaryRatesPanel — the list «Щ»', () => {
         renderPanel();
 
         const high = await rateBody('Висока');
-        await userEvent.click(high.getByRole('button', { name: 'скасувати' }));
+        await userEvent.click(
+            high.getByRole('button', { name: /^Скасувати суму 190\s₴\/год з 01\.11\.2026$/ }),
+        );
 
         await waitFor(() =>
             expect(directorApi.withdrawPayRateAmount).toHaveBeenCalledWith(1, '2026-11-01'),

@@ -18,9 +18,12 @@ type Editing = null | 'personal' | 'post';
  * «Ставка» — the top of a person's «Оплати» («Щ», decision 7).
  *
  * What an hour of this person costs today and why: the post's rate, or a
- * personal amount that stands in for it from a date. Every entry stays as
+ * personal amount that stands in for it from a date. A started entry stays as
  * history — a personal rate is ended by an entry «за посадою», never by
- * deleting it — because receipts and workbooks were priced by it.
+ * deleting it — because receipts and workbooks were priced by it. An entry
+ * that has not started yet priced nothing, so the history offers
+ * «Скасувати запис» beside it (reversible: it can simply be set again, so no
+ * confirm).
  *
  * The forms are inline, not dialogs: two or three fields under the line they
  * change. A refusal is the server's sentence, shown as it came:
@@ -59,6 +62,17 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
         onError: (error: Error) => toast.error(error.message, 6000),
     });
 
+    const withdraw = useMutation({
+        mutationFn: (validFrom: string) => staffApi.withdrawWorkerPayRate(workerId, validFrom),
+        onSuccess: (_res, validFrom) => {
+            toast.success(`Скасовано запис з ${formatFullDate(validFrom)}, що ще не діяв`);
+            // The person's block sits under the list's key; a future entry
+            // priced no day, so the payments need no refresh.
+            void queryClient.invalidateQueries({ queryKey: directorKeys.payRates() });
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
     if (query.isLoading) {
         return <p className="text-sm text-ink-muted">Ставка: завантаження…</p>;
     }
@@ -74,6 +88,7 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
     }
 
     const rate: WorkerPayRate = query.data;
+    const today = todayKyivISO();
     const typedAmount = Number(amount.replace(',', '.'));
     const amountUsable = amount.trim() !== '' && Number.isFinite(typedAmount) && typedAmount > 0;
 
@@ -95,11 +110,20 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
                 </span>
             </div>
             {rate.personal && (
-                <p className="text-xs text-ink-muted">
-                    Ставка посади — {rate.post.label} {perHour(rate.post.amount)}
-                    {rate.personal.set_by_name ? `; задав ${rate.personal.set_by_name}` : ''}
-                    {rate.personal.note ? `; ${rate.personal.note}` : ''}
-                </p>
+                // Two sentences: the post's rate is a fact of the list with no
+                // author here; the author, date and note belong to the
+                // personal entry, which is what this person set.
+                <div className="flex flex-col gap-0.5 text-xs text-ink-muted">
+                    <p>
+                        Ставка посади — {rate.post.label} {perHour(rate.post.amount)}.
+                    </p>
+                    <p>
+                        Особиста ставка {perHour(rate.now.amount)} діє з{' '}
+                        {formatFullDate(rate.personal.valid_from)}
+                        {rate.personal.set_by_name ? `, задав ${rate.personal.set_by_name}` : ''}
+                        {rate.personal.note ? ` — ${rate.personal.note}` : ''}.
+                    </p>
+                </div>
             )}
             {rate.next && (
                 <p className="text-xs text-ink">
@@ -229,18 +253,41 @@ export default function PersonPayRate({ workerId }: PersonPayRateProps) {
                         Історія ставки ({rate.history.length})
                     </summary>
                     <ul className="mt-2 flex flex-col gap-1">
-                        {rate.history.map((entry) => (
-                            <li key={entry.id}>
-                                з {formatFullDate(entry.valid_from)} —{' '}
-                                <span className="font-semibold">
-                                    {entry.amount === null
-                                        ? 'за посадою'
-                                        : `особиста ${perHour(entry.amount)}`}
-                                </span>
-                                {entry.set_by_name ? `, задав ${entry.set_by_name}` : ''}
-                                {entry.note ? ` (${entry.note})` : ''}
-                            </li>
-                        ))}
+                        {rate.history.map((entry) =>
+                            // ISO dates compare as strings; Kyiv's today, as the server's.
+                            entry.valid_from > today ? (
+                                <li key={entry.id} className="flex flex-wrap items-baseline gap-2">
+                                    <span>
+                                        з {formatFullDate(entry.valid_from)} —{' '}
+                                        <span className="font-semibold">
+                                            {entry.amount === null
+                                                ? 'за посадою'
+                                                : perHour(entry.amount)}
+                                        </span>{' '}
+                                        · ще не діє
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className="text-accent-text underline disabled:opacity-50"
+                                        disabled={withdraw.isPending}
+                                        onClick={() => withdraw.mutate(entry.valid_from)}
+                                    >
+                                        Скасувати запис
+                                    </button>
+                                </li>
+                            ) : (
+                                <li key={entry.id}>
+                                    з {formatFullDate(entry.valid_from)} —{' '}
+                                    <span className="font-semibold">
+                                        {entry.amount === null
+                                            ? 'за посадою'
+                                            : `особиста ${perHour(entry.amount)}`}
+                                    </span>
+                                    {entry.set_by_name ? `, задав ${entry.set_by_name}` : ''}
+                                    {entry.note ? ` (${entry.note})` : ''}
+                                </li>
+                            ),
+                        )}
                     </ul>
                 </details>
             )}

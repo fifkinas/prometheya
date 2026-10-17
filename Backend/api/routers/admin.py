@@ -1167,6 +1167,22 @@ async def set_worker_pay_rate(
     return {"status": "success", "data": data}
 
 
+@router.delete(
+    "/worker/{worker_id}/pay-rate/{valid_from}",
+    dependencies=[Depends(RateLimit("payroll_rates", limit=30, window=600))],
+)
+async def withdraw_worker_pay_rate(
+    worker_id: int,
+    valid_from: date,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """«Скасувати запис» — a personal entry that has not started yet; a started one is 409."""
+    data = await pay_rates.withdraw_personal(db, worker_id, valid_from, current_user)
+    await db.commit()
+    return {"status": "success", "data": data}
+
+
 @router.post("/worker/{worker_id}/rights/apply-post-base")
 async def apply_worker_post_base(
     worker_id: int,

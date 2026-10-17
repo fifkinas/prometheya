@@ -19,6 +19,10 @@ interface SalaryRatesPanelProps {
 /** The one inline form open on the card: a row's amount or name, or a new rate. */
 type Editing = { kind: 'amount' | 'rename'; rateId: number } | { kind: 'add' } | null;
 
+/** The columns of a rate's line from md: up; below it each rate is a card. */
+const RATE_COLUMNS =
+    'md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_7rem_minmax(0,2fr)_4rem] md:gap-x-3';
+
 /** A typed price, or null when the field holds no positive number. */
 function typedPrice(text: string): number | null {
     if (text.trim() === '') return null;
@@ -254,33 +258,38 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                             У списку немає жодної діючої ставки — додайте першу нижче.
                         </p>
                     ) : (
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[40rem] text-sm">
-                                <thead>
-                                    <tr className="border-b border-line text-left text-xs text-ink-muted">
-                                        <th className="py-2 pr-3 font-semibold">Назва</th>
-                                        <th className="py-2 pr-3 font-semibold">
-                                            Зараз, {PER_HOUR}
-                                        </th>
-                                        <th className="py-2 pr-3 font-semibold">Діє з</th>
-                                        <th className="py-2 pr-3 font-semibold">Посади</th>
-                                        <th className="py-2 pr-3 text-right font-semibold">
-                                            Людей
-                                        </th>
-                                    </tr>
-                                </thead>
+                        // A card per rate on a phone, a table's columns from
+                        // md: — five columns did not fit 375 px without a
+                        // sideways scroll that hid «Списати» and the posts.
+                        <div className="flex flex-col">
+                            <div
+                                aria-hidden="true"
+                                className={`hidden border-b border-line py-2 text-xs font-semibold text-ink-muted md:grid ${RATE_COLUMNS}`}
+                            >
+                                <span>Назва</span>
+                                <span>Зараз, {PER_HOUR}</span>
+                                <span>Діє з</span>
+                                <span>Посади</span>
+                                <span className="text-right">Людей</span>
+                            </div>
+                            <ul className="flex flex-col">
                                 {live.map((row) => (
-                                    <tbody key={row.id} className="border-b border-line">
-                                        <tr className="align-top">
-                                            <td className="py-2 pr-3 font-semibold">
+                                    <li key={row.id} className="border-b border-line py-2">
+                                        <div
+                                            className={`grid grid-cols-2 gap-x-3 gap-y-1 text-sm md:items-start ${RATE_COLUMNS}`}
+                                        >
+                                            <div className="col-span-2 font-semibold md:col-span-1">
                                                 {row.label}
                                                 {row.is_default && (
                                                     <span className="ml-2 text-xs font-normal text-ink-muted">
                                                         типова
                                                     </span>
                                                 )}
-                                            </td>
-                                            <td className="py-2 pr-3">
+                                            </div>
+                                            <div>
+                                                <span className="block text-xs text-ink-muted md:hidden">
+                                                    Зараз
+                                                </span>
                                                 <span className="font-semibold">
                                                     {row.amount_now === null
                                                         ? '—'
@@ -293,6 +302,7 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                         <button
                                                             type="button"
                                                             className="text-ink-muted underline"
+                                                            aria-label={`Скасувати суму ${perHour(row.next.amount)} з ${formatFullDate(row.next.valid_from)}`}
                                                             disabled={busy}
                                                             onClick={() =>
                                                                 withdraw.mutate({
@@ -306,93 +316,104 @@ export default function SalaryRatesPanel({ onOpenPerson }: SalaryRatesPanelProps
                                                         </button>
                                                     </span>
                                                 )}
-                                            </td>
-                                            <td className="py-2 pr-3 whitespace-nowrap">
-                                                {row.valid_from_now
-                                                    ? formatFullDate(row.valid_from_now)
-                                                    : '—'}
-                                            </td>
-                                            <td className="py-2 pr-3">
-                                                {row.posts.length > 0
-                                                    ? row.posts.map((p) => p.label).join(', ')
-                                                    : '—'}
-                                            </td>
-                                            <td className="py-2 pr-3 text-right">{row.people}</td>
-                                        </tr>
-                                        <tr>
-                                            <td colSpan={5} className="pb-3">
-                                                {editing?.kind === 'amount' &&
-                                                editing.rateId === row.id ? (
-                                                    amountForm(row)
-                                                ) : editing?.kind === 'rename' &&
-                                                  editing.rateId === row.id ? (
-                                                    renameForm(row)
-                                                ) : (
-                                                    <div className="flex flex-wrap gap-2">
-                                                        <Button
-                                                            variant="secondary"
-                                                            size="sm"
-                                                            disabled={busy}
-                                                            onClick={() =>
-                                                                open({
-                                                                    kind: 'amount',
+                                            </div>
+                                            <div>
+                                                <span className="block text-xs text-ink-muted md:hidden">
+                                                    Діє з
+                                                </span>
+                                                <span className="whitespace-nowrap">
+                                                    {row.valid_from_now
+                                                        ? formatFullDate(row.valid_from_now)
+                                                        : '—'}
+                                                </span>
+                                            </div>
+                                            <div className="min-w-0">
+                                                <span className="block text-xs text-ink-muted md:hidden">
+                                                    Посади
+                                                </span>
+                                                <span className="break-words">
+                                                    {row.posts.length > 0
+                                                        ? row.posts.map((p) => p.label).join(', ')
+                                                        : '—'}
+                                                </span>
+                                            </div>
+                                            <div className="md:text-right">
+                                                <span className="block text-xs text-ink-muted md:hidden">
+                                                    Людей
+                                                </span>
+                                                <span>{row.people}</span>
+                                            </div>
+                                        </div>
+                                        <div className="mt-2">
+                                            {editing?.kind === 'amount' &&
+                                            editing.rateId === row.id ? (
+                                                amountForm(row)
+                                            ) : editing?.kind === 'rename' &&
+                                              editing.rateId === row.id ? (
+                                                renameForm(row)
+                                            ) : (
+                                                <div className="flex flex-wrap gap-2">
+                                                    <Button
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        disabled={busy}
+                                                        onClick={() =>
+                                                            open({
+                                                                kind: 'amount',
+                                                                rateId: row.id,
+                                                            })
+                                                        }
+                                                    >
+                                                        Змінити суму
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        disabled={busy}
+                                                        onClick={() =>
+                                                            open(
+                                                                {
+                                                                    kind: 'rename',
                                                                     rateId: row.id,
-                                                                })
-                                                            }
-                                                        >
-                                                            Змінити суму
-                                                        </Button>
+                                                                },
+                                                                row,
+                                                            )
+                                                        }
+                                                    >
+                                                        Перейменувати
+                                                    </Button>
+                                                    {!row.is_default && (
                                                         <Button
                                                             variant="ghost"
                                                             size="sm"
                                                             disabled={busy}
-                                                            onClick={() =>
-                                                                open(
-                                                                    {
-                                                                        kind: 'rename',
-                                                                        rateId: row.id,
-                                                                    },
-                                                                    row,
-                                                                )
-                                                            }
+                                                            onClick={() => makeDefault.mutate(row)}
                                                         >
-                                                            Перейменувати
+                                                            Зробити типовою
                                                         </Button>
-                                                        {!row.is_default && (
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                disabled={busy}
-                                                                onClick={() =>
-                                                                    makeDefault.mutate(row)
-                                                                }
-                                                            >
-                                                                Зробити типовою
-                                                            </Button>
-                                                        )}
-                                                        <Button
-                                                            variant="outline"
-                                                            size="sm"
-                                                            disabled={busy}
-                                                            onClick={() => retire.mutate(row)}
-                                                        >
-                                                            Списати
-                                                        </Button>
-                                                    </div>
-                                                )}
-                                                {refusal?.rateId === row.id && (
-                                                    <p
-                                                        role="alert"
-                                                        className="mt-2 text-xs font-semibold text-danger"
+                                                    )}
+                                                    <Button
+                                                        variant="outline"
+                                                        size="sm"
+                                                        disabled={busy}
+                                                        onClick={() => retire.mutate(row)}
                                                     >
-                                                        {refusal.text}
-                                                    </p>
-                                                )}
-                                            </td>
-                                        </tr>
-                                    </tbody>
+                                                        Списати
+                                                    </Button>
+                                                </div>
+                                            )}
+                                            {refusal?.rateId === row.id && (
+                                                <p
+                                                    role="alert"
+                                                    className="mt-2 text-xs font-semibold text-danger"
+                                                >
+                                                    {refusal.text}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </li>
                                 ))}
-                            </table>
+                            </ul>
                         </div>
                     )}
 

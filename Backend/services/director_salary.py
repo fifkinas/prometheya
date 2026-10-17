@@ -17,7 +17,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.money import PER_HOUR, per_hour
-from core.timeutils import now_kyiv
+from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
     SalaryReportRun,
     Specialization,
@@ -206,11 +206,18 @@ def _people_word(count: int) -> str:
 
 
 def _amounts_in_period(pricing: Pricing, rate_id: int, start: date, end: date) -> str:
-    """«180 ₴/год», or «180 ₴/год, з 01.11.2026 — 190 ₴/год» when it changed inside."""
-    parts = [per_hour(pricing.amount_of(rate_id, start))]
+    """«180 ₴/год», or «180 ₴/год, з 01.11.2026 — 190 ₴/год» when it changed inside.
+
+    The amount in force at the start once, then only real changes: an entry
+    inside the period that repeats the amount before it (a period starting
+    before the rate's first entry, which prices at that entry) is no change.
+    """
+    in_force = pricing.amount_of(rate_id, start)
+    parts = [per_hour(in_force)]
     for valid_from, amount in pricing.amounts.get(rate_id, []):
-        if start < valid_from <= end:
+        if start < valid_from <= end and amount != in_force:
             parts.append(f"з {valid_from:%d.%m.%Y} — {per_hour(amount)}")
+            in_force = amount
     return ", ".join(parts)
 
 
@@ -239,12 +246,13 @@ async def _pricing_note(
     parts = []
     for rate_id in shown:
         names = on_rate.get(rate_id, [])
+        # «типова» after the name, as the rates panel writes it — not among the
+        # posts, where it read as one more post.
+        title = pricing.labels.get(rate_id, "")
         if rate_id == pricing.default_rate_id:
-            names = [*names, "типова"]
-        parts.append(
-            f"{pricing.labels.get(rate_id, '')} {_amounts_in_period(pricing, rate_id, start, end)}"
-            f" ({', '.join(names)})"
-        )
+            title += " (типова)"
+        on_posts = f" ({', '.join(names)})" if names else ""
+        parts.append(f"{title} {_amounts_in_period(pricing, rate_id, start, end)}{on_posts}")
     note = f"Ставки: {', '.join(parts)}"
     if personal_people:
         note += f"; особисті ставки: {personal_people} {_people_word(personal_people)}"
@@ -404,7 +412,9 @@ async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
             "id": run.id,
             "period_start": run.period_start.isoformat(),
             "period_end": run.period_end.isoformat(),
-            "generated_at": run.generated_at.isoformat(),
+            # In Kyiv, with its offset: the list reads the clock out of the
+            # string, so a UTC stamp showed 11:49 for a run made at 14:49.
+            "generated_at": to_kyiv(run.generated_at).isoformat(),
             # The name as it was, not a join: the person may be archived or
             # deleted by the time somebody reads this list.
             "generated_by": run.generated_by_name,
