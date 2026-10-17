@@ -13,6 +13,8 @@ board and on the hall alike.
 
 import copy
 import os
+import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, text
@@ -127,12 +129,17 @@ async def test_the_board_reads_as_an_empty_version_0_until_its_first_save(
     resp = await client.get(API, headers=auth_cookie(programmer))
 
     assert resp.status_code == 200, resp.text
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
     assert resp.json()["data"] == {
         "key": "personnel",
         "version": 0,
         "items": [],
         "updated_by_name": None,
         "updated_at": None,
+        # «Я-1»: the hall's scheme under every plan; no `live` on «Типовий план».
+        "scheme": {"version": hall.version, "items": hall.items},
     }
     assert await board_version(db) is None
 
@@ -552,3 +559,193 @@ async def test_a_day_is_behind_the_same_door(client, make_worker, auth_cookie, r
 
     assert resp.status_code == 403
     assert resp.json()["detail"] == BOARD_REFUSAL
+
+
+# --------------------------------------------------------------------------
+# «Я-1»: the scheme under the board, today's people, the cards pinned to it
+# --------------------------------------------------------------------------
+
+
+async def ya_table(db, *, active: bool = True):
+    from database.models import Workplace
+
+    row = Workplace(
+        code=f"y_{uuid.uuid4().hex[:10]}",
+        station_kind="soldering",
+        label_uk=f"Стіл {uuid.uuid4().hex[:4]}",
+        is_active=active,
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def ya_scheme(db, items: list[dict]) -> None:
+    row = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+    row.items = items
+    row.version += 1
+    await db.flush()
+
+
+def hall_table(item_id: str, x: int, y: int, **payload) -> dict:
+    return {
+        "id": item_id,
+        "kind": "workplace",
+        "x": x,
+        "y": y,
+        "w": 40,
+        "h": 40,
+        "z": 2,
+        "payload": payload,
+    }
+
+
+def desk(item_id: str = "wp-1", x: int = 1000, y: int = 1000, **payload) -> dict:
+    return {
+        "id": item_id,
+        "kind": "workplace",
+        "x": x,
+        "y": y,
+        "w": 200,
+        "h": 200,
+        "z": 0,
+        "payload": {"people": [], "posts": [], "note": None, **payload},
+    }
+
+
+async def test_today_s_plan_says_who_sits_where_now_and_other_plans_do_not(
+    client, db, make_worker, auth_cookie
+):
+    import services.production_service as production
+    from core.timeutils import today_kyiv
+
+    lead = await make_worker("shift_lead")
+    sitter = await make_worker("worker", full_name="Сидоренко Ольга")
+    table = await ya_table(db)
+    await production.bind_worker(db, sitter, table.code)
+    today = today_kyiv()
+
+    now = (await client.get(f"{API}?day={today.isoformat()}", headers=auth_cookie(lead))).json()
+    tomorrow = (
+        await client.get(
+            f"{API}?day={(today + timedelta(days=1)).isoformat()}", headers=auth_cookie(lead)
+        )
+    ).json()
+    default = (await client.get(API, headers=auth_cookie(lead))).json()
+
+    live = now["data"]["live"]
+    assert live[str(table.id)]["full_name"] == "Сидоренко Ольга"
+    assert live[str(table.id)]["since"]
+    assert "live" not in tomorrow["data"]
+    assert "live" not in default["data"]
+    assert "scheme" in tomorrow["data"]
+
+
+async def test_a_card_takes_its_box_from_the_scheme_on_save(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    on_scheme = await ya_table(db)
+    off_scheme = await ya_table(db)
+    await ya_scheme(db, [hall_table("h-1", 120, 240, workplace_id=on_scheme.id)])
+
+    resp = await client.put(
+        API,
+        json={
+            "version": 0,
+            "items": [
+                desk("wp-1", workplace_id=on_scheme.id),
+                desk("wp-2", x=1600, y=40, workplace_id=off_scheme.id),
+            ],
+        },
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    pinned, kept = resp.json()["data"]["items"]
+    assert (pinned["x"], pinned["y"], pinned["w"], pinned["h"]) == (120, 240, 40, 40)
+    # Off the scheme: the box it had, and its rule.
+    assert (kept["x"], kept["y"], kept["w"], kept["h"]) == (1600, 40, 200, 200)
+
+
+async def test_a_card_for_a_table_on_paper_is_kept_by_its_code(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    person_ = await make_worker("worker")
+    await ya_scheme(db, [hall_table("h-p", 80, 80, planned_code="p9_9", label_uk="Упаковка 9_9")])
+
+    resp = await client.put(
+        API,
+        json={"version": 0, "items": [desk(planned_code="p9_9", people=[person_.id])]},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    (stub,) = resp.json()["data"]["items"]
+    assert stub["payload"] == {
+        "planned_code": "p9_9",
+        "people": [person_.id],
+        "posts": [],
+        "note": None,
+    }
+    assert (stub["x"], stub["y"]) == (80, 80)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"workplace_id": 1, "planned_code": "p9_9"}, {}],
+    ids=["both", "neither"],
+)
+async def test_a_card_names_its_table_by_one_key_only(client, make_worker, auth_cookie, payload):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.put(
+        API, json={"version": 0, "items": [desk(**payload)]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == (
+        "Елемент №1 дошки має неправильну будову: стіл має або посилатися на стіл із бази, "
+        "або мати код заготовки."
+    )
+
+
+async def test_a_card_on_paper_follows_its_code_once_the_table_is_created(
+    client, db, make_worker, auth_cookie
+):
+    from database.models import Workplace
+
+    lead = await make_worker("shift_lead")
+    code = f"p_{uuid.uuid4().hex[:8]}"
+    first = await client.put(
+        API, json={"version": 0, "items": [desk(planned_code=code)]}, headers=auth_cookie(lead)
+    )
+    assert first.status_code == 200, first.text
+    row = Workplace(code=code, station_kind=None, label_uk="Упаковка нова", is_active=False)
+    db.add(row)
+    await db.flush()
+
+    resp = await client.put(
+        API, json={"version": 1, "items": [desk(planned_code=code)]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    # Re-keyed to the row, and the switched-off table is kept: the card was held.
+    assert resp.json()["data"]["items"][0]["payload"]["workplace_id"] == row.id
+
+
+async def test_one_code_on_paper_twice_is_refused(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.put(
+        API,
+        json={
+            "version": 0,
+            "items": [desk("wp-1", planned_code="p9_9"), desk("wp-2", planned_code="p9_9")],
+        },
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == "Заготовка «p9_9» стоїть на дошці двічі — залиште одну картку."

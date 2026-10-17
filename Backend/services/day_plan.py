@@ -10,9 +10,16 @@ it always has -- every table open to anyone («О-4»'s `allowed_posts` aside).
 
 A table on the board is an item of kind `workplace`. Its rule is explicit data
 on that card -- `people` (worker ids, up to three), `posts` (post codes) and a
-`note` -- and never the geometry: a card nudged two pixels must not silently
-unlock a table. The only thing read off the geometry is the label of the frame
-the card stands in, and that is for display alone.
+`note` -- and never the board's geometry: a card nudged two pixels must not
+silently unlock a table. A card for a table still on paper names it by
+`planned_code` and rules nothing: no station knows that table yet.
+
+The hall's scheme lies under every plan since «Я» (17.10.2026), and its zones
+carry `posts` of their own -- «Посади за замовчуванням». A table whose own
+card names nobody and no post takes the posts of the scheme's zone its hall
+box stands in (`zone_of`); the card's rule always wins over the zone's. The
+zone's label is the table's `frame_label`; the board's frame is read only for
+a table no zone holds.
 
 `bind_worker` asks `rule_for` on every seat. The answer is cached in Redis per
 (day, table) for thirty seconds and the whole cache is dropped on every save of
@@ -41,6 +48,8 @@ from core.schemas import post_label
 from database.models import CanvasDocument, Worker, WorkerPhoto
 
 DEFAULT_KEY = "personnel"
+# The hall's scheme (`canvas_service.HALL`), read here for its zones («Я-4»).
+HALL_KEY = "hall"
 DAY_PREFIX = "personnel_"
 CACHE_PREFIX = "day_plan:"
 CACHE_SECONDS = 30
@@ -58,11 +67,18 @@ class Rule:
     posts: list[str] = field(default_factory=list)
     note: str | None = None
     frame_label: str | None = None
+    # «Я-4»: the posts are the zone's default, not the card's own rule.
+    from_zone: bool = False
 
     @property
     def reserved(self) -> bool:
         """The plan names who may sit here; «Будь-хто» is not a reservation."""
         return bool(self.people or self.posts)
+
+    @property
+    def own(self) -> bool:
+        """The card itself names people or posts -- a reservation, not a zone's default."""
+        return self.reserved and not self.from_zone
 
 
 def day_key(day: date) -> str:
@@ -95,7 +111,7 @@ def day_of(key: str) -> date | None:
         return None
 
 
-def _inside(frame: dict[str, Any], item: dict[str, Any]) -> bool:
+def inside(frame: dict[str, Any], item: dict[str, Any]) -> bool:
     cx = item["x"] + item["w"] / 2
     cy = item["y"] + item["h"] / 2
     return bool(
@@ -103,10 +119,57 @@ def _inside(frame: dict[str, Any], item: dict[str, Any]) -> bool:
     )
 
 
-def rules_of(items: list[dict[str, Any]] | None) -> dict[int, Rule]:
-    """Every table card's rule in one document, by workplace id."""
+def zone_of(items: list[dict[str, Any]] | None, box: dict[str, Any]) -> dict[str, Any] | None:
+    """The scheme's zone a box's centre lies in, or None («Я-4»).
+
+    The topmost zone wins -- the highest `z`, and the later one in the list
+    within one `z` -- which is how the screens draw and group them
+    (`hallCodes.zoneAt`, `tableGroups`), so a table reads one zone everywhere.
+    """
+    best: tuple[int, int] | None = None
+    found: dict[str, Any] | None = None
+    for index, item in enumerate(items or []):
+        if not isinstance(item, dict) or item.get("kind") != "zone":
+            continue
+        if not inside(item, box):
+            continue
+        rank = (int(item.get("z") or 0), index)
+        if best is None or rank >= best:
+            best, found = rank, item
+    return found
+
+
+def _scheme_boxes(scheme: list[dict[str, Any]] | None) -> dict[int, dict[str, Any]]:
+    """Every table the scheme places, by workplace id: its hall item."""
+    boxes: dict[int, dict[str, Any]] = {}
+    for item in scheme or []:
+        if not isinstance(item, dict) or item.get("kind") != "workplace":
+            continue
+        workplace_id = (item.get("payload") or {}).get("workplace_id")
+        if isinstance(workplace_id, int):
+            boxes[workplace_id] = item
+    return boxes
+
+
+def _zone_words(zone: dict[str, Any] | None) -> tuple[str | None, list[str]]:
+    payload = (zone or {}).get("payload") or {}
+    posts = [p for p in payload.get("posts") or [] if isinstance(p, str)]
+    return payload.get("label") or None, posts
+
+
+def rules_of(
+    items: list[dict[str, Any]] | None, scheme: list[dict[str, Any]] | None = None
+) -> dict[int, Rule]:
+    """Every table's rule in one document over the scheme, by workplace id.
+
+    A table card gives its own rule, labelled with the scheme's zone it stands
+    in; a table without a card in a zone that names posts gets the zone's
+    posts. A table without a card in a zone without posts has no rule: it is
+    open, and saying nothing keeps a scheme save from signalling every table.
+    """
     items = [item for item in (items or []) if isinstance(item, dict)]
     frames = [item for item in items if item.get("kind") == "frame"]
+    boxes = _scheme_boxes(scheme)
     rules: dict[int, Rule] = {}
     for item in items:
         if item.get("kind") != "workplace":
@@ -115,38 +178,67 @@ def rules_of(items: list[dict[str, Any]] | None) -> dict[int, Rule]:
         workplace_id = payload.get("workplace_id")
         if not isinstance(workplace_id, int):
             continue
-        frame = next((f for f in frames if _inside(f, item)), None)
+        people = [p for p in payload.get("people") or [] if isinstance(p, int)]
+        posts = [p for p in payload.get("posts") or [] if isinstance(p, str)]
+        box = boxes.get(workplace_id)
+        zone = zone_of(scheme, box) if box is not None else None
+        zone_posts: list[str] = []
+        if zone is not None:
+            label, zone_posts = _zone_words(zone)
+        else:
+            frame = next((f for f in frames if inside(f, item)), None)
+            label = ((frame or {}).get("payload") or {}).get("label") or None
+        from_zone = not people and not posts and bool(zone_posts)
         rules[workplace_id] = Rule(
-            people=[p for p in payload.get("people") or [] if isinstance(p, int)],
-            posts=[p for p in payload.get("posts") or [] if isinstance(p, str)],
+            people=people,
+            posts=zone_posts if from_zone else posts,
             note=payload.get("note") or None,
-            frame_label=((frame or {}).get("payload") or {}).get("label") or None,
+            frame_label=label,
+            from_zone=from_zone,
         )
+    for workplace_id, box in boxes.items():
+        if workplace_id in rules:
+            continue
+        zone = zone_of(scheme, box)
+        if zone is None:
+            continue
+        label, zone_posts = _zone_words(zone)
+        if zone_posts:
+            rules[workplace_id] = Rule(posts=zone_posts, frame_label=label, from_zone=True)
     return rules
 
 
 async def effective_items(db: AsyncSession, day: date) -> tuple[str | None, list[dict[str, Any]]]:
     """The document the floor runs on that day: its own, else the default, else none."""
+    key, items, _scheme = await effective_plan(db, day)
+    return key, items
+
+
+async def effective_plan(
+    db: AsyncSession, day: date
+) -> tuple[str | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    """The day's document as `effective_items` reads it, and the hall's scheme, in one read."""
     wanted = day_key(day)
     rows = (
         await db.execute(
             select(CanvasDocument.doc_key, CanvasDocument.items).where(
-                CanvasDocument.doc_key.in_([wanted, DEFAULT_KEY])
+                CanvasDocument.doc_key.in_([wanted, DEFAULT_KEY, HALL_KEY])
             )
         )
     ).all()
     by_key = {str(key): items for key, items in rows}
+    scheme = list(by_key.get(HALL_KEY) or [])
     if wanted in by_key:
-        return wanted, list(by_key[wanted] or [])
+        return wanted, list(by_key[wanted] or []), scheme
     if DEFAULT_KEY in by_key:
-        return DEFAULT_KEY, list(by_key[DEFAULT_KEY] or [])
-    return None, []
+        return DEFAULT_KEY, list(by_key[DEFAULT_KEY] or []), scheme
+    return None, [], scheme
 
 
 async def rules_for_day(db: AsyncSession, day: date) -> dict[int, Rule]:
     """Every table's rule that day, read from the document (no cache: a list wants them all)."""
-    _key, items = await effective_items(db, day)
-    return rules_of(items)
+    _key, items, scheme = await effective_plan(db, day)
+    return rules_of(items, scheme)
 
 
 def _cache_key(day: date, workplace_id: int) -> str:
@@ -191,9 +283,14 @@ async def drop_cache() -> None:
         logger.warning("[DAY PLAN] Cache drop failed, rules expire in %ss: %s", CACHE_SECONDS, exc)
 
 
-def changed_tables(before: list[dict[str, Any]] | None, after: list[dict[str, Any]]) -> set[int]:
-    """The tables whose rule differs between two versions of one document."""
-    old, new = rules_of(before), rules_of(after)
+def changed_tables(
+    before: list[dict[str, Any]] | None,
+    after: list[dict[str, Any]],
+    scheme_before: list[dict[str, Any]] | None = None,
+    scheme_after: list[dict[str, Any]] | None = None,
+) -> set[int]:
+    """The tables whose rule differs between two versions of a plan, or of the scheme under it."""
+    old, new = rules_of(before, scheme_before), rules_of(after, scheme_after)
     return {wid for wid in old.keys() | new.keys() if old.get(wid) != new.get(wid)}
 
 
@@ -208,7 +305,8 @@ async def plan_block(db: AsyncSession, workplace_id: int, day: date) -> dict[str
     """What the station and the phone show about today's plan for one table, or None.
 
     None when the plan has no card for the table, or the card says «Будь-хто»
-    and carries no note: an open table says nothing.
+    and carries no note: an open table says nothing. A table whose zone names
+    posts says them, with the zone's label as `frame_label` («Я-4»).
     """
     rule = await rule_for(db, workplace_id, day)
     if rule is None or (not rule.reserved and not rule.note):

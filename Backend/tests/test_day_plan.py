@@ -799,3 +799,146 @@ async def test_the_tables_read_where_the_hall_puts_them(client, db, make_worker,
     assert rows[placed.id]["code"] == placed.code
     assert rows[loose.id]["hall"] is None and rows[loose.id]["is_active"] is False
     assert {"code": "welder", "label_uk": "Зварник"} in data["posts"]
+
+
+# --------------------------------------------------------------------------
+# «Я-4»: the zone's default posts, from the hall's scheme
+# --------------------------------------------------------------------------
+
+
+def zone(label: str, posts=(), *, x: int = 0, y: int = 0, w: int = 800, h: int = 400) -> dict:
+    return {
+        "id": "zone-1",
+        "kind": "zone",
+        "x": x,
+        "y": y,
+        "w": w,
+        "h": h,
+        "z": 0,
+        "payload": {"label": label, "letter": None, "posts": list(posts)},
+    }
+
+
+def on_scheme(workplace: Workplace, x: int = 40, y: int = 40) -> dict:
+    return {
+        "id": f"h-{workplace.id}",
+        "kind": "workplace",
+        "x": x,
+        "y": y,
+        "w": 40,
+        "h": 40,
+        "z": 1,
+        "payload": {"workplace_id": workplace.id},
+    }
+
+
+async def test_a_zone_s_posts_refuse_another_post_in_the_zone_s_name(db, make_worker):
+    solderer = await make_worker("worker", specialization="solderer")
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+
+    with pytest.raises(ConflictError) as refused:
+        await production.bind_worker(db, welder, table.code)
+
+    assert refused.value.code == "table_zone_posts"
+    assert refused.value.detail == (
+        "Зона «Пайка» сьогодні лише для: Паяльник — зверніться до керівника зміни"
+    )
+    assert (await production.bind_worker(db, solderer, table.code))["result"] == "bound"
+
+
+async def test_the_table_s_own_card_wins_over_its_zone(db, make_worker):
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+    await write_plan(db, "personnel", [card(table, posts=["welder"])])
+
+    assert (await production.bind_worker(db, welder, table.code))["result"] == "bound"
+
+
+async def test_o4_still_applies_before_the_zone(db, make_worker):
+    solderer = await make_worker("worker", specialization="solderer")
+    table = await make_table(db, allowed=["welder"])
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+
+    with pytest.raises(ConflictError) as refused:
+        await production.bind_worker(db, solderer, table.code)
+
+    assert "Бригадир може відкрити стіл" in refused.value.detail
+
+
+async def test_a_zone_rule_reserves_nobody_and_keeps_the_displace(db, make_worker):
+    """The zone says which trade, not who: a solderer still takes a solderer's place."""
+    first = await make_worker("worker", specialization="solderer")
+    second = await make_worker("worker", specialization="solderer")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+    await production.bind_worker(db, first, table.code)
+
+    answer = await production.bind_worker(db, second, table.code)
+
+    assert answer["result"] == "occupied"
+
+
+async def test_a_hall_save_drops_the_seat_cache(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка"), on_scheme(table)])
+    assert await day_plan.rule_for(db, table.id, today_kyiv()) is None  # cached: open
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+
+    resp = await client.put(
+        "/api/v1/production/hall",
+        json={"version": hall.version, "items": [zone("Пайка", ["solderer"]), on_scheme(table)]},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    rule = await day_plan.rule_for(db, table.id, today_kyiv())
+    assert rule is not None and rule.posts == ["solderer"] and rule.from_zone
+    with pytest.raises(ConflictError):
+        await production.bind_worker(db, welder, table.code)
+
+
+async def test_the_frame_label_is_the_zone_s_then_the_board_frame_s(db, make_worker):
+    in_zone = await make_table(db)
+    no_zone = await make_table(db)
+    frame = {
+        "id": "f-1",
+        "kind": "frame",
+        "x": 0,
+        "y": 0,
+        "w": 4000,
+        "h": 4000,
+        "z": 0,
+        "payload": {"label": "Рамка"},
+    }
+    scheme = [zone("Пайка"), on_scheme(in_zone), on_scheme(no_zone, x=2000, y=2000)]
+    items = [
+        frame,
+        card(in_zone, note="a"),
+        card(no_zone, note="b", item_id="wp-b", x=2000, y=2000),
+    ]
+
+    rules = day_plan.rules_of(items, scheme)
+
+    assert rules[in_zone.id].frame_label == "Пайка"
+    assert rules[no_zone.id].frame_label == "Рамка"
+    assert canvas_service.zone_of(scheme, on_scheme(in_zone))["payload"]["label"] == "Пайка"
+    assert canvas_service.zone_of(scheme, on_scheme(no_zone, x=2000, y=2000)) is None
+
+
+async def test_the_station_reads_the_zone_s_posts_in_the_plan_block(db, make_worker):
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+
+    block = await day_plan.plan_block(db, table.id, today_kyiv())
+
+    assert block is not None
+    assert block["posts"] == ["Паяльник"]
+    assert block["frame_label"] == "Пайка"
+    assert block["people"] == []

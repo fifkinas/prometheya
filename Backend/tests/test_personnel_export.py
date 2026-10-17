@@ -218,3 +218,83 @@ async def test_below_rank_5_the_workbook_is_refused(client, make_worker, auth_co
 
     assert resp.status_code == 403
     assert resp.json()["detail"] == BOARD_REFUSAL
+
+
+async def test_the_zone_column_reads_the_scheme_and_a_card_on_paper_is_listed_by_its_code(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-1», «Я-4»: the scheme's zone first, the board's frame after; «(заготовка)»."""
+    lead = await make_worker("shift_lead")
+    placed = await make_worker("worker", full_name="Зонний Павло", specialization="solderer")
+    planned = await make_worker("worker", full_name="Майбутній Степан", specialization="welder")
+    in_zone = await make_table(db)
+    free_in_zone = await make_table(db)
+    scheme = [
+        {
+            "id": "zone-w",
+            "kind": "zone",
+            "x": 3000,
+            "y": 3000,
+            "w": 800,
+            "h": 400,
+            "z": 0,
+            "payload": {"label": "Зварка", "letter": "w", "posts": []},
+        },
+        {
+            "id": "h-1",
+            "kind": "workplace",
+            "x": 3040,
+            "y": 3040,
+            "w": 40,
+            "h": 40,
+            "z": 1,
+            "payload": {"workplace_id": in_zone.id},
+        },
+        {
+            "id": "h-2",
+            "kind": "workplace",
+            "x": 3120,
+            "y": 3040,
+            "w": 40,
+            "h": 40,
+            "z": 1,
+            "payload": {"workplace_id": free_in_zone.id},
+        },
+        {
+            "id": "h-p",
+            "kind": "workplace",
+            "x": 3200,
+            "y": 3040,
+            "w": 40,
+            "h": 40,
+            "z": 1,
+            "payload": {"planned_code": "w9_9", "label_uk": "Зварка 9_9", "station_kind": None},
+        },
+    ]
+    await write_plan(db, "hall", scheme)
+    stub = {
+        "id": "wp-stub",
+        "kind": "workplace",
+        "x": 3200,
+        "y": 3040,
+        "w": 40,
+        "h": 40,
+        "z": 1,
+        "payload": {"planned_code": "w9_9", "people": [planned.id], "posts": [], "note": None},
+    }
+    # The card stands inside the board's frame too: the scheme's zone wins.
+    await write_plan(
+        db,
+        day_plan.day_key(DAY),
+        [FRAME, card(in_zone, people=[placed], x=100, y=100), stub],
+    )
+
+    _resp, book = await fetch(client, auth_cookie(lead), DAY.isoformat())
+
+    rows = [row[1:5] for row in rows_of(book["План 14.03.2031"])]
+    assert ["Зварка", in_zone.label_uk, in_zone.code, "Зонний Павло"] in rows
+    assert ["Зварка", "Зварка 9_9", "w9_9 (заготовка)", "Майбутній Степан"] in rows
+    unplaced = [row[1] for row in rows_of(book["Без стола"])]
+    assert "Майбутній Степан" not in unplaced
+    free = [row[1:] for row in rows_of(book["Вільні столи"])]
+    assert [free_in_zone.label_uk, free_in_zone.code, "Зварка"] in free

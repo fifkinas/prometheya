@@ -11,10 +11,13 @@ they used to keep in their own Excel sheet. Three sheets:
   names nobody and no post.
 
 The document is the one the board shows for that day: the day's own, else
-«Типовий план» (`canvas_service.load_document`). The zone is the label of the
-frame the card's centre lies in -- `day_plan.rules_of` computes it the way the
-board draws it (`insideFrame`). The roster is the board's picker: on the books,
-not an outside partner, not hidden from every roster.
+«Типовий план» (`canvas_service.load_document`). The zone is the scheme's zone
+the table stands in on the hall, else the label of the board frame the card's
+centre lies in -- `day_plan.rules_of` reads both («Я-4»); a zone's default
+posts put no table on the plan sheet by themselves. A card for a table still
+on paper («Я-1») is listed by its code with «(заготовка)». The roster is the
+board's picker: on the books, not an outside partner, not hidden from every
+roster.
 
 xlsxwriter with `SAFE_STRINGS`, as every workbook this server writes: a note or
 a frame label typed as `=…` must open as text, never as a formula.
@@ -72,7 +75,16 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
     key = canvas_service.PERSONNEL if day is None else day_plan.day_key(day)
     document = await canvas_service.load_document(db, key)
     items = [item for item in document.get("items") or [] if isinstance(item, dict)]
-    rules = day_plan.rules_of(items)
+    scheme = [
+        item for item in (await canvas_service.load_scheme(db))["items"] if isinstance(item, dict)
+    ]
+    rules = day_plan.rules_of(items, scheme)
+    stubs = [
+        item
+        for item in items
+        if item.get("kind") == "workplace"
+        and isinstance((item.get("payload") or {}).get("planned_code"), str)
+    ]
 
     tables = (
         (await db.execute(select(Workplace).order_by(Workplace.display_order, Workplace.id)))
@@ -88,7 +100,9 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
         .scalars()
         .all()
     )
-    named = {pid for rule in rules.values() for pid in rule.people}
+    named = {pid for rule in rules.values() for pid in rule.people} | {
+        pid for stub in stubs for pid in stub["payload"].get("people") or []
+    }
     known = {worker.id: worker for worker in roster}
     missing = named - known.keys()
     if missing:
@@ -99,43 +113,77 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
 
     plan: list[list[Any]] = []
     free: list[list[Any]] = []
-    for table in tables:
-        rule = rules.get(table.id)
-        zone = (rule.frame_label if rule else None) or ""
-        if (rule is None or not rule.reserved) and table.is_active:
-            free.append([len(free) + 1, table.label_uk, table.code, zone])
-        if rule is None or not (rule.reserved or rule.note):
-            continue
-        note = rule.note or ""
-        if rule.people:
-            for pid in rule.people:
+
+    def put(
+        zone: str, label: str, code: str, people: list[int], posts: list[str], note: str
+    ) -> None:
+        if people:
+            for pid in people:
                 person = known.get(pid)
                 plan.append(
                     [
                         len(plan) + 1,
                         zone,
-                        table.label_uk,
-                        table.code,
+                        label,
+                        code,
                         person.full_name if person else f"№{pid}",
                         person.unique_code if person else "",
                         post_label(person.specialization) if person else "",
                         note,
                     ]
                 )
-        else:
-            who = f"лише: {', '.join(post_label(code) for code in rule.posts)}"
-            plan.append(
-                [
-                    len(plan) + 1,
-                    zone,
-                    table.label_uk,
-                    table.code,
-                    who if rule.posts else ANYONE,
-                    "",
-                    "",
-                    note,
-                ]
+            return
+        who = f"лише: {', '.join(post_label(code) for code in posts)}"
+        plan.append([len(plan) + 1, zone, label, code, who if posts else ANYONE, "", "", note])
+
+    placed = {
+        (item.get("payload") or {}).get("workplace_id"): item
+        for item in scheme
+        if item.get("kind") == "workplace"
+    }
+
+    def zone_label(table_id: int) -> str:
+        drawn = placed.get(table_id)
+        zone_item = day_plan.zone_of(scheme, drawn) if drawn is not None else None
+        return ((zone_item or {}).get("payload") or {}).get("label") or ""
+
+    for table in tables:
+        rule = rules.get(table.id)
+        zone = (rule.frame_label if rule else None) or zone_label(table.id)
+        if (rule is None or not rule.own) and table.is_active:
+            free.append([len(free) + 1, table.label_uk, table.code, zone])
+        if rule is None or not (rule.own or rule.note):
+            continue
+        put(zone, table.label_uk, table.code, rule.people, rule.posts, rule.note or "")
+
+    paper = {
+        (item.get("payload") or {}).get("planned_code"): item
+        for item in scheme
+        if item.get("kind") == "workplace"
+    }
+    for stub in stubs:
+        payload = stub["payload"]
+        people = [p for p in payload.get("people") or [] if isinstance(p, int)]
+        posts = [p for p in payload.get("posts") or [] if isinstance(p, str)]
+        note = payload.get("note") or ""
+        if not (people or posts or note):
+            continue
+        code = payload["planned_code"]
+        drawn = paper.get(code)
+        zone_item = day_plan.zone_of(scheme, drawn) if drawn is not None else None
+        if zone_item is None:
+            frame = next(
+                (
+                    item
+                    for item in items
+                    if item.get("kind") == "frame" and day_plan.inside(item, stub)
+                ),
+                None,
             )
+            zone_item = frame
+        zone = ((zone_item or {}).get("payload") or {}).get("label") or ""
+        label = ((drawn or {}).get("payload") or {}).get("label_uk") or code
+        put(zone, label, canvas_service.STUB_WORDS.format(code=code), people, posts, note)
 
     unplaced_people = sorted(
         (worker for worker in roster if worker.id not in named),

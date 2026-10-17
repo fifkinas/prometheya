@@ -31,7 +31,7 @@ ZONE = {
     "w": 400,
     "h": 200,
     "z": 0,
-    "payload": {"label": "Пайка", "letter": "s"},
+    "payload": {"label": "Пайка", "letter": "s", "posts": []},
 }
 PLANNED = {
     "id": "wp-p1_1",
@@ -276,6 +276,11 @@ def bad(field: str, value, item: dict | None = None) -> dict:
         ),
         (bad("payload.station_kind", "sewing", PLANNED), "невідомий тип робочого місця"),
         (bad("payload.text", "т" * 301, NOTE), "«text» довший за 300 символів"),
+        (bad("payload.posts", "solderer"), "«posts» має бути списком кодів посад"),
+        (
+            bad("payload.posts", [f"post_{n}" for n in range(21)]),
+            "щонайбільше 20 посад на зону",
+        ),
     ],
 )
 async def test_each_item_rule_is_refused_with_its_sentence(
@@ -508,5 +513,68 @@ async def test_the_seed_refuses_a_plan_that_is_not_empty(client, db, make_worker
     assert resp.status_code == 409
     assert resp.json()["detail"] == (
         "Схема залу вже не порожня: 1 елемент. З книги залу її заповнюють лише порожньою."
+    )
+    assert await hall_version(db) == version
+
+
+async def test_the_seed_replaces_a_drawing_on_request_naming_the_version(
+    client, db, make_worker, auth_cookie
+):
+    """«Перезаповнити зі схеми заводу» («Я-2»): the workbook's whole, nothing merged."""
+    lead = await make_worker("shift_lead")
+    await client.put(
+        API, json={"version": await hall_version(db), "items": [NOTE]}, headers=auth_cookie(lead)
+    )
+    version = await hall_version(db)
+
+    stale = await client.post(
+        f"{API}/seed", json={"replace": True, "version": version - 1}, headers=auth_cookie(lead)
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "stale_version"
+
+    resp = await client.post(
+        f"{API}/seed", json={"replace": True, "version": version}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["data"]["items"]
+    assert len(items) == 123
+    assert "note-1" not in {item["id"] for item in items}
+    journal = (
+        await db.execute(
+            select(AdminActionLog.description).where(AdminActionLog.admin_name == lead.full_name)
+        )
+    ).scalars()
+    assert any(line.startswith("Перезаповнив схему залу з книги залу") for line in journal)
+
+
+async def test_a_zone_keeps_its_default_posts_once_each(client, db, make_worker, auth_cookie):
+    """«Я-4»: «Посади за замовчуванням», codes of the directory, trimmed and once each."""
+    lead = await make_worker("shift_lead")
+    zone = copy.deepcopy(ZONE)
+    zone["payload"]["posts"] = ["solderer", " solderer ", "welder"]
+
+    resp = await client.put(
+        API, json={"version": await hall_version(db), "items": [zone]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"]["posts"] == ["solderer", "welder"]
+
+
+async def test_a_zone_post_outside_the_directory_is_refused(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    zone = copy.deepcopy(ZONE)
+    zone["payload"]["posts"] = ["solderer", "astronaut"]
+    version = await hall_version(db)
+
+    resp = await client.put(
+        API, json={"version": version, "items": [zone]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == (
+        "Посади «astronaut» немає в довіднику — оберіть посаду зі списку."
     )
     assert await hall_version(db) == version

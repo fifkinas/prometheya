@@ -364,6 +364,9 @@ TABLE_RESTRICTED = (
 # table cannot -- and a refusal that named only the rule would send him looking.
 TABLE_RESERVED = "Стіл «{label}» сьогодні закріплено за {names} — зверніться до керівника зміни"
 TABLE_RESERVED_POSTS = "Стіл «{label}» сьогодні лише для: {posts} — зверніться до керівника зміни"
+# «Я-4»: the table's own card names nobody, and its zone on the hall's scheme
+# names the posts it is for («Посади за замовчуванням»).
+TABLE_ZONE_POSTS = "Зона «{zone}» сьогодні лише для: {posts} — зверніться до керівника зміни"
 # A reserved table somebody already holds: no «Пересісти сюди» here, the move
 # is the shift lead's -- the panel's seat, or the day's plan, which reaches the
 # table in seconds. The owner's word of 11.10.2026 (badges deferred).
@@ -774,7 +777,8 @@ def plan_refusal(
     `posts`, read the way «О-4» reads `allowed_posts`: a trainee of no decided
     trade belongs at every bench, one heading for an admitted trade is
     admitted on it. `names` are the full names of the people the card names;
-    one gone from the books since reads as «іншою людиною».
+    one gone from the books since reads as «іншою людиною». Posts that are the
+    zone's default («Я-4») refuse in the zone's name.
     """
     if rule is None or not rule.reserved:
         return None
@@ -790,10 +794,12 @@ def plan_refusal(
             is_trainee and (not next_posts or any(code in rule.posts for code in next_posts))
         )
         if not admitted:
-            return TABLE_RESERVED_POSTS.format(
-                label=workplace.label_uk,
-                posts=", ".join(post_label(code) for code in rule.posts),
-            )
+            posts = ", ".join(post_label(code) for code in rule.posts)
+            if rule.from_zone:
+                return TABLE_ZONE_POSTS.format(
+                    zone=rule.frame_label or workplace.label_uk, posts=posts
+                )
+            return TABLE_RESERVED_POSTS.format(label=workplace.label_uk, posts=posts)
     return None
 
 
@@ -817,6 +823,10 @@ async def _assert_plan_admits(
     own scan. The leader's ways stay open -- the panel's seat (`seated_by`
     skips this function) and the day's plan, which reaches the table the
     moment it is saved.
+
+    A zone's default posts («Я-4») refuse with their own code and reserve
+    nothing: the zone says which trade sits there, not who, so the usual
+    displace stays open to a person of that trade.
     """
     rule = await day_plan.rule_for(db, workplace.id, today_kyiv())
     if rule is None or not rule.reserved:
@@ -827,7 +837,11 @@ async def _assert_plan_admits(
     names = await _planned_names(db, rule.people)
     refusal = plan_refusal(workplace, rule, worker, is_trainee, next_posts, names)
     if refusal is not None:
-        raise ConflictError(refusal, code="table_reserved")
+        raise ConflictError(
+            refusal, code="table_zone_posts" if rule.from_zone else "table_reserved"
+        )
+    if rule.from_zone:
+        return
     if occupant is not None and occupant.worker_id is not None:
         holder = await db.get(Worker, occupant.worker_id)
         since = to_kyiv(occupant.bound_at)

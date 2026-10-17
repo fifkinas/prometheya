@@ -85,8 +85,10 @@ async def get_board(day: str | None = Query(None), db: AsyncSession = Depends(ge
 
     A day with no plan of its own answers the default's items at version 0
     with `from_default: true` -- the draft its first save turns into the day's.
+    The hall's scheme comes with every plan (`scheme`, «Я-1»), and today's
+    plan carries who sits where now (`live`).
     """
-    return _ok(await canvas_service.load_document(db, _key(day)))
+    return _ok(await canvas_service.load_board(db, _key(day)))
 
 
 @router.put("/board", dependencies=[_board_save_rate])

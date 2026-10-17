@@ -284,6 +284,16 @@ class HallBody(BaseModel):
     items: Any
 
 
+class SeedBody(BaseModel):
+    """«Перезаповнити зі схеми заводу» («Я-2»): replace a drawing that is not empty.
+
+    Without a body the seed fills an empty plan only, as before.
+    """
+
+    replace: bool = False
+    version: int | None = None
+
+
 class LabelDiscardBody(BaseModel):
     """The panel's sweep. `worker_id` names one person, the unattributed bucket, or everyone."""
 
@@ -655,9 +665,18 @@ async def save_hall(
 
 
 @router.post("/hall/seed")
-async def seed_hall(db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)) -> dict:
-    """Fill an empty plan from the workbook; the benches it numbers become rows, switched off."""
-    return _ok(await canvas_service.seed_hall(db, user))
+async def seed_hall(
+    body: SeedBody | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_manage),
+) -> dict:
+    """Fill an empty plan from the workbook; the benches it numbers become rows, switched off.
+
+    With `replace` and the version seen, a drawing that is not empty is
+    replaced by the workbook's whole -- the confirm on the page says so.
+    """
+    seed = body or SeedBody()
+    return _ok(await canvas_service.seed_hall(db, user, replace=seed.replace, version=seed.version))
 
 
 @router.get("/seatable", dependencies=[Depends(_manage)])
