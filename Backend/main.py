@@ -658,6 +658,18 @@ CONSTRAINT_MESSAGES = {
     "ck_production_order_files_size": "Файл до 5 МБ",
     "ck_production_settings_pick_mode": "Режим вибору на збиранні — both або order",
     "ck_warehouse_settings_singleton": "Налаштування складу зберігаються одним рядком",
+    # Batch «ХК» (17.10.2026): the staff mirrored into the Hik-Connect portal.
+    # Only the reconciler and the card's link write these rows, so they are
+    # floors under them, worded for whoever reads one anyway.
+    "ck_hik_persons_status": "Стан запису Hik-Connect невідомий",
+    "uq_hik_persons_worker": "Ця людина вже має запис у Hik-Connect",
+    "uq_hik_persons_code": "Цей ідентифікатор Hik-Connect уже належить іншому запису",
+    "uq_hik_persons_person_id": "Ця особа порталу Hik-Connect уже належить іншому запису",
+    "ck_hik_persons_revoked_via": "Спосіб зняття доступу Hik-Connect невідомий",
+    "fk_hik_persons_worker": (
+        "Людина має запис у Hik-Connect — людей не видаляють, архівуйте з причиною"
+    ),
+    "ck_hik_settings_singleton": "Налаштування Hik-Connect зберігаються одним рядком",
 }
 
 

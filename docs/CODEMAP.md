@@ -136,7 +136,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/director_live.py` — the live shift and attendance boards, read-only — `get_live_shifts_status`, `get_live_attendance_board`
 - `Backend/services/director_salary.py` — the payroll workbook, built from merged hours — `generate_salary_report`
 - `Backend/services/director_service.py` — the facade that re-exports the split director modules
-- `Backend/services/employment_dates.py` — the daily passes that start and stamp employment by date; a reasoned archive is never released by its date («Ш-6») — `had_left_before`, `not_yet_started`, `unarchive_started`
+- `Backend/services/employment_dates.py` — the daily passes that start and stamp employment by date; a reasoned archive is never released by its date («Ш-6»); who should hold the door («ХК-1»: not archived, started, on the staff, the hidden included) — `had_left_before`, `not_yet_started`, `unarchive_started`, `hik_desired`
 - `Backend/services/excel_service.py` — building the workbooks every export hands back — `create_excel_response`
 - `Backend/services/export_job.py` — the evening export: consolidate the day, write the books, upload, report — `execute_export_for_date`
 - `Backend/services/export_settings.py` — when the export may upload to Drive, and when it may not — `upload_blocked_reason`
@@ -144,6 +144,11 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/gdrive_service.py` — uploading books and backups to Drive, and pruning old ones — `upload_excel_to_drive`
 - `Backend/services/health_service.py` — whether the database, Redis and the scheduler are alive
 - `Backend/services/heartbeat.py` — the outward pulse that lets an outage be noticed from outside
+- `Backend/services/hik_api.py` — «ХК-1»: the only file that knows a path or a field of the Hik-Connect API; the token call real and marked [secondary], every other operation the pending refusal until «ХК-2» fills it from the guide — `token_call`, `parse_token`, `token_ttl`, `PENDING_OPERATIONS`
+- `Backend/services/hik_gateway.py` — the door to the Hik-Connect portal: the vocabulary (no delete, no apply), the token cached in Redis, the area domain, the retries, at most three requests a second, quarantine first, no body logged — `HikGateway`, `HttpHikGateway`
+- `Backend/services/hik_settings.py` — the one-row switch, department and access level of the sync, and whether both keys are in `.env` (never their values) — `load`, `set_settings`, `keys_configured`
+- `Backend/services/hik_sync.py` — the reconciler that mirrors the staff into the portal: a person is the platform's own id first, then the code; adopt the bridge's own codes, add, rename, grant, take the door by period → «Архів» → own level and give it back the same way, never delete; the face follows the ERP photo; the hook after an HR save, the ten-minute job, the dry run, the card's link / ignore / retry — `reconcile`, `preview`, `wake`, `run_scheduled`, `link`, `face_line`
+- `Backend/services/hik_types.py` — pure: the portal's shapes and the failure types the reconciler branches on — `HikPerson`, `HikRefused`, `HikOutage`, `HikContractPending`
 - `Backend/services/host_metrics.py` — the processor, memory and disk figures on the system card
 - `Backend/services/idle_watch.py` — the 15-minute job that tells a trade's foremen and seniors about a bound person with no scans past the threshold — `notify_idle_workers`, `idle_text`
 - `Backend/services/instruction_service.py` — the instruction base: filing, ordering, attachments — `list_instructions`, `create_instruction`
@@ -220,6 +225,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/devices.py` — pure: what a PC's device list may become, the key a device is recognised by, and the kind the kernel's words allow — `clean_devices`, `device_key`, `classify`, `inventory_hash`
 - `Backend/core/errors.py` — pure: the domain exceptions, translated to HTTP in one place — `NotFoundError`, `ConflictError`, `ForbiddenError`
 - `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library, and the JSON chunk alone off a file on disk — `read_glb`, `read_glb_json`, `write_glb`
+- `Backend/core/hik_codes.py` — pure: «ХК-1», the portal identifier, E + the worker's id, and reading it back, the name as the portal's two fields (surname, given name; the patronymic dropped), the seven mirror states — `code_for`, `worker_id_of`, `split_name`, `joined`, `STATUSES`
 - `Backend/core/http.py` — the one outbound HTTP client the whole backend shares
 - `Backend/core/journal_policy.py` — pure: which journal entries are cosmetic — a class behind the generated column on the action journal, no longer a purge («Ш-1») — `COSMETIC_ACTIONS`, `KEEP_FOREVER_SQL`
 - `Backend/core/log_context.py` — pure: the correlation tag carried through one request or job

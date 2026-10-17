@@ -16,6 +16,10 @@ Under the flag:
   * `telegram_service.send_message`, the one door to Telegram, returns False
     after a log line;
   * every Google Drive call raises before a byte leaves;
+  * every Hik-Connect call raises before a byte leaves (`services/hik_gateway.py`,
+    and `hik_sync.reconcile` refuses before it reaches the gateway) -- the
+    standby holds the plant's keys, and its copy of the staff would open or
+    close the plant's door;
   * the outside watchdog is not pinged -- a standby pinging the plant's URL
     would keep it quiet through the plant's own death;
   * Sentry is not initialised, and the office paper copy of an export is not

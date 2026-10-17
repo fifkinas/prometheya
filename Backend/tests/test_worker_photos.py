@@ -23,7 +23,8 @@ from PIL import Image, ImageDraw
 from sqlalchemy import select
 
 from api.routers.admin import MAX_PHOTO_BYTES
-from database.models import AdminActionLog, WorkerPhoto
+from core import hik_codes
+from database.models import AdminActionLog, HikPerson, WorkerPhoto
 from services import photo_service
 
 pytestmark = pytest.mark.db
@@ -362,6 +363,36 @@ class TestTakingThePhotographOff:
         )
 
         assert res.status_code == 404
+
+    async def test_a_photograph_after_a_deletion_is_newer_than_the_face_at_the_door(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«ХК-1», amendment F: the Hik sync sends a face when the version climbs.
+
+        Deleting removes the row, so a version counted from the row alone would
+        start again at 1 -- read as «already sent» against the door's v2.
+        """
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker")
+        await upload(client, person.id, auth_cookie(hr))
+        await upload(client, person.id, auth_cookie(hr), a_photograph("blue"))
+        db.add(
+            HikPerson(
+                worker_id=person.id,
+                hik_code=hik_codes.code_for(person.id),
+                status="active",
+                face_version=2,
+            )
+        )
+        await db.commit()
+        gone = await client.delete(
+            f"/api/v1/admin/workers/{person.id}/photo", headers=auth_cookie(hr)
+        )
+        assert gone.status_code == 200
+
+        again = await upload(client, person.id, auth_cookie(hr), a_photograph("green"))
+
+        assert again.json()["data"]["version"] == 3
 
 
 class TestTheRostersCarryTheVersionAndNothingElse:

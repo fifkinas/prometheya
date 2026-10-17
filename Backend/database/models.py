@@ -5187,3 +5187,122 @@ class VoicePreview(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class HikPerson(Base):
+    """One person as the Hik-Connect portal knows them, and the state of the mirror.
+
+    «ХК-1» (the owner, 17.10.2026). The door's face terminal is run from the
+    Hikvision cloud portal, and every hire and leaver used to be typed in there by
+    hand -- so a dismissed worker kept the door until somebody remembered. The
+    reconciler (`services/hik_sync.py`) now walks the staff against the portal
+    every ten minutes and after every HR save, and this row is what it remembers
+    between walks.
+
+    `hik_person_id` is the platform's own id of the person and the row's
+    identity in the portal (amendment B, 17.10.2026): the API may not let the
+    caller set the code, and the platform's id is what every later call names.
+    `hik_code` is the portal's «Идентификатор» beside it, settable at creation
+    and never after: `E` + `workers.id` zero-padded (`core/hik_codes.code_for`)
+    when the ERP or the Excel bridge sets it, whatever the platform generated
+    otherwise, NULL when the portal keeps none -- so both are nullable and both
+    UNIQUE. A person somebody typed into the portal before the ERP
+    (`Prs0000002`) keeps their code and their enrolled face when HR links them;
+    the row then carries the worker and the portal's ids side by side. That
+    mapping lives here and is never parsed back out of a name.
+
+    `worker_id` is NULL for a portal person the ERP does not know (`foreign`, or
+    `ignored` once the owner said so) and UNIQUE otherwise: one person, one
+    record in the portal. No cascade, because people are never deleted («Ш-3») --
+    and an archived person keeps this row: the owner's fork of 17.10.2026 is that
+    the portal record and the face stay, only the access goes (`revoked`).
+
+    The rest is what the next walk needs to decide without asking the portal
+    twice: the name and the photo version last written (a face enrolled at the
+    terminal is never overwritten by an unchanged ERP photo), the level granted,
+    and the retry ladder for a refusal -- `attempts`, `next_attempt_at`, and the
+    portal's own sentence in `last_error`, which is what the card shows.
+    """
+
+    __tablename__ = "hik_persons"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", name="fk_hik_persons_worker"), nullable=True
+    )
+    hik_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The platform's own id: the identity every lookup tries first.
+    hik_person_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
+    # «Прізвище Ім'я» as last written, or the portal's name for a foreign row.
+    synced_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The `worker_photos.version` the portal's face stands for; NULL means none.
+    face_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Whether the portal reports a face; NULL when its API cannot say.
+    face_seen: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    access_level_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # How the door was taken away, so the restore undoes that and not another
+    # way: the effective period, the move to «Архів», or the person's own level.
+    revoked_via: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("0"))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("worker_id", name="uq_hik_persons_worker"),
+        UniqueConstraint("hik_code", name="uq_hik_persons_code"),
+        UniqueConstraint("hik_person_id", name="uq_hik_persons_person_id"),
+        CheckConstraint(
+            "status IN ('pending', 'active', 'revoked', 'failed', 'foreign', 'ignored', 'absent')",
+            name="ck_hik_persons_status",
+        ),
+        CheckConstraint(
+            "revoked_via IS NULL OR revoked_via IN ('validity', 'department', 'level')",
+            name="ck_hik_persons_revoked_via",
+        ),
+        Index("ix_hik_persons_status", "status"),
+    )
+
+
+class HikSettings(Base):
+    """The Hik-Connect switch, and where in the portal everybody goes, in one row.
+
+    «ХК-1». The department and the access level are picks from a live list in the
+    portal, not configuration: they are ids the portal hands out, read on the card
+    with «Оновити з Hik», and an `.env` value would recreate Postgres on every
+    change (one env_file for db, backend and bot). The keys themselves stay in
+    `.env` -- a secret has no business in a row a backup carries off-site.
+
+    Until `access_level_id` is set the reconciler adds nobody: a person in the
+    portal without a level cannot open the door, so adding them would be a «done»
+    that is not. `archive_department_*` is the department without access an
+    archived person is moved to when the portal has no effective period
+    (amendment D: the level sits on the root department, so unassigning a
+    person's own level takes nothing away); the owner creates it by hand and
+    picks it on the card. The ten-minute interval is a constant, not a column. Not seeded:
+    a database without the row reads «вимкнено» (`services/hik_settings.py`).
+    """
+
+    __tablename__ = "hik_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa_text("false"))
+    department_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    department_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    access_level_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    access_level_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    archive_department_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    archive_department_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_hik_settings_singleton"),)

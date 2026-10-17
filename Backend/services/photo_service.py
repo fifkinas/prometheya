@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import NotFoundError, ValidationError
 from core.logger import logger
-from database.models import AdminActionLog, Worker, WorkerPhoto
+from database.models import AdminActionLog, HikPerson, Worker, WorkerPhoto
 from services.admin_authority import assert_can_manage
 
 # What the browser gets. 480 is a dossier portrait on a desktop screen at 2x,
@@ -526,7 +526,17 @@ async def save_worker_photo(
             crop_x=processed.crop.x,
             crop_y=processed.crop.y,
             crop_size=processed.crop.size,
-            version=1,
+            # A first photo is 1; a photo after a removal goes on from the
+            # version the door's portal holds a face of («ХК-1», amendment F):
+            # the removal deleted the row, and a restart at 1 would read as the
+            # face already sent, so the new picture would never reach the door.
+            version=func.coalesce(
+                select(HikPerson.face_version)
+                .where(HikPerson.worker_id == worker.id)
+                .scalar_subquery(),
+                0,
+            )
+            + 1,
         )
         .on_conflict_do_update(
             index_elements=[WorkerPhoto.worker_id],

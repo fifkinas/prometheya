@@ -32,6 +32,10 @@ services:
       - GOOGLE_DRIVE_FOLDER_ID=
       - GDRIVE_WORKLOG_FOLDER_ID=
       - GDRIVE_BACKUP_FOLDER_ID=
+      # The Hik-Connect keys («ХК»): the standby's copy of the staff must never
+      # open or close the plant's door.
+      - HIK_APP_KEY=
+      - HIK_SECRET_KEY=
 
   # The three services a rehearsal never starts. A profile nobody names keeps
   # them out of a plain `up -d` as well, so a command typed without the

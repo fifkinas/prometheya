@@ -576,6 +576,19 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="stealth_expiry.expire_stealth",
         audience_note="MANAGE_SYSTEM holders, the hidden one included",
     ),
+    # «ХК-1», 17.10.2026: the door's portal stopped taking the plant's changes --
+    # the keys were refused, or people could not be synchronised. Once a day
+    # each, deduplicated in Redis. Mutable: the card «Система → Hik-Connect»
+    # says the same thing, so a director who reads the card daily may mute it.
+    NotificationKind(
+        code="hik_sync",
+        label_uk="Hik-Connect: прохідна не синхронізована",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_SYSTEM,
+        mutable=True,
+        sent_by="hik_sync._alert_management",
+        audience_note="MANAGE_SYSTEM holders, stealth included",
+    ),
     # «Р-25», 03.10.2026: the server compressed (or refused) an export the
     # person uploaded and is waiting on. The answer to one's own act, so it is
     # the `post_deletion_decided` shape: never-mutable, to that person alone.

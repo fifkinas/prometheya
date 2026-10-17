@@ -49,6 +49,7 @@ from services import (
     admin_rights,
     admin_service,
     device_admin,
+    hik_sync,
     kiosk_service,
     label_layout_admin,
     pay_rates,
@@ -1051,6 +1052,7 @@ async def update_specialization_permissions(
 @router.post("/workers", status_code=201)
 async def create_worker(
     data: WorkerCreate,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
@@ -1062,6 +1064,9 @@ async def create_worker(
     tablet and two foremen, and impossible for anyone without a smartphone.
     """
     worker = await admin_service.create_worker_manually(db, data, current_user)
+    # After the service's commit: a new hire reaches the door within the minute
+    # rather than at the next ten-minute pass («ХК-1»).
+    hik_sync.wake(background_tasks)
     return {
         "status": "success",
         "worker": {
@@ -1107,6 +1112,7 @@ async def get_leaderboard(
 async def update_worker_specialization(
     worker_id: int,
     data: SpecUpdate,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(
         # Two doors since «Р-15» (24.09.2026). REGISTER_WORKERS opens the whole
@@ -1120,6 +1126,9 @@ async def update_worker_specialization(
     ),
 ):
     rights_reset = await admin_service.update_worker_profile(db, worker_id, data, current_user)
+    # Every save, not only a rename: the reconcile is idempotent and cheap,
+    # and guessing which fields matter to the door is how one gets missed.
+    hik_sync.wake(background_tasks)
     # `rights_reset` is a report, not a question: the question was asked
     # BEFORE sending, and since «К-N6» its answer travels as `keep_overrides`
     # — the new post's base with the exceptions wiped (the default), or the
@@ -1622,6 +1631,7 @@ async def reset_kiosk_password(
 @router.delete("/worker/{worker_id}")
 async def delete_worker(
     worker_id: int,
+    background_tasks: BackgroundTasks,
     mode: Literal["archive", "delete"] = "archive",
     reason: Literal["dismissed", "duplicate"] = "dismissed",
     db: AsyncSession = Depends(get_db),
@@ -1651,12 +1661,15 @@ async def delete_worker(
             detail=f"Відмова в доступі. Потрібне право: {Permission.ARCHIVE_WORKERS.value}",
         )
     data = await admin_service.remove_worker(db, worker_id, current_user, mode, reason=reason)
+    # The door closes the minute the card goes to the archive («ХК-1»).
+    hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}
 
 
 @router.post("/worker/{worker_id}/restore")
 async def restore_worker(
     worker_id: int,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.ARCHIVE_WORKERS)),
 ):
@@ -1667,6 +1680,7 @@ async def restore_worker(
     revived to release it.
     """
     data = await admin_service.restore_worker(db, worker_id, current_user)
+    hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}
 
 
@@ -1936,6 +1950,7 @@ MAX_PHOTO_BYTES = 10 * 1024 * 1024
 )
 async def upload_worker_photo(
     worker_id: int,
+    background_tasks: BackgroundTasks,
     photo: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
@@ -1970,6 +1985,8 @@ async def upload_worker_photo(
         raise HTTPException(status_code=422, detail="Файл порожній")
 
     data = await photo_service.save_worker_photo(db, worker_id, raw, current_user)
+    # A new photograph is a new face for the terminal (the face rule, «ХК-1»).
+    hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}
 
 
@@ -1990,6 +2007,7 @@ class PhotoCropIn(BaseModel):
 async def recrop_worker_photo(
     worker_id: int,
     body: PhotoCropIn,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
@@ -2003,6 +2021,7 @@ async def recrop_worker_photo(
     data = await photo_service.set_photo_crop(
         db, worker_id, photo_service.CropBox(x=body.x, y=body.y, size=body.size), current_user
     )
+    hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}
 
 
@@ -2040,9 +2059,11 @@ async def get_worker_photo_source(
 @router.delete("/workers/{worker_id}/photo")
 async def delete_worker_photo(
     worker_id: int,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
 ):
     """Take the photograph off a card. The initials come back in its place."""
     await photo_service.delete_worker_photo(db, worker_id, current_user)
+    hik_sync.wake(background_tasks)
     return {"status": "success"}

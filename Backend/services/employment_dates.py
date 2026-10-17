@@ -102,6 +102,33 @@ def on_the_staff() -> ColumnElement[bool]:
     return Worker.system_role.not_in(select(Role.code).where(Role.is_external.is_(True)))
 
 
+def hik_desired() -> ColumnElement[bool]:
+    """Who should be able to open the door: the people the portal must hold with access.
+
+    «ХК-1». Not archived, already started (`starts_on` NULL or not after today),
+    and on the staff -- not the order partner from Dnipro, who signs in to the
+    site and never walks through the plant's door.
+
+    **The hidden are included** (the owner's fork of 17.10.2026:
+    «весь штат, включно з прихованими»). `foreman_service.on_the_floor_today()` is the
+    nearest predicate and drops them on purpose: stealth keeps somebody off the
+    rosters, the TV and the boards, which are lists other people read. The door
+    is not a list -- it is a lock in front of a person who works here, and a
+    hidden director locked out of the building would be stealth turned into a
+    dismissal. So this is `on_the_floor_today()` without its first condition,
+    and it lives here beside `on_the_books()` rather than there.
+
+    A hire entered for a future date sits in the archive until the 00:05 job
+    releases them, so `archived_at IS NULL` already keeps them out; the date
+    test is the second half for a card un-archived by hand before its date.
+    """
+    return and_(
+        Worker.archived_at.is_(None),
+        or_(Worker.starts_on.is_(None), Worker.starts_on <= today_kyiv()),
+        on_the_staff(),
+    )
+
+
 async def unarchive_started() -> None:
     """Takes today's starters out of the archive and tells HR."""
     async with AsyncSessionLocal() as db:

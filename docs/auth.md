@@ -1781,6 +1781,7 @@ the resolve test is there so the column cannot rot again.
 | `job_failed` | Збій фонової задачі | important | `MANAGE_SYSTEM` | **no** | `scheduler_service._alert_admins_job_failed` |
 | `component_down` | Частина системи не відповідає | important | `MANAGE_SYSTEM` | yes | `heartbeat.report_component_changes` |
 | `stealth_expiry` | Закінчився термін стелсу | routine | `MANAGE_SYSTEM` | yes | `stealth_expiry.expire_stealth` |
+| `hik_sync` | Hik-Connect: прохідна не синхронізована | important | `MANAGE_SYSTEM` | yes | `hik_sync._alert_management` — the refused key, or persons left unsynchronised (once a day each) |
 
 - **A kind may be offered to more than one right** («У-2», 02.10.2026). The
   four order kinds go to the placers (`MANAGE_ORDERS`), the foremen

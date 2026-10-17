@@ -123,6 +123,14 @@ jobs:
           # unset value costs voice quality and nothing else.
           echo "ELEVENLABS_API_KEY=${{ secrets.ELEVENLABS_API_KEY }}" >> ./Backend/.env
 
+          # The Hik-Connect for Teams keys («ХК»): the portal that opens the
+          # plant's door. Secrets because they write to it; optional -- unset,
+          # the sync stays off and the card says so. The base is a variable:
+          # empty means the EU host the code defaults to.
+          echo "HIK_APP_KEY=${{ secrets.HIK_APP_KEY }}" >> ./Backend/.env
+          echo "HIK_SECRET_KEY=${{ secrets.HIK_SECRET_KEY }}" >> ./Backend/.env
+          echo "HIK_API_BASE=${{ vars.HIK_API_BASE || '' }}" >> ./Backend/.env
+
           # Session lifetime in minutes. Not a secret; if unset, the code's own
           # default applies (720 = 12 hours).
           echo "ACCESS_TOKEN_EXPIRE_MINUTES=${{ vars.ACCESS_TOKEN_EXPIRE_MINUTES || '720' }}" >> ./Backend/.env

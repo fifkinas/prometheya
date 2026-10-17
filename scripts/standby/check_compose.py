@@ -133,6 +133,8 @@ QUARANTINE_BLANKS = (
     "GOOGLE_DRIVE_FOLDER_ID",
     "GDRIVE_WORKLOG_FOLDER_ID",
     "GDRIVE_BACKUP_FOLDER_ID",
+    "HIK_APP_KEY",
+    "HIK_SECRET_KEY",
 )
 
 # The files compose itself reads on every `up`, relative to the stack.

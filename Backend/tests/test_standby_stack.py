@@ -55,6 +55,10 @@ OUTBOUND = {
     "GDRIVE_BACKUP_FOLDER_ID",
     "SENTRY_DSN",
     "HEARTBEAT_URL",
+    # The door's portal («ХК»): a stale copy of the staff, synchronised, would
+    # grant and revoke the plant's real access.
+    "HIK_APP_KEY",
+    "HIK_SECRET_KEY",
 }
 
 

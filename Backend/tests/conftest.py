@@ -159,6 +159,30 @@ def no_outbound_telegram(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_outbound_hik(request, monkeypatch):
+    """Nothing reaches the Hik-Connect cloud during a test run («ХК-1»).
+
+    The same reason as `no_outbound_telegram`: the container's `.env` holds the
+    plant's **live** Hik keys, and every HR save in the suite queues a
+    reconcile (`hik_sync.wake`). That run opens its own session, so it reads
+    the committed settings -- switched off -- and stops; this makes sure that
+    even a run that did go on would talk to an in-memory portal, not the one
+    that opens the plant's door.
+
+    `own_transport` tests are exempt: they replace httpx itself and need the
+    real factory and the real gateway.
+    """
+    if "own_transport" in request.keywords:
+        return
+
+    from hik_fake import FakeHikGateway
+
+    from services import hik_sync
+
+    monkeypatch.setattr(hik_sync, "gateway_factory", lambda: FakeHikGateway())
+
+
+@pytest.fixture(autouse=True)
 def no_ambient_quarantine(monkeypatch):
     """The suite decides the quarantine flag itself («И-2a»).
 

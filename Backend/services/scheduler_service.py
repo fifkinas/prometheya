@@ -32,6 +32,7 @@ from services.export_job import (
     scheduled_daily_export,
 )
 from services.heartbeat import pulse
+from services.hik_sync import run_scheduled as run_hik_reconcile
 from services.idle_watch import notify_idle_workers
 from services.production_service import close_open_bindings
 from services.retention_job import apply_retention_windows
@@ -110,6 +111,12 @@ def start_scheduler():
     )
     scheduler.add_job(
         job_guard("Детектор конфліктів")(check_and_spam_conflicts), CronTrigger(minute="*/10")
+    )
+    # «ХК-1»: the net under the HR hooks -- the failed trial, the 00:05 release,
+    # stealth and the portal's own drift reach the door within ten minutes. A
+    # portal failure is the run's report; a database error re-raises to here.
+    scheduler.add_job(
+        job_guard("Hik-Connect: звірка")(run_hik_reconcile), CronTrigger(minute="*/10")
     )
     scheduler.add_job(
         job_guard("Щоденний експорт 17:40")(scheduled_daily_export), CronTrigger(hour=17, minute=40)

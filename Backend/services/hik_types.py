@@ -1,0 +1,96 @@
+"""The words both halves of the Hik-Connect client share: three values and four failures («ХК-1»).
+
+A module of their own because both halves use them: the gateway
+(`services/hik_gateway.py`, the HTTP) and the contract (`services/hik_api.py`,
+the paths and payloads) -- and the contract is the file «ХК-2» rewrites, so it
+must not own the types the reconciler branches on. `hik_gateway` re-exports all
+of them; callers import them from there.
+
+The failures decide what the reconciler does next, so they are distinct types
+and never one error with a flag:
+
+  * `HikRefused` -- the portal answered and said no (a 4xx). That person's row
+    goes `failed` with the portal's sentence and climbs the backoff ladder; the
+    walk goes on to the next person.
+  * `HikAuthError` -- the keys themselves were refused. Nothing else can work,
+    so the walk stops, the card goes red and management hears once a day.
+  * `HikContractPending` -- the operation is not wired yet: its path is in the
+    guide nobody here has read. Not a failure of anybody's row; the card says
+    «Контракт API ще не підключено» and the rows wait.
+  * `HikOutage` -- the network or the portal is down past the retries. The walk
+    stops where it is; the done persons stay done and the rest wait for the
+    next run.
+"""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class HikRef:
+    """How a call names one portal person: the platform's id when known, and the code.
+
+    Either may be None -- a person the API added without a code, a row whose add
+    has not happened yet -- and `hik_api.py` names the person by whichever of the
+    two its calls take.
+    """
+
+    code: str | None
+    person_id: str | None = None
+
+
+@dataclass(frozen=True)
+class HikPerson:
+    """One person as the portal lists them.
+
+    `code` is None for a person the portal keeps no «Идентификатор» for. The name
+    comes as the two fields when the portal stores two, else in `full_name`
+    when it stores one (amendment B). `face` and `access_level_id` are None when
+    the list cannot say -- which of them the guide's person list carries is
+    «ХК-2»'s to read; a level here is the person's own, not one inherited from
+    the department.
+    """
+
+    code: str | None
+    first_name: str
+    last_name: str
+    person_id: str | None = None
+    face: bool | None = None
+    access_level_id: str | None = None
+    full_name: str = ""
+
+
+@dataclass(frozen=True)
+class HikCatalogItem:
+    """A department or an access level: the portal's id and the name it shows."""
+
+    id: str
+    name: str
+
+
+class HikError(Exception):
+    """Any failure of a call to the portal."""
+
+
+class HikRefused(HikError):  # noqa: N818 — the design's name, used by every «ХК» brief
+    """The portal refused one request: its HTTP status and its own sentence."""
+
+    def __init__(self, code: int | str, message: str) -> None:
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+
+class HikAuthError(HikError):
+    """The keys were refused: the token call answered 401/403, or no token."""
+
+
+class HikContractPending(HikError):  # noqa: N818 — the design's name
+    """An operation whose path and payload wait for the developer guide («ХК-2»)."""
+
+    def __init__(self, operation: str) -> None:
+        self.operation = operation
+        super().__init__(f"Контракт API ще не підключено: {operation}")
+
+
+class HikOutage(HikError):  # noqa: N818 — the design's name
+    """The portal could not be reached, or kept failing, past the retries."""
