@@ -10,6 +10,10 @@ set -euo pipefail
 
 step() { printf '\n==> %s\n' "$*"; }
 
+# Every Node step, not only the build: under a container limit Node sizes its
+# heap from it (≈ 1,3 GB at 2,5 GB), and typed ESLint ran out there.
+export NODE_OPTIONS=--max-old-space-size=2560
+
 cd Frontend
 
 step "Node $(node --version), npm $(npm --version), TZ=${TZ:-unset} ($(date +%Z))"
@@ -39,7 +43,7 @@ else
 fi
 
 step "Production build"
-NODE_OPTIONS=--max-old-space-size=2048 npm run build
+npm run build
 
 if [ "${CI_STRICT:-1}" = "1" ]; then
     step "npm audit (blocking)"
