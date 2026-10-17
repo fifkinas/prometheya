@@ -35,7 +35,7 @@ So a gate job is one host step of inline bash, `working-directory: ${{ runner.te
 
 An `if: always()` step then removes the run's containers by name and its network, after a failure, a cancel or the 30-minute job timeout, and fails if anything labelled with the run's name is left.
 
-**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
+**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports; ≈ 20 min a push, measured on run 289: secrets 11 s, language 10 s, frontend 11 min — vitest 7½ of it on two workers — backend 7½ min), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
 
 **Trust.** Dev code runs in unprivileged containers on production's Docker, with outbound internet and the plant LAN reachable, but without the host's files, socket or secrets. The workflow YAML of a dev push runs on the host as the runner user — inherent to a self-hosted runner, acceptable while only the owner and his agents push. The structural fix, for later and with the owner's hands on the plant: a second runner instance with its own workspace, so the gates never share one with production.
 
