@@ -1,5 +1,5 @@
 import type { StaffMember } from '@/api/admin.api';
-import type { BoardTable, PersonnelItem, PersonnelItemKind } from '@/api/personnel.api';
+import type { PersonnelItem, PersonnelItemKind } from '@/api/personnel.api';
 import {
     formatTime,
     type AttendanceStatus,
@@ -11,6 +11,7 @@ import {
     newItemId,
     snap,
     SNAP,
+    type CanvasItem,
     type HallView,
 } from '@/features/hall/hallCodes';
 import { daysBeforeISO } from '@/lib/date';
@@ -208,8 +209,21 @@ const SLOT_STEP = SIZES.person.h + SNAP;
 /** The chip's line under the last slot. */
 const CHIP_H = GRID;
 
-/** Where the n-th person card dropped on a table card stands. */
+/**
+ * Where the n-th person card dropped on a table card stands.
+ *
+ * A table card drawn at the scheme's box («Я-1») is a table, not a card with
+ * room for slots: a person seated on it stands centred on it — the board draws
+ * him on the table rather than as a card of his own — so his card still lies
+ * inside the table for the next drop or the move out.
+ */
 export function slotFor(table: PersonnelItem, index: number): { x: number; y: number } {
+    if (table.w < SIZES.person.w || table.h < heightFor(1)) {
+        return {
+            x: table.x + Math.round((table.w - SIZES.person.w) / 2),
+            y: table.y + Math.round((table.h - SIZES.person.h) / 2),
+        };
+    }
     return {
         x: table.x + Math.round((table.w - SIZES.person.w) / 2),
         y: table.y + SLOT_TOP + index * SLOT_STEP,
@@ -345,79 +359,6 @@ export function seatedAt(items: readonly PersonnelItem[]): Map<number, Personnel
         for (const id of peopleOf(item)) seats.set(id, item);
     }
     return seats;
-}
-
-/** A table card for one table, at a point, with nobody on it yet. */
-export function makeWorkplace(
-    tableId: number,
-    x: number,
-    y: number,
-    items: readonly PersonnelItem[],
-): PersonnelItem {
-    return {
-        id: newItemId('workplace', items),
-        kind: 'workplace',
-        x: snap(x),
-        y: snap(y),
-        ...SIZES.workplace,
-        // Under the person cards, which snap into it; above the frames, which
-        // `drawingOrder` keeps at the bottom whatever their `z`.
-        z: Math.min(0, ...items.map((item) => item.z)) - 1,
-        payload: { workplace_id: tableId, people: [], posts: [], note: null },
-    };
-}
-
-/**
- * How far apart the hall's tables stand on the board. A hall table is one
- * 40 px cell and its neighbour the next cell; a board card is five cells
- * square, so the hall's layout is spread six times — a cell of air between
- * two neighbours.
- */
-export const HALL_SPREAD = 6;
-
-/**
- * «Взяти столи з плану залу»: a card for every table that is on and not on
- * the board yet, where the hall plan puts it, spread to the board's scale and
- * set to the right of whatever the board already holds. A table the hall does
- * not place goes in a row under them, in the floor's own order.
- */
-export function cardsFromHall(
-    tables: readonly BoardTable[],
-    items: readonly PersonnelItem[],
-): PersonnelItem[] {
-    const onBoard = new Set(
-        items.filter((item) => item.kind === 'workplace').map((item) => item.payload.workplace_id),
-    );
-    const wanted = tables.filter((table) => table.is_active && !onBoard.has(table.id));
-    if (wanted.length === 0) return [];
-    const right =
-        items.length > 0 ? Math.max(...items.map((item) => item.x + item.w)) + 2 * GRID : 0;
-    const top = items.length > 0 ? Math.min(...items.map((item) => item.y)) : 0;
-    const made: PersonnelItem[] = [];
-    let bottom = top;
-    for (const table of wanted) {
-        if (!table.hall) continue;
-        const card = makeWorkplace(
-            table.id,
-            right + table.hall.x * HALL_SPREAD,
-            top + table.hall.y * HALL_SPREAD,
-            [...items, ...made],
-        );
-        made.push(card);
-        bottom = Math.max(bottom, card.y + card.h);
-    }
-    const rowY = made.length > 0 ? bottom + 2 * GRID : top;
-    wanted
-        .filter((table) => !table.hall)
-        .forEach((table, column) => {
-            made.push(
-                makeWorkplace(table.id, right + column * (SIZES.workplace.w + GRID), rowY, [
-                    ...items,
-                    ...made,
-                ]),
-            );
-        });
-    return made;
 }
 
 /** «Розставлено N з M; без стола: K» over the people the picker offers. */
@@ -561,11 +502,7 @@ export function removeColumn(rows: readonly string[][]): string[][] {
  * magnified past life size — a lone card fitted to a wide frame used to come
  * up at three times its size. Below 100 % it is the plain fit.
  */
-export function fitAtMost(
-    items: readonly PersonnelItem[],
-    width: number,
-    height: number,
-): HallView {
+export function fitAtMost(items: readonly CanvasItem[], width: number, height: number): HallView {
     const box = bounds(items);
     const fit = fitView(box, width, height);
     if (!box || fit.scale <= 1) return fit;

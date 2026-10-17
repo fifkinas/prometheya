@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 
 import { InstructionsPageUnavailable } from '@/features/instructions/ChunkUnavailable';
+import HallRedirect from '@/features/personnel/HallRedirect';
 
 import { PasswordChangeGate } from './PasswordChangeGate';
 import { PromotionGate } from './PromotionGate';
@@ -38,7 +39,6 @@ const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'))
 const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
 const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
 const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
-const HallPlan = lazy(() => import('@/features/hall/HallPlan.tsx'));
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard.tsx'));
 // The one route whose chunk the service worker does NOT precache
 // (vite.config.ts, «З-11»): the wall tablet and the TV install the precache
@@ -134,9 +134,10 @@ export default function App() {
                             table it remembers, or asks for its sticker. */}
                         <Route path="/station" element={<StationApp />} />
                         <Route path="/station/:code" element={<StationApp />} />
-                        {/* The hall plan («О-5»): whoever may read the floor
-                            sees it, whoever manages the floor arranges it. */}
-                        <Route path="/hall" element={<HallPlan />} />
+                        {/* The hall plan («О-5») is drawn in «Розподіл» since «Я»
+                            (17.10.2026): the scheme lies under every plan, and
+                            its editor is the board's «Схема» mode. */}
+                        <Route path="/hall" element={<HallRedirect />} />
                         {/* «Розподіл персоналу» («И-6»): rank 5 and up arranges
                             the plant's people; the door is the profile's bottom. */}
                         <Route path="/personnel" element={<PersonnelBoard />} />

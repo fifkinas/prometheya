@@ -22,7 +22,18 @@ interface BoardItemViewProps {
     tablesLoaded?: boolean;
     /** A table card's rule in words: «Будь-хто», «Лише: …», «Закріплено: …». */
     chip?: string | undefined;
+    /**
+     * «Я-1»: a card for a table still on paper — the scheme's code and name
+     * for it; drawn dashed with «ще немає в книзі залу».
+     */
+    stub?: { code: string; label: string | null } | undefined;
+    /** The rule in a word or two, for a card drawn at a table's own size. */
+    short?: string | undefined;
 }
+
+/** Below this a table card is a table on the scheme, not a card: code and one line. */
+const COMPACT_W = 120;
+const COMPACT_H = 100;
 
 /**
  * How one item reads on the board («И-6»), drawn as HTML inside the plan.
@@ -45,6 +56,8 @@ export default function BoardItemView({
     table,
     tablesLoaded = false,
     chip,
+    stub,
+    short,
 }: BoardItemViewProps) {
     const p = item.payload;
     switch (item.kind) {
@@ -119,28 +132,54 @@ export default function BoardItemView({
         case 'workplace': {
             // «И-6d»: the table, its rule, and a slot a dropped person snaps
             // into. The rule chip is the card's data, never its position.
-            const gone = tablesLoaded && !table;
+            const gone = !stub && tablesLoaded && !table;
             const off = table !== undefined && !table.is_active;
             const empty = (p.people ?? []).length === 0;
+            const code = stub?.code ?? table?.code;
+            const label = stub ? (stub.label ?? stub.code) : table?.label_uk;
+            if (item.w < COMPACT_W || item.h < COMPACT_H) {
+                // «Я-1»: the card at the scheme's box — a 40 px table holds
+                // its code and one line; the rest is in the inspector.
+                const reserved = !empty || (p.posts ?? []).length > 0;
+                return (
+                    <div
+                        className={`flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-sm border px-0.5 text-center leading-none ${
+                            stub || gone || off
+                                ? 'border-dashed border-line text-ink-subtle'
+                                : reserved
+                                  ? 'border-accent bg-accent/20 text-ink'
+                                  : 'border-line-strong bg-surface text-ink'
+                        }`}
+                    >
+                        <span className="max-w-full truncate font-mono text-[9px] font-semibold">
+                            {code ?? (gone ? '—' : '…')}
+                        </span>
+                        {short && (
+                            <span className="mt-0.5 max-w-full truncate text-[7px]">{short}</span>
+                        )}
+                    </div>
+                );
+            }
             return (
                 <div
                     className={`flex h-full w-full flex-col overflow-hidden rounded-md border-2 bg-surface-raised px-2 py-1 ${
-                        gone || off
+                        stub || gone || off
                             ? 'border-dashed border-line text-ink-subtle'
                             : 'border-line-strong text-ink'
                     }`}
                 >
                     <div className="flex items-baseline gap-2">
                         <span className="truncate text-sm font-semibold">
-                            {table?.label_uk ?? (gone ? 'Стола немає' : '…')}
+                            {label ?? (gone ? 'Стола немає' : '…')}
                         </span>
-                        {table && (
+                        {code && (
                             <span className="shrink-0 font-mono text-xs text-ink-subtle">
-                                {table.code}
+                                {code}
                             </span>
                         )}
                         {off && <span className="shrink-0 text-xs">вимкнено</span>}
                     </div>
+                    {stub && <p className="m-0 truncate text-xs">ще немає в книзі залу</p>}
                     <div className="min-h-0 flex-1">
                         {empty && (
                             <p className="m-0 mt-1 rounded-sm border border-dashed border-line px-1 py-2 text-center text-xs text-ink-subtle">

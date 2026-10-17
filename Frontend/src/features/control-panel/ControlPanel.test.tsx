@@ -92,12 +92,15 @@ vi.mock('@/features/personnel/PersonnelBoard', () => ({
     default: ({
         embedded,
         onOpenCard,
+        initialMode,
     }: {
         embedded?: boolean;
         onOpenCard?: (workerId: number) => void;
+        initialMode?: string;
     }) => (
         <div>
             <p>personnel-board:{embedded ? 'embedded' : 'page'}</p>
+            <p>board-mode:{initialMode ?? 'remembered'}</p>
             <button type="button" onClick={() => onOpenCard?.(31)}>
                 open-card-31
             </button>
@@ -410,5 +413,34 @@ describe('ControlPanel and «Розподіл»', () => {
         await screen.findByText('personnel-board:embedded');
         expect(container.querySelector('#panel-personnel')).toBeNull();
         expect(container.querySelector('#section-personnel')).not.toBeNull();
+    });
+});
+
+/**
+ * «Схема залу» on «Виробництво» («Я-2») lands as `?mode=scheme`: «Розподіл»
+ * opens in its «Схема» mode, and the parameter leaves the address.
+ */
+describe('ControlPanel opened for the hall scheme', () => {
+    afterEach(() => {
+        window.history.replaceState(null, '', '/');
+        window.localStorage.removeItem('director_active_tab');
+    });
+
+    it('opens «Розподіл» in «Схема» from the address, once', async () => {
+        window.history.replaceState(null, '', '/control-panel?mode=scheme');
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 5);
+        render(<ControlPanel />);
+
+        expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
+        expect(screen.getByText('board-mode:scheme')).toBeInTheDocument();
+        expect(window.location.search).toBe('');
+    });
+
+    it('leaves the board to its remembered mode without the parameter', async () => {
+        window.localStorage.setItem('director_active_tab', JSON.stringify('personnel'));
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 5);
+        render(<ControlPanel />);
+
+        expect(await screen.findByText('board-mode:remembered')).toBeInTheDocument();
     });
 });

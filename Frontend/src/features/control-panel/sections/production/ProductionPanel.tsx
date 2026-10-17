@@ -152,10 +152,13 @@ export default function ProductionPanel({ attDate, canManage, canErase }: Produc
                         <span className="text-xs text-ink-muted">
                             {live ? 'Оновлюється з кожним скануванням' : 'Оновлюється раз на 2 хв'}
                         </span>
-                        {/* The hall plan («О-5») is its own page: it wants the whole
-                            screen, and a manager arranging it leaves the panel. */}
+                        {/* The hall plan («О-5») is drawn in «Розподіл» since «Я»
+                            (17.10.2026): the link opens that section in «Схема». A
+                            document load, because the panel reads `?mode=` as it
+                            mounts. */}
                         <Link
-                            to="/hall"
+                            to="/control-panel?mode=scheme"
+                            reloadDocument
                             className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface-hover md:min-h-9"
                         >
                             <MapIcon size={16} aria-hidden="true" />

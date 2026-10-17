@@ -7,7 +7,7 @@ import {
     type WheelEvent,
 } from 'react';
 
-import type { HallItem, HallPayload, WorkplaceWithBinding } from '@/api/production.api';
+import type { HallItem, HallPayload } from '@/api/production.api';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import {
     clampScale,
@@ -24,10 +24,48 @@ import {
     type HallView,
 } from './hallCodes';
 
+/**
+ * What a hall table shape reads about its row: the code, the name, whether it
+ * is on, and who sits there. `WorkplaceWithBinding` (the phone) and the
+ * board's tables with today's seats («Я-1») both fit it.
+ */
+export interface HallTable {
+    code: string;
+    label_uk: string;
+    station_kind: string | null;
+    is_active: boolean;
+    binding?: { full_name: string } | null;
+}
+
+/**
+ * A layer drawn on the same camera and never touched («Я-1»): the hall's
+ * scheme under the personnel board, or the board's cards over the scheme
+ * while it is being drawn. It takes no pointer, so the items of the active
+ * layer stay the only thing a click or a drag reaches.
+ */
+export interface PassiveLayer {
+    /** Hall items drawn as the hall draws them. */
+    hall?: readonly HallItem[];
+    tables?: ReadonlyMap<number, HallTable>;
+    /** Items drawn as HTML, each by `render`. */
+    html?: readonly CanvasItem[];
+    render?: (item: CanvasItem) => ReactNode;
+    opacity?: number;
+}
+
 interface HallCanvasProps<T extends CanvasItem> {
     items: T[];
     /** The hall's tables by id, for who sits at each. The personnel board has none. */
-    tables?: ReadonlyMap<number, WorkplaceWithBinding>;
+    tables?: ReadonlyMap<number, HallTable>;
+    /** Drawn under the items, untouchable («Я-1»). */
+    under?: PassiveLayer;
+    /** Drawn over the items, untouchable («Я-2»: the board's cards over the scheme). */
+    over?: PassiveLayer;
+    /**
+     * An item that may be picked but never moved or resized («Я-1»: a table
+     * card stands where the scheme puts it).
+     */
+    locked?: (item: T) => boolean;
     selectedId: string | null;
     editable: boolean;
     view: HallView;
@@ -57,7 +95,7 @@ interface HallCanvasProps<T extends CanvasItem> {
 /** Screen pixels the background grid covers: wider than any monitor on the plant. */
 const GRID_REACH = 4000;
 
-const NO_TABLES: ReadonlyMap<number, WorkplaceWithBinding> = new Map();
+const NO_TABLES: ReadonlyMap<number, HallTable> = new Map();
 
 const HALL_LABEL = 'Схема залу. Стрілки пересувають вибране, Escape знімає вибір.';
 
@@ -91,6 +129,9 @@ const distanceOf = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export default function HallCanvas<T extends CanvasItem = HallItem>({
     items,
     tables = NO_TABLES,
+    under,
+    over,
+    locked,
     selectedId,
     editable,
     view,
@@ -169,7 +210,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
         if (event.button !== 0) return;
         event.stopPropagation();
         onSelect(item.id);
-        if (!editable) return;
+        if (!editable || locked?.(item)) return;
         svgRef.current?.setPointerCapture?.(event.pointerId);
         setDrag({ mode, startX: event.clientX, startY: event.clientY, item, moved: false });
     };
@@ -256,6 +297,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
             onRemove(selected.id);
             return;
         }
+        if (locked?.(selected)) return;
         const step = event.shiftKey ? GRID : SNAP;
         const arrows: Record<string, [number, number]> = {
             ArrowLeft: [-step, 0],
@@ -332,8 +374,10 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                     fill={`url(#${idPrefix}-grid)`}
                     pointerEvents="none"
                 />
+                {under && <Passive layer={under} rackFill={`url(#${idPrefix}-rack)`} />}
                 {drawn.map((item) => {
                     const selected = item.id === selectedId;
+                    const movable = editable && !locked?.(item);
                     const onGrab = (event: PointerEvent, mode: 'move' | 'resize') =>
                         startItem(event, item, mode);
                     if (renderItem) {
@@ -342,7 +386,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                                 key={item.id}
                                 item={item}
                                 selected={selected}
-                                editable={editable}
+                                editable={movable}
                                 onGrab={onGrab}
                             >
                                 {renderItem(item, selected)}
@@ -364,13 +408,52 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                             }
                             rackFill={`url(#${idPrefix}-rack)`}
                             selected={selected}
-                            editable={editable}
+                            editable={movable}
                             onGrab={onGrab}
                         />
                     );
                 })}
+                {over && <Passive layer={over} rackFill={`url(#${idPrefix}-rack)`} />}
             </g>
         </svg>
+    );
+}
+
+const noGrab = () => undefined;
+
+/** A passive layer: drawn in the camera, untouchable, at its own opacity. */
+function Passive({ layer, rackFill }: { layer: PassiveLayer; rackFill: string }) {
+    const tables = layer.tables ?? NO_TABLES;
+    return (
+        <g pointerEvents="none" opacity={layer.opacity ?? 1} data-testid="passive-layer">
+            {drawingOrder(layer.hall ?? []).map((item) => (
+                <HallShape
+                    key={`h-${item.id}`}
+                    item={item}
+                    table={
+                        typeof item.payload.workplace_id === 'number'
+                            ? tables.get(item.payload.workplace_id)
+                            : undefined
+                    }
+                    rackFill={rackFill}
+                    selected={false}
+                    editable={false}
+                    onGrab={noGrab}
+                />
+            ))}
+            {layer.render &&
+                drawingOrder(layer.html ?? []).map((item) => (
+                    <foreignObject
+                        key={`c-${item.id}`}
+                        x={item.x}
+                        y={item.y}
+                        width={item.w}
+                        height={item.h}
+                    >
+                        {layer.render?.(item)}
+                    </foreignObject>
+                ))}
+        </g>
     );
 }
 
@@ -425,7 +508,7 @@ function HtmlShape({ item, selected, editable, onGrab, children }: HtmlShapeProp
 
 interface HallShapeProps {
     item: HallItem;
-    table: WorkplaceWithBinding | undefined;
+    table: HallTable | undefined;
     rackFill: string;
     selected: boolean;
     editable: boolean;
@@ -570,7 +653,7 @@ interface Look {
  * somebody sits at it and greyed while it is switched off; a table still on
  * paper is dashed and muted; feeders are tinted, racks hatched.
  */
-function shapeLook(item: HallItem, table: WorkplaceWithBinding | undefined): Look {
+function shapeLook(item: HallItem, table: HallTable | undefined): Look {
     const p = item.payload;
     switch (item.kind) {
         case 'zone': {

@@ -553,6 +553,8 @@ export const HallPayloadSchema = z.object({
     label_uk: z.string().nullish(),
     station_kind: StationKindSchema.nullish(),
     text: z.string().nullish(),
+    /** A zone's «Посади за замовчуванням» («Я-4»): post codes. */
+    posts: z.array(z.string()).nullish(),
 });
 export type HallPayload = z.infer<typeof HallPayloadSchema>;
 
@@ -1580,9 +1582,17 @@ export const productionApi = {
         return validate(HallDocumentSchema, res.data, 'production/hall/save');
     },
 
-    /** Fill an empty plan from the hall workbook; its benches become rows, switched off. */
-    seedHall: async (): Promise<HallDocument> => {
-        const res = await api.post<Envelope>(`${BASE}/hall/seed`);
+    /**
+     * Fill an empty plan from the hall workbook; its benches become rows,
+     * switched off. `replace` with the version seen («Я-2»)
+     * («Перезаповнити зі схеми заводу») replaces a drawing that is not
+     * empty with the workbook's.
+     */
+    seedHall: async (replace?: { version: number }): Promise<HallDocument> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/hall/seed`,
+            replace ? { replace: true, version: replace.version } : undefined,
+        );
         return validate(HallDocumentSchema, res.data, 'production/hall/seed');
     },
 

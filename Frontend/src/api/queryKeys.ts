@@ -612,6 +612,8 @@ export const personnelKeys = {
     all: ['personnel'] as const,
     /** `null` is «Типовий план» («И-6d»); a date is that day's own plan. */
     board: (day: string | null = null) => ['personnel', 'board', day ?? 'default'] as const,
+    /** Every day's board at once: the hall's scheme under all of them changed («Я-2»). */
+    boards: () => ['personnel', 'board'] as const,
     days: () => ['personnel', 'days'] as const,
     tables: () => ['personnel', 'tables'] as const,
     /** Today's marks on the board's cards («И-6c»): the same read as the panel's roster. */

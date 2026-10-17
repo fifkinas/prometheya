@@ -14,11 +14,12 @@ import {
     type PersonnelBoard as Board,
     type PersonnelItem,
 } from '@/api/personnel.api';
+import { productionApi, type HallItem } from '@/api/production.api';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 import { AUTOSAVE_DEBOUNCE_MS } from './boardAutosave';
-import PersonnelBoard, { BOARD_REFUSAL, ROUTE_REFUSAL } from './PersonnelBoard';
+import PersonnelBoard, { BOARD_REFUSAL, ROUTE_REFUSAL, SCHEME_LOCKED } from './PersonnelBoard';
 import { slotFor } from './personnelCodes';
 
 vi.mock('@/api/personnel.api', async (importOriginal) => {
@@ -31,6 +32,19 @@ vi.mock('@/api/personnel.api', async (importOriginal) => {
             getDays: vi.fn(),
             getTables: vi.fn(),
             exportUrl: actual.personnelApi.exportUrl,
+        },
+    };
+});
+vi.mock('@/api/production.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/production.api')>();
+    return {
+        ...actual,
+        productionApi: {
+            ...actual.productionApi,
+            saveHall: vi.fn(),
+            seedHall: vi.fn(),
+            createWorkplace: vi.fn(),
+            updateWorkplace: vi.fn(),
         },
     };
 });
@@ -460,7 +474,7 @@ describe('PersonnelBoard and today’s marks', () => {
  * «И-6d»: the board has days and table cards. Opens on today; a day with no
  * plan of its own is the default offered as its draft; the reset and
  * «Зберегти як типовий» go through a confirm; a table card states its rule in a chip; the
- * hall's tables arrive in one press; the picker counts who has a table.
+ * picker counts who has a table.
  */
 describe('PersonnelBoard and its days', () => {
     const TABLE = {
@@ -576,39 +590,6 @@ describe('PersonnelBoard and its days', () => {
         await waitFor(() => expect(screen.getByText('Пайка 1_1')).toBeInTheDocument());
         expect(screen.getByText('s1_1')).toBeInTheDocument();
         expect(screen.getByText('Закріплено: Бондар І. П.')).toBeInTheDocument();
-    });
-
-    it('lays out the hall’s tables in one press and saves them', async () => {
-        vi.useFakeTimers({ shouldAdvanceTime: true });
-        signIn(5);
-        vi.mocked(personnelApi.getTables).mockResolvedValue({
-            tables: [TABLE, { ...TABLE, id: 8, code: 's1_2', is_active: false }],
-            posts: [],
-        });
-        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
-        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
-            Promise.resolve(board(items, version + 1)),
-        );
-        renderBoard();
-
-        const take = await screen.findByRole('button', { name: 'Взяти столи з плану залу' });
-        await waitFor(() => expect(take).toBeEnabled());
-        fireEvent.click(take);
-        expect(screen.getByText('Додано столів: 1')).toBeInTheDocument();
-        await act(async () => {
-            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
-        });
-
-        const [, items] = vi.mocked(personnelApi.saveBoard).mock.calls[0] ?? [];
-        expect(items).toEqual([
-            expect.objectContaining({
-                kind: 'workplace',
-                x: 240,
-                y: 480,
-                payload: { workplace_id: 7, people: [], posts: [], note: null },
-            }),
-        ]);
-        expect(screen.getByRole('button', { name: 'Взяти столи з плану залу' })).toBeDisabled();
     });
 
     it('counts who has a table in the picker and greys the placed', async () => {
@@ -752,5 +733,349 @@ describe('PersonnelBoard and its days', () => {
         fireEvent.click(screen.getByRole('radio', { name: 'Посади…' }));
         expect(screen.getByText('Лише: Паяльник')).toBeInTheDocument();
         expect(screen.getByRole('checkbox', { name: 'Паяльник' })).toBeChecked();
+    });
+});
+
+/**
+ * «Я-1», «Я-2», «Я-5a» (17.10.2026): the hall's scheme lies under every plan,
+ * a table on it is the plan's card without any button, «Люди» seats over the
+ * locked scheme, «Схема» draws it with its own save, and «Очистити план».
+ */
+describe('PersonnelBoard over the hall’s scheme', () => {
+    const SCHEME_RIGHTS = ['access_control_panel', 'view_all_logs', 'manage_production'];
+    const TABLE = {
+        id: 7,
+        code: 's1_1',
+        label_uk: 'Пайка 1_1',
+        station_kind: 'soldering',
+        is_active: true,
+        hall: { x: 400, y: 0, w: 40, h: 40 },
+    };
+    const ZONE: HallItem = {
+        id: 'zone-1',
+        kind: 'zone',
+        x: 0,
+        y: -200,
+        w: 800,
+        h: 400,
+        z: 0,
+        payload: { label: 'Пайка', letter: 's', posts: [] },
+    };
+    const hallTable = (over: Partial<HallItem['payload']>, id = 'h-1'): HallItem => ({
+        id,
+        kind: 'workplace',
+        x: 400,
+        y: 0,
+        w: 40,
+        h: 40,
+        z: 1,
+        payload: over,
+    });
+    const withScheme = (items: PersonnelItem[], scheme: HallItem[], version = 3): Board => ({
+        ...board(items, version),
+        scheme: { version: 5, items: scheme },
+    });
+    const svg = (container: HTMLElement) => {
+        const found = container.querySelector('svg[role="application"]');
+        if (!found) throw new Error('no canvas');
+        return found;
+    };
+    const drag = (container: HTMLElement, id: string, dx: number, dy: number) => {
+        const target = container.querySelector(`[data-hall-item="${id}"]`);
+        if (!target) throw new Error(`no ${id}`);
+        fireEvent.pointerDown(target, { button: 0, clientX: 100, clientY: 100, pointerId: 1 });
+        fireEvent.pointerMove(svg(container), {
+            clientX: 100 + dx,
+            clientY: 100 + dy,
+            pointerId: 1,
+        });
+        fireEvent.pointerUp(svg(container), { clientX: 100 + dx, clientY: 100 + dy, pointerId: 1 });
+    };
+
+    afterEach(() => {
+        window.history.replaceState(null, '', '/');
+        window.localStorage.removeItem('personnel_board_mode');
+    });
+
+    it('draws the scheme under the plan and every table on it as a card, with no button to take them', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            withScheme([], [ZONE, hallTable({ workplace_id: 7 })]),
+        );
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="table-7"]')).not.toBeNull(),
+        );
+        const shape = container.querySelector('[data-hall-item="table-7"]');
+        expect([shape?.getAttribute('x'), shape?.getAttribute('y')]).toEqual(['400', '0']);
+        expect(await screen.findByText('s1_1')).toBeInTheDocument();
+        // The zone is drawn under, untouchable.
+        expect(screen.getByTestId('passive-layer')).toHaveTextContent('Пайка · s');
+        expect(
+            screen.queryByRole('button', { name: 'Взяти столи з плану залу' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('picks a table card in «Люди» but never drags it', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            withScheme([], [hallTable({ workplace_id: 7 })]),
+        );
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="table-7"]')).not.toBeNull(),
+        );
+        drag(container, 'table-7', 200, 120);
+
+        expect(screen.getByText('Хто може сісти')).toBeInTheDocument();
+        expect(container.querySelector('[data-hall-item="table-7"]')?.getAttribute('x')).toBe(
+            '400',
+        );
+        expect(screen.getByRole('button', { name: 'Очистити стіл' })).toBeInTheDocument();
+    });
+
+    it('lists a card whose table left the scheme, keeping its box', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({ tables: [TABLE], posts: [] });
+        const kept: PersonnelItem = {
+            id: 'workplace-1',
+            kind: 'workplace',
+            x: 1200,
+            y: 40,
+            w: 200,
+            h: 200,
+            z: 0,
+            payload: { workplace_id: 7, people: [1], posts: [], note: null },
+        };
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([kept], [ZONE]));
+        const { container } = renderBoard();
+
+        expect(await screen.findByTestId('off-scheme')).toHaveTextContent(
+            'Поза схемою: 1 — Пайка 1_1',
+        );
+        expect(container.querySelector('[data-hall-item="workplace-1"]')?.getAttribute('x')).toBe(
+            '1200',
+        );
+    });
+
+    it('seats a person on a table still on paper by a drop', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            withScheme([card(1)], [hallTable({ planned_code: 'p1_1', label_uk: 'Упаковка 1_1' })]),
+        );
+        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
+            Promise.resolve(board(items, version + 1)),
+        );
+        const { container } = renderBoard();
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="stub-p1_1"]')).not.toBeNull(),
+        );
+        // The person card's centre (80, 40) onto the stub's (420, 20); the camera is life size.
+        drag(container, 'person-1', 340, -20);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+        });
+
+        const [, items] = vi.mocked(personnelApi.saveBoard).mock.calls[0] ?? [];
+        expect(items).toContainEqual(
+            expect.objectContaining({
+                kind: 'workplace',
+                payload: { planned_code: 'p1_1', people: [1], posts: [], note: null },
+            }),
+        );
+        // Seated, he is drawn on the table rather than as a card of his own.
+        expect(container.querySelector('[data-hall-item="person-1"]')).toBeNull();
+    });
+
+    it('re-keys a card on paper to its table once «Створити стіл» is saved on the scheme', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        signIn(5);
+        vi.mocked(personnelApi.getTables).mockResolvedValue({
+            tables: [{ ...TABLE, id: 9, code: 'p1_1', label_uk: 'Упаковка 1_1' }],
+            posts: [],
+        });
+        const stub: PersonnelItem = {
+            id: 'workplace-1',
+            kind: 'workplace',
+            x: 400,
+            y: 0,
+            w: 40,
+            h: 40,
+            z: 0,
+            payload: { planned_code: 'p1_1', people: [1], posts: [], note: null },
+        };
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            withScheme([stub], [hallTable({ workplace_id: 9 })]),
+        );
+        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
+            Promise.resolve(board(items, version + 1)),
+        );
+        renderBoard();
+
+        await waitFor(() => expect(personnelApi.getTables).toHaveBeenCalled());
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+        });
+
+        await waitFor(() => expect(personnelApi.saveBoard).toHaveBeenCalled());
+        const [, items] = vi.mocked(personnelApi.saveBoard).mock.calls[0] ?? [];
+        expect(items).toEqual([
+            expect.objectContaining({
+                id: 'workplace-1',
+                payload: { workplace_id: 9, people: [1], posts: [], note: null },
+            }),
+        ]);
+    });
+
+    it('greys «Схема» out at rank 5 without the hall’s right, and says why', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        renderBoard();
+
+        const modes = await screen.findByRole('group', { name: 'Режим розподілу' });
+        expect(within(modes).getByRole('button', { name: 'Схема' })).toBeDisabled();
+        expect(within(modes).getByRole('button', { name: 'Люди' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(screen.getByText(SCHEME_LOCKED)).toBeVisible();
+        expect(SCHEME_LOCKED).toBe('Схему залу змінює керівник зміни і вище');
+    });
+
+    it('opens in «Схема» from `?mode=scheme` for whoever holds the hall’s right', async () => {
+        window.history.replaceState(null, '', '/personnel?mode=scheme');
+        signIn(5, SCHEME_RIGHTS);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], [ZONE]));
+        renderBoard();
+
+        expect(await screen.findByRole('button', { name: 'Зберегти схему' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Схема' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        expect(screen.getByRole('button', { name: 'Перезаповнити зі схеми заводу' })).toBeEnabled();
+        expect(screen.queryByRole('button', { name: /Додати людину/ })).not.toBeInTheDocument();
+    });
+
+    it('draws a zone in «Схема» and saves the scheme with its version', async () => {
+        signIn(6, SCHEME_RIGHTS);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        vi.mocked(productionApi.saveHall).mockImplementation((version, items) =>
+            Promise.resolve({
+                key: 'hall',
+                version: version + 1,
+                items,
+                updated_by_name: 'Шпак Ж.',
+                updated_at: null,
+            }),
+        );
+        const { container } = renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Схема' }));
+        expect(screen.getByRole('button', { name: 'Заповнити з книги залу' })).toBeEnabled();
+        fireEvent.click(screen.getByRole('button', { name: 'Зона' }));
+        expect(container.querySelector('[data-hall-item="zone-1"]')).not.toBeNull();
+        expect(screen.getByText('Посади за замовчуванням')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Зберегти схему' }));
+
+        await waitFor(() => expect(productionApi.saveHall).toHaveBeenCalledTimes(1));
+        const [version, items] = vi.mocked(productionApi.saveHall).mock.calls[0] ?? [];
+        expect(version).toBe(5);
+        expect(items).toEqual([expect.objectContaining({ id: 'zone-1', kind: 'zone' })]);
+        await waitFor(() => expect(screen.getByText('Схема: версія 6')).toBeInTheDocument());
+    });
+
+    it('says who saved the scheme first and reloads it on «Оновити»', async () => {
+        signIn(6, SCHEME_RIGHTS);
+        const sentence =
+            'Схему вже зберіг Шпак Ж. о 08:05 17.10 (версія 6). Ваші зміни не записано.';
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        vi.mocked(productionApi.saveHall).mockRejectedValue(
+            new ApiError(409, { detail: sentence, code: 'stale_version' }),
+        );
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Схема' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Напис' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Зберегти схему' }));
+
+        const banner = await screen.findByRole('alert');
+        expect(banner).toHaveTextContent(sentence);
+        const calls = vi.mocked(personnelApi.getBoard).mock.calls.length;
+        fireEvent.click(within(banner).getByRole('button', { name: 'Оновити' }));
+        await waitFor(() =>
+            expect(vi.mocked(personnelApi.getBoard).mock.calls.length).toBeGreaterThan(calls),
+        );
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    });
+
+    it('cancels the scheme’s changes behind a confirm', async () => {
+        signIn(6, SCHEME_RIGHTS);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        const { container } = renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Схема' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Стелаж' }));
+        expect(container.querySelector('[data-hall-item="rack-1"]')).not.toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Скасувати зміни' }));
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Скасувати зміни' }));
+
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="rack-1"]')).toBeNull(),
+        );
+        expect(productionApi.saveHall).not.toHaveBeenCalled();
+    });
+
+    it('asks before leaving «Схема» with changes not saved', async () => {
+        signIn(6, SCHEME_RIGHTS);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Схема' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Фідер' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Люди' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Вийти зі схеми без збереження?');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Повернутися до схеми' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.getByRole('button', { name: 'Зберегти схему' })).toBeEnabled();
+    });
+
+    it('clears the plan behind a confirm and keeps the scheme', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(
+            withScheme([card(1)], [ZONE, hallTable({ workplace_id: 7 })]),
+        );
+        vi.mocked(personnelApi.saveBoard).mockImplementation((version, items) =>
+            Promise.resolve(board(items, version + 1)),
+        );
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Очистити план' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent(
+            `Очистити план на ${todayKyivISO().split('-').reverse().join('.')}?`,
+        );
+        expect(dialog).toHaveTextContent(
+            'Люди, примітки й правила столів зникнуть; схема залу лишиться.',
+        );
+        expect(personnelApi.saveBoard).not.toHaveBeenCalled();
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Очистити план' }));
+
+        expect(await screen.findByText(/План на .* очищено/)).toBeInTheDocument();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS);
+        });
+        expect(personnelApi.saveBoard).toHaveBeenCalledWith(3, [], todayKyivISO());
+        expect(screen.getByTestId('passive-layer')).toHaveTextContent('Пайка · s');
     });
 });

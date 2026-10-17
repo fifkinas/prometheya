@@ -1,12 +1,21 @@
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowDownToLine, ArrowUpToLine, IdCard, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, IdCard, QrCode, Trash2 } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
-import type { BoardTables, PersonnelItem } from '@/api/personnel.api';
+import type { BoardTable, BoardTables, LiveSeat, PersonnelItem } from '@/api/personnel.api';
+import {
+    productionApi,
+    StationKindSchema,
+    type HallItem,
+    type StationKind,
+} from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
-import { Avatar, Button, Input, Select } from '@/components/ui';
+import { Avatar, Badge, Button, Input, Select, type SelectOption } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
+import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
+import { CODE_RULE, codeIsValid } from '@/features/hall/hallCodes';
+import { STATION_KIND_LABELS, stationKindLabel } from '@/features/production/stageLabels';
 import {
     addColumn,
     addRow,
@@ -39,7 +48,9 @@ const TEXTAREA =
 const CARD_LINK =
     'inline-flex min-h-11 items-center gap-2 self-start rounded-md border border-line px-4 text-sm font-semibold text-ink hover:bg-surface-hover md:min-h-9';
 
-interface PersonnelInspectorProps {
+interface BoardInspectorProps {
+    /** «Люди» («Я-2»): the plan's own items. */
+    mode?: 'people';
     item: PersonnelItem;
     /** The worker behind a person card, when the roster has him. */
     member: StaffMember | undefined;
@@ -62,7 +73,37 @@ interface PersonnelInspectorProps {
     roster?: readonly StaffMember[];
     /** Which table card each person is planned at, so nobody is put on two. */
     seats?: ReadonlyMap<number, PersonnelItem>;
+    /**
+     * «Я-1»: the card's table stands on the scheme — it is the scheme's own
+     * card, so «Прибрати» clears its rule instead of taking the table away.
+     */
+    pinned?: boolean;
+    /** The scheme's stub, for a card of a table still on paper. */
+    stub?: HallItem | undefined;
+    /** Who sits at the table now (today's plan only). */
+    live?: LiveSeat | undefined;
 }
+
+/** «Схема» («Я-2»): the hall's own items, as `/hall` edited them. */
+interface SchemeInspectorProps {
+    mode: 'scheme';
+    item: HallItem;
+    /** The row of a table that stands in the hall; undefined while loading or once deleted. */
+    table: BoardTable | undefined;
+    live?: LiveSeat | undefined;
+    /** The posts a zone may name, in the directory's order. */
+    posts: readonly { code: string; label_uk: string }[];
+    onPatch: (item: HallItem) => void;
+    onRemove: (id: string) => void;
+    onRestack: (id: string, where: 'front' | 'back') => void;
+    onDone: () => void;
+    onCreateTable: (item: HallItem) => void;
+    creating: boolean;
+    onToggleActive: (table: BoardTable) => void;
+    toggling: boolean;
+}
+
+type PersonnelInspectorProps = BoardInspectorProps | SchemeInspectorProps;
 
 /**
  * The selected thing on the board and what can be done to it («И-6»).
@@ -70,9 +111,18 @@ interface PersonnelInspectorProps {
  * Words and cells are edited here and never on the canvas: on a phone a tap
  * on a card has to be a selection and a drag a move, and a field inside the
  * card would take both.
+ *
+ * One inspector for both modes («Я-2»): in «Схема» it is the hall's — a zone,
+ * a table, the furniture and the walls, moved here from the hall's own page —
+ * and in «Люди» the plan's.
  */
 export default function PersonnelInspector(props: PersonnelInspectorProps) {
-    const { item, onRestack, onRemove, onDone } = props;
+    if (props.mode === 'scheme') return <SchemeInspector {...props} />;
+    return <BoardInspector {...props} />;
+}
+
+function BoardInspector(props: BoardInspectorProps) {
+    const { item, onRestack, onRemove, onDone, pinned = false } = props;
     return (
         <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2">
@@ -117,19 +167,18 @@ export default function PersonnelInspector(props: PersonnelInspectorProps) {
                 className="self-start"
             >
                 <Trash2 size={16} aria-hidden="true" />
-                Прибрати з дошки
+                {pinned ? 'Очистити стіл' : 'Прибрати з дошки'}
             </Button>
+            {pinned && (
+                <p className="m-0 text-xs text-ink-muted">
+                    Стіл лишається на схемі залу: зникнуть лише люди, посади й примітка цього плану.
+                </p>
+            )}
         </div>
     );
 }
 
-function PersonSection({
-    item,
-    member,
-    rosterLoaded,
-    postLabel,
-    onOpenCard,
-}: PersonnelInspectorProps) {
+function PersonSection({ item, member, rosterLoaded, postLabel, onOpenCard }: BoardInspectorProps) {
     const p = item.payload;
     if (!member) {
         const name = p.name_copy || 'Без імені';
@@ -177,7 +226,7 @@ function PersonSection({
     );
 }
 
-function TextSection({ item, onPatch }: PersonnelInspectorProps) {
+function TextSection({ item, onPatch }: BoardInspectorProps) {
     const id = useId();
     const text = item.payload.text ?? '';
     return (
@@ -202,7 +251,7 @@ function TextSection({ item, onPatch }: PersonnelInspectorProps) {
     );
 }
 
-function TableSection({ item, onPatch }: PersonnelInspectorProps) {
+function TableSection({ item, onPatch }: BoardInspectorProps) {
     const rows = item.payload.rows ?? [['']];
     const put = (next: string[][]) =>
         onPatch({ ...item, payload: { ...item.payload, rows: next } });
@@ -270,7 +319,7 @@ function TableSection({ item, onPatch }: PersonnelInspectorProps) {
     );
 }
 
-function FrameSection({ item, onPatch }: PersonnelInspectorProps) {
+function FrameSection({ item, onPatch }: BoardInspectorProps) {
     return (
         <Input
             label="Назва рамки"
@@ -294,7 +343,15 @@ type Who = 'anyone' | 'posts' | 'people';
  * «Люди…» → «Посади…» → «Люди…» brings the people back instead of losing
  * them; somebody seated at another table meanwhile is not brought back.
  */
-function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: PersonnelInspectorProps) {
+function WorkplaceSection({
+    item,
+    onPatch,
+    tables,
+    roster = [],
+    seats,
+    stub,
+    live,
+}: BoardInspectorProps) {
     const p = item.payload;
     const people = p.people ?? [];
     const posts = p.posts ?? [];
@@ -341,10 +398,11 @@ function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: Personn
             const at = elsewhere
                 ? tables?.tables.find((row) => row.id === seat.payload.workplace_id)
                 : undefined;
+            const where = at?.label_uk ?? seat?.payload.planned_code ?? '…';
             return {
                 value: worker.id,
                 label: elsewhere
-                    ? `${shortenName(worker.full_name)} — за столом «${at?.label_uk ?? '…'}»`
+                    ? `${shortenName(worker.full_name)} — за столом «${where}»`
                     : shortenName(worker.full_name),
                 disabled: elsewhere,
             };
@@ -353,10 +411,34 @@ function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: Personn
     return (
         <div className="flex flex-col gap-4">
             <div>
-                <p className="m-0 text-base font-semibold text-ink">
-                    {table?.label_uk ?? (tables ? 'Стола немає' : '…')}
-                </p>
-                {table && <p className="m-0 font-mono text-xs text-ink-subtle">{table.code}</p>}
+                {stub || p.planned_code ? (
+                    <>
+                        <p className="m-0 text-base font-semibold text-ink">
+                            {stub?.payload.label_uk ?? p.planned_code}
+                        </p>
+                        <p className="m-0 font-mono text-xs text-ink-subtle">{p.planned_code}</p>
+                        <p className="m-0 text-sm text-ink-muted">
+                            Цього стола ще немає в книзі залу: план його пам&apos;ятає, а станції за
+                            ним ще немає — правило запрацює, коли на схемі натиснуть «Створити
+                            стіл».
+                        </p>
+                    </>
+                ) : (
+                    <>
+                        <p className="m-0 text-base font-semibold text-ink">
+                            {table?.label_uk ?? (tables ? 'Стола немає' : '…')}
+                        </p>
+                        {table && (
+                            <p className="m-0 font-mono text-xs text-ink-subtle">{table.code}</p>
+                        )}
+                    </>
+                )}
+                {live && (
+                    <p className="m-0 text-sm text-ink">
+                        Зараз за столом: {live.full_name}
+                        {live.since ? `, з ${kyivClock(live.since)}` : ''}
+                    </p>
+                )}
                 {table && !table.is_active && (
                     <p className="m-0 text-sm text-ink-muted">
                         Стіл вимкнено: станція за ним не приймає сканів, доки його не ввімкнуть на
@@ -384,32 +466,12 @@ function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: Personn
             </fieldset>
 
             {who === 'posts' && (
-                <div className="flex flex-col gap-1">
-                    {(tables?.posts ?? []).map((post) => (
-                        <label
-                            key={post.code}
-                            className="flex min-h-11 items-center gap-2 text-sm text-ink md:min-h-8"
-                        >
-                            <input
-                                type="checkbox"
-                                checked={posts.includes(post.code)}
-                                onChange={(e) =>
-                                    put({
-                                        posts: e.target.checked
-                                            ? [...posts, post.code]
-                                            : posts.filter((code) => code !== post.code),
-                                    })
-                                }
-                            />
-                            {post.label_uk}
-                        </label>
-                    ))}
-                    {posts.length === 0 && (
-                        <p className="m-0 text-xs text-ink-muted">
-                            Поки не позначено жодної посади, за стіл може сісти будь-хто.
-                        </p>
-                    )}
-                </div>
+                <PostPicker
+                    posts={tables?.posts ?? []}
+                    chosen={posts}
+                    onChange={(next) => put({ posts: next })}
+                    emptyHint="Поки не позначено жодної посади, за стіл може сісти будь-хто."
+                />
             )}
 
             {who === 'people' && (
@@ -475,8 +537,318 @@ function WorkplaceSection({ item, onPatch, tables, roster = [], seats }: Personn
     );
 }
 
+/**
+ * The posts a table card or a zone names, ticked in the directory's order
+ * («Я-4»: the zone's «Посади за замовчуванням» is this same list).
+ */
+function PostPicker({
+    posts,
+    chosen,
+    onChange,
+    emptyHint,
+}: {
+    posts: readonly { code: string; label_uk: string }[];
+    chosen: readonly string[];
+    onChange: (next: string[]) => void;
+    emptyHint: string;
+}) {
+    return (
+        <div className="flex flex-col gap-1">
+            {posts.map((post) => (
+                <label
+                    key={post.code}
+                    className="flex min-h-11 items-center gap-2 text-sm text-ink md:min-h-8"
+                >
+                    <input
+                        type="checkbox"
+                        checked={chosen.includes(post.code)}
+                        onChange={(e) =>
+                            onChange(
+                                e.target.checked
+                                    ? [...chosen, post.code]
+                                    : chosen.filter((code) => code !== post.code),
+                            )
+                        }
+                    />
+                    {post.label_uk}
+                </label>
+            ))}
+            {chosen.length === 0 && <p className="m-0 text-xs text-ink-muted">{emptyHint}</p>}
+        </div>
+    );
+}
+
 const WHO_CHOICES: readonly (readonly [Who, string])[] = [
     ['anyone', 'Будь-хто'],
     ['posts', 'Посади…'],
     ['people', 'Люди…'],
 ];
+
+// =============================================================================
+// «Схема» («Я-2»): the hall's items — moved here from the hall's own page
+// =============================================================================
+
+const STATION_OPTIONS: SelectOption[] = [
+    { value: '', label: 'Без етапу' },
+    ...StationKindSchema.options.map((kind) => ({ value: kind, label: STATION_KIND_LABELS[kind] })),
+];
+
+const HALL_KIND_WORDS: Record<HallItem['kind'], string> = {
+    zone: 'Зона',
+    workplace: 'Стіл',
+    feeder: 'Фідер',
+    rack: 'Стелаж',
+    wall: 'Стіна',
+    door: 'Двері',
+    text: 'Напис',
+};
+
+/**
+ * A hall item and what can be done to it. A table that stands in the hall is
+ * the `workplaces` row: its sticker and its on/off switch act on the row at
+ * once, the way «Столи» does, and need no «Зберегти схему». Everything else
+ * edits the drawing and waits for it.
+ */
+function SchemeInspector(props: SchemeInspectorProps) {
+    const { item, onRestack, onRemove, onDone } = props;
+    return (
+        <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium uppercase tracking-wide text-ink-muted">
+                    {HALL_KIND_WORDS[item.kind]}
+                </span>
+                <div className="flex gap-1">
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="На передній план"
+                        title="На передній план"
+                        onClick={() => onRestack(item.id, 'front')}
+                    >
+                        <ArrowUpToLine size={16} aria-hidden="true" />
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label="На задній план"
+                        title="На задній план"
+                        onClick={() => onRestack(item.id, 'back')}
+                    >
+                        <ArrowDownToLine size={16} aria-hidden="true" />
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={onDone}>
+                        Готово
+                    </Button>
+                </div>
+            </div>
+
+            {item.kind === 'workplace' ? (
+                <HallTableSection key={item.id} {...props} />
+            ) : (
+                <HallDrawnSection {...props} />
+            )}
+
+            <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onRemove(item.id)}
+                className="self-start"
+            >
+                <Trash2 size={16} aria-hidden="true" />
+                Прибрати зі схеми
+            </Button>
+            {item.kind === 'workplace' && typeof item.payload.workplace_id === 'number' && (
+                <p className="m-0 text-xs text-ink-muted">
+                    Стіл лишається в списку столів — його можна повернути на схему кнопкою
+                    «Поставити».
+                </p>
+            )}
+        </div>
+    );
+}
+
+function HallDrawnSection({ item, posts, onPatch }: SchemeInspectorProps) {
+    const p = item.payload;
+    if (item.kind === 'text') {
+        return (
+            <Input
+                label="Текст напису"
+                value={p.text ?? ''}
+                maxLength={300}
+                onChange={(e) => onPatch({ ...item, payload: { ...p, text: e.target.value } })}
+            />
+        );
+    }
+    return (
+        <div className="flex flex-col gap-3">
+            <Input
+                label="Назва"
+                value={p.label ?? ''}
+                maxLength={LABEL_MAX}
+                onChange={(e) => onPatch({ ...item, payload: { ...p, label: e.target.value } })}
+            />
+            {item.kind === 'zone' && (
+                <>
+                    <Input
+                        label="Літера зони"
+                        hint="Початок коду нових столів зони: s — пайка, w — зварка, a — збирання, p — упаковка."
+                        value={p.letter ?? ''}
+                        maxLength={3}
+                        onChange={(e) => {
+                            const letter = e.target.value.toLowerCase().replace(/[^a-z]/g, '');
+                            onPatch({ ...item, payload: { ...p, letter: letter || null } });
+                        }}
+                    />
+                    <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                        <legend className="mb-1 pl-2 overline">Посади за замовчуванням</legend>
+                        <PostPicker
+                            posts={posts}
+                            chosen={p.posts ?? []}
+                            onChange={(next) =>
+                                onPatch({ ...item, payload: { ...p, posts: next } })
+                            }
+                            emptyHint="Поки не позначено жодної посади, за столи зони може сісти будь-хто."
+                        />
+                        <p className="m-0 text-xs text-ink-muted">
+                            Стіл цієї зони пускає лише ці посади, якщо в плані на день для нього не
+                            названо інших людей чи посад.
+                        </p>
+                    </fieldset>
+                </>
+            )}
+        </div>
+    );
+}
+
+function HallTableSection({
+    item,
+    table,
+    live,
+    onPatch,
+    onCreateTable,
+    creating,
+    onToggleActive,
+    toggling,
+}: SchemeInspectorProps) {
+    const p = item.payload;
+    const [touched, setTouched] = useState(false);
+
+    if (typeof p.workplace_id === 'number') {
+        if (!table) {
+            return (
+                <p role="alert" className="m-0 text-sm text-danger">
+                    Стола №{p.workplace_id} немає в списку столів. Приберіть його зі схеми й
+                    збережіть.
+                </p>
+            );
+        }
+        return (
+            <div className="flex flex-col gap-3">
+                <div>
+                    <p className="m-0 text-base font-semibold text-ink">{table.label_uk}</p>
+                    <p className="m-0 font-mono text-sm text-ink-muted">{table.code}</p>
+                </div>
+                <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+                    <dt className="text-ink-muted">Етап</dt>
+                    <dd className="m-0 text-ink">
+                        {stationKindLabel(table.station_kind) ?? 'без етапу'}
+                    </dd>
+                    <dt className="text-ink-muted">Стан</dt>
+                    <dd className="m-0">
+                        {!table.is_active ? (
+                            <Badge tone="neutral">Вимкнений</Badge>
+                        ) : live ? (
+                            <span className="text-ink">
+                                {live.full_name}
+                                {live.since ? `, з ${kyivClock(live.since)}` : ''}
+                            </span>
+                        ) : (
+                            <span className="text-ink">Вільний</span>
+                        )}
+                    </dd>
+                </dl>
+                <div className="flex flex-wrap gap-2">
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => onToggleActive(table)}
+                        disabled={toggling}
+                    >
+                        {table.is_active ? 'Вимкнути стіл' : 'Увімкнути стіл'}
+                    </Button>
+                    <a
+                        href={productionApi.workplaceQrUrl(table.id)}
+                        target="_blank"
+                        rel="noopener"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-md border border-line px-3 text-sm text-ink hover:bg-surface-hover md:min-h-9"
+                    >
+                        <QrCode size={16} aria-hidden="true" />
+                        Наклейка стола
+                    </a>
+                </div>
+                {!table.is_active && (
+                    <p className="m-0 text-xs text-ink-muted">
+                        Вимкнений стіл не приймає сканувань і не друкується на аркуші QR-кодів.
+                    </p>
+                )}
+            </div>
+        );
+    }
+
+    // A table still on paper.
+    const code = p.planned_code ?? '';
+    const codeError = touched && !codeIsValid(code) ? CODE_RULE : undefined;
+    return (
+        <div className="flex flex-col gap-3">
+            <p className="m-0 text-sm text-ink-muted">
+                Заготовка: цього стола ще немає в книзі залу. На плані на неї вже можна посадити
+                людину; станція з&apos;явиться після «Створити стіл».
+            </p>
+            <Input
+                label="Код стола"
+                hint="Надрукується на наклейці й більше не зміниться."
+                value={code}
+                maxLength={16}
+                error={codeError}
+                onChange={(e) => {
+                    setTouched(true);
+                    onPatch({
+                        ...item,
+                        payload: { ...p, planned_code: e.target.value.trim().toLowerCase() },
+                    });
+                }}
+            />
+            <Input
+                label="Назва"
+                value={p.label_uk ?? ''}
+                maxLength={LABEL_MAX}
+                onChange={(e) => onPatch({ ...item, payload: { ...p, label_uk: e.target.value } })}
+            />
+            <Select
+                label="Етап"
+                options={STATION_OPTIONS}
+                value={p.station_kind ?? ''}
+                onChange={(e) => {
+                    const parsed = StationKindSchema.safeParse(e.target.value);
+                    const kind: StationKind | null = parsed.success ? parsed.data : null;
+                    onPatch({ ...item, payload: { ...p, station_kind: kind } });
+                }}
+            />
+            <Button
+                size="sm"
+                onClick={() => {
+                    setTouched(true);
+                    if (codeIsValid(code)) onCreateTable(item);
+                }}
+                disabled={creating}
+                className="self-start"
+            >
+                Створити стіл
+            </Button>
+            <p className="m-0 text-xs text-ink-muted">
+                Створений стіл одразу приймає сканування, як доданий на «Столи». Схема
+                запам&apos;ятає його після «Зберегти схему».
+            </p>
+        </div>
+    );
+}

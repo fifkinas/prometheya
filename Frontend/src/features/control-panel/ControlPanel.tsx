@@ -50,6 +50,11 @@ function workerFromAddress(search: string): number | null {
     return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+/** `?mode=scheme` («Я-2»): «Розподіл» asked for in its «Схема» mode, or null. */
+function boardModeFromAddress(search: string): 'scheme' | null {
+    return new URLSearchParams(search).get('mode') === 'scheme' ? 'scheme' : null;
+}
+
 export default function ControlPanel() {
     // Gate on the permission, not a role list: re-listing roles here is the
     // documented bug that once locked the actual director out of this screen.
@@ -176,11 +181,28 @@ export default function ControlPanel() {
         setArrivalSeen(true);
         goToHit({ section: 'people', workerId: arrivedFor });
     }
+    // «Схема залу» on «Виробництво» arrives as `?mode=scheme` («Я-2»): «Розподіл»
+    // opens in «Схема», once — leaving the section forgets the ask, so coming
+    // back opens the mode this person left it in.
+    const [boardAsk, setBoardAsk] = useState(() => boardModeFromAddress(window.location.search));
+    const [boardAskSeen, setBoardAskSeen] = useState(false);
+    if (boardAsk !== null && !boardAskSeen) {
+        setBoardAskSeen(true);
+        setActiveTab('personnel');
+    }
+    const arrivedWithMode = boardAskSeen;
     useEffect(() => {
-        if (arrivedFor === null) return;
+        if (arrivedFor === null && !arrivedWithMode) return;
         const { pathname, hash } = window.location;
         window.history.replaceState(window.history.state, '', `${pathname}${hash}`);
-    }, [arrivedFor]);
+    }, [arrivedFor, arrivedWithMode]);
+    // Leaving «Розподіл» forgets the ask: the tab seen last render is kept,
+    // and a move away from «Розподіл» drops it.
+    const [lastTab, setLastTab] = useState<TabId>(activeTab);
+    if (lastTab !== activeTab) {
+        setLastTab(activeTab);
+        if (lastTab === 'personnel' && boardAsk !== null) setBoardAsk(null);
+    }
 
     if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
         return <FullScreenLoader label="Завантажуємо панель" />;
@@ -376,6 +398,7 @@ export default function ControlPanel() {
                     <PersonnelBoard
                         embedded
                         onOpenCard={(workerId) => goToHit({ section: 'people', workerId })}
+                        {...(boardAsk && { initialMode: boardAsk })}
                     />
                 </Suspense>
             </TabPanel>

@@ -1,9 +1,4 @@
-import type {
-    HallItem,
-    HallItemKind,
-    StationKind,
-    WorkplaceWithBinding,
-} from '@/api/production.api';
+import type { HallItem, HallItemKind, StationKind } from '@/api/production.api';
 
 /**
  * The hall plan's arithmetic («О-5»): grid, codes, geometry. No React here, so
@@ -190,10 +185,10 @@ export function bounds(items: readonly CanvasItem[]): Box | null {
 }
 
 /** The tables in the database that stand nowhere on the plan. */
-export function tablesOffPlan(
+export function tablesOffPlan<T extends { id: number }>(
     items: readonly HallItem[],
-    tables: readonly WorkplaceWithBinding[],
-): WorkplaceWithBinding[] {
+    tables: readonly T[],
+): T[] {
     const placed = new Set(
         items
             .map((item) => item.payload.workplace_id)
@@ -205,7 +200,7 @@ export function tablesOffPlan(
 /** Every code a new table may not take: the rows' and the ones still on paper. */
 export function takenCodes(
     items: readonly HallItem[],
-    tables: readonly WorkplaceWithBinding[],
+    tables: readonly { code: string }[],
 ): Set<string> {
     const codes = new Set(tables.map((table) => table.code));
     for (const item of items) {
@@ -276,7 +271,8 @@ export function zoomAbout(view: HallView, factor: number, width: number, height:
 /** The kinds «Додати» offers, in the order the toolbar shows them. */
 export const ADDABLE: readonly { kind: HallItemKind; label: string }[] = [
     { kind: 'workplace', label: 'Стіл' },
-    { kind: 'zone', label: 'Ділянка' },
+    // «Я-2»: «Зона» on the screen; the kind stays `zone`.
+    { kind: 'zone', label: 'Зона' },
     { kind: 'feeder', label: 'Фідер' },
     { kind: 'rack', label: 'Стелаж' },
     { kind: 'wall', label: 'Стіна' },
@@ -286,7 +282,7 @@ export const ADDABLE: readonly { kind: HallItemKind; label: string }[] = [
 
 /** Said when «Стіл» is pressed with the last click outside every zone. */
 export const TABLE_NEEDS_A_ZONE =
-    'Клацніть на схемі всередині ділянки, куди ставите стіл: код стола підказує літера ділянки.';
+    'Клацніть на схемі всередині зони, куди ставите стіл: код стола підказує літера зони.';
 
 /**
  * A new item where the person last clicked. A table is a table on paper: its
@@ -331,7 +327,7 @@ export function makeItem(
                 ...base,
                 w: 8 * GRID,
                 h: 4 * GRID,
-                payload: { label: 'Нова ділянка', letter: null },
+                payload: { label: 'Нова зона', letter: null, posts: [] },
             };
         case 'feeder':
             return { ...base, w: 2 * GRID, h: GRID, payload: { label: 'Фідер' } };
@@ -348,7 +344,7 @@ export function makeItem(
 
 /** A table already in the database, put on the plan at a point. */
 export function placeTable(
-    table: WorkplaceWithBinding,
+    table: { id: number },
     x: number,
     y: number,
     items: readonly HallItem[],

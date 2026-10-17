@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { api, API_BASE_URL } from '@/api/client';
+import { HallItemSchema } from '@/api/production.api';
 import { validate } from '@/api/validate';
 
 /**
@@ -40,6 +41,8 @@ export const PersonnelPayloadSchema = z.object({
     rows: z.array(z.array(z.string())).nullish(),
     /** A table card («И-6d»): the `workplaces` row it stands for. */
     workplace_id: z.number().int().nullish(),
+    /** …or, for a table still on paper («Я-1»), the scheme's code for it. */
+    planned_code: z.string().nullish(),
     /** Who may sit there that day, by name: up to three worker ids. */
     people: z.array(z.number().int()).nullish(),
     /** …or by post: post codes. Neither = «Будь-хто». */
@@ -61,6 +64,20 @@ export const PersonnelItemSchema = z.object({
 });
 export type PersonnelItem = z.infer<typeof PersonnelItemSchema>;
 
+/** The hall's scheme under every plan («Я-1»): the `hall` document's version and items. */
+export const BoardSchemeSchema = z.object({
+    version: z.number().int(),
+    items: z.array(HallItemSchema),
+});
+export type BoardScheme = z.infer<typeof BoardSchemeSchema>;
+
+/** Who sits at a table now, from the open binding: today's plan only. */
+export const LiveSeatSchema = z.object({
+    full_name: z.string(),
+    since: z.string().nullable(),
+});
+export type LiveSeat = z.infer<typeof LiveSeatSchema>;
+
 /** Version 0 with no items and nobody's name is a board nobody has saved yet. */
 export const PersonnelBoardSchema = z.object({
     key: z.string(),
@@ -70,6 +87,10 @@ export const PersonnelBoardSchema = z.object({
     updated_at: z.string().nullable(),
     /** A day with no plan of its own: the default's items, offered as its draft. */
     from_default: z.boolean().optional(),
+    /** The hall's scheme the plan is drawn over; absent in an answer from before «Я». */
+    scheme: BoardSchemeSchema.optional(),
+    /** Today's plan only: workplace id → who sits there now. */
+    live: z.record(z.string(), LiveSeatSchema).optional(),
 });
 export type PersonnelBoard = z.infer<typeof PersonnelBoardSchema>;
 

@@ -1,17 +1,41 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type Dispatch,
+    type ReactNode,
+    type SetStateAction,
+} from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileSpreadsheet, Maximize, Minus, Plus, Printer, UserPlus } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+    ArrowLeft,
+    Eraser,
+    FileSpreadsheet,
+    Maximize,
+    Minus,
+    Plus,
+    Printer,
+    UserPlus,
+} from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
 import { ApiError } from '@/api/client';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import {
     personnelApi,
+    type BoardTable,
     type PersonnelBoard as Board,
     type PersonnelItem,
 } from '@/api/personnel.api';
+import {
+    productionApi,
+    type HallDocument,
+    type HallItem,
+    type HallItemKind,
+} from '@/api/production.api';
 import { personnelKeys } from '@/api/queryKeys';
 import { Button, FullScreenLoader, Skeleton, useConfirm } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
@@ -22,12 +46,18 @@ import {
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
 import HallCanvas from '@/features/hall/HallCanvas';
 import {
+    ADDABLE,
     bounds,
     fitView,
     GRID,
+    makeItem,
+    placeTable,
     restack,
     SNAP,
+    tablesOffPlan,
+    takenCodes,
     zoomAbout,
+    type CanvasItem,
     type HallView,
 } from '@/features/hall/hallCodes';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
@@ -42,7 +72,6 @@ import PersonnelInspector from './PersonnelInspector';
 import PersonnelPicker from './PersonnelPicker';
 import {
     attendanceLine,
-    cardsFromHall,
     dayLabel,
     dayWords,
     dropPerson,
@@ -61,6 +90,17 @@ import {
     SIZES,
     stripDays,
 } from './personnelCodes';
+import {
+    BOARD_MODE_KEY,
+    clearedCard,
+    hallTables,
+    modeFromAddress,
+    offSchemeLine,
+    overScheme,
+    rekeyStubs,
+    toStored,
+    type BoardMode,
+} from './schemeCodes';
 
 /** The server's own refusal (`personnel.BOARD_REFUSAL`), said before a request is made. */
 export const BOARD_REFUSAL =
@@ -69,10 +109,18 @@ export const BOARD_REFUSAL =
 /** Said as `/personnel` sends away somebody without the panel's right. */
 export const ROUTE_REFUSAL = 'Розподіл персоналу відкривається з посади керівника зміни і вище';
 
+/** «Я-2»: why «Схема» is greyed out — said on the screen, not only in a tooltip. */
+export const SCHEME_LOCKED = 'Схему залу змінює керівник зміни і вище';
+
 const CANVAS_LABEL =
     'Дошка розподілу персоналу. Стрілки пересувають вибране, Delete прибирає його з дошки, Escape знімає вибір.';
 
+const SCHEME_LABEL =
+    'Схема залу. Стрілки пересувають вибране на пів клітинки, з Shift — на клітинку, Escape знімає вибір.';
+
 const NO_ITEMS: PersonnelItem[] = [];
+const NO_HALL: HallItem[] = [];
+const NO_TABLES: BoardTable[] = [];
 
 /** How often today's marks are read again while the board is open. */
 const ATTENDANCE_POLL_MS = 60_000;
@@ -117,12 +165,25 @@ interface BoardProps {
     embedded?: boolean;
     /** «Відкрити картку» handled by the panel rather than by a page change. */
     onOpenCard?: (workerId: number) => void;
+    /**
+     * «Я-2»: the mode the section opens in when the panel was asked for it
+     * (`/control-panel?mode=scheme`); otherwise the address, then the mode
+     * this person left it in.
+     */
+    initialMode?: BoardMode;
 }
 
 /** The board as it stands on this screen, and the version it was drawn over. */
 interface Draft {
     base: number;
     items: PersonnelItem[];
+}
+
+/** The scheme being drawn («Я-2»), the hall version it was taken from, and the edits since. */
+interface SchemeDraft {
+    base: number;
+    items: HallItem[];
+    changes: number;
 }
 
 /**
@@ -133,18 +194,27 @@ interface Draft {
  * answer of 07.10.2026). The server refuses everybody else with the same
  * sentence this page says first.
  *
- * Always arrangeable, unlike the hall: the board has no «edit» mode to enter,
- * and it saves itself (`boardAutosave`). While nothing waits to be saved, the
- * screen shows the server's board — so a board somebody else saved arrives by
- * itself on the next poll. A save over a newer board is refused with the
- * saver's name, and nothing more is sent until the newer one is loaded.
+ * Always arrangeable: the board has no «edit» mode to enter, and it saves
+ * itself (`boardAutosave`). While nothing waits to be saved, the screen shows
+ * the server's board — so a board somebody else saved arrives by itself on
+ * the next poll. A save over a newer board is refused with the saver's name,
+ * and nothing more is sent until the newer one is loaded.
+ *
+ * Since «Я» (17.10.2026) the hall's scheme lies under every plan, and the
+ * section has two modes: «Люди» seats people over the locked scheme — every
+ * table on it is a card — and «Схема» draws the hall itself, with its own
+ * explicit save, for whoever holds `manage_production`.
  *
  * Two homes since «И-6e» (16.10.2026): the section «Розподіл» of the control
  * panel (`embedded` — the panel's chrome stands around it, so the page's own
  * top bar and its link back are not drawn), and its own route `/personnel`
- * for a link straight to it.
+ * for a link straight to it; `/hall` redirects to it in «Схема».
  */
-export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardProps = {}) {
+export default function PersonnelBoard({
+    embedded = false,
+    onOpenCard,
+    initialMode,
+}: BoardProps = {}) {
     const { isLoading, isReady, rank, role, permissions } = useManagementSession(
         'access_control_panel',
         ROUTE_REFUSAL,
@@ -162,11 +232,14 @@ export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardPr
     }
     // Rank 5 and up hold the roster's right by the bundle rule; a custom bundle
     // without it gets the board without the marks rather than a 403 a minute.
+    // The scheme is the hall's own rule: `manage_production`, at this rank.
     return (
         <DayBoard
             seesAttendance={permissions.includes('view_all_logs')}
+            canScheme={permissions.includes('manage_production')}
             embedded={embedded}
             {...(onOpenCard && { onOpenCard })}
+            {...(initialMode && { initialMode })}
         />
     );
 }
@@ -176,28 +249,71 @@ export default function PersonnelBoard({ embedded = false, onOpenCard }: BoardPr
  * today — the day the floor is running on. Each day is its own document, so
  * the screen under the strip is mounted afresh for each: the autosave of the
  * day being left sends what waits for THAT day as it goes.
+ *
+ * The mode and the scheme being drawn live here, above the day: the hall is
+ * one document under every day, so a change of day keeps both.
  */
-function DayBoard(props: {
+function DayBoard({
+    initialMode,
+    canScheme,
+    ...props
+}: {
     seesAttendance: boolean;
+    canScheme: boolean;
     embedded: boolean;
     onOpenCard?: (workerId: number) => void;
+    initialMode?: BoardMode;
 }) {
     const [day, setDay] = useState<string | null>(() => todayKyivISO());
-    return <BoardScreen key={day ?? 'default'} {...props} day={day} onDay={setDay} />;
+    const [stored, setStored] = usePersistentState<BoardMode>(BOARD_MODE_KEY, 'people');
+    const [mode, setModeState] = useState<BoardMode>(
+        () =>
+            initialMode ??
+            modeFromAddress(window.location.search) ??
+            (stored === 'scheme' ? 'scheme' : 'people'),
+    );
+    const [schemeDraft, setSchemeDraft] = useState<SchemeDraft | null>(null);
+    const setMode = (next: BoardMode) => {
+        setModeState(next);
+        setStored(next);
+    };
+    return (
+        <BoardScreen
+            key={day ?? 'default'}
+            {...props}
+            canScheme={canScheme}
+            mode={canScheme ? mode : 'people'}
+            onMode={setMode}
+            schemeDraft={schemeDraft}
+            onSchemeDraft={setSchemeDraft}
+            day={day}
+            onDay={setDay}
+        />
+    );
 }
 
 function BoardScreen({
     seesAttendance,
+    canScheme,
     embedded,
     onOpenCard,
     day,
     onDay,
+    mode,
+    onMode,
+    schemeDraft,
+    onSchemeDraft,
 }: {
     seesAttendance: boolean;
+    canScheme: boolean;
     embedded: boolean;
     onOpenCard?: (workerId: number) => void;
     day: string | null;
     onDay: (day: string | null) => void;
+    mode: BoardMode;
+    onMode: (mode: BoardMode) => void;
+    schemeDraft: SchemeDraft | null;
+    onSchemeDraft: Dispatch<SetStateAction<SchemeDraft | null>>;
 }) {
     const queryClient = useQueryClient();
     const confirm = useConfirm();
@@ -231,12 +347,15 @@ function BoardScreen({
         enabled: seesAttendance && (day === null || day === today),
         refetchInterval: ATTENDANCE_POLL_MS,
     });
-    /** What «Скинути день», «Зберегти як типовий» and «Взяти столи» did, in words. */
+    /** What «Скинути день», «Зберегти як типовий» and «Очистити план» did, in words. */
     const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
 
     const [draft, setDraft] = useState<Draft | null>(null);
     const [status, setStatus] = useState<SaveStatus>({ kind: 'clean' });
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [schemeSelectedId, setSchemeSelectedId] = useState<string | null>(null);
+    const [schemeFailure, setSchemeFailure] = useState<string | null>(null);
+    const [schemeStale, setSchemeStale] = useState<string | null>(null);
     const [picking, setPicking] = useState(false);
     const [query, setQuery] = useState('');
     const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
@@ -250,11 +369,23 @@ function BoardScreen({
 
     const frameRef = useRef<HTMLDivElement>(null);
 
+    /**
+     * A board save answers the document alone; the scheme and today's seats
+     * came with the read and stay until the next one.
+     */
+    const keepRead = (saved: Board, old: Board | undefined): Board => ({
+        ...saved,
+        ...(old?.scheme && { scheme: old.scheme }),
+        ...(old?.live && { live: old.live }),
+    });
+
     const [autosave] = useState(() =>
         createAutosave({
             save: (version, items) => personnelApi.saveBoard(version, items, day),
             onSaved: (saved) => {
-                queryClient.setQueryData(personnelKeys.board(day), saved);
+                queryClient.setQueryData<Board>(personnelKeys.board(day), (old) =>
+                    keepRead(saved, old),
+                );
                 // A day's first save makes it a day of its own: its dot.
                 if (saved.version === 1) {
                     void queryClient.invalidateQueries({ queryKey: personnelKeys.days() });
@@ -280,8 +411,12 @@ function BoardScreen({
         };
     }, [autosave]);
 
-    // Closing the tab while a change is unsaved asks the browser to ask.
-    const unsaved = status.kind === 'saving' || status.kind === 'failed';
+    // Closing the tab while a change is unsaved asks the browser to ask —
+    // the plan's autosave in flight, or a scheme not yet «Зберегти схему».
+    const unsaved =
+        status.kind === 'saving' ||
+        status.kind === 'failed' ||
+        (schemeDraft !== null && schemeDraft.changes > 0);
     useEffect(() => {
         if (!unsaved) return;
         const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -297,6 +432,28 @@ function BoardScreen({
         [showServer, draft, doc],
     );
     const base = !showServer && draft ? draft.base : (doc?.version ?? 0);
+
+    // «Я-1»: the scheme as saved is what the plan's cards stand on; the scheme
+    // being drawn is what «Схема» shows.
+    const savedScheme = doc?.scheme;
+    const savedHall = savedScheme?.items ?? NO_HALL;
+    const schemeVersion = savedScheme?.version ?? 0;
+    const schemeItems = schemeDraft?.items ?? savedHall;
+    // «Я-1»: a card for a table on paper whose table has since been created
+    // and saved on the scheme follows the row: shown re-keyed at once, and
+    // handed to the autosave, whose save brings the server's copy back.
+    const stale = status.kind === 'stale';
+    const rekeyed = useMemo(
+        () =>
+            tables.data && doc && !stale ? rekeyStubs(items, tables.data.tables, savedHall) : null,
+        [tables.data, doc, stale, items, savedHall],
+    );
+    const shown = rekeyed ?? items;
+    const over = useMemo(() => overScheme(shown, savedHall), [shown, savedHall]);
+    const tableList = tables.data?.tables ?? NO_TABLES;
+    useEffect(() => {
+        if (rekeyed) autosave.change(rekeyed, base);
+    }, [rekeyed, base, autosave]);
 
     // The frame's size, measured as it changes: the fit and «+» / «−» work in it.
     const hasDoc = doc !== undefined;
@@ -327,16 +484,21 @@ function BoardScreen({
         };
     }, []);
 
+    const everything = useMemo<CanvasItem[]>(
+        () => [...schemeItems, ...over.items],
+        [schemeItems, over.items],
+    );
     const view =
-        camera ?? (items.length > 0 ? fitAtMost(items, frame.width, frame.height) : START_VIEW);
+        camera ??
+        (everything.length > 0 ? fitAtMost(everything, frame.width, frame.height) : START_VIEW);
 
     const rosterById = useMemo(
         () => new Map<number, StaffMember>((roster.data ?? []).map((w) => [w.id, w])),
         [roster.data],
     );
     const groups = useMemo(
-        () => pickerGroups(roster.data ?? [], items, postLabel, query),
-        [roster.data, items, postLabel, query],
+        () => pickerGroups(roster.data ?? [], over.items, postLabel, query),
+        [roster.data, over.items, postLabel, query],
     );
     const marksById = useMemo(
         () =>
@@ -345,28 +507,36 @@ function BoardScreen({
             ),
         [marks.data],
     );
-    const counts = useMemo(() => frameCounts(items), [items]);
-    const seats = useMemo(() => seatedAt(items), [items]);
+    const counts = useMemo(() => frameCounts(over.items), [over.items]);
+    const seats = useMemo(() => seatedAt(over.items), [over.items]);
     const tablesById = useMemo(
-        () => new Map((tables.data?.tables ?? []).map((table) => [table.id, table])),
-        [tables.data],
+        () => new Map(tableList.map((table) => [table.id, table])),
+        [tableList],
     );
+    const shapeTables = useMemo(() => hallTables(tableList, doc?.live), [tableList, doc?.live]);
     const nameOf = (id: number) => {
         const member = rosterById.get(id);
         return member ? shortenName(member.full_name) : undefined;
     };
-    const fromHall = useMemo(
-        () => (tables.data ? cardsFromHall(tables.data.tables, items) : []),
-        [tables.data, items],
-    );
-    const selected = items.find((item) => item.id === selectedId) ?? null;
+    const selected = over.items.find((item) => item.id === selectedId) ?? null;
+    const schemeSelected = schemeItems.find((item) => item.id === schemeSelectedId) ?? null;
     const memberOf = (item: PersonnelItem) =>
         typeof item.payload.worker_id === 'number'
             ? rosterById.get(item.payload.worker_id)
             : undefined;
+    const liveAt = (workplaceId: number | null | undefined) =>
+        typeof workplaceId === 'number' ? doc?.live?.[String(workplaceId)] : undefined;
+    /** A table card's name in a list: the row's label, else the stub's code. */
+    const cardLabel = (card: PersonnelItem) =>
+        tablesById.get(card.payload.workplace_id ?? -1)?.label_uk ??
+        card.payload.planned_code ??
+        `№${card.payload.workplace_id ?? '?'}`;
 
+    // Every change starts from the plan as drawn over the scheme and stores
+    // what the plan keeps (`toStored`): a table on the scheme nobody touched
+    // is the scheme's card, not the plan's.
     const change = (next: (current: PersonnelItem[]) => PersonnelItem[]) => {
-        const updated = next(items);
+        const updated = toStored(next(over.items), over);
         // The first change pins the camera where it is: a board that re-fitted
         // itself around every card moved would jump under the hand moving it.
         if (!camera) setCamera(view);
@@ -384,7 +554,7 @@ function BoardScreen({
     /** A frame picked is where the next card goes: its first place, under its name. */
     const select = (id: string | null) => {
         setSelectedId(id);
-        const frameItem = id ? items.find((item) => item.id === id) : undefined;
+        const frameItem = id ? over.items.find((item) => item.id === id) : undefined;
         if (frameItem?.kind === 'frame') setPoint(firstPlaceIn(frameItem));
     };
 
@@ -400,8 +570,15 @@ function BoardScreen({
                   ? settleTable(current, item)
                   : current.map((existing) => (existing.id === item.id ? item : existing)),
         );
+    // A table on the scheme never leaves the plan: «Прибрати» clears its rule
+    // and moves its people out beside it.
     const remove = (id: string) => {
-        change((current) => current.filter((item) => item.id !== id));
+        const card = over.pinned.has(id) ? over.items.find((item) => item.id === id) : undefined;
+        if (card) {
+            change((current) => settleTable(current, clearedCard(card)));
+        } else {
+            change((current) => current.filter((item) => item.id !== id));
+        }
         setSelectedId(null);
     };
 
@@ -416,7 +593,7 @@ function BoardScreen({
 
     const addPerson = (worker: StaffMember) => {
         const at = target();
-        const card = placePerson(worker.id, at.x, at.y, items);
+        const card = placePerson(worker.id, at.x, at.y, over.items);
         change((current) => [...current, card]);
         setSelectedId(card.id);
         // The next person lands under this one: a brigade is placed as a column.
@@ -424,21 +601,12 @@ function BoardScreen({
     };
     const addDrawn = (make: typeof makeText) => {
         const at = target();
-        const made = make(at.x, at.y, items);
+        const made = make(at.x, at.y, over.items);
         change((current) => [...current, made]);
         setPicking(false);
         setSelectedId(made.id);
         // A new frame is where the brigade goes next.
         if (made.kind === 'frame') setPoint(firstPlaceIn(made));
-    };
-
-    /** «Взяти столи з плану залу»: a card for every table on, where the hall puts it. */
-    const takeHall = () => {
-        if (fromHall.length === 0) return;
-        const made = fromHall;
-        change((current) => [...current, ...made]);
-        setCamera(null);
-        setNote({ text: `Додано столів: ${made.length}`, failed: false });
     };
 
     const freshDefault = () =>
@@ -487,7 +655,9 @@ function BoardScreen({
         try {
             const fresh = await freshDefault();
             const saved = await personnelApi.saveBoard(fresh.version, items, null);
-            queryClient.setQueryData(personnelKeys.board(null), saved);
+            queryClient.setQueryData<Board>(personnelKeys.board(null), (old) =>
+                keepRead(saved, old ?? fresh),
+            );
             setNote({
                 text: `Типовий план тепер такий, як план на ${dayWords(day)}`,
                 failed: false,
@@ -498,6 +668,24 @@ function BoardScreen({
                 failed: true,
             });
         }
+    };
+
+    /** «Я-5a» «Очистити план»: people, notes and table rules go; the scheme stays. */
+    const clearPlan = async () => {
+        const what = day === null ? 'типовий план' : `план на ${dayWords(day)}`;
+        const yes = await confirm({
+            title: `Очистити ${what}?`,
+            message: 'Люди, примітки й правила столів зникнуть; схема залу лишиться.',
+            confirmLabel: 'Очистити план',
+            danger: true,
+        });
+        if (!yes) return;
+        change(() => []);
+        setSelectedId(null);
+        setNote({
+            text: day === null ? 'Типовий план очищено' : `План на ${dayWords(day)} очищено`,
+            failed: false,
+        });
     };
 
     const reloadNewer = async () => {
@@ -514,8 +702,204 @@ function BoardScreen({
         autosave.flush();
     };
 
+    // =========================================================================
+    // «Я-2» — «Схема»: the hall drawn here, saved by its own button
+    // =========================================================================
+
+    const editScheme = (edit: (current: HallItem[]) => HallItem[]) => {
+        if (!camera) setCamera(view);
+        onSchemeDraft((current) => {
+            const start = current ?? { base: schemeVersion, items: savedHall, changes: 0 };
+            return { ...start, items: edit(start.items), changes: start.changes + 1 };
+        });
+    };
+    const schemePatch = (item: HallItem) =>
+        editScheme((current) =>
+            current.map((existing) => (existing.id === item.id ? item : existing)),
+        );
+
+    const refreshTables = () => queryClient.invalidateQueries({ queryKey: personnelKeys.tables() });
+
+    /** A saved scheme is the scheme under every day's plan: each cached board takes it. */
+    const schemeSaved = (saved: HallDocument) => {
+        queryClient.setQueriesData<Board>({ queryKey: personnelKeys.boards() }, (old) =>
+            old ? { ...old, scheme: { version: saved.version, items: saved.items } } : old,
+        );
+        void refreshTables();
+    };
+    const schemeError = (error: unknown) => {
+        if (error instanceof ApiError && error.code === 'stale_version') {
+            setSchemeStale(stationErrorText(error));
+        } else {
+            setSchemeFailure(stationErrorText(error));
+        }
+    };
+
+    const saveScheme = useMutation({
+        mutationFn: (current: SchemeDraft) => productionApi.saveHall(current.base, current.items),
+        onMutate: () => {
+            setSchemeFailure(null);
+            setSchemeStale(null);
+        },
+        onSuccess: (saved) => {
+            schemeSaved(saved);
+            onSchemeDraft(null);
+        },
+        onError: schemeError,
+    });
+
+    const seed = useMutation({
+        mutationFn: (replace: boolean) =>
+            productionApi.seedHall(replace ? { version: schemeVersion } : undefined),
+        onMutate: () => {
+            setSchemeFailure(null);
+            setSchemeStale(null);
+        },
+        onSuccess: (seeded) => {
+            schemeSaved(seeded);
+            onSchemeDraft(null);
+            setSchemeSelectedId(null);
+            setCamera(null);
+        },
+        onError: schemeError,
+    });
+
+    const createTable = useMutation({
+        mutationFn: (item: HallItem) =>
+            productionApi.createWorkplace({
+                code: item.payload.planned_code ?? '',
+                station_kind: item.payload.station_kind ?? null,
+                label_uk: (item.payload.label_uk ?? '').trim() || (item.payload.planned_code ?? ''),
+            }),
+        onMutate: () => setSchemeFailure(null),
+        onSuccess: (row, item) => {
+            // The table now exists; the scheme points at it from the next save.
+            editScheme((current) =>
+                current.map((existing) =>
+                    existing.id === item.id
+                        ? { ...existing, payload: { workplace_id: row.id } }
+                        : existing,
+                ),
+            );
+        },
+        onError: (error) => setSchemeFailure(stationErrorText(error)),
+        onSettled: refreshTables,
+    });
+
+    const toggle = useMutation({
+        mutationFn: (table: BoardTable) =>
+            productionApi.updateWorkplace(table.id, { is_active: !table.is_active }),
+        onMutate: () => setSchemeFailure(null),
+        onError: (error) => setSchemeFailure(stationErrorText(error)),
+        onSettled: refreshTables,
+    });
+
+    const addHall = (kind: HallItemKind) => {
+        const at = target();
+        const made = makeItem(kind, at.x, at.y, schemeItems, takenCodes(schemeItems, tableList));
+        if (typeof made === 'string') {
+            setSchemeFailure(made);
+            return;
+        }
+        setSchemeFailure(null);
+        editScheme((current) => [...current, made]);
+        setSchemeSelectedId(made.id);
+    };
+    const placeHall = (table: BoardTable) => {
+        const at = target();
+        const placed = placeTable(table, at.x, at.y, schemeItems);
+        editScheme((current) => [...current, placed]);
+        setSchemeSelectedId(placed.id);
+    };
+    const offPlan = useMemo(
+        () =>
+            tablesOffPlan(
+                schemeItems,
+                tableList.filter((table) => table.is_active),
+            ),
+        [schemeItems, tableList],
+    );
+
+    const seedScheme = async () => {
+        const replace = savedHall.length > 0;
+        const yes = await confirm(
+            replace
+                ? {
+                      title: 'Перезаповнити схему зі схеми заводу?',
+                      message:
+                          'Схема заміниться цілком схемою з «СХЕМА ЗАЛУ НАРЯД.xlsx»: намальоване вручну не обʼєднується з нею, а зникає, як і незбережені зміни. ' +
+                          'Столи з бази не видаляються — коди з книги залу прив’яжуться до наявних столів, решта столів лишиться в списку «Поставити». ' +
+                          'Картка плану, чийого стола не стане на схемі, піде в «Поза схемою» зі своїми людьми.',
+                      confirmLabel: 'Перезаповнити схему',
+                      cancelLabel: 'Не зараз',
+                      danger: true,
+                  }
+                : {
+                      title: 'Заповнити схему з книги залу?',
+                      message:
+                          'На схему ляжуть зони, фідери, стелажі й 92 столи з «СХЕМА ЗАЛУ НАРЯД.xlsx». ' +
+                          '56 столів пайки й зварки одразу з’являться в списку столів — вимкненими: вони не ' +
+                          'приймають сканувань і не друкуються, доки їх не ввімкнуть. Видалити стіл потім ' +
+                          'не можна, лише вимкнути. Решта 36 столів лишаться заготовками до «Створити стіл».',
+                      confirmLabel: 'Заповнити схему',
+                      cancelLabel: 'Не зараз',
+                  },
+        );
+        if (yes) seed.mutate(replace);
+    };
+
+    const discardScheme = async () => {
+        if (schemeDraft && schemeDraft.changes > 0) {
+            const yes = await confirm({
+                title: 'Скасувати зміни схеми?',
+                message:
+                    'Усе, що ви пересунули, додали чи прибрали після останнього збереження, зникне. ' +
+                    'Столи, створені за цей час, залишаться в списку столів.',
+                confirmLabel: 'Скасувати зміни',
+                cancelLabel: 'Повернутися до схеми',
+                danger: true,
+            });
+            if (!yes) return;
+        }
+        onSchemeDraft(null);
+        setSchemeSelectedId(null);
+        setSchemeFailure(null);
+        setSchemeStale(null);
+    };
+
+    /** «Оновити» after a 409: the newer scheme, and the draft dropped. */
+    const reloadScheme = async () => {
+        await board.refetch();
+        onSchemeDraft(null);
+        setSchemeSelectedId(null);
+        setSchemeStale(null);
+    };
+
+    const switchMode = async (next: BoardMode) => {
+        if (next === mode) return;
+        if (next === 'people' && schemeDraft && schemeDraft.changes > 0) {
+            const yes = await confirm({
+                title: 'Вийти зі схеми без збереження?',
+                message: 'Зміни схеми після останнього «Зберегти схему» зникнуть.',
+                confirmLabel: 'Вийти без збереження',
+                cancelLabel: 'Повернутися до схеми',
+                danger: true,
+            });
+            if (!yes) return;
+        }
+        if (next === 'people') {
+            onSchemeDraft(null);
+            setSchemeFailure(null);
+            setSchemeStale(null);
+        }
+        setSelectedId(null);
+        setSchemeSelectedId(null);
+        setPicking(false);
+        onMode(next);
+    };
+
     const zoom = (factor: number) => setCamera(zoomAbout(view, factor, frame.width, frame.height));
-    const fitAll = () => setCamera(fitView(bounds(items), frame.width, frame.height));
+    const fitAll = () => setCamera(fitView(bounds(everything), frame.width, frame.height));
 
     if (board.isError && !doc) {
         return (
@@ -542,8 +926,56 @@ function BoardScreen({
         );
     }
 
-    const stale = status.kind === 'stale';
-    const panel: ReactNode = picking ? (
+    const schemeMode = mode === 'scheme';
+    const stubOf = (item: PersonnelItem) => {
+        const hall = over.stubs.get(item.id);
+        const code = item.payload.planned_code;
+        if (hall)
+            return {
+                code: hall.payload.planned_code ?? code ?? '',
+                label: hall.payload.label_uk ?? null,
+            };
+        return code ? { code, label: null } : undefined;
+    };
+    /** The rule in a word or two, for a card at a table's own size. */
+    const shortRule = (item: PersonnelItem) => {
+        const people = item.payload.people ?? [];
+        const posts = item.payload.posts ?? [];
+        const more = (n: number) => (n > 1 ? ` +${n - 1}` : '');
+        if (people[0] !== undefined) {
+            const name = nameOf(people[0]) ?? `№${people[0]}`;
+            return `${name.split(' ')[0] ?? name}${more(people.length)}`;
+        }
+        if (posts[0] !== undefined) return `${postLabel(posts[0])}${more(posts.length)}`;
+        return undefined;
+    };
+
+    const panel: ReactNode = schemeMode ? (
+        schemeSelected ? (
+            <PersonnelInspector
+                mode="scheme"
+                item={schemeSelected}
+                table={
+                    typeof schemeSelected.payload.workplace_id === 'number'
+                        ? tablesById.get(schemeSelected.payload.workplace_id)
+                        : undefined
+                }
+                live={liveAt(schemeSelected.payload.workplace_id)}
+                posts={tables.data?.posts ?? []}
+                onPatch={schemePatch}
+                onRemove={(id) => {
+                    editScheme((current) => current.filter((item) => item.id !== id));
+                    setSchemeSelectedId(null);
+                }}
+                onRestack={(id, where) => editScheme((current) => restack(current, id, where))}
+                onDone={() => setSchemeSelectedId(null)}
+                onCreateTable={(item) => createTable.mutate(item)}
+                creating={createTable.isPending}
+                onToggleActive={(table) => toggle.mutate(table)}
+                toggling={toggle.isPending}
+            />
+        ) : null
+    ) : picking ? (
         <PersonnelPicker
             groups={groups}
             query={query}
@@ -552,10 +984,8 @@ function BoardScreen({
             onDone={closePanel}
             loading={roster.isLoading}
             failure={roster.isError ? stationErrorText(roster.error) : null}
-            counts={rosterCounts(roster.data ?? [], items)}
-            seatLabel={(seat) =>
-                `за столом «${tablesById.get(seat.payload.workplace_id ?? -1)?.label_uk ?? '…'}»`
-            }
+            counts={rosterCounts(roster.data ?? [], over.items)}
+            seatLabel={(seat) => `за столом «${cardLabel(seat)}»`}
         />
     ) : selected ? (
         <PersonnelInspector
@@ -571,11 +1001,15 @@ function BoardScreen({
             tables={tables.data}
             roster={roster.data ?? []}
             seats={seats}
+            pinned={over.pinned.has(selected.id)}
+            stub={over.stubs.get(selected.id)}
+            live={liveAt(selected.payload.workplace_id)}
         />
     ) : null;
 
     const renderItem = (item: PersonnelItem) => {
         const member = memberOf(item);
+        const isCard = item.kind === 'workplace';
         return (
             <BoardItemView
                 item={item}
@@ -584,16 +1018,23 @@ function BoardScreen({
                 postLabel={postLabel}
                 attendance={lineOf(item, member)}
                 count={counts.get(item.id)}
-                table={
-                    item.kind === 'workplace'
-                        ? tablesById.get(item.payload.workplace_id ?? -1)
-                        : undefined
-                }
+                table={isCard ? tablesById.get(item.payload.workplace_id ?? -1) : undefined}
                 tablesLoaded={tables.isSuccess}
-                chip={item.kind === 'workplace' ? ruleChip(item, nameOf, postLabel) : undefined}
+                chip={isCard ? ruleChip(item, nameOf, postLabel) : undefined}
+                stub={isCard ? stubOf(item) : undefined}
+                short={isCard ? shortRule(item) : undefined}
             />
         );
     };
+
+    // In «Люди» the scheme lies under the plan, its tables drawn as the
+    // plan's cards; in «Схема» the plan's own things lie over it, faded.
+    const schemeUnder = savedHall.filter((item) => item.kind !== 'workplace');
+    const drawnCards = over.items.filter((item) => !over.hidden.has(item.id));
+    const boardOver = drawnCards.filter((item) => item.kind !== 'workplace');
+    const offLine = offSchemeLine(over.offScheme, cardLabel);
+    const schemeNewer = schemeDraft !== null && schemeVersion > schemeDraft.base;
+    const schemeChanges = schemeDraft?.changes ?? 0;
 
     const saveLine = <SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />;
     return (
@@ -603,15 +1044,16 @@ function BoardScreen({
                 createPortal(
                     <PrintSheet
                         title={day === null ? 'Типовий план' : `План на ${dayWords(day)}`}
-                        counts={roster.isSuccess ? rosterCounts(roster.data, items) : null}
+                        counts={roster.isSuccess ? rosterCounts(roster.data, over.items) : null}
                         canvas={
                             <HallCanvas<PersonnelItem>
-                                items={items}
+                                items={drawnCards}
+                                under={{ hall: schemeUnder }}
                                 selectedId={null}
                                 editable={false}
                                 view={
-                                    items.length > 0
-                                        ? fitView(bounds(items), PRINT_WIDTH, PRINT_HEIGHT)
+                                    everything.length > 0
+                                        ? fitView(bounds(everything), PRINT_WIDTH, PRINT_HEIGHT)
                                         : START_VIEW
                                 }
                                 onView={ignore}
@@ -672,7 +1114,7 @@ function BoardScreen({
                         className="min-h-11 rounded-md border border-line bg-surface px-2 text-sm text-ink md:min-h-8"
                     />
                 </label>
-                {day !== null && (
+                {day !== null && !schemeMode && (
                     <span className="ml-auto flex flex-wrap gap-2">
                         <Button
                             size="sm"
@@ -698,7 +1140,7 @@ function BoardScreen({
                     </span>
                 )}
             </nav>
-            {note && (
+            {note && !schemeMode && (
                 <p
                     role={note.failed ? 'alert' : 'status'}
                     className={`m-0 border-b border-line px-4 py-2 text-sm ${note.failed ? 'text-danger' : 'text-ink-muted'}`}
@@ -708,83 +1150,154 @@ function BoardScreen({
             )}
 
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
-                <Button
-                    size="sm"
-                    disabled={stale}
-                    onClick={() => {
-                        setSelectedId(null);
-                        setPicking(true);
-                    }}
-                >
-                    <UserPlus size={16} aria-hidden="true" />
-                    Додати людину
-                </Button>
-                <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={stale}
-                    onClick={() => addDrawn(makeText)}
-                >
-                    Текст
-                </Button>
-                <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={stale}
-                    onClick={() => addDrawn(makeTable)}
-                >
-                    Таблиця
-                </Button>
-                <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={stale}
-                    onClick={() => addDrawn(makeFrame)}
-                >
-                    Рамка
-                </Button>
-                <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={stale || fromHall.length === 0}
-                    title={
-                        tables.data && fromHall.length === 0
-                            ? 'Усі ввімкнені столи вже на дошці'
-                            : undefined
-                    }
-                    onClick={takeHall}
-                >
-                    Взяти столи з плану залу
-                </Button>
-                {/* «И-6f»: the plan on paper (the browser's dialog also saves
-                    it as PDF) and as the managers' workbook. */}
-                <Button size="sm" variant="outline" onClick={() => window.print()}>
-                    <Printer size={16} aria-hidden="true" />
-                    Друкувати
-                </Button>
-                <Button
-                    size="sm"
-                    variant="outline"
-                    title="План, люди без стола і вільні столи — три аркуші"
-                    onClick={() => {
-                        autosave.flush();
-                        window.open(personnelApi.exportUrl(day), '_blank', 'noopener');
-                    }}
-                >
-                    <FileSpreadsheet size={16} aria-hidden="true" />
-                    Завантажити Excel
-                </Button>
-                {marks.isError && (
-                    <span className="text-xs text-danger">
-                        Явку на сьогодні не прочитано: {stationErrorText(marks.error)}
-                    </span>
+                <ModeSwitch
+                    mode={mode}
+                    canScheme={canScheme}
+                    onMode={(next) => void switchMode(next)}
+                />
+                {schemeMode ? (
+                    <>
+                        <span className="text-sm text-ink-muted">Додати:</span>
+                        {ADDABLE.map((entry) => (
+                            <Button
+                                key={entry.kind}
+                                size="sm"
+                                variant="outline"
+                                disabled={schemeStale !== null}
+                                onClick={() => addHall(entry.kind)}
+                            >
+                                {entry.label}
+                            </Button>
+                        ))}
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={seed.isPending || schemeStale !== null}
+                            onClick={() => void seedScheme()}
+                        >
+                            {seed.isPending
+                                ? 'Заповнюємо…'
+                                : savedHall.length > 0
+                                  ? 'Перезаповнити зі схеми заводу'
+                                  : 'Заповнити з книги залу'}
+                        </Button>
+                        <span className="ml-auto flex flex-wrap items-center gap-2">
+                            <span className="text-xs text-ink-muted">
+                                <SchemeLine changes={schemeChanges} scheme={savedScheme} />
+                            </span>
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={schemeChanges === 0}
+                                onClick={() => void discardScheme()}
+                            >
+                                Скасувати зміни
+                            </Button>
+                            <Button
+                                size="sm"
+                                onClick={() => schemeDraft && saveScheme.mutate(schemeDraft)}
+                                disabled={
+                                    saveScheme.isPending ||
+                                    schemeChanges === 0 ||
+                                    schemeStale !== null
+                                }
+                            >
+                                {saveScheme.isPending ? 'Зберігаємо…' : 'Зберегти схему'}
+                            </Button>
+                        </span>
+                    </>
+                ) : (
+                    <>
+                        <Button
+                            size="sm"
+                            disabled={stale}
+                            onClick={() => {
+                                setSelectedId(null);
+                                setPicking(true);
+                            }}
+                        >
+                            <UserPlus size={16} aria-hidden="true" />
+                            Додати людину
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={stale}
+                            onClick={() => addDrawn(makeText)}
+                        >
+                            Текст
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={stale}
+                            onClick={() => addDrawn(makeTable)}
+                        >
+                            Таблиця
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={stale}
+                            onClick={() => addDrawn(makeFrame)}
+                        >
+                            Рамка
+                        </Button>
+                        {/* «И-6f»: the plan on paper (the browser's dialog also saves
+                            it as PDF) and as the managers' workbook. */}
+                        <Button size="sm" variant="outline" onClick={() => window.print()}>
+                            <Printer size={16} aria-hidden="true" />
+                            Друкувати
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            title="План, люди без стола і вільні столи — три аркуші"
+                            onClick={() => {
+                                autosave.flush();
+                                window.open(personnelApi.exportUrl(day), '_blank', 'noopener');
+                            }}
+                        >
+                            <FileSpreadsheet size={16} aria-hidden="true" />
+                            Завантажити Excel
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={stale || items.length === 0}
+                            onClick={() => void clearPlan()}
+                        >
+                            <Eraser size={16} aria-hidden="true" />
+                            Очистити план
+                        </Button>
+                        {marks.isError && (
+                            <span className="text-xs text-danger">
+                                Явку на сьогодні не прочитано: {stationErrorText(marks.error)}
+                            </span>
+                        )}
+                        {/* No top bar inside the panel: what the server holds is said
+                            at the end of the tools instead. */}
+                        {embedded && (
+                            <span className="ml-auto text-xs text-ink-muted">{saveLine}</span>
+                        )}
+                    </>
                 )}
-                {/* No top bar inside the panel: what the server holds is said
-                    at the end of the tools instead. */}
-                {embedded && <span className="ml-auto text-xs text-ink-muted">{saveLine}</span>}
             </div>
+            {!canScheme && (
+                <p className="m-0 border-b border-line px-4 py-1.5 text-xs text-ink-muted">
+                    {SCHEME_LOCKED}
+                </p>
+            )}
+            {!schemeMode && offLine && (
+                <p
+                    data-testid="off-scheme"
+                    className="m-0 border-b border-line px-4 py-1.5 text-xs text-ink-muted"
+                >
+                    {offLine}
+                </p>
+            )}
 
-            {stale && (
+            {!schemeMode && stale && (
                 <div
                     role="alert"
                     className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2 text-sm"
@@ -798,6 +1311,36 @@ function BoardScreen({
                     </span>
                 </div>
             )}
+            {schemeMode && (schemeFailure || schemeStale || schemeNewer) && (
+                <div
+                    role="alert"
+                    className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-2 text-sm"
+                >
+                    {schemeStale ? (
+                        <>
+                            <span className="text-danger">{schemeStale}</span>
+                            <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => void reloadScheme()}
+                            >
+                                Оновити
+                            </Button>
+                            <span className="text-ink-muted">
+                                Ваші зміни схеми після останнього збереження зникнуть.
+                            </span>
+                        </>
+                    ) : schemeNewer ? (
+                        <span className="text-warning">
+                            Поки ви малювали, схему зберіг хтось інший (версія {schemeVersion}).
+                            Ваше збереження буде відхилено — натисніть «Скасувати зміни» й почніть з
+                            нової.
+                        </span>
+                    ) : (
+                        <span className="text-danger">{schemeFailure}</span>
+                    )}
+                </div>
+            )}
 
             <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
                 <div
@@ -809,24 +1352,53 @@ function BoardScreen({
                         sized `h-full` resolved to the SVG's default 150px and
                         the cards fell out of sight under it. */}
                     <div data-testid="board-canvas-box" className="absolute inset-0">
-                        <HallCanvas<PersonnelItem>
-                            items={items}
-                            selectedId={selectedId}
-                            editable={!stale}
-                            view={view}
-                            onView={setCamera}
-                            onSelect={select}
-                            onChange={patch}
-                            onPoint={(x, y) => setPoint({ x, y })}
-                            onRemove={remove}
-                            renderItem={renderItem}
-                            label={CANVAS_LABEL}
-                            idPrefix="canvas-personnel"
-                        />
+                        {schemeMode ? (
+                            <HallCanvas
+                                items={schemeItems}
+                                tables={shapeTables}
+                                over={{
+                                    html: boardOver,
+                                    render: (item) => renderItem(item as PersonnelItem),
+                                    opacity: 0.5,
+                                }}
+                                selectedId={schemeSelectedId}
+                                editable={schemeStale === null}
+                                view={view}
+                                onView={setCamera}
+                                onSelect={setSchemeSelectedId}
+                                onChange={schemePatch}
+                                onPoint={(x, y) => setPoint({ x, y })}
+                                label={SCHEME_LABEL}
+                                idPrefix="canvas-scheme"
+                            />
+                        ) : (
+                            <HallCanvas<PersonnelItem>
+                                items={drawnCards}
+                                under={{ hall: schemeUnder }}
+                                locked={(item) => over.pinned.has(item.id)}
+                                selectedId={selectedId}
+                                editable={!stale}
+                                view={view}
+                                onView={setCamera}
+                                onSelect={select}
+                                onChange={patch}
+                                onPoint={(x, y) => setPoint({ x, y })}
+                                onRemove={remove}
+                                renderItem={renderItem}
+                                label={CANVAS_LABEL}
+                                idPrefix="canvas-personnel"
+                            />
+                        )}
                     </div>
-                    {items.length === 0 && (
+                    {!schemeMode && everything.length === 0 && (
                         <p className="pointer-events-none absolute inset-x-4 top-1/3 m-0 text-center text-sm text-ink-muted">
                             На дошці ще нікого. «Додати людину» — перша картка.
+                        </p>
+                    )}
+                    {schemeMode && schemeItems.length === 0 && (
+                        <p className="pointer-events-none absolute inset-x-4 top-1/3 m-0 text-center text-sm text-ink-muted">
+                            Схема залу ще порожня. «Заповнити з книги залу» покладе зони, столи,
+                            фідери й стелажі з книги залу — або додайте їх самі.
                         </p>
                     )}
                     <div className="absolute bottom-3 right-3 flex gap-1 rounded-md border border-line bg-surface p-1">
@@ -849,7 +1421,7 @@ function BoardScreen({
                         <Button
                             size="icon"
                             variant="ghost"
-                            aria-label="Показати всю дошку"
+                            aria-label={schemeMode ? 'Показати всю схему' : 'Показати всю дошку'}
                             onClick={fitAll}
                         >
                             <Maximize size={18} aria-hidden="true" />
@@ -861,22 +1433,112 @@ function BoardScreen({
                     sight and draggable while its words are edited. With nothing
                     to show, a phone gives the whole height to the plan. */}
                 <aside
-                    className={`${panel ? 'flex' : 'hidden lg:flex'} max-h-[45dvh] w-full flex-col gap-6 overflow-y-auto border-t border-line bg-surface p-4 lg:max-h-none lg:w-80 lg:border-l lg:border-t-0`}
+                    className={`${panel || schemeMode ? 'flex' : 'hidden lg:flex'} max-h-[45dvh] w-full flex-col gap-6 overflow-y-auto border-t border-line bg-surface p-4 lg:max-h-none lg:w-80 lg:border-l lg:border-t-0`}
                 >
-                    {panel ?? (
-                        <p className="m-0 text-sm text-ink-muted">
-                            Клацніть на порожньому місці або на рамці — туди стане наступна картка.
-                            Тягніть картку, щоб пересунути, квадрат у куті — щоб змінити розмір.
-                            Рамка рахує людей, чиї картки стоять у ній. Картка людини, кинута на
-                            стіл, закріплює стіл за нею; станція тоді пускає лише її. Стрілки
-                            пересувають вибране, Delete прибирає його з дошки. Дошка зберігається
-                            сама.
-                        </p>
+                    {panel ??
+                        (schemeMode ? (
+                            <p className="m-0 text-sm text-ink-muted">
+                                Клацніть на порожньому місці — «Додати» поставить туди новий
+                                елемент. Тягніть елемент, щоб пересунути, а квадрат у куті — щоб
+                                змінити розмір. Стрілки пересувають вибране на пів клітинки, з Shift
+                                — на клітинку. Картки плану видно блідо: їх розставляють у режимі
+                                «Люди». Схема зберігається кнопкою «Зберегти схему».
+                            </p>
+                        ) : (
+                            <p className="m-0 text-sm text-ink-muted">
+                                Клацніть на порожньому місці або на рамці — туди стане наступна
+                                картка. Тягніть картку, щоб пересунути, квадрат у куті — щоб змінити
+                                розмір. Рамка рахує людей, чиї картки стоять у ній. Столи стоять
+                                там, де їх поставлено на схемі залу: картка людини, кинута на стіл,
+                                закріплює стіл за нею, і станція тоді пускає лише її. Стрілки
+                                пересувають вибране, Delete прибирає його з дошки. Дошка
+                                зберігається сама.
+                            </p>
+                        ))}
+                    {schemeMode && offPlan.length > 0 && (
+                        <section aria-label="Столи поза схемою" className="flex flex-col gap-2">
+                            <h2 className="m-0 text-sm font-semibold text-ink">
+                                Столи поза схемою: {offPlan.length}
+                            </h2>
+                            <p className="m-0 text-xs text-ink-muted">
+                                Клацніть на схемі, куди поставити стіл, і натисніть «Поставити».
+                            </p>
+                            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                                {offPlan.map((table) => (
+                                    <li
+                                        key={table.id}
+                                        className="flex items-center justify-between gap-2 text-sm"
+                                    >
+                                        <span className="min-w-0 truncate">
+                                            <span className="font-mono">{table.code}</span> ·{' '}
+                                            {table.label_uk}
+                                        </span>
+                                        <Button
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={schemeStale !== null}
+                                            onClick={() => placeHall(table)}
+                                        >
+                                            Поставити
+                                        </Button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
                     )}
                 </aside>
             </div>
         </Page>
     );
+}
+
+/**
+ * «Люди | Схема» («Я-2»). «Схема» needs the hall's own right; without it the
+ * button is greyed out and the sentence under the tools says why.
+ */
+function ModeSwitch({
+    mode,
+    canScheme,
+    onMode,
+}: {
+    mode: BoardMode;
+    canScheme: boolean;
+    onMode: (mode: BoardMode) => void;
+}) {
+    const choices: readonly (readonly [BoardMode, string])[] = [
+        ['people', 'Люди'],
+        ['scheme', 'Схема'],
+    ];
+    return (
+        <div
+            role="group"
+            aria-label="Режим розподілу"
+            className="mr-2 inline-flex rounded-md border border-line p-0.5"
+        >
+            {choices.map(([value, words]) => (
+                <button
+                    key={value}
+                    type="button"
+                    aria-pressed={mode === value}
+                    disabled={value === 'scheme' && !canScheme}
+                    onClick={() => onMode(value)}
+                    className={`inline-flex min-h-11 items-center rounded px-3 text-sm md:min-h-8 disabled:cursor-not-allowed disabled:opacity-50 ${
+                        mode === value
+                            ? 'bg-accent font-semibold text-on-accent'
+                            : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
+                    }`}
+                >
+                    {words}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/** What the hall holds, in words: the edits not yet saved, or who saved last. */
+function SchemeLine({ changes, scheme }: { changes: number; scheme: Board['scheme'] }) {
+    if (changes > 0) return <>Схему не збережено: змін {changes}</>;
+    return <>Схема: версія {scheme?.version ?? 0}</>;
 }
 
 /**

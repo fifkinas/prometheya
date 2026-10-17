@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
-import type { BoardTable, PersonnelItem } from '@/api/personnel.api';
+import type { PersonnelItem } from '@/api/personnel.api';
 import {
     findAbsenceReason,
     type AttendanceStatus,
@@ -10,11 +10,9 @@ import {
     addColumn,
     addRow,
     attendanceLine,
-    cardsFromHall,
     dayLabel,
     dayWords,
     dropPerson,
-    HALL_SPREAD,
     heightFor,
     rosterCounts,
     ruleChip,
@@ -387,49 +385,6 @@ describe('dropPerson', () => {
 
         expect(next.find((item) => item.id === 'd')).toEqual(table);
         expect(next.find((item) => item.id === 'person-1')).toEqual(moved);
-    });
-});
-
-describe('cardsFromHall', () => {
-    const table = (id: number, hall: BoardTable['hall'], active = true): BoardTable => ({
-        id,
-        code: `t${id}`,
-        label_uk: `Стіл ${id}`,
-        station_kind: 'welding',
-        is_active: active,
-        hall,
-    });
-
-    it('lays the hall out spread to the board, leaving out a table off or already there', () => {
-        const made = cardsFromHall(
-            [
-                table(1, { x: 40, y: 80, w: 40, h: 40 }),
-                table(2, { x: 80, y: 80, w: 40, h: 40 }),
-                table(3, { x: 0, y: 0, w: 40, h: 40 }, false),
-                table(4, { x: 0, y: 0, w: 40, h: 40 }),
-            ],
-            [desk('d', { workplace_id: 4 }, { x: 0, y: 0 })],
-        );
-
-        expect(made.map((card) => card.payload.workplace_id)).toEqual([1, 2]);
-        // To the right of what the board holds: its right edge plus two cells.
-        expect(made[0]).toMatchObject({ x: 280 + 40 * HALL_SPREAD, y: 80 * HALL_SPREAD });
-        expect(made[1]?.x).toBe(280 + 80 * HALL_SPREAD);
-        expect(new Set(made.map((card) => card.id)).size).toBe(2);
-    });
-
-    it('puts a table the hall does not place in a row under the rest', () => {
-        const made = cardsFromHall(
-            [table(1, { x: 0, y: 0, w: 40, h: 40 }), table(2, null), table(3, null)],
-            [],
-        );
-
-        expect(made[1]?.y).toBe(made[2]?.y);
-        expect(made[1]?.y).toBeGreaterThan((made[0]?.y ?? 0) + (made[0]?.h ?? 0));
-    });
-
-    it('makes nothing when every table on is already there', () => {
-        expect(cardsFromHall([table(1, null, false)], [])).toEqual([]);
     });
 });
 
