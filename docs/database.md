@@ -2091,17 +2091,17 @@ without a place; the owner kept the hall in «СХЕМА ЗАЛУ НАРЯД.xls
   what `services/day_plan.py` reads at every seat. Since «Я-1» (17.10.2026, no
   schema change) a board `workplace` carries exactly one of `workplace_id` and
   `planned_code` (a table still on paper in the hall; a code twice on one board
-  is refused, and it is re-keyed to the row once the row exists), and its box is
+  is refused, and it is re-keyed to the row by the hall save or refill that gives the code a row — in the typical plan and every day, versions bumped; a board save never re-keys), and its box is
   copied from the hall item it stands on at every save. A hall `zone` carries
   `posts` (≤ 20 `specializations` codes, deduplicated): the default posts its
-  tables take when their card names nobody and no post («Я-4»).
+  tables take when their card names nobody and no post («Я-4»), unless the card says `open_to_all: true` («Будь-хто (замість зони)», kept only on a card with no people and no posts). Since «Я-3» a `zone` carries `color` (one of eight: graphite, amber, sky, green, sand, lavender, coral, mint), a `wall` and a `room` carry `material` (concrete, brick, partition, glass) and `thickness` (thick, thin), a `door` `swing` (left, right), a `fixture` its `kind` (tunnel, belt, machine, column, cabinet, other); a missing key reads as the first value, so a drawing saved before keeps its meaning.
 - **`items`** (JSONB NOT NULL, default `[]`, `ck_canvas_documents_items`: an
   array) — the whole drawing, `{id, kind, x, y, w, h, z, payload}` per item, in
   pixels of the constructor's 40 px grid. One document rather than a row per
   item because the constructor saves the drawing whole. The database promises
   only a list; every rule an item keeps lives in `services/canvas_service.py`,
-  the only writer: the kinds (`zone`, `workplace`, `feeder`, `rack`, `wall`,
-  `door`, `text`), integer coordinates within ±100 000, sizes of at least one
+  the only writer: the kinds (`room`, `zone`, `workplace`, `feeder`, `rack`,
+  `fixture`, `wall`, `door`, `window`, `text`), integer coordinates within ±100 000, sizes of at least one
   pixel except on a line, labels up to 60 characters, and a table that is either
   a `workplaces` row by id or a code still on paper (`planned_code`) — never
   both, each row and each code once.
@@ -2118,12 +2118,16 @@ given a row elsewhere is linked to it at the next save rather than refused.
 
 **The seed is a button, not a script on the plant.** `scripts/seed_hall_from_xlsx.py`
 converts the workbook's two «(2)» sheets on the owner's machine into the
-committed `Backend/services/hall_layout.json` (123 items: 7 zones, 92 tables,
-8 feeders, 16 racks — a cell is one grid step, there is no metre in the
-workbook). `POST /api/v1/production/hall/seed` («Заповнити з книги залу» on an
+committed `Backend/services/hall_layout.json`. Since «Я-5b» (17.10.2026) it is
+140 items: 2 rooms side by side with a 6-cell corridor, 7 coloured zones, 100
+tables 2 × 1 cells (56 benches + 44 on paper: the tunnels' operator seats
+`u{n}_l` / `u{n}_r` and the rack seats `u_s1…u_s6` among them), 8 feeders, 16
+racks and 7 fixtures (tunnels, belts, three unnamed boxes «?»); the codes of
+the earlier layout all stay except `u1` / `u2`, which are tunnels now. A cell is
+one grid step, 0,5 m. `POST /api/v1/production/hall/seed` («Заповнити з книги залу» on an
 empty plan) gives the 56 soldering and welding benches `workplaces` rows,
 **switched off** — on no QR sheet, taking no scan — links a code that already
-has a row without touching it, and leaves the other 36 tables on paper until
+has a row without touching it, and leaves the other 44 tables on paper until
 somebody presses «Створити стіл». A plan that is not empty is refused unless
 the body says `{replace: true, version}` («Перезаповнити зі схеми заводу»,
 «Я-2»): then the drawing is replaced whole at that version, nothing merged.
