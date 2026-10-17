@@ -263,6 +263,15 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 
 - `Backend/station_agent/agent.py` — the table PC's side: reports the PC and every USB device and display on it, prints the jobs by serial, runs the two acts the site may ask — `Inventory`, `Station.poll_once`, `Station.command`, `Device.write`
 
+## The CI gates (`scripts/ci/`)
+
+One script per gate of `.github/workflows/pr.yml`, run from the repo root inside a throwaway container on the plant runner that cloned the commit itself (`docs/ci.md`, «The gates on the plant runner»). `CI_STRICT=1` everywhere but `main` makes the coverage floor and the audits blocking.
+
+- `scripts/ci/secrets.sh` — `check_committed_secrets.py` on the depth-1 clone
+- `scripts/ci/language.sh` — `check_comment_language.py`
+- `scripts/ci/frontend.sh` — npm ci, `tsc -b --force`, eslint, prettier, vitest (with the coverage floor when strict), the build, npm audit
+- `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
+
 ## The warm standby (`scripts/standby/`)
 
 Bash on the second box and one file on the primary («И-2b»); `install.md` and `install-primary.md` set them up. Pinned by `Backend/tests/test_standby_scripts.py`. The owner's page for the day it is needed is `docs/failover-runbook.md` (Ukrainian); the design is `docs/backups.md`, «The second machine (И-2)».

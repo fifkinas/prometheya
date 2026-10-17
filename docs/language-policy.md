@@ -4,7 +4,7 @@ The rule itself is in `CLAUDE.md`: **if a worker, foreman, or director can see i
 
 ## What the checker covers
 
-`python scripts/check_comment_language.py` fails the build on Cyrillic in developer-facing text, and runs in `quality-control` before the tests. Until it existed the policy was a document rather than a rule, and it had drifted to 878 comment lines across 98 files — most of them written *after* the policy was agreed. Three things are checked:
+`python scripts/check_comment_language.py` fails the build on Cyrillic in developer-facing text, and runs as its own gate (`scripts/ci/language.sh`, in `pr.yml`) before every deploy. Until it existed the policy was a document rather than a rule, and it had drifted to 878 comment lines across 98 files — most of them written *after* the policy was agreed. Three things are checked:
 
 - **Comments and docstrings** in `Backend/` and `Frontend/src` (`.py`, `.ts`, `.tsx`).
 - **Test names** — the description passed to `describe`/`it`/`test` in a `*.test.ts(x)` file. Those are string literals, so the comment rule cannot see them, and 76 of them were Ukrainian while the check reported everything clean. A test name is read by whoever is looking at a failing CI run and by nobody else, which makes it developer-facing text like any comment.

@@ -13,7 +13,7 @@ description: Reproduce the CI frontend gate (exact Node major, tsc -b, eslint, v
 
 The Node major CI actually uses comes from `Frontend/.nvmrc` (read via `node-version-file`; `Frontend/Dockerfile` pins the same major). **Check `.nvmrc` first and put that major in the image tag below.**
 
-Run the whole `quality-control` gate against that exact version, without installing it:
+Run the whole frontend gate (`scripts/ci/frontend.sh`) against that exact version, without installing it:
 
 ```bash
 docker run --rm -v "$PWD/Frontend:/src:ro" -w /work node:24 bash -c \

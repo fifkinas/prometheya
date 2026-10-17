@@ -10,10 +10,36 @@ Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution 
 
 ## CI jobs
 
-`.github/workflows/deploy.yml` runs two jobs before `deploy`, which `needs` both:
+**One definition:** `.github/workflows/pr.yml` («🔍 Gates») runs on every push to `dev` and is called by `deploy.yml` (`gates: uses: ./.github/workflows/pr.yml`) before `deploy`, which `needs` it — so a green `dev` run has proved exactly the jobs a `main` push runs. Four gates, each a script in `scripts/ci/`:
 
-- `quality-control` — `tsc -b --force`, eslint at `--max-warnings=0`, the comment language guard (`scripts/check_comment_language.py`), vitest, production build.
-- `backend-tests` — postgres + redis service containers, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), `scripts/check_backup_restore.py` (restoring the nightly backup, which needs a Postgres client whose major matches the service container's), and `scripts/check_db_roles.py` (И-8: the three database roles of `scripts/db_roles.sql` — the app changes no table, the head migration runs as the schema owner, the backup reads everything and restores as itself; `docs/database.md`, «Database roles (И-8)»). `pr.yml`'s backend job runs the same role check after the migration-repair one.
+- `secrets.sh` («🔑 No credential in the tree») — `scripts/check_committed_secrets.py` on a depth-1 clone: what is tracked at this commit, not history.
+- `language.sh` («🗣️ Comment language») — `scripts/check_comment_language.py`.
+- `frontend.sh` («🛡️ Frontend gate») — `npm ci`, `tsc -b --force`, eslint at `--max-warnings=0`, prettier, vitest with the coverage floor (plain `vitest run` on `main`), the production build, `npm audit --omit=dev --audit-level=high`.
+- `backend.sh` («🧪 Backend gate») — the union of what the two hosted backend jobs ran: `check_requirements_sync.py`, DejaVu Sans and `postgresql-client-15` from bookworm, `pip install -r requirements-dev.txt`, ruff check, ruff format --check, mypy, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), `scripts/check_backup_restore.py` (restoring the nightly backup with a client whose major matches the server's), `scripts/check_db_roles.py` (И-8, `docs/database.md`, «Database roles (И-8)»), pip-audit.
+
+`CI_STRICT` is `1` on every ref but `main`: there the coverage floor, npm audit and pip-audit block. On `main` (the deploy) they are advisory, because a deploy is an emergency button and whatever is being deployed already passed their blocking copy on `dev`. `pull_request` is not a trigger: a pull request's code would run on the production host.
+
+## The gates on the plant runner
+
+Since 17.10.2026 (CI-1) every gate runs on the plant's self-hosted runner `prometheya-prod-linux-01`; GitHub's hosted runners stopped starting jobs on 16.10.2026 (billing). Two facts of that runner decide how a gate job is written:
+
+- **Its workspace is production.** `_work/prometheya/prometheya`, the `GITHUB_WORKSPACE` of every job of this repository, is the compose checkout the plant runs from: `Backend/.env`, `Backend/secrets/` (the Drive token of the nightly backup), `Backend/logs/` and `factory.db` live there, ignored by git. `actions/checkout` there wipes them and moves production to the pushed commit; only the deploy job may do that, because its next steps regenerate what it wiped. **No gate job uses `actions/checkout`, `actions/setup-*` or `actions/cache`.**
+- **`container:` mounts the Docker socket and the whole `_work`** into the job container, and the runner cannot be told not to. Dev code would run as root with Docker and the production secrets. **Never use `container:` on this runner.**
+
+So a gate job is one host step of inline bash, `working-directory: ${{ runner.temp }}`, whose only work is `docker`:
+
+1. a per-run bridge network `ci-<run_id>-<attempt>-<gate>`;
+2. for the backend gate, `postgres:15-alpine` (a random throwaway password, data on `--tmpfs`) and `redis:7-alpine` on that network, **no `-p`** — 5432 and 6379 on the host are production's;
+3. the gate container (`node:24-bookworm` for the frontend, `python:3.11-bookworm` for the rest — `.nvmrc` and `Backend/Dockerfile`'s Python), which `git init`s, fetches `$GITHUB_SHA` at depth 1 with the job's read-only token (`permissions: contents: read`, gone with the job), unsets it and runs `scripts/ci/<gate>.sh` under `timeout 28m`. No host path, no socket, no `--privileged`, no host network; `--cpus 2 --memory 2560m --pids-limit 4096 --security-opt no-new-privileges`; postgres `--cpus 1 --memory 1g`, redis `--cpus 0.5 --memory 128m`. Only two named volumes persist between runs, `ci_npm_cache` and `ci_pip_cache`;
+4. `docker logs -f`, then `docker wait`, and the job fails with the gate's exit code.
+
+An `if: always()` step then removes the run's containers by name and its network, after a failure, a cancel or the 30-minute job timeout, and fails if anything labelled with the run's name is left.
+
+**Order and cost.** The runner runs one job at a time, so the four gates run in sequence (`max-parallel: 1`, `fail-fast: false`: each one reports), and they queue with the deploy and with each other's pushes; a newer `dev` push cancels the older run (`concurrency: ci-<ref>`, never on `main`). The cost is zero minutes; the price is the plant's CPU — two cores for the gate container while the plant runs on the other two.
+
+**Trust.** Dev code runs in unprivileged containers on production's Docker, with outbound internet and the plant LAN reachable, but without the host's files, socket or secrets. The workflow YAML of a dev push runs on the host as the runner user — inherent to a self-hosted runner, acceptable while only the owner and his agents push. The structural fix, for later and with the owner's hands on the plant: a second runner instance with its own workspace, so the gates never share one with production.
+
+**Adding a gate:** a script in `scripts/ci/` (`set -euo pipefail`, run from the repo root, one `==> step` line per step) and one `include:` entry in `pr.yml`'s matrix with its image; a gate that needs a service starts it in the host step, on the run's network, without `-p`.
 
 ## Deploying without taking the plant down
 
