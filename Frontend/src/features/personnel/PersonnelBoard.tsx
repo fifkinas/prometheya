@@ -4,6 +4,7 @@ import {
     useRef,
     useState,
     type Dispatch,
+    type KeyboardEvent,
     type ReactNode,
     type SetStateAction,
 } from 'react';
@@ -101,6 +102,7 @@ import {
 import {
     BOARD_MODE_KEY,
     clearedCard,
+    DRAFT_DROPPED,
     hallTables,
     modeFromAddress,
     offSchemeLine,
@@ -108,6 +110,8 @@ import {
     keptScheme,
     overScheme,
     printPages,
+    restoredDraft,
+    seededLine,
     toStored,
     type PrintChoice,
     type PrintPage,
@@ -279,12 +283,25 @@ function DayBoard({
             (stored === 'scheme' ? 'scheme' : 'people'),
     );
     const [schemeDraft, setSchemeDraft] = useState<SchemeDraft | null>(() => keptScheme());
+    // A draft taken back from the store is checked once against the scheme
+    // the server holds now, before it is drawn on (the design's D4).
+    const [restoring, setRestoring] = useState(() => keptScheme() !== null);
+    const [restoreNote, setRestoreNote] = useState<string | null>(null);
     useEffect(() => {
         keepScheme(schemeDraft);
     }, [schemeDraft]);
     const setMode = (next: BoardMode) => {
         setModeState(next);
         setStored(next);
+        setRestoreNote(null);
+    };
+    const restoreChecked = (version: number) => {
+        const { draft, dropped } = restoredDraft(schemeDraft, version);
+        if (dropped) {
+            setSchemeDraft(draft);
+            setRestoreNote(DRAFT_DROPPED);
+        }
+        setRestoring(false);
     };
     return (
         <BoardScreen
@@ -295,6 +312,9 @@ function DayBoard({
             onMode={setMode}
             schemeDraft={schemeDraft}
             onSchemeDraft={setSchemeDraft}
+            restoring={restoring}
+            onRestoreChecked={restoreChecked}
+            restoreNote={restoreNote}
             day={day}
             onDay={setDay}
         />
@@ -312,6 +332,9 @@ function BoardScreen({
     onMode,
     schemeDraft,
     onSchemeDraft,
+    restoring,
+    onRestoreChecked,
+    restoreNote,
 }: {
     seesAttendance: boolean;
     canScheme: boolean;
@@ -323,6 +346,10 @@ function BoardScreen({
     onMode: (mode: BoardMode) => void;
     schemeDraft: SchemeDraft | null;
     onSchemeDraft: Dispatch<SetStateAction<SchemeDraft | null>>;
+    /** A kept draft waits for the server's scheme version before it is drawn on. */
+    restoring: boolean;
+    onRestoreChecked: (version: number) => void;
+    restoreNote: string | null;
 }) {
     const queryClient = useQueryClient();
     const confirm = useConfirm();
@@ -365,6 +392,8 @@ function BoardScreen({
     const [schemeSelectedId, setSchemeSelectedId] = useState<string | null>(null);
     const [schemeFailure, setSchemeFailure] = useState<string | null>(null);
     const [schemeStale, setSchemeStale] = useState<string | null>(null);
+    /** What the last fill laid, in the server's own counts. */
+    const [seedNote, setSeedNote] = useState<string | null>(null);
     const [picking, setPicking] = useState(false);
     const [query, setQuery] = useState('');
     const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
@@ -377,7 +406,6 @@ function BoardScreen({
     // what «Друкувати» was asked for («Я-6»); Ctrl+P prints the whole scheme.
     const [printing, setPrinting] = useState<PrintChoice | null>(null);
     const printWhat = useRef<PrintChoice>('all');
-    const [printMenu, setPrintMenu] = useState(false);
 
     const frameRef = useRef<HTMLDivElement>(null);
 
@@ -451,6 +479,12 @@ function BoardScreen({
     const savedHall = savedScheme?.items ?? NO_HALL;
     const schemeVersion = savedScheme?.version ?? 0;
     const schemeItems = schemeDraft?.items ?? savedHall;
+    // The kept draft against the scheme as read now, not as cached: a draft
+    // drawn over an older version is dropped with one line (the design's D4).
+    const fetchedNow = board.isFetchedAfterMount;
+    useEffect(() => {
+        if (restoring && fetchedNow && savedScheme) onRestoreChecked(savedScheme.version);
+    }, [restoring, fetchedNow, savedScheme, onRestoreChecked]);
     // A card for a table on paper follows its row on the server, in the one
     // save that makes the stub a table (review D3): nothing is re-keyed or
     // saved here by itself, so a day that runs on «Типовий план» stays that
@@ -761,12 +795,14 @@ function BoardScreen({
         onMutate: () => {
             setSchemeFailure(null);
             setSchemeStale(null);
+            setSeedNote(null);
         },
-        onSuccess: (seeded) => {
+        onSuccess: (seeded, replace) => {
             schemeSaved(seeded);
             onSchemeDraft(null);
             setSchemeSelectedId(null);
             setCamera(null);
+            if (seeded.seeded) setSeedNote(seededLine(seeded.seeded, replace));
         },
         onError: schemeError,
     });
@@ -850,11 +886,15 @@ function BoardScreen({
                   }
                 : {
                       title: 'Заповнити схему з книги залу?',
+                      // No counts here: the layout lives on the server, and a
+                      // number typed into this sentence went stale the day the
+                      // layout changed (92 / 56 / 36 against 100 / 56 / 44). The
+                      // counts are said after the fill, from what it did.
                       message:
-                          'На схему ляжуть зони, фідери, стелажі й 92 столи з «СХЕМА ЗАЛУ НАРЯД.xlsx». ' +
-                          '56 столів пайки й зварки одразу з’являться в списку столів — вимкненими: вони не ' +
+                          'На схему ляжуть приміщення, зони, фідери, стелажі, обладнання й столи з «СХЕМА ЗАЛУ НАРЯД.xlsx». ' +
+                          'Столи пайки й зварки одразу з’являться в списку столів — вимкненими: вони не ' +
                           'приймають сканувань і не друкуються, доки їх не ввімкнуть. Видалити стіл потім ' +
-                          'не можна, лише вимкнути. Решта 36 столів лишаться заготовками до «Створити стіл».',
+                          'не можна, лише вимкнути. Решта столів лишаться заготовками до «Створити стіл».',
                       confirmLabel: 'Заповнити схему',
                       cancelLabel: 'Не зараз',
                   },
@@ -1099,6 +1139,7 @@ function BoardScreen({
                                 postLabel={postLabel}
                                 label={CANVAS_LABEL}
                                 idPrefix={`print-personnel-${index}`}
+                                scaleNote={false}
                             />
                         )}
                     />,
@@ -1282,50 +1323,13 @@ function BoardScreen({
                             it as PDF) and as the managers' workbook. «Я-6»: the
                             whole scheme, or a page per zone at a size a table's
                             code reads at. */}
-                        <span className="relative">
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                aria-expanded={printMenu}
-                                aria-haspopup="menu"
-                                onClick={() => setPrintMenu((open) => !open)}
-                            >
-                                <Printer size={16} aria-hidden="true" />
-                                Друкувати
-                            </Button>
-                            {printMenu && (
-                                <span
-                                    role="menu"
-                                    aria-label="Що друкувати"
-                                    className="absolute left-0 top-full z-20 mt-1 flex w-64 flex-col rounded-md border border-line bg-surface p-1 shadow-2"
-                                >
-                                    {(
-                                        [
-                                            ['all', 'Вся схема'],
-                                            ['zones', 'Кожна зона на окремій сторінці'],
-                                        ] as const
-                                    ).map(([choice, words]) => (
-                                        <button
-                                            key={choice}
-                                            type="button"
-                                            role="menuitem"
-                                            disabled={
-                                                choice === 'zones' &&
-                                                !savedHall.some((item) => item.kind === 'zone')
-                                            }
-                                            onClick={() => {
-                                                setPrintMenu(false);
-                                                printWhat.current = choice;
-                                                window.print();
-                                            }}
-                                            className="min-h-11 rounded-sm px-3 text-left text-sm text-ink hover:bg-surface-hover disabled:text-ink-subtle md:min-h-9"
-                                        >
-                                            {words}
-                                        </button>
-                                    ))}
-                                </span>
-                            )}
-                        </span>
+                        <PrintMenu
+                            hasZones={savedHall.some((item) => item.kind === 'zone')}
+                            onPick={(choice) => {
+                                printWhat.current = choice;
+                                window.print();
+                            }}
+                        />
                         <Button
                             size="sm"
                             variant="outline"
@@ -1363,6 +1367,20 @@ function BoardScreen({
             {!canScheme && (
                 <p className="m-0 border-b border-line px-4 py-1.5 text-xs text-ink-muted">
                     {SCHEME_LOCKED}
+                </p>
+            )}
+            {restoreNote && (
+                <p role="status" className="m-0 border-b border-line px-4 py-1.5 text-xs text-ink">
+                    {restoreNote}
+                </p>
+            )}
+            {schemeMode && seedNote && (
+                <p
+                    role="status"
+                    data-testid="seed-note"
+                    className="m-0 border-b border-line px-4 py-1.5 text-xs text-ink-muted"
+                >
+                    {seedNote}
                 </p>
             )}
             {!schemeMode && offLine && (
@@ -1571,6 +1589,124 @@ function BoardScreen({
     );
 }
 
+const PRINT_CHOICES: readonly (readonly [PrintChoice, string])[] = [
+    ['all', 'Вся схема'],
+    ['zones', 'Кожна зона на окремій сторінці'],
+];
+
+/** The menu's choices that can be taken, in order. */
+const enabledChoices = (menu: HTMLElement | null): HTMLButtonElement[] =>
+    [...(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])].filter(
+        (item) => !item.disabled,
+    );
+
+/**
+ * «Друкувати» («Я-6») as a menu that behaves like one: it opens on its first
+ * choice, the arrows (and Home / End) move between the choices it offers,
+ * Escape closes it and gives the focus back to the button, and a press
+ * anywhere outside it closes it too (the review of 17.10.2026).
+ */
+function PrintMenu({
+    hasZones,
+    onPick,
+}: {
+    hasZones: boolean;
+    onPick: (choice: PrintChoice) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const box = useRef<HTMLSpanElement>(null);
+    const button = useRef<HTMLButtonElement>(null);
+    const menu = useRef<HTMLSpanElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        enabledChoices(menu.current)[0]?.focus();
+        const outside = (event: PointerEvent) => {
+            if (!box.current?.contains(event.target as Node)) setOpen(false);
+        };
+        document.addEventListener('pointerdown', outside);
+        return () => document.removeEventListener('pointerdown', outside);
+    }, [open]);
+
+    const close = () => {
+        setOpen(false);
+        button.current?.focus();
+    };
+
+    const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
+        const items = enabledChoices(menu.current);
+        const at = items.indexOf(document.activeElement as HTMLButtonElement);
+        const go = (index: number) => {
+            event.preventDefault();
+            items[(index + items.length) % items.length]?.focus();
+        };
+        switch (event.key) {
+            case 'Escape':
+                event.preventDefault();
+                close();
+                return;
+            case 'ArrowDown':
+                go(at + 1);
+                return;
+            case 'ArrowUp':
+                go(at < 0 ? items.length - 1 : at - 1);
+                return;
+            case 'Home':
+                go(0);
+                return;
+            case 'End':
+                go(items.length - 1);
+                return;
+            case 'Tab':
+                setOpen(false);
+                return;
+        }
+    };
+
+    return (
+        <span ref={box} className="relative">
+            <Button
+                ref={button}
+                size="sm"
+                variant="outline"
+                aria-expanded={open}
+                aria-haspopup="menu"
+                onClick={() => setOpen((now) => !now)}
+            >
+                <Printer size={16} aria-hidden="true" />
+                Друкувати
+            </Button>
+            {open && (
+                <span
+                    ref={menu}
+                    role="menu"
+                    aria-label="Що друкувати"
+                    tabIndex={-1}
+                    onKeyDown={onKeyDown}
+                    className="absolute left-0 top-full z-20 mt-1 flex w-64 flex-col rounded-md border border-line bg-surface p-1 shadow-2"
+                >
+                    {PRINT_CHOICES.map(([choice, words]) => (
+                        <button
+                            key={choice}
+                            type="button"
+                            role="menuitem"
+                            tabIndex={-1}
+                            disabled={choice === 'zones' && !hasZones}
+                            onClick={() => {
+                                setOpen(false);
+                                onPick(choice);
+                            }}
+                            className="min-h-11 rounded-sm px-3 text-left text-sm text-ink hover:bg-surface-hover focus-visible:bg-surface-hover focus-visible:outline-none disabled:text-ink-subtle md:min-h-9"
+                        >
+                            {words}
+                        </button>
+                    ))}
+                </span>
+            )}
+        </span>
+    );
+}
+
 /**
  * «Люди | Схема» («Я-2»). «Схема» needs the hall's own right; without it the
  * button is greyed out and the sentence under the tools says why.
@@ -1749,7 +1885,7 @@ function PrintSheet({
         <div className="personnel-print hidden w-[277mm] bg-canvas text-ink">
             {pages.map((page, index) => (
                 <section
-                    key={page.zone ?? 'all'}
+                    key={page.key}
                     data-testid="print-page"
                     className="personnel-print-page flex flex-col gap-2"
                 >
@@ -1784,7 +1920,7 @@ function PrintLegend({ zones }: { zones: PrintPage['zones'] }) {
             {zones.length > 0 && (
                 <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0" aria-label="Зони">
                     {zones.map((zone) => (
-                        <li key={zone.label} className="flex items-center gap-1.5">
+                        <li key={zone.id} className="flex items-center gap-1.5">
                             <span
                                 aria-hidden="true"
                                 className="inline-block h-3 w-5 shrink-0 rounded-[2px] border"

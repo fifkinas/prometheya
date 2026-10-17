@@ -169,8 +169,13 @@ def _table(
     return _item(f"wp-{code}", "workplace", box, 2, payload)
 
 
-def _fixture(item_id: str, kind: str, label: str, box: dict[str, int]) -> dict[str, Any]:
-    return _item(item_id, "fixture", box, 1, {"kind": kind, "label": label})
+def _fixture(item_id: str, kind: str, label: str | None, box: dict[str, int]) -> dict[str, Any]:
+    # No label for a box the sheet leaves unnamed: the canvas then names it by
+    # its kind, rather than drawing a bare "?" (the browser look, 17.10.2026).
+    payload: dict[str, Any] = {"kind": kind}
+    if label is not None:
+        payload["label"] = label
+    return _item(item_id, "fixture", box, 1, payload)
 
 
 def _bounds(members: list[dict[str, Any]], pad: int) -> dict[str, int]:
@@ -314,7 +319,7 @@ def prep_sheet(sheet: Sheet) -> list[dict[str, Any]]:
             sys.exit(f"The box {ref} on «{PREP_SHEET}» has no border -- has the sheet changed?")
         min_col, min_row, max_col, max_row = range_boundaries(ref)
         box = sheet.box(min_row, min_col, max_col - min_col + 1, max_row - min_row + 1)
-        unnamed.append(_fixture(f"fixture-x{n}", "other", "?", box))
+        unnamed.append(_fixture(f"fixture-x{n}", "other", None, box))
 
     return [
         _zone("zone-b", "Балансир", "b", [*balancer, belts["Балансир"]]),

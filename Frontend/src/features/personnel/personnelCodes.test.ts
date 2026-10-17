@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
 import type { PersonnelItem } from '@/api/personnel.api';
+import { SNAP } from '@/features/hall/hallCodes';
 import {
     findAbsenceReason,
     type AttendanceStatus,
@@ -21,6 +22,7 @@ import {
     canAddColumn,
     canAddRow,
     firstPlaceIn,
+    fitAtMost,
     frameCounts,
     insideFrame,
     makeFrame,
@@ -32,6 +34,7 @@ import {
     removeColumn,
     removeRow,
     setCell,
+    settleTable,
     SIZES,
     TABLE_MAX_COLS,
     TABLE_MAX_ROWS,
@@ -336,14 +339,16 @@ describe('dropPerson', () => {
     });
 
     it('adds a second person under the first and grows the table to fit', () => {
-        const table = desk('d', { people: [1] });
+        // A table exactly one person tall: the second must grow it.
+        const table = desk('d', { people: [1] }, { h: heightFor(1) });
         const moved = personAt(2, 430, 60);
 
         const next = dropPerson([table, moved], moved);
 
         const grown = next.find((item) => item.id === 'd');
         expect(grown?.payload.people).toEqual([1, 2]);
-        expect(grown?.h).toBeGreaterThanOrEqual(heightFor(2));
+        expect(heightFor(2)).toBeGreaterThan(table.h);
+        expect(grown?.h).toBe(heightFor(2));
         expect(next.find((item) => item.id === 'person-2')).toMatchObject(slotFor(table, 1));
     });
 
@@ -385,6 +390,55 @@ describe('dropPerson', () => {
 
         expect(next.find((item) => item.id === 'd')).toEqual(table);
         expect(next.find((item) => item.id === 'person-1')).toEqual(moved);
+    });
+});
+
+describe('settleTable after the table moved on the scheme', () => {
+    // The table stood at x 400 when person 1 was seated; the scheme moved it
+    // to x 1000 since, and the card it seated was left at the old place.
+    const moved = desk('d', { people: [1] }, { x: 1000, y: 400 });
+    const seated = personAt(1, 430, 60);
+
+    it('moves the one who left out beside the table where it stands now', () => {
+        const next = settleTable([moved, seated], {
+            ...moved,
+            payload: { ...moved.payload, people: [] },
+        });
+
+        expect(next.find((item) => item.id === 'person-1')).toMatchObject({
+            x: moved.x + moved.w + SNAP,
+            y: moved.y,
+        });
+    });
+
+    it('seats the one who joined in the table’s slot where it stands now', () => {
+        const newcomer = personAt(2, 0, 0);
+
+        const next = settleTable([moved, seated, newcomer], {
+            ...moved,
+            payload: { ...moved.payload, people: [1, 2] },
+        });
+
+        const table = next.find((item) => item.id === 'd')!;
+        expect(next.find((item) => item.id === 'person-2')).toMatchObject(slotFor(table, 1));
+        expect(slotFor(table, 1).x).toBeGreaterThanOrEqual(moved.x);
+        // Nobody who stayed is moved.
+        expect(next.find((item) => item.id === 'person-1')).toEqual(seated);
+    });
+});
+
+describe('the camera a day opens with, on a phone', () => {
+    it('fits the whole seeded hall at 375 px, the left room included', () => {
+        const hall = [
+            { id: 'room-1', kind: 'room', x: -60, y: -20, w: 960, h: 2240, z: -1, payload: {} },
+            { id: 'room-2', kind: 'room', x: 1140, y: -20, w: 880, h: 2160, z: -1, payload: {} },
+        ];
+
+        const view = fitAtMost(hall, 375, 480);
+
+        expect((-60 - view.x) * view.scale).toBeGreaterThanOrEqual(0);
+        expect((2020 - view.x) * view.scale).toBeLessThanOrEqual(375 + 1e-6);
+        expect((2220 - view.y) * view.scale).toBeLessThanOrEqual(480 + 1e-6);
     });
 });
 

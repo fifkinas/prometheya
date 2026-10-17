@@ -226,8 +226,12 @@
 /* «И-6f», «Я-6»: the personnel board on paper. Black on white whatever the
    theme -- the shop floor's default is the dark one and a printer has no dark
    paper -- with the zone tints kept at their light-theme values, so a zone
-   on paper is the colour it is on a light screen. */
+   on paper is the colour it is on a light screen. The page itself takes the
+   same values while the sheet is in it: from the dark theme the root kept
+   `color-scheme: dark` and its dark canvas, and the A4 margin printed black
+   (the browser look, 17.10.2026). */
 @media print {
+  :root:has(.personnel-print),
   .personnel-print {
     color-scheme: light;
     --p-canvas: #ffffff;

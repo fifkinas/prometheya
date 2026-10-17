@@ -802,6 +802,98 @@ async def test_the_hall_save_that_makes_a_stub_a_table_re_keys_every_plan(
     assert day[0]["payload"]["people"] == [sitter.id]
 
 
+async def _plan_holding(db, key: str, items: list[dict]) -> int:
+    """The plan document `key` with exactly these items; its version after the write."""
+    row = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == key))
+    ).scalar_one_or_none()
+    if row is None:
+        row = CanvasDocument(doc_key=key, items=items, version=1, updated_at=canvas_now())
+        db.add(row)
+    else:
+        row.items = items
+        row.version += 1
+    await db.flush()
+    return row.version
+
+
+async def _plan_now(db, key: str) -> CanvasDocument:
+    return (
+        await db.execute(
+            select(CanvasDocument)
+            .where(CanvasDocument.doc_key == key)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def test_the_refill_re_keys_a_plan_card_whose_stub_the_workbook_mints(
+    client, db, make_worker, auth_cookie
+):
+    """Review D3, the refill's path: a stub the workbook makes a bench follows it to its row."""
+    from database.models import Workplace
+
+    lead = await make_worker("shift_lead")
+    # `s4_8` is a soldering bench in `hall_layout.json`: the seed links or mints its row.
+    await ya_scheme(db, [hall_table("h-p", 80, 80, planned_code="s4_8", label_uk="Пайка 4_8")])
+    before = await _plan_holding(db, "personnel", [desk(planned_code="s4_8")])
+    hall = await _plan_now(db, "hall")
+
+    resp = await client.post(
+        f"{HALL_API}/seed",
+        json={"replace": True, "version": hall.version},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    bench = (await db.execute(select(Workplace).where(Workplace.code == "s4_8"))).scalar_one()
+    plan = await _plan_now(db, "personnel")
+    (card,) = plan.items
+    assert card["payload"]["workplace_id"] == bench.id
+    assert "planned_code" not in card["payload"]
+    assert plan.version == before + 1
+    assert plan.updated_by_name == lead.full_name
+
+
+async def test_the_re_key_leaves_a_plan_that_already_names_the_row(
+    client, db, make_worker, auth_cookie
+):
+    """Two cards for one table would refuse the plan's next save: the stub card stays as it is."""
+    from database.models import Workplace
+
+    lead = await make_worker("shift_lead")
+    sitter = await make_worker("worker")
+    code = f"p_{uuid.uuid4().hex[:8]}"
+    stub_item = hall_table("h-p", 80, 80, planned_code=code, label_uk="Нова", station_kind=None)
+    await ya_scheme(db, [stub_item])
+    made = Workplace(code=code, station_kind=None, label_uk="Нова", is_active=True)
+    db.add(made)
+    await db.flush()
+    items = [
+        desk("wp-1", workplace_id=made.id, people=[sitter.id]),
+        desk("wp-2", x=1400, planned_code=code),
+    ]
+    before = await _plan_holding(db, "personnel", items)
+    hall = await _plan_now(db, "hall")
+
+    resp = await client.put(
+        HALL_API,
+        json={
+            "version": hall.version,
+            "items": [{**stub_item, "payload": {"workplace_id": made.id}}],
+        },
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    plan = await _plan_now(db, "personnel")
+    assert plan.version == before
+    named, stub = plan.items
+    assert named["payload"] == {**items[0]["payload"]}
+    assert stub["payload"]["planned_code"] == code
+    assert "workplace_id" not in stub["payload"]
+
+
 async def test_one_code_on_paper_twice_is_refused(client, make_worker, auth_cookie):
     lead = await make_worker("shift_lead")
 

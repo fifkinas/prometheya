@@ -8,6 +8,7 @@ import {
     fitView,
     isLine,
     makeItem,
+    MIN_SCALE,
     moveItem,
     pinchView,
     placeTable,
@@ -169,6 +170,39 @@ describe('geometry', () => {
 
         const zoomed = zoomAbout({ x: 0, y: 0, scale: 1 }, 2, 800, 600);
         expect(zoomed).toEqual({ scale: 2, x: 200, y: 150 });
+    });
+
+    // The seeded hall's extent (`hall_layout.json`): two rooms side by side.
+    const hall = { x: -60, y: -20, w: 2080, h: 2240 };
+    const onScreen = (view: { x: number; y: number; scale: number }, box: typeof hall) => ({
+        left: (box.x - view.x) * view.scale,
+        top: (box.y - view.y) * view.scale,
+        right: (box.x + box.w - view.x) * view.scale,
+        bottom: (box.y + box.h - view.y) * view.scale,
+    });
+
+    it.each([
+        [375, 500],
+        [320, 480],
+        [1440, 800],
+    ])('shows the whole drawing at %i × %i, below 20 %% when it must', (width, height) => {
+        const view = fitView(hall, width, height);
+        const drawn = onScreen(view, hall);
+
+        expect(drawn.left).toBeGreaterThanOrEqual(0);
+        expect(drawn.top).toBeGreaterThanOrEqual(0);
+        expect(drawn.right).toBeLessThanOrEqual(width + 1e-6);
+        expect(drawn.bottom).toBeLessThanOrEqual(height + 1e-6);
+    });
+
+    it('lets a camera fitted below 20 % zoom in, and never jumps in on «−»', () => {
+        const fitted = fitView(hall, 375, 500);
+        expect(fitted.scale).toBeLessThan(MIN_SCALE);
+
+        expect(zoomAbout(fitted, 0.8, 375, 500).scale).toBe(fitted.scale);
+        expect(zoomAbout(fitted, 1.25, 375, 500).scale).toBeCloseTo(fitted.scale * 1.25);
+        // From the ordinary range the floor is 20 % as before.
+        expect(zoomAbout({ x: 0, y: 0, scale: 0.21 }, 0.5, 375, 500).scale).toBe(MIN_SCALE);
     });
 });
 

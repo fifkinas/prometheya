@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { HallItem } from '@/api/production.api';
-import HallCanvas from './HallCanvas';
+import HallCanvas, { TableFace, type TableFaceProps } from './HallCanvas';
 import type { CanvasItem, HallView } from './hallCodes';
 
 /**
@@ -347,9 +347,97 @@ describe('HallCanvas drawing the floor plan («Я-3»)', () => {
         expect(props.onPoint).toHaveBeenCalledWith(120, 60);
     });
 
-    it('notes the scale in the corner', () => {
-        renderHall([]);
+    it('notes the scale in the top corner on its own surface, and leaves it to the sheet on paper', () => {
+        const { unmount } = renderHall([]);
 
-        expect(screen.getByText('1 клітинка = 0,5 м')).toBeInTheDocument();
+        const note = screen.getByTestId('scale-note');
+        expect(note).toHaveTextContent('1 клітинка = 0,5 м');
+        expect(note).toHaveClass('bg-surface');
+        // Top-left: the zoom buttons of every screen sit bottom-right.
+        const box = note.closest('foreignObject');
+        expect([box?.getAttribute('x'), box?.getAttribute('y')]).toEqual(['8', '8']);
+        unmount();
+
+        renderHall([], { scaleNote: false });
+        expect(screen.queryByTestId('scale-note')).toBeNull();
+    });
+
+    it('names an unnamed fixture by its kind, and draws zone names over the equipment', () => {
+        const { container } = renderHall([
+            hallItem(
+                'zone-u',
+                'zone',
+                { y: 160, w: 400, h: 200, z: 0 },
+                { label: 'Тунель', letter: 'u' },
+            ),
+            // Across the zone's corner, where its name is written.
+            hallItem('fixture-x', 'fixture', { y: 0, w: 240, h: 180 }, { kind: 'other' }),
+        ]);
+
+        expect(container.querySelector('[data-fixture="other"]')).toHaveTextContent('Інше');
+        const fixture = container.querySelector('[data-fixture="other"]');
+        const name = screen.getByText('Тунель · u');
+        // Later in the document is higher on the screen.
+        expect(fixture?.compareDocumentPosition(name) ?? 0).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+});
+
+describe('a table at its own size (the review and the browser look, 17.10.2026)', () => {
+    const face = (props: Partial<TableFaceProps>) =>
+        render(<TableFace code="s2_8" state="on" monitor={false} {...props} />).container
+            .firstElementChild as HTMLElement;
+    /** The lines under the code. */
+    const linesOf = (card: HTMLElement) => [...card.children].filter((c) => c.tagName === 'SPAN');
+
+    it('keeps the hatch and «вимкнено» on an off table planned by posts, its tint on the border', () => {
+        const card = face({ state: 'off', reserved: true, tint: 'amber', short: 'лише: Паяльник' });
+
+        expect(card).toHaveAttribute('data-table-state', 'off');
+        expect(card).toHaveAttribute('data-reserved');
+        expect(card.getAttribute('style')).toContain('repeating-linear-gradient');
+        expect(card.getAttribute('style')).toContain('border-color: var(--p-zone-amber)');
+        expect(card.getAttribute('style')).not.toContain('background: var(--p-zone-amber)');
+        expect(card).toHaveTextContent('лише: Паяльник');
+        expect(card).toHaveTextContent('вимкнено');
+    });
+
+    it('keeps «вимкнено» under the person planned at an off table', () => {
+        const card = face({
+            state: 'off',
+            reserved: true,
+            tint: 'amber',
+            seated: [{ name: 'Бондар Ірина' }],
+        });
+
+        expect(card).toHaveTextContent('Бондар');
+        expect(card).toHaveTextContent('вимкнено');
+    });
+
+    it('never draws more than the code and two lines', () => {
+        const card = face({
+            state: 'on',
+            reserved: true,
+            tint: 'sky',
+            seated: [{ name: 'Бондар Ірина' }, { name: 'Шевчук Олег' }],
+            live: 'Шевчук Олег',
+        });
+
+        // The monitor mark is absent; the code, the chip, «зараз».
+        expect(linesOf(card)).toHaveLength(3);
+        expect(card).toHaveTextContent('зараз: Шевчук');
+        // 12 px code and two 11 px lines: 36 px inside a 40 px box.
+        expect(card.innerHTML).toContain('leading-[12px]');
+        expect(card.innerHTML).toContain('leading-[11px]');
+    });
+
+    it('writes the stub’s caption whole over two lines, and a short word under a person', () => {
+        const alone = face({ state: 'stub', code: 'p1_1' });
+        const caption = alone.querySelector('[data-state-words]');
+        expect(caption).toHaveTextContent('ще немає в книзі залу');
+        expect(caption).toHaveClass('line-clamp-2');
+        expect(caption).not.toHaveClass('truncate');
+
+        const planned = face({ state: 'stub', code: 'p1_2', seated: [{ name: 'Бондар Ірина' }] });
+        expect(planned.querySelector('[data-state-words]')).toHaveTextContent('заготовка');
     });
 });

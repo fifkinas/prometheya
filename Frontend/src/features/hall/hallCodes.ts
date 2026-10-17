@@ -235,15 +235,30 @@ export interface HallView {
 
 export const MIN_SCALE = 0.2;
 export const MAX_SCALE = 4;
+/**
+ * How far out a fit may go. The whole hall is ≈ 2 100 px across, so a 375 px
+ * phone needs ≈ 0,17 to show it: a fit clamped at `MIN_SCALE` cut the left
+ * room off by 156 px (the browser look, 17.10.2026).
+ */
+const FIT_FLOOR = 0.02;
 
-export const clampScale = (scale: number): number =>
-    Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+/**
+ * The zoom kept inside its range. `floor` lets a camera that a fit put below
+ * `MIN_SCALE` stay where it is when zoomed out further, instead of jumping in
+ * to 20 % on the «−» meant to go the other way.
+ */
+export const clampScale = (scale: number, floor = MIN_SCALE): number =>
+    Math.min(MAX_SCALE, Math.max(Math.min(MIN_SCALE, floor), scale));
 
-/** The camera that shows the whole box in a canvas of this size, with a margin. */
+/**
+ * The camera that shows the whole box in a canvas of this size, with a
+ * margin — at every width: the fit goes below `MIN_SCALE` when the box needs it.
+ */
 export function fitView(box: Box | null, width: number, height: number): HallView {
     if (!box || width <= 0 || height <= 0) return { x: -GRID, y: -GRID, scale: 1 };
     const margin = GRID;
-    const scale = clampScale(Math.min(width / (box.w + 2 * margin), height / (box.h + 2 * margin)));
+    const fit = Math.min(width / (box.w + 2 * margin), height / (box.h + 2 * margin));
+    const scale = Math.min(MAX_SCALE, Math.max(FIT_FLOOR, fit));
     // Centred: the spare room on the longer side is split both ways.
     const x = box.x - margin - (width / scale - box.w - 2 * margin) / 2;
     const y = box.y - margin - (height / scale - box.h - 2 * margin) / 2;
@@ -265,13 +280,13 @@ export function pinchView(
     mid: { x: number; y: number },
 ): HallView {
     const ratio = startDistance > 0 ? distance / startDistance : 1;
-    const scale = clampScale(origin.scale * ratio);
+    const scale = clampScale(origin.scale * ratio, origin.scale);
     return { scale, x: anchor.x - mid.x / scale, y: anchor.y - mid.y / scale };
 }
 
 /** Zoom by a factor about the canvas centre, the way the «+» and «−» buttons do. */
 export function zoomAbout(view: HallView, factor: number, width: number, height: number): HallView {
-    const scale = clampScale(view.scale * factor);
+    const scale = clampScale(view.scale * factor, view.scale);
     const cx = view.x + width / 2 / view.scale;
     const cy = view.y + height / 2 / view.scale;
     return { scale, x: cx - width / 2 / scale, y: cy - height / 2 / scale };

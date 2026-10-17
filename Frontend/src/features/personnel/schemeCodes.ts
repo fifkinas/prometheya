@@ -1,7 +1,8 @@
-import type { HallItem, ZoneColor } from '@/api/production.api';
+import type { HallItem, HallSeed, ZoneColor } from '@/api/production.api';
 import type { BoardTable, LiveSeat, PersonnelItem } from '@/api/personnel.api';
 import type { HallTable } from '@/features/hall/HallCanvas';
 import { bounds, newItemId, type Box, type CanvasItem } from '@/features/hall/hallCodes';
+import { plural } from '@/lib/plural';
 
 /**
  * The plan over the hall's scheme («Я-1», 17.10.2026). No React here.
@@ -218,6 +219,48 @@ export function keepScheme(draft: KeptScheme | null): void {
     kept = draft;
 }
 
+/** Said when a kept draft was drawn over an older scheme and is not given back. */
+export const DRAFT_DROPPED = 'Схему змінили після вашої чернетки — чернетку не відновлено';
+
+/**
+ * A kept draft is given back only over the scheme it was drawn on (the design's
+ * D4: keyed by the hall version). Drawn over an older one, its save
+ * («Зберегти схему») would only be refused — so it is dropped, and the
+ * screen says so.
+ */
+export function restoredDraft(
+    draft: KeptScheme | null,
+    version: number,
+): { draft: KeptScheme | null; dropped: boolean } {
+    if (!draft) return { draft: null, dropped: false };
+    if (draft.base !== version) return { draft: null, dropped: true };
+    return { draft, dropped: false };
+}
+
+// =============================================================================
+// «Заповнити з книги залу»: what the fill did, from the server's own counts
+// =============================================================================
+
+/**
+ * The sentence after a fill or a refill. Every number is the server's, counted
+ * on the layout it has just laid — never typed here, where they went stale the
+ * day the layout changed.
+ */
+export function seededLine(seeded: HallSeed, refill: boolean): string {
+    const total = seeded.tables + seeded.planned;
+    const tables = plural(total, 'стіл', 'столи', 'столів');
+    const made = [
+        seeded.created > 0 && `створено вимкненими ${seeded.created}`,
+        seeded.linked > 0 && `прив’язано наявних ${seeded.linked}`,
+    ].filter(Boolean);
+    const stubs = plural(seeded.planned, 'заготовка', 'заготовки', 'заготовок');
+    return (
+        `${refill ? 'Схему перезаповнено' : 'Схему заповнено'}: ${total} ${tables} — ` +
+        `${seeded.tables} у списку столів${made.length > 0 ? ` (${made.join(', ')})` : ''}, ` +
+        `${seeded.planned} ${stubs}.`
+    );
+}
+
 // =============================================================================
 // «Я-6»: the print's pages
 // =============================================================================
@@ -227,11 +270,13 @@ export type PrintChoice = 'all' | 'zones';
 
 /** One page of the print: what it shows, the zone it is about, and the zones on it. */
 export interface PrintPage {
+    /** The page's React key: the zone's item id, or `all` — two zones may share a name. */
+    key: string;
     box: Box | null;
     /** The zone's name on a page per zone; null for the whole scheme. */
     zone: string | null;
-    /** The zones the legend names: only those on this page. */
-    zones: readonly { label: string; color: ZoneColor }[];
+    /** The zones the legend names: only those on this page, keyed by their ids. */
+    zones: readonly { id: string; label: string; color: ZoneColor }[];
 }
 
 /**
@@ -247,15 +292,17 @@ export function printPages(
 ): PrintPage[] {
     const zones = scheme.filter((item) => item.kind === 'zone');
     const named = (zone: HallItem) => ({
+        id: zone.id,
         label: zone.payload.label ?? 'Зона',
         color: zone.payload.color ?? 'graphite',
     });
     if (choice === 'zones' && zones.length > 0) {
         return zones.map((zone) => ({
+            key: zone.id,
             box: { x: zone.x, y: zone.y, w: zone.w, h: zone.h },
             zone: zone.payload.label ?? 'Зона',
             zones: [named(zone)],
         }));
     }
-    return [{ box: bounds(everything), zone: null, zones: zones.map(named) }];
+    return [{ key: 'all', box: bounds(everything), zone: null, zones: zones.map(named) }];
 }

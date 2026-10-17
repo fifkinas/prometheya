@@ -606,7 +606,7 @@ def test_the_layout_paints_every_zone_and_draws_two_rooms():
     assert fixtures["fixture-u1"] == {"kind": "tunnel", "label": "Тунель 1"}
     assert fixtures["fixture-b"] == {"kind": "belt", "label": "Балансир"}
     assert fixtures["fixture-l"] == {"kind": "belt", "label": "Стрічка"}
-    assert sum(p == {"kind": "other", "label": "?"} for p in fixtures.values()) == 3
+    assert sum(p == {"kind": "other"} for p in fixtures.values()) == 3
     tables = [i for i in items if i["kind"] == "workplace"]
     assert {(t["w"], t["h"]) for t in tables} == {(80, 40)}
     stubs = {t["payload"]["planned_code"]: t["payload"]["label_uk"] for t in tables}

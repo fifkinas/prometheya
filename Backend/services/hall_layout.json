@@ -136,7 +136,7 @@
   {"id": "wp-p3_1", "kind": "workplace", "x": 1200, "y": 2040, "w": 80, "h": 40, "z": 2, "payload": {"planned_code": "p3_1", "label_uk": "Упаковка 3_1", "station_kind": null}},
   {"id": "wp-p2_1", "kind": "workplace", "x": 1440, "y": 2040, "w": 80, "h": 40, "z": 2, "payload": {"planned_code": "p2_1", "label_uk": "Упаковка 2_1", "station_kind": null}},
   {"id": "wp-p1_1", "kind": "workplace", "x": 1680, "y": 2040, "w": 80, "h": 40, "z": 2, "payload": {"planned_code": "p1_1", "label_uk": "Упаковка 1_1", "station_kind": null}},
-  {"id": "fixture-x1", "kind": "fixture", "x": 1360, "y": 160, "w": 80, "h": 360, "z": 1, "payload": {"kind": "other", "label": "?"}},
-  {"id": "fixture-x2", "kind": "fixture", "x": 1200, "y": 680, "w": 240, "h": 160, "z": 1, "payload": {"kind": "other", "label": "?"}},
-  {"id": "fixture-x3", "kind": "fixture", "x": 1640, "y": 680, "w": 280, "h": 160, "z": 1, "payload": {"kind": "other", "label": "?"}}
+  {"id": "fixture-x1", "kind": "fixture", "x": 1360, "y": 160, "w": 80, "h": 360, "z": 1, "payload": {"kind": "other"}},
+  {"id": "fixture-x2", "kind": "fixture", "x": 1200, "y": 680, "w": 240, "h": 160, "z": 1, "payload": {"kind": "other"}},
+  {"id": "fixture-x3", "kind": "fixture", "x": 1640, "y": 680, "w": 280, "h": 160, "z": 1, "payload": {"kind": "other"}}
 ]}

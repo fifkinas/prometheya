@@ -13,6 +13,7 @@ import { stationKindLabel } from '@/features/production/stageLabels';
 import {
     clampScale,
     drawingOrder,
+    FIXTURE_WORDS,
     GRID,
     isLine,
     moveItem,
@@ -101,6 +102,11 @@ interface HallCanvasProps<T extends CanvasItem> {
     label?: string;
     /** Prefix of the SVG pattern ids, so two canvases on one page never share one. */
     idPrefix?: string;
+    /**
+     * «1 клітинка = 0,5 м» in the canvas' corner. The print leaves it out: the
+     * sheet's header says it once.
+     */
+    scaleNote?: boolean;
 }
 
 /** Screen pixels the background grid covers: wider than any monitor on the plant. */
@@ -175,6 +181,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
     postLabel,
     label = HALL_LABEL,
     idPrefix = 'hall',
+    scaleNote = true,
 }: HallCanvasProps<T>) {
     const svgRef = useRef<SVGSVGElement>(null);
     /** Every finger or pen on the plan now, by pointer id: two of them are a pinch. */
@@ -310,7 +317,7 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
     };
 
     const onWheel = (event: WheelEvent<SVGSVGElement>) => {
-        const scale = clampScale(view.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15));
+        const scale = clampScale(view.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), view.scale);
         const anchor = toPlan(event.clientX, event.clientY);
         const rect = svgRef.current?.getBoundingClientRect();
         const offsetX = event.clientX - (rect?.left ?? 0);
@@ -478,28 +485,33 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                                     : null
                             }
                             patterns={patterns}
-                            postLabel={postLabel}
                             selected={selected}
                             editable={movable}
                             onGrab={onGrab}
                         />
                     );
                 })}
+                {/* Zone names over the equipment: a fixture drawn across a
+                    zone's corner used to cover its name. */}
+                {!renderItem && (
+                    <ZoneNames items={drawn as unknown as HallItem[]} postLabel={postLabel} />
+                )}
                 {over && <Passive layer={over} patterns={patterns} postLabel={postLabel} />}
             </g>
-            {/* The scale, in the corner of the screen rather than of the plan:
-                it holds at every zoom, and on paper too. */}
-            <text
-                x="12"
-                y="100%"
-                dy="-12"
-                fontSize="11"
-                className="fill-ink-subtle"
-                style={HALO_CANVAS}
-                pointerEvents="none"
-            >
-                {SCALE_NOTE}
-            </text>
+            {/* The scale, in the top corner of the screen rather than of the
+                plan: it holds at every zoom, stays clear of the zoom buttons
+                every screen puts at the bottom right, and sits on its own
+                surface so nothing drawn under it runs through the words. */}
+            {scaleNote && (
+                <foreignObject x="8" y="8" width="160" height="24" pointerEvents="none">
+                    <span
+                        data-testid="scale-note"
+                        className="inline-block whitespace-nowrap rounded-sm border border-line bg-surface px-1.5 py-0.5 text-[11px] leading-4 text-ink-muted"
+                    >
+                        {SCALE_NOTE}
+                    </span>
+                </foreignObject>
+            )}
         </svg>
     );
 }
@@ -531,12 +543,12 @@ function Passive({
                     }
                     tint={item.kind === 'workplace' ? zoneColorAt(hall, item) : null}
                     patterns={patterns}
-                    postLabel={postLabel}
                     selected={false}
                     editable={false}
                     onGrab={noGrab}
                 />
             ))}
+            <ZoneNames items={hall} postLabel={postLabel} />
             {layer.render &&
                 drawingOrder(layer.html ?? []).map((item) => (
                     <foreignObject
@@ -616,7 +628,6 @@ const HALO_FLOOR: CSSProperties = {
     strokeWidth: 3,
     strokeLinejoin: 'round',
 };
-const HALO_CANVAS: CSSProperties = { ...HALO_FLOOR, stroke: 'var(--p-canvas)' };
 
 interface Segment {
     x1: number;
@@ -778,7 +789,6 @@ interface HallShapeProps {
     /** The tint of the zone a table stands in, for its reserved fill. */
     tint: ZoneColor | null;
     patterns: Patterns;
-    postLabel: ((code: string) => string) | undefined;
     selected: boolean;
     editable: boolean;
     onGrab: (event: PointerEvent, mode: 'move' | 'resize') => void;
@@ -790,16 +800,7 @@ const KIND_WORDS: Partial<Record<HallItem['kind'], string>> = {
     window: 'Вікно',
 };
 
-function HallShape({
-    item,
-    table,
-    tint,
-    patterns,
-    postLabel,
-    selected,
-    editable,
-    onGrab,
-}: HallShapeProps) {
+function HallShape({ item, table, tint, patterns, selected, editable, onGrab }: HallShapeProps) {
     const grab = (event: PointerEvent) => onGrab(event, 'move');
     const cursor = editable ? 'cursor-move' : 'cursor-pointer';
     const p = item.payload;
@@ -929,12 +930,11 @@ function HallShape({
             );
         }
         case 'zone': {
-            const name = p.label ?? 'Зона';
-            const posts = (p.posts ?? []).filter(Boolean);
+            // The name is drawn by `ZoneNames`, over everything in the zone.
             const color = tintVar(p.color);
             return (
                 <g data-kind="zone" data-tint={p.color ?? 'graphite'}>
-                    <title>{name}</title>
+                    <title>{p.label ?? 'Зона'}</title>
                     <rect
                         x={item.x}
                         y={item.y}
@@ -946,31 +946,6 @@ function HallShape({
                         data-hall-item={item.id}
                         onPointerDown={grab}
                     />
-                    <text
-                        x={item.x + 8}
-                        y={item.y + 17}
-                        fontSize={13}
-                        fontWeight={600}
-                        style={{
-                            fill: color,
-                            fontVariantCaps: 'all-small-caps',
-                            letterSpacing: '0.04em',
-                        }}
-                        pointerEvents="none"
-                    >
-                        {p.letter ? `${name} · ${p.letter}` : name}
-                    </text>
-                    {postLabel && posts.length > 0 && (
-                        <text
-                            x={item.x + 8}
-                            y={item.y + 31}
-                            fontSize={10}
-                            className="fill-ink-muted"
-                            pointerEvents="none"
-                        >
-                            {`лише: ${posts.map(postLabel).join(', ')}`}
-                        </text>
-                    )}
                     {outline}
                     {handle}
                 </g>
@@ -1066,19 +1041,22 @@ function HallShape({
                     {handle}
                 </g>
             );
-        case 'fixture':
+        case 'fixture': {
+            // An unnamed fixture says what kind it is rather than nothing.
+            const name = p.label?.trim() || FIXTURE_WORDS[p.kind ?? 'other'];
             return (
                 <g data-kind="fixture" data-fixture={p.kind ?? 'other'}>
-                    <title>{p.label ?? 'Обладнання'}</title>
+                    <title>{name}</title>
                     <FixtureDrawing item={item} />
-                    {p.label && p.kind !== 'column' && (
-                        <CentredLabel item={item} text={p.label} className="fill-ink-muted" />
+                    {p.kind !== 'column' && (
+                        <CentredLabel item={item} text={name} className="fill-ink-muted" />
                     )}
                     {grabBox}
                     {outline}
                     {handle}
                 </g>
             );
+        }
         default:
             break;
     }
@@ -1100,6 +1078,61 @@ function HallShape({
             {grabBox}
             {outline}
             {handle}
+        </g>
+    );
+}
+
+/**
+ * Every zone's name and letter, and its «лише: …» line, drawn after the items
+ * of its layer: a fixture or a rack laid across a zone's corner no longer hides
+ * which zone it is (the browser look, 17.10.2026 — «Тунель · u»). A rim of the
+ * floor round the letters keeps them legible over whatever lies under them.
+ */
+function ZoneNames({
+    items,
+    postLabel,
+}: {
+    items: readonly HallItem[];
+    postLabel: ((code: string) => string) | undefined;
+}) {
+    const zones = drawingOrder(items).filter((item) => item.kind === 'zone');
+    if (zones.length === 0) return null;
+    return (
+        <g pointerEvents="none" data-testid="zone-names">
+            {zones.map((zone) => {
+                const p = zone.payload;
+                const name = p.label ?? 'Зона';
+                const posts = (p.posts ?? []).filter(Boolean);
+                return (
+                    <g key={zone.id} data-zone-name={zone.id}>
+                        <text
+                            x={zone.x + 8}
+                            y={zone.y + 17}
+                            fontSize={13}
+                            fontWeight={600}
+                            style={{
+                                ...HALO_FLOOR,
+                                fill: tintVar(p.color),
+                                fontVariantCaps: 'all-small-caps',
+                                letterSpacing: '0.04em',
+                            }}
+                        >
+                            {p.letter ? `${name} · ${p.letter}` : name}
+                        </text>
+                        {postLabel && posts.length > 0 && (
+                            <text
+                                x={zone.x + 8}
+                                y={zone.y + 31}
+                                fontSize={10}
+                                className="fill-ink-muted"
+                                style={HALO_FLOOR}
+                            >
+                                {`лише: ${posts.map(postLabel).join(', ')}`}
+                            </text>
+                        )}
+                    </g>
+                );
+            })}
         </g>
     );
 }
@@ -1256,10 +1289,18 @@ export interface TableFaceProps {
     title?: string | undefined;
 }
 
+/** The state said as the card's caption, when nothing else claims the lines. */
 const STATE_WORDS: Record<Exclude<TableState, 'on'>, string> = {
     off: 'вимкнено',
     stub: 'ще немає в книзі залу',
     gone: 'немає в списку столів',
+};
+
+/** The state said in one short line under somebody's name or a rule. */
+const STATE_SHORT: Record<Exclude<TableState, 'on'>, string> = {
+    off: 'вимкнено',
+    stub: 'заготовка',
+    gone: 'немає в списку',
 };
 
 /** The off state's grey hatch, in the line token. */
@@ -1274,9 +1315,9 @@ function PhotoDot({ chip }: { chip: TableChip }) {
         <img
             src={chip.photo}
             alt=""
-            width={12}
-            height={12}
-            className="h-3 w-3 shrink-0 rounded-full object-cover"
+            width={10}
+            height={10}
+            className="h-2.5 w-2.5 shrink-0 rounded-full object-cover"
         />
     ) : (
         <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-current opacity-60" />
@@ -1285,11 +1326,20 @@ function PhotoDot({ chip }: { chip: TableChip }) {
 
 /**
  * A table in real proportions («Я-3»): a rounded 4 px box with a hairline,
- * the code large in tabular figures, then one or two small lines — who is
- * planned there, what the rule says, its state, its name — and «зараз: …»
- * when somebody sits there now. Reserved for the day it takes its zone's tint
- * at full strength, with the ink chosen for that tint (`on-zone`); switched
- * off it is hatched grey; still on paper it is dashed.
+ * the code in tabular figures, then at most two small lines — who is planned
+ * there, what the rule says, «зараз: …» when somebody sits there now, and the
+ * state when the table is not simply on. Reserved for the day it takes its
+ * zone's tint at full strength, with the ink chosen for that tint
+ * (`on-zone`); still on paper it is dashed.
+ *
+ * Switched off it stays hatched grey and says «вимкнено» whatever the plan
+ * puts on it: the 56 seeded benches start off, and a bench planned by posts
+ * must not read as a working one («Я» review, 17.10.2026). Its zone's tint
+ * goes to the border instead.
+ *
+ * The sizes are counted, not hoped for: the code 12 px and two 11 px lines
+ * with a pixel between are 36 px, inside the 38 px a 40 px table leaves
+ * within its border — the third line used to be clipped at 100 %.
  *
  * HTML inside the plan rather than SVG text: a surname must truncate inside
  * 80 px and a photo dot sit beside it, which one `<text>` line cannot do.
@@ -1306,22 +1356,28 @@ export function TableFace({
     live,
     title,
 }: TableFaceProps) {
+    const off = state === 'off';
     const filled = reserved && state !== 'gone';
-    const style: CSSProperties = filled
+    const style: CSSProperties = off
         ? {
-              background: tintVar(tint),
-              color: 'var(--p-on-zone)',
-              borderColor: tintVar(tint),
+              background: OFF_HATCH,
+              ...(filled && { borderColor: tintVar(tint), borderWidth: 2 }),
           }
-        : state === 'off'
-          ? { background: OFF_HATCH }
+        : filled
+          ? {
+                background: tintVar(tint),
+                color: 'var(--p-on-zone)',
+                borderColor: tintVar(tint),
+            }
           : {};
-    const tone = filled
-        ? ''
-        : state === 'on'
-          ? 'bg-surface-raised text-ink'
-          : state === 'off'
-            ? 'text-ink-muted'
+    const tone = off
+        ? filled
+            ? 'text-ink'
+            : 'text-ink-muted'
+        : filled
+          ? ''
+          : state === 'on'
+            ? 'bg-surface-raised text-ink'
             : 'bg-canvas text-ink-subtle';
     const border =
         state === 'stub' || state === 'gone'
@@ -1332,35 +1388,47 @@ export function TableFace({
 
     const liveSeated = live ? seated.find((chip) => sameName(chip.name, live)) : undefined;
     const others = liveSeated ? seated.filter((chip) => chip !== liveSeated) : seated;
-    const stateWords = state === 'on' ? null : STATE_WORDS[state];
-    let primary: ReactNode = null;
+    const stateKey = state === 'on' ? null : state;
+    const lines: ReactNode[] = [];
     const [first] = others;
     if (first) {
-        primary = (
+        lines.push(
             <span className="flex min-w-0 items-center gap-0.5" data-chip="">
                 <PhotoDot chip={first} />
                 <span className="truncate">
                     {surnameOf(first.name)}
                     {others.length > 1 ? ` +${others.length - 1}` : ''}
                 </span>
-            </span>
+            </span>,
         );
     } else if (!liveSeated && short) {
-        primary = <span className="truncate">{short}</span>;
-    } else if (!liveSeated && stateWords) {
-        primary = <span className="truncate">{stateWords}</span>;
-    } else if (!liveSeated && label) {
-        primary = <span className="truncate opacity-80">{label}</span>;
+        lines.push(<span className="truncate">{short}</span>);
     }
-    const liveLine = live ? (
-        <span className="flex min-w-0 items-center gap-0.5 font-semibold" data-live="">
-            {liveSeated && <PhotoDot chip={liveSeated} />}
-            <span className="truncate">{`зараз: ${surnameOf(live)}`}</span>
-        </span>
-    ) : null;
-    const lines = [primary, liveLine].filter(Boolean);
-    if (lines.length < 2 && stateWords && primary !== null && others.length > 0) {
-        lines.push(<span className="truncate">{stateWords}</span>);
+    if (live) {
+        lines.push(
+            <span className="flex min-w-0 items-center gap-0.5 font-semibold" data-live="">
+                {liveSeated && <PhotoDot chip={liveSeated} />}
+                <span className="truncate">{`зараз: ${surnameOf(live)}`}</span>
+            </span>,
+        );
+    }
+    // The state: the whole caption over two lines when it is all the card
+    // says, a short word under the name or the rule otherwise.
+    let caption: ReactNode = null;
+    if (stateKey && lines.length === 0) {
+        caption = (
+            <span className="line-clamp-2 text-[10px] leading-[11px]" data-state-words="">
+                {STATE_WORDS[stateKey]}
+            </span>
+        );
+    } else if (stateKey && lines.length < 2) {
+        lines.push(
+            <span className="truncate" data-state-words="">
+                {STATE_SHORT[stateKey]}
+            </span>,
+        );
+    } else if (lines.length === 0 && label) {
+        lines.push(<span className="truncate opacity-80">{label}</span>);
     }
 
     return (
@@ -1381,11 +1449,15 @@ export function TableFace({
                     <span className="block h-0.5 w-px bg-current opacity-70" />
                 </span>
             )}
-            <span className="max-w-full truncate text-[13px] font-semibold tabular-nums">
+            <span className="max-w-full truncate text-[12px] font-semibold leading-[12px] tabular-nums">
                 {code}
             </span>
+            {caption && <span className="mt-px max-w-full">{caption}</span>}
             {lines.map((line, index) => (
-                <span key={index} className="mt-0.5 flex max-w-full justify-center text-[10px]">
+                <span
+                    key={index}
+                    className="mt-px flex max-w-full justify-center text-[10px] leading-[11px]"
+                >
                     {line}
                 </span>
             ))}

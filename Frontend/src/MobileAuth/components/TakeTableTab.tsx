@@ -142,7 +142,9 @@ export function TakeTableTab({ workerNumber }: TakeTableTabProps) {
             <label htmlFor="take-table-code" className="text-sm font-semibold text-ink">
                 Код стола
             </label>
-            <div className="flex gap-3">
+            {/* Two storeys on a phone: beside the large button the field was
+                squeezed to ≈ 30 px at 375 (the browser look, 17.10.2026). */}
+            <div className="flex flex-col gap-3 sm:flex-row">
                 <input
                     id="take-table-code"
                     value={typed}
@@ -153,7 +155,7 @@ export function TakeTableTab({ workerNumber }: TakeTableTabProps) {
                     spellCheck={false}
                     enterKeyHint="go"
                     placeholder="s4_8"
-                    className="min-w-0 flex-1 rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 font-mono text-base text-ink outline-none focus:border-accent"
+                    className="w-full min-w-0 rounded-lg sm:flex-1 border border-line-strong bg-surface-raised/50 px-4 py-3 font-mono text-base text-ink outline-none focus:border-accent"
                 />
                 <Button
                     type="submit"

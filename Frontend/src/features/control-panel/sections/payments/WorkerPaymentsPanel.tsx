@@ -67,6 +67,24 @@ function dayRate(day: PayDay): string {
 }
 
 /** The line under «Інша сума для цих днів» when what is typed is not a price. */
+/**
+ * A day's sum inside its calendar cell. On a 375 px phone the cell is ≈ 32 px
+ * of text and «1 620 ₴» needs 39 (the browser look, 17.10.2026): below `sm`
+ * the sign takes its own line under the figures. `money()` still writes the
+ * sum — it is only cut at its last hard space, the one before the sign.
+ */
+function CellSum({ amount }: { amount: number }) {
+    const sum = money(amount);
+    const cut = sum.lastIndexOf(' ');
+    if (cut < 0) return <div className="font-semibold tabular-nums">{sum}</div>;
+    return (
+        <div className="font-semibold tabular-nums" data-testid="cell-sum">
+            {sum.slice(0, cut)}
+            <span className="block sm:ml-0.5 sm:inline">{sum.slice(cut + 1)}</span>
+        </div>
+    );
+}
+
 const OVERRIDE_INVALID =
     'Введіть суму більшу за нуль (не більше двох знаків після коми) або залиште поле порожнім';
 
@@ -313,11 +331,9 @@ export default function WorkerPaymentsPanel({
                                     <>
                                         <div className="text-xs font-semibold">{cell.day}</div>
                                         {day && (
-                                            <div className="text-[11px] leading-tight">
+                                            <div className="text-[10px] leading-tight sm:text-[11px]">
                                                 <div>{day.hours}</div>
-                                                <div className="font-semibold">
-                                                    {money(day.amount)}
-                                                </div>
+                                                <CellSum amount={day.amount} />
                                             </div>
                                         )}
                                         {!day && reason && (
@@ -337,7 +353,7 @@ export default function WorkerPaymentsPanel({
                                 // it is a reading, not a control.
                                 const opens =
                                     cell.iso !== null && (canOverride || day?.paid === true);
-                                const classes = `min-h-[54px] rounded-md border px-1 py-1 text-center ${
+                                const classes = `min-h-[54px] rounded-md border px-0.5 py-1 text-center sm:px-1 ${
                                     cell.iso ? look : 'border-transparent'
                                 }`;
 

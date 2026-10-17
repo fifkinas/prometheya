@@ -21,7 +21,7 @@ import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 import { AUTOSAVE_DEBOUNCE_MS } from './boardAutosave';
 import PersonnelBoard, { BOARD_REFUSAL, ROUTE_REFUSAL, SCHEME_LOCKED } from './PersonnelBoard';
 import { printDayWords, slotFor } from './personnelCodes';
-import { keepScheme } from './schemeCodes';
+import { DRAFT_DROPPED, keepScheme } from './schemeCodes';
 
 vi.mock('@/api/personnel.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/personnel.api')>();
@@ -1030,10 +1030,106 @@ describe('PersonnelBoard over the hall’s scheme', () => {
 
         const legend = within(document.body).getByRole('list', { name: 'Зони' });
         expect([...legend.querySelectorAll('li')].map((li) => li.textContent)).toEqual(['Пайка']);
+        // The scale is said once on paper, in the header, not again on the canvas.
+        const sheet = document.body.querySelector('.personnel-print');
+        expect(sheet?.querySelectorAll('[data-testid="scale-note"]')).toHaveLength(0);
+        expect(sheet?.textContent?.split('1 клітинка = 0,5 м')).toHaveLength(2);
         act(() => {
             window.dispatchEvent(new Event('afterprint'));
         });
         print.mockRestore();
+    });
+
+    it('prints a page for each of two zones that share a name', async () => {
+        signIn(5);
+        const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
+        const twin: HallItem = { ...ZONE, id: 'zone-2', y: 400 };
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], [ZONE, twin]));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Друкувати/ }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Кожна зона на окремій сторінці' }));
+        act(() => {
+            window.dispatchEvent(new Event('beforeprint'));
+        });
+
+        const pages = [...document.body.querySelectorAll('[data-testid="print-page"]')];
+        expect(pages).toHaveLength(2);
+        expect(pages.every((page) => page.textContent?.includes('— Пайка'))).toBe(true);
+        act(() => {
+            window.dispatchEvent(new Event('afterprint'));
+        });
+        print.mockRestore();
+    });
+
+    it('walks the print menu by keys, closes it on Escape and on a press outside', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], [ZONE]));
+        renderBoard();
+
+        const opener = await screen.findByRole('button', { name: /Друкувати/ });
+        fireEvent.click(opener);
+        const menu = screen.getByRole('menu', { name: 'Що друкувати' });
+        const whole = within(menu).getByRole('menuitem', { name: 'Вся схема' });
+        const zones = within(menu).getByRole('menuitem', {
+            name: 'Кожна зона на окремій сторінці',
+        });
+        await waitFor(() => expect(whole).toHaveFocus());
+        fireEvent.keyDown(menu, { key: 'ArrowDown' });
+        expect(zones).toHaveFocus();
+        fireEvent.keyDown(menu, { key: 'ArrowDown' });
+        expect(whole).toHaveFocus();
+        fireEvent.keyDown(menu, { key: 'End' });
+        expect(zones).toHaveFocus();
+        fireEvent.keyDown(menu, { key: 'Escape' });
+        expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+        expect(opener).toHaveFocus();
+
+        fireEvent.click(opener);
+        expect(screen.getByRole('menu')).toBeInTheDocument();
+        fireEvent.pointerDown(document.body);
+        await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+    });
+
+    it('drops a kept scheme draft drawn over an older version, and says so in one line', async () => {
+        // «Я» review D4: the draft is given back only over the version it was drawn on.
+        signIn(6, SCHEME_RIGHTS);
+        const rack: HallItem = { ...ZONE, id: 'rack-1', kind: 'rack', payload: {} };
+        keepScheme({ base: 4, items: [rack], changes: 1 });
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        const { container } = renderBoard();
+
+        expect(await screen.findByText(DRAFT_DROPPED)).toBeInTheDocument();
+        expect(DRAFT_DROPPED).toBe('Схему змінили після вашої чернетки — чернетку не відновлено');
+        fireEvent.click(screen.getByRole('button', { name: 'Схема' }));
+        expect(screen.queryByText(/Схему не збережено/)).not.toBeInTheDocument();
+        expect(container.querySelector('[data-hall-item="rack-1"]')).toBeNull();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('fills the scheme behind a confirm with no typed counts, then says the server’s', async () => {
+        signIn(6, SCHEME_RIGHTS);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(withScheme([], []));
+        vi.mocked(productionApi.seedHall).mockResolvedValue({
+            key: 'hall',
+            version: 6,
+            items: [ZONE],
+            updated_by_name: 'Шпак Ж.',
+            updated_at: null,
+            seeded: { created: 56, linked: 0, tables: 56, planned: 44 },
+        });
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Схема' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Заповнити з книги залу' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog.textContent).not.toMatch(/\d/);
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Заповнити схему' }));
+
+        expect(await screen.findByTestId('seed-note')).toHaveTextContent(
+            'Схему заповнено: 100 столів — 56 у списку столів (створено вимкненими 56), 44 заготовки.',
+        );
+        expect(productionApi.seedHall).toHaveBeenCalledWith(undefined);
     });
 
     it('refuses `?mode=scheme` below rank 5 like the board itself', () => {
