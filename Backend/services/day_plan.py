@@ -139,7 +139,7 @@ def zone_of(items: list[dict[str, Any]] | None, box: dict[str, Any]) -> dict[str
     return found
 
 
-def _scheme_boxes(scheme: list[dict[str, Any]] | None) -> dict[int, dict[str, Any]]:
+def scheme_boxes(scheme: list[dict[str, Any]] | None) -> dict[int, dict[str, Any]]:
     """Every table the scheme places, by workplace id: its hall item."""
     boxes: dict[int, dict[str, Any]] = {}
     for item in scheme or []:
@@ -163,13 +163,14 @@ def rules_of(
     """Every table's rule in one document over the scheme, by workplace id.
 
     A table card gives its own rule, labelled with the scheme's zone it stands
-    in; a table without a card in a zone that names posts gets the zone's
-    posts. A table without a card in a zone without posts has no rule: it is
+    in; a table without a card -- or with a card that says nothing -- in a
+    zone that names posts gets the zone's posts, unless the card says
+    «Будь-хто» (`open_to_all`). A table without a card in a zone without posts has no rule: it is
     open, and saying nothing keeps a scheme save from signalling every table.
     """
     items = [item for item in (items or []) if isinstance(item, dict)]
     frames = [item for item in items if item.get("kind") == "frame"]
-    boxes = _scheme_boxes(scheme)
+    boxes = scheme_boxes(scheme)
     rules: dict[int, Rule] = {}
     for item in items:
         if item.get("kind") != "workplace":
@@ -188,7 +189,10 @@ def rules_of(
         else:
             frame = next((f for f in frames if inside(f, item)), None)
             label = ((frame or {}).get("payload") or {}).get("label") or None
-        from_zone = not people and not posts and bool(zone_posts)
+        # «Будь-хто» said on the card (`open_to_all`) opens the table over the
+        # zone's default posts: no people, no posts, no zone.
+        open_to_all = payload.get("open_to_all") is True and not people and not posts
+        from_zone = not people and not posts and not open_to_all and bool(zone_posts)
         rules[workplace_id] = Rule(
             people=people,
             posts=zone_posts if from_zone else posts,

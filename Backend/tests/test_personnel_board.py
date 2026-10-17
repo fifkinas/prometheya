@@ -21,6 +21,7 @@ from sqlalchemy import select, text
 
 from api.routers.personnel import BOARD_REFUSAL
 from core.schemas import post_label
+from core.timeutils import now_kyiv as canvas_now
 from database.models import AdminActionLog, CanvasDocument
 from services import canvas_service
 
@@ -711,19 +712,18 @@ async def test_a_card_names_its_table_by_one_key_only(client, make_worker, auth_
     )
 
 
-async def test_a_card_on_paper_follows_its_code_once_the_table_is_created(
-    client, db, make_worker, auth_cookie
-):
+async def test_a_board_save_never_re_keys_a_card_on_paper(client, db, make_worker, auth_cookie):
+    """Review D3: the board keeps the stub while the scheme still holds it."""
     from database.models import Workplace
 
     lead = await make_worker("shift_lead")
     code = f"p_{uuid.uuid4().hex[:8]}"
+    await ya_scheme(db, [hall_table("h-p", 80, 80, planned_code=code, label_uk="Нова")])
     first = await client.put(
         API, json={"version": 0, "items": [desk(planned_code=code)]}, headers=auth_cookie(lead)
     )
     assert first.status_code == 200, first.text
-    row = Workplace(code=code, station_kind=None, label_uk="Упаковка нова", is_active=False)
-    db.add(row)
+    db.add(Workplace(code=code, station_kind=None, label_uk="Упаковка нова", is_active=False))
     await db.flush()
 
     resp = await client.put(
@@ -731,8 +731,75 @@ async def test_a_card_on_paper_follows_its_code_once_the_table_is_created(
     )
 
     assert resp.status_code == 200, resp.text
-    # Re-keyed to the row, and the switched-off table is kept: the card was held.
-    assert resp.json()["data"]["items"][0]["payload"]["workplace_id"] == row.id
+    (stub,) = resp.json()["data"]["items"]
+    assert stub["payload"]["planned_code"] == code
+    assert "workplace_id" not in stub["payload"]
+    assert (stub["x"], stub["y"]) == (80, 80)
+
+
+async def test_the_hall_save_that_makes_a_stub_a_table_re_keys_every_plan(
+    client, db, make_worker, auth_cookie
+):
+    """Review D3: «Типовий план» and every day's plan follow the stub to its row."""
+    from database.models import Workplace
+
+    lead = await make_worker("shift_lead")
+    sitter = await make_worker("worker")
+    code = f"p_{uuid.uuid4().hex[:8]}"
+    stub_item = hall_table("h-p", 80, 80, planned_code=code, label_uk="Нова", station_kind=None)
+    await ya_scheme(db, [stub_item])
+    day_key = "personnel_2031_03_14"
+    for key in ("personnel", day_key):
+        row = (
+            await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == key))
+        ).scalar_one_or_none()
+        items = [desk(planned_code=code, people=[sitter.id] if key == day_key else [])]
+        if row is None:
+            db.add(CanvasDocument(doc_key=key, items=items, version=1, updated_at=canvas_now()))
+        else:
+            row.items = items
+            row.version += 1
+    await db.flush()
+    versions = {
+        key: (
+            await db.execute(select(CanvasDocument.version).where(CanvasDocument.doc_key == key))
+        ).scalar_one()
+        for key in ("personnel", day_key)
+    }
+    made = Workplace(code=code, station_kind=None, label_uk="Нова", is_active=True)
+    db.add(made)
+    await db.flush()
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+
+    resp = await client.put(
+        HALL_API,
+        json={
+            "version": hall.version,
+            "items": [{**stub_item, "payload": {"workplace_id": made.id}}],
+        },
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    for key in ("personnel", day_key):
+        row = (
+            await db.execute(
+                select(CanvasDocument)
+                .where(CanvasDocument.doc_key == key)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        (card,) = row.items
+        assert card["payload"]["workplace_id"] == made.id
+        assert "planned_code" not in card["payload"]
+        assert row.version == versions[key] + 1
+        assert row.updated_by_name == lead.full_name
+    day = (
+        await db.execute(select(CanvasDocument.items).where(CanvasDocument.doc_key == day_key))
+    ).scalar_one()
+    assert day[0]["payload"]["people"] == [sitter.id]
 
 
 async def test_one_code_on_paper_twice_is_refused(client, make_worker, auth_cookie):

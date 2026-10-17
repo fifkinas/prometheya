@@ -47,6 +47,7 @@ UNPLACED_HEADERS = ["№", "ПІБ", "Табельний", "Посада"]
 FREE_HEADERS = ["№", "Стіл", "Код", "Зона"]
 UNPLACED_SHEET = "Без стола"
 FREE_SHEET = "Вільні столи"
+OFF_WORDS = "{code} (вимкнено)"
 DEFAULT_TITLE = "Типовий план"
 ANYONE = "будь-хто"
 
@@ -154,7 +155,10 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
             free.append([len(free) + 1, table.label_uk, table.code, zone])
         if rule is None or not (rule.own or rule.note):
             continue
-        put(zone, table.label_uk, table.code, rule.people, rule.posts, rule.note or "")
+        # A switched-off bench on the scheme is plannable (review D1): the
+        # sheet says it is off, beside the code.
+        code = table.code if table.is_active else OFF_WORDS.format(code=table.code)
+        put(zone, table.label_uk, code, rule.people, rule.posts, rule.note or "")
 
     paper = {
         (item.get("payload") or {}).get("planned_code"): item

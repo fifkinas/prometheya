@@ -298,3 +298,64 @@ async def test_the_zone_column_reads_the_scheme_and_a_card_on_paper_is_listed_by
     assert "Майбутній Степан" not in unplaced
     free = [row[1:] for row in rows_of(book["Вільні столи"])]
     assert [free_in_zone.label_uk, free_in_zone.code, "Зварка"] in free
+
+
+def _zone_item(posts: list[str]) -> dict:
+    return {
+        "id": "zone-s",
+        "kind": "zone",
+        "x": 5000,
+        "y": 5000,
+        "w": 800,
+        "h": 400,
+        "z": 0,
+        "payload": {"label": "Пайка", "letter": "s", "posts": posts},
+    }
+
+
+def _on_scheme(table: Workplace, x: int) -> dict:
+    return {
+        "id": f"h-{table.id}",
+        "kind": "workplace",
+        "x": x,
+        "y": 5040,
+        "w": 80,
+        "h": 40,
+        "z": 1,
+        "payload": {"workplace_id": table.id},
+    }
+
+
+async def test_a_switched_off_bench_of_the_scheme_exports_with_its_state(
+    client, db, make_worker, auth_cookie
+):
+    """Review D1: planned ahead of its PC, listed with «(вимкнено)» after the code."""
+    lead = await make_worker("shift_lead")
+    sitter = await make_worker("worker", full_name="Наперед Іван")
+    off = await make_table(db, active=False)
+    await write_plan(db, "hall", [_zone_item([]), _on_scheme(off, 5040)])
+    await write_plan(db, day_plan.day_key(DAY), [card(off, people=[sitter], x=5040, y=5040)])
+
+    _resp, book = await fetch(client, auth_cookie(lead), DAY.isoformat())
+
+    rows = [row[1:5] for row in rows_of(book["План 14.03.2031"])]
+    assert ["Пайка", off.label_uk, f"{off.code} (вимкнено)", "Наперед Іван"] in rows
+    free = [row[2] for row in rows_of(book["Вільні столи"])]
+    assert off.code not in free
+
+
+async def test_a_table_held_only_by_its_zone_s_posts_is_listed_free(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-4»: a zone's default posts reserve nobody -- the table is free, in its zone."""
+    lead = await make_worker("shift_lead")
+    table = await make_table(db)
+    await write_plan(db, "hall", [_zone_item(["solderer"]), _on_scheme(table, 5040)])
+    await write_plan(db, day_plan.day_key(DAY), [])
+
+    _resp, book = await fetch(client, auth_cookie(lead), DAY.isoformat())
+
+    free = [row[1:] for row in rows_of(book["Вільні столи"])]
+    assert [table.label_uk, table.code, "Пайка"] in free
+    plan_codes = [row[3] for row in rows_of(book["План 14.03.2031"])]
+    assert table.code not in plan_codes

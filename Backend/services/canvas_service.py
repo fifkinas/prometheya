@@ -24,9 +24,18 @@ grid (40 px, the workbook's cell). The hall's kinds:
     a table still on paper: a `planned_code` and, optionally, the label and
     kind «Створити стіл» will give the row;
   * `feeder`, `rack` -- furniture with a label and no row;
-  * `wall`, `door` -- a line from (x, y) to (x + w, y + h), so w and h may be
-    negative there and nowhere else;
+  * `wall`, `door`, `window` -- a line from (x, y) to (x + w, y + h), so w and
+    h may be negative there and nowhere else. A wall carries its `material`
+    (brick, concrete, partition, glass) and `thickness` (thin, thick); a door
+    the side its leaf `swing`s to («Я-3», 17.10.2026);
+  * `room` («Я-3») -- a rectangle whose border is a wall of its `material` and
+    `thickness` and whose inside is the floor; an optional `label`;
+  * `fixture` («Я-3») -- equipment with no row: a tunnel, a belt, a machine, a
+    column, a cabinet or another thing (`payload.kind`), and a `label`;
   * `text` -- a note on the plan.
+
+A zone also carries its tint (`color`, one of eight names). A key an older
+item lacks reads as its default: concrete, thick, left, graphite.
 
 The board's kinds:
 
@@ -102,10 +111,28 @@ TOPIC = "production"
 # Committed, so the plant seeds from the same file the tests read.
 HALL_LAYOUT = Path(__file__).with_name("hall_layout.json")
 
-ITEM_KINDS = ("zone", "workplace", "feeder", "rack", "wall", "door", "text")
+ITEM_KINDS = (
+    "room",
+    "zone",
+    "workplace",
+    "feeder",
+    "rack",
+    "fixture",
+    "wall",
+    "door",
+    "window",
+    "text",
+)
 PERSONNEL_KINDS = ("person", "frame", "text", "table", "workplace")
-LINE_KINDS = ("wall", "door")
+LINE_KINDS = ("wall", "door", "window")
 STATION_KINDS = ("assembly", "welding", "soldering", "testing")
+# «Я-3»: the closed lists the drawing chooses from. The first is the default an
+# item without the key reads as.
+MATERIALS = ("concrete", "brick", "partition", "glass")
+THICKNESSES = ("thick", "thin")
+SWINGS = ("left", "right")
+ZONE_COLORS = ("graphite", "amber", "sky", "green", "sand", "lavender", "coral", "mint")
+FIXTURE_KINDS = ("tunnel", "belt", "machine", "column", "cabinet", "other")
 
 # Room for a hall ten times the workbook's, and a stop for a runaway client.
 MAX_ITEMS = 2000
@@ -482,6 +509,16 @@ def _rows(payload: dict[str, Any]) -> list[list[str]]:
     return [row + [""] * (width - len(row)) for row in grid]
 
 
+def _choice(payload: dict[str, Any], name: str, choices: tuple[str, ...], why: str) -> str:
+    """One of a closed list; a missing key reads as the list's first («Я-3»)."""
+    value = payload.get(name)
+    if value is None:
+        return choices[0]
+    if not isinstance(value, str) or value not in choices:
+        raise ValueError(f"{why} «{value}»")
+    return value
+
+
 def _hall_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     """The payload a hall kind carries, and nothing else: unknown keys are dropped."""
     if kind == "zone":
@@ -492,6 +529,7 @@ def _hall_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
             "label": _text(payload, "label", LABEL_MAX, required=True),
             "letter": letter,
             "posts": _posts(payload, "щонайбільше {limit} посад на зону"),
+            "color": _choice(payload, "color", ZONE_COLORS, "невідомий колір зони"),
         }
 
     if kind == "workplace":
@@ -515,7 +553,28 @@ def _hall_payload(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     if kind in ("feeder", "rack"):
         return {"label": _text(payload, "label", LABEL_MAX, required=True)}
 
-    if kind in LINE_KINDS:
+    if kind in ("wall", "room"):
+        return {
+            "label": _text(payload, "label", LABEL_MAX, required=False),
+            "material": _choice(payload, "material", MATERIALS, "невідомий матеріал стіни"),
+            "thickness": _choice(payload, "thickness", THICKNESSES, "невідома товщина стіни"),
+        }
+
+    if kind == "door":
+        return {
+            "label": _text(payload, "label", LABEL_MAX, required=False),
+            "swing": _choice(payload, "swing", SWINGS, "невідомий бік, куди відчиняються двері"),
+        }
+
+    if kind == "fixture":
+        if payload.get("kind") is None:
+            raise ValueError("немає виду обладнання («kind»)")
+        return {
+            "kind": _choice(payload, "kind", FIXTURE_KINDS, "невідомий вид обладнання"),
+            "label": _text(payload, "label", LABEL_MAX, required=False),
+        }
+
+    if kind == "window":
         return {"label": _text(payload, "label", LABEL_MAX, required=False)}
 
     # text
@@ -577,12 +636,19 @@ def _workplace_card(payload: dict[str, Any]) -> dict[str, Any]:
         if workplace_id is not None
         else {"planned_code": planned}
     )
-    return {
+    posts = _posts(payload, "щонайбільше {limit} посад на стіл")
+    card = {
         **which,
         "people": people,
-        "posts": _posts(payload, "щонайбільше {limit} посад на стіл"),
+        "posts": posts,
         "note": _text(payload, "note", WORKPLACE_NOTE_MAX, required=False),
     }
+    # «Будь-хто» said on the card in a zone that names posts (review, low b):
+    # kept only while the card names nobody and no post -- otherwise it means
+    # nothing.
+    if payload.get("open_to_all") is True and not people and not posts:
+        card["open_to_all"] = True
+    return card
 
 
 def _item(n: int, raw: Any, profile: CanvasProfile | None = None) -> dict[str, Any]:
@@ -751,39 +817,32 @@ async def _check_board_tables(
 
     A card the previous version already held keeps its table when that table
     has since been switched off -- one bench switched off must not refuse
-    every save of the plan until somebody finds its card. Only a card placed
-    now must name a table that is on.
+    every save of the plan until somebody finds its card. A table that stands
+    on the scheme is plannable switched off too («Я», review D1): the seed
+    makes 56 such benches whose PC is on its way, and the manager seats people
+    on them ahead -- the station seats nobody at a table that is off anyway.
+    Only a card placed now, off the scheme, must name a table that is on.
 
-    A card for a table still on paper («Я-1») is named by its code once; when
-    that code has since been given a row («Створити стіл»), the card is
-    re-keyed to the row here, as the scheme's own stub is. Every card then
-    takes its box from the scheme (`_pin_cards`).
+    A card for a table still on paper («Я-1») is named by its code once. It is
+    never re-keyed here: the one place a stub's cards follow it to its row is
+    the hall save that makes the stub a table (`_rekey_plans`). Every card
+    then takes its box from the scheme (`_pin_cards`).
     """
     cards = [item for item in items if item["kind"] == "workplace"]
     if not cards:
         return
+    scheme = await _find(db, HALL)
+    scheme_items = list(scheme.items or []) if scheme is not None else []
+    on_scheme = set(day_plan.scheme_boxes(scheme_items))
     held: set[Any] = set()
-    held_codes: set[Any] = set()
     for entry in previous:
         if isinstance(entry, dict) and entry.get("kind") == "workplace":
-            payload = entry.get("payload") or {}
-            held.add(payload.get("workplace_id"))
-            held_codes.add(payload.get("planned_code"))
+            held.add((entry.get("payload") or {}).get("workplace_id"))
 
     stubs = [card for card in cards if "planned_code" in card["payload"]]
     ids = {card["payload"]["workplace_id"] for card in cards if "workplace_id" in card["payload"]}
-    codes = {card["payload"]["planned_code"] for card in stubs}
-    rows = (
-        (
-            await db.execute(
-                select(Workplace).where((Workplace.id.in_(ids)) | (Workplace.code.in_(codes)))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    rows = (await db.execute(select(Workplace).where(Workplace.id.in_(ids)))).scalars().all()
     tables = {row.id: row for row in rows}
-    by_code = {row.code: row for row in rows}
 
     seen_codes: set[str] = set()
     for card in stubs:
@@ -791,14 +850,6 @@ async def _check_board_tables(
         if code in seen_codes:
             raise ValidationError(BOARD_STUB_TWICE.format(code=code))
         seen_codes.add(code)
-        row = by_code.get(code)
-        if row is not None and row.id not in ids:
-            # The stub became a real table: the card follows it.
-            rest = {k: v for k, v in card["payload"].items() if k != "planned_code"}
-            card["payload"] = {"workplace_id": row.id, **rest}
-            ids.add(row.id)
-            if code in held_codes:
-                held.add(row.id)
 
     seen: set[int] = set()
     for card in cards:
@@ -811,7 +862,7 @@ async def _check_board_tables(
         if workplace_id in seen:
             raise ValidationError(BOARD_TABLE_TWICE.format(label=row.label_uk))
         seen.add(workplace_id)
-        if not row.is_active and workplace_id not in held:
+        if not row.is_active and workplace_id not in held and workplace_id not in on_scheme:
             raise ValidationError(BOARD_TABLE_OFF.format(label=row.label_uk))
 
     def label_of(card: dict[str, Any]) -> str:
@@ -848,8 +899,7 @@ async def _check_board_tables(
                 placed[pid] = label
 
     await _check_known_posts(db, [code for card in cards for code in card["payload"]["posts"]])
-    scheme = await _find(db, HALL)
-    _pin_cards(cards, scheme.items if scheme is not None else [])
+    _pin_cards(cards, scheme_items)
 
 
 def _pin_cards(cards: list[dict[str, Any]], scheme: Any) -> None:
@@ -1050,6 +1100,8 @@ async def save_document(
         document.version += 1
     document.updated_by_name = actor.full_name
     document.updated_at = now_kyiv()
+    if key == HALL:
+        await _rekey_plans(db, actor, before, items)
     if await _journal_due(profile, actor):
         db.add(
             AdminActionLog(
@@ -1069,6 +1121,98 @@ async def save_document(
     elif key == HALL:
         await _scheme_saved(db, before, items)
     return view
+
+
+async def _rekey_plans(
+    db: AsyncSession,
+    actor: Worker,
+    before: Sequence[Any],
+    after: Sequence[dict[str, Any]],
+) -> int:
+    """The plans' cards follow a stub that became a table (review D3, 17.10.2026).
+
+    The one place a card's `planned_code` turns into its row's `workplace_id`:
+    the hall save (or the refill) in which the scheme's stub became that table
+    («Створити стіл», then «Зберегти схему»). «Типовий план» and every day's
+    own plan holding the code are rewritten in the same transaction, each with
+    its version bumped, so a screen open on one of them reloads rather than
+    saving the stub back. A plan that already names the row keeps its stub
+    card as it is -- two cards for one table would refuse its next save.
+
+    Returns how many plans were rewritten.
+    """
+    was_stub = {
+        (entry.get("payload") or {}).get("planned_code")
+        for entry in before
+        if isinstance(entry, dict) and entry.get("kind") == "workplace"
+    } - {None}
+    ids = {
+        item["payload"]["workplace_id"]
+        for item in after
+        if item["kind"] == "workplace" and "workplace_id" in item["payload"]
+    }
+    if not was_stub or not ids:
+        return 0
+    still = {
+        item["payload"]["planned_code"]
+        for item in after
+        if item["kind"] == "workplace" and "planned_code" in item["payload"]
+    }
+    became = {
+        code: workplace_id
+        for workplace_id, code in (
+            await db.execute(
+                select(Workplace.id, Workplace.code).where(
+                    Workplace.id.in_(ids), Workplace.code.in_(was_stub)
+                )
+            )
+        ).all()
+        if code not in still
+    }
+    if not became:
+        return 0
+    documents = (
+        (
+            await db.execute(
+                select(CanvasDocument)
+                .where(
+                    (CanvasDocument.doc_key == PERSONNEL)
+                    | CanvasDocument.doc_key.startswith(day_plan.DAY_PREFIX)
+                )
+                .order_by(CanvasDocument.doc_key)
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rewritten = 0
+    for document in documents:
+        items = [entry for entry in (document.items or []) if isinstance(entry, dict)]
+        named = {
+            (entry.get("payload") or {}).get("workplace_id")
+            for entry in items
+            if entry.get("kind") == "workplace"
+        }
+        changed = False
+        kept: list[dict[str, Any]] = []
+        for entry in items:
+            payload = entry.get("payload") or {}
+            workplace_id = became.get(payload.get("planned_code"))
+            if entry.get("kind") == "workplace" and workplace_id and workplace_id not in named:
+                rest = {k: v for k, v in payload.items() if k != "planned_code"}
+                entry = {**entry, "payload": {"workplace_id": workplace_id, **rest}}
+                named.add(workplace_id)
+                changed = True
+            kept.append(entry)
+        if not changed:
+            continue
+        document.items = kept
+        document.version += 1
+        document.updated_by_name = actor.full_name
+        document.updated_at = now_kyiv()
+        rewritten += 1
+    return rewritten
 
 
 async def _plan_saved(
@@ -1195,6 +1339,7 @@ async def seed_hall(
     document.version += 1
     document.updated_by_name = actor.full_name
     document.updated_at = now_kyiv()
+    await _rekey_plans(db, actor, before, items)
     on_plan, on_paper = _count_tables(items)
     db.add(
         AdminActionLog(

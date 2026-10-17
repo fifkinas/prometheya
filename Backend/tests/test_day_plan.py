@@ -942,3 +942,168 @@ async def test_the_station_reads_the_zone_s_posts_in_the_plan_block(db, make_wor
     assert block["posts"] == ["Паяльник"]
     assert block["frame_label"] == "Пайка"
     assert block["people"] == []
+
+
+# --------------------------------------------------------------------------
+# «Я» review: the doors at a zone table, «Будь-хто» over a zone, switched off
+# --------------------------------------------------------------------------
+
+
+async def test_the_foreman_s_seat_passes_a_zone_s_posts(db, make_worker):
+    lead = await make_worker("sub_admin")
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+
+    result = await production.seat_worker(db, lead, table.code, welder.id)
+
+    assert result["result"] == "bound"
+
+
+async def test_the_occupant_s_own_rescan_at_a_zone_table_stays_idempotent(db, make_worker):
+    solderer = await make_worker("worker", specialization="solderer")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+    await production.bind_worker(db, solderer, table.code)
+
+    again = await production.bind_worker(db, solderer, table.code)
+
+    assert again["result"] == "bound"
+
+
+async def test_a_trainee_in_a_zone_is_read_through_his_trade(db, make_worker):
+    from core.spec_registry import refresh_specs
+    from database.models import Specialization
+
+    db.add(
+        Specialization(
+            code="trainee_zone_s",
+            label_uk="Учень паяльника",
+            is_trainee=True,
+            trainee_next_posts=["solderer"],
+        )
+    )
+    db.add(
+        Specialization(
+            code="trainee_zone_w",
+            label_uk="Учень зварника",
+            is_trainee=True,
+            trainee_next_posts=["welder"],
+        )
+    )
+    await db.flush()
+    await refresh_specs(db)
+    heading_here = await make_worker("worker", specialization="trainee_zone_s")
+    heading_away = await make_worker("worker", specialization="trainee_zone_w")
+    table = await make_table(db)
+    other = await make_table(db)
+    await write_plan(
+        db,
+        "hall",
+        [zone("Пайка", ["solderer"]), on_scheme(table), on_scheme(other, x=120)],
+    )
+
+    assert (await production.bind_worker(db, heading_here, table.code))["result"] == "bound"
+    with pytest.raises(ConflictError) as refused:
+        await production.bind_worker(db, heading_away, other.code)
+    assert refused.value.code == "table_zone_posts"
+
+
+async def test_anyone_said_on_the_card_opens_a_table_over_its_zone(db, make_worker):
+    """Review, low b: «Будь-хто» on the card, stored as `open_to_all`, beats the zone."""
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", ["solderer"]), on_scheme(table)])
+    open_card = card(table)
+    open_card["payload"]["open_to_all"] = True
+    await write_plan(db, "personnel", [open_card])
+
+    rule = day_plan.rules_of([open_card], [zone("Пайка", ["solderer"]), on_scheme(table)])[table.id]
+    assert (rule.posts, rule.people, rule.from_zone) == ([], [], False)
+    assert (await production.bind_worker(db, welder, table.code))["result"] == "bound"
+
+
+async def test_anyone_is_stored_only_on_a_card_that_names_nobody(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    open_table = await make_table(db)
+    named_table = await make_table(db)
+    open_card = card(open_table)
+    open_card["payload"]["open_to_all"] = True
+    named = card(named_table, posts=["welder"], item_id="wp-n", x=400)
+    named["payload"]["open_to_all"] = True
+
+    resp = await save(client, lead, auth_cookie, [open_card, named])
+
+    assert resp.status_code == 200, resp.text
+    first, second = resp.json()["data"]["items"]
+    assert first["payload"]["open_to_all"] is True
+    assert "open_to_all" not in second["payload"]
+
+
+async def test_a_person_on_a_switched_off_table_of_the_scheme_saves(
+    client, db, make_worker, auth_cookie
+):
+    """Review D1: a bench whose PC is on its way is planned ahead."""
+    lead = await make_worker("shift_lead")
+    sitter = await make_worker("worker")
+    table = await make_table(db, active=False)
+    await write_plan(db, "hall", [on_scheme(table)])
+
+    resp = await save(client, lead, auth_cookie, [card(table, people=[sitter])])
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"]["people"] == [sitter.id]
+
+
+async def test_a_scheme_save_signals_the_tables_whose_zone_rule_moved(
+    client, db, make_worker, auth_cookie, signals
+):
+    lead = await make_worker("shift_lead")
+    table = await make_table(db)
+    untouched = await make_table(db)
+    outside = [on_scheme(untouched, x=2000, y=2000)]
+    await write_plan(db, "hall", [zone("Пайка"), on_scheme(table), *outside])
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+    signals.clear()
+
+    resp = await client.put(
+        "/api/v1/production/hall",
+        json={
+            "version": hall.version,
+            "items": [zone("Пайка", ["solderer"]), on_scheme(table), *outside],
+        },
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert (f"station:{table.code}", "plan") in signals
+    assert (f"station:{untouched.code}", "plan") not in signals
+
+
+async def test_the_refill_drops_the_seat_cache(client, db, make_worker, auth_cookie, monkeypatch):
+    lead = await make_worker("shift_lead")
+    await write_plan(db, "hall", [zone("Пайка")])
+    hall = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "hall"))
+    ).scalar_one()
+    dropped: list[bool] = []
+    real_drop = day_plan.drop_cache
+
+    async def drop() -> None:
+        dropped.append(True)
+        await real_drop()
+
+    monkeypatch.setattr(day_plan, "drop_cache", drop)
+
+    resp = await client.post(
+        "/api/v1/production/hall/seed",
+        json={"replace": True, "version": hall.version},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert dropped

@@ -31,7 +31,7 @@ ZONE = {
     "w": 400,
     "h": 200,
     "z": 0,
-    "payload": {"label": "Пайка", "letter": "s", "posts": []},
+    "payload": {"label": "Пайка", "letter": "s", "posts": [], "color": "graphite"},
 }
 PLANNED = {
     "id": "wp-p1_1",
@@ -52,6 +52,46 @@ WALL = {
     "h": -400,
     "z": 1,
     "payload": {},
+}
+ROOM = {
+    "id": "room-1",
+    "kind": "room",
+    "x": -40,
+    "y": -40,
+    "w": 800,
+    "h": 400,
+    "z": -1,
+    "payload": {"label": "Цех 1", "material": "brick", "thickness": "thin"},
+}
+DOOR = {
+    "id": "door-1",
+    "kind": "door",
+    "x": 0,
+    "y": 0,
+    "w": 80,
+    "h": 0,
+    "z": 1,
+    "payload": {"label": None, "swing": "right"},
+}
+WINDOW = {
+    "id": "window-1",
+    "kind": "window",
+    "x": 200,
+    "y": -40,
+    "w": -120,
+    "h": 0,
+    "z": 1,
+    "payload": {"label": None},
+}
+FIXTURE = {
+    "id": "fixture-1",
+    "kind": "fixture",
+    "x": 400,
+    "y": 40,
+    "w": 40,
+    "h": 360,
+    "z": 1,
+    "payload": {"kind": "tunnel", "label": "Тунель 1"},
 }
 NOTE = {
     "id": "note-1",
@@ -236,6 +276,50 @@ async def test_unknown_payload_keys_are_dropped(client, db, make_worker, auth_co
     assert resp.json()["data"]["items"] == [ZONE]
 
 
+async def test_the_floor_plan_kinds_keep_their_payload(client, db, make_worker, auth_cookie):
+    """«Я-3»: rooms, windows and fixtures; a wall's material, a door's swing."""
+    lead = await make_worker("shift_lead")
+    wall = copy.deepcopy(WALL)
+    wall["payload"] = {"material": "glass", "thickness": "thin", "colour": "red"}
+    items = [ROOM, DOOR, WINDOW, FIXTURE, wall]
+
+    resp = await client.put(
+        API, json={"version": await hall_version(db), "items": items}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    saved = {item["id"]: item for item in resp.json()["data"]["items"]}
+    assert saved["room-1"] == ROOM
+    assert saved["door-1"] == DOOR
+    assert saved["window-1"] == WINDOW
+    assert saved["fixture-1"] == FIXTURE
+    assert saved["wall-1"]["payload"] == {"label": None, "material": "glass", "thickness": "thin"}
+
+
+async def test_items_drawn_before_the_floor_plan_read_as_the_defaults(
+    client, db, make_worker, auth_cookie
+):
+    """A zone, a wall and a door of 26.09 have none of the new keys."""
+    lead = await make_worker("shift_lead")
+    zone = copy.deepcopy(ZONE)
+    del zone["payload"]["color"]
+    door = {**DOOR, "payload": {}}
+    room = {**ROOM, "payload": {}}
+
+    resp = await client.put(
+        API,
+        json={"version": await hall_version(db), "items": [zone, WALL, door, room]},
+        headers=auth_cookie(lead),
+    )
+
+    assert resp.status_code == 200, resp.text
+    saved = {item["id"]: item["payload"] for item in resp.json()["data"]["items"]}
+    assert saved["zone-s"]["color"] == "graphite"
+    assert saved["wall-1"] == {"label": None, "material": "concrete", "thickness": "thick"}
+    assert saved["door-1"] == {"label": None, "swing": "left"}
+    assert saved["room-1"] == {"label": None, "material": "concrete", "thickness": "thick"}
+
+
 def bad(field: str, value, item: dict | None = None) -> dict:
     broken = copy.deepcopy(item or ZONE)
     if field.startswith("payload."):
@@ -276,6 +360,16 @@ def bad(field: str, value, item: dict | None = None) -> dict:
         ),
         (bad("payload.station_kind", "sewing", PLANNED), "невідомий тип робочого місця"),
         (bad("payload.text", "т" * 301, NOTE), "«text» довший за 300 символів"),
+        (bad("payload.color", "red"), "невідомий колір зони «red»"),
+        (bad("payload.material", "wood", WALL), "невідомий матеріал стіни «wood»"),
+        (bad("payload.thickness", 12, WALL), "невідома товщина стіни «12»"),
+        (bad("payload.material", "steel", ROOM), "невідомий матеріал стіни «steel»"),
+        (bad("payload.swing", "up", DOOR), "невідомий бік, куди відчиняються двері «up»"),
+        (bad("payload.kind", None, FIXTURE), "немає виду обладнання («kind»)"),
+        (bad("payload.kind", "robot", FIXTURE), "невідомий вид обладнання «robot»"),
+        (bad("payload.label", "Т" * 61, FIXTURE), "«label» довший за 60 символів"),
+        (bad("w", 0, ROOM), "«w» поза межами 1…20000"),
+        ({**WINDOW, "w": 0, "h": 0}, "лінія без довжини"),
         (bad("payload.posts", "solderer"), "«posts» має бути списком кодів посад"),
         (
             bad("payload.posts", [f"post_{n}" for n in range(21)]),
@@ -413,22 +507,42 @@ CODE = re.compile(r"[0-9a-z_]{1,16}")
 NAMED_WELDERS = ("w1_4", "w1_5", "w1_6", "w2_4", "w2_5", "w2_6")
 
 
+# The codes the 26.09 layout gave, kept by the 17.10 one («Я-5b»): the plant's
+# seed links rows by code, so a code once seeded never changes. The two tunnels
+# were tables then and are equipment now (`fixture`), their seats the stubs.
+RETIRED = {"u1", "u2"}
+ADDED = {"u1_l", "u1_r", "u2_l", "u2_r", *(f"u_s{n}" for n in range(1, 7))}
+
+
+def layout_counts(items: list[dict]) -> dict[str, int]:
+    by_kind: dict[str, int] = {}
+    for item in items:
+        by_kind[item["kind"]] = by_kind.get(item["kind"], 0) + 1
+    return by_kind
+
+
 def test_the_layout_file_is_the_workbook_v2_plan():
     items = canvas_service.load_hall_layout()
     tables = [i for i in items if i["kind"] == "workplace"]
     minted = [t["payload"]["planned_code"] for t in tables if t["payload"].get("mint")]
+    stubs = [t for t in tables if not t["payload"].get("mint")]
     codes = [t["payload"]["planned_code"] for t in tables]
-    by_kind: dict[str, int] = {}
-    for item in items:
-        by_kind[item["kind"]] = by_kind.get(item["kind"], 0) + 1
 
-    assert len(items) == 123
-    assert by_kind == {"zone": 7, "workplace": 92, "feeder": 8, "rack": 16}
+    assert len(items) == 140
+    assert layout_counts(items) == {
+        "room": 2,
+        "zone": 7,
+        "workplace": 100,
+        "feeder": 8,
+        "rack": 16,
+        "fixture": 7,
+    }
     # 32 soldering benches (4 rows of 8) and 24 welding benches (4 rows of 6).
     assert len(minted) == 56
     assert sum(code.startswith("s") for code in minted) == 32
     assert sum(code.startswith("w") for code in minted) == 24
     assert set(NAMED_WELDERS) <= set(minted)
+    assert len(stubs) >= 36
     assert len(set(codes)) == len(codes)
     assert all(CODE.fullmatch(code) for code in codes)
     assert len({item["id"] for item in items}) == len(items)
@@ -441,6 +555,81 @@ def test_the_layout_file_is_the_workbook_v2_plan():
         "u",
         "p",
     }
+
+
+def test_the_refreshed_layout_keeps_every_earlier_code():
+    """92 codes of 26.09 less the two tunnels, plus the tunnels' and racks' seats."""
+    codes = {
+        i["payload"]["planned_code"]
+        for i in canvas_service.load_hall_layout()
+        if i["kind"] == "workplace"
+    }
+    earlier = (
+        {f"s{r}_{p}" for r in range(1, 5) for p in range(1, 9)}
+        | {f"w{r}_{p}" for r in range(1, 5) for p in range(1, 7)}
+        | {f"a1_{p}" for p in range(1, 9)}
+        | {f"a2_{p}" for p in range(1, 5)}
+        | {"a3_1", "a3_2"}
+        | {f"b1_{n}" for n in range(1, 5)}
+        | {f"l1_{n}" for n in range(1, 5)}
+        | {f"p{r}_{p}" for r in range(1, 4) for p in range(1, 5)}
+        | RETIRED
+    )
+    assert len(earlier) == 92
+    assert codes == (earlier - RETIRED) | ADDED
+
+
+def test_the_layout_paints_every_zone_and_draws_two_rooms():
+    items = canvas_service.load_hall_layout()
+    colors = {i["payload"]["label"]: i["payload"]["color"] for i in items if i["kind"] == "zone"}
+    assert colors == {
+        "Пайка": "amber",
+        "Зварка": "sky",
+        "Збирання (холдери)": "green",
+        "Балансир": "sand",
+        "Стрічка": "lavender",
+        "Тунель": "graphite",
+        "Упаковка": "coral",
+    }
+    rooms = [i for i in items if i["kind"] == "room"]
+    assert [r["payload"]["material"] for r in rooms] == ["concrete", "concrete"]
+    left, right = sorted(rooms, key=lambda r: r["x"])
+    # Side by side with a six-cell corridor between.
+    assert right["x"] - (left["x"] + left["w"]) == 6 * 40
+    for item in items:
+        if item["kind"] == "room":
+            continue
+        room = left if item["x"] < right["x"] else right
+        assert room["x"] <= item["x"] and item["x"] + item["w"] <= room["x"] + room["w"]
+        assert room["y"] <= item["y"] and item["y"] + item["h"] <= room["y"] + room["h"]
+    fixtures = {i["id"]: i["payload"] for i in items if i["kind"] == "fixture"}
+    assert fixtures["fixture-u1"] == {"kind": "tunnel", "label": "Тунель 1"}
+    assert fixtures["fixture-b"] == {"kind": "belt", "label": "Балансир"}
+    assert fixtures["fixture-l"] == {"kind": "belt", "label": "Стрічка"}
+    assert sum(p == {"kind": "other", "label": "?"} for p in fixtures.values()) == 3
+    tables = [i for i in items if i["kind"] == "workplace"]
+    assert {(t["w"], t["h"]) for t in tables} == {(80, 40)}
+    stubs = {t["payload"]["planned_code"]: t["payload"]["label_uk"] for t in tables}
+    assert stubs["u1_l"] == "Тунель 1, ліворуч"
+    assert stubs["u2_r"] == "Тунель 2, праворуч"
+    assert stubs["u_s1"] == "Стелаж, місце 1"
+
+
+def test_the_layout_tables_never_overlap():
+    boxes = [
+        i
+        for i in canvas_service.load_hall_layout()
+        if i["kind"] in ("workplace", "feeder", "rack", "fixture")
+    ]
+    for n, a in enumerate(boxes):
+        for b in boxes[n + 1 :]:
+            apart = (
+                a["x"] + a["w"] <= b["x"]
+                or b["x"] + b["w"] <= a["x"]
+                or a["y"] + a["h"] <= b["y"]
+                or b["y"] + b["h"] <= a["y"]
+            )
+            assert apart, (a["id"], b["id"])
 
 
 def test_every_layout_item_keeps_the_item_rules():
@@ -461,11 +650,11 @@ async def test_the_seed_fills_an_empty_hall_and_mints_the_benches_switched_off(
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
     assert data["version"] == version + 1
-    assert len(data["items"]) == 123
+    assert len(data["items"]) == 140
     seeded = data["seeded"]
     assert seeded["created"] + seeded["linked"] == 56
     assert seeded["tables"] == 56
-    assert seeded["planned"] == 36
+    assert seeded["planned"] == 44
     rows = {
         row.code: row
         for row in (
@@ -539,7 +728,7 @@ async def test_the_seed_replaces_a_drawing_on_request_naming_the_version(
 
     assert resp.status_code == 200, resp.text
     items = resp.json()["data"]["items"]
-    assert len(items) == 123
+    assert len(items) == 140
     assert "note-1" not in {item["id"] for item in items}
     journal = (
         await db.execute(
@@ -578,3 +767,54 @@ async def test_a_zone_post_outside_the_directory_is_refused(client, db, make_wor
         "Посади «astronaut» немає в довіднику — оберіть посаду зі списку."
     )
     assert await hall_version(db) == version
+
+
+async def test_a_refill_over_a_seeded_scheme_links_every_row_and_duplicates_none(
+    client, db, make_worker, auth_cookie
+):
+    """«Я-5b»: the refill replaces the drawing and links the rows the first seed made."""
+    lead = await make_worker("shift_lead")
+    first = await client.post(f"{API}/seed", headers=auth_cookie(lead))
+    assert first.status_code == 200, first.text
+    # A stub made real between the two seeds: the refill links it by its code.
+    made = await make_table(db, "p1_1")
+    await db.commit()
+    rows_before = (await db.execute(select(Workplace.code))).scalars().all()
+
+    again = await client.post(
+        f"{API}/seed",
+        json={"replace": True, "version": await hall_version(db)},
+        headers=auth_cookie(lead),
+    )
+
+    assert again.status_code == 200, again.text
+    data = again.json()["data"]
+    assert data["seeded"]["created"] == 0
+    assert data["seeded"]["linked"] == 56
+    rows_after = (await db.execute(select(Workplace.code))).scalars().all()
+    assert sorted(rows_after) == sorted(rows_before)
+    assert len(set(rows_after)) == len(rows_after)
+    items = {item["id"]: item for item in data["items"]}
+    assert items["wp-p1_1"]["payload"] == {"workplace_id": made.id}
+    linked = [i["payload"]["workplace_id"] for i in data["items"] if "workplace_id" in i["payload"]]
+    assert len(linked) == len(set(linked)) == 57
+
+
+async def test_a_zone_takes_exactly_twenty_posts(client, db, make_worker, auth_cookie):
+    """«Я-4»: the cap is 20 -- the twenty-first is refused (above), twenty are kept."""
+    from database.models import Specialization
+
+    lead = await make_worker("shift_lead")
+    codes = [f"ya_post_{n:02d}" for n in range(20)]
+    for code in codes:
+        db.add(Specialization(code=code, label_uk=f"Посада {code}"))
+    await db.flush()
+    zone = copy.deepcopy(ZONE)
+    zone["payload"]["posts"] = codes
+
+    resp = await client.put(
+        API, json={"version": await hall_version(db), "items": [zone]}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["items"][0]["payload"]["posts"] == codes
