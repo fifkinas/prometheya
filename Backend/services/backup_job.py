@@ -2,22 +2,53 @@
 
 Split out of scheduler_service. Registered there under job_guard, twice: at
 04:00 and again at 18:10, right after the evening export, so a failure at
-17:00 cannot cost a whole shift's payroll data.
+17:00 cannot cost a whole shift's payroll data. Since «И-1» (18.10.2026) the
+programmer can also press it from «Система», and download a sealed copy that
+never touches Drive (`seal_manual_copy`).
 """
 
 import asyncio
+import json
 import os
+import secrets
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
 from core.logger import logger
 from core.permissions import Permission
+from core.redis_client import redis_client
+from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
+
+# When the job runs, as (hour, minute) in Kyiv time. scheduler_service builds
+# its two CronTriggers from this, and the «Система» card reads it, so the panel
+# can never name a time the scheduler does not keep.
+BACKUP_SCHEDULE: tuple[tuple[int, int], ...] = ((4, 0), (18, 10))
+
+# What the job remembers between runs («И-1»). Redis, not a table: the only
+# reader is one card that asks «when was the last good copy», and a row per
+# night in the database would be 730 rows a year for a machine's report that
+# already goes to Telegram. Lost on a Redis restart -- the card says so.
+BACKUP_LAST_KEY = "backup:last"
+# The lock a run holds, so a pressed copy cannot collide with a scheduled one
+# (both would restore into the same `prometheya_restore_check`). Expires on
+# its own after half an hour: a process killed mid-run must not lock the
+# button forever, and no copy so far has taken a tenth of that.
+BACKUP_RUNNING_KEY = "backup:running"
+BACKUP_LOCK_SECONDS = 1800
+
+# The job's refusal without a key, also said by the panel's «Зробити копію зараз».
+NO_KEY_REFUSAL = (
+    "BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп "
+    "з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive "
+    "у відкритому вигляді."
+)
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 
@@ -349,81 +380,240 @@ def backup_database_url() -> str | None:
     return os.getenv("BACKUP_DATABASE_URL") or os.getenv("DATABASE_URL")
 
 
-async def auto_backup_database():
-    """Automatic PostgreSQL backup at 04:00"""
-    logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
+def _dump_target(db_url: str) -> tuple[Any, dict]:
+    """The parsed URL and the environment the postgres client tools run with.
+
+    pg_dump does not understand the SQLAlchemy scheme (postgresql+psycopg://) --
+    which is exactly why the nightly backup once failed every night, with the
+    error only written to the log. The password goes through PGPASSWORD, not the
+    command line: process arguments are visible to anyone who runs ps in the
+    same container.
+    """
+    parsed = urlparse(db_url.replace("+psycopg", "").replace("+asyncpg", ""))
+    dump_env = {**os.environ}
+    if parsed.password:
+        dump_env["PGPASSWORD"] = unquote(parsed.password)
+    return parsed, dump_env
+
+
+def _plain_note(note: str) -> str:
+    """The restore line without the Telegram message's leading mark, for the card."""
+    return note.lstrip("✅⚠️ ").strip()
+
+
+def _decode(raw: Any) -> dict | None:
+    if not raw:
+        return None
     try:
-        db_url = backup_database_url()
-        if not db_url:
-            logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
+        value = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def claim_backup_lock(by: str | None) -> tuple[bool, dict | None]:
+    """Take `backup:running` for one run: (True, None) when taken, (False, holder) when not.
+
+    `SET NX EX`, so two claims cannot both win. No Redis means no lock and no
+    memory, and the job runs exactly as it did before «И-1» -- (True, None)
+    then too: a copy that did not run because a supporting service broke is
+    the worst trade this job could make.
+    """
+    value = {"since": now_kyiv().isoformat(timespec="seconds"), "by": by}
+    try:
+        taken = await redis_client.set(
+            BACKUP_RUNNING_KEY,
+            json.dumps(value, ensure_ascii=False),
+            nx=True,
+            ex=BACKUP_LOCK_SECONDS,
+        )
+        if taken:
+            return True, None
+        return False, _decode(await redis_client.get(BACKUP_RUNNING_KEY)) or {}
+    except Exception as exc:
+        logger.warning(f"[BACKUP] Redis did not answer the lock, running without one: {exc}")
+        return True, None
+
+
+async def read_backup_state() -> tuple[dict | None, dict | None]:
+    """(running, last) for the card; either is None when Redis holds nothing or is down."""
+    try:
+        running, last = await redis_client.mget(BACKUP_RUNNING_KEY, BACKUP_LAST_KEY)
+    except Exception as exc:
+        logger.warning(f"[BACKUP] Redis did not answer the panel's read: {exc}")
+        return None, None
+    return _decode(running), _decode(last)
+
+
+async def _finish(started_by: str | None, outcome: dict, error: str | None) -> None:
+    """Remember how this run ended and let the next one in.
+
+    Released unconditionally rather than compared with the value this run
+    wrote: the only way the key could belong to somebody else is a run that
+    outlived its 30-minute lock, and none has come within a tenth of it.
+    """
+    record = {
+        "at": now_kyiv().isoformat(timespec="seconds"),
+        "ok": error is None,
+        "size_bytes": outcome.get("size_bytes"),
+        "verify_note": outcome.get("verify_note"),
+        "link": outcome.get("link"),
+        "started_by": started_by,
+        "error": error,
+    }
+    try:
+        await redis_client.set(BACKUP_LAST_KEY, json.dumps(record, ensure_ascii=False))
+        await redis_client.delete(BACKUP_RUNNING_KEY)
+    except Exception as exc:
+        logger.warning(f"[BACKUP] Redis did not keep the run's outcome: {exc}")
+
+
+async def auto_backup_database(started_by: str | None = None, *, claimed: bool = False):
+    """The PostgreSQL backup: at 04:00 and 18:10 by the scheduler, or pressed in «Система».
+
+    `started_by` is the person who pressed «Зробити копію зараз», None for the
+    scheduler. `claimed` says the caller already holds `backup:running` -- the
+    panel's route takes it itself, so its 409 cannot race the background run.
+    A scheduled run that meets the lock skips: a pressed copy is already making
+    exactly what it would have made.
+
+    However the run ends, `backup:last` says so; the exception is re-raised
+    after that, so job_guard still reaches Telegram (invariant 22).
+    """
+    if not claimed:
+        taken, holder = await claim_backup_lock(started_by)
+        if not taken:
+            holder = holder or {}
+            logger.info(
+                f"[BACKUP] A copy is already being made (since {holder.get('since')}, "
+                f"by {holder.get('by') or 'the schedule'}); this run skips."
+            )
             return
 
-        # Checked before pg_dump runs, not after: there is no point spending
-        # minutes dumping a database we have already decided not to upload.
-        if not BACKUP_ENCRYPTION_KEY:
-            raise RuntimeError(
-                "BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп "
-                "з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive "
-                "у відкритому вигляді."
-            )
-
-        date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
-        base_name = f"prometheya_db_backup_{date_str}.sql"
-        file_name = f"{base_name}.enc"
-        dump_path = f"/tmp/{base_name}"
-        enc_path = f"/tmp/{file_name}"
-
-        # pg_dump does not understand the SQLAlchemy scheme (postgresql+psycopg://) --
-        # which is exactly why the nightly backup failed every night, with the error only
-        # written to the log. The password goes through PGPASSWORD, not the command line:
-        # process arguments are visible to anyone who runs ps in the same container.
-        parsed = urlparse(db_url.replace("+psycopg", "").replace("+asyncpg", ""))
-        dump_env = {**os.environ}
-        if parsed.password:
-            dump_env["PGPASSWORD"] = unquote(parsed.password)
-
-        dump_size = await _dump_database(parsed, dump_env, dump_path)
-
-        from services.gdrive_service import prune_old_backups
-
-        try:
-            # The key is passed down after the guard above, so the helper never
-            # has to re-decide what a missing key means.
-            link = await _encrypt_and_upload(
-                dump_path, enc_path, file_name, dump_size, BACKUP_ENCRYPTION_KEY
-            )
-
-            # Verified after the upload, deliberately. If the copy turns out not
-            # to restore we want it on Drive anyway -- an unverified copy still
-            # beats no copy -- and the job to fail loudly rather than the file to
-            # be withheld. What must not happen is the message saying the backup
-            # succeeded when nobody has established that it can be restored.
-            if BACKUP_VERIFY:
-                verify_note = await _verify_backup_restores(
-                    parsed, dump_env, enc_path, BACKUP_ENCRYPTION_KEY
-                )
-            else:
-                verify_note = "⚠️ Перевірку відновлення вимкнено (BACKUP_VERIFY=0)."
-                logger.warning(
-                    "[BACKUP] BACKUP_VERIFY is off: this copy has not been restored, "
-                    "so nothing here establishes that it can be."
-                )
-        finally:
-            for path in (dump_path, enc_path):
-                Path(path).unlink(missing_ok=True)
-
-        if not link:
-            raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
-
-        # Old copies are pruned only after the new one has uploaded successfully.
-        removed = await asyncio.to_thread(
-            prune_old_backups, GDRIVE_BACKUP_FOLDER_ID, BACKUP_KEEP_DAYS, BACKUP_KEEP_MINIMUM
-        )
-
-        await _notify_backup_success(dump_size, link, verify_note, removed)
-
+    outcome: dict[str, Any] = {}
+    # Overwritten on every path that ends normally; what remains says the run
+    # was cut off from outside (a cancelled task, a stopped container).
+    error: str | None = "Копію перервано до завершення."
+    try:
+        error = await _backup_once(outcome)
     except Exception as e:
+        error = str(e) or type(e).__name__
         # A silent backup failure is the worst case of all: the absence of copies is
         # discovered at exactly the moment they are needed.
         logger.error(f"[BACKUP CRITICAL] КРИТИЧНА ПОМИЛКА: {e}", exc_info=True)
         raise
+    finally:
+        await _finish(started_by, outcome, error)
+
+
+async def _backup_once(outcome: dict[str, Any]) -> str | None:
+    """One run of the chain. Fills `outcome` as it goes; returns the reason it
+    stopped without raising (no database URL), or None when the copy is up."""
+    logger.info("[BACKUP] Запуск автоматичного резервного копіювання БД...")
+    db_url = backup_database_url()
+    if not db_url:
+        logger.error("[BACKUP] DATABASE_URL не знайдено, бекап скасовано!")
+        return "DATABASE_URL не знайдено, бекап скасовано."
+
+    # Checked before pg_dump runs, not after: there is no point spending
+    # minutes dumping a database we have already decided not to upload.
+    if not BACKUP_ENCRYPTION_KEY:
+        raise RuntimeError(NO_KEY_REFUSAL)
+
+    date_str = datetime.now(KYIV_TZ).strftime("%Y-%m-%d_%H-%M")
+    base_name = f"prometheya_db_backup_{date_str}.sql"
+    file_name = f"{base_name}.enc"
+    dump_path = f"/tmp/{base_name}"
+    enc_path = f"/tmp/{file_name}"
+
+    parsed, dump_env = _dump_target(db_url)
+
+    dump_size = await _dump_database(parsed, dump_env, dump_path)
+    outcome["size_bytes"] = dump_size
+
+    from services.gdrive_service import prune_old_backups
+
+    try:
+        # The key is passed down after the guard above, so the helper never
+        # has to re-decide what a missing key means.
+        link = await _encrypt_and_upload(
+            dump_path, enc_path, file_name, dump_size, BACKUP_ENCRYPTION_KEY
+        )
+        outcome["link"] = link
+
+        # Verified after the upload, deliberately. If the copy turns out not
+        # to restore we want it on Drive anyway -- an unverified copy still
+        # beats no copy -- and the job to fail loudly rather than the file to
+        # be withheld. What must not happen is the message saying the backup
+        # succeeded when nobody has established that it can be restored.
+        if BACKUP_VERIFY:
+            verify_note = await _verify_backup_restores(
+                parsed, dump_env, enc_path, BACKUP_ENCRYPTION_KEY
+            )
+        else:
+            verify_note = "⚠️ Перевірку відновлення вимкнено (BACKUP_VERIFY=0)."
+            logger.warning(
+                "[BACKUP] BACKUP_VERIFY is off: this copy has not been restored, "
+                "so nothing here establishes that it can be."
+            )
+        outcome["verify_note"] = _plain_note(verify_note)
+    finally:
+        for path in (dump_path, enc_path):
+            Path(path).unlink(missing_ok=True)
+
+    if not link:
+        raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
+
+    # Old copies are pruned only after the new one has uploaded successfully.
+    removed = await asyncio.to_thread(
+        prune_old_backups, GDRIVE_BACKUP_FOLDER_ID, BACKUP_KEEP_DAYS, BACKUP_KEEP_MINIMUM
+    )
+
+    await _notify_backup_success(dump_size, link, verify_note, removed)
+    return None
+
+
+# The download's refusal without a key: the same rule as the job's, in the
+# words of what the button does -- nothing would go to Drive here.
+DOWNLOAD_NO_KEY_REFUSAL = (
+    "BACKUP_ENCRYPTION_KEY не задано: без ключа копію не зашифрувати, "
+    "а відкритий дамп із ПІБ, телефонами й ставками сервер не видає."
+)
+
+
+async def seal_manual_copy() -> tuple[Path, str]:
+    """A sealed copy for the panel's «Завантажити копію (.sql.enc)» («И-1»).
+
+    The night's dump and the night's sealing, and nothing after them: no
+    Drive, no restore check -- the one path that still works when Google does
+    not, which is what an export button is for. Returns the ciphertext's path
+    and the name the browser saves it under; the caller deletes the file once
+    it is sent. The plaintext dies the moment the ciphertext exists, as in the
+    job; on any failure both files do.
+
+    The temporary names carry a random part: two downloads in the same minute,
+    or one beside the 04:00 job, must not write into each other's file.
+    """
+    from core.backup_crypto import encrypt_file
+
+    db_url = backup_database_url()
+    if not db_url:
+        raise RuntimeError("DATABASE_URL не знайдено — копію не створено.")
+    if not BACKUP_ENCRYPTION_KEY:
+        raise RuntimeError(DOWNLOAD_NO_KEY_REFUSAL)
+
+    stamp = now_kyiv().strftime("%Y-%m-%d_%H-%M")
+    file_name = f"prometheya_db_backup_{stamp}_manual.sql.enc"
+    dump_path = f"/tmp/prometheya_db_backup_{stamp}_manual_{secrets.token_hex(4)}.sql"
+    enc_path = f"{dump_path}.enc"
+
+    parsed, dump_env = _dump_target(db_url)
+    try:
+        await _dump_database(parsed, dump_env, dump_path)
+        await asyncio.to_thread(encrypt_file, dump_path, enc_path, BACKUP_ENCRYPTION_KEY)
+        Path(dump_path).unlink()
+    except BaseException:
+        for path in (dump_path, enc_path):
+            Path(path).unlink(missing_ok=True)
+        raise
+    return Path(enc_path), file_name

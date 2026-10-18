@@ -8,6 +8,8 @@ raising (never quietly returning) when pg_dump or the upload fails, deleting
 the plaintext, and pruning old copies only after the new one is safely up.
 """
 
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,25 @@ class _Handle:
 
     async def __aexit__(self, *exc):
         return False
+
+
+@pytest.fixture(autouse=True)
+def backup_redis():
+    """`backup:last` and `backup:running` («И-1»), empty around every test.
+
+    The job writes the first and takes the second on every run; the database
+    is rolled back between tests and Redis is not.
+    """
+    import redis as redis_sync
+
+    client = redis_sync.from_url(
+        os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True
+    )
+    keys = (backup_job.BACKUP_LAST_KEY, backup_job.BACKUP_RUNNING_KEY)
+    client.delete(*keys)
+    yield client
+    client.delete(*keys)
+    client.close()
 
 
 @pytest.fixture
@@ -199,3 +220,39 @@ async def test_an_empty_backup_url_falls_back_to_the_app_url(monkeypatch):
 
     monkeypatch.delenv("BACKUP_DATABASE_URL")
     assert backup_job.backup_database_url() == "postgresql+psycopg://admin:x@db:5432/factory_db"
+
+
+async def test_a_good_night_is_remembered_for_the_card(pipeline, backup_redis):
+    # «И-1»: the card's «Остання копія» is this record, not the Telegram chat.
+    await backup_job.auto_backup_database()
+
+    last = json.loads(backup_redis.get(backup_job.BACKUP_LAST_KEY))
+    assert last["ok"] is True
+    assert last["started_by"] is None, "the scheduler is nobody"
+    assert last["size_bytes"] == 2200, "the plaintext dump's size, as the report names it"
+    assert last["link"] == "https://drive.example/backup"
+    # The Telegram mark stays in Telegram; the card draws its own.
+    assert last["verify_note"] == "Копію перевірено відновленням: 20 таблиць, 999 рядків."
+    assert last["error"] is None
+    assert last["at"].endswith("+03:00") or last["at"].endswith("+02:00"), "Kyiv time"
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None
+
+
+async def test_a_failed_night_is_remembered_in_its_own_words_and_still_raises(
+    pipeline, monkeypatch, backup_redis
+):
+    async def failing_run(args, env):
+        return 1, "", "connection refused"
+
+    monkeypatch.setattr(backup_job, "_run", failing_run)
+
+    # Invariant 22: the memory is written and the exception still reaches job_guard.
+    with pytest.raises(RuntimeError, match="pg_dump"):
+        await backup_job.auto_backup_database(started_by="Програміст Тест")
+
+    last = json.loads(backup_redis.get(backup_job.BACKUP_LAST_KEY))
+    assert last["ok"] is False
+    assert last["started_by"] == "Програміст Тест"
+    assert last["error"].startswith("pg_dump завершився з кодом 1")
+    assert last["link"] is None
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None, "a failure lets the next run in"

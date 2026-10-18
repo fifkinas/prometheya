@@ -23,7 +23,7 @@ from core.logger import logger
 from core.observability import report
 from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from services.announce_service import announce_due_slots
-from services.backup_job import auto_backup_database
+from services.backup_job import BACKUP_SCHEDULE, auto_backup_database
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
 from services.door_ingest import run_poll as run_door_events_poll
 from services.employment_dates import stamp_employed_since, unarchive_started
@@ -213,15 +213,19 @@ def start_scheduler():
     # gone. The watchdog outside alarms on the pings stopping. Does nothing
     # until HEARTBEAT_URL is set — see services/heartbeat.py.
     scheduler.add_job(job_guard("Пульс і самоперевірка")(pulse), IntervalTrigger(seconds=60))
+    # The two times live in backup_job.BACKUP_SCHEDULE, which the «Система»
+    # card reads too («И-1»): the panel cannot name a time this does not keep.
+    (night_hour, night_minute), (evening_hour, evening_minute) = BACKUP_SCHEDULE
     scheduler.add_job(
-        job_guard("Резервна копія БД 04:00")(auto_backup_database), CronTrigger(hour=4, minute=0)
+        job_guard("Резервна копія БД 04:00")(auto_backup_database),
+        CronTrigger(hour=night_hour, minute=night_minute),
     )
     # A second copy, taken right after the evening export when the day's data is
     # complete. With only one nightly copy, a failure at 17:00 would cost a whole
     # shift: attendance and output for the entire shop, i.e. a day's pay.
     scheduler.add_job(
         job_guard("Резервна копія БД після зміни")(auto_backup_database),
-        CronTrigger(hour=18, minute=10),
+        CronTrigger(hour=evening_hour, minute=evening_minute),
     )
     scheduler.add_job(
         job_guard("Щотижневий звіт по браку")(weekly_defect_report),

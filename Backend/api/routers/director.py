@@ -5,23 +5,26 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic import ValidationError as PayloadInvalid
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from starlette.background import BackgroundTask
 
 from core.battery_article import SPEC_TITLE_MAX, compose, resolve
 from core.logger import logger
+from core.quarantine import is_quarantined
 from core.ratelimit import RateLimit
 from core.role_registry import SUPERVISOR_RANK
-from core.security import Permission, RequirePermission, RequireRank
+from core.security import Permission, RequirePermission, RequireProgrammer, RequireRank
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Shift, Worker
 from services import (
     admin_service,
+    backup_job,
     battery_import,
     defect_service,
     director_batteries,
@@ -39,6 +42,7 @@ from services import (
 from services.announce_service import speak_text
 from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
+from services.scheduler_service import job_guard
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
 
@@ -438,6 +442,144 @@ async def get_host_load(
     `services/host_metrics.py`'s docstring.
     """
     return {"status": "success", "data": host_metrics.snapshot()}
+
+
+# «И-1» (18.10.2026): the copies are the programmer's alone -- a role door, not
+# a right (`RequireProgrammer`'s docstring). The director and the shift lead
+# hold MANAGE_SYSTEM and still meet this sentence, and the card is not drawn
+# for them, so the refusal is what somebody reads only by typing the URL.
+BACKUP_REFUSAL = "Резервні копії бази робить і завантажує лише програміст"
+_programmer = RequireProgrammer(BACKUP_REFUSAL)
+
+BACKUP_QUARANTINE_REFUSAL = "На резервній машині копій не створюють"
+
+
+def _hh_mm(stamp: str | None) -> str:
+    """«23:41» out of an ISO stamp the job wrote in Kyiv time."""
+    return stamp[11:16] if stamp and len(stamp) >= 16 else "?"
+
+
+@router.get(
+    "/backup",
+    dependencies=[Depends(RateLimit("backup_status", limit=120, window=60))],
+)
+async def get_backup_state(current_user: Worker = Depends(_programmer)) -> dict:
+    """The «Резервна копія» card: the last run, the one in progress, the rules.
+
+    `running` and `last` are null when Redis holds nothing -- a restart, or no
+    run since the deploy -- and the card says so rather than guessing. The
+    schedule and the keep numbers are the job's own constants, never retyped.
+    Polled every 5 s by the card while a copy is being made; 120 a minute per
+    address leaves room for a few open panels behind the plant's one NAT address.
+    """
+    running, last = await backup_job.read_backup_state()
+    return {
+        "status": "success",
+        "data": {
+            "running": running,
+            "last": last,
+            "schedule": [f"{hour:02d}:{minute:02d}" for hour, minute in backup_job.BACKUP_SCHEDULE],
+            "keep_days": backup_job.BACKUP_KEEP_DAYS,
+            "keep_minimum": backup_job.BACKUP_KEEP_MINIMUM,
+        },
+    }
+
+
+@router.post(
+    "/backup/run",
+    status_code=202,
+    dependencies=[Depends(RateLimit("backup_run", limit=3, window=3600))],
+)
+async def run_backup_now(
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_programmer),
+) -> dict:
+    """«Зробити копію зараз»: the night's whole chain -- dump, seal, Drive, the
+    restore check, prune, Telegram -- started now and answered at once.
+
+    The lock is taken here, before the 202, so a second press meets the 409
+    instead of a background run that quietly skips. The run itself goes under
+    `job_guard`, so a failure reaches Telegram exactly as the night's would.
+    """
+    if is_quarantined():
+        # Drive and Telegram refuse there anyway; the run would only fail loudly.
+        raise HTTPException(status_code=409, detail=BACKUP_QUARANTINE_REFUSAL)
+    if not backup_job.BACKUP_ENCRYPTION_KEY:
+        raise HTTPException(status_code=409, detail=backup_job.NO_KEY_REFUSAL)
+
+    taken, holder = await backup_job.claim_backup_lock(current_user.full_name)
+    if not taken:
+        holder = holder or {}
+        since = _hh_mm(holder.get("since"))
+        who = holder.get("by")
+        detail = (
+            f"Копія вже створюється — почав {who} о {since}"
+            if who
+            else f"Копія вже створюється за розкладом — почалася о {since}"
+        )
+        raise HTTPException(status_code=409, detail=detail)
+
+    # Not one of the journal's cosmetic types (`core/journal_policy.py`): a copy
+    # of the whole personnel file is something an audit asks about.
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Резервна копія",
+            description="Створив копію вручну",
+        )
+    )
+    await db.commit()
+
+    background_tasks.add_task(
+        job_guard("Резервна копія вручну")(backup_job.auto_backup_database),
+        current_user.full_name,
+        claimed=True,
+    )
+    return {"status": "success", "started": True}
+
+
+@router.get(
+    "/backup/download",
+    dependencies=[Depends(RateLimit("backup_download", limit=3, window=3600))],
+)
+async def download_backup(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_programmer),
+) -> FileResponse:
+    """«Завантажити копію (.sql.enc)»: a sealed dump straight to this computer.
+
+    No Drive and no restore check -- the one path that works when Google does
+    not. The file opens only with BACKUP_ENCRYPTION_KEY, exactly as a Drive
+    copy does («Restore» in docs/backups.md). It is deleted by the response's
+    background task once sent; the plaintext was gone before the response began.
+    """
+    try:
+        enc_path, file_name = await backup_job.seal_manual_copy()
+    except RuntimeError as exc:
+        logger.error(f"[BACKUP] The panel's download failed: {exc}")
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    try:
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Резервна копія",
+                description="Завантажив копію (.sql.enc)",
+            )
+        )
+        await db.commit()
+    except BaseException:
+        # No journal line, no file: the sealed copy does not outlive a refusal.
+        enc_path.unlink(missing_ok=True)
+        raise
+
+    return FileResponse(
+        enc_path,
+        media_type="application/octet-stream",
+        headers=content_disposition(file_name),
+        background=BackgroundTask(enc_path.unlink, missing_ok=True),
+    )
 
 
 @router.get("/analytics/prints")

@@ -1,0 +1,306 @@
+"""
+The «Резервна копія» card's three routes («И-1», 18.10.2026).
+
+What is pinned: the door is the programmer's card and nobody else's, the
+director and the shift lead included (both hold MANAGE_SYSTEM); a pressed copy
+runs the night's job once, under the lock, and leaves `backup:last` behind; a
+second press, a quarantined server and a missing key are refused in words; the
+download is the night's sealing and nothing else, and leaves no file behind.
+
+Every outbound arm is stubbed exactly as in test_backup_job.py: pg_dump, Drive,
+the restore check, Telegram. The download keeps the real crypto, because «it
+decrypts back to the dump» is the claim.
+"""
+
+import json
+import os
+import secrets
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from core.backup_crypto import decrypt_file
+from database.models import AdminActionLog
+from services import backup_job
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.db]
+
+STATE = "/api/v1/director/backup"
+RUN = "/api/v1/director/backup/run"
+DOWNLOAD = "/api/v1/director/backup/download"
+
+DUMP = b"-- dump --\n" * 200
+
+
+class _Handle:
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest.fixture(autouse=True)
+def backup_redis():
+    """The job's two keys and the three buckets, empty around every test.
+
+    The database is rolled back between tests, Redis is not; and the run and
+    the download allow three a hour, which this file alone spends in a minute.
+    """
+    import redis as redis_sync
+
+    client = redis_sync.from_url(
+        os.getenv("REDIS_URL", "redis://localhost:6379/0"), decode_responses=True
+    )
+
+    def clear():
+        client.delete(backup_job.BACKUP_LAST_KEY, backup_job.BACKUP_RUNNING_KEY)
+        for key in client.scan_iter("rl:backup_*"):
+            client.delete(key)
+
+    clear()
+    yield client
+    clear()
+    client.close()
+
+
+@pytest.fixture
+def job(db, monkeypatch):
+    """The job with its outside world stubbed; records what it was asked to do."""
+    state = {"calls": [], "started_by": []}
+    key = secrets.token_urlsafe(24)
+
+    async def fake_run(args, env):
+        state["calls"].append(args[0])
+        if args[0] == "pg_dump":
+            Path(args[args.index("-f") + 1]).write_bytes(DUMP)
+        return 0, "", ""
+
+    def fake_upload(fileobj, name, folder):
+        state["calls"].append("upload")
+        return "https://drive.example/backup"
+
+    async def fake_verify(parsed, env, enc_path, passphrase):
+        return "✅ Копію перевірено відновленням: 20 таблиць, 999 рядків."
+
+    async def swallow(chat_ids, text, document=None):
+        return None
+
+    import services.gdrive_service as gdrive
+
+    real_job = backup_job.auto_backup_database
+
+    async def spy(started_by=None, *, claimed=False):
+        state["started_by"].append(started_by)
+        return await real_job(started_by, claimed=claimed)
+
+    monkeypatch.setattr(backup_job, "auto_backup_database", spy)
+    monkeypatch.setattr(backup_job, "_run", fake_run)
+    monkeypatch.setattr(backup_job, "_verify_backup_restores", fake_verify)
+    monkeypatch.setattr(backup_job, "AsyncSessionLocal", lambda: _Handle(db))
+    monkeypatch.setattr(backup_job, "notify_chats", swallow)
+    monkeypatch.setattr(backup_job, "BACKUP_ENCRYPTION_KEY", key)
+    monkeypatch.setattr(gdrive, "upload_backup_to_drive", fake_upload)
+    monkeypatch.setattr(gdrive, "prune_old_backups", lambda folder, days, minimum: 0)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://admin:x@db:5432/factory_db")
+    state["key"] = key
+    return state
+
+
+async def _journal(db) -> list[str]:
+    rows = await db.execute(
+        select(AdminActionLog.description).where(AdminActionLog.action_type == "Резервна копія")
+    )
+    return list(rows.scalars())
+
+
+@pytest.mark.parametrize("role", ["super_admin", "shift_lead"])
+async def test_the_director_and_the_shift_lead_meet_the_programmers_door(
+    role, client, db, make_worker, auth_cookie, job
+):
+    # Both hold MANAGE_SYSTEM, which opens every other card in «Система».
+    person = await make_worker(role=role)
+    headers = auth_cookie(person)
+
+    for method, url in (("GET", STATE), ("POST", RUN), ("GET", DOWNLOAD)):
+        res = await client.request(method, url, headers=headers)
+        assert res.status_code == 403, (method, url)
+        assert res.json()["detail"] == "Резервні копії бази робить і завантажує лише програміст"
+
+    assert job["calls"] == [], "a refused press must not reach pg_dump"
+    assert await _journal(db) == []
+
+
+async def test_the_programmer_reads_the_card_and_an_empty_redis_is_two_nulls(
+    client, make_worker, auth_cookie
+):
+    programmer = await make_worker(role="programmer")
+
+    res = await client.get(STATE, headers=auth_cookie(programmer))
+
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["running"] is None
+    assert data["last"] is None
+    # The job's own constants, not a copy of them.
+    assert data["schedule"] == ["04:00", "18:10"]
+    assert data["keep_days"] == backup_job.BACKUP_KEEP_DAYS
+    assert data["keep_minimum"] == backup_job.BACKUP_KEEP_MINIMUM
+
+
+async def test_a_press_runs_the_job_once_and_leaves_its_outcome(
+    client, db, make_worker, auth_cookie, job, backup_redis
+):
+    programmer = await make_worker(role="programmer", full_name="Програміст Тест")
+
+    res = await client.post(RUN, headers=auth_cookie(programmer))
+
+    assert res.status_code == 202
+    assert res.json()["started"] is True
+    # The background task has finished by the time the test client returns.
+    assert job["started_by"] == ["Програміст Тест"]
+    assert job["calls"] == ["pg_dump", "upload"]
+
+    last = json.loads(backup_redis.get(backup_job.BACKUP_LAST_KEY))
+    assert last["ok"] is True
+    assert last["started_by"] == "Програміст Тест"
+    assert last["link"] == "https://drive.example/backup"
+    assert last["size_bytes"] == len(DUMP)
+    assert last["verify_note"] == "Копію перевірено відновленням: 20 таблиць, 999 рядків."
+    assert last["error"] is None
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None, "the lock is let go"
+
+    assert await _journal(db) == ["Створив копію вручну"]
+
+    # The card now reads what the run left.
+    data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    assert data["last"]["ok"] is True
+    assert data["running"] is None
+
+
+async def test_a_second_press_under_the_lock_says_who_started_the_first(
+    client, db, make_worker, auth_cookie, job, backup_redis
+):
+    programmer = await make_worker(role="programmer")
+    backup_redis.set(
+        backup_job.BACKUP_RUNNING_KEY,
+        json.dumps({"since": "2026-10-18T23:41:00+03:00", "by": "Програміст Перший"}),
+        ex=60,
+    )
+
+    res = await client.post(RUN, headers=auth_cookie(programmer))
+
+    assert res.status_code == 409
+    assert res.json()["detail"] == "Копія вже створюється — почав Програміст Перший о 23:41"
+    assert job["started_by"] == []
+    assert await _journal(db) == []
+
+    # And the card shows the run in progress.
+    data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    assert data["running"] == {"since": "2026-10-18T23:41:00+03:00", "by": "Програміст Перший"}
+
+
+async def test_a_scheduled_run_in_progress_is_named_as_the_schedule(
+    client, make_worker, auth_cookie, job, backup_redis
+):
+    programmer = await make_worker(role="programmer")
+    backup_redis.set(
+        backup_job.BACKUP_RUNNING_KEY,
+        json.dumps({"since": "2026-10-19T04:00:01+03:00", "by": None}),
+        ex=60,
+    )
+
+    res = await client.post(RUN, headers=auth_cookie(programmer))
+
+    assert res.status_code == 409
+    assert res.json()["detail"] == "Копія вже створюється за розкладом — почалася о 04:00"
+
+
+async def test_the_standby_makes_no_copies(
+    client, db, make_worker, auth_cookie, job, monkeypatch, backup_redis
+):
+    monkeypatch.setenv("QUARANTINE", "1")
+    programmer = await make_worker(role="programmer")
+
+    res = await client.post(RUN, headers=auth_cookie(programmer))
+
+    assert res.status_code == 409
+    assert res.json()["detail"] == "На резервній машині копій не створюють"
+    assert job["started_by"] == []
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None
+    assert await _journal(db) == []
+
+
+async def test_no_key_is_refused_in_the_jobs_own_words(
+    client, db, make_worker, auth_cookie, job, monkeypatch
+):
+    monkeypatch.setattr(backup_job, "BACKUP_ENCRYPTION_KEY", None)
+    programmer = await make_worker(role="programmer")
+
+    run = await client.post(RUN, headers=auth_cookie(programmer))
+    download = await client.get(DOWNLOAD, headers=auth_cookie(programmer))
+
+    assert run.status_code == 409
+    assert run.json()["detail"] == backup_job.NO_KEY_REFUSAL
+    assert download.status_code == 409
+    assert download.json()["detail"] == backup_job.DOWNLOAD_NO_KEY_REFUSAL
+    assert job["calls"] == []
+    assert await _journal(db) == []
+
+
+async def test_the_download_is_the_sealed_dump_and_leaves_nothing_behind(
+    client, db, make_worker, auth_cookie, job, tmp_path
+):
+    programmer = await make_worker(role="programmer")
+
+    res = await client.get(DOWNLOAD, headers=auth_cookie(programmer))
+
+    assert res.status_code == 200
+    disposition = res.headers["content-disposition"]
+    assert "prometheya_db_backup_" in disposition
+    assert disposition.split('filename="')[1].split('"')[0].endswith("_manual.sql.enc")
+    assert res.content != DUMP, "the bytes on the wire are the ciphertext"
+
+    sealed = tmp_path / "copy.sql.enc"
+    sealed.write_bytes(res.content)
+    plain = tmp_path / "copy.sql"
+    decrypt_file(str(sealed), str(plain), job["key"])
+    assert plain.read_bytes() == DUMP
+
+    # No Drive, no restore check: pg_dump and nothing else.
+    assert job["calls"] == ["pg_dump"]
+    # Both temporary files are gone once the response is sent.
+    assert list(Path("/tmp").glob("prometheya_db_backup_*_manual_*")) == []
+    assert await _journal(db) == ["Завантажив копію (.sql.enc)"]
+
+
+async def test_a_failed_dump_leaves_no_file_and_no_journal_line(
+    client, db, make_worker, auth_cookie, job, monkeypatch
+):
+    async def failing_run(args, env):
+        return 1, "", "connection refused"
+
+    monkeypatch.setattr(backup_job, "_run", failing_run)
+    programmer = await make_worker(role="programmer")
+
+    res = await client.get(DOWNLOAD, headers=auth_cookie(programmer))
+
+    assert res.status_code == 409
+    assert "pg_dump" in res.json()["detail"]
+    assert list(Path("/tmp").glob("prometheya_db_backup_*_manual_*")) == []
+    assert await _journal(db) == []
+
+
+async def test_the_scheduled_job_skips_under_the_lock(job, backup_redis):
+    held = json.dumps({"since": "2026-10-18T23:41:00+03:00", "by": "Програміст Тест"})
+    backup_redis.set(backup_job.BACKUP_RUNNING_KEY, held, ex=60)
+
+    await backup_job.auto_backup_database()
+
+    assert job["calls"] == [], "the pressed copy is already making what this run would make"
+    assert backup_redis.get(backup_job.BACKUP_LAST_KEY) is None
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) == held, "and its lock is not ours"
