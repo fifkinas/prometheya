@@ -64,6 +64,9 @@ class PortalPerson:
         not tell. None keeps a door that must be taken `pending`
         («спосіб визначить проба») rather than guessing a way.
       * `valid_until` -- the end of the effective period when it has one.
+      * `validity_unreadable` -- an end that is there but cannot be read as a
+        day: neither open nor closed, so the period re-check skips the person
+        rather than reopen a door every run.
     """
 
     code: str | None
@@ -76,10 +79,20 @@ class PortalPerson:
     department_id: str | None = None
     has_validity: bool | None = None
     valid_until: date | None = None
+    validity_unreadable: bool = False
 
     def validity_closed(self, today: date) -> bool:
         """Whether the period has ended: the last valid day is before `today`."""
         return self.valid_until is not None and self.valid_until < today
+
+    def validity_taken(self, today: date) -> bool:
+        """Whether a period the ERP closed still reads as closed.
+
+        The ERP ends it yesterday; a portal that keeps the end as UTC
+        «yesterday 23:59:59Z» shows today's Kyiv date, so here an end on or
+        before `today` is closed -- never «reopened» by the time zone alone.
+        """
+        return self.valid_until is not None and self.valid_until <= today
 
 
 @dataclass(frozen=True)

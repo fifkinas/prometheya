@@ -171,18 +171,24 @@ def domain_url(area_domain: str | None, base: str) -> str:
     return domain
 
 
+# The width of `hik_persons.last_error`: a portal sentence is cut to it after
+# the scrub.
+MESSAGE_WIDTH = 300
+
+
 def portal_message(body: Any) -> str | None:
     """The portal's own sentence in an answer, if one of the usual fields holds it.
 
-    [unverified] field names; at most 300 characters, the width of
-    `hik_persons.last_error`.
+    [unverified] field names. Whole: the gateway scrubs the keys out first and
+    only then cuts it to `MESSAGE_WIDTH` -- a cut first would leave the prefix
+    of a key that straddled the boundary.
     """
     if not isinstance(body, dict):
         return None
     for key in ("message", "msg", "errorMsg", "errorMessage"):
         value = body.get(key)
         if isinstance(value, str) and value.strip():
-            return value.strip()[:300]
+            return value.strip()
     code = body.get("errorCode")
     if code not in (None, "", "0", 0):
         return f"код {code}"
@@ -260,29 +266,42 @@ def _keys(value: Any) -> list[str]:
     return sorted(str(key) for key in value) if isinstance(value, dict) else []
 
 
-def _rows(body: Any, operation: str) -> list[dict[str, Any]]:
-    """The rows of one page, wherever under `data` they sit.
+def _found_rows(data: Any) -> Any:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        return next((data[key] for key in _ROW_KEYS if isinstance(data.get(key), list)), None)
+    return None
 
-    The key sets -- of the answer, of `data`, of the first row -- go to the log
-    at DEBUG: keys only, never a value, so the probe's paste and the log can
-    show the guide's real names without a person's data.
+
+def key_sets(body: Any) -> dict[str, list[str]]:
+    """The key names of an answer, of its `data` and of its first row.
+
+    Names only, never a value: the probe prints them so the owner's paste shows
+    the guide's real field names, and the log keeps them at DEBUG.
     """
+    data = body.get("data") if isinstance(body, dict) else None
+    rows = _found_rows(data)
+    first = rows[0] if isinstance(rows, list) and rows else None
+    return {"answer": _keys(body), "data": _keys(data), "row": _keys(first)}
+
+
+def _rows(body: Any, operation: str) -> list[dict[str, Any]]:
+    """The rows of one page, wherever under `data` they sit; the key sets
+    (`key_sets`) go to the log at DEBUG."""
     _refused_in_body(body)
     data = body.get("data") if isinstance(body, dict) else None
-    rows: Any = None
-    if isinstance(data, list):
-        rows = data
-    elif isinstance(data, dict):
-        rows = next((data[key] for key in _ROW_KEYS if isinstance(data.get(key), list)), None)
+    rows = _found_rows(data)
     if rows is None or not all(isinstance(row, dict) for row in rows):
         seen = _keys(data) if isinstance(data, dict) else _keys(body)
         raise HikContractPending(f"{operation}: keys seen {seen}")
+    keys = key_sets(body)
     logger.debug(
         "[HIK] %s keys: answer %s, data %s, row %s",
         operation,
-        _keys(body),
-        _keys(data),
-        _keys(rows[0]) if rows else [],
+        keys["answer"],
+        keys["data"],
+        keys["row"],
     )
     return list(rows)
 
@@ -449,9 +468,16 @@ def parse_persons(body: Any) -> list[PortalPerson]:
     [third-party, unverified — confirm against the guide] `personId`,
     `personCode` (the «Идентификатор»), the name as two fields or one
     `personName`, `groupId`, the period as `beginTime` / `endTime` or alike,
-    the face as a flag or a picture URL. `has_validity` is whether the row
-    carries period fields at all -- the fact the revoke way is chosen by.
-    A row with neither an id nor a code is skipped: nothing could name it.
+    the face as a flag or a picture URL. A row with neither an id nor a code
+    is skipped: nothing could name it.
+
+    `has_validity` is True when the row carries one of the guessed period keys
+    and None when it carries none -- never False. Until «ХК-2b» confirms the
+    key names, a missing key may be a name not guessed rather than a person
+    without a period, and None keeps the leaver `pending` with
+    «спосіб визначить проба» instead of sending them to «Архів» or to
+    `failed` on a guess (the «ХК-1b» review). An end that is there but is not a day is
+    `validity_unreadable`.
     """
     persons: list[PortalPerson] = []
     for row in _rows(body, "list_persons"):
@@ -466,8 +492,10 @@ def parse_persons(body: Any) -> list[PortalPerson]:
         elif _present(row, _FACE_URL_KEYS):
             face = bool(_text(row, _FACE_URL_KEYS))
         level_id, _ = _first_level(row)
-        has_validity = _present(row, (*_VALID_BEGIN_KEYS, *_VALID_END_KEYS))
+        has_validity = True if _present(row, (*_VALID_BEGIN_KEYS, *_VALID_END_KEYS)) else None
         end = next((row[key] for key in _VALID_END_KEYS if key in row), None)
+        valid_until = _day(end) if has_validity else None
+        unreadable = bool(has_validity) and valid_until is None and end not in (None, "")
         persons.append(
             PortalPerson(
                 code=code,
@@ -479,7 +507,8 @@ def parse_persons(body: Any) -> list[PortalPerson]:
                 full_name=_text(row, _FULL_NAME_KEYS) or "",
                 department_id=_text(row, _GROUP_ID_KEYS),
                 has_validity=has_validity,
-                valid_until=_day(end) if has_validity else None,
+                valid_until=valid_until,
+                validity_unreadable=unreadable,
             )
         )
     return persons

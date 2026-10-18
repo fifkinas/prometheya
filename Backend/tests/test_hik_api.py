@@ -19,7 +19,7 @@ import httpx
 import pytest
 
 from core.redis_client import redis_client
-from services import hik_api, hik_gateway
+from services import hik_api, hik_gateway, hik_sync
 from services.hik_gateway import (
     HikCatalogItem,
     HikContractPending,
@@ -62,9 +62,9 @@ class FakeTransport:
 
 @pytest.fixture(autouse=True)
 async def no_cached_token():
-    await redis_client.delete(hik_gateway.TOKEN_KEY)
+    await redis_client.delete(hik_gateway.TOKEN_KEY, hik_sync.LOCK_KEY)
     yield
-    await redis_client.delete(hik_gateway.TOKEN_KEY)
+    await redis_client.delete(hik_gateway.TOKEN_KEY, hik_sync.LOCK_KEY)
 
 
 @pytest.fixture
@@ -143,7 +143,42 @@ def test_one_name_field_numeric_ids_and_no_period_fields():
     assert (person.code, person.person_id, person.department_id) == (None, "77", "5")
     assert (person.full_name, person.first_name, person.last_name) == ("Бойко Іван", "", "")
     assert person.face is False
-    assert (person.has_validity, person.valid_until) == (False, None), "no period: a fact"
+    assert (person.has_validity, person.valid_until) == (None, None), "no period key: unknown"
+
+
+def test_without_the_period_keys_the_real_reader_leaves_the_way_unknown():
+    """Until «ХК-2b» confirms the key names, a missing key may be a name not
+    guessed: the leaver waits `pending` («спосіб визначить проба»), never
+    «Архів» or `failed` on a guess (the «ХК-1b» review)."""
+    row = {
+        key: value for key, value in SKETCH_PERSON.items() if key not in ("beginTime", "endTime")
+    }
+
+    (person,) = hik_api.parse_persons(page([row]))
+
+    assert person.has_validity is None
+    assert not hik_sync._way_known(person)
+    (with_period,) = hik_api.parse_persons(page([SKETCH_PERSON]))
+    assert hik_sync._way_known(with_period)
+
+
+def test_an_end_of_yesterday_in_utc_reads_as_a_period_the_erp_closed():
+    row = {**SKETCH_PERSON, "endTime": "2026-10-17T23:59:59Z"}
+
+    (person,) = hik_api.parse_persons(page([row]))
+
+    assert person.valid_until == date(2026, 10, 18), "02:59 in Kyiv"
+    assert person.validity_taken(date(2026, 10, 18))
+    assert not person.validity_closed(date(2026, 10, 18))
+
+
+def test_an_end_that_is_not_a_day_is_unreadable_not_open():
+    row = {**SKETCH_PERSON, "endTime": "назавжди"}
+
+    (person,) = hik_api.parse_persons(page([row]))
+
+    assert (person.has_validity, person.valid_until) == (True, None)
+    assert person.validity_unreadable
 
 
 def test_a_period_in_epoch_milliseconds_ends_on_its_kyiv_day():
@@ -163,6 +198,7 @@ def test_a_period_field_present_but_empty_is_present():
     (person,) = hik_api.parse_persons(page([row]))
 
     assert (person.has_validity, person.valid_until) == (True, None)
+    assert not person.validity_unreadable, "an empty end is an open period"
 
 
 def test_a_person_without_an_id_or_a_code_is_skipped():
@@ -344,6 +380,16 @@ async def test_the_probe_reads_everything_and_says_it_in_safe_lines(transport, c
         "  E0000012 · Коваленко Олена · face: yes · department: dep-1 (Prometeya) · "
         "validity: present, ends 2037-12-31"
     ) in lines
+    assert (
+        "  keys: answer ['data', 'errorCode', 'success'], data ['list'], first row "
+        "['beginTime', 'endTime', 'faceUrl', 'firstName', 'groupId', 'lastName', "
+        "'personCode', 'personId']"
+    ) in lines
+    assert "  keys: answer ['data', 'errorCode', 'success'], data ['list'], first row " in out
+    key_lines = [line for line in lines if line.startswith("  keys:")]
+    assert len(key_lines) == 3, "one per list"
+    for value in ("Коваленко", "E0000012", "dep-1", "2037"):
+        assert not [line for line in key_lines if value in line], "keys only, never a value"
     assert lines[-2].startswith("access events: path unknown")
     for secret in ("tok-1", "app-key-test", "secret-key-test"):
         assert secret not in out
@@ -369,3 +415,49 @@ async def test_the_probe_goes_on_past_an_unknown_path_and_exits_non_zero(transpo
     assert "access levels: 1" in out
     assert "shape unknown: list_persons: keys seen ['people']" in out
     assert out.splitlines()[-1] == "elapsed: 0.0 s; failed steps: 2" or "failed steps: 2" in out
+
+
+async def test_the_probe_waits_for_a_run_that_holds_the_lock(transport, capsys):
+    probe = load_probe()
+    await redis_client.set(hik_sync.LOCK_KEY, "a-run")
+    fake = transport()
+
+    code = await probe.probe(gateway())
+
+    assert code == 3
+    assert capsys.readouterr().out.splitlines() == ["звірка виконується — спробуйте пізніше"]
+    assert fake.requests == []
+    assert await redis_client.get(hik_sync.LOCK_KEY) == "a-run", "never frees a run's lock"
+
+
+async def test_the_probe_holds_the_lock_and_frees_it(transport, capsys):
+    probe = load_probe()
+    transport(
+        (200, token_body()),
+        (200, page([])),
+        (200, page([])),
+        (200, page([])),
+    )
+
+    assert await probe.probe(gateway()) == 0
+    assert await redis_client.get(hik_sync.LOCK_KEY) is None
+
+
+async def test_a_key_refused_mid_probe_is_a_sentence_not_a_traceback(transport, capsys):
+    probe = load_probe()
+    transport(
+        (200, token_body()),
+        (401, {"message": "token expired"}),
+        (401, {"message": "appKey refused"}),
+        (200, token_body()),
+        (200, page([{"accessLevelId": "lvl-1", "accessLevelName": "Prometeya"}])),
+        (200, page([])),
+    )
+
+    code = await probe.probe(gateway())
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "token refused: list_departments (appKey refused)" in out
+    assert "access levels: 1" in out
+    assert "failed steps: 1" in out

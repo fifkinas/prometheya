@@ -232,14 +232,37 @@ async def test_a_second_401_is_an_auth_error(transport):
         await gateway()._call(probe)
 
 
-async def test_check_keys_fetches_a_fresh_token_and_nothing_else(transport):
+async def test_check_keys_fetches_a_fresh_token_and_leaves_the_shared_one_alone(transport):
+    """A run holding the cached token is never cut off by «Перевірити ключ»."""
     await redis_client.set(hik_gateway.TOKEN_KEY, json.dumps({"token": "t", "domain": AREA}))
     fake = transport((200, token_body("tok-fresh")))
 
     await gateway().check_keys()
 
     assert len(fake.requests) == 1
+    assert json.loads(await redis_client.get(hik_gateway.TOKEN_KEY))["token"] == "t"
+
+
+async def test_check_keys_caches_its_token_only_where_none_was(transport):
+    fake = transport((200, token_body("tok-fresh")))
+
+    await gateway().check_keys()
+
+    assert len(fake.requests) == 1
     assert json.loads(await redis_client.get(hik_gateway.TOKEN_KEY))["token"] == "tok-fresh"
+
+
+async def test_a_key_straddling_the_cut_is_scrubbed_before_it(transport):
+    """Cut first, the key's prefix would survive at the boundary (the «ХК-1b» review)."""
+    sentence = "x" * 290 + SECRET_KEY + " is unknown"
+    transport((200, token_body()), (400, {"message": sentence}))
+
+    with pytest.raises(HikRefused) as refused:
+        await gateway()._call(probe)
+
+    message = refused.value.message
+    assert message == ("x" * 290 + "*** is unknown")[: hik_api.MESSAGE_WIDTH]
+    assert "secret" not in message
 
 
 # ---- retries ------------------------------------------------------------------------
@@ -510,7 +533,7 @@ def test_the_portals_sentence_is_read_and_cut_to_the_column():
     assert hik_api.portal_message({"errorCode": "EVZ20002"}) == "код EVZ20002"
     assert hik_api.portal_message({"errorCode": "0"}) is None
     assert hik_api.portal_message(None) is None
-    assert len(hik_api.portal_message({"message": "x" * 500})) == 300
+    assert len(hik_api.portal_message({"message": "x" * 500})) == 500, "cut after the scrub"
 
 
 # ---- the factory --------------------------------------------------------------------

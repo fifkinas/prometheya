@@ -24,11 +24,18 @@ and the probe goes on to the next:
      the guide).
 
 Every path and field the read side uses is [third-party, unverified]
-(`Backend/services/hik_api.py`); this run is what confirms them. A shape none
-of the readers knows prints the key set the portal answered with -- keys only,
-never a value.
+(`Backend/services/hik_api.py`); this run is what confirms them. After each
+list it prints the key sets of the answer, of `data` and of the first row --
+keys only, never a value -- so «validity: absent» can be told from «the key
+was named otherwise». A shape none of the readers knows prints the key set
+the portal answered with.
 
-Exit 0 when every step answered, 1 when any failed, 2 without keys.
+It takes the run's lock (`hik:lock`) and leaves the shared token alone, so a
+sync is never cut off by it; while a run holds the lock it says so and sends
+nothing.
+
+Exit 0 when every step answered, 1 when any failed, 2 without keys, 3 while a
+run holds the lock.
 """
 
 from __future__ import annotations
@@ -82,7 +89,9 @@ def _person(person: PortalPerson, departments: dict[str, PortalDepartment]) -> s
     if person.department_id in departments:
         where = f"{where} ({departments[person.department_id].name})"
     period = "present" if person.has_validity else "absent"
-    if person.has_validity and person.valid_until is not None:
+    if person.validity_unreadable:
+        period = "present, the end unreadable"
+    elif person.has_validity and person.valid_until is not None:
         period = f"present, ends {person.valid_until.isoformat()}"
     code = person.code or f"(no code; id {person.person_id})"
     return f"  {code} · {name} · face: {face} · department: {where} · validity: {period}"
@@ -94,6 +103,8 @@ async def _step(op: str, run: Callable[[], Awaitable[Any]]) -> tuple[bool, Any]:
         return True, await run()
     except HikContractPending as e:
         say(f"shape unknown: {e.operation}")
+    except HikAuthError as e:
+        say(f"token refused: {op} ({e})")
     except HikRefused as e:
         say(f"path unknown: {op} ({e.code}: {e.message or 'no sentence'})")
     except HikOutage as e:
@@ -101,7 +112,22 @@ async def _step(op: str, run: Callable[[], Awaitable[Any]]) -> tuple[bool, Any]:
     return False, None
 
 
+def _keys(gateway: HttpHikGateway, op: str) -> None:
+    """The key names the list answered with -- never a value."""
+    keys = gateway.keys_seen.get(op)
+    if keys is not None:
+        say(f"  keys: answer {keys['answer']}, data {keys['data']}, first row {keys['row']}")
+
+
 async def probe(gateway: HttpHikGateway) -> int:
+    async with hik_sync.holding_the_lock() as held:
+        if not held:
+            say("звірка виконується — спробуйте пізніше")
+            return 3
+        return await _probe(gateway)
+
+
+async def _probe(gateway: HttpHikGateway) -> int:
     started = time.monotonic()
     failed = 0
 
@@ -126,6 +152,7 @@ async def probe(gateway: HttpHikGateway) -> int:
         say(f"departments: {len(departments)}, {carrying} carry an access level")
         for department in departments:
             say(f"  {department.id} · {department.name} · {_level(department)}")
+        _keys(gateway, "list_departments")
     else:
         failed += 1
 
@@ -134,6 +161,7 @@ async def probe(gateway: HttpHikGateway) -> int:
         say(f"access levels: {len(levels)}")
         for level in levels:
             say(f"  {level.id} · {level.name}")
+        _keys(gateway, "list_access_levels")
     else:
         failed += 1
 
@@ -147,6 +175,7 @@ async def probe(gateway: HttpHikGateway) -> int:
         )
         for person in persons[:FIRST]:
             say(_person(person, by_id))
+        _keys(gateway, "list_persons")
     else:
         failed += 1
 

@@ -207,6 +207,8 @@ class HttpHikGateway:
         # Every token this instance has held, for `_scrub`.
         self._tokens: set[str] = set()
         self._expires_in: int | None = None
+        # The key sets of each list's first page, for the probe's paste.
+        self.keys_seen: dict[str, dict[str, list[str]]] = {}
 
     # ---- the plumbing -----------------------------------------------------
 
@@ -232,7 +234,7 @@ class HttpHikGateway:
         )
         for secret in secrets:
             text = text.replace(secret, SCRUBBED)
-        return text
+        return text[: hik_api.MESSAGE_WIDTH]
 
     async def _send(
         self,
@@ -297,7 +299,11 @@ class HttpHikGateway:
                 delay *= 2
         raise HikOutage(f"портал не відповів за {MAX_ATTEMPTS} спроби")
 
-    async def _fresh_token(self) -> _Token:
+    async def _fresh_token(self, *, replace: bool = True) -> _Token:
+        """A new token from the portal, cached for every caller.
+
+        `replace=False` caches it only where no token is cached yet (`SET NX`):
+        a token a run is using is never overwritten."""
         call = hik_api.token_call(self._app_key, self._secret_key)
         try:
             body = await self._send(self._base, call, {})
@@ -320,6 +326,7 @@ class HttpHikGateway:
             TOKEN_KEY,
             json.dumps({"token": token.access_token, "domain": token.domain}),
             ex=ttl,
+            nx=not replace,
         )
         return token
 
@@ -379,6 +386,8 @@ class HttpHikGateway:
         while page is not None:
             current = page
             body = await self._call(functools.partial(build, current))
+            if current == 1:
+                self.keys_seen[operation] = hik_api.key_sets(body)
             try:
                 rows.extend(parse(body))
                 page = hik_api.next_page(body, current, operation=operation)
@@ -459,10 +468,11 @@ class HttpHikGateway:
 
         For the card's «Перевірити ключ» and the probe's first line: the domain
         and the lifetime, never the token. Quarantine refuses it like any other.
+        The shared cached token is left alone -- neither deleted nor replaced --
+        so a run holding it is not cut off mid-walk (the «ХК-1b» review).
         """
         refuse_in_quarantine(QUARANTINE_WHAT)
-        await redis_client.delete(TOKEN_KEY)
-        token = await self._fresh_token()
+        token = await self._fresh_token(replace=False)
         return KeyCheck(domain=token.domain, expires_in=self._expires_in)
 
 

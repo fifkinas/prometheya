@@ -85,6 +85,8 @@ the list «Що буде зроблено» the owner reads before the switch go
 import json
 import os
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
@@ -514,14 +516,23 @@ def _way_known(portal_person: PortalPerson) -> bool:
     return portal_person.has_validity is not None
 
 
-def _door_open(run: "_Run", portal_person: PortalPerson, today: date) -> bool:
+def _door_open(
+    run: "_Run", portal_person: PortalPerson, today: date, *, taken_by_period: bool = False
+) -> bool:
     """Whether the list shows this person able to walk in: in a department that
-    carries a level, with no period that has ended (amendment I, H-2)."""
+    carries a level, with no period that has ended (amendment I, H-2).
+
+    For a door the ERP took by the period, an end on today's Kyiv date counts as
+    closed (`validity_taken`): the ERP wrote yesterday, and a UTC end shows as
+    today in Kyiv -- read as open, it would reopen and revoke every run.
+    """
     department = (
         run.departments.get(portal_person.department_id) if portal_person.department_id else None
     )
     if department is None or not department.carries_level:
         return False
+    if taken_by_period:
+        return not portal_person.validity_taken(today)
     return not portal_person.validity_closed(today)
 
 
@@ -844,7 +855,7 @@ async def _link_pass(run: _Run, row_ids: list[int]) -> None:
             continue
         code = portal_person.code
         if not code and not portal_person.person_id:
-            logger.warning("[HIK] Особа в порталі без ідентифікатора — пропущено")
+            logger.warning("[HIK] A portal person with neither a code nor an id: skipped")
             continue
         worker_id = hik_codes.worker_id_of(code) if code else None
         person = run.people.get(worker_id) if worker_id is not None else None
@@ -1180,9 +1191,16 @@ async def _recheck_revoked(run: _Run) -> None:
         portal_person = run.matched.get(row_id)
         if portal_person is None:
             continue
-        if row.revoked_via == VIA_VALIDITY and portal_person.has_validity is None:
+        by_period = row.revoked_via == VIA_VALIDITY
+        if by_period and portal_person.has_validity is None:
             continue
-        if not _door_open(run, portal_person, today):
+        if by_period and portal_person.validity_unreadable:
+            # Neither open nor closed: the end is there but is not a day.
+            logger.warning(
+                "[HIK] %s: the period end is unreadable; the re-check skips it", _label(row)
+            )
+            continue
+        if not _door_open(run, portal_person, today, taken_by_period=by_period):
             continue
         label = _label(row)
         row.status = PENDING
@@ -1322,6 +1340,19 @@ async def _acquire_lock() -> str | None:
     if await redis_client.set(LOCK_KEY, token, nx=True, ex=LOCK_TTL_SECONDS):
         return token
     return None
+
+
+@asynccontextmanager
+async def holding_the_lock() -> AsyncIterator[bool]:
+    """The run's lock for a one-off reader (the probe): True while it holds it,
+    False when a run does -- the reader then waits for the run, never walks
+    beside it. Released only if it was taken, and only our own."""
+    token = await _acquire_lock()
+    try:
+        yield token is not None
+    finally:
+        if token is not None:
+            await _release_lock(token)
 
 
 async def _refresh_lock(token: str) -> bool:
@@ -1611,7 +1642,7 @@ async def wake_now() -> None:
     try:
         await _run_until_settled()
     except Exception as e:
-        logger.exception("[HIK] Звірка після збереження завершилася помилкою")
+        logger.exception("[HIK] The run after a save ended in an error")
         report_exception(e, job="Hik-Connect: звірка після збереження")
 
 

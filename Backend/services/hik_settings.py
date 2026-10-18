@@ -55,6 +55,12 @@ FIELDS: tuple[str, ...] = (
     "archive_department_name",
 )
 
+# What the card may set. The level is not among them: it is read from the picked
+# department every run (amendment I, H-1), never chosen by hand.
+CHOICES: tuple[str, ...] = tuple(
+    name for name in FIELDS if name not in ("access_level_id", "access_level_name")
+)
+
 
 async def get_settings(db: AsyncSession) -> HikSettings:
     """The single settings row, created (switched off) if this database has none."""
@@ -83,13 +89,13 @@ async def set_settings(
     enabled: bool,
     department_id: str | None,
     department_name: str | None,
-    access_level_id: str | None,
-    access_level_name: str | None,
     archive_department_id: str | None = None,
     archive_department_name: str | None = None,
     actor: Worker,
 ) -> dict:
-    """Write the card's four choices; journal the result under the person who chose.
+    """Write the card's choices; journal the result under the person who chose.
+
+    No level among them: the level is the department's, read by every run.
 
     No commit -- the route commits, as merge_settings' does, so the change and
     its journal line land together. An unchanged save writes nothing: the line
@@ -101,15 +107,13 @@ async def set_settings(
         "enabled": enabled,
         "department_id": department_id,
         "department_name": department_name,
-        "access_level_id": access_level_id,
-        "access_level_name": access_level_name,
         "archive_department_id": archive_department_id,
         "archive_department_name": archive_department_name,
     }
-    if all(getattr(settings, name) == after[name] for name in FIELDS):
+    if all(getattr(settings, name) == after[name] for name in CHOICES):
         return _answer(settings, changed=False)
 
-    for name in FIELDS:
+    for name in CHOICES:
         setattr(settings, name, after[name])
     settings.updated_at = now_kyiv()
     settings.updated_by = actor.full_name
@@ -120,8 +124,7 @@ async def set_settings(
             admin_name=actor.full_name,
             action_type=JOURNAL_ACTION,
             description=(
-                f"Hik-Connect: налаштування — рівень "
-                f"«{_named(access_level_name, access_level_id)}», департамент "
+                f"Hik-Connect: налаштування — департамент "
                 f"«{_named(department_name, department_id)}», архів "
                 f"«{_named(archive_department_name, archive_department_id)}», "
                 f"синхронізація {state}"

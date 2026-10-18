@@ -1400,6 +1400,56 @@ async def test_a_period_reopened_in_the_portal_is_closed_again_with_one_line(db,
     assert (again.revoked, again.message) == (0, "змін немає")
 
 
+async def test_a_period_ended_yesterday_in_utc_is_not_reopened(db, hire, portal):
+    """The ERP ends the period yesterday; a portal that keeps «yesterday
+    23:59:59Z» shows today's Kyiv date. That is the door the ERP shut, not one
+    reopened -- else every run would log REOPENED and revoke again."""
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    await hik_sync.reconcile(db, portal)
+    lines_before = await person_lines(db, olena.id)
+    writes_before = len(portal.writes())
+    portal.by_code(olena.code).valid_until = today_kyiv()
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.revoked, report.message) == (0, "змін немає")
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.revoked_via) == ("revoked", "validity")
+    assert await person_lines(db, olena.id) == lines_before
+    assert len(portal.writes()) == writes_before, "nothing revoked again"
+
+
+async def test_an_unreadable_period_end_is_skipped_with_one_log_line(db, hire, portal, monkeypatch):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    await hik_sync.reconcile(db, portal)
+    person = portal.by_code(olena.code)
+    person.valid_until = None
+    person.validity_unreadable = True
+    warned: list[str] = []
+    monkeypatch.setattr(
+        hik_sync,
+        "logger",
+        SimpleNamespace(
+            warning=lambda message, *args: warned.append(message % args),
+            error=lambda *a: None,
+            info=lambda *a: None,
+            debug=lambda *a: None,
+        ),
+    )
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.revoked, report.message) == (0, "змін немає")
+    assert (await mirror(db))[olena.code].status == "revoked"
+    assert warned == [f"[HIK] {olena.code}: the period end is unreadable; the re-check skips it"]
+
+
 async def test_a_person_moved_back_into_the_department_by_hand_is_moved_out_again(db, hire):
     await switch_on(db, archive=True)
     portal = FakeHikGateway(validity=False)

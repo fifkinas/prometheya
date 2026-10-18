@@ -68,6 +68,8 @@ class FakePerson:
     face: bool = False
     face_bytes: bytes | None = None
     valid_until: date | None = None
+    # An end the portal shows that the reader cannot turn into a day.
+    validity_unreadable: bool = False
 
 
 class FakeHikGateway:
@@ -247,6 +249,7 @@ class FakeHikGateway:
                 department_id=p.department_id,
                 has_validity=self.validity if self.validity_reported else None,
                 valid_until=p.valid_until if self.validity else None,
+                validity_unreadable=p.validity_unreadable if self.validity else False,
             )
             for p in self.persons.values()
             if p.code is None or p.code not in self.hidden

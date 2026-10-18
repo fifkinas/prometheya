@@ -39,7 +39,11 @@ The design's §8. Each rule is held in the code, and a test shows it.
   `failed` for a way nobody looked for.
 - **Every taken door is checked again.** Each run reads the list and puts a `revoked` person found
   back in a level-bearing department with an open period to `pending`, with «Hik-Connect: доступ
-  знову відкрито порталом — знімаю (ПІБ)», and takes the door again in the same run.
+  знову відкрито порталом — знімаю (ПІБ)», and takes the door again in the same run. A door the
+  ERP took by the period counts as closed while its end falls on or before today's Kyiv date
+  (`PortalPerson.validity_taken`): the ERP writes yesterday, and a portal that keeps
+  «yesterday 23:59:59Z» shows today in Kyiv. An end that is there but is not a day is skipped with
+  one log line, never read as open.
 - **It never creates, renames or deletes departments or access levels.** It changes only a
   person's membership and period. The owner creates «Архів» by hand, and the ERP only reads its
   id. In the portal, deleting a department deletes its persons.
@@ -98,7 +102,11 @@ guide]`, and the tests on these shapes are marked `hk2b`.
 - Pages go by the answer's total, else until a short page; a portal that pages by fewer rows than
   asked, or more than 50 pages, stops as pending rather than come back short.
 - A period field present on a person record (`beginTime` / `endTime` or alike) makes the
-  period the first way to take that person's door; absent, the move to «Архів».
+  period the first way to take that person's door. Absent, `has_validity` is None, not False:
+  until «ХК-2b» confirms the key names a missing key may be a name not guessed, so the leaver
+  waits `pending` («спосіб визначить проба») rather than go to «Архів» or `failed` on a guess.
+- A portal sentence is scrubbed of the keys and tokens first and only then cut to 300 characters
+  (`hik_api.MESSAGE_WIDTH`), so a key straddling the cut leaves no prefix behind.
 
 **The probe**, read-only, at the owner's hand on the plant (the keys are in the plant's `.env`):
 
@@ -110,6 +118,11 @@ docker compose exec -T -w /app backend python hik_probe.py
 It prints the token line («token: ok, areaDomain: …, expires in …», never the token), the
 departments with their level, the levels, the persons count with how many carry period fields
 and a department, the first five persons, and that access events have no known read-only path.
-A refused path prints «path unknown: <op>» and the next step runs; the exit code is 1 when any
-step failed. Its paste decides whether the read side is confirmed — the dry run from the card
+After each list it prints the key sets of the answer, of `data` and of the first row — names
+only, never a value — so «validity: absent» can be told from a key named otherwise. A refused
+path prints «path unknown: <op>», a key refused mid-probe «token refused: <op>», and the next
+step runs. It takes the run's lock (`hik:lock`) and never replaces the cached token, so a sync is
+never cut off by it; while a run holds the lock it prints
+«звірка виконується — спробуйте пізніше» and sends nothing. Exit 0 when every step answered, 1 when any failed, 2 without keys,
+3 while a run holds the lock. Its paste decides whether the read side is confirmed — the dry run from the card
 («ХК-3») over the real portal comes after it.
