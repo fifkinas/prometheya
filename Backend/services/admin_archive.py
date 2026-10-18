@@ -36,7 +36,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
-from services import worker_badges, worker_journal
+from services import hik_card, worker_badges, worker_journal
 from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
@@ -552,6 +552,11 @@ async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[di
         .where(Worker.archived_at.isnot(None), not_(not_yet_started()), reason)
         .order_by(desc(Worker.archived_at))
     )
+    rows = res.all()
+    # The «Прохід» line for people who left (the «ХК-3» review): whether their
+    # door was taken, is still waiting for a way, or has none. One query for
+    # the listed ids, as the roster's.
+    doors = await hik_card.doors(db, [w.id for w, _ in rows])
     return [
         {
             "id": w.id,
@@ -565,8 +570,9 @@ async def _archived_rows(db: AsyncSession, *, reason_is_failed: bool) -> list[di
             # badge is derived from the pair by one rule («К-N16»), and a row
             # that carried only a date would make the screen guess.
             "archive_reason": w.archive_reason,
+            "door": doors.get(w.id),
         }
-        for w, archived_by in res.all()
+        for w, archived_by in rows
     ]
 
 

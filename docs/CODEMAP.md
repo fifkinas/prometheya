@@ -87,7 +87,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
 - `Backend/api/routers/door_events.py` — «Прохідна» («ХК-6», «ХК-7»): the portal's event webhook (the one unauthenticated POST — HMAC of `timestamp.body` within 5 minutes or 401; the handshake under a derived key), the import of a portal export, the day, the dossier's days, the Excel, the Hik card's line; and the plant's breaks under `/director/work-breaks` — `receive_webhook`, `import_export`, `day_board`, `export_period`, `list_breaks`, `add_break`, `retire_break`
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
-- `Backend/api/routers/hik.py` — «ХК-3»: the «Hik-Connect» card in «Система», every route behind MANAGE_SYSTEM: the state, the settings, the live catalog, the dry run, a run now, link / ignore / retry — `get_state`, `put_settings`, `get_catalog`, `get_preview`, `post_sync`, `link_person`
+- `Backend/api/routers/hik.py` — «ХК-3»: the «Hik-Connect» card in «Система», every route behind MANAGE_SYSTEM: the state, the settings, the live catalog, the dry run, a run now, link / ignore / retry, the bulk retry under the cap — `get_state`, `put_settings`, `get_catalog`, `get_preview`, `post_sync`, `link_person`
 - `Backend/api/routers/instructions.py` — the instruction base over HTTP, reads for everyone and writes for admins — `list_instructions`, `get_instruction`, `create_instruction`
 - `Backend/api/routers/orders.py` — «Замовлення» over HTTP: place, correct, cancel, ship, the files, the picker — `place_order`, `correct_order`, `ship_order`, `attach_file`
 - `Backend/api/routers/personnel.py` — «Розподіл персоналу»: the board read and save, its days, its tables and its workbook, behind rank 5 — `get_board`, `save_board`, `get_days`, `get_tables`, `export_board`
@@ -104,7 +104,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 
 ## Backend — services (`Backend/services/`)
 
-- `Backend/services/admin_archive.py` — archiving and restoring a person without losing their history; a person is never deleted («Ш-3»); a pre-registered card takes a reason before its date («Ш-6») — `archive`, `remove_worker`, `restore_worker`
+- `Backend/services/admin_archive.py` — archiving and restoring a person without losing their history; a person is never deleted («Ш-3»); a pre-registered card takes a reason before its date («Ш-6»); the archive list carries each leaver's «Прохід» door («ХК-3b») — `archive`, `remove_worker`, `restore_worker`
 - `Backend/services/admin_authority.py` — pure: the rank ladder that decides who may edit whose card — `can_manage`, `assert_can_manage`, `role_grant_refusal`
 - `Backend/services/admin_incomplete.py` — which cards are missing a field somebody has to fill — `list_incomplete_workers`, `missing_fields`
 - `Backend/services/admin_leaderboard.py` — the roster behind every management screen and the wall board — `get_public_leaderboard`, `get_leaderboard_data`

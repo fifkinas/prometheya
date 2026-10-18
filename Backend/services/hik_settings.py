@@ -113,6 +113,11 @@ async def set_settings(
     if all(getattr(settings, name) == after[name] for name in CHOICES):
         return _answer(settings, changed=False)
 
+    if settings.department_id != department_id:
+        # The stored level was the old department's: until the next run reads
+        # the new one, the card must not show a level nobody has seen on it.
+        settings.access_level_id = None
+        settings.access_level_name = None
     for name in CHOICES:
         setattr(settings, name, after[name])
     settings.updated_at = now_kyiv()

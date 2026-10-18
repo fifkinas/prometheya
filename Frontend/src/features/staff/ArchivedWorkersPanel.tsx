@@ -15,6 +15,7 @@ import {
 import { adminApi, type ArchivedWorker } from '@/api/admin.api';
 import { directorKeys, foremanKeys, staffKeys } from '@/api/queryKeys';
 import ArchivedWorkerCard from '@/features/staff/ArchivedWorkerCard';
+import { doorLine } from '@/features/staff/doorLine';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
@@ -216,6 +217,20 @@ export default function ArchivedWorkersPanel({
                                 <span className="block text-xs text-ink-muted">
                                     В архіві з {formatStamp(person.archived_at)}
                                     {person.archived_by ? ` · ${person.archived_by}` : ''}
+                                </span>
+                            )}
+                            {/* Whether the door was taken from somebody who
+                                left — the question asked of this list («ХК-3b»). */}
+                            {doorLine(person.door) && (
+                                <span
+                                    className={`block text-xs ${
+                                        person.door?.status === 'failed' ||
+                                        person.door?.status === 'revoke_waiting'
+                                            ? 'text-danger'
+                                            : 'text-ink-muted'
+                                    }`}
+                                >
+                                    {doorLine(person.door)}
                                 </span>
                             )}
                         </button>

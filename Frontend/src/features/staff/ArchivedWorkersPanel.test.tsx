@@ -99,6 +99,34 @@ describe('ArchivedWorkersPanel', () => {
         expect(screen.getByText('В архіві: 1')).toBeInTheDocument();
     });
 
+    it('says on the row whether the door was taken from somebody who left («ХК-3b»)', async () => {
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([
+            person({
+                door: { status: 'revoke_waiting', since: null, face: null, error: null },
+            }),
+            person({
+                id: 13,
+                unique_code: '102',
+                full_name: 'Вийшла Оксана',
+                door: {
+                    status: 'revoked',
+                    since: '2026-10-16T10:00:00+03:00',
+                    face: null,
+                    error: null,
+                },
+            }),
+            // An outside partner, or nobody the mirror holds: no line at all.
+            person({ id: 14, unique_code: '203', full_name: 'Звільнився Богдан', door: null }),
+        ]);
+        renderPanel();
+
+        expect(
+            await screen.findByText('Прохід: доступ ще не знято — спосіб визначить проба'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('Прохід: доступ знято 16.10.2026')).toBeInTheDocument();
+        expect(screen.getAllByText(/^Прохід:/)).toHaveLength(2);
+    });
+
     it('names the person and the number still held by them', async () => {
         renderPanel();
 

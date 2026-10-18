@@ -203,6 +203,12 @@ LOCK_LOST = "Звірку зупинено: блокування перейшл�
 VIA_VALIDITY = "validity"
 VIA_ARCHIVE = "department"
 WAY_UNKNOWN = "спосіб визначить проба"
+# The dry run's ops for a revoke this run will not perform: the way is not yet
+# known, there is none, or the portal refused it. The card groups each apart
+# from «Зняти доступ», which lists only doors this run would shut.
+OP_REVOKE_WAITING = "revoke_waiting"
+OP_REVOKE_NO_WAY = "revoke_no_way"
+OP_REVOKE_REFUSED = "revoke_refused"
 
 # A list is a fault, not a portal that lost people, when more than this many of
 # the persons known to be there are missing from it (amendment I, M-3): at least
@@ -257,7 +263,8 @@ _COUNT_WORDS = (
     ("added", "додано"),
     ("adopted", "прийнято з порталу"),
     ("renamed", "перейменовано"),
-    ("granted", "доступ надано"),
+    # A door given back after it was taken: the journal's own word.
+    ("granted", "доступ повернуто"),
     ("revoked", "доступ знято"),
     ("faces", "облич надіслано"),
     ("failed", "помилок"),
@@ -1279,8 +1286,9 @@ async def _revoke_walk(run: _Run) -> None:
             # Nobody can yet say which way takes this door: `pending`, never a
             # guessed `revoked`, never a `failed` for a way not looked for.
             run.revoke_waiting += 1
+            # A group of its own in «Що буде зроблено»: this run shuts nothing.
             run.note(
-                "revoke",
+                OP_REVOKE_WAITING,
                 label,
                 person.id,
                 f"− {person.full_name} ({label}) → зняти доступ ({reason}; {WAY_UNKNOWN})",
@@ -1297,7 +1305,7 @@ async def _revoke_walk(run: _Run) -> None:
             # Said in «Що буде зроблено» too: without it a person with no way
             # to take the door (`NO_WAY`) never reaches the dry run.
             run.note(
-                "revoke",
+                OP_REVOKE_NO_WAY if e.message == NO_WAY else OP_REVOKE_REFUSED,
                 label,
                 person.id,
                 f"− {person.full_name} ({label}) → зняти доступ ({reason}; {e.message or e})",

@@ -923,11 +923,15 @@ come down with `GET /state`, which says whether the two keys are present and nev
   «Оновити з Hik» (`GET /catalog`, a 503 says why in the portal's terms), each department's own
   level or that sentence. A refused save keeps the dialog open with the server's sentence
   (invariant 29).
-- **Counts** are a wrapped definition list, not one run of middle dots; «очікують» is pending plus
-  lost-from-the-portal. The cap's block («Не синхронізовано через ліміт плану: N», the portal's
+- **Counts** are a wrapped definition list, not one run of middle dots; every figure is the
+  server's as it comes. «очікують» is `pending`, which the server already folds the staff the
+  portal lost into (a leaver it lost owes nothing and is not counted); «помилки» is the refusals
+  «Помилки» lists, without the cap's («ХК-3b»). The cap's block («Не синхронізовано через ліміт плану: N», the portal's
   sentence verbatim, the pointer to `docs/hik-connect.md`) appears when refused rows carry the cap
   sentence (`hik_card.CAP_PHRASES`, each failed row's `cap`). The capped people are names inside
-  that block with one «Повторити всіх» (one retry request per person, in turn), not a row each —
+  that block with one «Повторити всіх» (`POST /retry-all` with the block's ids: one request, one rate-limit
+  hit, one run woken; the answer `{retried, refused: [{id, name, reason}]}` — the success toast
+  counts the retried, the error toast names each refused with its reason), not a row each —
   eleven identical rows were a screen and a half at 375 px. Laid out for the first run on the plant,
   not for zeros: 94 adopted, the `Prs…` strangers, 11 capped.
 - **«Невідомі в Hik»**: name, the code or the platform's id when there is none (amendment B), the
@@ -938,7 +942,10 @@ come down with `GET /state`, which says whether the two keys are present and nev
   portal's sentence, attempts and the next attempt, «Повторити». A link's or a retry's toast says
   «звірку запущено» only when the sync is on and the keys are present; otherwise it names the cause.
 - **«Що буде зроблено»** fetches `GET /preview` on every opening (`gcTime: 0`) and groups the lines by
-  act («Портал знову відкрив доступ — зняти» for `reopened`); a revoke line carries its way per
+  act («Портал знову відкрив доступ — зняти» for `reopened`). «Зняти доступ» lists only doors the
+  run would shut; a revoke it will not perform has its own heading («ХК-3b»): `revoke_waiting`
+  «Доступ ще не знято — спосіб визначить проба», `revoke_no_way` «Немає способу зняти доступ: …»,
+  `revoke_refused` «Портал відмовив зняти доступ»; a revoke line carries its way per
   person as the server words it — «термін дії», «переміщення в «Архів»», «спосіб визначить проба», or
   `NO_WAY` («немає способу зняти доступ: …», noted by the revoke walk's refusal branch). No acts
   reads «Нових дій немає; N осіб чекають наступної спроби» while refused rows wait, «Все збігається,
@@ -953,8 +960,11 @@ carries `door: {status, since, face, error} | null` from `hik_card.doors` (one q
 roster): «Прохід: активний з 17.10.2026 · обличчя є», «… доступ знято 16.10.2026», «… очікує
 синхронізації», «… помилка — {sentence}» (the cap in the card's own words, «портал відхилив: ліміт
 плану»), «… доступ ще не знято — спосіб визначить проба» for a leaver whose way is not yet known
-(`revoke_waiting`), «… синхронізацію вимкнено» while the switch is off (the portal still opens the
-door). Null — an outside partner, or nobody in the
+(`revoke_waiting`), «… у порталі запису немає — доступу немає» for a leaver the portal deleted
+(`gone`), «… синхронізацію вимкнено» while the switch is off (the portal still opens the
+door). The archive list (`GET /admin/workers/archived`) carries the same `door` (`DoorSchema`), and
+`ArchivedWorkersPanel` draws the line on each leaver's row — whether the door was taken is the
+question asked of that list («ХК-3b»). Null — an outside partner, or nobody in the
 mirror — draws no line, and so does a status this version does not know: `status` is a string in
 zod, so a state a newer server adds cannot fail the whole roster. The «Прохідна» day line belongs to
 «ХК-6» and goes after this one.

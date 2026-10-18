@@ -40,6 +40,12 @@ describe('doorLine («ХК-3»: the person card’s «Прохід» line)', () 
         );
     });
 
+    it('says a leaver the portal no longer holds has no door, and owes nothing', () => {
+        expect(doorLine(door({ status: 'gone' }))).toBe(
+            'Прохід: у порталі запису немає — доступу немає',
+        );
+    });
+
     it('says the sync is switched off, not that the door is unset', () => {
         expect(doorLine(door({ status: 'off' }))).toBe('Прохід: синхронізацію вимкнено');
     });

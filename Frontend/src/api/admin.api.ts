@@ -14,6 +14,20 @@ import { PermissionGroupSchema, PermissionInfoSchema } from '@/api/permissions.s
  * "keep only the foremen" filter.
  */
 
+/**
+ * The «Прохід» line's facts («ХК-3»): one person's record in the Hik-Connect
+ * portal, folded by `services/hik_card.doors`. Carried by the roster and by
+ * the archive list (a leaver's door is exactly what somebody asks about).
+ */
+export const DoorSchema = z.object({
+    // A string, not an enum: a state a newer server adds must not fail
+    // the whole roster — `doorLine` draws nothing for it.
+    status: z.string(),
+    since: z.string().nullable(),
+    face: z.boolean().nullable(),
+    error: z.string().nullable(),
+});
+
 export const StaffMemberSchema = z.object({
     id: z.number(),
     unique_code: z.string(),
@@ -153,21 +167,9 @@ export const StaffMemberSchema = z.object({
     // every management screen. It goes into the <img> URL, and that is what
     // makes a replaced photograph win against a month-long immutable cache.
     photo_version: z.number().nullable().optional(),
-    // The «Прохід» line («ХК-3»): this person's record in the Hik-Connect
-    // portal, folded to six states by `services/hik_card.doors`. Null for
-    // an outside partner and for a person the mirror has no row for —
-    // then the card draws no line at all.
-    door: z
-        .object({
-            // A string, not an enum: a state a newer server adds must not fail
-            // the whole roster — `doorLine` draws nothing for it.
-            status: z.string(),
-            since: z.string().nullable(),
-            face: z.boolean().nullable(),
-            error: z.string().nullable(),
-        })
-        .nullable()
-        .optional(),
+    // The «Прохід» line («ХК-3»). Null for an outside partner and for a
+    // person the mirror has no row for — then the card draws no line at all.
+    door: DoorSchema.nullable().optional(),
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 
@@ -192,6 +194,9 @@ export const ArchivedWorkerSchema = z.object({
     // through `lib/workerStatus.ts`, which holds the same rule the server
     // holds in `core/worker_status.py` — nothing on screen reads the raw code.
     archive_reason: z.string().nullable(),
+    // The «Прохід» line for somebody who left («ХК-3b»): taken, still waiting
+    // for a way, or none. Absent on the one-person card's answer.
+    door: DoorSchema.nullable().optional(),
 });
 export type ArchivedWorker = z.infer<typeof ArchivedWorkerSchema>;
 

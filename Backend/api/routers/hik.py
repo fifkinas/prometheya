@@ -19,16 +19,20 @@ commits.
     off or without keys, answered «вже виконується» while a run holds the lock.
   * `POST /persons/{id}/link`, `/ignore`, `/retry` -- the acts on one row of the
     two lists. Link and ignore are journaled under the actor inside `hik_sync`.
+  * `POST /retry-all` -- «Повторити всіх» under the plan's cap: the listed rows
+    retried in one request, one rate-limit hit and one run woken; a row that
+    cannot be retried is named with its reason, the rest go on.
 
 The portal is reached only through `hik_sync.gateway_factory()`, which the
 suite replaces with an in-memory portal (`conftest.no_outbound_hik`).
 """
 
 from fastapi import APIRouter, BackgroundTasks, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import ValidationError
+from core.errors import DomainError, ValidationError
 from core.ratelimit import RateLimit
 from core.redis_client import redis_client
 from core.security import Permission, RequirePermission
@@ -62,6 +66,15 @@ class SettingsBody(BaseModel):
 
 class LinkBody(BaseModel):
     worker_id: int
+
+
+# More than the plan's cap of 100 persons can ever refuse at once.
+RETRY_ALL_MAX = 500
+NOT_FOUND = "Запис Hik-Connect не знайдено"
+
+
+class RetryAllBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=RETRY_ALL_MAX)
 
 
 def _clean(value: str | None, limit: int, what: str) -> str | None:
@@ -231,3 +244,46 @@ async def retry_person(
     await db.commit()
     hik_sync.wake(background_tasks)
     return {"status": "success", "data": data}
+
+
+@router.post(
+    "/retry-all",
+    dependencies=[Depends(RateLimit("hik_person_act", limit=60, window=600))],
+)
+async def retry_all(
+    body: RetryAllBody,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_run),
+) -> dict:
+    """«Повторити всіх»: every listed refused row into one run that starts now.
+
+    Each row is `hik_sync.retry`'s own act; one that is gone or no longer
+    refused is named with the reason and the others are still retried, so a
+    list read a minute ago never fails as a whole.
+    """
+    ids = list(dict.fromkeys(body.ids))
+    found = (
+        await db.execute(
+            select(HikPerson, Worker.full_name)
+            .outerjoin(Worker, Worker.id == HikPerson.worker_id)
+            .where(HikPerson.id.in_(ids))
+        )
+    ).all()
+    names = {row.id: (name or row.synced_name or row.hik_code or "—") for row, name in found}
+    retried = 0
+    refused: list[dict] = []
+    for row_id in ids:
+        if row_id not in names:
+            refused.append({"id": row_id, "name": "—", "reason": NOT_FOUND})
+            continue
+        try:
+            await hik_sync.retry(db, row_id)
+        except DomainError as e:
+            refused.append({"id": row_id, "name": names[row_id], "reason": e.detail})
+            continue
+        retried += 1
+    await db.commit()
+    if retried:
+        hik_sync.wake(background_tasks)
+    return {"status": "success", "data": {"retried": retried, "refused": refused}}

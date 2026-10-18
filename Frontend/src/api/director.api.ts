@@ -1175,6 +1175,13 @@ export const HikRowAnswerSchema = z.object({
 });
 export type HikRowAnswer = z.infer<typeof HikRowAnswerSchema>;
 
+/** «Повторити всіх»: how many went back into the run, and who could not, with why. */
+export const HikRetryAllSchema = z.object({
+    retried: z.number(),
+    refused: z.array(z.object({ id: z.number(), name: z.string(), reason: z.string() })),
+});
+export type HikRetryAll = z.infer<typeof HikRetryAllSchema>;
+
 /** What «Зберегти» on the card sends: the switch and the two department picks — never a level. */
 export interface HikSettingsChange {
     enabled: boolean;
@@ -1299,6 +1306,15 @@ export const directorApi = {
             `/api/v1/director/hik/persons/${rowId}/retry`,
         );
         return validateStrict(HikRowAnswerSchema, res.data, 'director/hik/persons/retry');
+    },
+
+    /** «Повторити всіх» under the plan's cap: one request, one run woken («ХК-3b»). */
+    retryAllHikPersons: async (ids: number[]): Promise<HikRetryAll> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            '/api/v1/director/hik/retry-all',
+            { ids },
+        );
+        return validateStrict(HikRetryAllSchema, res.data, 'director/hik/retry-all');
     },
 
     // --- ANALYTICS AND DASHBOARDS ---

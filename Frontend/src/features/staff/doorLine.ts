@@ -4,7 +4,7 @@ import type { StaffMember } from '@/api/admin.api';
  * The «Прохід» line both person cards draw («ХК-3», design §4): where this
  * person stands in the Hik-Connect portal that opens the plant's door.
  *
- * Six sentences, one per state the server folds the mirror row to
+ * Seven sentences, one per state the server folds the mirror row to
  * (`services/hik_card.doors`). No line at all for an outside partner and for a
  * person the mirror has no row for (`door` null) — and for a state this
  * version of the site does not know, rather than a guess. The «Прохідна» day
@@ -12,6 +12,7 @@ import type { StaffMember } from '@/api/admin.api';
  * one is drawn first.
  */
 export type Door = NonNullable<StaffMember['door']>;
+// The archive list carries the same shape (`DoorSchema`).
 
 const KYIV_DAY = new Intl.DateTimeFormat('uk-UA', {
     timeZone: 'Europe/Kyiv',
@@ -45,6 +46,9 @@ export function doorLine(door: Door | null | undefined): string | null {
             return 'Прохід: доступ ще не знято — спосіб визначить проба';
         case 'failed':
             return door.error ? `Прохід: помилка — ${door.error}` : 'Прохід: помилка';
+        case 'gone':
+            // A leaver the portal no longer holds: nothing to take, nothing owed.
+            return 'Прохід: у порталі запису немає — доступу немає';
         case 'off':
             // The portal still opens the door; only the site stopped writing.
             return 'Прохід: синхронізацію вимкнено';

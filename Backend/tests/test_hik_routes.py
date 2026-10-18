@@ -49,6 +49,7 @@ ROUTES = [
     ("post", f"{BASE}/persons/1/link", {"worker_id": 1}),
     ("post", f"{BASE}/persons/1/ignore", None),
     ("post", f"{BASE}/persons/1/retry", None),
+    ("post", f"{BASE}/retry-all", {"ids": [1]}),
 ]
 
 
@@ -274,11 +275,12 @@ async def test_the_counts_the_strangers_the_refused_and_the_cap(
     data = (await client.get(f"{BASE}/state", headers=auth_cookie(director))).json()["data"]
 
     counts = data["counts"]
+    # «помилки» leaves the cap's refusal out: it has its own block and number.
     assert (counts["staff"], counts["active"], counts["foreign"], counts["failed"]) == (
         4,
         1,
         2,
-        1,
+        0,
     )
     assert counts["in_portal"] == 3, "the adopted one and the two strangers"
     # «І» before «К»: the Ukrainian alphabet; no code, so the platform's id.
@@ -766,7 +768,10 @@ async def test_the_preview_says_why_a_leaver_cannot_be_shut_out(
     response = await client.get(f"{BASE}/preview", headers=auth_cookie(director))
 
     assert response.status_code == 200, response.text
-    revokes = [act["line"] for act in response.json()["data"]["acts"] if act["op"] == "revoke"]
+    acts = response.json()["data"]["acts"]
+    # Its own group in the dry run: not a door this run would shut («ХК-3b»).
+    assert not [act for act in acts if act["op"] == "revoke"]
+    revokes = [act["line"] for act in acts if act["op"] == hik_sync.OP_REVOKE_NO_WAY]
     assert len(revokes) == 1
     assert revokes[0].startswith("− Коваленко Олена Петрівна")
     assert hik_sync.NO_WAY in revokes[0]
@@ -817,3 +822,187 @@ async def test_a_refusal_by_the_cap_is_marked_so_the_card_folds_it(
         "Бойко Іван Петрович": False,
     }
     assert data["cap"]["count"] == 1
+    assert data["counts"]["failed"] == 1, "the cap's refusal is counted in its own block"
+
+
+# ---- the second review's fixes («ХК-3b») -------------------------------------
+
+
+async def test_a_leaver_the_portal_deleted_owes_nothing_and_reads_gone(
+    db, client, auth_cookie, director, make_worker
+):
+    await switch_on(db)
+    staff = await make_worker("worker", full_name="Мазур Інна Петрівна")
+    leaver = await make_worker("worker", full_name="Гнатюк Олег Іванович")
+    for person in (staff, leaver):
+        await mirror_row(
+            db, worker_id=person.id, hik_code=hik_codes.code_for(person.id), status="absent"
+        )
+    await db.execute(
+        text("UPDATE workers SET archived_at = now() WHERE id = :id"), {"id": leaver.id}
+    )
+    await db.commit()
+
+    doors = await hik_card.doors(db, [staff.id, leaver.id])
+    data = (await client.get(f"{BASE}/state", headers=auth_cookie(director))).json()["data"]
+
+    assert doors[staff.id]["status"] == hik_card.DOOR_PENDING, "owed an add back"
+    assert doors[leaver.id]["status"] == hik_card.DOOR_GONE
+    assert data["counts"]["pending"] == 1, "only the one still on the staff waits"
+
+
+async def test_the_archive_list_carries_each_leavers_door(
+    db, client, auth_cookie, director, make_worker
+):
+    await switch_on(db)
+    waiting = await make_worker("worker", full_name="Гнатюк Олег Іванович")
+    taken = await make_worker("worker", full_name="Мазур Інна Петрівна")
+    unknown = await make_worker("worker", full_name="Бойко Іван Петрович")
+    await mirror_row(
+        db,
+        worker_id=waiting.id,
+        hik_code=hik_codes.code_for(waiting.id),
+        status="pending",
+        last_error=hik_sync.WAY_UNKNOWN,
+    )
+    await mirror_row(
+        db,
+        worker_id=taken.id,
+        hik_code=hik_codes.code_for(taken.id),
+        status="revoked",
+        last_synced_at=now_kyiv(),
+    )
+    await db.execute(
+        text("UPDATE workers SET archived_at = now() WHERE id = ANY(:ids)"),
+        {"ids": [waiting.id, taken.id, unknown.id]},
+    )
+    await db.commit()
+
+    response = await client.get("/api/v1/admin/workers/archived", headers=auth_cookie(director))
+
+    assert response.status_code == 200, response.text
+    doors = {row["full_name"]: row["door"] for row in response.json()["data"]}
+    assert doors["Гнатюк Олег Іванович"]["status"] == hik_card.DOOR_REVOKE_WAITING
+    assert doors["Мазур Інна Петрівна"]["status"] == hik_card.DOOR_REVOKED
+    assert doors["Бойко Іван Петрович"] is None, "no mirror row, no line"
+
+
+async def test_a_new_department_forgets_the_old_ones_level(db, client, auth_cookie, director):
+    await switch_on(db)
+    body = {"enabled": True, "department_id": "dep-2", "department_name": "Склад"}
+
+    response = await client.put(f"{BASE}/settings", headers=auth_cookie(director), json=body)
+
+    assert response.status_code == 200, response.text
+    stored = (
+        await db.execute(select(HikSettings).execution_options(populate_existing=True))
+    ).scalar_one()
+    assert (stored.department_id, stored.access_level_id, stored.access_level_name) == (
+        "dep-2",
+        None,
+        None,
+    )
+
+
+async def test_the_same_department_keeps_its_level(db, client, auth_cookie, director):
+    await switch_on(db)
+    body = {"enabled": False, "department_id": "dep-1", "department_name": "Prometeya"}
+
+    response = await client.put(f"{BASE}/settings", headers=auth_cookie(director), json=body)
+
+    assert response.status_code == 200, response.text
+    stored = (
+        await db.execute(select(HikSettings).execution_options(populate_existing=True))
+    ).scalar_one()
+    assert (stored.access_level_id, stored.access_level_name) == ("lvl-1", "Prometeya")
+
+
+def test_a_door_given_back_is_said_returned():
+    report = hik_sync.SyncReport(state="done", granted=1)
+
+    assert hik_sync.summary(report) == "доступ повернуто 1"
+
+
+async def _capped(db, make_worker, name: str) -> HikPerson:
+    person = await make_worker("worker", full_name=name)
+    return await mirror_row(
+        db,
+        worker_id=person.id,
+        hik_code=hik_codes.code_for(person.id),
+        status="failed",
+        attempts=2,
+        last_error=CAP_SENTENCE,
+        next_attempt_at=now_kyiv() + timedelta(hours=1),
+    )
+
+
+async def test_retry_all_retries_every_listed_row_and_wakes_one_run(
+    db, client, auth_cookie, director, make_worker, runs
+):
+    first = await _capped(db, make_worker, "Андрієнко Марія Олегівна")
+    second = await _capped(db, make_worker, "Вакуленко Ігор Петрович")
+
+    response = await client.post(
+        f"{BASE}/retry-all",
+        headers=auth_cookie(director),
+        json={"ids": [first.id, second.id, first.id]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == {"retried": 2, "refused": []}
+    waits = (
+        await db.execute(
+            select(HikPerson.next_attempt_at)
+            .where(HikPerson.id.in_([first.id, second.id]))
+            .execution_options(populate_existing=True)
+        )
+    ).scalars()
+    assert list(waits) == [None, None]
+    assert runs == ["run"], "one run for the whole list"
+
+
+async def test_retry_all_names_the_rows_it_refused_and_retries_the_rest(
+    db, client, auth_cookie, director, make_worker, runs
+):
+    capped = await _capped(db, make_worker, "Андрієнко Марія Олегівна")
+    stranger = await mirror_row(db, hik_person_id="p-5", status="foreign", synced_name="Хтось")
+
+    response = await client.post(
+        f"{BASE}/retry-all",
+        headers=auth_cookie(director),
+        json={"ids": [capped.id, stranger.id, 999999]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == {
+        "retried": 1,
+        "refused": [
+            {
+                "id": stranger.id,
+                "name": "Хтось",
+                "reason": "Повторити можна лише запис з помилкою",
+            },
+            {"id": 999999, "name": "—", "reason": "Запис Hik-Connect не знайдено"},
+        ],
+    }
+    assert runs == ["run"]
+
+
+async def test_retry_all_with_nothing_retried_starts_no_run(
+    db, client, auth_cookie, director, runs
+):
+    response = await client.post(
+        f"{BASE}/retry-all", headers=auth_cookie(director), json={"ids": [999999]}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["retried"] == 0
+    assert runs == []
+
+
+async def test_retry_all_refuses_an_empty_list(client, auth_cookie, director):
+    response = await client.post(
+        f"{BASE}/retry-all", headers=auth_cookie(director), json={"ids": []}
+    )
+
+    assert response.status_code == 422

@@ -79,6 +79,14 @@ const ACT_GROUPS: readonly { op: string; title: string }[] = [
     { op: 'rename', title: 'Перейменувати' },
     { op: 'face', title: 'Обличчя' },
     { op: 'revoke', title: 'Зняти доступ' },
+    // Revokes this run will not perform, each under its own heading: counting
+    // them under «Зняти доступ» would promise doors that stay open.
+    { op: 'revoke_waiting', title: 'Доступ ще не знято — спосіб визначить проба' },
+    {
+        op: 'revoke_no_way',
+        title: 'Немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи',
+    },
+    { op: 'revoke_refused', title: 'Портал відмовив зняти доступ' },
     { op: 'reopened', title: 'Портал знову відкрив доступ — зняти' },
     { op: 'foreign', title: 'Невідомі в порталі' },
     { op: 'absent', title: 'Зникли з порталу' },
@@ -176,8 +184,8 @@ function Counts({ state }: { state: HikState }) {
         { label: 'з доступом', value: c.active },
         { label: 'без доступу', value: c.revoked },
         { label: 'невідомі', value: c.foreign, tone: c.foreign ? 'text-warning' : undefined },
-        // A person lost from the portal is owed an add — still waiting.
-        { label: 'очікують', value: c.pending + c.absent },
+        // The server already folds the staff the portal lost into `pending`.
+        { label: 'очікують', value: c.pending },
         { label: 'помилки', value: c.failed, tone: c.failed ? 'text-danger' : undefined },
     ];
     return (
@@ -792,26 +800,21 @@ export default function HikConnectPanel() {
             toast.error(failure.message || 'Не вдалося повторити спробу', 6000),
     });
 
-    // «Повторити всіх» under the cap: one request per person, in turn; a
-    // refusal is counted and named, never reported as done (invariant 29).
+    // «Повторити всіх» under the cap: one request for the whole list, one run
+    // woken; a refused row is named, never reported as done (invariant 29).
     const retryAll = useMutation({
-        mutationFn: async (rows: HikFailed[]) => {
-            const refused: string[] = [];
-            for (const row of rows) {
-                try {
-                    await directorApi.retryHikPerson(row.id);
-                } catch (failure) {
-                    refused.push(`${row.full_name}: ${(failure as Error).message}`);
-                }
-            }
-            return { done: rows.length - refused.length, refused };
-        },
-        onSuccess: ({ done, refused }) => {
+        mutationFn: (rows: HikFailed[]) => directorApi.retryAllHikPersons(rows.map((r) => r.id)),
+        onSuccess: ({ retried: done, refused }) => {
             if (done > 0) {
                 if (!blocked) startWatching(data);
                 toast.success(retried(`${done} ${plural(done, 'особа', 'особи', 'осіб')}`));
             }
-            if (refused.length > 0) toast.error(`Не повторено: ${refused.join('; ')}`, 8000);
+            if (refused.length > 0) {
+                toast.error(
+                    `Не повторено: ${refused.map((r) => `${r.name}: ${r.reason}`).join('; ')}`,
+                    8000,
+                );
+            }
             void refresh();
         },
         onError: (failure: Error) =>

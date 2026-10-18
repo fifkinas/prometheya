@@ -23,6 +23,7 @@ vi.mock('@/api/director.api', async (importOriginal) => {
             linkHikPerson: vi.fn(),
             ignoreHikPerson: vi.fn(),
             retryHikPerson: vi.fn(),
+            retryAllHikPersons: vi.fn(),
         },
     };
 });
@@ -71,7 +72,9 @@ const FIRST_RUN: HikState = {
         foreign: 5,
         ignored: 0,
         pending: 0,
-        failed: 11,
+        // The server's «помилки»: the refusals «Помилки» lists, the cap's
+        // having their own block and number («ХК-3b»).
+        failed: 1,
         absent: 0,
     },
     foreign: [
@@ -92,6 +95,17 @@ const FIRST_RUN: HikState = {
             cap: true,
         },
         {
+            id: 303,
+            worker_id: 97,
+            full_name: 'Вакуленко Ігор',
+            code: 'E0000097',
+            person_id: null,
+            error: CAP,
+            attempts: 1,
+            next_attempt_at: '2026-10-18T10:03:00+00:00',
+            cap: true,
+        },
+        {
             id: 302,
             worker_id: 96,
             full_name: 'Бойко Олена',
@@ -103,7 +117,7 @@ const FIRST_RUN: HikState = {
             cap: false,
         },
     ],
-    cap: { count: 11, sentence: CAP, pointer: POINTER },
+    cap: { count: 2, sentence: CAP, pointer: POINTER },
     candidates: [
         {
             id: 9,
@@ -162,13 +176,13 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         const counts = await screen.findByLabelText('Лічильники');
         // The cap's people are names inside its block, not a row each.
-        expect(screen.getByText('Андрієнко Марія Олегівна')).not.toBeNull();
+        expect(screen.getByText(/Андрієнко Марія Олегівна.*Вакуленко Ігор/)).not.toBeNull();
         expect(screen.getByRole('button', { name: 'Повторити всіх' })).toBeInTheDocument();
         expect(screen.getAllByRole('button', { name: 'Повторити' })).toHaveLength(1);
         expect(counts).toHaveTextContent('У штаті105');
         expect(counts).toHaveTextContent('з доступом94');
-        expect(counts).toHaveTextContent('помилки11');
-        expect(screen.getByText('Не синхронізовано через ліміт плану: 11')).toBeInTheDocument();
+        expect(counts).toHaveTextContent(/помилки1$/);
+        expect(screen.getByText('Не синхронізовано через ліміт плану: 2')).toBeInTheDocument();
         expect(screen.getAllByText(CAP).length).toBeGreaterThan(0);
         expect(screen.getByText(POINTER)).toBeInTheDocument();
         expect(
@@ -410,23 +424,57 @@ describe('HikConnectPanel («ХК-3»)', () => {
         ).toBeInTheDocument();
     });
 
-    it('retries everybody the cap refused with one button', async () => {
-        vi.mocked(directorApi.retryHikPerson).mockResolvedValue({
-            id: 301,
-            worker_id: 95,
-            status: 'failed',
-            code: 'E0000095',
-            person_id: null,
+    it('retries everybody the cap refused with one request', async () => {
+        vi.mocked(directorApi.retryAllHikPersons).mockResolvedValue({ retried: 2, refused: [] });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Повторити всіх' }));
+
+        await waitFor(() =>
+            expect(directorApi.retryAllHikPersons).toHaveBeenCalledWith([301, 303]),
+        );
+        expect(directorApi.retryAllHikPersons).toHaveBeenCalledTimes(1);
+        expect(directorApi.retryHikPerson).not.toHaveBeenCalled();
+        expect(
+            await screen.findByText('2 особи: повторна спроба — звірку запущено'),
+        ).toBeInTheDocument();
+    });
+
+    it('names whom the bulk retry refused and counts only the retried', async () => {
+        vi.mocked(directorApi.retryAllHikPersons).mockResolvedValue({
+            retried: 1,
+            refused: [
+                {
+                    id: 303,
+                    name: 'Вакуленко Ігор',
+                    reason: 'Повторити можна лише запис з помилкою',
+                },
+            ],
         });
         renderPanel();
 
         await userEvent.click(await screen.findByRole('button', { name: 'Повторити всіх' }));
 
-        await waitFor(() => expect(directorApi.retryHikPerson).toHaveBeenCalledWith(301));
-        expect(directorApi.retryHikPerson).toHaveBeenCalledTimes(1);
         expect(
             await screen.findByText('1 особа: повторна спроба — звірку запущено'),
         ).toBeInTheDocument();
+        expect(
+            await screen.findByText(
+                'Не повторено: Вакуленко Ігор: Повторити можна лише запис з помилкою',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('shows «очікують» as the server counted it, a lost person once', async () => {
+        // The server folds a staff worker the portal lost into `pending`;
+        // `absent` is the same person and must not be added again.
+        vi.mocked(directorApi.getHikState).mockResolvedValue(
+            state({ counts: { ...FIRST_RUN.counts, pending: 1, absent: 1 } }),
+        );
+        renderPanel();
+
+        const counts = await screen.findByLabelText('Лічильники');
+        expect(counts).toHaveTextContent('очікують1помилки');
     });
 
     it('says the run did not start when the sync is off, naming why', async () => {
@@ -486,6 +534,12 @@ describe('HikConnectPanel («ХК-3»)', () => {
                 },
                 {
                     op: 'revoke',
+                    code: 'E0000006',
+                    worker_id: 6,
+                    line: '− Литвин Ганна (E0000006) → зняти доступ (архівовано)',
+                },
+                {
+                    op: 'revoke_waiting',
                     code: 'E0000007',
                     worker_id: 7,
                     line: '- Сидоренко Ліна (E0000007) → зняти доступ; спосіб визначить проба',
@@ -506,10 +560,15 @@ describe('HikConnectPanel («ХК-3»)', () => {
         expect(
             await within(dialog).findByRole('heading', { name: 'Прийняти з порталу: 1' }),
         ).toBeInTheDocument();
+        // A revoke whose way is still unknown is not a door this run shuts.
         expect(
             within(dialog).getByRole('heading', { name: 'Зняти доступ: 1' }),
         ).toBeInTheDocument();
-        expect(within(dialog).getByText(/спосіб визначить проба/)).toBeInTheDocument();
+        expect(
+            within(dialog).getByRole('heading', {
+                name: 'Доступ ще не знято — спосіб визначить проба: 1',
+            }),
+        ).toBeInTheDocument();
         expect(
             within(dialog).getByRole('heading', { name: 'Невідомі в порталі: 1' }),
         ).toBeInTheDocument();
@@ -520,7 +579,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
             report: { ...FIRST_RUN.last_report! },
             acts: [
                 {
-                    op: 'revoke',
+                    op: 'revoke_no_way',
                     code: 'E0000008',
                     worker_id: 8,
                     line: '− Гнатюк Олег (E0000008) → зняти доступ (архівовано; немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи)',
@@ -538,7 +597,14 @@ describe('HikConnectPanel («ХК-3»)', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Що буде зроблено' }));
         const dialog = await screen.findByRole('dialog', { name: 'Що буде зроблено' });
 
-        expect(await within(dialog).findByText(/немає способу зняти доступ/)).toBeInTheDocument();
+        expect(
+            await within(dialog).findByRole('heading', {
+                name: 'Немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи: 1',
+            }),
+        ).toBeInTheDocument();
+        expect(
+            within(dialog).queryByRole('heading', { name: /^Зняти доступ/ }),
+        ).not.toBeInTheDocument();
         expect(
             within(dialog).getByRole('heading', {
                 name: 'Портал знову відкрив доступ — зняти: 1',
@@ -556,7 +622,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         await userEvent.click(await screen.findByRole('button', { name: 'Що буде зроблено' }));
 
         expect(
-            await screen.findByText('Нових дій немає; 2 особи чекають наступної спроби'),
+            await screen.findByText('Нових дій немає; 3 особи чекають наступної спроби'),
         ).toBeInTheDocument();
     });
 

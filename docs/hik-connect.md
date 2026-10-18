@@ -221,3 +221,18 @@ break is deducted.
 - **Seed.** The migration seeded the plant's six breaks, 70 minutes a day.
 - **Where.** The card is «Перерви на заводі» in «Система». The announcements of the breaks stay on
   «Звук».
+
+## «Ліцензія і ліміт»
+
+The card's cap pointer (`hik_card.CAP_POINTER`) sends the reader here. A stub; «ХК-5» fills the
+rest.
+
+- **The free plan holds 100 persons.** The Excel bridge of 17.10.2026 put 94 of 105 in; the next
+  add is refused with «Достигнуто максимальное количество людей» and nothing is locked out. The
+  card's reader marks such a row `cap` (`hik_card._is_cap`); the card folds them into one block
+  with «Повторити всіх» (`POST /hik/retry-all`, one request, one run) and leaves them out of the
+  «помилки» count.
+- **Any door licence lifts persons to unlimited** [official]. The owner's choice (17.10.2026): one
+  lifetime licence for the door «Основний вхід», SKU 99-10024472.
+- A slot freed in the portal by deleting a leaver works too; such a leaver reads
+  «Прохід: у порталі запису немає — доступу немає» (`door.status = gone`) and owes nothing.

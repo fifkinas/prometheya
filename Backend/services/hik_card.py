@@ -58,13 +58,15 @@ AUTH_SENTENCE = hik_sync.MESSAGES[hik_sync.AUTH_ERROR]
 # How the portal words «the plan is full». Matched case-insensitively inside
 # `last_error`; the Excel import's sentence of 17.10.2026 is the one observed.
 CAP_PHRASES: tuple[str, ...] = ("максимальное количество людей",)
-CAP_POINTER = "Ліцензія або звільнене місце в порталі — див. docs/hik-connect.md"
+CAP_POINTER = (
+    "Ліцензія або звільнене місце в порталі — див. docs/hik-connect.md, «Ліцензія і ліміт»"
+)
 # The person card's words for the same refusal (design C3): the portal's own
 # sentence is Russian and long; the card names the cause in one clause.
 CAP_DOOR_ERROR = "портал відхилив: ліміт плану"
 
-# The roster's `door.status`: a row's own state, folded to the five sentences
-# of the person card («ХК» design §4). `off` is the integration switched off.
+# The roster's `door.status`: a row's own state, folded to the sentences of
+# the person card («ХК» design §4). `off` is the integration switched off.
 DOOR_ACTIVE = "active"
 DOOR_REVOKED = "revoked"
 DOOR_PENDING = "pending"
@@ -73,13 +75,17 @@ DOOR_OFF = "off"
 # A leaver whose door is owed a revoke nobody can yet word («ХК-1b»: the way is
 # per person, «спосіб визначить проба»): still open, said so.
 DOOR_REVOKE_WAITING = "revoke_waiting"
+# A leaver the portal no longer holds (deleted there, amendment C1's way of
+# freeing a slot): nothing is owed and nobody opens the door with it.
+DOOR_GONE = "gone"
 _DOOR_OF_STATUS = {
     hik_sync.ACTIVE: DOOR_ACTIVE,
     hik_sync.REVOKED: DOOR_REVOKED,
     hik_sync.FAILED: DOOR_FAILED,
     hik_sync.PENDING: DOOR_PENDING,
     # Known to the ERP, gone from the portal: the next run adds a staff worker
-    # back, so for the card it is a change still owed.
+    # back, so for the card it is a change still owed -- for a staff worker
+    # only; a leaver's `absent` is `DOOR_GONE` (see `doors`).
     hik_sync.ABSENT: DOOR_PENDING,
 }
 
@@ -125,6 +131,16 @@ async def _counts(db: AsyncSession) -> dict[str, int]:
         )
     ).scalar_one()
     staff = (await db.execute(select(func.count()).where(hik_desired()))).scalar_one()
+    # A row the portal lost is owed an add only for somebody still on the staff;
+    # a leaver the portal deleted owes nothing and must not wait forever.
+    owed_absent = (
+        await db.execute(
+            select(func.count())
+            .select_from(HikPerson)
+            .join(Worker, Worker.id == HikPerson.worker_id)
+            .where(HikPerson.status == hik_sync.ABSENT, hik_desired())
+        )
+    ).scalar_one()
     return {
         "staff": int(staff),
         "rows": int(sum(by_status.values())),
@@ -133,9 +149,9 @@ async def _counts(db: AsyncSession) -> dict[str, int]:
         "revoked": int(by_status.get(hik_sync.REVOKED, 0)),
         "foreign": int(by_status.get(hik_sync.FOREIGN, 0)),
         "ignored": int(by_status.get(hik_sync.IGNORED, 0)),
-        # «очікують»: owed a write, and the rows the last run found missing
-        # from the portal («ХК-1b» gives a leaver no longer there `absent`).
-        "pending": int(by_status.get(hik_sync.PENDING, 0) + by_status.get(hik_sync.ABSENT, 0)),
+        # «очікують»: owed a write, and the staff the last run found missing
+        # from the portal. Folded here once; the card shows it as it comes.
+        "pending": int(by_status.get(hik_sync.PENDING, 0)) + int(owed_absent),
         "failed": int(by_status.get(hik_sync.FAILED, 0)),
         "absent": int(by_status.get(hik_sync.ABSENT, 0)),
     }
@@ -236,6 +252,10 @@ async def state(db: AsyncSession) -> dict[str, Any]:
         key=lambda r: (name_sort_key(r.synced_name), r.id),
     )
     failed = await _failed(db, ranks)
+    counts = await _counts(db)
+    # «помилки» counts what «Помилки» lists: the cap's refusals have their own
+    # block and its own number, so the two lines never disagree.
+    counts["failed"] = sum(1 for entry in failed if not entry["cap"])
     # TODO(«ХК-6»): two lines from `presence.door_summary()` once `services/presence.py`
     # exists (absent at this card's branch point):
     # «Подій з прохідної сьогодні: N · не розібрано: K»
@@ -245,7 +265,7 @@ async def state(db: AsyncSession) -> dict[str, Any]:
         "quarantine": is_quarantined(),
         "settings": settings,
         "last_report": await hik_sync.last_report(),
-        "counts": await _counts(db),
+        "counts": counts,
         "foreign": [_stranger(r) for r in strangers if r.status == hik_sync.FOREIGN],
         "ignored": [_stranger(r) for r in strangers if r.status == hik_sync.IGNORED],
         "failed": failed,
@@ -317,7 +337,7 @@ def _door_error(error: str | None) -> str:
 async def doors(db: AsyncSession, worker_ids: list[int]) -> dict[int, dict[str, Any]]:
     """The «Прохід» line's facts per worker who has a row; absent means «no line».
 
-    `status` is one of the five the card words (`DOOR_*`); `since` the moment
+    `status` is one of the sentences the card words (`DOOR_*`); `since` the moment
     the row last settled, for «активний з …» / «доступ знято …»; `face` what
     the portal said about a face (None when it cannot say); `error` the
     portal's sentence when refused. With the switch off every row reads `off`
@@ -337,7 +357,10 @@ async def doors(db: AsyncSession, worker_ids: list[int]) -> dict[int, dict[str, 
                 HikPerson.updated_at,
                 HikPerson.face_seen,
                 HikPerson.last_error,
-            ).where(HikPerson.worker_id.in_(worker_ids))
+                hik_desired().label("desired"),
+            )
+            .join(Worker, Worker.id == HikPerson.worker_id)
+            .where(HikPerson.worker_id.in_(worker_ids))
         )
     ).all()
     answer: dict[int, dict[str, Any]] = {}
@@ -347,6 +370,8 @@ async def doors(db: AsyncSession, worker_ids: list[int]) -> dict[int, dict[str, 
             continue
         if row.status == hik_sync.PENDING and row.last_error == hik_sync.WAY_UNKNOWN:
             status = DOOR_REVOKE_WAITING
+        elif row.status == hik_sync.ABSENT and not row.desired:
+            status = DOOR_GONE
         if not enabled:
             status = DOOR_OFF
         answer[int(row.worker_id)] = {
