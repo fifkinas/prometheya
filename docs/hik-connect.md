@@ -137,19 +137,28 @@ on the board, in the dossier and in the Excel.
 **Three doors in, one insert.** `services/door_ingest.insert_events` writes with
 `INSERT … ON CONFLICT (source, external_id) DO NOTHING` (`uq_door_events_source_external`, partial
 on a present key). Each door can deliver the same pass any number of times and it is stored once
-for that door. A pass the webhook and the poll both bring is two rows (the plan's key): the day's
-first and last pass and its minutes are unchanged, only `events_count` counts both.
+for that door. A pass the webhook and the poll both bring is two rows (the plan's key). The
+arithmetic takes them once: `presence.dedupe_points` keeps one pass per person per second (a known
+direction beats `unknown`), in `compute_day` and in the tab's event list, so a doubled single pass
+stays `no_exit` and «Подій» counts passes, not rows (the «ХК-6/7» review, 18.10.2026).
 
 - **The webhook.** `POST /api/v1/hik/events/webhook` is public: no cookie, signed instead.
-  - **Signature.** The `X-Hook-Signature` header is HMAC-SHA256 of the raw body under
-    `HIK_WEBHOOK_SECRET`, sent as `sha256=<hex>` or as bare hex, and compared in constant time.
-  - **Answers.** 503 while the secret is unset, 401 on a bad signature, 413 past 64 KB. Otherwise
-    202, with the day recomputed in a background task.
+  - **Signature.** The `X-Hook-Signature` header is HMAC-SHA256 of
+    `X-Hook-Timestamp` + `.` + the raw body under `HIK_WEBHOOK_SECRET`, sent as `sha256=<hex>` or
+    as bare hex, and compared in constant time. The timestamp is digits only (seconds, or
+    milliseconds past `10**11`) and must lie within ±5 minutes of `now_kyiv()`, so a captured push
+    cannot be replayed later.
+  - **Answers.** 503 while the secret is unset or the box is the standby (`QUARANTINE=1`, so the
+    portal retries against the live server), 401 on a bad or stale signature, 413 past 64 KB.
+    Otherwise 202, with the day recomputed in a background task.
   - **Verification.** `GET` on the same path answers the portal's check by signing
-    `timestamp.batch_id` from the `X-Hook-Timestamp` and `X-Hook-Batch-Id` headers.
+    `timestamp.batch_id` from the `X-Hook-Timestamp` and `X-Hook-Batch-Id` headers — under a
+    **derived** key, `HMAC(secret, "verify")`, never the secret itself. The timestamp must be fresh
+    digits and the batch id `^[A-Za-z0-9_-]{1,64}$`, else 401. Before the review the GET signed any
+    pair with the push key: a JSON body split at a `.` was a signing oracle for forged passes.
   - **Rate.** Limited to 600 requests a minute.
-  - The header names and `FIELD_MAP` in `core/door_events.py` are the guide's sketch. «ХК-2»
-    confirms them against the guide.
+  - The header names, the signed string and `FIELD_MAP` in `core/door_events.py` are the guide's
+    sketch, marked «за довідником — не підтверджено» there. «ХК-2» confirms them against the guide.
 - **The poll.** `run_door_events_poll` runs every 5 minutes through
   `services/door_event_source.py`.
   - **Until «ХК-2».** `HikDoorEventSource` raises `HikContractPending`. The poll records a
@@ -172,7 +181,8 @@ this way too. It is counted on «Система» and never enters a day.
 
 **Matching a person.** The portal's id is matched against `hik_persons.hik_person_id`, then
 `hik_code`, then an ERP code naming an existing worker, then (import only) the name; a match by
-name is reported in the import's line, to be checked.
+name is reported in the import's line, to be checked. A name two synced people share links
+neither: those rows stay unlinked and the line says «однакові імена: N рядків не пов'язано».
 
 - A pass nobody matches is kept with `worker_id` NULL and listed under «Невідомі особи».
 - After every «ХК-1» reconcile and every import, `relink_door_events` fills `worker_id` where the
@@ -185,7 +195,7 @@ name is reported in the import's line, to be checked.
 | first pass | `first_in` |
 | last pass | `last_out` |
 | `span_minutes` | the minutes between `first_in` and `last_out` |
-| `break_minutes` | the overlap of the span with every deducted break in force that day |
+| `break_minutes` | the overlap of the span with the deducted breaks in force that day, overlapping or duplicate rows merged first (`merged_spans`) |
 | `net_minutes` | `span_minutes − break_minutes`, never below zero |
 
 The day's status:

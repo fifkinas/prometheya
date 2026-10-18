@@ -82,12 +82,27 @@ DIRECTION_WORDS: dict[str, str] = {
 
 # ---- «за довідником — не підтверджено» ---------------------------------------
 # The webhook (the sketch's ClawHub skill): the push carries the signature and
-# the timestamp; the verification GET carries the batch id and the timestamp and
-# is answered with HMAC-SHA256(secret, f"{timestamp}.{batch_id}").
+# the timestamp; the verification GET carries the batch id and the timestamp.
+#
+# The two signatures must never be interchangeable (the «ХК-6» review: a
+# handshake that signed two caller-chosen headers with the body's key signed a
+# JSON body split at a "."):
+#   * the push is HMAC-SHA256(secret, f"{timestamp}.{body}"), its timestamp
+#     within TIMESTAMP_SKEW_SECONDS of now, so a captured push cannot be replayed;
+#   * the handshake is HMAC-SHA256(VERIFY_KEY, f"{timestamp}.{batch_id}"), where
+#     VERIFY_KEY = HMAC-SHA256(secret, VERIFY_KEY_LABEL) -- another key -- and
+#     the timestamp is digits and the batch id matches BATCH_ID_PATTERN, so the
+#     signed message can never be JSON either.
 SIGNATURE_HEADER = "X-Hook-Signature"
 TIMESTAMP_HEADER = "X-Hook-Timestamp"
 BATCH_HEADER = "X-Hook-Batch-Id"
 SIGNATURE_PREFIX = "sha256="
+VERIFY_KEY_LABEL = b"verify"
+BATCH_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+TIMESTAMP_PATTERN = re.compile(r"^[0-9]{1,13}$")
+TIMESTAMP_SKEW_SECONDS = 300
+# A timestamp past this is milliseconds, not seconds.
+MILLISECONDS_FROM = 10**11
 
 # ---- «за довідником — не підтверджено» ---------------------------------------
 # Keys whose values are pictures; any other string longer than
@@ -364,23 +379,53 @@ def sign(secret: str, message: bytes) -> str:
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
-    """Whether the header carries the body's signature; compared in constant time.
+def timestamp_fresh(value: str | None, now: datetime) -> bool:
+    """Digits only, seconds or milliseconds, within the skew of `now`."""
+    if not value or not TIMESTAMP_PATTERN.fullmatch(value):
+        return False
+    number = int(value)
+    seconds = number / 1000 if number >= MILLISECONDS_FROM else number
+    return abs(now.timestamp() - seconds) <= TIMESTAMP_SKEW_SECONDS
+
+
+def push_signature(secret: str, timestamp: str, body: bytes) -> str:
+    """The push's signature: the timestamp, a dot, the raw body."""
+    return sign(secret, timestamp.encode("ascii") + b"." + body)
+
+
+def signature_ok(
+    secret: str, timestamp: str | None, body: bytes, header: str | None, now: datetime
+) -> bool:
+    """Whether a push is signed for this body at a fresh timestamp; constant time.
 
     `sha256=<hex>` or the bare hex are both accepted (the sketch is not sure
-    which the push sends).
+    which the push sends). A stale or malformed timestamp fails before any
+    comparison: it is the replay of a push captured earlier.
     """
-    if not secret or not header:
+    if not secret or not header or timestamp is None or not timestamp_fresh(timestamp, now):
         return False
     given = header.strip()
     if given.lower().startswith(SIGNATURE_PREFIX):
         given = given[len(SIGNATURE_PREFIX) :]
-    return hmac.compare_digest(given.lower(), sign(secret, body))
+    return hmac.compare_digest(given.lower(), push_signature(secret, timestamp, body))
+
+
+def verify_key(secret: str) -> bytes:
+    """The handshake's own key, derived so it can never sign a push."""
+    return hmac.new(secret.encode("utf-8"), VERIFY_KEY_LABEL, hashlib.sha256).digest()
+
+
+def handshake_ok(timestamp: str | None, batch_id: str | None, now: datetime) -> bool:
+    """A handshake pair the GET will answer: a fresh digit timestamp and a plain id."""
+    return timestamp_fresh(timestamp, now) and bool(
+        batch_id and BATCH_ID_PATTERN.fullmatch(batch_id)
+    )
 
 
 def verification_answer(secret: str, timestamp: str, batch_id: str) -> str:
-    """The verification GET's `X-Hook-Signature` value."""
-    return SIGNATURE_PREFIX + sign(secret, f"{timestamp}.{batch_id}".encode())
+    """The verification GET's `X-Hook-Signature` value, under the derived key."""
+    message = f"{timestamp}.{batch_id}".encode("ascii")
+    return SIGNATURE_PREFIX + hmac.new(verify_key(secret), message, hashlib.sha256).hexdigest()
 
 
 def header_key(header: Any) -> str:

@@ -5,7 +5,6 @@ import { Coffee } from 'lucide-react';
 import { doorApi, type NewWorkBreak, type WorkBreak, type WorkBreaks } from '@/api/door.api';
 import { doorKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Input, Skeleton, Switch, useToast } from '@/components/ui';
-import { duration } from '@/features/control-panel/sections/door/doorLine';
 import { breakLine } from './breakLine';
 
 /**
@@ -151,8 +150,8 @@ export default function WorkBreaksCard() {
                     )}
 
                     <p className="m-0 text-sm font-semibold text-ink">
-                        Перерв на день: {duration(data.total_minutes)}, з них віднімається{' '}
-                        {duration(data.deducted_minutes)}
+                        Перерв на день: {data.total_minutes} хв, з них віднімається{' '}
+                        {data.deducted_minutes} хв
                     </p>
 
                     <form

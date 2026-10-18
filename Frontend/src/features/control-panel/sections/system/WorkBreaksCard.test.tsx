@@ -89,6 +89,18 @@ describe('WorkBreaksCard («ХК-7»)', () => {
         expect(screen.getByText(/Стара .* знято з 18\.10\.2026/)).toBeInTheDocument();
     });
 
+    it('says the total in minutes exactly, never in hours', async () => {
+        vi.mocked(doorApi.getBreaks).mockResolvedValue({
+            ...LIST,
+            total_minutes: 70,
+            deducted_minutes: 60,
+        });
+        renderCard();
+        expect(
+            await screen.findByText('Перерв на день: 70 хв, з них віднімається 60 хв'),
+        ).toBeInTheDocument();
+    });
+
     it('retires a break from today without asking', async () => {
         vi.mocked(doorApi.getBreaks).mockResolvedValue(LIST);
         vi.mocked(doorApi.retireBreak).mockResolvedValue(LIST);

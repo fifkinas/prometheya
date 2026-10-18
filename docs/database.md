@@ -1367,7 +1367,8 @@ from it, and the plant's breaks the day subtracts (`docs/hik-connect.md`, «Пр
     - `days_mask` (Mon = 1 … Sun = 64; `ck_work_breaks_days`: 1–127);
     - `deducted`;
     - `valid_from`, `retired_on` (`ck_work_breaks_retired`: not before `valid_from`).
-  - **Seed.** Six breaks, 70 minutes a day, from 2026-10-18.
+  - **Seed.** Six breaks, 70 minutes a day, from 2026-08-29 (the day the announcements
+    started), so imported history is computed with its breaks.
   - **Retired, never deleted.** Past days were computed with these rows.
 - **`hik_settings.events_since`**: where the poll's watermark starts, NULL by default.
 - **No repair.** All three tables are new, and the column is nullable.

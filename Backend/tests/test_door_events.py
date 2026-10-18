@@ -46,8 +46,17 @@ SKETCH = {
 }
 
 
-def signed(body: bytes) -> dict[str, str]:
-    return {parser.SIGNATURE_HEADER: "sha256=" + parser.sign(SECRET, body)}
+def _now_stamp() -> str:
+    return str(int(now_kyiv().timestamp()))
+
+
+def signed(body: bytes, stamp: str | None = None) -> dict[str, str]:
+    """A push as the portal signs it: the timestamp, a dot, the body."""
+    stamp = stamp or _now_stamp()
+    return {
+        parser.TIMESTAMP_HEADER: stamp,
+        parser.SIGNATURE_HEADER: "sha256=" + parser.push_signature(SECRET, stamp, body),
+    }
 
 
 # ===========================================================================
@@ -96,12 +105,40 @@ class TestParser:
 
     def test_the_signature(self):
         body = b'{"a": 1}'
-        good = parser.sign(SECRET, body)
-        assert parser.signature_ok(SECRET, body, good)
-        assert parser.signature_ok(SECRET, body, "sha256=" + good)
-        assert not parser.signature_ok(SECRET, body, "sha256=" + "0" * 64)
-        assert not parser.signature_ok(SECRET, body, None)
-        assert not parser.signature_ok("", body, good)
+        now = datetime(2026, 10, 19, 7, 52, tzinfo=KYIV_TZ)
+        stamp = str(int(now.timestamp()))
+        good = parser.push_signature(SECRET, stamp, body)
+        assert parser.signature_ok(SECRET, stamp, body, good, now)
+        assert parser.signature_ok(SECRET, stamp, body, "sha256=" + good, now)
+        assert not parser.signature_ok(SECRET, stamp, body, "sha256=" + "0" * 64, now)
+        assert not parser.signature_ok(SECRET, stamp, body, None, now)
+        assert not parser.signature_ok(SECRET, None, body, good, now)
+        assert not parser.signature_ok("", stamp, body, good, now)
+        # The body alone, the old format, is not a push signature any more.
+        assert not parser.signature_ok(SECRET, stamp, body, parser.sign(SECRET, body), now)
+
+    def test_a_stale_or_malformed_timestamp_is_refused(self):
+        body = b'{"a": 1}'
+        now = datetime(2026, 10, 19, 7, 52, tzinfo=KYIV_TZ)
+        old = str(int(now.timestamp()) - parser.TIMESTAMP_SKEW_SECONDS - 1)
+        assert not parser.signature_ok(
+            SECRET, old, body, parser.push_signature(SECRET, old, body), now
+        )
+        for bad in ("", "12a", "1.5", '{"x"', None):
+            assert not parser.timestamp_fresh(bad, now)
+        assert parser.timestamp_fresh(str(int(now.timestamp() * 1000)), now)
+
+    def test_the_handshake_never_signs_a_push(self):
+        # The review's forgery: a JSON body split at a "." handed to the GET as
+        # `timestamp` and `batch`. The pair is refused, and even a value the GET
+        # does sign is under another key.
+        now = datetime(2026, 10, 19, 7, 52, tzinfo=KYIV_TZ)
+        stamp = str(int(now.timestamp()))
+        assert not parser.handshake_ok('{"events": [{"eventTime": "2026-10-19T06', '00"}]}', now)
+        assert not parser.handshake_ok(stamp, 'B"1', now)
+        assert parser.handshake_ok(stamp, "B-1_x", now)
+        answer = parser.verification_answer(SECRET, stamp, "B-1")
+        assert not parser.signature_ok(SECRET, stamp, b"B-1", answer, now)
 
     def test_the_import_key_is_stable(self):
         moment = datetime(2026, 10, 19, 7, 52, tzinfo=KYIV_TZ)
@@ -150,7 +187,9 @@ class TestWebhook:
         body = json.dumps({**SKETCH, "eventId": "SECRET-ECHO"}).encode()
         missing = await client.post(URL, content=body)
         wrong = await client.post(URL, content=body, headers={parser.SIGNATURE_HEADER: "abc"})
-        for response in (missing, wrong):
+        stale_stamp = str(int(now_kyiv().timestamp()) - parser.TIMESTAMP_SKEW_SECONDS - 60)
+        stale = await client.post(URL, content=body, headers=signed(body, stale_stamp))
+        for response in (missing, wrong, stale):
             assert response.status_code == 401
             assert "SECRET-ECHO" not in response.text
 
@@ -206,14 +245,56 @@ class TestWebhook:
 
     async def test_the_verification_get(self, client, monkeypatch):
         monkeypatch.setenv("HIK_WEBHOOK_SECRET", SECRET)
+        stamp = _now_stamp()
         response = await client.get(
-            URL, headers={parser.TIMESTAMP_HEADER: "1760000000", parser.BATCH_HEADER: "B-1"}
+            URL, headers={parser.TIMESTAMP_HEADER: stamp, parser.BATCH_HEADER: "B-1"}
         )
         assert response.status_code == 200
         assert response.headers[parser.SIGNATURE_HEADER] == parser.verification_answer(
-            SECRET, "1760000000", "B-1"
+            SECRET, stamp, "B-1"
         )
         assert (await client.get(URL)).status_code == 401
+        stale = await client.get(
+            URL, headers={parser.TIMESTAMP_HEADER: "1760000000", parser.BATCH_HEADER: "B-1"}
+        )
+        assert stale.status_code == 401
+
+    async def test_a_value_made_by_the_get_is_refused_by_the_post(self, client, db, monkeypatch):
+        # The forgery the review proved on the stack: a 06:00 pass signed by
+        # asking the handshake to sign `<json head>.<json tail>`.
+        monkeypatch.setenv("HIK_WEBHOOK_SECRET", SECRET)
+        body = json.dumps({"events": [{**SKETCH, "eventId": "FORGED-1"}]}).encode()
+        head, tail = body.split(b".", 1)
+        made = await client.get(
+            URL,
+            headers={
+                parser.TIMESTAMP_HEADER: head.decode(),
+                parser.BATCH_HEADER: tail.decode(),
+            },
+        )
+        assert made.status_code == 401
+        assert parser.SIGNATURE_HEADER not in made.headers
+        # Even a value the GET does sign is no push signature.
+        stamp = _now_stamp()
+        answer = (
+            await client.get(
+                URL, headers={parser.TIMESTAMP_HEADER: stamp, parser.BATCH_HEADER: "B-1"}
+            )
+        ).headers[parser.SIGNATURE_HEADER]
+        forged = await client.post(
+            URL,
+            content=b"B-1",
+            headers={parser.TIMESTAMP_HEADER: stamp, parser.SIGNATURE_HEADER: answer},
+        )
+        assert forged.status_code == 401
+        assert await _events(db, external_id="FORGED-1") == []
+
+    async def test_quarantine_answers_503_so_the_portal_retries(self, client, monkeypatch):
+        monkeypatch.setenv("HIK_WEBHOOK_SECRET", SECRET)
+        monkeypatch.setenv("QUARANTINE", "1")
+        body = json.dumps({"events": [{**SKETCH, "eventId": "Q-1"}]}).encode()
+        response = await client.post(URL, content=body, headers=signed(body))
+        assert response.status_code == 503
 
 
 # ===========================================================================
@@ -476,6 +557,29 @@ async def test_the_checks_refuse_with_their_sentence(db, make_worker, sql, name)
     await nested.rollback()
     assert name in str(refusal.value)
     assert CONSTRAINT_MESSAGES[name]
+
+
+@pytest.mark.asyncio
+@pytest.mark.db
+async def test_two_synced_namesakes_link_neither(db, make_worker):
+    # The «ХК-6» review: the name index used to keep whichever came last.
+    first = await make_worker(full_name="Шевченко Олег")
+    second = await make_worker(full_name="Шевченко Олег")
+    db.add(HikPerson(worker_id=first.id, synced_name="Шевченко Олег", hik_code="E9990031"))
+    db.add(HikPerson(worker_id=second.id, synced_name="Шевченко Олег", hik_code="E9990032"))
+    await db.flush()
+    content = _csv(
+        [
+            ["", "Шевченко Олег", "2026-10-19 08:00:00", "Вхід 1", ""],
+            ["", "шевченко олег", "2026-10-19 17:00:00", "Вхід 1", ""],
+        ]
+    )
+    dry = await door_ingest.import_file(db, content, "export.csv", "Тест", dry_run=True)
+    assert (dry.ambiguous, dry.by_name, dry.unknown) == (2, 0, 0)
+    assert "однакові імена: 2 рядки не пов'язано" in dry.message
+    wrote = await door_ingest.import_file(db, content, "export.csv", "Тест", dry_run=False)
+    assert wrote.inserted == 2
+    assert {r.worker_id for r in await _events(db, source="import")} == {None}
 
 
 @pytest.mark.asyncio

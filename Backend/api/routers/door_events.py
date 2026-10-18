@@ -14,7 +14,8 @@ Two routers in one module, because they are one feature:
     `presence_days`.
   - `POST /import` (`MANAGE_SYSTEM`) -- a portal export, a dry run first.
   - `GET /day`, `GET /workers/{id}/days`, `GET /export.xlsx` (`VIEW_ALL_LOGS`,
-    the right of the live attendance board -- decision D9) and `GET /summary`
+    the right of the live attendance board, AND rank 5 -- decision D9) and
+    `GET /summary`
     (`MANAGE_SYSTEM`, the Hik card's line).
 * `breaks_router` under `/api/v1/director/work-breaks`: the list for anybody
   with the panel, add and retire under `MANAGE_SYSTEM`. No DELETE exists.
@@ -43,9 +44,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import door_events as parser
+from core.quarantine import is_quarantined
 from core.ratelimit import RateLimit
-from core.security import Permission, RequirePermission
-from core.timeutils import content_disposition, today_kyiv
+from core.role_registry import SUPERVISOR_RANK
+from core.security import Permission, RequirePermission, RequireRank
+from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import Worker
 from services import door_ingest, presence, presence_export, work_breaks
@@ -58,12 +61,19 @@ WEBHOOK_LIMIT_BYTES = 64 * 1024
 DOSSIER_MAX_DAYS = 366
 DOSSIER_DEFAULT_DAYS = 31
 NOT_CONFIGURED = "Вебхук не налаштовано: на сервері не задано секрет HIK_WEBHOOK_SECRET"
-BAD_SIGNATURE = "Підпис вебхука відсутній або невірний"
+BAD_SIGNATURE = "Підпис вебхука відсутній, невірний або застарілий"
+QUARANTINED = "Резервний сервер (QUARANTINE=1) події прохідної не приймає"
+BAD_HANDSHAKE = "Перевірка вебхука: потрібні свіжий час (цифри) і простий номер пакета"
 TOO_LARGE = "Тіло вебхука завелике — до 64 КБ"
 BAD_DATE = "Невірний формат дати. Очікується РРРР-ММ-ДД"
 
 _webhook_rate = Depends(RateLimit("hik_webhook", limit=600, window=60))
 _view = RequirePermission(Permission.VIEW_ALL_LOGS)
+# The door's reads are rank 5 as well as the right (decision D9; the «ХК-6»
+# review): a foreman (rank 3) and HR (rank 4) hold `view_all_logs` for the
+# attendance board and must not read the plant's door times by it.
+DOOR_REFUSAL = "Прохідну відкривають лише керівник зміни, директор і програміст."
+_door_rank = Depends(RequireRank(SUPERVISOR_RANK, DOOR_REFUSAL))
 _manage = RequirePermission(Permission.MANAGE_SYSTEM)
 
 
@@ -90,16 +100,18 @@ def _day(value: str | None, default: date) -> date:
 async def verify_webhook(request: Request) -> Response:
     """The portal's verification handshake: sign `timestamp.batch` back.
 
-    «за довідником — не підтверджено»: the headers are the sketch's; the
-    answer is the `X-Hook-Signature` header the sketch describes.
+    «за довідником — не підтверджено»: the headers and the format are the
+    sketch's. The answer is under a key derived from the secret, never the
+    push's key, and only for a fresh digit timestamp and a plain batch id --
+    so nothing this GET signs can pass as a pushed body (`core.door_events`).
     """
     secret = _secret()
     if not secret:
         raise HTTPException(status_code=503, detail=NOT_CONFIGURED)
     timestamp = request.headers.get(parser.TIMESTAMP_HEADER, "")
     batch = request.headers.get(parser.BATCH_HEADER, "")
-    if not timestamp or not batch:
-        raise HTTPException(status_code=401, detail=BAD_SIGNATURE)
+    if not parser.handshake_ok(timestamp, batch, now_kyiv()):
+        raise HTTPException(status_code=401, detail=BAD_HANDSHAKE)
     return Response(
         status_code=200,
         headers={parser.SIGNATURE_HEADER: parser.verification_answer(secret, timestamp, batch)},
@@ -130,8 +142,18 @@ async def receive_webhook(
     secret = _secret()
     if not secret:
         raise HTTPException(status_code=503, detail=NOT_CONFIGURED)
+    # The standby box: a push routed here by mistake is answered 503, so the
+    # portal retries it against the live server rather than losing it.
+    if is_quarantined():
+        raise HTTPException(status_code=503, detail=QUARANTINED)
     body = await _capped_body(request)
-    if not parser.signature_ok(secret, body, request.headers.get(parser.SIGNATURE_HEADER)):
+    if not parser.signature_ok(
+        secret,
+        request.headers.get(parser.TIMESTAMP_HEADER),
+        body,
+        request.headers.get(parser.SIGNATURE_HEADER),
+        now_kyiv(),
+    ):
         raise HTTPException(status_code=401, detail=BAD_SIGNATURE)
     decoded: Any
     try:
@@ -183,7 +205,7 @@ async def import_export(
 # ===========================================================================
 
 
-@router.get("/day")
+@router.get("/day", dependencies=[_door_rank])
 async def day_board(
     day: str | None = Query(None, alias="date"),
     db: AsyncSession = Depends(get_db),
@@ -193,7 +215,7 @@ async def day_board(
     return {"status": "success", "data": await presence.day_board(db, _day(day, today_kyiv()))}
 
 
-@router.get("/workers/{worker_id}/days")
+@router.get("/workers/{worker_id}/days", dependencies=[_door_rank])
 async def worker_days(
     worker_id: int,
     date_from: str | None = Query(None),
@@ -213,7 +235,10 @@ async def worker_days(
     return {"status": "success", "data": await presence.worker_days(db, worker_id, since, until)}
 
 
-@router.get("/export.xlsx", dependencies=[Depends(RateLimit("door_export", 30, 600))])
+@router.get(
+    "/export.xlsx",
+    dependencies=[_door_rank, Depends(RateLimit("door_export", 30, 600))],
+)
 async def export_period(
     date_from: str | None = Query(None),
     date_to: str | None = Query(None),

@@ -274,7 +274,7 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                 )}
 
                 {data && rows.length > 0 && (
-                    <div className="overflow-x-auto">
+                    <div className="relative overflow-x-auto">
                         <table className="w-full border-collapse text-sm">
                             <thead>
                                 <tr className="border-b border-line text-left">
@@ -341,7 +341,7 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                         title="Невідомі особи"
                         subtitle="Події з термінала, для яких в ERP немає людини. Коли людину буде пов'язано в Hik-Connect, її події перейдуть до неї самі."
                     />
-                    <div className="mt-3 overflow-x-auto">
+                    <div className="relative mt-3 overflow-x-auto">
                         <table className="w-full border-collapse text-sm">
                             <thead>
                                 <tr className="border-b border-line text-left">

@@ -49,7 +49,6 @@ HEADERS = [
 ]
 WEEKDAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "нд")
 DASH = "—"
-STATUS_WORDS = {presence.AT_WORK: "ще на заводі", presence.NO_EXIT: "виходу немає"}
 
 
 def file_name(date_from: date, date_to: date) -> str:
@@ -150,11 +149,10 @@ def _clock(moment: Any) -> str:
 
 
 def _left(row: PresenceDay) -> str:
+    """«Пішов» as the tab says it: a time only for a closed day, else a dash."""
     if row.last_out is not None and row.status == presence.CLOSED:
         return _clock(row.last_out)
-    if row.last_out is not None:
-        return f"{_clock(row.last_out)} ({STATUS_WORDS.get(row.status, '')})".replace(" ()", "")
-    return STATUS_WORDS.get(row.status, DASH)
+    return DASH
 
 
 def _width(rows: list[list[Any]], col: int) -> int:

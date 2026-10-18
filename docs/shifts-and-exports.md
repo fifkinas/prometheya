@@ -297,7 +297,7 @@ Structural check: `scheduler_service` must not contain a Telegram URL — that w
 
 The terminal's net time (`presence_days.net_minutes`: first pass to last, less the deducted breaks in force that day) is shown beside the foreman's settled mark and **never written into it** (decision D6). No shift, timesheet, export or payment reads `presence_days`: the merge rule in `core/timesheet.py` is still the only thing that decides a paid day. The mark beside the door is read through `consolidate_attendance` with the director's merge rule, from closed and exported shifts only, so a draft never shows as «відм.».
 
-«Прохідна» → «Завантажити Excel» (`GET /api/v1/hik/events/export.xlsx`, `VIEW_ALL_LOGS`, at most 92 days, built in `asyncio.to_thread`) writes one row per person per day that has a pass or a settled mark, eleven columns: «Дата», «День», «ПІБ», «Посада», «Прийшов», «Пішов», «На заводі», «Перерви», «Чисто», «Відмічено» (absence reasons by their labels), «Подій». The file is «Прохідна_{від}_{до}.xlsx» through `content_disposition()`. `tests/test_presence.py`.
+«Прохідна» → «Завантажити Excel» (`GET /api/v1/hik/events/export.xlsx`, `VIEW_ALL_LOGS` and rank ≥ 5, at most 92 days, built in `asyncio.to_thread`) writes one row per person per day that has a pass or a settled mark, eleven columns: «Дата», «День», «ПІБ», «Посада», «Прийшов», «Пішов», «На заводі», «Перерви», «Чисто», «Відмічено» (absence reasons by their labels), «Подій». «Пішов» is the clock only for a closed day and «—» while the person is inside or never left, as the tab says it. The file is «Прохідна_{від}_{до}.xlsx» through `content_disposition()`. `tests/test_presence.py`.
 
 ## Nothing business is deleted («Ш-1», 16.10.2026)
 

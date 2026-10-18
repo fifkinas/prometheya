@@ -151,17 +151,65 @@ def break_rule(row: WorkBreak) -> BreakRule:
     )
 
 
-def _overlap_seconds(lo: datetime, hi: datetime, rule: BreakRule, day: date) -> float:
-    start = datetime.combine(day, rule.starts, tzinfo=KYIV_TZ)
-    end = datetime.combine(day, rule.ends, tzinfo=KYIV_TZ)
+def merged_spans(
+    breaks: Iterable[BreakRule], day: date, *, deducted_only: bool
+) -> list[tuple[time, time]]:
+    """The breaks in force that day as disjoint spans, overlaps and duplicates merged.
+
+    Two rows covering the same minutes (a duplicate, or 12:00–12:40 beside
+    12:30–12:50) take those minutes once: the «ХК-7» review found them taken
+    twice.
+    """
+    spans = sorted(
+        (rule.starts, rule.ends)
+        for rule in breaks
+        if rule.in_force(day) and (rule.deducted or not deducted_only)
+    )
+    merged: list[tuple[time, time]] = []
+    for starts, ends in spans:
+        if merged and starts <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], ends))
+        else:
+            merged.append((starts, ends))
+    return merged
+
+
+def _span_minutes(starts: time, ends: time) -> int:
+    return (ends.hour * 60 + ends.minute) - (starts.hour * 60 + starts.minute)
+
+
+def _overlap_seconds(lo: datetime, hi: datetime, span: tuple[time, time], day: date) -> float:
+    start = datetime.combine(day, span[0], tzinfo=KYIV_TZ)
+    end = datetime.combine(day, span[1], tzinfo=KYIV_TZ)
     return max(0.0, (min(hi, end) - max(lo, start)).total_seconds())
+
+
+def _second_of(moment: datetime) -> datetime:
+    return as_aware(moment).replace(microsecond=0)
+
+
+def dedupe_points(events: Iterable[EventPoint]) -> list[EventPoint]:
+    """One pass per second, in time order.
+
+    The unique key is per door (`source`, `external_id`), so a pass the webhook
+    and the poll both bring -- or an import and the poll -- is two rows. They
+    are one pass: a doubled single pass must stay «виходу немає», not become a
+    closed day of zero minutes. A known direction wins over `unknown`.
+    """
+    by_second: dict[datetime, EventPoint] = {}
+    for event in events:
+        key = _second_of(event.occurred_at)
+        kept = by_second.get(key)
+        if kept is None or (kept.direction == "unknown" and event.direction != "unknown"):
+            by_second[key] = event
+    return [by_second[key] for key in sorted(by_second)]
 
 
 def compute_day(events: Sequence[EventPoint], breaks: Iterable[BreakRule], today: date) -> Day:
     """One person's events of one Kyiv day → the day (design §2). Pure."""
     if not events:
         raise ValueError("a day needs at least one event")
-    ordered = sorted(events, key=lambda e: as_aware(e.occurred_at))
+    ordered = dedupe_points(events)
     first = as_aware(ordered[0].occurred_at)
     day = kyiv_day(first)
     if len(ordered) == 1:
@@ -179,9 +227,8 @@ def compute_day(events: Sequence[EventPoint], breaks: Iterable[BreakRule], today
     last = as_aware(last_event.occurred_at)
     span = int((last - first).total_seconds() // 60)
     seconds = sum(
-        _overlap_seconds(first, last, rule, day)
-        for rule in breaks
-        if rule.deducted and rule.in_force(day)
+        _overlap_seconds(first, last, span, day)
+        for span in merged_spans(breaks, day, deducted_only=True)
     )
     break_minutes = int(seconds // 60)
     status = AT_WORK if day >= today and last_event.direction == "in" else CLOSED
@@ -198,13 +245,13 @@ def compute_day(events: Sequence[EventPoint], breaks: Iterable[BreakRule], today
 
 
 def breaks_of_day(breaks: Iterable[BreakRule], day: date) -> tuple[int, int]:
-    """(all the breaks of that day, the deducted ones) in minutes -- the card's total."""
-    total = deducted = 0
-    for rule in breaks:
-        if rule.in_force(day):
-            total += rule.minutes
-            if rule.deducted:
-                deducted += rule.minutes
+    """(all the breaks of that day, the deducted ones) in minutes -- the card's total.
+
+    Overlaps counted once, as the day's arithmetic counts them.
+    """
+    rules = list(breaks)
+    total = sum(_span_minutes(*span) for span in merged_spans(rules, day, deducted_only=False))
+    deducted = sum(_span_minutes(*span) for span in merged_spans(rules, day, deducted_only=True))
     return total, deducted
 
 
@@ -450,6 +497,7 @@ async def day_board(db: AsyncSession, day: date) -> dict[str, Any]:
 
     start, end = _bounds(day, day)
     events_by: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    seen: set[tuple[int, datetime]] = set()
     if presence:
         rows = await db.execute(
             select(DoorEvent)
@@ -462,7 +510,13 @@ async def day_board(db: AsyncSession, day: date) -> dict[str, Any]:
             .order_by(DoorEvent.occurred_at, DoorEvent.id)
         )
         for event in rows.scalars():
-            bucket = events_by[int(event.worker_id or 0)]
+            worker_key = int(event.worker_id or 0)
+            # The same pass by two doors is listed once, as the day counts it.
+            moment = (worker_key, _second_of(event.occurred_at))
+            if moment in seen:
+                continue
+            seen.add(moment)
+            bucket = events_by[worker_key]
             if len(bucket) < EVENTS_PER_ROW:
                 bucket.append(
                     {

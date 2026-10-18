@@ -74,7 +74,7 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 | GET | `/api/v1/public/shifts/live` | The shop-floor TV, 120 / min |
 | GET | `/api/v1/public/quality/today` | The shop-floor TV, 120 / min |
 | GET | `/api/v1/public/production-today` | The shop-floor TV, 120 / min |
-| GET, POST | `/api/v1/hik/events/webhook` | The portal's event push («ХК-6»): no cookie can come from the cloud, so the door is the HMAC-SHA256 of the raw body under `HIK_WEBHOOK_SECRET` in constant time — 503 unset, 401 wrong, 413 past 64 KB, 600 / min per address; writes `door_events` only (`docs/hik-connect.md`) |
+| GET, POST | `/api/v1/hik/events/webhook` | The portal's event push («ХК-6»): no cookie can come from the cloud, so the door is the HMAC-SHA256 of `timestamp.body` under `HIK_WEBHOOK_SECRET` in constant time, the timestamp within ±5 min; the GET handshake signs under the derived key `HMAC(secret, "verify")` and only a digit timestamp with a plain batch id — 503 unset or `QUARANTINE=1`, 401 wrong or stale, 413 past 64 KB, 600 / min per address; writes `door_events` only (`docs/hik-connect.md`) |
 | GET | `/` | Liveness |
 | GET | `/health` | Database, Redis and scheduler state for the deploy gate |
 

@@ -77,6 +77,7 @@ const ImportResultSchema = z.object({
     rows: z.number(),
     unknown: z.number(),
     by_name: z.number(),
+    ambiguous: z.number(),
     unreadable: z.number(),
     existing: z.number(),
     inserted: z.number(),

@@ -775,21 +775,27 @@ gated instead by `HIK_WEBHOOK_SECRET`, the one variable the batch added to `.env
 
 - **No secret.** 503 «Вебхук не налаштовано: на сервері не задано секрет HIK_WEBHOOK_SECRET». An
   empty secret never verifies anything.
-- **The signature.** `X-Hook-Signature` must carry HMAC-SHA256 of the **raw** body under the
-  secret, with or without `sha256=`. It is compared with `hmac.compare_digest`. Otherwise 401.
+- **The signature.** `X-Hook-Signature` must carry HMAC-SHA256 of `X-Hook-Timestamp` + `.` +
+  the **raw** body under the secret, with or without `sha256=`. It is compared with
+  `hmac.compare_digest`. The timestamp is digits and within ±5 minutes of now, so a captured push
+  is worthless five minutes later. Otherwise 401.
+- **The standby.** With `QUARANTINE=1` the push answers 503, so the portal retries it elsewhere.
 - **The body.** Read only up to 64 KB, else 413. A stored payload is bounded to 4 KB with its
   images stripped.
 - **Rate.** `RateLimit("hik_webhook", 600, 60)` per address.
 - **What it can do.** Insert rows into `door_events` and recompute those people's days, nothing
   else. It cannot change a mark, a person or a right.
 - **Verification.** `GET` on the same path answers the portal's verification by signing
-  `timestamp.batch_id` with the same secret, so the secret never travels.
+  `timestamp.batch_id` under `HMAC(secret, "verify")` — a key no push is ever checked against —
+  and only for a fresh digit timestamp and a batch id of `[A-Za-z0-9_-]{1,64}`. The review
+  (18.10.2026) proved the old GET, which signed any pair with the push key, a signing oracle: a
+  JSON body split at its first `.` came back as a valid push signature.
 
 The other door routes take the cookie as usual:
 
 | Route | Right |
 |---|---|
-| the day, a person's days, the Excel | `VIEW_ALL_LOGS` |
+| the day, a person's days, the Excel | `VIEW_ALL_LOGS` **and** rank ≥ 5 (`RequireRank(SUPERVISOR_RANK)`): «Прохідну відкривають лише керівник зміни, директор і програміст.» — `sub_admin` (3) and `hr` (4) hold the right and are refused |
 | the import, the summary on «Система» | `MANAGE_SYSTEM` |
 | reading the breaks | `ACCESS_CONTROL_PANEL` |
 | changing the breaks | `MANAGE_SYSTEM` |

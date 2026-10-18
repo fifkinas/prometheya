@@ -375,3 +375,124 @@ class TestExcel:
         worker = await make_worker()
         response = await client.get("/api/v1/hik/events/day", headers=auth_cookie(worker))
         assert response.status_code == 403
+
+
+# ===========================================================================
+# The review's fixes («ХК-6/7» review, 18.10.2026)
+# ===========================================================================
+
+
+class TestReviewPure:
+    def test_one_pass_by_two_doors_stays_one_pass(self):
+        # The webhook and the poll both bring 07:52:11: still «виходу немає».
+        twice = [EventPoint(at(7, 52), "in"), EventPoint(at(7, 52) + timedelta(microseconds=5))]
+        day = compute_day(twice, [], TODAY)
+        assert day.events_count == 1
+        assert day.status == NO_EXIT
+        assert day.last_out is None
+
+    def test_a_doubled_pair_counts_two_passes(self):
+        points = [
+            EventPoint(at(8)),
+            EventPoint(at(8), "in"),
+            EventPoint(at(17)),
+            EventPoint(at(17)),
+        ]
+        day = compute_day(points, [], TODAY)
+        assert (day.events_count, day.span_minutes, day.status) == (2, 9 * 60, CLOSED)
+
+    def test_overlapping_and_duplicate_breaks_are_taken_once(self):
+        rules = [
+            lunch(),
+            lunch(),
+            BreakRule(starts=time(13, 0), ends=time(13, 30)),
+        ]
+        day = compute_day([EventPoint(at(8)), EventPoint(at(17))], rules, TODAY)
+        # 12:30–13:30 merged: 60 minutes, not 45 + 45 + 30.
+        assert day.break_minutes == 60
+        assert presence.breaks_of_day(rules, DAY) == (60, 60)
+
+    def test_an_instant_near_kyiv_midnight_lands_on_its_kyiv_day(self):
+        from datetime import UTC
+
+        before = datetime(2026, 10, 19, 20, 59, 30, tzinfo=UTC)  # 23:59:30 in Kyiv
+        after = datetime(2026, 10, 19, 21, 0, 30, tzinfo=UTC)  # 00:00:30 in Kyiv
+        assert presence.kyiv_day(before) == date(2026, 10, 19)
+        assert presence.kyiv_day(after) == date(2026, 10, 20)
+
+
+@pytest.mark.asyncio
+@pytest.mark.db
+class TestReviewDatabase:
+    async def test_the_same_pass_from_two_sources_is_one_pass_on_the_tab(self, db, make_worker):
+        worker = await make_worker()
+        await _event(db, worker, at(7, 52), "in", source="webhook", external_id="EV-1")
+        await _event(db, worker, at(7, 52), "in", source="poll", external_id="EV-1")
+        await presence.recompute_days(db, [(worker.id, DAY)])
+        row = await _day_row(db, worker.id, DAY)
+        assert row is not None
+        assert (row.events_count, row.last_out) == (1, None)
+        assert row.status != CLOSED
+        board = await presence.day_board(db, DAY)
+        mine = next(r for r in board["rows"] if r["worker_id"] == worker.id)
+        assert len(mine["events"]) == 1
+        assert mine["presence"]["events_count"] == 1
+
+    async def test_events_either_side_of_kyiv_midnight_make_two_days(self, db, make_worker):
+        from datetime import UTC
+
+        worker = await make_worker()
+        await _event(db, worker, datetime(2026, 10, 19, 20, 59, 30, tzinfo=UTC))
+        await _event(db, worker, datetime(2026, 10, 19, 21, 0, 30, tzinfo=UTC))
+        await presence.recompute_days(db, [(worker.id, DAY), (worker.id, DAY + timedelta(days=1))])
+        late = await _day_row(db, worker.id, DAY)
+        early = await _day_row(db, worker.id, DAY + timedelta(days=1))
+        assert late is not None and early is not None
+        assert (late.events_count, early.events_count) == (1, 1)
+
+    async def test_the_excel_says_a_dash_while_the_person_is_inside(self, db, make_worker):
+        worker = await make_worker(full_name="Всередині Тест")
+        today = today_kyiv()
+        moment = datetime.combine(today, time(7, 52), tzinfo=KYIV_TZ)
+        await _event(db, worker, moment, "in")
+        await _event(db, worker, moment + timedelta(minutes=13), "in")
+        await presence.recompute_days(db, [(worker.id, today)])
+        row = await _day_row(db, worker.id, today)
+        assert row is not None and row.status == AT_WORK
+        sheet = openpyxl.load_workbook(await presence_export.workbook(db, today, today, "Тест"))[
+            "Прохідна"
+        ]
+        mine = next(r for r in sheet.iter_rows(min_row=3) if r[2].value == "Всередині Тест")
+        assert mine[5].value == "—"
+
+    @pytest.mark.parametrize("role", ["sub_admin", "hr"])
+    async def test_the_right_alone_below_rank_5_is_refused(
+        self, client, make_worker, auth_cookie, role
+    ):
+        viewer = await make_worker(role=role)
+        headers = auth_cookie(viewer)
+        for path, params in (
+            ("/api/v1/hik/events/day", {}),
+            (f"/api/v1/hik/events/workers/{viewer.id}/days", {}),
+            (
+                "/api/v1/hik/events/export.xlsx",
+                {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()},
+            ),
+        ):
+            response = await client.get(path, params=params, headers=headers)
+            assert response.status_code == 403, (role, path)
+            assert response.json()["detail"].startswith("Прохідну відкривають")
+
+    async def test_rank_5_with_the_right_reads_the_door(self, client, make_worker, auth_cookie):
+        lead = await make_worker(role="shift_lead")
+        headers = auth_cookie(lead)
+        for path, params in (
+            ("/api/v1/hik/events/day", {}),
+            (f"/api/v1/hik/events/workers/{lead.id}/days", {}),
+            (
+                "/api/v1/hik/events/export.xlsx",
+                {"date_from": DAY.isoformat(), "date_to": DAY.isoformat()},
+            ),
+        ):
+            response = await client.get(path, params=params, headers=headers)
+            assert response.status_code == 200, path

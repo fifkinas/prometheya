@@ -59,6 +59,7 @@ const PREVIEW: DoorImportResult = {
     rows: 12,
     unknown: 1,
     by_name: 0,
+    ambiguous: 0,
     unreadable: 0,
     existing: 2,
     inserted: 0,
@@ -108,6 +109,20 @@ describe('DoorTab («ХК-6»)', () => {
 
         expect(screen.getByText('Невідомі особи')).toBeInTheDocument();
         expect(screen.getByText('P-77')).toBeInTheDocument();
+    });
+
+    it('keeps every table inside its scrolling box at 375 px', async () => {
+        // The review: the sr-only header is absolutely positioned, so a wrapper
+        // without `relative` let it escape and widen the page.
+        vi.mocked(doorApi.getDay).mockResolvedValue(DAY);
+        renderTab();
+        const tables = await screen.findAllByRole('table');
+        expect(tables).toHaveLength(2);
+        for (const table of tables) {
+            const box = table.parentElement!;
+            expect(box).toHaveClass('relative');
+            expect(box).toHaveClass('overflow-x-auto');
+        }
     });
 
     it('says an empty day in words', async () => {

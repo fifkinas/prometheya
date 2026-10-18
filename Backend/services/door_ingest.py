@@ -83,6 +83,9 @@ class PersonIndex:
     by_person_id: dict[str, int] = field(default_factory=dict)
     by_code: dict[str, int] = field(default_factory=dict)
     by_name: dict[str, int] = field(default_factory=dict)
+    # A name two synced people share names neither (the «ХК-6» review: the
+    # last one read used to take every row).
+    ambiguous_names: set[str] = field(default_factory=set)
     worker_ids: set[int] = field(default_factory=set)
 
     def by_id(self, value: str | None) -> int | None:
@@ -112,7 +115,14 @@ async def person_index(db: AsyncSession) -> PersonIndex:
         if code:
             index.by_code[code] = int(worker_id)
         if name:
-            index.by_name[name_sort_key(name)] = int(worker_id)
+            key = name_sort_key(name)
+            held = index.by_name.get(key)
+            if held is not None and held != int(worker_id):
+                index.ambiguous_names.add(key)
+            else:
+                index.by_name[key] = int(worker_id)
+    for key in index.ambiguous_names:
+        index.by_name.pop(key, None)
     index.worker_ids = {int(w) for w in (await db.execute(select(Worker.id))).scalars()}
     return index
 
@@ -488,6 +498,7 @@ class ImportResult:
     rows: int = 0
     unknown: int = 0
     by_name: int = 0
+    ambiguous: int = 0
     unreadable: int = 0
     existing: int = 0
     inserted: int = 0
@@ -503,6 +514,8 @@ class ImportResult:
             line += f", без часу події {self.unreadable}"
         if self.by_name:
             line += f"; за ім'ям впізнано {self.by_name} — перевірте"
+        if self.ambiguous:
+            line += f"; однакові імена: {self.ambiguous} {plural(self.ambiguous, 'рядок', 'рядки', 'рядків')} не пов'язано"
         if not self.dry_run:
             line += f"; додано {self.inserted}"
         return line
@@ -512,6 +525,7 @@ class ImportResult:
             "rows": self.rows,
             "unknown": self.unknown,
             "by_name": self.by_name,
+            "ambiguous": self.ambiguous,
             "unreadable": self.unreadable,
             "existing": self.existing,
             "inserted": self.inserted,
@@ -520,16 +534,25 @@ class ImportResult:
         }
 
 
-def _match(index: PersonIndex, row: ImportRow) -> tuple[int | None, bool]:
-    """(worker, by name?) -- the id first, then the synced name exactly."""
+MATCH_ID = "id"
+MATCH_NAME = "name"
+MATCH_AMBIGUOUS = "ambiguous"
+MATCH_NONE = "none"
+
+
+def _match(index: PersonIndex, row: ImportRow) -> tuple[int | None, str]:
+    """(worker, how) -- the id first, then the synced name exactly, if only one has it."""
     found = index.by_id(row.event.hik_person_id)
     if found is not None:
-        return found, False
+        return found, MATCH_ID
     if row.name:
-        named = index.by_name.get(name_sort_key(row.name))
+        key = name_sort_key(row.name)
+        if key in index.ambiguous_names:
+            return None, MATCH_AMBIGUOUS
+        named = index.by_name.get(key)
         if named is not None:
-            return named, True
-    return None, False
+            return named, MATCH_NAME
+    return None, MATCH_NONE
 
 
 async def _existing(db: AsyncSession, keys: Sequence[str]) -> int:
@@ -568,10 +591,12 @@ async def import_file(
             result.unreadable += 1
             pairs.append((row.event, None))
             continue
-        worker_id, by_name = _match(index, row)
-        if worker_id is None:
+        worker_id, how = _match(index, row)
+        if how == MATCH_AMBIGUOUS:
+            result.ambiguous += 1
+        elif worker_id is None:
             result.unknown += 1
-        elif by_name:
+        elif how == MATCH_NAME:
             result.by_name += 1
         pairs.append((row.event, worker_id))
     keys = list(dict.fromkeys(natural_key(e) for e, _ in pairs))

@@ -35,7 +35,7 @@ async def _journal(db) -> list[str]:
 
 async def test_the_seed_is_the_six_announced_breaks(db):
     listing = await work_breaks.list_breaks(db)
-    seeded = [b for b in listing["breaks"] if b["valid_from"] == "2026-10-18"]
+    seeded = [b for b in listing["breaks"] if b["valid_from"] == "2026-08-29"]
     assert [(b["starts"], b["ends"], b["name"]) for b in seeded] == [
         ("10:20", "10:25", "Перерва"),
         ("11:20", "11:25", "Перерва"),
@@ -155,3 +155,49 @@ async def test_the_checks_refuse_with_their_sentence(db, sql, name):
 )
 def test_the_days_label(mask, label):
     assert work_breaks.days_label(mask) == label
+
+
+async def test_a_break_retired_today_leaves_yesterdays_day_alone(
+    client, db, make_worker, auth_cookie
+):
+    # The «ХК-7» review: retiring the lunch from today must not rewrite the
+    # day already lived, which was computed with the lunch taken.
+    from datetime import datetime, time
+
+    from core.timeutils import KYIV_TZ
+    from database.models import DoorEvent, PresenceDay
+    from services import presence
+
+    director = await make_worker(role="super_admin")
+    worker = await make_worker()
+    yesterday = today_kyiv() - timedelta(days=1)
+    for hour in (8, 17):
+        db.add(
+            DoorEvent(
+                source="manual",
+                external_id=f"y-{worker.id}-{hour}",
+                occurred_at=datetime.combine(yesterday, time(hour), tzinfo=KYIV_TZ),
+                worker_id=worker.id,
+            )
+        )
+    await db.flush()
+    await presence.recompute_days(db, [(worker.id, yesterday)])
+
+    async def stored() -> tuple[int | None, int | None]:
+        row = (
+            await db.execute(
+                select(PresenceDay)
+                .where(PresenceDay.worker_id == worker.id, PresenceDay.day == yesterday)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        return row.break_minutes, row.net_minutes
+
+    before = await stored()
+    assert before == (70, 9 * 60 - 70)
+    lunch = (
+        await db.execute(select(WorkBreak).where(WorkBreak.starts == time(12, 30)))
+    ).scalar_one()
+    retired = await client.post(f"{URL}/{lunch.id}/retire", json={}, headers=auth_cookie(director))
+    assert retired.status_code == 200
+    assert await stored() == before

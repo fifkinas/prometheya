@@ -39,7 +39,8 @@ and the plant's breaks counted). Three tables and one column:
     one), `ck_work_breaks_retired` (retired on or after the start). Seeded with
     the six breaks the announcements already speak (`c4e1b9d70f52`): five
     five-minute ones and the 45-minute lunch, every day, all deducted, in force
-    from 18.10.2026.
+    from 29.08.2026, the day the announcements started -- so a portal export
+    of older days is imported with its breaks taken (the «ХК-7» review).
   * **`hik_settings.events_since`** -- the poll's watermark: the newest event
     ingested minus ten minutes of overlap.
 
@@ -82,8 +83,9 @@ SPAN_CHECK = "ends > starts"
 DAYS_CHECK = "days_mask BETWEEN 1 AND 127"
 RETIRED_CHECK = "retired_on IS NULL OR retired_on >= valid_from"
 
-# The day the dictionary starts: the migration's own date.
-SEED_FROM = date(2026, 10, 18)
+# The day the dictionary starts: the day the announcements started speaking
+# these breaks on the floor (the audio cutover, 29.08.2026).
+SEED_FROM = date(2026, 8, 29)
 EVERY_DAY = 127
 # The six breaks of `c4e1b9d70f52_shop_floor_sound.py:48-62`, 70 minutes a day.
 SEED_BREAKS: list[tuple[str, time, time]] = [

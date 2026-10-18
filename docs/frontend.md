@@ -1001,7 +1001,7 @@ dictionary the door's net time subtracts.
 
 - **The list.** The current breaks are sorted by start, one line each: «10:20–10:25 · Перерва ·
   щодня · віднімається». Under them is the server's total: «Перерв на день: 70 хв, з них
-  віднімається 70 хв».
+  віднімається 70 хв» — in minutes exactly, never «1 г 10 хв»; overlapping rows count once.
 - **The add form.** A name, from and to (`type="time"`), seven weekday toggles (`aria-pressed`,
   Mon = bit 0 of `days_mask`) and the switch «Віднімається з робочого часу».
   - The button «Додати з {сьогодні}» is disabled with its reason printed beside it.
