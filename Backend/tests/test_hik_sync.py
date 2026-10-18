@@ -41,7 +41,7 @@ from database.models import (
     WorkerJournalEntry,
     WorkerPhoto,
 )
-from services import employment_dates, hik_api, hik_sync
+from services import employment_dates, hik_sync
 from services.hik_gateway import HikGateway, HttpHikGateway
 from services.hik_types import UNCERTAIN_WRITE
 
@@ -90,15 +90,6 @@ def alerts(monkeypatch):
 
     monkeypatch.setattr(hik_sync, "_alert_management", record)
     return sent
-
-
-@pytest.fixture(autouse=True)
-def the_way_is_known(monkeypatch):
-    """The suite runs as after the probe: the read side says who carries a period.
-
-    The state before it -- every revoke `pending` -- has tests of its own.
-    """
-    monkeypatch.setattr(hik_api, "REVOKE_WAY_KNOWN", True)
 
 
 @pytest.fixture
@@ -1345,19 +1336,15 @@ async def test_a_revoke_still_pending_still_lets_the_hires_in(db, hire, portal):
     assert (rows[ivan.code].status, rows[olena.code].status) == ("active", "active")
 
 
-@pytest.mark.parametrize("unknown", ["before_the_probe", "a_list_without_periods"])
-async def test_until_the_way_is_known_a_leaver_waits_pending_never_revoked(
-    db, hire, monkeypatch, unknown
-):
-    """Amendment I, H-2: nobody can yet say which way takes the door -- `pending`
-    with «спосіб визначить проба», never a guessed `revoked`, never `failed`."""
+async def test_until_the_way_is_known_a_leaver_waits_pending_never_revoked(db, hire):
+    """Amendment I, H-2: a list that cannot say whether a person carries a period
+    leaves nobody able to say which way takes the door -- `pending` with
+    «спосіб визначить проба», never a guessed `revoked`, never `failed`."""
     await switch_on(db, archive=True)
-    portal = FakeHikGateway(validity_reported=unknown != "a_list_without_periods")
+    portal = FakeHikGateway(validity_reported=False)
     olena = await hire("Коваленко Олена Петрівна")
     await hik_sync.reconcile(db, portal)
     await edit_worker(db, olena.id, archived_at=now_kyiv())
-    if unknown == "before_the_probe":
-        monkeypatch.setattr(hik_api, "REVOKE_WAY_KNOWN", False)
     written = portal.writes()
 
     result = await hik_sync.preview(db, portal)

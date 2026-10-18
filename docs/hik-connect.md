@@ -12,8 +12,9 @@ save, a role change or a photo save, the reconciler (`Backend/services/hik_sync.
 - their face follows the ERP photo;
 - a person who should not walk in any more loses the door, and nobody is ever deleted.
 
-The API contract lives in `Backend/services/hik_api.py` alone. Until «ХК-2» fills it from the
-guide, every operation except the token call raises `HikContractPending`. Written for «ХК-1»
+The API contract lives in `Backend/services/hik_api.py` alone. The token call and the three
+lists are wired (the lists unverified, below); until «ХК-2b» fills the rest from the guide, every
+write and the face read raise `HikContractPending`. Written for «ХК-1»
 (17.10.2026); «ХК-5» completes this page: the setup, the card, the bulk import by Excel + ZIP,
 the faults.
 
@@ -32,10 +33,10 @@ The design's §8. Each rule is held in the code, and a test shows it.
   not a way either: under a department's level it takes nothing away
   (`test_a_personal_level_is_never_a_way_to_take_the_door`). A personal level the list shows on
   somebody is recorded on the row (`hik_persons.access_level_id`, observed, never set).
-- **It never calls a door taken before it knows how.** Until the read side reports whether a
-  person carries an effective period (`hik_api.REVOKE_WAY_KNOWN`, the probe), a leaver's row stays
-  `pending` with «спосіб визначить проба» and the card counts them — never `revoked` on a guess,
-  never `failed` for a way nobody looked for.
+- **It never calls a door taken before it knows how.** Until the person list says whether a
+  person carries an effective period (`PortalPerson.has_validity`), a leaver's row stays `pending`
+  with «спосіб визначить проба» and the card counts them — never `revoked` on a guess, never
+  `failed` for a way nobody looked for.
 - **Every taken door is checked again.** Each run reads the list and puts a `revoked` person found
   back in a level-bearing department with an open period to `pending`, with «Hik-Connect: доступ
   знову відкрито порталом — знімаю (ПІБ)», and takes the door again in the same run.
@@ -75,3 +76,40 @@ The design's §8. Each rule is held in the code, and a test shows it.
   `https://` is refused before the token is sent there.
 - **The suite never reaches the Hik cloud.** The plant's keys are in the container's `.env`.
   `conftest.no_outbound_hik` hands every test the in-memory portal `tests/hik_fake.py`.
+
+## The read side — unverified until the probe
+
+«ХК-2a» (18.10.2026) wired the three lists the reconciler reads, from a third-party reference
+that answered 403 at census time (`hcc_openapi_sketch_1018.md`). **None of it is read from the
+guide**; every docstring in `hik_api.py` says `[third-party, unverified — confirm against the
+guide]`, and the tests on these shapes are marked `hk2b`.
+
+| Operation | Request | What the reconciler needs from the answer |
+|---|---|---|
+| `list_departments` | `POST /api/hccgw/person/v1/groups/search`, `{pageNo, pageSize}` | each department's id, name and the access level it carries — the gate before any add |
+| `list_access_levels` | `POST /api/hccgw/acspm/v1/accesslevel/list`, `{pageNo, pageSize}` | the level's name for the card and the journal |
+| `list_persons` | `POST /api/hccgw/person/v1/persons/search`, `{pageNo, pageSize}`, paged | id, code, name, face, department, and whether the record carries period fields |
+
+- The answer is read defensively: rows under `data.list` / `data.records` / `data.persons` and
+  alike, ids as `personId` / `personCode` / `groupId` and alike. The key sets are logged at
+  DEBUG — keys only, never a value.
+- A shape none of the readers knows is `HikContractPending("list_persons: keys seen […]")`. A
+  refused path is the portal's refusal, «path unknown» — never a guessed variant.
+- Pages go by the answer's total, else until a short page; a portal that pages by fewer rows than
+  asked, or more than 50 pages, stops as pending rather than come back short.
+- A period field present on a person record (`beginTime` / `endTime` or alike) makes the
+  period the first way to take that person's door; absent, the move to «Архів».
+
+**The probe**, read-only, at the owner's hand on the plant (the keys are in the plant's `.env`):
+
+```
+docker compose cp scripts/hik_probe.py backend:/app/
+docker compose exec -T -w /app backend python hik_probe.py
+```
+
+It prints the token line («token: ok, areaDomain: …, expires in …», never the token), the
+departments with their level, the levels, the persons count with how many carry period fields
+and a department, the first five persons, and that access events have no known read-only path.
+A refused path prints «path unknown: <op>» and the next step runs; the exit code is 1 when any
+step failed. Its paste decides whether the read side is confirmed — the dry run from the card
+(«ХК-3») over the real portal comes after it.

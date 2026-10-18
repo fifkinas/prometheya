@@ -53,7 +53,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 import httpx
 
@@ -86,11 +86,14 @@ __all__ = [
     "HikRefused",
     "HikUncertain",
     "HttpHikGateway",
+    "KeyCheck",
     "PortalDepartment",
     "PortalPerson",
 ]
 
 TOKEN_KEY = "hik:token"  # noqa: S105 — a Redis key name, not a secret
+
+T = TypeVar("T")
 
 # Three attempts, as `TG_MAX_ATTEMPTS`: the portal is reached over the same
 # plant uplink that blinks.
@@ -178,6 +181,15 @@ class _Token:
     domain: str
 
 
+@dataclass(frozen=True)
+class KeyCheck:
+    """What a fresh token says that is safe to print: where later calls go and
+    how long the token lives (None when `expireTime` is unreadable)."""
+
+    domain: str
+    expires_in: int | None
+
+
 class HttpHikGateway:
     """The portal over HTTPS. One instance per reconcile; nothing is kept between them
     but the token in Redis."""
@@ -194,6 +206,7 @@ class HttpHikGateway:
         self._last_start = 0.0
         # Every token this instance has held, for `_scrub`.
         self._tokens: set[str] = set()
+        self._expires_in: int | None = None
 
     # ---- the plumbing -----------------------------------------------------
 
@@ -301,6 +314,7 @@ class HttpHikGateway:
             access_token=answer.access_token,
             domain=hik_api.domain_url(answer.area_domain, self._base),
         )
+        self._expires_in = hik_api.seconds_left(answer.expire_time, time.time())
         ttl = hik_api.token_ttl(answer.expire_time, time.time())
         await redis_client.set(
             TOKEN_KEY,
@@ -349,22 +363,41 @@ class HttpHikGateway:
 
     # ---- the vocabulary -----------------------------------------------------
 
-    async def list_departments(self) -> list[PortalDepartment]:
-        return hik_api.parse_departments(await self._call(hik_api.list_departments_call))
+    async def _pages(
+        self,
+        operation: str,
+        build: Callable[[int], hik_api.ApiCall],
+        parse: Callable[[Any], list[T]],
+    ) -> list[T]:
+        """Every page of one list, read in order: the reconciler diffs the whole set.
 
-    async def list_access_levels(self) -> list[HikCatalogItem]:
-        return hik_api.parse_access_levels(await self._call(hik_api.list_access_levels_call))
-
-    async def list_persons(self) -> list[PortalPerson]:
-        """Every page, in one list: the reconciler diffs the whole set at once."""
-        persons: list[PortalPerson] = []
+        A refusal the contract reads out of a 200 (`errorCode`) carries the
+        portal's sentence too, so it is scrubbed like one out of a 4xx.
+        """
+        rows: list[T] = []
         page: int | None = 1
         while page is not None:
             current = page
-            body = await self._call(functools.partial(hik_api.list_persons_call, current))
-            persons.extend(hik_api.parse_persons(body))
-            page = hik_api.next_page(body, current)
-        return persons
+            body = await self._call(functools.partial(build, current))
+            try:
+                rows.extend(parse(body))
+                page = hik_api.next_page(body, current, operation=operation)
+            except HikRefused as e:
+                raise HikRefused(e.code, self._scrub(e.message)) from None
+        return rows
+
+    async def list_departments(self) -> list[PortalDepartment]:
+        return await self._pages(
+            "list_departments", hik_api.list_departments_call, hik_api.parse_departments
+        )
+
+    async def list_access_levels(self) -> list[HikCatalogItem]:
+        return await self._pages(
+            "list_access_levels", hik_api.list_access_levels_call, hik_api.parse_access_levels
+        )
+
+    async def list_persons(self) -> list[PortalPerson]:
+        return await self._pages("list_persons", hik_api.list_persons_call, hik_api.parse_persons)
 
     async def add_person(
         self,
@@ -421,15 +454,16 @@ class HttpHikGateway:
         body = await self._call(lambda: hik_api.face_state_call(ref.code, ref.person_id))
         return hik_api.parse_face_state(body)
 
-    async def check_keys(self) -> None:
+    async def check_keys(self) -> KeyCheck:
         """Fetch a token and nothing else: whether the keys are accepted.
 
-        The one call that is real today, for the card's «Перевірити ключ» and for
-        «ХК-2»'s probe. Quarantine refuses it like any other.
+        For the card's «Перевірити ключ» and the probe's first line: the domain
+        and the lifetime, never the token. Quarantine refuses it like any other.
         """
         refuse_in_quarantine(QUARANTINE_WHAT)
         await redis_client.delete(TOKEN_KEY)
-        await self._fresh_token()
+        token = await self._fresh_token()
+        return KeyCheck(domain=token.domain, expires_in=self._expires_in)
 
 
 def _decoded(response: httpx.Response) -> Any:

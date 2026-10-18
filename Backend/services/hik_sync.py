@@ -506,10 +506,12 @@ def _way_words(run: "_Run", way: str) -> str:
 def _way_known(portal_person: PortalPerson) -> bool:
     """Whether the read side has said if this person carries an effective period.
 
-    Until it has, nobody can say which way takes the door, and the row waits
-    `pending` rather than being recorded `revoked` on a guess (amendment I, H-2).
+    A runtime fact of each person read («ХК-2a»): the list either carried the
+    period fields or did not. A list that cannot say leaves `has_validity` None,
+    and the row waits `pending` rather than being recorded `revoked` on a guess
+    (amendment I, H-2).
     """
-    return hik_api.REVOKE_WAY_KNOWN and portal_person.has_validity is not None
+    return portal_person.has_validity is not None
 
 
 def _door_open(run: "_Run", portal_person: PortalPerson, today: date) -> bool:

@@ -18,20 +18,27 @@ the repository should need to change for it.
     here costs one refused call and a red card, never a wrong write.
   * The unit of `expireTime` is not stated anywhere readable **[unverified]**,
     so `token_ttl` reads it by magnitude and falls back to an hour.
-  * Every person, department, access-level and face operation is **not public**:
-    the guide (V2.13.0, 356 pages) is behind the account login. Each of them
-    raises `HikContractPending` with its own name. A guessed endpoint is worse
-    than a typed refusal: a wrong path that happened to answer 200 would be a
-    write nobody can see, into a system that opens a door.
+  * The three lists -- departments, access levels, persons («ХК-2a») -- are
+    **[third-party, unverified]**: paths from a third-party reference that
+    could not be opened, field names read defensively, every key set logged
+    at DEBUG. A read cannot open a door, so a wrong guess costs a refusal the
+    probe (`scripts/hik_probe.py`) prints as «path unknown», never a write.
+  * Every write and the face read are **not public**: the guide (V2.13.0, 356
+    pages) is behind the account login. Each of them raises
+    `HikContractPending` with its own name until «ХК-2b». A guessed endpoint is
+    worse than a typed refusal: a wrong path that happened to answer 200 would
+    be a write nobody can see, into a system that opens a door.
 
-No HTTP here and no I/O: a request is a value (`ApiCall`), an answer is a
-dictionary the gateway already decoded.
+No HTTP here: a request is a value (`ApiCall`), an answer is a dictionary the
+gateway already decoded. The one side effect is the DEBUG line of key names.
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
+from core.logger import logger
+from core.timeutils import KYIV_TZ, to_kyiv
 from services.hik_types import (
     HikAuthError,
     HikCatalogItem,
@@ -110,27 +117,35 @@ def parse_token(body: Any) -> TokenAnswer:
     )
 
 
-def token_ttl(expire_time: Any, now_epoch: float) -> int:
-    """How long to keep a token, in seconds, from whatever `expireTime` holds.
+def seconds_left(expire_time: Any, now_epoch: float) -> int | None:
+    """What `expireTime` says is left of the token, in seconds, or None.
 
     [unverified] unit, so read by magnitude: past 10^12 it is epoch
     milliseconds, past 10^9 epoch seconds, anything smaller a lifetime in
-    seconds. Unreadable, or already over: `FALLBACK_TTL_SECONDS`.
+    seconds. None when it cannot be read or is already over.
     """
+    if isinstance(expire_time, bool):
+        return None
     try:
         value = float(expire_time)
     except (TypeError, ValueError):
-        return FALLBACK_TTL_SECONDS
+        return None
     if value > 1e12:
         remaining = value / 1000 - now_epoch
     elif value > 1e9:
         remaining = value - now_epoch
     else:
         remaining = value
-    ttl = int(remaining) - EXPIRY_MARGIN_SECONDS
-    if remaining <= 0:
+    return int(remaining) if remaining > 0 else None
+
+
+def token_ttl(expire_time: Any, now_epoch: float) -> int:
+    """How long to keep a token, in seconds: `seconds_left` less the margin,
+    bounded; unreadable or already over, `FALLBACK_TTL_SECONDS`."""
+    remaining = seconds_left(expire_time, now_epoch)
+    if remaining is None:
         return FALLBACK_TTL_SECONDS
-    return max(MIN_TTL_SECONDS, min(MAX_TTL_SECONDS, ttl))
+    return max(MIN_TTL_SECONDS, min(MAX_TTL_SECONDS, remaining - EXPIRY_MARGIN_SECONDS))
 
 
 # Said when the token named a host the token itself must not travel to.
@@ -175,39 +190,306 @@ def portal_message(body: Any) -> str | None:
 
 
 # --------------------------------------------------------------------------
-# Everything else waits for the guide («ХК-2»). Each call raises before a byte
-# is built, so the gateway never fetches a token for a call it cannot make; each
-# reader waits beside its call.
+# The read side («ХК-2a», 18.10.2026) -- [third-party, unverified]: the three
+# paths come from a third-party reference (hikconnectapi.syscom.mx, V2.11.800)
+# that answered 403 at census time, and every field name below is a hypothesis.
+# The probe (`scripts/hik_probe.py`) is what confirms or corrects them on the
+# plant; «ХК-2b» rewrites this block from the guide. A path the portal refuses
+# is «path unknown» -- never a guessed variant -- and a shape none of the
+# readers recognises is `HikContractPending` with the keys it carried.
 # --------------------------------------------------------------------------
 
+DEPARTMENTS_PATH = "/api/hccgw/person/v1/groups/search"
+ACCESS_LEVELS_PATH = "/api/hccgw/acspm/v1/accesslevel/list"
+PERSONS_PATH = "/api/hccgw/person/v1/persons/search"
 
-def list_departments_call() -> ApiCall:
-    raise HikContractPending("list_departments")
+# [unverified] The page size: 100 is the largest any documented list of this
+# API takes (the device list). A portal that allows less answers fewer rows and
+# `next_page` still walks it, by the total or by a short page.
+PAGE_SIZE = 100
+# A list longer than this is a paging loop, not a staff: the portal holds 100
+# persons on the plant's licence (amendment C), so 50 pages is far past real.
+MAX_PAGES = 50
+
+# Where a list's rows may sit under `data`, in the order tried.
+_ROW_KEYS = (
+    "list",
+    "records",
+    "persons",
+    "personList",
+    "groups",
+    "groupList",
+    "accessLevels",
+    "accessLevelList",
+    "rows",
+    "items",
+)
+_TOTAL_KEYS = ("total", "totalCount", "totalNum", "count")
+
+_PERSON_ID_KEYS = ("personId", "personID", "id")
+_PERSON_CODE_KEYS = ("personCode", "employeeNo", "employeeNoString", "personNo", "code")
+_FIRST_NAME_KEYS = ("firstName", "givenName")
+_LAST_NAME_KEYS = ("lastName", "familyName", "surname")
+_FULL_NAME_KEYS = ("personName", "name", "fullName")
+_FACE_FLAG_KEYS = ("hasFace", "faceExist", "isFaceExist")
+_FACE_URL_KEYS = ("faceUrl", "facePicUrl", "faceURL")
+_GROUP_ID_KEYS = ("groupId", "groupID", "departmentId", "orgId")
+_GROUP_NAME_KEYS = ("groupName", "departmentName", "name")
+_LEVEL_ID_KEYS = ("accessLevelId", "accessLevelID", "levelId")
+_LEVEL_IDS_KEYS = ("accessLevelIds", "accessLevelIdList", "accessLevelList", "accessLevels")
+_LEVEL_NAME_KEYS = ("accessLevelName", "levelName", "name")
+_VALID_BEGIN_KEYS = ("beginTime", "startTime", "validBeginTime", "effectiveStartTime")
+_VALID_END_KEYS = ("endTime", "validEndTime", "effectiveEndTime", "expireTime", "validTo")
+
+
+def _page_call(path: str, page: int) -> ApiCall:
+    return ApiCall("POST", path, json={"pageNo": page, "pageSize": PAGE_SIZE})
+
+
+def _refused_in_body(body: Any) -> None:
+    """A 200 that says no: the envelope's `errorCode` other than "0"."""
+    if not isinstance(body, dict):
+        return
+    code = body.get("errorCode")
+    if code in (None, "", "0", 0) and body.get("success") is not False:
+        return
+    raise HikRefused(str(code) if code not in (None, "") else 200, portal_message(body) or "")
+
+
+def _keys(value: Any) -> list[str]:
+    return sorted(str(key) for key in value) if isinstance(value, dict) else []
+
+
+def _rows(body: Any, operation: str) -> list[dict[str, Any]]:
+    """The rows of one page, wherever under `data` they sit.
+
+    The key sets -- of the answer, of `data`, of the first row -- go to the log
+    at DEBUG: keys only, never a value, so the probe's paste and the log can
+    show the guide's real names without a person's data.
+    """
+    _refused_in_body(body)
+    data = body.get("data") if isinstance(body, dict) else None
+    rows: Any = None
+    if isinstance(data, list):
+        rows = data
+    elif isinstance(data, dict):
+        rows = next((data[key] for key in _ROW_KEYS if isinstance(data.get(key), list)), None)
+    if rows is None or not all(isinstance(row, dict) for row in rows):
+        seen = _keys(data) if isinstance(data, dict) else _keys(body)
+        raise HikContractPending(f"{operation}: keys seen {seen}")
+    logger.debug(
+        "[HIK] %s keys: answer %s, data %s, row %s",
+        operation,
+        _keys(body),
+        _keys(data),
+        _keys(rows[0]) if rows else [],
+    )
+    return list(rows)
+
+
+def _text(row: dict[str, Any], keys: tuple[str, ...]) -> str | None:
+    """The first of `keys` that holds a value, as text; numbers count (ids)."""
+    for key in keys:
+        value = row.get(key)
+        if isinstance(value, bool) or value is None:
+            continue
+        if isinstance(value, int | str):
+            text = str(value).strip()
+            if text:
+                return text
+    return None
+
+
+def _present(row: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    return any(key in row for key in keys)
+
+
+def _first_level(row: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A level on a row as (id, name): one id, or the first of a list of ids or
+    of `{id, name}` items."""
+    single = _text(row, _LEVEL_ID_KEYS)
+    if single is not None:
+        return single, _text(row, ("accessLevelName", "levelName"))
+    for key in _LEVEL_IDS_KEYS:
+        value = row.get(key)
+        if not isinstance(value, list) or not value:
+            continue
+        first = value[0]
+        if isinstance(first, dict):
+            return _text(first, (*_LEVEL_ID_KEYS, "id")), _text(first, _LEVEL_NAME_KEYS)
+        if isinstance(first, int | str) and not isinstance(first, bool):
+            return str(first), None
+    return None, None
+
+
+def _day(value: Any) -> date | None:
+    """A period's end as a Kyiv date: ISO text, a date, or epoch seconds or
+    milliseconds by magnitude -- the unit is [unverified] like the token's."""
+    if isinstance(value, bool) or value in (None, ""):
+        return None
+    if isinstance(value, int | float):
+        seconds = value / 1000 if value > 1e12 else value
+        try:
+            return datetime.fromtimestamp(seconds, tz=KYIV_TZ).date()
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, str):
+        text = value.strip().replace("Z", "+00:00")
+        try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
+            try:
+                return date.fromisoformat(text[:10])
+            except ValueError:
+                return None
+        return to_kyiv(moment).date() if moment.tzinfo else moment.date()
+    return None
+
+
+def next_page(body: Any, page: int, *, operation: str = "list_persons") -> int | None:
+    """The page after `page`, or None on the last one.
+
+    By the total when the answer names one, else by a page shorter than asked.
+    A portal that answers fewer rows than asked while its total says more
+    follow pages by a smaller size than ours: the next `pageNo` would skip rows,
+    so the list stops as pending rather than come back short. Past `MAX_PAGES`
+    the paging is broken, not the staff large: pending as well, never a loop.
+    """
+    data = body.get("data") if isinstance(body, dict) else None
+    rows = _rows(body, operation)
+    if isinstance(data, dict) and data.get("hasNextPage") is False:
+        return None
+    total = None
+    if isinstance(data, dict):
+        total = next(
+            (
+                data[key]
+                for key in _TOTAL_KEYS
+                if isinstance(data.get(key), int) and not isinstance(data.get(key), bool)
+            ),
+            None,
+        )
+    if total is not None:
+        if not rows or page * PAGE_SIZE >= total:
+            return None
+        if len(rows) < PAGE_SIZE:
+            raise HikContractPending(f"{operation}: pages of {len(rows)}, not {PAGE_SIZE}")
+    elif len(rows) < PAGE_SIZE:
+        return None
+    if page >= MAX_PAGES:
+        raise HikContractPending(f"{operation}: more than {MAX_PAGES} pages")
+    return page + 1
+
+
+def list_departments_call(page: int = 1) -> ApiCall:
+    """POST `/api/hccgw/person/v1/groups/search`, `{pageNo, pageSize}`.
+
+    [third-party, unverified — confirm against the guide]
+    """
+    return _page_call(DEPARTMENTS_PATH, page)
 
 
 def parse_departments(body: Any) -> list[PortalDepartment]:
-    raise HikContractPending("list_departments")
+    """Each department with the access level it carries (amendment I, H-1).
+
+    [third-party, unverified — confirm against the guide] `groupId` / `groupName`;
+    the level as `accessLevelId`, `accessLevelIds` or a list of `{id, name}`.
+    `level_known` says whether the row carried any level field at all -- a row
+    without one is «nobody can say», which adds nobody, never «no level».
+    """
+    departments: list[PortalDepartment] = []
+    for row in _rows(body, "list_departments"):
+        department_id = _text(row, (*_GROUP_ID_KEYS, "id"))
+        if department_id is None:
+            continue
+        level_id, level_name = _first_level(row)
+        departments.append(
+            PortalDepartment(
+                department_id,
+                _text(row, _GROUP_NAME_KEYS) or department_id,
+                access_level_id=level_id,
+                access_level_name=level_name,
+                level_known=_present(row, (*_LEVEL_ID_KEYS, *_LEVEL_IDS_KEYS)),
+            )
+        )
+    return departments
 
 
-def list_access_levels_call() -> ApiCall:
-    raise HikContractPending("list_access_levels")
+def list_access_levels_call(page: int = 1) -> ApiCall:
+    """POST `/api/hccgw/acspm/v1/accesslevel/list`, `{pageNo, pageSize}`.
+
+    [third-party, unverified — confirm against the guide] -- the request is not
+    in any public source; the paging pair is the other lists' and may be ignored.
+    """
+    return _page_call(ACCESS_LEVELS_PATH, page)
 
 
 def parse_access_levels(body: Any) -> list[HikCatalogItem]:
-    raise HikContractPending("list_access_levels")
+    """[third-party, unverified — confirm against the guide] `accessLevelId` /
+    `accessLevelName`, else `id` / `name`."""
+    levels: list[HikCatalogItem] = []
+    for row in _rows(body, "list_access_levels"):
+        level_id = _text(row, (*_LEVEL_ID_KEYS, "id"))
+        if level_id is not None:
+            levels.append(HikCatalogItem(level_id, _text(row, _LEVEL_NAME_KEYS) or level_id))
+    return levels
 
 
 def list_persons_call(page: int) -> ApiCall:
-    raise HikContractPending("list_persons")
+    """POST `/api/hccgw/person/v1/persons/search`, `{pageNo, pageSize}`.
+
+    [third-party, unverified — confirm against the guide]
+    """
+    return _page_call(PERSONS_PATH, page)
 
 
 def parse_persons(body: Any) -> list[PortalPerson]:
-    raise HikContractPending("list_persons")
+    """Each person with their department and effective period (amendment I, H-2).
+
+    [third-party, unverified — confirm against the guide] `personId`,
+    `personCode` (the «Идентификатор»), the name as two fields or one
+    `personName`, `groupId`, the period as `beginTime` / `endTime` or alike,
+    the face as a flag or a picture URL. `has_validity` is whether the row
+    carries period fields at all -- the fact the revoke way is chosen by.
+    A row with neither an id nor a code is skipped: nothing could name it.
+    """
+    persons: list[PortalPerson] = []
+    for row in _rows(body, "list_persons"):
+        person_id = _text(row, _PERSON_ID_KEYS)
+        code = _text(row, _PERSON_CODE_KEYS)
+        if person_id is None and code is None:
+            continue
+        face: bool | None = None
+        flag = next((row[key] for key in _FACE_FLAG_KEYS if isinstance(row.get(key), bool)), None)
+        if flag is not None:
+            face = flag
+        elif _present(row, _FACE_URL_KEYS):
+            face = bool(_text(row, _FACE_URL_KEYS))
+        level_id, _ = _first_level(row)
+        has_validity = _present(row, (*_VALID_BEGIN_KEYS, *_VALID_END_KEYS))
+        end = next((row[key] for key in _VALID_END_KEYS if key in row), None)
+        persons.append(
+            PortalPerson(
+                code=code,
+                first_name=_text(row, _FIRST_NAME_KEYS) or "",
+                last_name=_text(row, _LAST_NAME_KEYS) or "",
+                person_id=person_id,
+                face=face,
+                access_level_id=level_id,
+                full_name=_text(row, _FULL_NAME_KEYS) or "",
+                department_id=_text(row, _GROUP_ID_KEYS),
+                has_validity=has_validity,
+                valid_until=_day(end) if has_validity else None,
+            )
+        )
+    return persons
 
 
-def next_page(body: Any, page: int) -> int | None:
-    """The page after `page`, or None on the last one."""
-    raise HikContractPending("list_persons")
+# --------------------------------------------------------------------------
+# The writes and the face read wait for the guide («ХК-2b»). Each call raises
+# before a byte is built, so the gateway never fetches a token for a call it
+# cannot make; each reader waits beside its call.
+# --------------------------------------------------------------------------
 
 
 def add_person_call(
@@ -294,18 +576,11 @@ def parse_face_state(body: Any) -> bool | None:
     raise HikContractPending("face_state")
 
 
-# Whether the read side has told us if a person carries validity fields
-# (amendment I, H-2). False until «ХК-2a» reads the person list: till then a
-# door that must be taken stays `pending` with «спосіб визначить проба» --
-# never `revoked` on a guess, never `failed` for a way nobody has looked for.
-REVOKE_WAY_KNOWN = False
-
-
-# What «ХК-2» owes, by the operation names `HikContractPending` carries.
+# What «ХК-2b» owes, by the operation names `HikContractPending` carries.
+# Whether a door can be taken is no longer a flag here: each person read says
+# whether their record carries period fields (`PortalPerson.has_validity`,
+# amendment I, H-2).
 PENDING_OPERATIONS: tuple[str, ...] = (
-    "list_departments",
-    "list_access_levels",
-    "list_persons",
     "add_person",
     "rename_person",
     "grant_access",

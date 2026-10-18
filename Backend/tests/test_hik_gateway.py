@@ -6,7 +6,7 @@ real `gateway_factory`. The hosts below end in `.invalid`, a name that by
 standard never resolves: should the replacement ever slip, the call fails at DNS
 instead of reaching the cloud that opens the plant's door.
 
-What is pinned here is what «ХК-2» must not break when it fills `hik_api.py` in:
+What is pinned here is what «ХК-2b» must not break when it fills `hik_api.py` in:
 the token call and its cache, the domain and the header every later call takes,
 the retry rules, the spacing, quarantine first, nothing sent for an operation
 whose contract is still pending, and no body ever written to the log.
@@ -301,9 +301,6 @@ async def test_at_most_three_requests_a_second(transport, clock):
 @pytest.mark.parametrize(
     "operation",
     [
-        lambda gw, ref: gw.list_departments(),
-        lambda gw, ref: gw.list_access_levels(),
-        lambda gw, ref: gw.list_persons(),
         lambda gw, ref: gw.add_person("E0000001", "Тарас", "Шевченко", "Шевченко Тарас", "dep-1"),
         lambda gw, ref: gw.rename_person(ref, "Тарас", "Шевченко", "Шевченко Тарас"),
         lambda gw, ref: gw.grant_access(ref, "lvl-1"),
@@ -413,16 +410,6 @@ async def test_a_read_that_timed_out_is_tried_again(transport):
 def test_every_operation_not_yet_read_from_the_guide_raises_by_its_name():
     ref = ("E0000001", "p-1")
     attempts = {
-        "list_departments": [hik_api.list_departments_call, lambda: hik_api.parse_departments({})],
-        "list_access_levels": [
-            hik_api.list_access_levels_call,
-            lambda: hik_api.parse_access_levels({}),
-        ],
-        "list_persons": [
-            lambda: hik_api.list_persons_call(1),
-            lambda: hik_api.parse_persons({}),
-            lambda: hik_api.next_page({}, 1),
-        ],
         "add_person": [
             lambda: hik_api.add_person_call(
                 "E0000001", "Тарас", "Шевченко", "Шевченко Тарас", None
