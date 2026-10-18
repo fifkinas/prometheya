@@ -38,15 +38,15 @@ minutes.
      staff with the sync's own codes, and a second `add_person` would be a
      duplicate; any other unknown person becomes a `foreign` row for the card's
      «Невідомі в Hik».
-  2. the desired walk -- every desired worker: added if the portal lacks them,
+  2. the revoke walk, before anything is added -- every row whose worker is not
+     desired and still has the door: access removed by the effective period,
+     else a move to «Архів», else the person's own level (amendment D), the
+     person and the face left in place. Never held back by the retry ladder.
+  3. the desired walk -- every desired worker: added if the portal lacks them,
      granted the default level if no level is known, renamed if the portal's
      name differs from `hik_codes.split_name` (surname and given name, the
      patronymic dropped -- amendment E), given back the door if `revoked` by
      undoing the way it was taken, sent a face by the face rule (amendment F).
-  3. the revoke walk -- every row whose worker is not desired and still has the
-     door: access removed by the effective period, else a move to «Архів», else
-     the person's own level (amendment D), the person and the face left in
-     place.
 
 One commit per person, with the journal pair (`AdminActionLog` + the person's
 `worker_journal` line) in it, so a crash mid-run leaves the done persons done
@@ -753,7 +753,7 @@ async def _link_pass(run: _Run, row_ids: list[int]) -> None:
 
 
 # ===========================================================================
-# 2. The desired walk
+# 3. The desired walk (runs after the revoke walk)
 # ===========================================================================
 
 
@@ -999,7 +999,7 @@ async def _desired_walk(run: _Run) -> None:
 
 
 # ===========================================================================
-# 3. The revoke walk
+# 2. The revoke walk (runs first, see `_walk`)
 # ===========================================================================
 
 
@@ -1162,10 +1162,20 @@ async def _walk(run: _Run) -> None:
         # staff absent and add them all again. Nothing is changed.
         raise HikOutage("портал повернув порожній список осіб")
     await _link_pass(run, row_ids)
+    # Doors are taken first: an outage or a pending operation while adding or
+    # renaming must never leave a leaver's door open. A way of taking a door
+    # that is still pending stops only the revocations -- the hires are still
+    # added, and then the run reports the operation it is waiting for.
+    pending: HikContractPending | None = None
+    try:
+        await _revoke_walk(run)
+    except HikContractPending as e:
+        pending = e
     if run.settings.access_level_id:
         await _ensure_rows(run)
         await _desired_walk(run)
-    await _revoke_walk(run)
+    if pending is not None:
+        raise pending
 
 
 async def _reconcile(

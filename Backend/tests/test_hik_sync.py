@@ -1260,6 +1260,39 @@ async def test_a_period_still_pending_stops_the_run_and_fails_nobody(db, hire, p
     assert (row.status, row.attempts, row.revoked_via) == ("active", 0, None)
 
 
+async def test_an_add_still_pending_never_keeps_a_leavers_door_open(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    ivan = await hire("Бойко Іван")
+    portal.pending = {"add_person"}
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.state, report.pending_operation) == (hik_sync.CONTRACT_PENDING, "add_person")
+    assert report.revoked == 1
+    assert portal.by_code(olena.code).valid_until == today_kyiv() - timedelta(days=1)
+    assert (await mirror(db))[olena.code].status == "revoked"
+    assert not portal.has(ivan.code)
+
+
+async def test_a_revoke_still_pending_still_lets_the_hires_in(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    ivan = await hire("Бойко Іван")
+    portal.pending = {"set_validity"}
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.state, report.pending_operation) == (hik_sync.CONTRACT_PENDING, "set_validity")
+    assert portal.has(ivan.code)
+    rows = await mirror(db)
+    assert (rows[ivan.code].status, rows[olena.code].status) == ("active", "active")
+
+
 async def test_the_dry_run_does_not_guess_the_way_a_door_is_taken(db, hire, portal):
     await switch_on(db)
     olena = await hire("Коваленко Олена Петрівна")

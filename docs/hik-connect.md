@@ -39,6 +39,10 @@ The design's §8. Each rule is held in the code, and a test shows it.
 - **A refusal never delays taking a door away.** The retry ladder holds back adds and renames,
   but a revoke is tried on every run. A person one list missed keeps their platform id, so the
   door is taken the run they reappear, and they are never recorded as a stranger.
+- **Doors are taken before anybody is added.** The revoke walk runs before the desired walk, so
+  an outage or a pending operation while adding or renaming cannot leave a leaver's door open. A
+  way of taking a door that is still pending stops only the revocations, the hires still get in
+  (`test_an_add_still_pending_never_keeps_a_leavers_door_open`).
 - **It never guesses an endpoint.** An operation the guide has not been read for raises
   `HikContractPending` by its name, and the run stops on it without failing anybody.
 - **The suite never reaches the Hik cloud.** The plant's keys are in the container's `.env`.
