@@ -112,28 +112,32 @@ export default function ChangesTab() {
                     <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
                         <legend className="mb-2 pl-2 overline">Період</legend>
                         <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm text-ink-muted">від</span>
-                            <div className="w-40">
-                                <Input
-                                    type="date"
-                                    inputSize="sm"
-                                    aria-label="Період від"
-                                    value={filter.from}
-                                    max={filter.to || today}
-                                    onChange={(e) => set({ from: e.target.value })}
-                                />
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                                <span className="text-sm text-ink-muted">від</span>
+                                <div className="w-40">
+                                    <Input
+                                        type="date"
+                                        inputSize="sm"
+                                        aria-label="Період від"
+                                        value={filter.from}
+                                        max={filter.to || today}
+                                        onChange={(e) => set({ from: e.target.value })}
+                                    />
+                                </div>
                             </div>
-                            <span className="text-sm text-ink-muted">до</span>
-                            <div className="w-40">
-                                <Input
-                                    type="date"
-                                    inputSize="sm"
-                                    aria-label="Період до"
-                                    value={filter.to}
-                                    min={filter.from || undefined}
-                                    max={today}
-                                    onChange={(e) => set({ to: e.target.value })}
-                                />
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                                <span className="text-sm text-ink-muted">до</span>
+                                <div className="w-40">
+                                    <Input
+                                        type="date"
+                                        inputSize="sm"
+                                        aria-label="Період до"
+                                        value={filter.to}
+                                        min={filter.from || undefined}
+                                        max={today}
+                                        onChange={(e) => set({ to: e.target.value })}
+                                    />
+                                </div>
                             </div>
                             <Button
                                 variant="ghost"
@@ -213,10 +217,15 @@ export default function ChangesTab() {
                                         <span className="tnum w-12 shrink-0 text-ink-muted">
                                             {kyivParts(entry.at).time}
                                         </span>
-                                        <Badge tone={KIND_TONE[entry.kind] ?? 'neutral'} size="sm">
-                                            {kindNames.get(entry.kind) ?? entry.kind}
-                                        </Badge>
-                                        <span className="shrink-0 font-semibold text-ink-muted">
+                                        <span className="shrink-0 md:w-28">
+                                            <Badge
+                                                tone={KIND_TONE[entry.kind] ?? 'neutral'}
+                                                size="sm"
+                                            >
+                                                {kindNames.get(entry.kind) ?? entry.kind}
+                                            </Badge>
+                                        </span>
+                                        <span className="shrink-0 font-semibold text-ink-muted md:w-40">
                                             {sectionNames.get(entry.section) ?? entry.section}
                                         </span>
                                         <span className="min-w-0 basis-full text-ink md:basis-0 md:flex-1">

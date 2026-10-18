@@ -121,6 +121,30 @@ describe('ChangesTab («Ю»)', () => {
         expect(screen.getByText('3 записи за цим фільтром')).toBeInTheDocument();
     });
 
+    // jsdom has no layout; the classes are the contract (the «Ю» review).
+    it('gives the chip and the section fixed widths from md up, so the sentences line up', async () => {
+        renderTab();
+        const friday = await screen.findByRole('region', { name: "П'ятниця, 16 жовтня 2026" });
+        const rows = within(friday).getAllByRole('listitem');
+        expect(within(rows[0]!).getByText('Люди').className).toContain('md:w-40');
+        expect(within(rows[1]!).getByText('Оплати').className).toContain('md:w-40');
+        expect(within(rows[0]!).getByText('Нове').closest('.md\\:w-28')).not.toBeNull();
+        expect(within(rows[1]!).getByText('Виправлено').closest('.md\\:w-28')).not.toBeNull();
+    });
+
+    it('keeps each period label with its own date field at 375', async () => {
+        renderTab();
+        await screen.findByText('Люди: нова кнопка.');
+        for (const name of ['Період від', 'Період до']) {
+            const pair = screen.getByLabelText(name).closest('.whitespace-nowrap');
+            expect(pair).not.toBeNull();
+            expect(pair!.querySelectorAll('input')).toHaveLength(1);
+        }
+        expect(
+            screen.getByRole('button', { name: 'весь час' }).closest('.whitespace-nowrap'),
+        ).toBeNull();
+    });
+
     it('shows everything on «весь час»', async () => {
         renderTab();
         await screen.findByText('Люди: нова кнопка.');

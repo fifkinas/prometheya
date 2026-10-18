@@ -8,6 +8,7 @@ import {
     freshBySection,
     groupByDay,
     isStale,
+    parseVersion,
     shortStamp,
     versionLine,
 } from './changesCodes';
@@ -121,5 +122,25 @@ describe('isStale', () => {
         expect(isStale('dev', '1.02.08')).toBe(false);
         expect(isStale('1.02.07', 'dev')).toBe(false);
         expect(isStale('1.02.07', undefined)).toBe(false);
+    });
+
+    it('stays silent after a rollback: the server behind the tab is not an update', () => {
+        expect(isStale('1.02.08', '1.02.07')).toBe(false);
+        expect(isStale('1.03.00', '1.02.99')).toBe(false);
+    });
+
+    it('compares numbers, not strings', () => {
+        expect(isStale('1.02.99', '1.02.100')).toBe(true);
+        expect(isStale('1.02.99', '1.03.00')).toBe(true);
+        expect(isStale('1.9.00', '1.10.00')).toBe(true);
+    });
+});
+
+describe('parseVersion', () => {
+    it('reads 1.MM.NN and nothing else', () => {
+        expect(parseVersion('1.02.07')).toEqual([1, 2, 7]);
+        expect(parseVersion('dev')).toBeNull();
+        expect(parseVersion('1.02')).toBeNull();
+        expect(parseVersion(undefined)).toBeNull();
     });
 });

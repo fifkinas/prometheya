@@ -34,7 +34,7 @@ export default function ChangesStrip({ entries, upTo }: ChangesStripProps) {
             className="mb-4 rounded-md border border-info/30 bg-info/5 px-4 py-3 text-sm"
         >
             <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-                <p className="m-0 min-w-0 flex-1 text-ink">
+                <p className="m-0 min-w-0 basis-full text-ink sm:flex-1 sm:basis-0">
                     <span className="font-semibold">Нове у цьому розділі: </span>
                     {newest.text}
                 </p>

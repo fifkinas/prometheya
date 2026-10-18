@@ -22,12 +22,15 @@ describe('StaleVersionLine («Ю», decision 7)', () => {
         expect(reloadToNewVersion).toHaveBeenCalledOnce();
     });
 
-    it('says nothing while the versions agree, or either side is a local build', () => {
+    it('says nothing while the versions agree, after a rollback, or with a local build on either side', () => {
         const { rerender } = render(<StaleVersionLine bundle="1.02.08" serverVersion="1.02.08" />);
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
         rerender(<StaleVersionLine bundle="dev" serverVersion="1.02.08" />);
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
         rerender(<StaleVersionLine bundle="1.02.07" serverVersion={undefined} />);
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        // A rollback: the server went back to an older build than this tab.
+        rerender(<StaleVersionLine bundle="1.02.08" serverVersion="1.02.07" />);
         expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
 });
