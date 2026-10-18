@@ -19,7 +19,7 @@ from database.models import (
     PrintLog,
     Worker,
 )
-from services import self_attendance, trainee_stage
+from services import hik_card, self_attendance, trainee_stage
 from services.director_analytics import worker_output_totals
 from services.employment_dates import on_the_books, on_the_staff
 from services.photo_service import photo_versions
@@ -185,6 +185,9 @@ async def get_leaderboard_data(
         # own count (`services/trainee_stage.py`) — two queries for the whole
         # roster, and the card and the «Стажування» list read it from here.
         stages = await trainee_stage.progress_of(db)
+        # The person card's «Прохід» line («ХК-3»): one query over `hik_persons`
+        # for the whole roster. None -- no line -- for anybody without a row.
+        doors = await hik_card.doors(db, [w.id for w in workers])
 
         leaderboard = [
             {
@@ -257,6 +260,9 @@ async def get_leaderboard_data(
                 # office gate: it is a count of attendance marks, which every
                 # reader of this roster already sees day by day.
                 "trial": stages[w.id].as_dict() if w.id in stages else None,
+                # The door's state for «Прохід: …». Never for the order partner,
+                # who signs in to the site and never walks through the door.
+                "door": None if is_external_role(w.system_role) else doors.get(w.id),
                 # Omitted entirely rather than zeroed or nulled: a null
                 # stealth reason reads as «hidden, no paperwork», which is a
                 # real state the dossier distinguishes. The zod block already

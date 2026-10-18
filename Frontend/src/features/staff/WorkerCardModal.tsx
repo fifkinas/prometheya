@@ -28,6 +28,7 @@ import { employmentAfterPost, isTraineePost, traineePostHint } from '@/lib/emplo
 import type { ArchiveChoice } from '@/lib/workerStatus';
 
 import ArchiveWorkerDialog from './ArchiveWorkerDialog';
+import { doorLine } from './doorLine';
 import PostChangeRightsDialog from './PostChangeRightsDialog';
 import { fetchRightsExceptions, rightsResetLine, type RightsException } from './rightsExceptions';
 
@@ -93,6 +94,7 @@ export default function WorkerCardModal({
     const queryClient = useQueryClient();
 
     const [worker] = useState(liveWorker);
+    const doorText = doorLine(liveWorker.door);
     const [specialization, setSpecialization] = useState(() =>
         normalizeRoleKey(worker.specialization),
     );
@@ -487,6 +489,18 @@ export default function WorkerCardModal({
                     <b className="text-ink">{worker.full_name}</b> · зараз:{' '}
                     <b className="text-ink">{getRoleLabel(worker.specialization)}</b>
                 </p>
+                {/* «Прохід» («ХК-3»): from the live roster row, not the
+                    snapshot — nothing here edits it, and a run that finishes
+                    while the card is open should show. */}
+                {doorText && (
+                    <p
+                        className={`m-0 text-sm ${
+                            liveWorker.door?.status === 'failed' ? 'text-danger' : 'text-ink-muted'
+                        }`}
+                    >
+                        {doorText}
+                    </p>
+                )}
 
                 {/* Editable since 27.08.2026: the «До заповнення» worklist
                     names «ПІБ повністю» as something to go and fix, and until

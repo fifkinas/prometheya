@@ -1021,6 +1021,169 @@ export const MergeSettingsSchema = z.object({
 });
 export type MergeSettings = z.infer<typeof MergeSettingsSchema>;
 
+/**
+ * The «Hik-Connect» card in «Система» («ХК-3»): `GET /director/hik/state` and
+ * the answers of its acts. The reconciler is the server's
+ * (`services/hik_sync.py`); the card draws the counts, the two lists and the
+ * last run as sent, and decides nothing about the portal itself.
+ *
+ * Parsed with `validateStrict`, the «Система» rule since «Ш-5»: the card reads
+ * nested fields of every row, and an answer of another version of the site is
+ * the card's own error state, not a TypeError in render.
+ *
+ * `code` may be null on a portal person (amendment B): the platform's own id
+ * (`person_id`) is then the only name the card has for them.
+ */
+export const HikSettingsSchema = z.object({
+    enabled: z.boolean(),
+    department_id: z.string().nullable(),
+    department_name: z.string().nullable(),
+    access_level_id: z.string().nullable(),
+    access_level_name: z.string().nullable(),
+    archive_department_id: z.string().nullable(),
+    archive_department_name: z.string().nullable(),
+    updated_at: z.string().nullable(),
+    updated_by: z.string().nullable(),
+});
+export type HikSettings = z.infer<typeof HikSettingsSchema>;
+
+/** One run's report, as the reconciler keeps it in Redis (`SyncReport`). */
+export const HikReportSchema = z.object({
+    state: z.string(),
+    message: z.string(),
+    started_at: z.string().nullable(),
+    finished_at: z.string().nullable(),
+    added: z.number(),
+    adopted: z.number(),
+    renamed: z.number(),
+    granted: z.number(),
+    revoked: z.number(),
+    faces: z.number(),
+    failed: z.number(),
+    foreign: z.number(),
+    absent: z.number(),
+    faces_pending: z.boolean(),
+    pending_operation: z.string().nullable(),
+});
+export type HikReport = z.infer<typeof HikReportSchema>;
+
+export const HikStrangerSchema = z.object({
+    id: z.number(),
+    code: z.string().nullable(),
+    person_id: z.string().nullable(),
+    name: z.string(),
+    face: z.boolean().nullable(),
+});
+export type HikStranger = z.infer<typeof HikStrangerSchema>;
+
+export const HikFailedSchema = z.object({
+    id: z.number(),
+    worker_id: z.number().nullable(),
+    full_name: z.string(),
+    code: z.string().nullable(),
+    person_id: z.string().nullable(),
+    error: z.string(),
+    attempts: z.number(),
+    next_attempt_at: z.string().nullable(),
+});
+export type HikFailed = z.infer<typeof HikFailedSchema>;
+
+/** Whom a stranger may be linked to: the staff the portal does not hold yet. */
+export const HikCandidateSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    unique_code: z.string(),
+    specialization: z.string(),
+    spec_order: z.number(),
+});
+export type HikCandidate = z.infer<typeof HikCandidateSchema>;
+
+export const HikStateSchema = z.object({
+    keys_configured: z.boolean(),
+    quarantine: z.boolean(),
+    settings: HikSettingsSchema,
+    last_report: HikReportSchema.nullable(),
+    counts: z.object({
+        staff: z.number(),
+        rows: z.number(),
+        in_portal: z.number(),
+        active: z.number(),
+        revoked: z.number(),
+        foreign: z.number(),
+        ignored: z.number(),
+        pending: z.number(),
+        failed: z.number(),
+        absent: z.number(),
+    }),
+    foreign: z.array(HikStrangerSchema),
+    ignored: z.array(HikStrangerSchema),
+    failed: z.array(HikFailedSchema),
+    // Amendments B–C: the people the plan's cap refused, and its own sentence.
+    cap: z.object({ count: z.number(), sentence: z.string(), pointer: z.string() }).nullable(),
+    candidates: z.array(HikCandidateSchema),
+    revoke_way_known: z.boolean(),
+    // The PUT alone answers it — «did anything actually move».
+    changed: z.boolean().optional(),
+});
+export type HikState = z.infer<typeof HikStateSchema>;
+
+/**
+ * The portal's live lists for the pickers. `level_id` on a department is the
+ * level the portal carries on it (amendment I: the ERP never grants a level to
+ * a person); `department_levels_known` false means the read side cannot tell
+ * yet, and the card then asks for the level by hand.
+ */
+export const HikCatalogSchema = z.object({
+    departments: z.array(
+        z.object({
+            id: z.string(),
+            name: z.string(),
+            level_id: z.string().nullable(),
+            level_name: z.string().nullable(),
+        }),
+    ),
+    levels: z.array(z.object({ id: z.string(), name: z.string() })),
+    department_levels_known: z.boolean(),
+});
+export type HikCatalog = z.infer<typeof HikCatalogSchema>;
+
+/** «Що буде зроблено»: the dry run's report and one line per act. */
+export const HikPreviewSchema = z.object({
+    report: HikReportSchema,
+    acts: z.array(
+        z.object({
+            op: z.string(),
+            code: z.string(),
+            worker_id: z.number().nullable(),
+            line: z.string(),
+        }),
+    ),
+});
+export type HikPreview = z.infer<typeof HikPreviewSchema>;
+
+export const HikSyncAnswerSchema = z.object({ started: z.boolean(), message: z.string() });
+export type HikSyncAnswer = z.infer<typeof HikSyncAnswerSchema>;
+
+export const HikRowAnswerSchema = z.object({
+    id: z.number(),
+    worker_id: z.number().nullable(),
+    status: z.string(),
+    code: z.string().nullable(),
+    person_id: z.string().nullable(),
+});
+export type HikRowAnswer = z.infer<typeof HikRowAnswerSchema>;
+
+/** What «Зберегти» on the card sends: the switch and the three picks. */
+export interface HikSettingsChange {
+    enabled: boolean;
+    department_id: string | null;
+    department_name: string | null;
+    access_level_id: string | null;
+    access_level_name: string | null;
+    archive_department_id: string | null;
+    archive_department_name: string | null;
+}
+
 export const directorApi = {
     /** CPU, memory and disk for the «Система» card, polled every 10 s. */
     getHostLoad: async (): Promise<HostLoad> => {
@@ -1072,6 +1235,70 @@ export const directorApi = {
             patch,
         );
         return validate(MergeSettingsSchema, res.data, 'director/merge-settings PUT');
+    },
+
+    // --- HIK-CONNECT («ХК-3») ---
+
+    /** The «Hik-Connect» card: settings, keys present, last run, counts, the two lists. */
+    getHikState: async (): Promise<HikState> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/hik/state');
+        return validateStrict(HikStateSchema, res.data, 'director/hik/state');
+    },
+
+    /** The switch and the picks; switching on starts a run on the server. */
+    saveHikSettings: async (change: HikSettingsChange): Promise<HikState> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/hik/settings',
+            change,
+        );
+        return validateStrict(HikStateSchema, res.data, 'director/hik/settings PUT');
+    },
+
+    /** «Оновити з Hik»: the portal's departments and levels, read now. */
+    getHikCatalog: async (): Promise<HikCatalog> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/hik/catalog',
+        );
+        return validateStrict(HikCatalogSchema, res.data, 'director/hik/catalog');
+    },
+
+    /** «Що буде зроблено»: the dry run — the portal read, nothing written. */
+    getHikPreview: async (): Promise<HikPreview> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/hik/preview',
+        );
+        return validateStrict(HikPreviewSchema, res.data, 'director/hik/preview');
+    },
+
+    /** «Синхронізувати зараз»: one run in the background, or «вже виконується». */
+    runHikSync: async (): Promise<HikSyncAnswer> => {
+        const res = await api.post<{ status: string; data: unknown }>('/api/v1/director/hik/sync');
+        return validateStrict(HikSyncAnswerSchema, res.data, 'director/hik/sync');
+    },
+
+    /** «Зв'язати з …»: the stranger in the portal is this worker. */
+    linkHikPerson: async (rowId: number, workerId: number): Promise<HikRowAnswer> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            `/api/v1/director/hik/persons/${rowId}/link`,
+            { worker_id: workerId },
+        );
+        return validateStrict(HikRowAnswerSchema, res.data, 'director/hik/persons/link');
+    },
+
+    /** «Ігнорувати»: a portal person who is nobody's card. */
+    ignoreHikPerson: async (rowId: number): Promise<HikRowAnswer> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            `/api/v1/director/hik/persons/${rowId}/ignore`,
+        );
+        return validateStrict(HikRowAnswerSchema, res.data, 'director/hik/persons/ignore');
+    },
+
+    /** «Повторити»: the refused person goes into a run that starts now. */
+    retryHikPerson: async (rowId: number): Promise<HikRowAnswer> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            `/api/v1/director/hik/persons/${rowId}/retry`,
+        );
+        return validateStrict(HikRowAnswerSchema, res.data, 'director/hik/persons/retry');
     },
 
     // --- ANALYTICS AND DASHBOARDS ---

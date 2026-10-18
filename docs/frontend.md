@@ -898,7 +898,55 @@ a card that throws in render shows «Картка «{назва}» не відк
 the button, and the other cards keep working. The dossier's «Журнал» tab says in its empty state
 that its lines are kept for all time (`PersonJournal`).
 
-The third card is `MergeRulesPanel` («Р-22», 25.09.2026) over `GET/PUT
+### Hik-Connect in «Система» and the «Прохід» line
+
+The third card is `HikConnectPanel` («ХК-3», 18.10.2026) over `/api/v1/director/hik/*`
+(`api/routers/hik.py`; the card's questions are `services/hik_card.py`, the work is
+`services/hik_sync.py`). No door of its own: the section's MANAGE_SYSTEM is the right every route
+checks (design §6). It is `validateStrict` like the retention card, with the same version state.
+The card computes no figure: the counts, both lists, the plan's cap and the link candidates all
+come down with `GET /state`, which says whether the two keys are present and never what they are.
+
+- **State.** Without keys one sentence names both variables and the repair («… додайте їх у GitHub
+  Secrets і зробіть деплой»), and the switch and «Синхронізувати зараз» stay disabled with the
+  reason printed beside them. The switch cannot be turned on without a level either. «Остання
+  звірка: 18.10 12:03 — …» is the run's own message, in the warning colour for a stop and the danger
+  colour for a fault.
+- **Settings** are a dialog (three fields): «Оновити з Hik» reads `GET /catalog` live (a 503 says
+  why in the portal's terms), and until then each `Select` holds only the saved pick. Amendment I:
+  the site never grants a level to a person, so when the catalog says which level a department
+  carries the level is the department's and is shown, not picked — or the warning «підрозділ «…» не
+  має рівня доступу — призначте його в порталі»; until the read side can tell, the level is picked by
+  hand and required. «Підрозділ для архівованих» carries the hint of amendment D. A refused save
+  keeps the dialog open with the server's sentence (invariant 29).
+- **Counts** are a wrapped definition list, not one run of middle dots; «очікують» is pending plus
+  lost-from-the-portal. The cap's block («Не синхронізовано через ліміт плану: N», the portal's
+  sentence verbatim, the pointer to `docs/hik-connect.md`) appears when refused rows carry the cap
+  sentence (`hik_card.CAP_PHRASES`). Laid out for the first run on the plant, not for zeros: 94
+  adopted, the `Prs…` strangers, 11 capped.
+- **«Невідомі в Hik»**: name, the code or the platform's id when there is none (amendment B), the
+  face; «Зв'язати з …» opens a picker over `candidates` (the staff the portal does not hold), sorted
+  by `compareWorkers`, with a search field; «Ігнорувати» is not confirmed — a link undoes it.
+  **«Помилки»**: the person, the portal's sentence, attempts and the next attempt, «Повторити».
+- **«Що буде зроблено»** fetches `GET /preview` on every opening (`gcTime: 0`) and groups the lines by
+  act; the revoke lines carry their way as the server words it («спосіб визначить проба» while
+  `REVOKE_WAY_KNOWN` is false). No acts reads «Все збігається, робити нічого», unless the dry run
+  itself stopped — then its reason.
+- **After an act that starts a run** (the switch on, «Синхронізувати зараз», a link, a retry) the
+  card refetches every 2 s for up to two minutes until `last_report.finished_at` changes, then says
+  what the run did in a toast. The watch is a ref read by the query's own callbacks, never in render.
+
+The person card's line is `features/staff/doorLine.ts`, drawn by `PersonCard` (the header, beside
+«Стажування») and `WorkerCardModal` (from the live roster row, not the snapshot). The roster row
+carries `door: {status, since, face, error} | null` from `hik_card.doors` (one query for the whole
+roster): «Прохід: активний з 17.10.2026 · обличчя є», «… доступ знято 16.10.2026», «… очікує
+синхронізації», «… помилка — {sentence}» (the cap in the card's own words, «портал відхилив: ліміт
+плану»), «… не налаштовано» while the switch is off. Null — an outside partner, or nobody in the
+mirror — draws no line, and so does a status this version does not know: `status` is a string in
+zod, so a state a newer server adds cannot fail the whole roster. The «Прохідна» day line belongs to
+«ХК-6» and goes after this one.
+
+The fourth card is `MergeRulesPanel` («Р-22», 25.09.2026) over `GET/PUT
 /director/merge-settings`: how a day two foremen marked differently is paid. A
 two-option radiogroup for the hours rule («Менше» pays the smaller claim, so one
 absence settles the day; «Більше» the larger, so any presence does), each with

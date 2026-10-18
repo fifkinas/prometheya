@@ -30,6 +30,7 @@ import PersonJournal from '@/features/control-panel/sections/people/PersonJourna
 import PersonOutput from '@/features/control-panel/sections/people/PersonOutput';
 import PersonScans from '@/features/control-panel/sections/people/PersonScans';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
+import { doorLine } from '@/features/staff/doorLine';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
 import { trialLine } from '@/lib/trialProgress';
@@ -282,6 +283,19 @@ export default function PersonCard({
                             {trialLine(d.worker.trial, foldedStart)}
                         </span>
                     )}
+                    {/* «Прохід» («ХК-3»): the door in the Hik-Connect portal.
+                        Allowed to wrap — a refusal carries the portal's own
+                        sentence, longer than a phone's width. */}
+                    {(() => {
+                        const line = doorLine(d.worker.door);
+                        if (!line) return null;
+                        const refused = d.worker.door?.status === 'failed';
+                        return (
+                            <span className={`min-w-0 text-xs ${refused ? 'text-danger' : ''}`}>
+                                {line}
+                            </span>
+                        );
+                    })()}
                 </p>
             </header>
 

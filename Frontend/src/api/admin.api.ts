@@ -153,6 +153,21 @@ export const StaffMemberSchema = z.object({
     // every management screen. It goes into the <img> URL, and that is what
     // makes a replaced photograph win against a month-long immutable cache.
     photo_version: z.number().nullable().optional(),
+    // The «Прохід» line («ХК-3»): this person's record in the Hik-Connect
+    // portal, folded to five states by `services/hik_card.doors`. Null for
+    // an outside partner and for a person the mirror has no row for —
+    // then the card draws no line at all.
+    door: z
+        .object({
+            // A string, not an enum: a state a newer server adds must not fail
+            // the whole roster — `doorLine` draws nothing for it.
+            status: z.string(),
+            since: z.string().nullable(),
+            face: z.boolean().nullable(),
+            error: z.string().nullable(),
+        })
+        .nullable()
+        .optional(),
 });
 export type StaffMember = z.infer<typeof StaffMemberSchema>;
 

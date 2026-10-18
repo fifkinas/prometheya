@@ -1,4 +1,5 @@
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
+import HikConnectPanel from '@/features/control-panel/sections/system/HikConnectPanel';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
 import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
@@ -20,6 +21,9 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
+ *
+ * «Hik-Connect» («ХК-3», 18.10.2026) needs no door of its own: the section's
+ * own MANAGE_SYSTEM is the right every route behind it checks (design §6).
  *
  * «И-1» adds the rest (database export, the standby, the runbooks) and moves
  * `KioskPasswordCard` here from «Принтери»; until then that card stays where
@@ -48,6 +52,9 @@ export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
                     {RETENTION_DOOR_LINE}
                 </p>
             )}
+            <CardBoundary name="Hik-Connect">
+                <HikConnectPanel />
+            </CardBoundary>
             <CardBoundary name="Правила злиття явки">
                 <MergeRulesPanel />
             </CardBoundary>

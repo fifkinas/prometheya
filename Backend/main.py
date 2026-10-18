@@ -20,6 +20,7 @@ from api.routers import (
     devices,
     director,
     foreman,
+    hik,
     instructions,
     orders,
     personnel,
@@ -848,6 +849,9 @@ app.include_router(personnel.router)
 # «Ю»: «Нововведення» -- the list, «Прочитано» and the director's workbook,
 # one file for all of them, see api/routers/changes.py.
 app.include_router(changes.router)
+# «ХК-3»: the «Hik-Connect» card in «Система». Its own router under
+# /api/v1/director/hik, see api/routers/hik.py.
+app.include_router(hik.router)
 
 
 @app.get("/")

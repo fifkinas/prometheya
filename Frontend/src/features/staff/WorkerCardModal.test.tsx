@@ -705,3 +705,22 @@ describe('WorkerCardModal archives for a holder of archive_workers', () => {
         expect(onClose).not.toHaveBeenCalled();
     });
 });
+
+describe('WorkerCardModal and the «Прохід» line («ХК-3»)', () => {
+    it('draws the door from the roster row', async () => {
+        renderCard({
+            ...worker,
+            door: { status: 'pending', since: null, face: null, error: null },
+        });
+        await contactsLoaded();
+
+        expect(screen.getByText('Прохід: очікує синхронізації')).toBeInTheDocument();
+    });
+
+    it('draws no line for a person the portal mirror does not hold', async () => {
+        renderCard({ ...worker, door: null });
+        await contactsLoaded();
+
+        expect(screen.queryByText(/^Прохід:/)).not.toBeInTheDocument();
+    });
+});

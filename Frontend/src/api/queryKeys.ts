@@ -333,6 +333,12 @@ export const directorKeys = {
         ['director', 'retention-windows', 'preview', kind, days] as const,
     /** How a day two foremen marked differently is settled («Р-22»). */
     mergeSettings: () => ['director', 'merge-settings'] as const,
+    /** The «Hik-Connect» card in «Система» («ХК-3»). */
+    hikState: () => ['director', 'hik', 'state'] as const,
+    /** The portal's departments and levels, read by «Оновити з Hik». */
+    hikCatalog: () => ['director', 'hik', 'catalog'] as const,
+    /** «Що буде зроблено» — the dry run. */
+    hikPreview: () => ['director', 'hik', 'preview'] as const,
     /** «Хто скільки зробив» for one day — the same figures the export will carry. */
     workerOutput: (workDate: string) => ['director', 'worker-output', workDate] as const,
     /** Scrap over a period: the «Якість» tab. */
