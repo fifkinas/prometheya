@@ -443,3 +443,77 @@ async def test_a_test_print_sends_the_draft_with_the_diagnostic_serial(
 
     with pytest.raises(ValidationError, match="рулон 65 × 20, а макет — для 58 × 40"):
         await label_layout_admin.test_print_layout(db, actor, UNIT, 58, 40, [qr()], "batteries")
+
+
+# ==========================================
+# a roll no card holds yet («П-9b»)
+# ==========================================
+
+
+@pytest.mark.asyncio
+async def test_the_list_names_every_roll_the_plant_holds_by_its_machines(
+    db, client, make_worker, auth_cookie
+):
+    director = await boss(make_worker)
+    listed = await client.get("/api/v1/admin/label-layouts", headers=auth_cookie(director))
+    assert listed.status_code == 200
+    rolls = listed.json()["rolls"]
+    by_size = {(roll["w"], roll["h"]): roll["printers"] for roll in rolls}
+    assert {"code": "spec", "label_uk": "Великі наклейки"} in by_size[(58, 40)]
+    assert {"code": "batteries", "label_uk": "Батареї"} in by_size[(65, 20)]
+    # The worker sticker's roll: no editable kind prints there, and the band
+    # still offers it -- every card, not only the kind's.
+    assert {"code": "people", "label_uk": "Працівники"} in by_size[(30, 20)]
+    assert [(roll["w"], roll["h"]) for roll in rolls] == sorted(by_size)
+
+
+@pytest.mark.asyncio
+async def test_a_roll_no_card_holds_opens_on_the_codes_layout(db, client, make_worker, auth_cookie):
+    director = await boss(make_worker)
+    for kind in (UNIT, BATTERY_SMALL_KIND, BOX_KIND):
+        answer = await client.get(
+            f"/api/v1/admin/label-layouts/{kind}?w=47&h=33", headers=auth_cookie(director)
+        )
+        assert answer.status_code == 200, answer.text
+        data = answer.json()["data"]
+        assert data["roll"] == {"w": 47, "h": 33}
+        assert data["printers"] == []
+        assert data["code_items"], f"{kind}: the code lays the stand-in roll out"
+        assert data["newest_version"] == 0 and data["versions"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_roll_the_kind_cannot_hold_is_refused_not_raised(
+    db, client, make_worker, auth_cookie
+):
+    director = await boss(make_worker)
+    answer = await client.get(
+        "/api/v1/admin/label-layouts/unit_qr?w=20&h=10", headers=auth_cookie(director)
+    )
+    assert answer.status_code == 422
+    assert answer.json()["detail"] == (
+        "Наклейка занадто мала для друку. Перевірте розміри в картці принтера."
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_roll_leaves_no_row_and_a_saved_one_outlives_as_in_the_code(
+    db, make_worker
+):
+    actor = await boss(make_worker)
+
+    def rows_on(listed, w, h):
+        return [row for row in listed if row["kind"] == UNIT and row["roll"] == {"w": w, "h": h}]
+
+    opened = await label_layout_admin.layout_detail(db, UNIT, 47, 33)
+    assert rows_on(await label_layout_admin.list_layouts(db), 47, 33) == [], (
+        "opening the editor writes nothing"
+    )
+
+    await label_layout_admin.save_layout(db, actor, UNIT, 47, 33, opened["code_items"], None, 0)
+    [row] = rows_on(await label_layout_admin.list_layouts(db), 47, 33)
+    assert row["printers"] == [] and row["active"]["version"] == 1
+
+    await label_layout_admin.restore_layout(db, actor, UNIT, 47, 33, 0)
+    [row] = rows_on(await label_layout_admin.list_layouts(db), 47, 33)
+    assert row["active"] is None and row["versions"] == 1, "the history keeps the row"

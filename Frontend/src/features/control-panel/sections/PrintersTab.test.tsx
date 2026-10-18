@@ -193,6 +193,29 @@ describe('PrintersTab', () => {
         expect(patch.darkness).toBe(15);
     });
 
+    it('names the layout already saved for the roll a card is saved with', async () => {
+        // «П-9b»: a layout made ahead for a roll prints from the card's first label.
+        const saved = {
+            status: 'success',
+            data: {
+                width_mm: 58,
+                height_mm: 40,
+                layouts_on_roll: [{ kind: 'unit_qr', label_uk: 'Етикетка виробу', version: 2 }],
+            },
+        };
+        vi.mocked(staffApi.updatePrinter).mockResolvedValue(saved);
+        renderTab();
+        const user = await openCard('Великі наклейки');
+
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(
+            await screen.findByText(
+                'Збережено. Для рулону 58 × 40 уже є збережений макет: Етикетка виробу, версія 2 — друкуватиметься він.',
+            ),
+        ).toBeInTheDocument();
+    });
+
     it('shows a network printer by its address and sends the address back, never a USB field', async () => {
         // «Т-3»: a Godex on Ethernet has no serial and no device on this
         // server; the address is what finds it, and the only thing edited.

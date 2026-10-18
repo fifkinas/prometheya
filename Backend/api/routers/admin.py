@@ -778,8 +778,17 @@ async def list_label_layouts(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
-    """«Макети наклейок»: one row per kind and roll, the printing version beside it."""
-    return {"status": "success", "data": await label_layout_admin.list_layouts(db)}
+    """«Макети наклейок»: one row per kind and roll, the printing version beside it.
+
+    `rolls` is every roll the plant's cards hold, named by its machines: the
+    choices of «Додати макет для іншого рулону» («П-9b»), beside the list so the
+    band needs no second request.
+    """
+    return {
+        "status": "success",
+        "data": await label_layout_admin.list_layouts(db),
+        "rolls": label_layout_admin.plant_rolls(),
+    }
 
 
 @router.get("/label-layouts/{kind}")
@@ -790,7 +799,12 @@ async def label_layout_detail(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
-    """The editor's start: the fields, the roll's rules, the code's layout and the versions."""
+    """The editor's start: the fields, the roll's rules, the code's layout and the versions.
+
+    Any roll 10-300 mm opens, held by a card or not: a layout can be made ahead
+    for a roll no machine holds yet. A roll the kind cannot be laid out on at
+    all is a 422 in the builder's own sentence.
+    """
     return {"status": "success", "data": await label_layout_admin.layout_detail(db, kind, w, h)}
 
 

@@ -655,3 +655,26 @@ async def test_deleting_the_card_of_an_enrolled_pc_leaves_the_pc(db, make_worker
     kept = await db.get(PrintAgent, agent_id)
     assert kept is not None
     assert kept.revoked_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_card_set_to_a_roll_laid_out_ahead_says_which_layout_prints(db, make_worker):
+    # «П-9b»: the layout was made before any machine held the roll; the card's
+    # save names it, because that layout is what comes off its first label.
+    from services import label_layout_admin
+
+    director = await make_worker(role="super_admin")
+    qr = {"kind": "qr", "field": "qr", "x": 16, "y": 48, "mul": 8}
+    await label_layout_admin.save_layout(db, director, "unit_qr", 51, 37, [qr], None, 0)
+
+    created = await printer_admin_service.create_printer(
+        db, PrinterDraft(code="ahead", width_mm=51, height_mm=37), director
+    )
+    assert created["layouts_on_roll"] == [
+        {"kind": "unit_qr", "label_uk": "Етикетка виробу", "version": 1}
+    ]
+
+    moved = await printer_admin_service.update_printer(
+        db, "ahead", PrinterPatch(width_mm=58, height_mm=40), director
+    )
+    assert moved["layouts_on_roll"] == [], "nothing is saved for 58 x 40 in this test"

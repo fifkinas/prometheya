@@ -981,6 +981,20 @@ every other with «Повернути цю версію», and «Як у код�
 roll. Font G is not offered until it is measured; the note under the fields
 says why.
 
+Under the list, «Додати макет для іншого рулону» (`printers/AddRollLayoutForm.tsx`,
+«П-9b») opens the same editor on a roll the list does not show — inline, the
+«Додати ПК» pattern, never a dialog. A Select of the kind (the kinds the list
+names), a Select of the roll — `rolls` from the same list answer, every roll the
+plant's cards hold named by its machines («58 × 40 — Великі наклейки») — and
+«Інший розмір», which shows «Ширина, мм» and «Висота, мм» side by side (whole
+millimetres 10–300, refused under the fields before any request). «Відкрити
+редактор» asks for the editor's start through `fetchQuery` on the editor's own
+key and opens it only on an answer: a 422 (a roll the kind cannot be laid out
+on) stays under the fields in the server's words and the list stays put. The
+printer card's «Зберегти» on «Принтери» reads `layouts_on_roll` from the save's
+answer (`savedRollLayouts`) and names in its toast every layout already saved
+for the card's roll — the one that will print.
+
 ## A write that was refused is never reported as done
 
 Three screens told the foreman his work was saved when it was not, each in its

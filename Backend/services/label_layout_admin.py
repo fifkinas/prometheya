@@ -35,6 +35,7 @@ from core.printer_registry import (
     UNIT_QR_KIND,
     PrinterRecord,
     ordered_label_kinds,
+    ordered_printers,
     printer_for,
     printer_for_kind,
 )
@@ -126,13 +127,19 @@ def _code_items(kind: str, printer: PrinterRecord, data: dict[str, Any]) -> list
     return list(printer_service.box_items(data["name"], data["units"], data["date"]))
 
 
-def code_layout(kind: str, printer: PrinterRecord) -> list[dict[str, Any]] | None:
-    """The code's layout for this roll as a template, or None when the code cannot lay it out."""
+def code_layout(kind: str, printer: PrinterRecord) -> list[dict[str, Any]]:
+    """The code's layout for this roll as a template.
+
+    A roll the kind cannot be laid out on at all -- the unit label on a 20 x 10,
+    where not even the symbol alone fits -- is refused in the builder's own
+    sentence: there is nothing to draw, so the editor must not open on it
+    («П-9b», a layout made ahead for a roll no card holds yet).
+    """
     data = sample_data(kind)
     try:
         return template_of(kind, _code_items(kind, printer, data), data)
-    except LabelOverflowError:
-        return None
+    except LabelOverflowError as exc:
+        raise ValidationError(str(exc)) from exc
 
 
 def _kind_label(kind: str) -> str:
@@ -178,6 +185,46 @@ async def _kind_printers(db: AsyncSession) -> dict[str, list[PrinterRecord]]:
         if all(known.code != printer.code for known in machines[UNIT_QR_KIND]):
             machines[UNIT_QR_KIND].append(printer)
     return machines
+
+
+def plant_rolls() -> list[dict[str, Any]]:
+    """Every distinct roll the plant's cards hold, each with the machines holding it.
+
+    Across every card, not only the ones a kind prints on: the band offers
+    «like the batteries roll» for the unit label too, and picking a roll is
+    where 65 x 25 stops being typed for 65 x 20 («П-9b»).
+    """
+    rolls: dict[tuple[int, int], list[dict[str, str]]] = {}
+    for printer in ordered_printers():
+        rolls.setdefault((printer.width_mm, printer.height_mm), []).append(
+            {"code": printer.code, "label_uk": printer.label_uk}
+        )
+    return [
+        {"w": width, "h": height, "printers": machines}
+        for (width, height), machines in sorted(rolls.items())
+    ]
+
+
+async def layouts_on_roll(db: AsyncSession, width: int, height: int) -> list[dict[str, Any]]:
+    """The printing version of every kind on this roll: what a card taking it prints from now.
+
+    One query, for the printer card's save: a card set to a roll somebody laid
+    out ahead prints that layout from its first label, and the save says so.
+    """
+    rows = (
+        await db.execute(
+            select(LabelLayout.label_kind, LabelLayout.version)
+            .where(
+                LabelLayout.roll_w_mm == width,
+                LabelLayout.roll_h_mm == height,
+                LabelLayout.is_active.is_(True),
+            )
+            .order_by(LabelLayout.label_kind)
+        )
+    ).all()
+    return [
+        {"kind": kind, "label_uk": _kind_label(kind), "version": version} for kind, version in rows
+    ]
 
 
 def _printers_on(width: int, height: int, printers: list[PrinterRecord]) -> list[dict[str, str]]:

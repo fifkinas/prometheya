@@ -22,6 +22,10 @@ interface Envelope {
     data: unknown;
 }
 
+interface ListEnvelope extends Envelope {
+    rolls?: unknown;
+}
+
 export const LayoutQrItemSchema = z.object({
     kind: z.literal('qr'),
     field: z.literal('qr'),
@@ -78,6 +82,52 @@ export const LayoutRowSchema = z.object({
 });
 export type LayoutRow = z.infer<typeof LayoutRowSchema>;
 
+/**
+ * A roll some card holds, named by the machines holding it — every card, not
+ * only the ones a kind prints on: «Додати макет для іншого рулону» («П-9b»).
+ */
+export const PlantRollSchema = z.object({
+    w: z.number().int(),
+    h: z.number().int(),
+    printers: z.array(MachineSchema),
+});
+export type PlantRoll = z.infer<typeof PlantRollSchema>;
+
+export interface LayoutList {
+    rows: LayoutRow[];
+    rolls: PlantRoll[];
+}
+
+/** The printing version of one kind on the roll a printer card was just saved with. */
+export const RollLayoutSchema = z.object({
+    kind: z.string(),
+    label_uk: z.string(),
+    version: z.number().int(),
+});
+export type RollLayout = z.infer<typeof RollLayoutSchema>;
+
+const SavedPrinterSchema = z.object({
+    data: z.object({
+        width_mm: z.number().int(),
+        height_mm: z.number().int(),
+        layouts_on_roll: z.array(RollLayoutSchema),
+    }),
+});
+
+/**
+ * What the printer card's save says about layouts already made for its roll
+ * («П-9b»): null when the answer carries none — a save that changed nothing
+ * sends no list, and that is not a contract failure.
+ */
+export function savedRollLayouts(
+    response: unknown,
+): { roll: LayoutRoll; layouts: RollLayout[] } | null {
+    const parsed = SavedPrinterSchema.safeParse(response);
+    if (!parsed.success) return null;
+    const { width_mm, height_mm, layouts_on_roll } = parsed.data.data;
+    return { roll: { w: width_mm, h: height_mm }, layouts: layouts_on_roll };
+}
+
 export const LayoutFieldSchema = z.object({
     name: z.string(),
     caption: z.string(),
@@ -108,7 +158,7 @@ export const LayoutDetailSchema = z.object({
     mul_max: z.number().int(),
     free_max: z.number().int(),
     free_count_max: z.number().int(),
-    /** The code's own layout for this roll as a template; null when the code cannot lay it out. */
+    /** The code's own layout for this roll as a template; a roll it cannot lay out is a 422. */
     code_items: z.array(LayoutItemSchema).nullable(),
     active_items: z.array(LayoutItemSchema).nullable(),
     active_version: z.number().int().nullable(),
@@ -132,11 +182,18 @@ export interface LayoutDraft {
 }
 
 export const labelLayoutsApi = {
-    list: async (): Promise<LayoutRow[]> => {
-        const res = await api.get<Envelope>(BASE);
-        return validateList(LayoutRowSchema, res.data, 'admin/label-layouts');
+    list: async (): Promise<LayoutList> => {
+        const res = await api.get<ListEnvelope>(BASE);
+        return {
+            rows: validateList(LayoutRowSchema, res.data, 'admin/label-layouts'),
+            rolls: validateList(PlantRollSchema, res.rolls ?? [], 'admin/label-layouts/rolls'),
+        };
     },
 
+    /**
+     * Any roll 10–300 mm opens, held by a card or not. A roll the kind cannot
+     * be laid out on at all is a 422 in the builder's own sentence.
+     */
     detail: async (kind: string, roll: LayoutRoll): Promise<LayoutDetail> => {
         const res = await api.get<Envelope>(`${BASE}/${kind}?w=${roll.w}&h=${roll.h}`);
         return validate(LayoutDetailSchema, res.data, 'admin/label-layouts/detail');

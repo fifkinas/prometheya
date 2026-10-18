@@ -23,6 +23,7 @@ import {
     useConfirm,
     useToast,
 } from '@/components/ui';
+import { savedRollLayouts } from '@/api/labelLayouts.api';
 import { staffKeys } from '@/api/queryKeys';
 import LabelLayoutsCard from './printers/LabelLayoutsCard';
 import NetworkPrinterDialog from './printers/NetworkPrinterDialog';
@@ -372,10 +373,20 @@ export default function PrintersTab({
             };
             return staffApi.updatePrinter(editingCode, patch);
         },
-        onSuccess: () => {
+        onSuccess: (res) => {
             setModalOpen(false);
             void refresh();
-            toast.success('Збережено');
+            // «П-9b»: a layout made ahead for this roll prints from the card's
+            // first label — said now, not discovered on a sticker.
+            const ahead = savedRollLayouts(res);
+            const lines = ahead
+                ? ahead.layouts.map(
+                      (layout) =>
+                          `Для рулону ${ahead.roll.w} × ${ahead.roll.h} уже є збережений макет: ${layout.label_uk}, версія ${layout.version} — друкуватиметься він.`,
+                  )
+                : [];
+            if (lines.length > 0) toast.success(['Збережено.', ...lines].join(' '), 10000);
+            else toast.success('Збережено');
         },
         onError: (error: Error) => toast.error(error.message || 'Не вдалося зберегти', 6000),
     });

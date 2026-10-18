@@ -37,6 +37,7 @@ from core.logger import logger
 from core.netpolicy import FACTORY_NETWORKS
 from core.printer_registry import BUILTIN_PRINTERS, refresh_printers
 from database.models import AdminActionLog, LabelKind, LabelRun, PrintAgent, Printer, Worker
+from services import label_layout_admin
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
     agent_state,
@@ -150,6 +151,20 @@ def _printer_dict(printer: Printer, kinds: list[LabelKind], probe: dict | None =
         # out loud. Absent on the editing routes, which answer with the row
         # they just wrote and probe nothing.
         **({"probe": probe} if probe else {}),
+    }
+
+
+async def _saved_dict(db: AsyncSession, printer: Printer, kinds: list[LabelKind]) -> dict:
+    """The card just written, with the layouts already saved for its roll («П-9b»).
+
+    A layout made ahead for a roll no card held prints from this card's first
+    label; the form's save says so instead of leaving it to be found on a sticker.
+    """
+    return {
+        **_printer_dict(printer, kinds),
+        "layouts_on_roll": await label_layout_admin.layouts_on_roll(
+            db, printer.width_mm, printer.height_mm
+        ),
     }
 
 
@@ -288,7 +303,7 @@ async def create_printer(db: AsyncSession, data: PrinterDraft, actor: Worker) ->
     await db.commit()
     await refresh_printers(db)
     logger.info(f"[ПРИНТЕРИ] {actor.full_name} додав принтер «{printer.label_uk}»")
-    return _printer_dict(printer, [])
+    return await _saved_dict(db, printer, [])
 
 
 async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor: Worker) -> dict:
@@ -347,7 +362,7 @@ async def update_printer(db: AsyncSession, code: str, data: PrinterPatch, actor:
     logger.info(f"[ПРИНТЕРИ] {actor.full_name} змінив «{printer.label_uk}»: {'; '.join(changes)}")
 
     kinds = list((await db.execute(select(LabelKind))).scalars().all())
-    return _printer_dict(printer, kinds)
+    return await _saved_dict(db, printer, kinds)
 
 
 async def delete_printer(db: AsyncSession, code: str, actor: Worker) -> None:

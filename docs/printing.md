@@ -828,3 +828,38 @@ one), the restore (a copy as the newest; version 0 — «Як у коді» — 
 printing version off and the builders print again) and a test print of the
 unsaved draft on a machine holding that roll, in each kind's own envelope
 (`RateLimit("label_layout_test", 20, 600)`).
+
+### A roll no card holds yet («П-9b»)
+
+The owner, 10.10.2026: a layout made ahead — sizes typed or taken from a
+machine already on the floor — so that a printer connected later finds it
+there. Nothing new was needed underneath, only a door to it:
+
+- **The layouts are keyed by roll, never by card**, so a roll nobody holds is
+  storable as it is. The editor's start answers for any roll 10–300 mm: with no
+  card holding it, `_roll_printer` hands the builders a stand-in record
+  («Рулон w × h», MOCK) — the builders read only `width_mm` / `height_mm` off a
+  card — and `printers` comes back `[]`, which is what disables «Надрукувати
+  пробну» with its reason.
+- **A roll the kind cannot be laid out on at all is a 422**, never a 500 and
+  never an empty editor: `code_layout` turns the builder's `LabelOverflowError`
+  into a `ValidationError` in the builder's own sentence — the unit label on
+  20 × 10, «Наклейка занадто мала для друку. Перевірте розміри в картці
+  принтера.».
+- **The list's `rolls`** (beside `data` in `GET /admin/label-layouts`,
+  `plant_rolls`) is every distinct roll across every card the plant has — not
+  only the cards a kind prints on — each with the machines holding it, sorted
+  by size. It is what «Додати макет для іншого рулону» offers, so «like the
+  batteries roll» is picked rather than typed.
+- **Opening writes nothing.** A card-less roll is listed only while it has
+  versions, so a roll opened and abandoned leaves no row; a saved one stays
+  listed with «Зараз жоден принтер не тримає цей рулон», and «Як у коді» there
+  switches it off while the row lives on its versions.
+- **When a card takes the roll, nothing moves**: printing resolves the layout
+  by the card's roll at job time (`active_layout`), so the first label prints
+  the saved layout. The printer card's save (`create_printer`,
+  `update_printer`) carries `layouts_on_roll` — one query,
+  `label_layout_admin.layouts_on_roll` — and the panel names each in the save's
+  toast: «Для рулону 58 × 40 уже є збережений макет: Етикетка виробу, версія
+  2 — друкуватиметься він.». The network printer's own form
+  (`create_network_printer`) does not say it yet.
