@@ -231,10 +231,26 @@ describe('LabelLayoutsCard', () => {
         await user.type(screen.getByLabelText('Висота, мм'), '10');
         await user.click(screen.getByRole('button', { name: 'Відкрити редактор' }));
 
-        expect(await screen.findByRole('alert')).toHaveTextContent(sentence);
+        // A typed size has no card to check: the repair is a bigger size.
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            `${sentence} Оберіть більший розмір.`,
+        );
         expect(api.detail).toHaveBeenCalledWith('unit_qr', { w: 20, h: 10 });
         expect(screen.getByRole('button', { name: 'Редагувати' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Відкрити редактор' })).toBeInTheDocument();
+    });
+
+    it('a refused roll some card holds keeps the server sentence as it is', async () => {
+        const user = userEvent.setup();
+        const sentence = 'Наклейка занадто мала для друку. Перевірте розміри в картці принтера.';
+        api.list.mockResolvedValue(listOf([row({})]));
+        api.detail.mockRejectedValue(new ApiError(422, { detail: sentence }));
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Відкрити редактор' }));
+
+        expect((await screen.findByRole('alert')).textContent).toBe(sentence);
+        expect(api.detail).toHaveBeenCalledWith('unit_qr', { w: 30, h: 20 });
     });
 
     it('says so when the list cannot be read', async () => {

@@ -992,8 +992,13 @@ millimetres 10–300, refused under the fields before any request). «Відкр
 key and opens it only on an answer: a 422 (a roll the kind cannot be laid out
 on) stays under the fields in the server's words and the list stays put. The
 printer card's «Зберегти» on «Принтери» reads `layouts_on_roll` from the save's
-answer (`savedRollLayouts`) and names in its toast every layout already saved
-for the card's roll — the one that will print.
+answer (`savedRollLayouts`) and names in its toast the layouts already saved
+for the card's roll — on an edit only when the roll itself moved and only for
+the kinds the card prints, on a new card all of them. A 422 on a size typed
+under «Інший розмір» adds «Оберіть більший розмір.», since there is no card to
+check. On a roll no card holds the editor's save says «Збережено.
+Друкуватиметься, коли рулон з'явиться на принтері» and the saved version reads
+«збережено, принтера з цим рулоном ще немає» instead of «друкується».
 
 ## A write that was refused is never reported as done
 

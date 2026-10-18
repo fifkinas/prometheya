@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
+import { ApiError } from '@/api/client';
 import { labelLayoutsApi, type LayoutRoll, type PlantRoll } from '@/api/labelLayouts.api';
 import { staffKeys } from '@/api/queryKeys';
 import { Button, Input, Select } from '@/components/ui';
@@ -53,18 +54,29 @@ export default function AddRollLayoutForm({
     const open = useMutation({
         // The editor reads the same key, so the answer that cleared the roll
         // is the one it draws from.
-        mutationFn: (roll: LayoutRoll) =>
+        mutationFn: ({ roll }: { roll: LayoutRoll; typed: boolean }) =>
             queryClient.fetchQuery({
                 queryKey: staffKeys.labelLayout(kind, roll.w, roll.h),
                 queryFn: () => labelLayoutsApi.detail(kind, roll),
             }),
         onSuccess: (detail) => onOpen(detail.kind, detail.roll),
-        onError: (caught: Error) =>
-            setError(caught.message || 'Не вдалося відкрити макет для цього рулону'),
+        onError: (caught: Error, { typed }) => {
+            const sentence = caught.message || 'Не вдалося відкрити макет для цього рулону';
+            // The server's refusal sends the person to the printer card; a size
+            // typed here has no card, so the repair is the size itself.
+            setError(
+                typed && caught instanceof ApiError && caught.status === 422
+                    ? `${sentence} Оберіть більший розмір.`
+                    : sentence,
+            );
+        },
     });
 
     const chosenRoll = (): LayoutRoll | null => {
-        if (choice !== OTHER) return rolls.find((roll) => rollValue(roll) === choice) ?? null;
+        if (choice !== OTHER) {
+            const picked = rolls.find((roll) => rollValue(roll) === choice);
+            return picked ? { w: picked.w, h: picked.h } : null;
+        }
         const w = wholeMm(width);
         const h = wholeMm(height);
         return w !== null && h !== null ? { w, h } : null;
@@ -84,7 +96,7 @@ export default function AddRollLayoutForm({
                     );
                     return;
                 }
-                open.mutate(roll);
+                open.mutate({ roll, typed: choice === OTHER });
             }}
         >
             <h4 className="text-sm font-semibold text-ink">Додати макет для іншого рулону</h4>
@@ -127,8 +139,8 @@ export default function AddRollLayoutForm({
                 </div>
             </div>
             {choice === OTHER && (
-                <div className="flex flex-wrap gap-2">
-                    <div className="w-36">
+                <div className="grid grid-cols-2 gap-2 sm:max-w-xs">
+                    <div className="min-w-0">
                         <Input
                             label="Ширина, мм"
                             inputSize="sm"
@@ -140,7 +152,7 @@ export default function AddRollLayoutForm({
                             }}
                         />
                     </div>
-                    <div className="w-36">
+                    <div className="min-w-0">
                         <Input
                             label="Висота, мм"
                             inputSize="sm"

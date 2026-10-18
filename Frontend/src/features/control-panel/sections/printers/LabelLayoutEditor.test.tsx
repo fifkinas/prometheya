@@ -202,6 +202,65 @@ describe('LabelLayoutEditor', () => {
         });
     });
 
+    it('on a roll no card holds, a save and its version wait for a printer instead of printing', async () => {
+        // «П-9b»: nothing prints off a roll nobody holds, so neither the toast
+        // nor the badge may say it does.
+        const user = userEvent.setup();
+        const version = {
+            version: 1,
+            is_active: true,
+            created_by_name: 'Тест Директор',
+            created_at: '2026-10-18T09:00:00+00:00',
+            note: '',
+        };
+        api.save.mockResolvedValue(
+            detailOf({
+                printers: [],
+                active_items: [QR],
+                active_version: 1,
+                newest_version: 1,
+                versions: [version],
+            }),
+        );
+        renderEditor(detailOf({ roll: { w: 47, h: 33 }, printers: [] }));
+        await waitFor(() => expect(api.preview).toHaveBeenCalledTimes(1));
+
+        await user.click(screen.getByRole('switch', { name: 'Серійний номер' }));
+        await waitFor(() => expect(lastPreviewItems()).toEqual([QR]));
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(
+            await screen.findByText("Збережено. Друкуватиметься, коли рулон з'явиться на принтері"),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/друкується так з наступної наклейки/)).not.toBeInTheDocument();
+    });
+
+    it('on a roll no card holds, the saved version is not marked as printing', async () => {
+        renderEditor(
+            detailOf({
+                roll: { w: 47, h: 33 },
+                printers: [],
+                active_items: [QR],
+                active_version: 1,
+                newest_version: 1,
+                versions: [
+                    {
+                        version: 1,
+                        is_active: true,
+                        created_by_name: 'Тест Директор',
+                        created_at: '2026-10-18T09:00:00+00:00',
+                        note: '',
+                    },
+                ],
+            }),
+        );
+
+        expect(
+            await screen.findByText('збережено, принтера з цим рулоном ще немає'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText('друкується')).not.toBeInTheDocument();
+    });
+
     it('a stale save names who saved first and offers to open the layout again', async () => {
         const user = userEvent.setup();
         api.save.mockRejectedValue(

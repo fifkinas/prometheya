@@ -377,10 +377,22 @@ export default function PrintersTab({
             setModalOpen(false);
             void refresh();
             // «П-9b»: a layout made ahead for this roll prints from the card's
-            // first label — said now, not discovered on a sticker.
-            const ahead = savedRollLayouts(res);
+            // first label — said now, not discovered on a sticker. On an edit
+            // only when the roll itself moved, and only for the kinds this
+            // card prints: any other kind's layout would not come off it. A
+            // new card has no kinds yet, so it hears about all of them.
+            const before = editingCode ? printers.find((p) => p.code === editingCode) : undefined;
+            const rollMoved =
+                before?.width_mm !== draft.width_mm || before.height_mm !== draft.height_mm;
+            const ownKinds = new Set(
+                labelKinds.filter((kind) => kind.printer_code === editingCode).map((k) => k.code),
+            );
+            const ahead = rollMoved ? savedRollLayouts(res) : null;
+            const layouts = (ahead?.layouts ?? []).filter(
+                (layout) => !editingCode || ownKinds.has(layout.kind),
+            );
             const lines = ahead
-                ? ahead.layouts.map(
+                ? layouts.map(
                       (layout) =>
                           `Для рулону ${ahead.roll.w} × ${ahead.roll.h} уже є збережений макет: ${layout.label_uk}, версія ${layout.version} — друкуватиметься він.`,
                   )

@@ -859,7 +859,8 @@ there. Nothing new was needed underneath, only a door to it:
   by the card's roll at job time (`active_layout`), so the first label prints
   the saved layout. The printer card's save (`create_printer`,
   `update_printer`) carries `layouts_on_roll` — one query,
-  `label_layout_admin.layouts_on_roll` — and the panel names each in the save's
-  toast: «Для рулону 58 × 40 уже є збережений макет: Етикетка виробу, версія
+  `label_layout_admin.layouts_on_roll` — and the panel names them in the
+  save's toast (on an edit only when the roll moved, and only the kinds the
+  card prints): «Для рулону 58 × 40 уже є збережений макет: Етикетка виробу, версія
   2 — друкуватиметься він.». The network printer's own form
   (`create_network_printer`) does not say it yet.

@@ -193,27 +193,54 @@ describe('PrintersTab', () => {
         expect(patch.darkness).toBe(15);
     });
 
-    it('names the layout already saved for the roll a card is saved with', async () => {
-        // «П-9b»: a layout made ahead for a roll prints from the card's first label.
+    it('names only the layouts this card prints when its roll moves to one laid out ahead', async () => {
+        // «П-9b»: a layout made ahead for a roll prints from the card's first
+        // label — but only a kind the card prints; «Коробка» is spec's, the
+        // unit label is not.
         const saved = {
             status: 'success',
             data: {
-                width_mm: 58,
+                width_mm: 60,
                 height_mm: 40,
-                layouts_on_roll: [{ kind: 'unit_qr', label_uk: 'Етикетка виробу', version: 2 }],
+                layouts_on_roll: [
+                    { kind: 'box', label_uk: 'Коробка', version: 3 },
+                    { kind: 'unit_qr', label_uk: 'Етикетка виробу', version: 2 },
+                ],
             },
         };
         vi.mocked(staffApi.updatePrinter).mockResolvedValue(saved);
         renderTab();
         const user = await openCard('Великі наклейки');
 
+        fireEvent.change(screen.getByLabelText('Ширина, мм'), { target: { value: '60' } });
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         expect(
             await screen.findByText(
-                'Збережено. Для рулону 58 × 40 уже є збережений макет: Етикетка виробу, версія 2 — друкуватиметься він.',
+                'Збережено. Для рулону 60 × 40 уже є збережений макет: Коробка, версія 3 — друкуватиметься він.',
             ),
         ).toBeInTheDocument();
+        expect(screen.queryByText(/Етикетка виробу, версія 2/)).not.toBeInTheDocument();
+    });
+
+    it('says nothing about layouts when the save left the roll where it was', async () => {
+        const saved = {
+            status: 'success',
+            data: {
+                width_mm: 58,
+                height_mm: 40,
+                layouts_on_roll: [{ kind: 'box', label_uk: 'Коробка', version: 3 }],
+            },
+        };
+        vi.mocked(staffApi.updatePrinter).mockResolvedValue(saved);
+        renderTab();
+        const user = await openCard('Великі наклейки');
+
+        fireEvent.change(screen.getByLabelText('Насиченість'), { target: { value: '15' } });
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        expect(await screen.findByText('Збережено')).toBeInTheDocument();
+        expect(screen.queryByText(/уже є збережений макет/)).not.toBeInTheDocument();
     });
 
     it('shows a network printer by its address and sends the address back, never a USB field', async () => {

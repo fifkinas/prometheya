@@ -298,6 +298,9 @@ function EditorBody({
     const queryClient = useQueryClient();
     const roll: LayoutRoll = detail.roll;
     const base = baseOf(detail);
+    // A roll no card holds yet («П-9b»): a saved version waits for a printer
+    // rather than printing, and the screen may not say it prints.
+    const noMachine = detail.printers.length === 0;
 
     const [drafts, setDrafts] = useState<Drafts>(() => startDrafts(base));
     const [selected, setSelected] = useState<number | null>(null);
@@ -363,7 +366,9 @@ function EditorBody({
             void refreshList();
             queryClient.setQueryData(staffKeys.labelLayout(detail.kind, roll.w, roll.h), saved);
             toast.success(
-                `Збережено версію ${saved.active_version}: «${detail.label_uk}» друкується так з наступної наклейки`,
+                noMachine
+                    ? "Збережено. Друкуватиметься, коли рулон з'явиться на принтері"
+                    : `Збережено версію ${saved.active_version}: «${detail.label_uk}» друкується так з наступної наклейки`,
                 6000,
             );
             onClose();
@@ -783,7 +788,9 @@ function EditorBody({
                             </span>
                             {version.is_active ? (
                                 <Badge tone="success" size="sm">
-                                    друкується
+                                    {noMachine
+                                        ? 'збережено, принтера з цим рулоном ще немає'
+                                        : 'друкується'}
                                 </Badge>
                             ) : (
                                 <Button
