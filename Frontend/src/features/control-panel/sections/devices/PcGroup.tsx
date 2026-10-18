@@ -6,6 +6,7 @@ import {
     type PcCommandKind,
     type StationDevice,
     type StationPc,
+    type TableRef,
 } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, useConfirm, useToast } from '@/components/ui';
@@ -13,6 +14,7 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 
 import EnrollmentPanel from './EnrollmentPanel';
 import InlineName from './InlineName';
+import PageMove from './PageMove';
 import PcFacts from './PcFacts';
 import PrinterCardRow from './PrinterCardRow';
 import RefusalLines from './RefusalLines';
@@ -185,10 +187,16 @@ export default function PcGroup({
     pc,
     actions,
     onAttach,
+    pagesAvailable = null,
+    tables = [],
 }: {
     pc: StationPc;
     actions: PcActions;
     onAttach: (device: StationDevice, pcName: string) => void;
+    /** «О-4b»: whether Redis could say where the pages are; null — say nothing of pages. */
+    pagesAvailable?: boolean | null;
+    /** The active tables the PC's page may be moved to. */
+    tables?: readonly TableRef[];
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
@@ -278,6 +286,18 @@ export default function PcGroup({
                             refusals: unit.refusals,
                         }))}
                     />
+                    {/* «О-4b»: only a PC that has enrolled can carry a page;
+                        a pending or revoked one has nothing to report. */}
+                    {pagesAvailable !== null &&
+                        (pc.state === 'online' || pc.state === 'offline') && (
+                            <PageMove
+                                subject={pc.name}
+                                page={pc.page ?? null}
+                                available={pagesAvailable}
+                                tables={tables}
+                                move={(toCode) => devicesApi.movePc(pc.agent_id, toCode)}
+                            />
+                        )}
                     {repair && <span className="text-sm text-ink-muted">{repair}</span>}
                     {command && (
                         <span role="status" className={COMMAND_TONE[command.tone]}>

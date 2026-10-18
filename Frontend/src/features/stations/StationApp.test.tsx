@@ -80,6 +80,9 @@ describe('StationApp', () => {
         // Real jsdom storage: a table remembered by one case would home the
         // next one before it had scanned anything.
         window.localStorage.clear();
+        // «О-4b»: the PC page's beat is useStationBeat's own test's business;
+        // here it answers that nothing waits.
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null });
     });
 
     it('shows the unlock screen with the gate sentence on a 401', async () => {

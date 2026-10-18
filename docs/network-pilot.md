@@ -166,6 +166,14 @@ client. The per-address limits (`production_bind`, `station_badge`, `label_print
 plant as one person, and the factory-LAN gate passes only because `FACTORY_LAN_CIDRS` lists that
 WAN address — which also passes anything else that can reach it.
 
+**The PC move from «Пристрої» depends on it too** («О-4b» door 2, `docs/stations.md` «Moving a
+PC»). A station page is matched to its PC row by address: the page's beat arrives from the
+browser's address, the agent's poll from the agent's, and on one machine with one DHCP
+reservation the two are the same. Through the hairpin every page arrives as `95.46.73.84`, no PC
+row holds that address, and every page is listed under «Сторінки без ПК у списку» instead of on
+its PC — still movable from there by its own id, but nothing on the PC's row says which table it
+shows. The match starts working on the day a station resolves `svarog.net.ua → 192.168.0.109`.
+
 **What the server looked like before** (read-only, 03.10.2026): Linux Mint 22.3; `dnsmasq-base`
 2.90 installed (`network-manager` and `ubuntu-fan` depend on it), no `dnsmasq` service; port 53 held only by
 `systemd-resolved` on `127.0.0.53` and `127.0.0.54`; `ufw` active; `/etc/dnsmasq.d/ubuntu-fan`

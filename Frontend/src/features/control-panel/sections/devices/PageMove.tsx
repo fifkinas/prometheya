@@ -1,0 +1,92 @@
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+import type { StationPage, TableRef } from '@/api/devices.api';
+import { staffKeys } from '@/api/queryKeys';
+import { Button, Select, useToast } from '@/components/ui';
+import { stationErrorText } from '@/features/stations/stationErrors';
+
+import { PAGES_UNAVAILABLE, PAGE_NOT_SEEN, MOVE_SENT, pageLine } from './words';
+
+/**
+ * The table a PC's page shows, and «Перенести на стіл…» («О-4b» door 2).
+ *
+ * Two fields in the row, not a modal: a table and a press. The press only
+ * sends; the page moves itself on its next beat, within a minute, and the
+ * line says «надіслано» until that beat reports the new table — the durable
+ * proof a toast would not be. A refusal (a table somebody holds, Redis down)
+ * is the server's sentence in a toast, and the choice stays for a second try.
+ *
+ * Disabled with its reason when there is nothing to move: Redis cannot say
+ * where the page is, the page has not beaten for three minutes, or a move is
+ * already on its way.
+ */
+export default function PageMove({
+    subject,
+    page,
+    available,
+    tables,
+    move,
+}: {
+    /** What the field is about, for its accessible name: the PC's name or the page's address. */
+    subject: string;
+    page: StationPage | null;
+    available: boolean;
+    tables: readonly TableRef[];
+    move: (toCode: string) => Promise<unknown>;
+}) {
+    const queryClient = useQueryClient();
+    const toast = useToast();
+    const [target, setTarget] = useState('');
+
+    const send = useMutation({
+        mutationFn: (toCode: string) => move(toCode),
+        onSuccess: () => {
+            setTarget('');
+            void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
+        },
+        onError: (error) => toast.error(stationErrorText(error), 8000),
+    });
+
+    const pending = Boolean(page?.move_to);
+    const reason = !available ? PAGES_UNAVAILABLE : page === null ? PAGE_NOT_SEEN : null;
+    const options = tables
+        .filter((table) => table.code !== page?.code)
+        .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));
+    const blocked = reason !== null || pending;
+
+    return (
+        <div className="flex flex-col gap-2">
+            <span className={reason ? 'text-sm text-ink-muted' : 'text-sm text-ink'}>
+                {reason ?? (page ? pageLine(page) : '')}
+            </span>
+            {pending && (
+                <span role="status" className="text-sm font-semibold text-ink">
+                    {MOVE_SENT}
+                </span>
+            )}
+            <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-0 basis-64">
+                    <Select
+                        label="Перенести на стіл…"
+                        aria-label={`Перенести на стіл: ${subject}`}
+                        selectSize="sm"
+                        options={[{ value: '', label: 'Оберіть стіл' }, ...options]}
+                        value={target}
+                        disabled={blocked}
+                        onChange={(event) => setTarget(event.target.value)}
+                    />
+                </div>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={blocked || target === ''}
+                    isLoading={send.isPending}
+                    onClick={() => send.mutate(target)}
+                >
+                    Перенести
+                </Button>
+            </div>
+        </div>
+    );
+}

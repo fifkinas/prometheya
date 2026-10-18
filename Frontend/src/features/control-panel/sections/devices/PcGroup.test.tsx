@@ -1,0 +1,165 @@
+/**
+ * The PC row's page line and «Перенести на стіл…» («О-4b» door 2).
+ *
+ * What is pinned: the row names the table the PC's page shows and how long
+ * ago it beat, or says the page has not been seen; the Select offers every
+ * active table but the current one; a sent move reads «надіслано» and locks
+ * the field until the page reports its new table; Redis that cannot say where
+ * the page is disables the move with that reason; and a refused move is the
+ * server's sentence, never a silent nothing.
+ */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { ApiError } from '@/api/client';
+import { devicesApi, type StationPage, type StationPc, type TableRef } from '@/api/devices.api';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { stationPc } from '@/test/stationPcs';
+
+import PcGroup from './PcGroup';
+import { usePcActions } from './usePcActions';
+
+vi.mock('@/api/staff.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/staff.api')>();
+    return {
+        ...actual,
+        staffApi: { newEnrollmentCode: vi.fn(), revokePrintAgent: vi.fn(), testPrint: vi.fn() },
+    };
+});
+
+vi.mock('@/api/devices.api', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@/api/devices.api')>();
+    return { ...actual, devicesApi: { movePc: vi.fn(), renamePc: vi.fn() } };
+});
+
+const TABLES: TableRef[] = [
+    { code: '1_2', label_uk: 'Складання 1' },
+    { code: '1_3', label_uk: 'Складання 2' },
+    { code: 'sold_1', label_uk: 'Паяння 1' },
+];
+
+function aPage(over: Partial<StationPage> = {}): StationPage {
+    return {
+        device_id: '0a1b2c3d4e5f6a7b',
+        code: '1_2',
+        label_uk: 'Складання 1',
+        address: '192.168.0.245',
+        seen_at: '2026-10-18T10:00:00+03:00',
+        seconds_ago: 12,
+        move_to: null,
+        move_to_label: null,
+        ...over,
+    };
+}
+
+function Harness({ pc, available }: { pc: StationPc; available: boolean | null }) {
+    const actions = usePcActions();
+    return (
+        <PcGroup
+            pc={pc}
+            actions={actions}
+            onAttach={vi.fn()}
+            pagesAvailable={available}
+            tables={TABLES}
+        />
+    );
+}
+
+function renderRow(pc: StationPc, available: boolean | null = true) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <ConfirmProvider>{children}</ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>
+    );
+    return render(<Harness pc={pc} available={available} />, { wrapper });
+}
+
+const moveField = () => screen.getByLabelText('Перенести на стіл: Збирання 1');
+const moveButton = () => screen.getByRole('button', { name: 'Перенести' });
+
+beforeEach(() => {
+    vi.mocked(devicesApi.movePc).mockReset();
+});
+
+describe('PcGroup: the page and its move', () => {
+    it('names the table the page shows, and offers every other active table', () => {
+        renderRow(stationPc({ page: aPage() }));
+
+        expect(
+            screen.getByText('Сторінка: стіл «Складання 1», бачили 12 с тому'),
+        ).toBeInTheDocument();
+        const options = within(moveField())
+            .getAllByRole('option')
+            .map((option) => option.textContent);
+        expect(options).toEqual(['Оберіть стіл', 'Складання 2 (1_3)', 'Паяння 1 (sold_1)']);
+        expect(moveButton()).toBeDisabled();
+    });
+
+    it('sends the move for the chosen table', async () => {
+        vi.mocked(devicesApi.movePc).mockResolvedValue({ status: 'success' });
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: aPage() }));
+
+        await user.selectOptions(moveField(), 'sold_1');
+        await user.click(moveButton());
+
+        expect(devicesApi.movePc).toHaveBeenCalledWith(1, 'sold_1');
+    });
+
+    it('reads «надіслано» and locks the field while a move is on its way', () => {
+        renderRow(stationPc({ page: aPage({ move_to: 'sold_1', move_to_label: 'Паяння 1' }) }));
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Перенесення надіслано — сторінка перейде за хвилину',
+        );
+        expect(moveField()).toBeDisabled();
+        expect(moveButton()).toBeDisabled();
+    });
+
+    it('says the page was not seen, and moves nothing', () => {
+        renderRow(stationPc({ page: null }));
+
+        expect(
+            screen.getByText('Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі'),
+        ).toBeInTheDocument();
+        expect(moveField()).toBeDisabled();
+    });
+
+    it('disables the move with the reason when Redis cannot say where the page is', () => {
+        renderRow(stationPc({ page: null }), false);
+
+        expect(screen.getByText('Стіл сторінки невідомий — Redis недоступний')).toBeInTheDocument();
+        expect(moveField()).toBeDisabled();
+        expect(moveButton()).toBeDisabled();
+    });
+
+    it('shows the server sentence when the move is refused', async () => {
+        const refusal = 'Спершу звільніть стіл «Паяння 1», потім переносьте ПК.';
+        vi.mocked(devicesApi.movePc).mockRejectedValue(new ApiError(409, { detail: refusal }));
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: aPage() }));
+
+        await user.selectOptions(moveField(), 'sold_1');
+        await user.click(moveButton());
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(moveField()).toHaveValue('sold_1');
+    });
+
+    it('says nothing about pages for a PC that never enrolled, or from an older server', () => {
+        const { unmount } = renderRow(stationPc({ state: 'pending', page: null }));
+        expect(screen.queryByLabelText('Перенести на стіл: Збирання 1')).toBeNull();
+        unmount();
+        renderRow(stationPc({ page: null }), null);
+        expect(screen.queryByLabelText('Перенести на стіл: Збирання 1')).toBeNull();
+    });
+});

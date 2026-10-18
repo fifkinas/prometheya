@@ -42,7 +42,14 @@ from core.ratelimit import RateLimit, client_ip
 from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
 from database.config import get_db
 from database.models import Worker
-from services import canvas_service, order_reads, production_reads, scan_refusals, station_tablets
+from services import (
+    canvas_service,
+    order_reads,
+    production_reads,
+    scan_refusals,
+    station_pages,
+    station_tablets,
+)
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -151,9 +158,21 @@ async def tablet_beat_subject(request: Request) -> str:
     return f"tablet:{device}" if isinstance(device, str) and device else client_ip(request)
 
 
+async def pc_beat_subject(request: Request) -> str:
+    """The PC page's beat counts per page, for the tablet's reason («О-4b»)."""
+    try:
+        body = await request.json()
+    except Exception:
+        return client_ip(request)
+    device = body.get("device_id") if isinstance(body, dict) else None
+    return f"page:{device}" if isinstance(device, str) and device else client_ip(request)
+
+
 # A beat a minute, and one more at every command nudge: sixty in ten minutes
 # is six times what a working page sends.
 _beat_rate = Depends(RateLimit("tablet_beat", limit=60, window=600, key_by=tablet_beat_subject))
+# The PC page beats once a minute and once on every load -- a move is a load.
+_pc_beat_rate = Depends(RateLimit("pc_beat", limit=60, window=600, key_by=pc_beat_subject))
 _units_rate = Depends(RateLimit("production_units", limit=60, window=600))
 _scan_rate = Depends(
     RateLimit("production_scan", limit=600, window=600, key_by=workplace_scan_subject)
@@ -379,6 +398,20 @@ async def tablet_beat(
             bursts=data.bursts,
         )
     )
+
+
+class PcBeat(BaseModel):
+    """A station page on a PC says which table it shows («О-4b», door 2)."""
+
+    device_id: str = Field(min_length=8, max_length=64)
+
+
+@router.post("/station/{code}/pc-beat", dependencies=[_station, _pc_beat_rate])
+async def pc_beat(
+    code: str, data: PcBeat, request: Request, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """The PC page's heartbeat: its table on «Пристрої», and the move waiting for it."""
+    return _ok(await station_pages.beat(db, code, data.device_id, client_ip(request)))
 
 
 @router.post(

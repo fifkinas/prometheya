@@ -19,6 +19,7 @@ touches.
 
 import asyncio
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -37,8 +38,16 @@ from core.devices import (
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.printer_registry import refresh_printers
-from database.models import AdminActionLog, PrintAgent, Printer, StationDevice, Worker, Workplace
-from services import station_commands
+from database.models import (
+    AdminActionLog,
+    PrintAgent,
+    Printer,
+    StationDevice,
+    Worker,
+    Workplace,
+    WorkplaceBinding,
+)
+from services import station_commands, station_pages
 from services.device_inventory import device_label
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
@@ -262,11 +271,36 @@ async def list_devices(db: AsyncSession) -> dict:
             refusals.get(tablet["workplace"]["code"]) if tablet["workplace"] else None
         )
 
+    # «О-4b» door 2: the table each PC's page shows, and the move's choices.
+    tables = list(
+        (await db.execute(select(Workplace).order_by(Workplace.label_uk, Workplace.code))).scalars()
+    )
+    labels = {t.code: t.label_uk for t in tables}
+    pages = await station_pages.read_pages()
+    now = datetime.now(UTC)
+    seen = Counter(pc["address"] for pc in pcs if pc["address"])
+    ambiguous = {address for address, n in seen.items() if n > 1}
+    matched: set[str] = set()
+    for pc in pcs:
+        page = station_pages.match(pages, pc["address"], ambiguous)
+        pc["page"] = station_pages.page_dict(page, labels, now) if page else None
+        if page:
+            matched.add(page.device_id)
+    without_pc = sorted(
+        (p for p in pages.by_id.values() if p.device_id not in matched),
+        key=lambda p: (labels.get(p.code, p.code), p.address or "", p.device_id),
+    )
+
     return {
         "server": server,
         "pcs": pcs,
         "cards_without_pc": loose,
         "tablets": tablets,
+        "pages": {
+            "available": pages.available,
+            "without_pc": [station_pages.page_dict(p, labels, now) for p in without_pc],
+        },
+        "tables": [{"code": t.code, "label_uk": t.label_uk} for t in tables if t.is_active],
     }
 
 
@@ -396,6 +430,75 @@ def _card_dict(
         "serial": device.serial if device is not None else card.usb_serial,
         "workplaces": _tables(tables.get(card.id, [])),
     }
+
+
+# ==========================================
+# MOVING A PC («О-4b», door 2)
+# ==========================================
+
+
+async def move_pc(db: AsyncSession, agent_id: int, to_code: str, actor: Worker) -> dict:
+    """«Перенести»: the page on this PC goes to another table on its next beat."""
+    agent = await _load_agent(db, agent_id)
+    page = await station_pages.page_at(agent.address)
+    if page is None:
+        raise ConflictError(station_pages.PAGE_NOT_SEEN)
+    return await _move(db, page, to_code, actor, pc_name(agent))
+
+
+async def move_page(db: AsyncSession, device_id: str, to_code: str, actor: Worker) -> dict:
+    """The same move for a page no PC row matched («Сторінки без ПК у списку»)."""
+    page = await station_pages.load_page(device_id)
+    if page is None:
+        raise NotFoundError(station_pages.NO_SUCH_PAGE)
+    return await _move(db, page, to_code, actor, page.address or page.device_id[:12])
+
+
+async def _move(
+    db: AsyncSession, page: station_pages.Page, to_code: str, actor: Worker, label: str
+) -> dict:
+    """One refusal and one journal line for every door that moves a PC.
+
+    Both tables are checked for a person, the bench's rule: the target, because
+    the screen would arrive on somebody else's work, and the one it leaves,
+    because a person working there would lose the screen their scans go to.
+    """
+    target = (
+        await db.execute(select(Workplace).where(Workplace.code == to_code))
+    ).scalar_one_or_none()
+    if target is None:
+        raise NotFoundError(NO_SUCH_TABLE)
+    if target.code == page.code:
+        raise ValidationError(station_pages.ALREADY_THERE.format(label=target.label_uk))
+    if not target.is_active:
+        raise ValidationError(station_pages.TABLE_OFF.format(label=target.label_uk))
+    source = (
+        await db.execute(select(Workplace).where(Workplace.code == page.code))
+    ).scalar_one_or_none()
+    for table in (source, target):
+        if table is not None and await _held(db, table.id):
+            raise ConflictError(
+                station_pages.TABLE_OCCUPIED.format(label=table.label_uk), code="table_occupied"
+            )
+
+    await station_pages.send_move(page.device_id, target.code)
+    was = source.label_uk if source is not None else page.code
+    _log(db, actor, f"Переніс ПК «{label}» зі столу «{was}» на стіл «{target.label_uk}»")
+    await db.commit()
+    await _repaint()
+    logger.info(
+        f"[ПРИСТРОЇ] {actor.full_name} переносить ПК «{label}»: {page.code} → {target.code}"
+    )
+    return {"device_id": page.device_id, "move_to": target.code}
+
+
+async def _held(db: AsyncSession, workplace_id: int) -> bool:
+    row = await db.execute(
+        select(WorkplaceBinding.id).where(
+            WorkplaceBinding.workplace_id == workplace_id, WorkplaceBinding.released_at.is_(None)
+        )
+    )
+    return row.first() is not None
 
 
 # ==========================================

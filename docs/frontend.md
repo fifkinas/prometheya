@@ -1082,6 +1082,23 @@ its way, and no toast on success — the line under the PC (`role="status"`,
 `commandLine` in `devices/words.ts`) turns to «надіслано», then to the PC's own
 answer, which stays until the next command.
 
+An enrolled PC's row also names the table its station page shows («О-4b» door 2,
+`devices/PageMove`): «Сторінка: стіл «…», бачили N с тому», or that the page has
+not been seen for three minutes, then «Перенести на стіл…» — a `Select` of the
+active tables from the same answer (`tables`; the current one left out) and
+«Перенести». Two fields, so no modal. The press only sends: the line turns to
+«Перенесення надіслано — сторінка перейде за хвилину» (`role="status"`) and the
+field locks until the page's next beat reports the new table, while
+`hasPendingMove` turns the 30-second poll into a 10-second one. A refusal is the
+server's sentence in `useToast()` and the choice stays (invariant 29). Redis that
+cannot say where the pages are (`pages.available: false`) draws «Стіл сторінки
+невідомий — Redis недоступний» and disables the move. Pages whose address
+matches no PC are a card of their own, «Сторінки без ПК у списку», each with the
+same control. The station side is `features/stations/useStationBeat.ts`: one
+hook, the tablet's beat (`useTabletBeat`, unchanged) on a tablet and the page's
+`pc-beat` on a PC, which executes `move_to` exactly as a sticker does
+(`writeHomedCode` + navigate).
+
 «Принтери → Принтери столів» (`printers/StationPrintersCard.tsx`) is the same
 PCs cut to their printers, from `GET /admin/printers/agents`, for a
 `manage_printers` holder without «Пристрої»: the band «Новий принтер» with

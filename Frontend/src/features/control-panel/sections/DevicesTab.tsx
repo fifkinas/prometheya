@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 
-import { devicesApi, type DevicesPage, type StationDevice } from '@/api/devices.api';
+import {
+    devicesApi,
+    hasPendingMove,
+    type DevicesPage,
+    type StationDevice,
+    type StationPage,
+    type TableRef,
+} from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
@@ -11,6 +18,7 @@ import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import AddPcForm from './devices/AddPcForm';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
+import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';
 import TabletGroup from './devices/TabletGroup';
 import { usePcActions } from './devices/usePcActions';
@@ -87,6 +95,39 @@ function ServerGroup({ server }: { server: DevicesPage['server'] }) {
 }
 
 /**
+ * «О-4b»: the station pages whose address matches no PC row. Through the NAT
+ * hairpin every page arrives as one address, so until split DNS every page
+ * is here — movable all the same, by its own id.
+ */
+function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: TableRef[] }) {
+    return (
+        <Card padding="md" className="min-w-0">
+            <CardHeader
+                title="Сторінки без ПК у списку"
+                subtitle="Сторінка стола, чия адреса не збігається з жодним ПК. Перенести її можна так само."
+            />
+            <ul className="m-0 list-none divide-y divide-line p-0">
+                {pages.map((page) => (
+                    <li key={page.device_id} className="flex flex-col gap-1 py-3">
+                        <span className="text-xs text-ink-subtle">
+                            {page.address ?? 'адреса невідома'}, сторінка{' '}
+                            {page.device_id.slice(0, 8)}
+                        </span>
+                        <PageMove
+                            subject={page.address ?? page.device_id}
+                            page={page}
+                            available
+                            tables={tables}
+                            move={(toCode) => devicesApi.movePage(page.device_id, toCode)}
+                        />
+                    </li>
+                ))}
+            </ul>
+        </Card>
+    );
+}
+
+/**
  * «Пристрої» — every machine on the site, and what hangs on it («С-3»,
  * 27.09.2026). The owner's panel of 19.09: every PC, every printer, scanner and
  * monitor plugged into it, present or gone, renamed where it stands.
@@ -112,7 +153,9 @@ export default function DevicesTab() {
     const page = useQuery({
         queryKey: staffKeys.devices(),
         queryFn: devicesApi.getDevices,
-        refetchInterval: 30_000,
+        // «О-4b»: every ten seconds while a move is on its way, so the line
+        // turns from «надіслано» to the new table within the page's minute.
+        refetchInterval: (query) => (hasPendingMove(query.state.data) ? 10_000 : 30_000),
     });
     useDashboardChannel(staffKeys.devices(), true, 'devices');
 
@@ -176,8 +219,14 @@ export default function DevicesTab() {
                                 pc={pc}
                                 actions={actions}
                                 onAttach={(device, pcName) => setAttaching({ device, pc: pcName })}
+                                pagesAvailable={data.pages?.available ?? null}
+                                tables={data.tables ?? []}
                             />
                         ))
+                    )}
+
+                    {data.pages && data.pages.without_pc.length > 0 && (
+                        <PagesWithoutPc pages={data.pages.without_pc} tables={data.tables ?? []} />
                     )}
 
                     <TabletGroup tablets={data.tablets} />

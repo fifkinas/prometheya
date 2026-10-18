@@ -1,0 +1,314 @@
+"""The station page on a PC: its beat, the table it shows, the move from «Пристрої» («О-4b»).
+
+Since «О-4» the kiosk unit is instance-less: the PC learns its table from the
+sticker and keeps the code in the page's own storage, and the server never
+heard it -- so «Пристрої» could not say which table a PC stands at, and the
+only way to move one was a person at the bench with the sticker. Door 2 of
+«О-4b» (designed 10.10.2026) gives the page a beat, as the tablet has had
+since «Т-2b»: once a minute the page says «I am <device id>, showing <code>»,
+and the beat's answer carries the one command a page can take, «move to».
+
+**Why the page and not the agent.** The agent cannot reach the page's storage
+(Chromium's profile belongs to the kiosk user); a `move_to` agent command would
+have to rewrite the unit's URL and restart Chromium -- ten dark seconds on the
+bench and a polkit change on every PC. The page moves itself exactly as a
+sticker moves it.
+
+**Where it lives.** Redis only, three keys per page, all short-lived:
+
+- `pc:<device_id>` → `{code, address, seen_at[, moving_to]}`, 180 s -- the page
+  as its last beat described it; silent for three minutes, it is gone;
+- `pc:addr:<ip>` → `device_id`, 180 s -- the newest page seen from an address,
+  which is how a page finds its PC row (`print_agents.address`, the agent's
+  last poll: the agent and the browser run on one machine with one DHCP
+  reservation). **Through the NAT hairpin every page arrives as the plant's one
+  WAN address and nothing matches -- the match needs split DNS** (the owner's
+  step, `docs/network-pilot.md`);
+- `pc:<device_id>:command` → `{move_to}`, 180 s -- a move waiting, taken
+  (GETDEL) by the next beat and never delivered twice.
+
+The device id is the page's own (`prometheya.pc.device_id` in localStorage);
+it admits no colon, so a page key can never be mistaken for the other two.
+
+No Redis: the beat answers `{command: null}`, and the panel says the page's
+table is unknown and refuses the move with that reason -- the «И-1» degrade.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core.errors import ConflictError, NotFoundError, ValidationError
+from core.logger import logger
+from core.redis_client import redis_client
+from database.models import Workplace
+
+# A page silent this long is gone from the list: three missed beats.
+PAGE_TTL_SECONDS = 180
+# A move nobody took within the same three minutes is dropped: the page it was
+# for has stopped beating, and a move landing hours later would surprise the
+# person who sat down at that PC meanwhile.
+COMMAND_TTL_SECONDS = 180
+# `useStationBeat.ts` PC_BEAT_MS, kept in step by hand.
+PAGE_BEAT_SECONDS = 60
+
+PREFIX = "pc:"
+ADDR_PREFIX = "pc:addr:"
+COMMAND_SUFFIX = ":command"
+
+# The id the page mints: no colon, so `pc:<id>` is never an address or a command key.
+DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+
+NO_SUCH_TABLE = "Стола «{code}» немає — перевірте адресу сторінки стола."
+BAD_DEVICE_ID = "Сторінка стола назвала себе невідомим ідентифікатором — перезавантажте її."
+PAGES_UNAVAILABLE = "Стіл сторінки невідомий — Redis недоступний"
+PAGE_NOT_SEEN = "Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі"
+NO_SUCH_PAGE = "Такої сторінки вже немає — оновіть сторінку «Пристрої»."
+# The bench's own sentence (`useStationHoming.ts`), shared by both doors of
+# «О-4b»: a table somebody holds is released first, then the PC moves.
+TABLE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте ПК."
+ALREADY_THERE = "ПК уже стоїть за столом «{label}»."
+TABLE_OFF = "Стіл «{label}» вимкнено — ПК на нього не перенести."
+
+
+def page_key(device_id: str) -> str:
+    return f"{PREFIX}{device_id}"
+
+
+def addr_key(address: str) -> str:
+    return f"{ADDR_PREFIX}{address}"
+
+
+def command_key(device_id: str) -> str:
+    return f"{PREFIX}{device_id}{COMMAND_SUFFIX}"
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _text(value: object) -> str | None:
+    if isinstance(value, bytes):
+        return value.decode()
+    return value if isinstance(value, str) else None
+
+
+def _json(value: object) -> dict | None:
+    """A stored value read back, or None for anything that is not our dict."""
+    text = _text(value)
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def beat(db: AsyncSession, code: str, device_id: str, address: str | None) -> dict:
+    """The route's half: the table must exist, and is recorded as stored (lower-case)."""
+    wanted = (code or "").strip().lower()
+    table = (
+        await db.execute(select(Workplace).where(Workplace.code == wanted))
+    ).scalar_one_or_none()
+    if table is None:
+        raise NotFoundError(NO_SUCH_TABLE.format(code=code))
+    return await record_beat(device_id, table.code, address)
+
+
+async def record_beat(device_id: str, code: str, address: str | None) -> dict:
+    """Keep the page's line and hand it the move waiting for it, if any.
+
+    One round trip: the command is taken (GETDEL) and the line written in the
+    same pipeline. The beat that delivers a move records `moving_to`, so the
+    panel keeps saying «надіслано» until the page's next beat -- from the new
+    table, on load -- replaces the line. A page that failed to move beats from
+    the old table a minute later and the line simply says so.
+    """
+    if not DEVICE_ID_RE.match(device_id or ""):
+        raise ValidationError(BAD_DEVICE_ID)
+    try:
+        pipe = redis_client.pipeline(transaction=False)
+        pipe.getdel(command_key(device_id))
+        pipe.get(page_key(device_id))
+        taken_raw, before_raw = await pipe.execute()
+        taken = _json(taken_raw)
+        before = _page(device_id, before_raw)
+    except Exception as exc:
+        # The page keeps working without its line; the panel says why.
+        logger.warning(f"[ПРИСТРОЇ] Сторінку стола «{code}» не записано: {exc}")
+        return {"command": None}
+    raw_target = taken.get("move_to") if taken else None
+    move_to = raw_target if isinstance(raw_target, str) and raw_target != code else None
+    line: dict = {"code": code, "address": address, "seen_at": _now().isoformat()}
+    if move_to:
+        line["moving_to"] = move_to
+    try:
+        pipe = redis_client.pipeline(transaction=False)
+        pipe.set(page_key(device_id), json.dumps(line), ex=PAGE_TTL_SECONDS)
+        if address:
+            pipe.set(addr_key(address), device_id, ex=PAGE_TTL_SECONDS)
+        await pipe.execute()
+    except Exception as exc:
+        # The move was taken, so it is delivered all the same: the page moves,
+        # and only the panel's line waits for the next beat.
+        logger.warning(f"[ПРИСТРОЇ] Сторінку стола «{code}» не записано: {exc}")
+    # The panel polls; a push is for what changes its line -- a new page, a
+    # page at another table, a move just taken.
+    if before is None or before.code != code or move_to or before.moving_to:
+        await _repaint()
+    return {"command": {"move_to": move_to} if move_to else None}
+
+
+async def _repaint() -> None:
+    from services.ws_manager import manager
+
+    await manager.notify_dashboard("devices")
+
+
+@dataclass
+class Page:
+    device_id: str
+    code: str
+    address: str | None
+    seen_at: datetime
+    moving_to: str | None = None
+    # A move written and not yet taken by a beat.
+    waiting: str | None = None
+
+
+@dataclass
+class Pages:
+    """Every page Redis remembers, or `available = False` when it could not say."""
+
+    available: bool
+    by_id: dict[str, Page] = field(default_factory=dict)
+    by_address: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def pending(self) -> bool:
+        return any(p.moving_to or p.waiting for p in self.by_id.values())
+
+
+def _page(device_id: str, raw: object) -> Page | None:
+    data = _json(raw)
+    if data is None or not isinstance(data.get("code"), str):
+        return None
+    try:
+        seen = datetime.fromisoformat(str(data.get("seen_at")))
+    except ValueError:
+        return None
+    address = data.get("address")
+    moving = data.get("moving_to")
+    return Page(
+        device_id=device_id,
+        code=data["code"],
+        address=address if isinstance(address, str) else None,
+        seen_at=seen if seen.tzinfo else seen.replace(tzinfo=UTC),
+        moving_to=moving if isinstance(moving, str) else None,
+    )
+
+
+async def read_pages() -> Pages:
+    """One SCAN over `pc:*` and one MGET: the page lines, the address index, the moves."""
+    try:
+        keys = [k async for k in redis_client.scan_iter(match=f"{PREFIX}*", count=500)]
+        names = [_text(k) or "" for k in keys]
+        values = await redis_client.mget(names) if names else []
+    except Exception as exc:
+        logger.warning(f"[ПРИСТРОЇ] Сторінки столів не прочитано: {exc}")
+        return Pages(available=False)
+
+    pages = Pages(available=True)
+    waiting: dict[str, str] = {}
+    for name, raw in zip(names, values, strict=True):
+        if name.startswith(ADDR_PREFIX):
+            device = _text(raw)
+            if device:
+                pages.by_address[name[len(ADDR_PREFIX) :]] = device
+        elif name.endswith(COMMAND_SUFFIX):
+            move = _json(raw)
+            if move and isinstance(move.get("move_to"), str):
+                waiting[name[len(PREFIX) : -len(COMMAND_SUFFIX)]] = move["move_to"]
+        else:
+            device_id = name[len(PREFIX) :]
+            page = _page(device_id, raw)
+            if page is not None:
+                pages.by_id[device_id] = page
+    for device_id, target in waiting.items():
+        if device_id in pages.by_id:
+            pages.by_id[device_id].waiting = target
+    return pages
+
+
+def match(pages: Pages, address: str | None, ambiguous: set[str]) -> Page | None:
+    """The page standing at a PC's address -- none when two PCs claim that address.
+
+    Two agent rows on one address is the hairpin (or a stale row), and a guess
+    there would move the wrong bench's screen.
+    """
+    if not address or address in ambiguous:
+        return None
+    device_id = pages.by_address.get(address)
+    page = pages.by_id.get(device_id) if device_id else None
+    return page if page is not None and page.address == address else None
+
+
+async def load_page(device_id: str) -> Page | None:
+    """The page's line now; ConflictError when Redis cannot say."""
+    if not DEVICE_ID_RE.match(device_id or ""):
+        return None
+    try:
+        raw = await redis_client.get(page_key(device_id))
+    except Exception as exc:
+        logger.warning(f"[ПРИСТРОЇ] Сторінку не прочитано: {exc}")
+        raise ConflictError(PAGES_UNAVAILABLE) from exc
+    return _page(device_id, raw)
+
+
+async def page_at(address: str | None) -> Page | None:
+    """The page a PC's address points at now; ConflictError when Redis cannot say."""
+    if not address:
+        return None
+    try:
+        device_id = _text(await redis_client.get(addr_key(address)))
+    except Exception as exc:
+        logger.warning(f"[ПРИСТРОЇ] Сторінку за адресою не прочитано: {exc}")
+        raise ConflictError(PAGES_UNAVAILABLE) from exc
+    if not device_id:
+        return None
+    page = await load_page(device_id)
+    return page if page is not None and page.address == address else None
+
+
+async def send_move(device_id: str, to_code: str) -> None:
+    """Leave the move for the page's next beat; ConflictError when Redis is down."""
+    try:
+        await redis_client.set(
+            command_key(device_id), json.dumps({"move_to": to_code}), ex=COMMAND_TTL_SECONDS
+        )
+    except Exception as exc:
+        logger.warning(f"[ПРИСТРОЇ] Перенесення не записано: {exc}")
+        raise ConflictError(PAGES_UNAVAILABLE) from exc
+
+
+def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -> dict:
+    """The page's line as «Пристрої» draws it."""
+    moment = now or _now()
+    target = page.waiting or page.moving_to
+    return {
+        "device_id": page.device_id,
+        "code": page.code,
+        "label_uk": labels.get(page.code),
+        "address": page.address,
+        "seen_at": page.seen_at,
+        "seconds_ago": max(0, int((moment - page.seen_at).total_seconds())),
+        "move_to": target,
+        "move_to_label": labels.get(target) if target else None,
+    }

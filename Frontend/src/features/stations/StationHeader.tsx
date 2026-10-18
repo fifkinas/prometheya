@@ -13,7 +13,7 @@ import { useStationChannel } from '@/hooks/useStationChannel';
 
 import { StationCabinet } from './StationCabinet';
 import { useBadgeSeat } from './useBadgeSeat';
-import { useTabletBeat } from './useTabletBeat';
+import { stationBeatKind, useStationBeat } from './useStationBeat';
 
 interface StationHeaderProps {
     code: string;
@@ -54,8 +54,9 @@ export default function StationHeader({ code, view, isError, updatedAt }: Statio
     // «Т-1»: a badge on this table's scanner seats its person and opens
     // their cabinet; the same badge again only reopens it.
     const badge = useBadgeSeat({ code, onSeated: setCabinetFor });
-    // «Т-2b»: on a tablet, the page is also the tablet's row on «Пристрої».
-    useTabletBeat(code, view.tablet_command_waiting);
+    // «Т-2b»: on a tablet, the page is also the tablet's row on «Пристрої»;
+    // «О-4b»: on a PC, it is the PC's table there, and «Перенести» lands here.
+    useStationBeat(stationBeatKind(), code, view.tablet_command_waiting);
 
     return (
         <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-3">

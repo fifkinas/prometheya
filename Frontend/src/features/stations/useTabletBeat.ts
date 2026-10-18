@@ -9,8 +9,9 @@ import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
  * what it runs on, once a minute, and takes the command «Пристрої» left for it.
  *
  * Only on a tablet. The station PCs run the same page in desktop Chromium and
- * are already on «Пристрої» through their agent; a beat from them would be a
- * second row for one machine. A tablet is a page inside Fully Kiosk, or any
+ * are already on «Пристрої» through their agent; a tablet beat from them would
+ * be a second row for one machine — they beat as pages instead
+ * (`useStationBeat`, «О-4b»). A tablet is a page inside Fully Kiosk, or any
  * Android browser.
  *
  * What it reads, in order of trust: Fully Kiosk's JavaScript interface when
@@ -81,7 +82,8 @@ function call<T>(read: (() => T) | undefined): T | null {
     }
 }
 
-function freshId(): string {
+/** Thirty-two hex digits: an id no other page will mint, with no colon in it. */
+export function freshId(): string {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -182,11 +184,16 @@ export async function runTabletCommand(
     fully.rebootDevice();
 }
 
-export function useTabletBeat(code: string, commandWaiting: boolean): void {
+/**
+ * The tablet's branch of `useStationBeat` («О-4b» generalised the beat).
+ * `enabled` is how the station hook switches it off on a PC; left out, it
+ * behaves exactly as it did before the PC had a beat of its own.
+ */
+export function useTabletBeat(code: string, commandWaiting: boolean, enabled = true): void {
     const beatNow = useRef<(() => Promise<void>) | null>(null);
 
     useEffect(() => {
-        if (!runsOnTablet()) return;
+        if (!enabled || !runsOnTablet()) return;
         const stopMeter = startWedgeMeter();
         let stopped = false;
         let inFlight = false;
@@ -237,7 +244,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean): void {
             beatNow.current = null;
             stopMeter();
         };
-    }, [code]);
+    }, [code, enabled]);
 
     useEffect(() => {
         if (commandWaiting) void beatNow.current?.();

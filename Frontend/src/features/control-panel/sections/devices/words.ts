@@ -5,6 +5,7 @@ import type {
     PcState,
     StationCard,
     StationDevice,
+    StationPage,
     StationPc,
     StationTablet,
     TabletCommandKind,
@@ -436,6 +437,17 @@ export function tablesLine(workplaces: readonly { label_uk: string }[]): string 
     return workplaces.length > 0
         ? `друкує для: ${workplaces.map((w) => `«${w.label_uk}»`).join(', ')}`
         : 'жоден стіл на нього не вказує';
+}
+
+/** «О-4b»: the server's `station_pages.PAGES_UNAVAILABLE`, said here without a round trip. */
+export const PAGES_UNAVAILABLE = 'Стіл сторінки невідомий — Redis недоступний';
+/** The server's `station_pages.PAGE_NOT_SEEN`: the page's line expired after three minutes. */
+export const PAGE_NOT_SEEN = 'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі';
+export const MOVE_SENT = 'Перенесення надіслано — сторінка перейде за хвилину';
+
+/** The table a PC's page shows now, and how long ago its last beat came. */
+export function pageLine(page: StationPage): string {
+    return `Сторінка: стіл «${page.label_uk ?? page.code}», бачили ${page.seconds_ago} с тому`;
 }
 
 /** The phone-width test the bottom sheet is chosen by. */

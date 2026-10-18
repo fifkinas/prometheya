@@ -120,9 +120,29 @@ export const PcCommandSchema = z.object({
 });
 export type PcCommand = z.infer<typeof PcCommandSchema>;
 
+/**
+ * The station page as its own beat described it («О-4b» door 2,
+ * `services/station_pages.py`): which table it shows, from where, how long
+ * ago. `move_to` is a move sent and not yet reported done by the page.
+ */
+export const StationPageSchema = z.object({
+    device_id: z.string(),
+    code: z.string(),
+    /** Null when the code names no table any more. */
+    label_uk: z.string().nullable(),
+    address: z.string().nullable(),
+    seen_at: z.string(),
+    seconds_ago: z.number().int(),
+    move_to: z.string().nullable(),
+    move_to_label: z.string().nullable(),
+});
+export type StationPage = z.infer<typeof StationPageSchema>;
+
 export const StationPcSchema = StationPcBaseSchema.extend({
     devices: z.array(StationDeviceSchema),
     command: PcCommandSchema.nullable(),
+    /** The page standing at this PC's address; null when none beat in three minutes. */
+    page: StationPageSchema.nullish(),
 });
 export type StationPc = z.infer<typeof StationPcSchema>;
 
@@ -228,8 +248,25 @@ export const DevicesPageSchema = z.object({
     pcs: z.array(StationPcSchema),
     cards_without_pc: z.array(LooseCardSchema),
     tablets: z.array(StationTabletSchema).default([]),
+    /**
+     * «О-4b»: whether Redis could say where the pages are, and the pages no PC
+     * row matched by address («Сторінки без ПК у списку»). Null from a server
+     * before it — nothing is then said about pages at all.
+     */
+    pages: z.object({ available: z.boolean(), without_pc: z.array(StationPageSchema) }).nullish(),
+    /** The active tables a PC may be moved to. */
+    tables: z.array(TableRefSchema).optional(),
 });
 export type DevicesPage = z.infer<typeof DevicesPageSchema>;
+
+/** A move sent and not yet done: «Пристрої» then polls every ten seconds. */
+export function hasPendingMove(page: DevicesPage | undefined): boolean {
+    if (!page) return false;
+    return (
+        page.pcs.some((pc) => Boolean(pc.page?.move_to)) ||
+        (page.pages?.without_pc ?? []).some((p) => Boolean(p.move_to))
+    );
+}
 
 /**
  * The same PCs for «Принтери → Принтери столів», cut to the printers: the
@@ -290,6 +327,16 @@ export const devicesApi = {
     /** «Перезапустити екран» / «Перезавантажити ПК»: taken by the PC on its next poll. */
     sendCommand: (agentId: number, kind: PcCommandKind) =>
         api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/command`, { kind }),
+
+    /** «Перенести» («О-4b»): the PC's page goes to that table on its next beat. */
+    movePc: (agentId: number, toCode: string) =>
+        api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/move`, { to_code: toCode }),
+
+    /** The same move for a page no PC row matched. */
+    movePage: (deviceId: string, toCode: string) =>
+        api.post<Envelope>(`/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/move`, {
+            to_code: toCode,
+        }),
 
     /** «Забути ПК»: revoked or never enrolled, and carrying no printer card. */
     forgetPc: (agentId: number) => api.delete<Envelope>(`/api/v1/admin/devices/agents/${agentId}`),

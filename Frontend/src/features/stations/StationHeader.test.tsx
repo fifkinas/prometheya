@@ -16,6 +16,8 @@ vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 
 // The socket is useStationChannel's own test's business; here it never opens.
 vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }));
+// The beat is useStationBeat's own test's business; here it never leaves.
+vi.mock('./useStationBeat', () => ({ useStationBeat: () => {}, stationBeatKind: () => 'pc' }));
 vi.mock('@/api/authService', () => ({
     authApi: { stationLogin: vi.fn(), stationBadge: vi.fn(), getMyTable: vi.fn() },
 }));

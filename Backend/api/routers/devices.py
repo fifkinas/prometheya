@@ -198,6 +198,57 @@ async def command_pc(
     }
 
 
+class MoveDraft(BaseModel):
+    """«Перенести на стіл…» («О-4b», door 2): the table the page goes to."""
+
+    to_code: str = Field(min_length=1, max_length=16, pattern=r"^[0-9a-z_]{1,16}$")
+
+
+def _page_subject(request: Request) -> str:
+    """A page no PC row matched counts its three on its own id."""
+    return "page:" + str(request.path_params.get("device_id", ""))
+
+
+@router.post(
+    "/devices/agents/{agent_id}/move",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("station_command", limit=3, window=60, key_by=_command_subject)),
+    ],
+)
+async def move_pc(
+    agent_id: int,
+    data: MoveDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """Move the PC's page to another table; the page goes on its next beat."""
+    return {
+        "status": "success",
+        "data": await device_admin.move_pc(db, agent_id, data.to_code, current_user),
+    }
+
+
+@router.post(
+    "/devices/pages/{device_id}/move",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("station_command", limit=3, window=60, key_by=_page_subject)),
+    ],
+)
+async def move_page(
+    device_id: str,
+    data: MoveDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """The same move for a page listed under «Сторінки без ПК у списку»."""
+    return {
+        "status": "success",
+        "data": await device_admin.move_page(db, device_id, data.to_code, current_user),
+    }
+
+
 @router.delete("/devices/agents/{agent_id}", dependencies=[_devices_write])
 async def forget_pc(
     agent_id: int,

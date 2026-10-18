@@ -1,0 +1,151 @@
+/**
+ * The station page's beat on whatever it runs on («О-4b» door 2).
+ *
+ * The PC branch says which table the page shows and executes the one command
+ * it can take, a move, exactly as a sticker does: the code into storage, then
+ * the route. The tablet branch is `useTabletBeat`'s and must not change — its
+ * own test file holds it; here only the split is checked.
+ */
+
+import { act, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/api/production.api', () => ({
+    productionApi: { tabletBeat: vi.fn(), ackTabletCommand: vi.fn(), pcBeat: vi.fn() },
+}));
+
+import { productionApi } from '@/api/production.api';
+
+import { STATION_CODE_KEY } from './stationHoming';
+import {
+    PC_BEAT_MS,
+    PC_DEVICE_ID_KEY,
+    pcDeviceId,
+    stationBeatKind,
+    useStationBeat,
+} from './useStationBeat';
+
+const TABLET_UA =
+    'Mozilla/5.0 (Linux; Android 14; SM-X230 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/129.0.6668.100 Safari/537.36';
+const DESKTOP_UA =
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
+
+function setUserAgent(ua: string): void {
+    Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
+}
+
+function wrapper({ children }: { children: ReactNode }) {
+    return (
+        <MemoryRouter initialEntries={['/station/weld_1']}>
+            <Routes>
+                <Route path="/station/:code" element={children} />
+            </Routes>
+        </MemoryRouter>
+    );
+}
+
+/** The hook, and where the page is now. */
+function renderBeat(kind: 'tablet' | 'pc', code = 'weld_1') {
+    return renderHook(
+        () => {
+            useStationBeat(kind, code, false);
+            return useLocation().pathname;
+        },
+        { wrapper },
+    );
+}
+
+async function settle(ms = 0): Promise<void> {
+    await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+    });
+}
+
+beforeEach(() => {
+    vi.useFakeTimers();
+    vi.mocked(productionApi.pcBeat).mockResolvedValue({ command: null });
+    vi.mocked(productionApi.tabletBeat).mockResolvedValue({ tablet_id: 7, commands: [] });
+});
+
+afterEach(() => {
+    Reflect.deleteProperty(navigator, 'userAgent');
+    localStorage.clear();
+    vi.useRealTimers();
+    vi.clearAllMocks();
+});
+
+describe('stationBeatKind and pcDeviceId', () => {
+    it('is a tablet in an Android browser and a PC in desktop Chromium', () => {
+        setUserAgent(TABLET_UA);
+        expect(stationBeatKind()).toBe('tablet');
+        setUserAgent(DESKTOP_UA);
+        expect(stationBeatKind()).toBe('pc');
+    });
+
+    it('mints the PC page id once and keeps it, with no colon in it', () => {
+        const first = pcDeviceId();
+        expect(first).toMatch(/^[0-9a-f]{32}$/);
+        expect(localStorage.getItem(PC_DEVICE_ID_KEY)).toBe(first);
+        expect(pcDeviceId()).toBe(first);
+    });
+});
+
+describe('useStationBeat on a PC', () => {
+    it('beats on load and every minute with its id and its table', async () => {
+        setUserAgent(DESKTOP_UA);
+        renderBeat('pc');
+        await settle();
+        expect(productionApi.pcBeat).toHaveBeenCalledTimes(1);
+        expect(productionApi.pcBeat).toHaveBeenCalledWith('weld_1', {
+            device_id: localStorage.getItem(PC_DEVICE_ID_KEY),
+        });
+
+        await settle(PC_BEAT_MS);
+        expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
+        expect(productionApi.tabletBeat).not.toHaveBeenCalled();
+    });
+
+    it('executes a move as a sticker does: the code kept, the page on the new table', async () => {
+        setUserAgent(DESKTOP_UA);
+        vi.mocked(productionApi.pcBeat)
+            .mockResolvedValueOnce({ command: { move_to: 'sold_1' } })
+            .mockResolvedValue({ command: null });
+        const { result } = renderBeat('pc');
+        await settle();
+
+        expect(localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+        expect(result.current).toBe('/station/sold_1');
+    });
+
+    it('keeps beating after a beat that failed', async () => {
+        setUserAgent(DESKTOP_UA);
+        vi.mocked(productionApi.pcBeat)
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValue({ command: null });
+        const { result } = renderBeat('pc');
+        await settle();
+        await settle(PC_BEAT_MS);
+        expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
+        expect(result.current).toBe('/station/weld_1');
+    });
+});
+
+describe('useStationBeat on a tablet', () => {
+    it('beats as a tablet and never as a page', async () => {
+        setUserAgent(TABLET_UA);
+        renderBeat('tablet');
+        await settle();
+        expect(productionApi.tabletBeat).toHaveBeenCalledTimes(1);
+        expect(productionApi.pcBeat).not.toHaveBeenCalled();
+    });
+
+    it('never beats as a page from a tablet, whatever it is asked', async () => {
+        setUserAgent(TABLET_UA);
+        renderBeat('pc');
+        await settle();
+        expect(productionApi.pcBeat).not.toHaveBeenCalled();
+        expect(productionApi.tabletBeat).not.toHaveBeenCalled();
+    });
+});

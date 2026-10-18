@@ -358,6 +358,21 @@ const TabletBeatResultSchema = z.object({
 });
 export type TabletBeatResult = z.infer<typeof TabletBeatResultSchema>;
 
+/** What a station page on a PC says once a minute («О-4b», door 2). */
+export interface PcBeatBody {
+    device_id: string;
+}
+
+/**
+ * The PC page's answer: the one command it can take, «go to this table».
+ * The code is checked against the server's own rule, so a malformed answer
+ * never sends the station to a URL no route matches.
+ */
+const PcBeatResultSchema = z.object({
+    command: z.object({ move_to: z.string().regex(/^[0-9a-z_]{1,16}$/) }).nullable(),
+});
+export type PcBeatResult = z.infer<typeof PcBeatResultSchema>;
+
 /**
  * The digests of an article's photo and model («У-4»). The shape of the
  * catalog's own `CatalogMediaSchema`, declared again here for the reason the
@@ -1446,6 +1461,15 @@ export const productionApi = {
             body,
         );
         return validate(TabletBeatResultSchema, res.data, 'production/station/tablet');
+    },
+
+    /** The PC page's heartbeat («О-4b»): its table on «Пристрої», and a move if one waits. */
+    pcBeat: async (code: string, body: PcBeatBody): Promise<PcBeatResult> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/station/${encodeURIComponent(code)}/pc-beat`,
+            body,
+        );
+        return validate(PcBeatResultSchema, res.data, 'production/station/pc-beat');
     },
 
     /** The page's answer to a command, sent before it acts on it. */

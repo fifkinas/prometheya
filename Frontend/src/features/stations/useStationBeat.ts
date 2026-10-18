@@ -1,0 +1,92 @@
+import { useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+import { productionApi } from '@/api/production.api';
+
+import { writeHomedCode } from './stationHoming';
+import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
+
+/**
+ * The station page's heartbeat, on whatever it runs on («О-4b» door 2,
+ * generalised from the tablet's «Т-2b»).
+ *
+ * A tablet beats as a tablet (`useTabletBeat`, unchanged): its row on
+ * «Пристрої», its charge, its two commands. A PC beats as a page: once a
+ * minute and on every load it says which table it shows, so «Пристрої» can
+ * name the table each PC stands at — the agent's report cannot since «О-4»
+ * made the kiosk unit instance-less — and the beat's answer carries the one
+ * command a PC page takes, «go to this table».
+ *
+ * The move is executed exactly as a sticker executes it (`useStationHoming`):
+ * the code is written to the page's storage, so the next boot opens the new
+ * table, and the page navigates there. Its next beat — on that load — reports
+ * the new code, which is what ends «Перенесення надіслано» on the panel.
+ */
+
+export type StationBeatKind = 'tablet' | 'pc';
+
+/** `station_pages.PAGE_BEAT_SECONDS` on the server, kept in step by hand. */
+export const PC_BEAT_MS = 60_000;
+export const PC_DEVICE_ID_KEY = 'prometheya.pc.device_id';
+/** The server's `station_pages.DEVICE_ID_RE`: no colon, so it is never mistaken for a key. */
+const PC_DEVICE_ID_RE = /^[A-Za-z0-9._-]{8,64}$/;
+
+/** What this page beats as: a tablet in Fully or Android, a PC otherwise. */
+export function stationBeatKind(): StationBeatKind {
+    return runsOnTablet() ? 'tablet' : 'pc';
+}
+
+/**
+ * The id the PC page is known by, kept in the kiosk profile's storage beside
+ * `station.code`. Storage that throws gives a fresh id each load: the page
+ * then appears anew on the panel, and the old line expires in three minutes.
+ */
+export function pcDeviceId(): string {
+    try {
+        const kept = localStorage.getItem(PC_DEVICE_ID_KEY);
+        if (kept && PC_DEVICE_ID_RE.test(kept)) return kept;
+        const made = freshId();
+        localStorage.setItem(PC_DEVICE_ID_KEY, made);
+        return made;
+    } catch {
+        return freshId();
+    }
+}
+
+export function useStationBeat(kind: StationBeatKind, code: string, commandWaiting: boolean): void {
+    const navigate = useNavigate();
+
+    useTabletBeat(code, commandWaiting, kind === 'tablet');
+
+    useEffect(() => {
+        // A tablet never beats as a page: one machine, one line on the panel.
+        if (kind !== 'pc' || runsOnTablet()) return;
+        let stopped = false;
+        let inFlight = false;
+
+        const beat = async () => {
+            if (stopped || inFlight) return;
+            inFlight = true;
+            try {
+                const answer = await productionApi.pcBeat(code, { device_id: pcDeviceId() });
+                const target = answer.command?.move_to;
+                if (!stopped && target && target !== code) {
+                    writeHomedCode(target);
+                    void navigate(`/station/${target}`, { replace: true });
+                }
+            } catch {
+                // The next beat tries again; a page that stays silent is what
+                // «Сторінку не бачили понад 3 хв» on the panel is for.
+            } finally {
+                inFlight = false;
+            }
+        };
+
+        void beat();
+        const timer = setInterval(() => void beat(), PC_BEAT_MS);
+        return () => {
+            stopped = true;
+            clearInterval(timer);
+        };
+    }, [kind, code, navigate]);
+}
