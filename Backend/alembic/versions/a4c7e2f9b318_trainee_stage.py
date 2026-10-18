@@ -1,7 +1,7 @@
 """The trainee stage: days per post, the extension, the early end
 
 Revision ID: a4c7e2f9b318
-Revises: c5e8a2f4d716
+Revises: d7c3a9e5f182
 Create Date: 2026-10-18
 
 Batch «Э» (the owner's voice note of 17.10.2026). Until now a trial period
@@ -28,7 +28,7 @@ need:
     day at all, and the row has to be able to say so.
 
 **Repair, then constrain (invariant 10).** Nothing in a database at
-c5e8a2f4d716 can violate these rules: `trainee_days` is new and born at 5,
+d7c3a9e5f182 can violate these rules: `trainee_days` is new and born at 5,
 `extended_days` and `extension_reason` are new and NULL, the old outcome CHECK
 already held every row to `promoted` / `failed` / NULL, and the old rules are
 strictly narrower than the new ones. The repairs below still run before every
@@ -60,7 +60,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a4c7e2f9b318"
-down_revision: str | None = "c5e8a2f4d716"
+down_revision: str | None = "d7c3a9e5f182"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
