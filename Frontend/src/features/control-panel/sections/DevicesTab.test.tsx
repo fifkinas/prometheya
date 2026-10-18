@@ -49,6 +49,7 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
             setTabletScanner: vi.fn(),
             sendTabletCommand: vi.fn(),
             forgetTablet: vi.fn(),
+            getTouches: vi.fn(),
         },
     };
 });
@@ -132,6 +133,7 @@ beforeEach(() => {
     vi.mocked(devicesApi.setTabletScanner).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.sendTabletCommand).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.forgetTablet).mockResolvedValue({ status: 'success' });
+    vi.mocked(devicesApi.getTouches).mockResolvedValue([]);
 });
 
 /** The assembly tablet of the pilot, in Fully, charging. */
@@ -919,6 +921,76 @@ describe('DevicesTab — the two acts from the site', () => {
                 await screen.findByText(
                     /«Перезавантажити планшет» \(Тест Директор, .*\): планшет відмовив — Сторінка відкрита не у Fully Kiosk/,
                 ),
+            ).toBeInTheDocument();
+        });
+    });
+
+    describe('the pilot touches («Т-6a»)', () => {
+        it('the tablet row and the PC row say their table touches and phone opens today', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    pcs: [
+                        {
+                            ...STATION_1,
+                            touches_today: { available: true, touches: 0, phone_opens: 9 },
+                        },
+                    ],
+                    tablets: [
+                        tablet({ touches_today: { available: true, touches: 37, phone_opens: 2 } }),
+                    ],
+                }),
+            );
+            renderTab();
+            expect(
+                await screen.findByText('Дотиків за зміну: 37 · з телефона: 2'),
+            ).toBeInTheDocument();
+            expect(screen.getByText('Дотиків за зміну: 0 · з телефона: 9')).toBeInTheDocument();
+        });
+
+        it('says Redis is down instead of a zero', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    tablets: [
+                        tablet({ touches_today: { available: false, touches: 0, phone_opens: 0 } }),
+                    ],
+                }),
+            );
+            renderTab();
+            expect(
+                await screen.findByText('Дотиків за зміну: — · з телефона: — (Redis недоступний)'),
+            ).toBeInTheDocument();
+        });
+
+        it('draws fourteen days as a row per day and a column per table', async () => {
+            const days = (touches: number[]) =>
+                touches.map((n, i) => ({
+                    day: `2026-10-${String(18 - i).padStart(2, '0')}`,
+                    touches: n,
+                    phone_opens: i,
+                }));
+            vi.mocked(devicesApi.getTouches).mockResolvedValue([
+                { code: '1_1', label: 'Збирання 1', days: days([41, 12]) },
+                { code: '2_1', label: 'Пайка 1', days: days([0, 3]) },
+            ]);
+            renderTab();
+
+            const grid = await screen.findByRole('table', {
+                name: 'У клітинці: дотики екрана / відкриття з телефона',
+            });
+            expect(devicesApi.getTouches).toHaveBeenCalledWith(14);
+            const headers = within(grid).getAllByRole('columnheader');
+            expect(headers.map((h) => h.textContent)).toEqual(['День', 'Збирання 1', 'Пайка 1']);
+            const rows = within(grid).getAllByRole('row').slice(1);
+            expect(rows.map((row) => row.textContent)).toEqual([
+                '18.10, нд41 / 00 / 0',
+                '17.10, сб12 / 13 / 1',
+            ]);
+        });
+
+        it('says plainly when no device stands at a table yet', async () => {
+            renderTab();
+            expect(
+                await screen.findByText(/Жоден планшет чи ПК ще не стоїть за столом/),
             ).toBeInTheDocument();
         });
     });

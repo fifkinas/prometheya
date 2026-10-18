@@ -21,6 +21,7 @@ import EnrollmentPanel from './devices/EnrollmentPanel';
 import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';
 import TabletGroup from './devices/TabletGroup';
+import TouchesTable from './devices/TouchesTable';
 import { usePcActions } from './devices/usePcActions';
 import { cardState, tablesLine } from './devices/words';
 
@@ -230,6 +231,8 @@ export default function DevicesTab() {
                     )}
 
                     <TabletGroup tablets={data.tablets} />
+
+                    <TouchesTable />
 
                     {data.cards_without_pc.length > 0 && (
                         <Card padding="md" className="min-w-0">

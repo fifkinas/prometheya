@@ -7,7 +7,7 @@
  * own test file holds it; here only the split is checked.
  */
 
-import { act, renderHook } from '@testing-library/react';
+import { act, fireEvent, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -100,11 +100,34 @@ describe('useStationBeat on a PC', () => {
         expect(productionApi.pcBeat).toHaveBeenCalledTimes(1);
         expect(productionApi.pcBeat).toHaveBeenCalledWith('weld_1', {
             device_id: localStorage.getItem(PC_DEVICE_ID_KEY),
+            touches: 0,
         });
 
         await settle(PC_BEAT_MS);
         expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
         expect(productionApi.tabletBeat).not.toHaveBeenCalled();
+    });
+
+    it('carries the clicks since the last beat, and starts again from zero («Т-6a»)', async () => {
+        setUserAgent(DESKTOP_UA);
+        renderBeat('pc');
+        await settle();
+
+        fireEvent.pointerDown(document.body);
+        fireEvent.pointerDown(document.body);
+        fireEvent.pointerMove(document.body);
+        fireEvent.keyDown(document.body, { key: '7' });
+        await settle(PC_BEAT_MS);
+        expect(productionApi.pcBeat).toHaveBeenLastCalledWith(
+            'weld_1',
+            expect.objectContaining({ touches: 2 }),
+        );
+
+        await settle(PC_BEAT_MS);
+        expect(productionApi.pcBeat).toHaveBeenLastCalledWith(
+            'weld_1',
+            expect.objectContaining({ touches: 0 }),
+        );
     });
 
     it('executes a move as a sticker does: the code kept, the page on the new table', async () => {

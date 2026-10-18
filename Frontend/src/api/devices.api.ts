@@ -138,11 +138,25 @@ export const StationPageSchema = z.object({
 });
 export type StationPage = z.infer<typeof StationPageSchema>;
 
+/**
+ * «Т-6a»: today's touches on the device's table and the phone opens of it.
+ * `available: false` when Redis could not say — the row then says so
+ * instead of a zero. Null on a device with no table.
+ */
+export const TouchesTodaySchema = z.object({
+    available: z.boolean(),
+    touches: z.number().int(),
+    phone_opens: z.number().int(),
+});
+export type TouchesToday = z.infer<typeof TouchesTodaySchema>;
+
 export const StationPcSchema = StationPcBaseSchema.extend({
     devices: z.array(StationDeviceSchema),
     command: PcCommandSchema.nullable(),
     /** The page standing at this PC's address; null when none beat in three minutes. */
     page: StationPageSchema.nullish(),
+    /** Its table's touches today: the page's table, else its first kiosk screen's. */
+    touches_today: TouchesTodaySchema.nullish(),
 });
 export type StationPc = z.infer<typeof StationPcSchema>;
 
@@ -236,8 +250,27 @@ export const StationTabletSchema = z.object({
     /** Today's lowest charge and missed beats, kept in the row («СК-4»); null on another day. */
     battery_min_today: z.number().int().nullish(),
     beats_missed_today: z.number().int().nullish(),
+    /** «Т-6a»: its table's touches and phone opens today. */
+    touches_today: TouchesTodaySchema.nullish(),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
+
+/**
+ * «Дотики за 14 днів» («Т-6a»): per table a device stands at, newest day
+ * first — what the pilot reads at two weeks.
+ */
+export const TableTouchesSchema = z.object({
+    code: z.string(),
+    label: z.string(),
+    days: z.array(
+        z.object({
+            day: z.string(),
+            touches: z.number().int(),
+            phone_opens: z.number().int(),
+        }),
+    ),
+});
+export type TableTouches = z.infer<typeof TableTouchesSchema>;
 
 export const DevicesPageSchema = z.object({
     server: z.object({
@@ -304,6 +337,14 @@ export const devicesApi = {
     getDevices: async (): Promise<DevicesPage> => {
         const data = await api.get<Envelope>('/api/v1/admin/devices');
         return validate(DevicesPageSchema, data.data, 'admin/devices');
+    },
+
+    /** «Дотики за 14 днів» («Т-6a», MANAGE_DEVICES). */
+    getTouches: async (days: number): Promise<TableTouches[]> => {
+        const data = await api.get<Envelope>('/api/v1/admin/devices/touches', {
+            params: { days },
+        });
+        return validate(z.array(TableTouchesSchema), data.data, 'admin/devices/touches');
     },
 
     /** «Принтери столів»: the PCs and their printers only (MANAGE_PRINTERS). */

@@ -49,6 +49,7 @@ from services import (
     scan_refusals,
     station_pages,
     station_tablets,
+    station_touches,
 )
 from services import production_service as production
 
@@ -372,6 +373,9 @@ class TabletBeat(BaseModel):
     # loosely by `pilot_meter.clean_bursts` — a malformed one is dropped, never
     # the beat; the ceiling is ten times what the page ever queues.
     bursts: list[Any] = Field(default_factory=list, max_length=600)
+    # «Т-6a»: `pointerdown` on the page since the last beat; clamped by the
+    # service, never refused -- a strange count must not cost the beat.
+    touches: int = 0
 
 
 class TabletAck(BaseModel):
@@ -385,25 +389,29 @@ async def tablet_beat(
     code: str, data: TabletBeat, request: Request, db: AsyncSession = Depends(get_db)
 ) -> dict:
     """The tablet's heartbeat: its row on «Пристрої», and its command if one waits."""
-    return _ok(
-        await station_tablets.record_beat(
-            db,
-            code,
-            device_id=data.device_id,
-            model=data.model,
-            app=data.app,
-            battery=data.battery,
-            plugged=data.plugged,
-            address=client_ip(request),
-            bursts=data.bursts,
-        )
+    result = await station_tablets.record_beat(
+        db,
+        code,
+        device_id=data.device_id,
+        model=data.model,
+        app=data.app,
+        battery=data.battery,
+        plugged=data.plugged,
+        address=client_ip(request),
+        bursts=data.bursts,
     )
+    # After the row: `record_beat` has proved the table exists («Т-6a»).
+    await station_touches.add_touches(code, data.touches)
+    return _ok(result)
 
 
 class PcBeat(BaseModel):
     """A station page on a PC says which table it shows («О-4b», door 2)."""
 
     device_id: str = Field(min_length=8, max_length=64)
+    # «Т-6a»: `pointerdown` on the page since the last beat; clamped by the
+    # service, never refused -- a strange count must not cost the beat.
+    touches: int = 0
 
 
 @router.post("/station/{code}/pc-beat", dependencies=[_station, _pc_beat_rate])
@@ -411,7 +419,7 @@ async def pc_beat(
     code: str, data: PcBeat, request: Request, db: AsyncSession = Depends(get_db)
 ) -> dict:
     """The PC page's heartbeat: its table on «Пристрої», and the move waiting for it."""
-    return _ok(await station_pages.beat(db, code, data.device_id, client_ip(request)))
+    return _ok(await station_pages.beat(db, code, data.device_id, client_ip(request), data.touches))
 
 
 @router.post(
@@ -525,7 +533,10 @@ async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) 
 async def get_workplace_for_phone(
     code: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
 ) -> dict:
-    return _ok(await production.phone_workplace(db, user, code))
+    view = await production.phone_workplace(db, user, code)
+    # «Т-6a»: the headless table's number -- how often a phone opens it.
+    await station_touches.add_phone_open(view["workplace"]["code"])
+    return _ok(view)
 
 
 @router.post("/bind", dependencies=[_bind_rate])

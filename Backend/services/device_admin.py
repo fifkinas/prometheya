@@ -43,11 +43,12 @@ from database.models import (
     PrintAgent,
     Printer,
     StationDevice,
+    StationTablet,
     Worker,
     Workplace,
     WorkplaceBinding,
 )
-from services import station_commands, station_pages
+from services import station_commands, station_pages, station_touches
 from services.device_inventory import device_label
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
@@ -291,6 +292,33 @@ async def list_devices(db: AsyncSession) -> dict:
         key=lambda p: (labels.get(p.code, p.code), p.address or "", p.device_id),
     )
 
+    # «Т-6a»: today's touches and phone opens of each device's table -- the
+    # tablet's own table; the PC's is the one its page shows, else its first
+    # kiosk screen's. One read for the page.
+    def pc_table(pc: dict) -> str | None:
+        if pc["page"]:
+            return str(pc["page"]["code"])
+        units = pc["kiosk_units"]
+        return str(units[0]["code"]) if units else None
+
+    pc_codes = {pc["agent_id"]: pc_table(pc) for pc in pcs}
+    tablet_codes = [t["workplace"]["code"] if t["workplace"] else None for t in tablets]
+    touched = await station_touches.read_today(
+        [c for c in [*pc_codes.values(), *tablet_codes] if c]
+    )
+
+    def touches_of(code: str | None) -> dict | None:
+        if code is None:
+            return None
+        if touched is None:
+            return {"available": False, "touches": 0, "phone_opens": 0}
+        return {"available": True, **touched.get(code, {"touches": 0, "phone_opens": 0})}
+
+    for pc in pcs:
+        pc["touches_today"] = touches_of(pc_codes[pc["agent_id"]])
+    for tablet, code in zip(tablets, tablet_codes, strict=True):
+        tablet["touches_today"] = touches_of(code)
+
     return {
         "server": server,
         "pcs": pcs,
@@ -302,6 +330,40 @@ async def list_devices(db: AsyncSession) -> dict:
         },
         "tables": [{"code": t.code, "label_uk": t.label_uk} for t in tables if t.is_active],
     }
+
+
+async def touch_days(db: AsyncSession, days: int) -> list[dict]:
+    """«Дотики за 14 днів» («Т-6a»): the pilot's two numbers per day, per table.
+
+    The tables are the ones a device stands at -- a tablet's, a PC's kiosk
+    screens, a PC page's -- by label. The comparison the pilot reads at two
+    weeks: where the screen was touched, and where the phone did the work.
+    """
+
+    tablet_tables = set(
+        (
+            await db.execute(
+                select(StationTablet.workplace_id).where(StationTablet.workplace_id.isnot(None))
+            )
+        ).scalars()
+    )
+    codes: set[str] = set()
+    for report in (await db.execute(select(PrintAgent.last_report))).scalars():
+        if isinstance(report, dict):
+            codes.update(u for u in report.get("kiosk_units") or [] if isinstance(u, str))
+    pages = await station_pages.read_pages()
+    codes.update(page.code for page in pages.by_id.values())
+
+    tables = list(
+        (
+            await db.execute(
+                select(Workplace).where(Workplace.id.in_(tablet_tables) | Workplace.code.in_(codes))
+            )
+        ).scalars()
+    )
+    tables.sort(key=lambda t: (t.label_uk, t.code))
+    counted = await station_touches.read_days([t.code for t in tables], days)
+    return [{"code": t.code, "label": t.label_uk, "days": counted[t.code]} for t in tables]
 
 
 async def list_station_pcs(db: AsyncSession) -> dict:

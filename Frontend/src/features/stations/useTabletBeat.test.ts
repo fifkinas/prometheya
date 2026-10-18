@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/api/production.api', () => ({
@@ -285,6 +285,45 @@ describe('useTabletBeat', () => {
             expect.objectContaining({
                 bursts: [expect.objectContaining({ len: 10, shape: 'serial' })],
             }),
+        );
+    });
+
+    it('carries the touches since the last beat and never hands a lost beat its touches («Т-6a»)', async () => {
+        vi.useFakeTimers();
+        setUserAgent(TABLET_UA);
+        vi.mocked(productionApi.tabletBeat)
+            .mockResolvedValueOnce({ tablet_id: 7, commands: [] })
+            .mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValue({ tablet_id: 7, commands: [] });
+        renderHook(() => useTabletBeat('1_1', false));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenLastCalledWith(
+            '1_1',
+            expect.objectContaining({ touches: 0 }),
+        );
+
+        fireEvent.pointerDown(document.body);
+        fireEvent.pointerDown(document.body);
+        fireEvent.pointerDown(document.body);
+        fireEvent.pointerMove(document.body);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenLastCalledWith(
+            '1_1',
+            expect.objectContaining({ touches: 3 }),
+        );
+
+        fireEvent.pointerDown(document.body);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(TABLET_BEAT_MS);
+        });
+        expect(productionApi.tabletBeat).toHaveBeenCalledTimes(3);
+        expect(productionApi.tabletBeat).toHaveBeenLastCalledWith(
+            '1_1',
+            expect.objectContaining({ touches: 1 }),
         );
     });
 

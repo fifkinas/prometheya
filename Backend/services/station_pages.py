@@ -48,6 +48,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.redis_client import redis_client
 from database.models import Workplace
+from services import station_touches
 
 # A page silent this long is gone from the list: three missed beats.
 PAGE_TTL_SECONDS = 180
@@ -111,15 +112,24 @@ def _json(value: object) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-async def beat(db: AsyncSession, code: str, device_id: str, address: str | None) -> dict:
-    """The route's half: the table must exist, and is recorded as stored (lower-case)."""
+async def beat(
+    db: AsyncSession, code: str, device_id: str, address: str | None, touches: int = 0
+) -> dict:
+    """The route's half: the table must exist, and is recorded as stored (lower-case).
+
+    `touches` is the page's count since its last beat («Т-6a»), added to the
+    table's day after the line is written -- a Redis hiccup costs the count,
+    never the beat.
+    """
     wanted = (code or "").strip().lower()
     table = (
         await db.execute(select(Workplace).where(Workplace.code == wanted))
     ).scalar_one_or_none()
     if table is None:
         raise NotFoundError(NO_SUCH_TABLE.format(code=code))
-    return await record_beat(device_id, table.code, address)
+    result = await record_beat(device_id, table.code, address)
+    await station_touches.add_touches(table.code, touches)
+    return result
 
 
 async def record_beat(device_id: str, code: str, address: str | None) -> dict:

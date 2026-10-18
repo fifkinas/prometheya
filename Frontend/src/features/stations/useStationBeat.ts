@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { productionApi } from '@/api/production.api';
 
 import { writeHomedCode } from './stationHoming';
+import { startTouchCounter, takeTouches } from './touchCounter';
 import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
 
 /**
@@ -61,6 +62,7 @@ export function useStationBeat(kind: StationBeatKind, code: string, commandWaiti
     useEffect(() => {
         // A tablet never beats as a page: one machine, one line on the panel.
         if (kind !== 'pc' || runsOnTablet()) return;
+        const stopTouches = startTouchCounter();
         let stopped = false;
         let inFlight = false;
 
@@ -68,7 +70,11 @@ export function useStationBeat(kind: StationBeatKind, code: string, commandWaiti
             if (stopped || inFlight) return;
             inFlight = true;
             try {
-                const answer = await productionApi.pcBeat(code, { device_id: pcDeviceId() });
+                // «Т-6a»: the clicks since the last beat; a lost beat loses them.
+                const answer = await productionApi.pcBeat(code, {
+                    device_id: pcDeviceId(),
+                    touches: takeTouches(),
+                });
                 const target = answer.command?.move_to;
                 if (!stopped && target && target !== code) {
                     writeHomedCode(target);
@@ -87,6 +93,7 @@ export function useStationBeat(kind: StationBeatKind, code: string, commandWaiti
         return () => {
             stopped = true;
             clearInterval(timer);
+            stopTouches();
         };
     }, [kind, code, navigate]);
 }

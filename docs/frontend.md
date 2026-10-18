@@ -1099,6 +1099,20 @@ hook, the tablet's beat (`useTabletBeat`, unchanged) on a tablet and the page's
 `pc-beat` on a PC, which executes `move_to` exactly as a sticker does
 (`writeHomedCode` + navigate).
 
+The pilot's touches («Т-6a»): the tablet row and the PC row say «Дотиків за
+зміну: N · з телефона: M» for the device's table today (`touches_today`,
+`touchesLine` in `devices/words.ts`) — zeros included, because a zero is the
+pilot's answer there, not an empty state — and «— (Redis недоступний)» when the
+server could not count. Below the tablets, `devices/TouchesTable.tsx` draws
+«Дотики за 14 днів» from `GET /admin/devices/touches?days=14` as one plain
+table, a row per day and a column per table a device stands at, each cell
+«дотики / з телефона»; its own key `staffKeys.deviceTouches(14)`, outside
+`devices()` so the device pushes of a morning do not refetch a fortnight, and a
+five-minute poll. The count itself is `features/stations/touchCounter.ts`:
+`pointerdown` on the document in the capture phase, never `pointermove` or a
+key (so never the wedge), taken by each beat and not handed back when the beat
+fails.
+
 «Принтери → Принтери столів» (`printers/StationPrintersCard.tsx`) is the same
 PCs cut to their printers, from `GET /admin/printers/agents`, for a
 `manage_printers` holder without «Пристрої»: the band «Новий принтер» with

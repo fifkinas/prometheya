@@ -13,6 +13,7 @@ import {
     pilotLines,
     tabletCommandLine,
     tabletStateLine,
+    touchesLine,
 } from './words';
 
 const COMMAND_TONE = {
@@ -146,6 +147,11 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
                 {charge.alarm && (
                     <span className="text-sm text-ink-muted">
                         Перевірте кабель живлення в боксі і зарядний блок.
+                    </span>
+                )}
+                {tablet.touches_today && (
+                    <span className="text-sm text-ink-muted">
+                        {touchesLine(tablet.touches_today)}
                     </span>
                 )}
                 {pilot.length > 0 && (

@@ -14,7 +14,7 @@ scanners into a 429 on the screen meant to watch it.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,7 +23,7 @@ from core.ratelimit import RateLimit
 from core.security import RequirePermission
 from database.config import get_db
 from database.models import Worker
-from services import device_admin, station_commands, station_tablets
+from services import device_admin, station_commands, station_tablets, station_touches
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -90,6 +90,16 @@ async def list_devices(
 ) -> dict:
     """The server's printers, then every PC with its printers and devices."""
     return {"status": "success", "data": await device_admin.list_devices(db)}
+
+
+@router.get("/devices/touches", dependencies=[_devices_read])
+async def list_touches(
+    days: int = Query(default=14, ge=1, le=station_touches.DAYS_MAX),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Дотики за 14 днів» («Т-6a»): touches and phone opens per table, per Kyiv day."""
+    return {"status": "success", "data": await device_admin.touch_days(db, days)}
 
 
 @router.put("/devices/tablets/{tablet_id}", dependencies=[_devices_write])

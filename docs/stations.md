@@ -259,6 +259,38 @@ shows «Замір пілоту — сьогодні» under every tablet.
   under it, nothing changes; if it does not, `WEDGE_SLOW_GAP_MS` moves to the number read
   here, never to a guess.
 
+### The pilot's numbers: touches and phone opens («Т-6a»)
+
+The pilot also asks, table by table, whether a screen earns its place: a tablet, a PC with
+a touch monitor, or nothing but the worker's own phone. Two numbers answer it at two weeks.
+
+- **Touches.** The station page counts `pointerdown` on the document
+  (`touchCounter.ts`, capture phase) — a finger on a tablet and a mouse click on a PC
+  alike; never `pointermove` (a hand resting on the glass) and never a key, so never the
+  scanner's wedge. Both beats carry the count since the previous one as `touches: n` — the
+  tablet's `POST /station/{code}/tablet` and the PC page's `POST /station/{code}/pc-beat` —
+  and the counter starts again from zero as the beat leaves. A beat that fails loses its
+  delta: a measurement, not money. The server clamps a beat to 2 000 and never refuses
+  one for its count.
+- **Phone opens.** `GET /production/workplace/{code}` — the phone's view of its table after
+  the QR — counts one open: «how often the welder takes his phone out», the number a
+  headless table has instead of touches. Every load of that screen counts, a refetch
+  included.
+- **Where.** Redis, `INCRBY station:touches:<code>:<YYYY-MM-DD>` and
+  `station:phone_opens:<code>:<YYYY-MM-DD>` (`services/station_touches.py`), the day the
+  plant's (`today_kyiv`, invariant 2), `EXPIRE` 35 days set by the increment that made the
+  key and never renewed. No table and no migration: if the number is still read a year on,
+  it earns a table then. Redis down: the beat and the phone's screen still answer, the
+  count is skipped.
+- **Where it is read.** «Пристрої»: the tablet row and the PC row say «Дотиків за зміну: N ·
+  з телефона: M» for the device's table today — the tablet's own table; the PC's is the
+  one its page shows, else its first kiosk screen's — and «— (Redis недоступний)» when
+  Redis cannot say. Below, «Дотики за 14 днів» (`GET /admin/devices/touches?days=14`,
+  `MANAGE_DEVICES`, the `devices_read` rate; `days` 1–35) gives
+  `[{code, label, days: [{day, touches, phone_opens}]}]`, newest day first, for every
+  table a tablet, a PC's kiosk screen or a PC page stands at — a row per day, a column per
+  table.
+
 ## Every device on the site («С»)
 
 Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owner's two asks of 19.09.2026: a new printer finds itself and tells everybody, and every PC, printer, scanner and monitor is on one page, renamed on the site.

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import { productionApi, type TabletBeatBody, type TabletCommand } from '@/api/production.api';
 
+import { startTouchCounter, takeTouches } from './touchCounter';
 import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
 
 /**
@@ -29,6 +30,8 @@ import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
  * The beat also carries what the scanner typed since the previous one
  * (`wedgeMeter.ts`, «СК-3»): the pilot's measure of the wedge through Android.
  * A beat that does not reach the server hands those bursts back to the next.
+ * And it carries the touches since the previous one (`touchCounter.ts`,
+ * «Т-6a») — those are not handed back.
  */
 
 /** `station_tablets.TABLET_BEAT_SECONDS` on the server, kept in step by hand. */
@@ -195,6 +198,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
     useEffect(() => {
         if (!enabled || !runsOnTablet()) return;
         const stopMeter = startWedgeMeter();
+        const stopTouches = startTouchCounter();
         let stopped = false;
         let inFlight = false;
         // A beat asked for while one is on the wire runs right after it: the
@@ -212,9 +216,11 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
             }
             inFlight = true;
             const bursts = takeBursts();
+            // «Т-6a»: taken as the beat leaves and never handed back.
+            const touches = takeTouches();
             let delivered = false;
             try {
-                const body = { ...(await readTablet()), bursts };
+                const body = { ...(await readTablet()), bursts, touches };
                 const answer = await productionApi.tabletBeat(code, body);
                 delivered = true;
                 for (const command of answer.commands) {
@@ -243,6 +249,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
             clearInterval(timer);
             beatNow.current = null;
             stopMeter();
+            stopTouches();
         };
     }, [code, enabled]);
 

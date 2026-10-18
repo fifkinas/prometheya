@@ -29,6 +29,7 @@ import {
     deviceTech,
     pcRepair,
     pcStateLine,
+    touchesLine,
 } from './words';
 
 type PcActions = ReturnType<typeof usePcActions>;
@@ -298,6 +299,11 @@ export default function PcGroup({
                                 move={(toCode) => devicesApi.movePc(pc.agent_id, toCode)}
                             />
                         )}
+                    {pc.touches_today && (
+                        <span className="text-sm text-ink-muted">
+                            {touchesLine(pc.touches_today)}
+                        </span>
+                    )}
                     {repair && <span className="text-sm text-ink-muted">{repair}</span>}
                     {command && (
                         <span role="status" className={COMMAND_TONE[command.tone]}>

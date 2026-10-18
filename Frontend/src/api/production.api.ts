@@ -344,6 +344,8 @@ export interface TabletBeatBody {
         at: number;
         shape: 'serial' | 'badge' | 'table' | 'other';
     }[];
+    /** «Т-6a»: `pointerdown` on the page since the last beat. */
+    touches?: number;
 }
 
 export const TabletCommandSchema = z.object({
@@ -361,6 +363,8 @@ export type TabletBeatResult = z.infer<typeof TabletBeatResultSchema>;
 /** What a station page on a PC says once a minute («О-4b», door 2). */
 export interface PcBeatBody {
     device_id: string;
+    /** «Т-6a»: `pointerdown` on the page since the last beat. */
+    touches?: number;
 }
 
 /**

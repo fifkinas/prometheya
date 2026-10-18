@@ -11,6 +11,7 @@ import type {
     TabletCommandKind,
     TabletCommandStatus,
     TabletPilot,
+    TouchesToday,
 } from '@/api/devices.api';
 import type { BadgeTone, SelectOption } from '@/components/ui';
 import { plural } from '@/lib/plural';
@@ -448,6 +449,33 @@ export const MOVE_SENT = 'Перенесення надіслано — стор
 /** The table a PC's page shows now, and how long ago its last beat came. */
 export function pageLine(page: StationPage): string {
     return `Сторінка: стіл «${page.label_uk ?? page.code}», бачили ${page.seconds_ago} с тому`;
+}
+
+/** «Т-6a»: said instead of the two numbers when Redis cannot count them. */
+export const TOUCHES_UNAVAILABLE = 'Redis недоступний';
+
+/**
+ * «Т-6a»: the device's table today — touches on its screen and opens from a
+ * phone. Zeros are said: on this line a zero is the pilot's answer (nobody
+ * touched the screen), not an empty state.
+ */
+export function touchesLine(today: TouchesToday): string {
+    if (!today.available) {
+        return `Дотиків за зміну: — · з телефона: — (${TOUCHES_UNAVAILABLE})`;
+    }
+    return `Дотиків за зміну: ${today.touches} · з телефона: ${today.phone_opens}`;
+}
+
+/** «Дотики за 14 днів»: the days the table shows. */
+export const TOUCH_DAYS = 14;
+const WEEKDAY = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'] as const;
+
+/** «2026-10-18» → «18.10, нд»: the Kyiv day the server counted, as the floor writes it. */
+export function dayLabel(day: string): string {
+    const [y, m, d] = day.split('-').map(Number);
+    if (!y || !m || !d) return day;
+    const weekday = WEEKDAY[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+    return `${String(d).padStart(2, '0')}.${String(m).padStart(2, '0')}, ${weekday}`;
 }
 
 /** The phone-width test the bottom sheet is chosen by. */

@@ -181,6 +181,12 @@ export const staffKeys = {
      */
     devices: () => ['staff', 'printers', 'devices'] as const,
     /**
+     * «Дотики за 14 днів» («Т-6a»). Not under `devices`: every device push
+     * refetches that page, and a fortnight's counts do not move with a scanner
+     * being plugged in — the table refetches on its own, slowly.
+     */
+    deviceTouches: (days: number) => ['staff', 'device-touches', days] as const,
+    /**
      * «Макети наклейок» («П-9»): one row per kind and roll. Nested under
      * `printers`: repointing a kind or changing a card's roll changes which
      * rolls the list shows, and saving a card refreshes it with them.
