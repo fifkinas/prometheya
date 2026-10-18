@@ -461,11 +461,7 @@ export default function ControlPanel() {
                 <InstructionsTab />
             </TabPanel>
             <TabPanel nested id="printers" active={activeTab}>
-                <PrintersTab
-                    viewerRole={role || ''}
-                    viewerRank={viewerRank}
-                    canManageSystem={permissions.includes('manage_system')}
-                />
+                <PrintersTab />
             </TabPanel>
             <TabPanel nested id="audio" active={activeTab}>
                 <AudioTab />

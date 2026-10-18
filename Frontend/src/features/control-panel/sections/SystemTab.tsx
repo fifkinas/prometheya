@@ -1,6 +1,8 @@
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
+import BackupPanel from '@/features/control-panel/sections/system/BackupPanel';
 import HikConnectPanel from '@/features/control-panel/sections/system/HikConnectPanel';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
+import KioskPasswordCard from '@/features/control-panel/sections/system/KioskPasswordCard';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
 import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
 import WorkBreaksCard from '@/features/control-panel/sections/system/WorkBreaksCard';
@@ -24,15 +26,19 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * subtracts, as dated rows. The section is `manage_system`, the right its
  * writes check, so the card is always drawn here.
  *
- * Every card sits in its own `CardBoundary`: one card that throws says so and
- * the rest of the tab keeps working.
- *
  * «Hik-Connect» («ХК-3», 18.10.2026) needs no door of its own: the section's
  * own MANAGE_SYSTEM is the right every route behind it checks (design §6).
  *
- * «И-1» adds the rest (database export, the standby, the runbooks) and moves
- * `KioskPasswordCard` here from «Принтери»; until then that card stays where
- * people already find it.
+ * «И-1» (18.10.2026) added «Резервна копія», drawn for the «Програміст» card
+ * alone (its routes are behind `RequireProgrammer`; nobody else is told it
+ * exists, since there is nothing they could do with it), and moved
+ * `KioskPasswordCard` here from «Принтери» with its gates unchanged: the
+ * section's own `manage_system`, the emergency reset from rank 5. The copies
+ * stand right after the server's load; the tablet password stays last, after
+ * the breaks, as device administration was last on the printers tab too.
+ *
+ * Every card sits in its own `CardBoundary`: one card that throws says so and
+ * the rest of the tab keeps working.
  */
 interface SystemTabProps {
     viewerRole: string;
@@ -42,12 +48,18 @@ interface SystemTabProps {
 const RETENTION_DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
 
 export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
-    const mayKeep = rankOf(viewerRank, viewerRole) >= SUPERVISOR_RANK;
+    const rank = rankOf(viewerRank, viewerRole);
+    const mayKeep = rank >= SUPERVISOR_RANK;
     return (
         <div className="flex flex-col gap-6">
             <CardBoundary name="Навантаження сервера">
                 <HostLoadPanel />
             </CardBoundary>
+            {viewerRole === 'programmer' && (
+                <CardBoundary name="Резервна копія">
+                    <BackupPanel />
+                </CardBoundary>
+            )}
             {mayKeep ? (
                 <CardBoundary name="Зберігання даних">
                     <RetentionPanel />
@@ -65,6 +77,9 @@ export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
             </CardBoundary>
             <CardBoundary name="Перерви на заводі">
                 <WorkBreaksCard />
+            </CardBoundary>
+            <CardBoundary name="Пароль планшетів">
+                <KioskPasswordCard canEmergencyReset={rank >= SUPERVISOR_RANK} />
             </CardBoundary>
         </div>
     );

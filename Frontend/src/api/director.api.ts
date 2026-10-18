@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { CatalogMediaSchema } from '@/api/catalog.api';
-import { api } from '@/api/client';
+import { API_BASE_URL, api } from '@/api/client';
 import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList, validateStrict } from '@/api/validate';
@@ -1191,7 +1191,54 @@ export interface HikSettingsChange {
     archive_department_name: string | null;
 }
 
+/**
+ * GET /director/backup («И-1», the programmer's card). `last` is what the
+ * job remembered of its last run, scheduled or pressed, good or failed;
+ * `running` the run that holds the lock now. Both null when Redis holds
+ * nothing — a restart, or no run since the deploy. `schedule` and the two
+ * keep numbers are the job's own constants (`services/backup_job.py`).
+ */
+export const BackupRunSchema = z.object({
+    at: z.string(),
+    ok: z.boolean(),
+    size_bytes: z.number().nullable(),
+    verify_note: z.string().nullable(),
+    link: z.string().nullable(),
+    started_by: z.string().nullable(),
+    error: z.string().nullable(),
+});
+export type BackupRun = z.infer<typeof BackupRunSchema>;
+
+export const BackupStateSchema = z.object({
+    running: z.object({ since: z.string(), by: z.string().nullable() }).nullable(),
+    last: BackupRunSchema.nullable(),
+    schedule: z.array(z.string()),
+    keep_days: z.number(),
+    keep_minimum: z.number(),
+});
+export type BackupState = z.infer<typeof BackupStateSchema>;
+
 export const directorApi = {
+    /** The last copy, the one being made, the schedule — for the programmer's card. */
+    getBackupState: async (): Promise<BackupState> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/backup');
+        return validateStrict(BackupStateSchema, res.data, 'director/backup');
+    },
+
+    /** «Зробити копію зараз»: 202 once the lock is taken; the run goes on in the background. */
+    runBackupNow: async (): Promise<void> => {
+        await api.post('/api/v1/director/backup/run', {});
+    },
+
+    /**
+     * «Завантажити копію (.sql.enc)»: the sealed copy's address. Opened in a
+     * new tab rather than fetched: the browser does the download itself, the
+     * cookie travels with it, and a file of the whole plant is never held in
+     * this page's memory as a blob. A function, as `personnelApi.exportUrl`,
+     * so nothing is read from the client module at import.
+     */
+    backupDownloadUrl: (): string => `${API_BASE_URL}/api/v1/director/backup/download`,
+
     /** CPU, memory and disk for the «Система» card, polled every 10 s. */
     getHostLoad: async (): Promise<HostLoad> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/host-load');

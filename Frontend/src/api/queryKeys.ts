@@ -270,6 +270,12 @@ export const directorKeys = {
      */
     hostLoad: () => ['director', 'host-load'] as const,
     /**
+     * The programmer's «Резервна копія» card («И-1»). Outside `dashboard`
+     * for the same reason as `hostLoad`: it polls on its own while a copy is
+     * being made, and no save elsewhere changes it.
+     */
+    backup: () => ['director', 'backup'] as const,
+    /**
      * Everything on the director's screens, for prefix invalidation.
      *
      * The dashboard key used to be `['director_dashboard', date]` — a separate
