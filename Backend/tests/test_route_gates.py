@@ -18,7 +18,13 @@ from api.routers.instructions import instruction_reader
 from api.routers.print_agent import agent_transport_gate, authenticated_agent
 from api.routers.production import bind_gate, station_gate
 from core.netpolicy import require_factory_lan
-from core.security import RequireAnyPermission, RequirePermission, RequireRank, get_current_user
+from core.security import (
+    RequireAnyPermission,
+    RequirePermission,
+    RequireProgrammer,
+    RequireRank,
+    get_current_user,
+)
 from main import app
 
 GATES: set[Callable[..., Any]] = {
@@ -69,7 +75,10 @@ def _calls(dependant: Any) -> Iterator[Any]:
 
 
 def _is_gate(call: Any) -> bool:
-    return isinstance(call, RequirePermission | RequireAnyPermission | RequireRank) or call in GATES
+    return (
+        isinstance(call, RequirePermission | RequireAnyPermission | RequireRank | RequireProgrammer)
+        or call in GATES
+    )
 
 
 def _routes(

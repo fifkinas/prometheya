@@ -1355,3 +1355,30 @@ class RequireRank:
         if role_rank(user.system_role) < self.rank:
             raise HTTPException(status_code=403, detail=self.refusal)
         return user
+
+
+class RequireProgrammer:
+    """A door for the «Програміст» card alone: «И-1», 18.10.2026.
+
+    «Директор» and «Програміст» share rank 6, so `RequireRank` cannot tell them
+    apart; the programmer stands above by role code only («Х-3»,
+    `services.admin_authority.wears_programmer`), and this door asks exactly
+    that. A right was the alternative and was rejected in the design: a tick in
+    the matrix that only one bundle may ever hold, seeded by a migration of its
+    own, to serve one card (the backup card in «Система»).
+
+    Under view-as `get_current_user` answers the viewed person, so a programmer
+    looking through a director's screen meets the director's refusal -- the
+    same rule as every other door.
+    """
+
+    def __init__(self, refusal: str):
+        self.refusal = refusal
+
+    async def __call__(self, user: Worker = Depends(get_current_user)) -> Worker:
+        # Imported here: services.admin_authority imports this module.
+        from services.admin_authority import wears_programmer
+
+        if not wears_programmer(user):
+            raise HTTPException(status_code=403, detail=self.refusal)
+        return user
