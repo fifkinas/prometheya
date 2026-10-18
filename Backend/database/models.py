@@ -2599,7 +2599,8 @@ class CatalogMediaJob(Base):
 
     __tablename__ = "catalog_media_jobs"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    # The primary key is the index (b7e3d9a2c614 created no extra one).
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
     # The three owners of `catalog_media`, with the same CASCADE: a card
     # deleted while its model compresses takes the job with it.
     battery_id: Mapped[int | None] = mapped_column(
@@ -5059,6 +5060,10 @@ class PaidDay(Base):
             unique=True,
             postgresql_where=sa_text("voided_at IS NULL"),
         ),
+        # Mirror e5a3c92d17b8 so `alembic check` stays quiet.
+        Index("ix_paid_days_worker_date", "worker_id", "work_date"),
+        Index("ix_paid_days_date", "work_date"),
+        Index("ix_paid_days_payout", "payout_id"),
         CheckConstraint("hours > 0", name="ck_paid_days_hours"),
         CheckConstraint("amount >= 0", name="ck_paid_days_amount"),
     )
