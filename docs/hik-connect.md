@@ -138,9 +138,11 @@ on the board, in the dossier and in the Excel.
 `INSERT … ON CONFLICT (source, external_id) DO NOTHING` (`uq_door_events_source_external`, partial
 on a present key). Each door can deliver the same pass any number of times and it is stored once
 for that door. A pass the webhook and the poll both bring is two rows (the plan's key). The
-arithmetic takes them once: `presence.dedupe_points` keeps one pass per person per second (a known
-direction beats `unknown`), in `compute_day` and in the tab's event list, so a doubled single pass
-stays `no_exit` and «Подій» counts passes, not rows (the «ХК-6/7» review, 18.10.2026).
+arithmetic takes them once: `presence.dedupe_points` folds a row within 1 s (to the second) of the
+previous kept pass into it, a known direction beating `unknown`, in `compute_day` and in the tab's
+event list alike, so a doubled single pass stays `no_exit`, the tab shows the direction the day
+counted, and «Подій» counts passes, not rows (the «ХК-6/7» review and re-review, 18.10.2026). The
+stored rows stay as they came: each door's provenance under its own key.
 
 - **The webhook.** `POST /api/v1/hik/events/webhook` is public: no cookie, signed instead.
   - **Signature.** The `X-Hook-Signature` header is HMAC-SHA256 of
@@ -149,12 +151,14 @@ stays `no_exit` and «Подій» counts passes, not rows (the «ХК-6/7» rev
     milliseconds past `10**11`) and must lie within ±5 minutes of `now_kyiv()`, so a captured push
     cannot be replayed later.
   - **Answers.** 503 while the secret is unset or the box is the standby (`QUARANTINE=1`, so the
-    portal retries against the live server), 401 on a bad or stale signature, 413 past 64 KB.
+    portal retries against the live server), 401 on a bad, stale or malformed signature (anything
+    but 64 hex digits is refused before the comparison), 413 past 64 KB.
     Otherwise 202, with the day recomputed in a background task.
   - **Verification.** `GET` on the same path answers the portal's check by signing
     `timestamp.batch_id` from the `X-Hook-Timestamp` and `X-Hook-Batch-Id` headers — under a
     **derived** key, `HMAC(secret, "verify")`, never the secret itself. The timestamp must be fresh
-    digits and the batch id `^[A-Za-z0-9_-]{1,64}$`, else 401. Before the review the GET signed any
+    digits and the batch id `^[A-Za-z0-9_-]{1,64}$`, else 401; 503 under `QUARANTINE=1`, so the
+    standby is never registered. Before the review the GET signed any
     pair with the push key: a JSON body split at a `.` was a signing oracle for forged passes.
   - **Rate.** Limited to 600 requests a minute.
   - The header names, the signed string and `FIELD_MAP` in `core/door_events.py` are the guide's

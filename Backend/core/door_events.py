@@ -100,6 +100,8 @@ SIGNATURE_PREFIX = "sha256="
 VERIFY_KEY_LABEL = b"verify"
 BATCH_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TIMESTAMP_PATTERN = re.compile(r"^[0-9]{1,13}$")
+# The hex of an HMAC-SHA256, after an optional `sha256=` prefix.
+SIGNATURE_HEX_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
 TIMESTAMP_SKEW_SECONDS = 300
 # A timestamp past this is milliseconds, not seconds.
 MILLISECONDS_FROM = 10**11
@@ -407,6 +409,10 @@ def signature_ok(
     given = header.strip()
     if given.lower().startswith(SIGNATURE_PREFIX):
         given = given[len(SIGNATURE_PREFIX) :]
+    # `compare_digest` raises TypeError on a non-ASCII str, which was a 500 on a
+    # header with a Cyrillic letter (the «ХК-6/7» re-review): the shape first.
+    if not SIGNATURE_HEX_PATTERN.fullmatch(given):
+        return False
     return hmac.compare_digest(given.lower(), push_signature(secret, timestamp, body))
 
 

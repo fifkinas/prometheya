@@ -36,7 +36,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -188,21 +188,44 @@ def _second_of(moment: datetime) -> datetime:
     return as_aware(moment).replace(microsecond=0)
 
 
-def dedupe_points(events: Iterable[EventPoint]) -> list[EventPoint]:
-    """One pass per second, in time order.
+# Two rows this close are one pass: nobody passes two doors inside a second.
+SAME_PASS_WITHIN = timedelta(seconds=1)
+
+
+class _Pass(Protocol):
+    @property
+    def occurred_at(self) -> datetime: ...
+
+    @property
+    def direction(self) -> str: ...
+
+
+PassT = TypeVar("PassT", bound=_Pass)
+
+
+def dedupe_points(events: Iterable[PassT]) -> list[PassT]:
+    """One pass per person per instant, in time order -- the day and the tab alike.
 
     The unique key is per door (`source`, `external_id`), so a pass the webhook
     and the poll both bring -- or an import and the poll -- is two rows. They
     are one pass: a doubled single pass must stay «виходу немає», not become a
-    closed day of zero minutes. A known direction wins over `unknown`.
+    closed day of zero minutes. A row within `SAME_PASS_WITHIN` (to the second)
+    of the previous KEPT pass is the same pass -- one door rounding and another
+    truncating lands one pass a second apart. The anchor is the kept pass, so a
+    chain of rows a second apart cannot swallow a real second pass. Of a
+    group, the first row with a known direction is kept over `unknown`.
     """
-    by_second: dict[datetime, EventPoint] = {}
-    for event in events:
-        key = _second_of(event.occurred_at)
-        kept = by_second.get(key)
-        if kept is None or (kept.direction == "unknown" and event.direction != "unknown"):
-            by_second[key] = event
-    return [by_second[key] for key in sorted(by_second)]
+    ordered = sorted(events, key=lambda e: as_aware(e.occurred_at))
+    groups: list[tuple[datetime, PassT]] = []
+    for event in ordered:
+        second = _second_of(event.occurred_at)
+        if groups and second - groups[-1][0] <= SAME_PASS_WITHIN:
+            anchor, kept = groups[-1]
+            if kept.direction == "unknown" and event.direction != "unknown":
+                groups[-1] = (anchor, event)
+            continue
+        groups.append((second, event))
+    return [kept for _, kept in groups]
 
 
 def compute_day(events: Sequence[EventPoint], breaks: Iterable[BreakRule], today: date) -> Day:
@@ -497,7 +520,6 @@ async def day_board(db: AsyncSession, day: date) -> dict[str, Any]:
 
     start, end = _bounds(day, day)
     events_by: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    seen: set[tuple[int, datetime]] = set()
     if presence:
         rows = await db.execute(
             select(DoorEvent)
@@ -509,22 +531,20 @@ async def day_board(db: AsyncSession, day: date) -> dict[str, Any]:
             )
             .order_by(DoorEvent.occurred_at, DoorEvent.id)
         )
+        by_person: dict[int, list[DoorEvent]] = defaultdict(list)
         for event in rows.scalars():
-            worker_key = int(event.worker_id or 0)
-            # The same pass by two doors is listed once, as the day counts it.
-            moment = (worker_key, _second_of(event.occurred_at))
-            if moment in seen:
-                continue
-            seen.add(moment)
-            bucket = events_by[worker_key]
-            if len(bucket) < EVENTS_PER_ROW:
-                bucket.append(
-                    {
-                        "at": _iso(event.occurred_at),
-                        "direction": event.direction,
-                        "device": event.device_name,
-                    }
-                )
+            by_person[int(event.worker_id or 0)].append(event)
+        # The same pass by two doors is listed once, by the rule the day counts it
+        # with -- so the tab never says «невідомо» for the pass that counted as `in`.
+        for worker_key, events in by_person.items():
+            events_by[worker_key] = [
+                {
+                    "at": _iso(event.occurred_at),
+                    "direction": event.direction,
+                    "device": event.device_name,
+                }
+                for event in dedupe_points(events)[:EVENTS_PER_ROW]
+            ]
 
     rows_out = []
     for worker in workers:

@@ -5,10 +5,13 @@ Two routers in one module, because they are one feature:
 * `router` under `/api/v1/hik/events`:
   - `GET /webhook` and `POST /webhook` -- **the one unauthenticated POST in
     the API** (with the verification GET beside it). The portal cannot carry a
-    cookie, so the door is the HMAC-SHA256 of the raw body under
-    `HIK_WEBHOOK_SECRET`, compared in constant time; 503 while the secret is
-    unset, 401 on a missing or wrong signature (no body echoed, nothing of it
-    logged), 413 past 64 KB, a rate limit per address. An accepted body is
+    cookie, so the door is HMAC-SHA256(`HIK_WEBHOOK_SECRET`, timestamp + "." +
+    raw body), the timestamp the `X-Hook-Timestamp` header within 5 minutes of
+    now, compared in constant time. The GET handshake signs `timestamp.batch`
+    under the derived key HMAC(secret, "verify"), never the push key. Both
+    answer 503 while the secret is unset or the box is quarantined, 401 on a
+    missing, malformed, stale or wrong signature (no body echoed, nothing of it
+    logged); the push 413 past 64 KB; a rate limit per address. An accepted body is
     stored and committed before the 202; its days are recomputed after the
     response. Nothing here can change anything but `door_events` and
     `presence_days`.
@@ -108,6 +111,9 @@ async def verify_webhook(request: Request) -> Response:
     secret = _secret()
     if not secret:
         raise HTTPException(status_code=503, detail=NOT_CONFIGURED)
+    # The standby box never completes a handshake: the portal must not register it.
+    if is_quarantined():
+        raise HTTPException(status_code=503, detail=QUARANTINED)
     timestamp = request.headers.get(parser.TIMESTAMP_HEADER, "")
     batch = request.headers.get(parser.BATCH_HEADER, "")
     if not parser.handshake_ok(timestamp, batch, now_kyiv()):

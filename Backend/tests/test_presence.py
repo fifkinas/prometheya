@@ -391,6 +391,25 @@ class TestReviewPure:
         assert day.status == NO_EXIT
         assert day.last_out is None
 
+    def test_two_doors_a_second_apart_are_one_pass(self):
+        # One door rounds 07:52:11.6 up, the other truncates it.
+        late = EventPoint(at(7, 52) + timedelta(seconds=12), "in")
+        early = EventPoint(at(7, 52) + timedelta(seconds=11))
+        kept = presence.dedupe_points([late, early])
+        assert kept == [late]
+        day = compute_day([early, late], [], TODAY)
+        assert (day.events_count, day.status) == (1, NO_EXIT)
+
+    def test_two_passes_two_seconds_apart_stay_two(self):
+        first = EventPoint(at(7, 52) + timedelta(seconds=11))
+        second = EventPoint(at(7, 52) + timedelta(seconds=13))
+        assert presence.dedupe_points([second, first]) == [first, second]
+
+    def test_a_chain_a_second_apart_keeps_the_third(self):
+        # The anchor is the kept pass, not the last row seen.
+        points = [EventPoint(at(8) + timedelta(seconds=s)) for s in (0, 1, 2)]
+        assert presence.dedupe_points(points) == [points[0], points[2]]
+
     def test_a_doubled_pair_counts_two_passes(self):
         points = [
             EventPoint(at(8)),
@@ -437,6 +456,25 @@ class TestReviewDatabase:
         mine = next(r for r in board["rows"] if r["worker_id"] == worker.id)
         assert len(mine["events"]) == 1
         assert mine["presence"]["events_count"] == 1
+
+    async def test_the_board_lists_the_pass_the_day_counted(self, db, make_worker):
+        # The re-review: the board kept the first row («невідомо»), the day the `in`.
+        worker = await make_worker()
+        await _event(db, worker, at(7, 52) + timedelta(seconds=11), source="poll", external_id="A")
+        await _event(
+            db, worker, at(7, 52) + timedelta(seconds=12), "in", source="webhook", external_id="B"
+        )
+        await _event(db, worker, at(17, 48), source="poll", external_id="C")
+        await _event(
+            db, worker, at(17, 48) + timedelta(seconds=2), "out", source="poll", external_id="D"
+        )
+        await presence.recompute_days(db, [(worker.id, DAY)])
+        row = await _day_row(db, worker.id, DAY)
+        assert row is not None and row.events_count == 3
+        board = await presence.day_board(db, DAY)
+        mine = next(r for r in board["rows"] if r["worker_id"] == worker.id)
+        assert [e["direction"] for e in mine["events"]] == ["in", "unknown", "out"]
+        assert mine["presence"]["events_count"] == 3
 
     async def test_events_either_side_of_kyiv_midnight_make_two_days(self, db, make_worker):
         from datetime import UTC

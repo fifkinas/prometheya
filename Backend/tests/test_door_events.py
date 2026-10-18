@@ -289,6 +289,33 @@ class TestWebhook:
         assert forged.status_code == 401
         assert await _events(db, external_id="FORGED-1") == []
 
+    async def test_a_malformed_signature_header_is_401_never_500(self, client, db, monkeypatch):
+        # The re-review: a Cyrillic letter made `compare_digest` raise TypeError.
+        monkeypatch.setenv("HIK_WEBHOOK_SECRET", SECRET)
+        body = json.dumps({"events": [{**SKETCH, "eventId": "BAD-SIG-1"}]}).encode()
+        stamp = _now_stamp()
+        for header in ("sha256=" + "ї" * 64, "sha256=" + "z" * 64, "ї", "not-hex-at-all"):
+            response = await client.post(
+                URL,
+                content=body,
+                headers={
+                    parser.TIMESTAMP_HEADER: stamp,
+                    parser.SIGNATURE_HEADER: header.encode("utf-8"),
+                },
+            )
+            assert response.status_code == 401, header
+        assert not parser.signature_ok(SECRET, stamp, body, "ї" * 64, now_kyiv())
+        assert await _events(db, external_id="BAD-SIG-1") == []
+
+    async def test_the_handshake_is_refused_under_quarantine(self, client, monkeypatch):
+        monkeypatch.setenv("HIK_WEBHOOK_SECRET", SECRET)
+        monkeypatch.setenv("QUARANTINE", "1")
+        response = await client.get(
+            URL, headers={parser.TIMESTAMP_HEADER: _now_stamp(), parser.BATCH_HEADER: "B-1"}
+        )
+        assert response.status_code == 503
+        assert parser.SIGNATURE_HEADER not in response.headers
+
     async def test_quarantine_answers_503_so_the_portal_retries(self, client, monkeypatch):
         monkeypatch.setenv("HIK_WEBHOOK_SECRET", SECRET)
         monkeypatch.setenv("QUARANTINE", "1")
