@@ -384,9 +384,10 @@ describe('the sections of «Люди»', () => {
                 within(sectionTabs())
                     .getAllByRole('tab')
                     .map((t) => t.textContent),
-                // The fourth is «К-N16b»: a category of its own, beside «Архів»
-                // and never inside it. No count beside it while it is empty.
-            ).toEqual(['Штат3', 'Новий працівник', 'Архів', 'Не пройшли стажування']),
+                // «Стажування» is «Э-4»: the stages still running. The last is
+                // «К-N16b»: a category of its own, beside «Архів» and never
+                // inside it. No count beside either while it is empty.
+            ).toEqual(['Штат3', 'Новий працівник', 'Стажування', 'Архів', 'Не пройшли стажування']),
         );
     });
 
@@ -807,6 +808,52 @@ describe('the internship dates on somebody’s card', () => {
         });
 
         expect(await openCard()).toHaveTextContent('Стажування: з 12.08.2026 по 02.09.2026');
+    });
+
+    // «Э-4»: where the trial stands, counted by the server with the night's
+    // own query — beside the dated line, for every viewer of the card.
+    it('says «день N з M» and the marked days of a running trial', async () => {
+        renderTab({
+            workers: [
+                dated({
+                    trial: {
+                        days: 3,
+                        required: 5,
+                        dates: ['2026-10-13', '2026-10-14', '2026-10-16'],
+                        since: null,
+                        extended_on: null,
+                        reason: null,
+                        waiting: false,
+                    },
+                }),
+            ],
+        });
+
+        expect(await openCard()).toHaveTextContent(
+            'Стажування: день 3 з 5 — відмічені 13.10, 14.10, 16.10',
+        );
+    });
+
+    it('names the extension that set the stage', async () => {
+        renderTab({
+            workers: [
+                dated({
+                    trial: {
+                        days: 1,
+                        required: 3,
+                        dates: ['2026-10-21'],
+                        since: '2026-10-17',
+                        extended_on: '2026-10-20',
+                        reason: 'Мало практики',
+                        waiting: false,
+                    },
+                }),
+            ],
+        });
+
+        expect(await openCard()).toHaveTextContent(
+            'Стажування: день 1 з 3 — відмічені 21.10 · продовжено 20.10.2026: Мало практики',
+        );
     });
 
     it('says nothing at all about an internship nobody ever served', async () => {

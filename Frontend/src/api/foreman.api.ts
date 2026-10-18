@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import { UiSettingsSchema } from '@/api/uiSettings.schema';
 import { validate, validateList } from '@/api/validate';
 import type { TraineeAnswer } from '@/lib/traineePick';
+import type { TrialExtension } from '@/lib/trialProgress';
 import type {
     BatteryOption,
     CurrentShift,
@@ -65,6 +66,11 @@ export const WorkerInfoSchema = z.object({
     // narrower list, and the server says per row which rows those are.
     // Absent is an older server, and reads as «leave the row where it is».
     can_print_for: z.boolean().nullable().optional(),
+    // «Э-4»: «3 з 5» beside a trainee — the counted days of the stage and its
+    // length, by the night's own count. Null off a trainee post; absent is an
+    // older server.
+    trial_days: z.number().nullable().optional(),
+    trial_required: z.number().nullable().optional(),
 });
 
 export const OrderInfoSchema = z.object({
@@ -136,6 +142,10 @@ export const TraineePromotionSchema = z.object({
             }),
         )
         .optional(),
+    // «Э-2»: the starting value of the extension's days field — the post's
+    // own length, held to the field's 1…30.
+    // Optional so yesterday's server still parses.
+    extension_default_days: z.number().optional(),
 });
 
 export type TraineePromotion = z.infer<typeof TraineePromotionSchema>;
@@ -704,5 +714,22 @@ export const foremanApi = {
             outcome: string;
         }>(`/api/v1/foreman/trainee-promotions/${promotionId}/resolve`, {
             outcome: 'failed',
+        }),
+
+    /**
+     * The third ending: «Продовжити стажування» («Э-2») — the question closes,
+     * the person stays a trainee, and the next stage is `days` marked days.
+     */
+    extendTraineePromotion: (promotionId: number, extension: TrialExtension) =>
+        api.post<{
+            status: string;
+            worker_name: string;
+            outcome: string;
+            chosen_label: string;
+            extended_days: number;
+        }>(`/api/v1/foreman/trainee-promotions/${promotionId}/resolve`, {
+            outcome: 'extended',
+            extended_days: extension.days,
+            extension_reason: extension.reason,
         }),
 };

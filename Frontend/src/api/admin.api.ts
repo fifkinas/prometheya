@@ -91,6 +91,22 @@ export const StaffMemberSchema = z.object({
     // for a viewer the columns never reached.
     internship_started_on: z.string().nullable().optional(),
     internship_ended_on: z.string().nullable().optional(),
+    // «Э-4»: where the trial stands — «день 3 з 5», the marked dates, the
+    // extension that set its length. Counted by the server with the night's
+    // own query; null off a trainee post, absent from an older server. Not
+    // behind EXPORT_SALARY: it is a count of attendance marks.
+    trial: z
+        .object({
+            days: z.number(),
+            required: z.number(),
+            dates: z.array(z.string()),
+            since: z.string().nullable(),
+            extended_on: z.string().nullable(),
+            reason: z.string().nullable(),
+            waiting: z.boolean(),
+        })
+        .nullable()
+        .optional(),
     // The author as an id, not a name: they are in this very roster, so the
     // card resolves them locally instead of the server joining for it.
     stealth_set_by_id: z.number().nullable().optional(),

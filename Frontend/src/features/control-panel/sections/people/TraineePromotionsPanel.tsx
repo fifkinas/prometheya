@@ -5,9 +5,17 @@ import { GraduationCap } from 'lucide-react';
 import type { StaffMember } from '@/api/admin.api';
 import { staffApi, type TraineePromotion } from '@/api/staff.api';
 import { directorKeys, staffKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Select, useConfirm, useToast } from '@/components/ui';
+import ExtendTrialForm from '@/components/trainee/ExtendTrialForm';
+import { Button, Card, CardHeader, Input, Select, useConfirm, useToast } from '@/components/ui';
 import { formatFullDate } from '@/lib/date';
-import { plural } from '@/lib/plural';
+import {
+    REASON_MAX_LENGTH,
+    dayAndMonth,
+    extensionNote,
+    trialCount,
+    workingDays,
+    type TrialExtension,
+} from '@/lib/trialProgress';
 import {
     answerFor,
     answerLabel,
@@ -148,6 +156,8 @@ function PromotionRow({
     // means «the group's типова посада» once a group with one is picked.
     const [pickedGroup, setPickedGroup] = useState<string | null>(null);
     const [chosen, setChosen] = useState('');
+    // «Э-2»: the third answer's two fields, opened under the row.
+    const [extending, setExtending] = useState(false);
 
     const groups = groupsOf(promotion);
     const group = currentGroup(groups, pickedGroup);
@@ -197,6 +207,22 @@ function PromotionRow({
         onError: (e: Error) => toast.error(e.message || 'Не вдалося зберегти відповідь', 6000),
     });
 
+    // «Продовжити стажування» («Э-2»). The fields close only on a save; a
+    // refusal keeps them as typed and says why (invariant 29).
+    const extendMut = useMutation({
+        mutationFn: (extension: TrialExtension) =>
+            staffApi.extendTraineePromotion(promotion.id, extension),
+        onSuccess: (result) => {
+            setExtending(false);
+            void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
+            // The roster's «день N з M» restarts at «0 з N».
+            loadData();
+            toast.success(`${result.worker_name} — стажування ${result.chosen_label}`);
+        },
+        onError: (e: Error) => toast.error(e.message || 'Не вдалося продовжити стажування', 6000),
+    });
+    const busy = resolveMut.isPending || failMut.isPending || extendMut.isPending;
+
     /**
      * «Не пройшов стажування» — the ending that takes the person off the floor.
      *
@@ -240,7 +266,11 @@ function PromotionRow({
     };
 
     const started = person?.internship_started_on ?? null;
-    const days = `${promotion.qualifying_days} ${plural(promotion.qualifying_days, 'робочий день', 'робочі дні', 'робочих днів')}`;
+    // «Завершити зараз» («Э-3») may open the question with no marked day.
+    const days =
+        promotion.qualifying_days === 0
+            ? 'Жодного відміченого дня'
+            : workingDays(promotion.qualifying_days);
 
     return (
         <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface-raised px-4 py-3">
@@ -320,7 +350,7 @@ function PromotionRow({
                     )}
                     <Button
                         variant="primary"
-                        disabled={!answer}
+                        disabled={!answer || extendMut.isPending}
                         isLoading={resolveMut.isPending}
                         onClick={() => void handleConfirm()}
                     >
@@ -333,11 +363,27 @@ function PromotionRow({
                 no post at all, this is the only answer left, and it is exactly
                 then that it must still be reachable. Below «Груп лідер» the
                 line says who presses it rather than leaving a gap («Р-17»). */}
-            <div className="flex flex-wrap justify-end">
+            {extending && (
+                <ExtendTrialForm
+                    defaultDays={promotion.extension_default_days ?? 5}
+                    busy={extendMut.isPending}
+                    onSubmit={(extension) => extendMut.mutate(extension)}
+                    onCancel={() => setExtending(false)}
+                />
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+                {/* «Э-2»: whoever answers the question here may extend it —
+                    the office door's own right, no rank (decision 7). */}
+                {!extending && (
+                    <Button variant="outline" disabled={busy} onClick={() => setExtending(true)}>
+                        Продовжити стажування
+                    </Button>
+                )}
                 {mayEndTrial ? (
                     <Button
                         variant="secondary"
-                        disabled={resolveMut.isPending}
+                        disabled={resolveMut.isPending || extendMut.isPending}
                         isLoading={failMut.isPending}
                         onClick={() => void handleFailed()}
                     >
@@ -349,6 +395,151 @@ function PromotionRow({
                     </p>
                 )}
             </div>
+        </div>
+    );
+}
+
+/**
+ * «Стажування триває» — everybody on a trainee post whose stage is still
+ * running, with «день N з M» beside «триває» («Э-4»), and the office's early
+ * end («Э-3», «Завершити стажування зараз»).
+ *
+ * Built off the roster this section already holds: the server ships each
+ * trainee's `trial`, counted by the night's own query, so this list and the
+ * night cannot disagree about who has how many days. A person whose stage
+ * has ended is not here — they are in «Стажування закінчилось» above, waiting
+ * for an answer. Renders nothing when nobody is on a trainee post.
+ */
+export function TraineeStagesPanel({
+    workers,
+    loadData,
+}: {
+    workers: StaffMember[];
+    loadData: () => void;
+}) {
+    const running = workers.filter((w) => w.trial && !w.trial.waiting);
+    if (running.length === 0) return null;
+
+    return (
+        <Card padding="lg" className="min-w-0">
+            <CardHeader
+                title={
+                    <span className="flex items-center gap-2">
+                        <GraduationCap size={16} aria-hidden="true" />
+                        Стажування триває
+                        <span className="rounded-full bg-surface-hover px-2 py-0.5 text-sm font-semibold text-ink-muted">
+                            {running.length}
+                        </span>
+                    </span>
+                }
+                subtitle="Рахуються відмічені дні з годиною роботи на стажерській посаді — вихідні теж, якщо людину відмітили"
+            />
+            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                {running.map((worker) => (
+                    <li key={worker.id} className="min-w-0">
+                        <StageRow worker={worker} loadData={loadData} />
+                    </li>
+                ))}
+            </ul>
+        </Card>
+    );
+}
+
+function StageRow({ worker, loadData }: { worker: StaffMember; loadData: () => void }) {
+    const toast = useToast();
+    const queryClient = useQueryClient();
+    const [ending, setEnding] = useState(false);
+    const [reason, setReason] = useState('');
+    const trial = worker.trial;
+
+    const endMut = useMutation({
+        mutationFn: (text: string) => staffApi.endTraineeStage(worker.id, text),
+        onSuccess: (result) => {
+            setEnding(false);
+            setReason('');
+            void queryClient.invalidateQueries({ queryKey: staffKeys.traineePromotions() });
+            loadData();
+            toast.success(
+                `${result.worker_name}: стажування завершено достроково — питання на планшетах і в «Стажування закінчилось»`,
+            );
+        },
+        // A 409 is a question that already opened — the night, or another
+        // tab a moment earlier. Never reported as done (invariant 29).
+        onError: (e: Error) => toast.error(e.message || 'Не вдалося завершити стажування', 6000),
+    });
+
+    if (!trial) return null;
+    const text = reason.trim();
+    const dates =
+        trial.days === 0
+            ? 'жодного відміченого дня'
+            : `відмічені ${trial.dates.map(dayAndMonth).join(', ')}`;
+
+    return (
+        <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface-raised px-4 py-3">
+            <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <span className="min-w-0 truncate text-base font-semibold text-ink">
+                    {worker.full_name}
+                </span>
+                <span className="shrink-0 text-sm text-ink-muted">
+                    триває ·{' '}
+                    <span className="font-semibold text-ink">
+                        день {trialCount(trial.days, trial.required)}
+                    </span>
+                </span>
+            </div>
+            <p className="text-sm text-ink-muted">
+                {dates}
+                {extensionNote(trial)}
+            </p>
+
+            {ending ? (
+                <form
+                    className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-3"
+                    aria-label="Дострокове завершення стажування"
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        if (text) endMut.mutate(text);
+                    }}
+                >
+                    <Input
+                        label="Причина"
+                        maxLength={REASON_MAX_LENGTH}
+                        placeholder="Наприклад: готова працювати самостійно"
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                    />
+                    <p className="text-sm text-ink-muted">
+                        {text
+                            ? 'Питання «ким тепер буде ця людина» відкриється сьогодні — на планшетах і тут, вище.'
+                            : 'Вкажіть причину — вона піде в журнал і в повідомлення.'}
+                    </p>
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            disabled={endMut.isPending}
+                            onClick={() => setEnding(false)}
+                        >
+                            Скасувати
+                        </Button>
+                        <Button
+                            type="submit"
+                            variant="primary"
+                            disabled={!text}
+                            isLoading={endMut.isPending}
+                        >
+                            Завершити зараз
+                        </Button>
+                    </div>
+                </form>
+            ) : (
+                <div className="flex justify-end">
+                    <Button variant="outline" onClick={() => setEnding(true)}>
+                        Завершити стажування зараз
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }

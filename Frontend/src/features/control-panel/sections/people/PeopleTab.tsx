@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, UserPlus, UserX, Users } from 'lucide-react';
+import { Archive, GraduationCap, UserPlus, UserX, Users } from 'lucide-react';
 
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
@@ -9,7 +9,9 @@ import { Card, EmptyState, TabPanel, Tabs, type TabItem } from '@/components/ui'
 import { usePersistentState } from '@/hooks/usePersistentState';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
 import PersonCard from '@/features/control-panel/sections/people/PersonCard';
-import TraineePromotionsPanel from '@/features/control-panel/sections/people/TraineePromotionsPanel';
+import TraineePromotionsPanel, {
+    TraineeStagesPanel,
+} from '@/features/control-panel/sections/people/TraineePromotionsPanel';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import FailedTraineesPanel from '@/features/staff/FailedTraineesPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
@@ -57,7 +59,7 @@ interface PeopleTabProps {
     focusWorkerId?: number | null;
 }
 
-type PeopleSectionId = 'roster' | 'register' | 'archive' | 'failed';
+type PeopleSectionId = 'roster' | 'register' | 'trainees' | 'archive' | 'failed';
 
 /**
  * «Люди» — one section for everything about one person.
@@ -117,6 +119,7 @@ export default function PeopleTab({
         enabled: canArchive,
     });
 
+    const traineesRunning = workers.filter((w) => w.trial && !w.trial.waiting).length;
     const sections: TabItem[] = [
         {
             id: 'roster',
@@ -138,6 +141,19 @@ export default function PeopleTab({
                               Новий працівник
                           </>
                       ),
+                  },
+                  {
+                      // «Э-4»: the stages still running, «день N з M» each,
+                      // and «Завершити стажування зараз» («Э-3»). Behind the
+                      // same right as the questions above the strip.
+                      id: 'trainees',
+                      label: (
+                          <>
+                              <GraduationCap size={16} aria-hidden="true" />
+                              Стажування
+                          </>
+                      ),
+                      badge: traineesRunning > 0 ? traineesRunning : undefined,
                   },
               ]
             : []),
@@ -281,6 +297,19 @@ export default function PeopleTab({
             {canRegister && (
                 <TabPanel id="register" active={section}>
                     <RegisterWorkerPanel canSetEmployment={canSetEmployment} />
+                </TabPanel>
+            )}
+
+            {canRegister && (
+                <TabPanel id="trainees" active={section}>
+                    {traineesRunning > 0 ? (
+                        <TraineeStagesPanel workers={workers} loadData={loadData} />
+                    ) : (
+                        <EmptyState
+                            title="Ніхто зараз не стажується"
+                            description="Тут з'являються люди на стажерських посадах: скільки днів відмічено і скільки лишилось."
+                        />
+                    )}
                 </TabPanel>
             )}
 

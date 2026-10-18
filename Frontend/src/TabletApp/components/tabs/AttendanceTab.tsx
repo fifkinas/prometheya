@@ -2,6 +2,7 @@ import { Fragment, useState, useMemo } from 'react';
 import { Lock, MessageSquare, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, OtherForemanMark, WorkerInfo } from '@/types';
 import { getWorkerSpec, tradeGroupOf } from '@/lib/roles';
+import { trialCount } from '@/lib/trialProgress';
 import { useForemanStore } from '@/store/useForemanStore';
 import { Avatar, Badge, Button, EmptyState, Input, Modal, Select, Switch } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
@@ -687,6 +688,9 @@ export default function AttendanceTab({
                                         type="button"
                                         aria-label={
                                             `Картка працівника: ${w.full_name}, ${specLabel}` +
+                                            (w.trial_days != null && w.trial_required != null
+                                                ? `, стажування ${trialCount(w.trial_days, w.trial_required)}`
+                                                : '') +
                                             (isLocked ? ', явку закріпило керівництво' : '')
                                         }
                                         onClick={() => setInfoModalWorker(w)}
@@ -709,6 +713,17 @@ export default function AttendanceTab({
                                             <span className="w-fit shrink-0 rounded-full bg-surface-raised px-2 py-0.5 text-xs whitespace-nowrap text-ink-muted">
                                                 {specLabel}
                                             </span>
+                                            {/* «Э-4»: «3 з 5» — the trainee's
+                                                    counted days of the stage, by
+                                                    the night's own count. */}
+                                            {w.trial_days != null && w.trial_required != null && (
+                                                <span
+                                                    className="w-fit shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-warning"
+                                                    title="Відмічено днів стажування з потрібних"
+                                                >
+                                                    {trialCount(w.trial_days, w.trial_required)}
+                                                </span>
+                                            )}
                                             {/* Says who decided, so the foreman
                                                     does not spend the shift tapping
                                                     a control that will not move. */}

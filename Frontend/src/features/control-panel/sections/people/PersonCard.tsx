@@ -32,6 +32,7 @@ import PersonScans from '@/features/control-panel/sections/people/PersonScans';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { formatFullDate, todayLocalISO } from '@/lib/date';
+import { trialLine } from '@/lib/trialProgress';
 import {
     EMPLOYMENT_LABELS,
     EMPLOYMENT_OPTIONS,
@@ -265,6 +266,14 @@ export default function PersonCard({
                             );
                             return line ? <span className="shrink-0 text-xs">{line}</span> : null;
                         })()}
+                    {/* «Э-4»: where the trial stands, for every viewer of the
+                        card — a count of attendance marks, not an office
+                        column, so it needs no EXPORT_SALARY. */}
+                    {d.worker.trial && (
+                        <span className="text-xs font-medium text-ink">
+                            {trialLine(d.worker.trial)}
+                        </span>
+                    )}
                 </p>
             </header>
 

@@ -5,6 +5,7 @@ import { validate, validateList } from '@/api/validate';
 import { PermissionGroupSchema, PermissionInfoSchema } from '@/api/permissions.schema';
 import { canAssignRank, canRegisterRank } from '@/lib/roles';
 import type { TraineeAnswer } from '@/lib/traineePick';
+import type { TrialExtension } from '@/lib/trialProgress';
 
 /**
  * Staff registration and label printing straight from a management dashboard.
@@ -161,6 +162,10 @@ export const ManagedSpecializationSchema = z.object({
     // answered by the server. Absent from yesterday's server: then true, the
     // rule before the ladder.
     may_edit: z.boolean().optional(),
+    // «Э-1»: «Днів стажування» — drawn and edited on a trainee post only.
+    // Optional so yesterday's server still parses.
+    is_trainee: z.boolean().optional(),
+    trainee_days: z.number().optional(),
 });
 export type ManagedSpecialization = z.infer<typeof ManagedSpecializationSchema>;
 
@@ -541,6 +546,10 @@ export const TraineePromotionSchema = z.object({
             }),
         )
         .optional(),
+    // «Э-2»: the starting value of the extension's days field — the post's
+    // own length, held to the field's 1…30.
+    // Optional so yesterday's server still parses.
+    extension_default_days: z.number().optional(),
 });
 export type TraineePromotion = z.infer<typeof TraineePromotionSchema>;
 
@@ -867,6 +876,12 @@ export const staffApi = {
             is_retired: isRetired,
         }),
 
+    /** How many marked days a trial on this post lasts («Э-1»); trainee posts only. */
+    setSpecializationTraineeDays: (id: number, traineeDays: number) =>
+        api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
+            trainee_days: traineeDays,
+        }),
+
     /** Put the post on another rate of the list («Щ»); its unpaid days reprice. */
     setSpecializationRate: (id: number, payRateId: number) =>
         api.put<{ status: string }>(`/api/v1/admin/specializations/${id}`, {
@@ -1054,6 +1069,33 @@ export const staffApi = {
         }>(`/api/v1/admin/trainee-promotions/${promotionId}/resolve`, {
             outcome: 'failed',
         }),
+
+    /** The third ending, «Продовжити стажування» («Э-2»), from «Люди». */
+    extendTraineePromotion: (promotionId: number, extension: TrialExtension) =>
+        api.post<{
+            status: string;
+            worker_name: string;
+            outcome: string;
+            chosen_label: string;
+            extended_days: number;
+        }>(`/api/v1/admin/trainee-promotions/${promotionId}/resolve`, {
+            outcome: 'extended',
+            extended_days: extension.days,
+            extension_reason: extension.reason,
+        }),
+
+    /**
+     * «Завершити стажування зараз» («Э-3»): HR opens the question today, with
+     * whatever days are marked — none at all is allowed. Refused while a
+     * question is already waiting.
+     */
+    endTraineeStage: (workerId: number, reason: string) =>
+        api.post<{
+            status: string;
+            promotion_id: number;
+            worker_name: string;
+            qualifying_days: number;
+        }>(`/api/v1/admin/trainees/${workerId}/end-stage`, { reason }),
 
     createWorker: async (payload: WorkerCreatePayload): Promise<CreatedWorker> => {
         const data = await api.post<unknown>('/api/v1/admin/workers', {

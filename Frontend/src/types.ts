@@ -93,6 +93,13 @@ export interface WorkerInfo {
      * means nothing is known, so the row stays.
      */
     can_print_for?: boolean | null | undefined;
+    /**
+     * «3 з 5» beside a trainee («Э-4»): the counted days of the current stage
+     * and its length, by the night's own count. Null off a trainee post,
+     * absent from an older server.
+     */
+    trial_days?: number | null | undefined;
+    trial_required?: number | null | undefined;
 }
 
 export interface OrderInfo {

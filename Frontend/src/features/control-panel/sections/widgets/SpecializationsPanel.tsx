@@ -41,6 +41,7 @@ import {
 import { staffKeys } from '@/api/queryKeys';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { perHour } from '@/lib/money';
+import { plural } from '@/lib/plural';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import PostRequestBand from './PostRequestBand';
 import PostRightsModal from './PostRightsModal';
@@ -123,6 +124,58 @@ function rateOptions(payRates: PostRateOption[], spec: ManagedSpecialization) {
     return options;
 }
 
+// The bounds `ck_specializations_trainee_days` holds the column to («Э-1»).
+const TRAINEE_DAYS_MIN = 1;
+const TRAINEE_DAYS_MAX = 60;
+
+/**
+ * «Днів стажування» on a trainee post («Э-1»): how many marked days a trial on
+ * it lasts. Saved when the field is left or Enter is pressed, like the rate
+ * Select beside it saves on change — one fact about the post, not a form. A
+ * number outside 1…60 is named under the field and never sent.
+ */
+function TraineeDaysField({
+    spec,
+    pending,
+    disabled,
+    onSave,
+}: {
+    spec: ManagedSpecialization;
+    pending: boolean;
+    disabled: boolean;
+    onSave: (spec: ManagedSpecialization, days: number) => void;
+}) {
+    const saved = spec.trainee_days ?? 5;
+    const [text, setText] = useState(String(saved));
+    const days = Number(text);
+    const valid = Number.isInteger(days) && days >= TRAINEE_DAYS_MIN && days <= TRAINEE_DAYS_MAX;
+    const commit = () => {
+        if (valid && days !== saved) onSave(spec, days);
+    };
+    return (
+        <div className="w-36 shrink-0">
+            <Input
+                inputSize="sm"
+                type="number"
+                inputMode="numeric"
+                min={TRAINEE_DAYS_MIN}
+                max={TRAINEE_DAYS_MAX}
+                step={1}
+                aria-label={`Днів стажування: ${spec.label}`}
+                placeholder="Днів стажування"
+                value={text}
+                disabled={pending || disabled}
+                error={valid ? undefined : `Від ${TRAINEE_DAYS_MIN} до ${TRAINEE_DAYS_MAX}`}
+                onChange={(e) => setText(e.target.value)}
+                onBlur={commit}
+                onKeyDown={(e) => {
+                    if (e.key === 'Enter') commit();
+                }}
+            />
+        </div>
+    );
+}
+
 function SortableSpecRow({
     spec,
     groupLabel,
@@ -132,6 +185,8 @@ function SortableSpecRow({
     ratePending,
     onRetire,
     onRate,
+    traineeDaysPending,
+    onTraineeDays,
     payRates,
     mayRetire,
     openRequest,
@@ -156,6 +211,9 @@ function SortableSpecRow({
     ratePending: boolean;
     onRetire: (spec: ManagedSpecialization) => void;
     onRate: (spec: ManagedSpecialization, payRateId: number) => void;
+    /** «Э-1»: «Днів стажування», drawn on a trainee post only. */
+    traineeDaysPending: boolean;
+    onTraineeDays: (spec: ManagedSpecialization, days: number) => void;
     /** «Щ»: the live rates of the list, which the row's «Ставка» offers. */
     payRates: PostRateOption[];
     /** Rank 5 and above retire directly; everybody else asks («Р-16»). */
@@ -244,6 +302,17 @@ function SortableSpecRow({
                 </div>
                 {/* Lower storey on a phone, the tail of the line from `sm` up. */}
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pl-9 sm:gap-3 sm:pl-0">
+                    {spec.is_trainee && (
+                        <TraineeDaysField
+                            // Remounted when the saved number moves, so the
+                            // field shows what the server holds after a save.
+                            key={spec.trainee_days ?? 5}
+                            spec={spec}
+                            pending={traineeDaysPending}
+                            disabled={!mayEdit}
+                            onSave={onTraineeDays}
+                        />
+                    )}
                     {/* «Щ»: the rate of the list the post is paid at — a link,
                     not a name match, so «Стажер паяльщик» can stay on another
                     rate. Moving it reprices the post's unpaid days. */}
@@ -467,6 +536,18 @@ export default function SpecializationsPanel({
             const rate = payRates.find((r) => r.id === payRateId);
             toast.success(
                 `Посаду «${label}» переведено на ставку «${rate?.label ?? payRateId}» — неоплачені дні перераховано`,
+            );
+            refresh();
+        },
+        onError: (err: Error) => toast.error(err.message, 6000),
+    });
+
+    const traineeDaysMut = useMutation({
+        mutationFn: ({ id, days }: { id: number; label: string; days: number }) =>
+            staffApi.setSpecializationTraineeDays(id, days),
+        onSuccess: (_res, { label, days }) => {
+            toast.success(
+                `Стажування на посаді «${label}» тепер ${days} ${plural(days, 'відмічений день', 'відмічені дні', 'відмічених днів')}`,
             );
             refresh();
         },
@@ -709,6 +790,10 @@ export default function SpecializationsPanel({
                                     onRate={(s, payRateId) =>
                                         rateMut.mutate({ id: s.id, label: s.label, payRateId })
                                     }
+                                    traineeDaysPending={traineeDaysMut.isPending}
+                                    onTraineeDays={(s, days) =>
+                                        traineeDaysMut.mutate({ id: s.id, label: s.label, days })
+                                    }
                                     payRates={payRates}
                                     mayRetire={mayRetire}
                                     openRequest={openByCode.get(spec.value)}
@@ -878,6 +963,14 @@ export default function SpecializationsPanel({
                                 )}
                             </span>
                         </div>
+                        {infoRow.is_trainee && (
+                            <div className="flex items-center justify-between gap-3">
+                                <span className="text-ink-muted">Днів стажування</span>
+                                <span className="shrink-0 font-semibold">
+                                    {infoRow.trainee_days ?? 5}
+                                </span>
+                            </div>
+                        )}
                         <div className="flex items-center justify-between gap-3">
                             <span className="text-ink-muted">Осіб на посаді</span>
                             <span className="shrink-0 font-semibold">{infoRow.holders ?? 0}</span>

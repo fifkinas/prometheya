@@ -3,6 +3,7 @@ import { foremanApi } from '@/api/foreman.api';
 import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
 import type { TraineeAnswer } from '@/lib/traineePick';
+import type { TrialExtension } from '@/lib/trialProgress';
 import type { ArchiveChoice } from '@/lib/workerStatus';
 
 export const useUpdateAttendanceMutation = () => {
@@ -196,6 +197,25 @@ export const useFailTraineePromotionMutation = () => {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (promotionId: number) => foremanApi.failTraineePromotion(promotionId),
+        onSettled: refetchAfterAnswering(queryClient),
+    });
+};
+
+/**
+ * The third ending: «Продовжити стажування» («Э-2»). The same refetch as the
+ * other two — the answered question drops off the modal, and the roster's
+ * «3 з 5» restarts at «0 з N».
+ */
+export const useExtendTraineePromotionMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({
+            promotionId,
+            extension,
+        }: {
+            promotionId: number;
+            extension: TrialExtension;
+        }) => foremanApi.extendTraineePromotion(promotionId, extension),
         onSettled: refetchAfterAnswering(queryClient),
     });
 };

@@ -9,12 +9,15 @@ import TraineePromotionModal from './TraineePromotionModal';
 
 const resolveTraineePromotion = vi.fn();
 const failTraineePromotion = vi.fn();
+const extendTraineePromotion = vi.fn();
 
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: {
         resolveTraineePromotion: (promotionId: number, answer: unknown) =>
             resolveTraineePromotion(promotionId, answer),
         failTraineePromotion: (promotionId: number) => failTraineePromotion(promotionId),
+        extendTraineePromotion: (promotionId: number, extension: unknown) =>
+            extendTraineePromotion(promotionId, extension),
     },
 }));
 
@@ -398,5 +401,85 @@ describe('TraineePromotionModal — group first, post second («Р-20»)', () =>
         // A welder's post riding along into the solderers' group would be one
         // tap from a promotion nobody picked.
         expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeDisabled();
+    });
+});
+
+/**
+ * The third answer, «Продовжити стажування» («Э-2»): by how many marked days
+ * (1…30, starting at the post's own number) and why (required, ≤ 120).
+ */
+describe('TraineePromotionModal — the extension', () => {
+    beforeEach(() => {
+        extendTraineePromotion.mockReset();
+        extendTraineePromotion.mockResolvedValue({
+            status: 'success',
+            worker_name: 'Коваль Петро',
+            outcome: 'extended',
+            chosen_label: 'продовжено на 3 дні',
+            extended_days: 3,
+        });
+    });
+
+    it('is a third button beside the other two', async () => {
+        show([question()]);
+
+        expect(await screen.findByRole('button', { name: 'Продовжити стажування' })).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Не пройшов стажування' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Підтвердити посаду' })).toBeInTheDocument();
+    });
+
+    it("opens the days at the post's own number and holds the button until a reason is typed", async () => {
+        const user = userEvent.setup();
+        show([question({ extension_default_days: 7 })]);
+
+        await user.click(await screen.findByRole('button', { name: 'Продовжити стажування' }));
+
+        expect(screen.getByLabelText('На скільки робочих днів')).toHaveValue(7);
+        const submit = screen.getByRole('button', { name: 'Продовжити на 7 днів' });
+        expect(submit).toBeDisabled();
+        expect(screen.getByText(/Вкажіть причину/)).toBeInTheDocument();
+        expect(extendTraineePromotion).not.toHaveBeenCalled();
+    });
+
+    it('sends the days and the reason and drops the question once answered', async () => {
+        const user = userEvent.setup();
+        show([question()]);
+
+        await user.click(await screen.findByRole('button', { name: 'Продовжити стажування' }));
+        const days = screen.getByLabelText('На скільки робочих днів');
+        await user.clear(days);
+        await user.type(days, '3');
+        await user.type(screen.getByLabelText('Причина'), 'Ще не паяє сам');
+        await user.click(screen.getByRole('button', { name: 'Продовжити на 3 дні' }));
+
+        await waitFor(() =>
+            expect(extendTraineePromotion).toHaveBeenCalledWith(1, {
+                days: 3,
+                reason: 'Ще не паяє сам',
+            }),
+        );
+        expect(await screen.findByText(/стажування продовжено на 3 дні/)).toBeInTheDocument();
+    });
+
+    it('refuses a number past thirty in words, before anything is sent', async () => {
+        const user = userEvent.setup();
+        show([question()]);
+
+        await user.click(await screen.findByRole('button', { name: 'Продовжити стажування' }));
+        const days = screen.getByLabelText('На скільки робочих днів');
+        await user.clear(days);
+        await user.type(days, '31');
+        await user.type(screen.getByLabelText('Причина'), 'Довго');
+
+        expect(screen.getByText(/ціле число від 1 до 30/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Продовжити стажування' })).toBeDisabled();
+    });
+
+    it('says «жодного відміченого дня» about a question opened early with none', async () => {
+        show([question({ qualifying_days: 0 })]);
+
+        expect(
+            await screen.findByText(/Жодного відміченого дня на посаді «Стажер паяльщик»/),
+        ).toBeInTheDocument();
     });
 });

@@ -1219,3 +1219,23 @@ describe('AttendanceTab says when another foreman handed in something else', () 
         expect(screen.getByRole('button', { name: /Повідомити про розбіжність/ })).toBeEnabled();
     });
 });
+
+/** «Э-4»: «3 з 5» on a trainee's row, by the night's own count. */
+describe('AttendanceTab shows where a trial stands', () => {
+    it('draws «3 з 5» beside a trainee and says it to a screen reader', () => {
+        renderTab({ workers: [{ ...worker, trial_days: 3, trial_required: 5 }] });
+
+        expect(screen.getByText('3 з 5')).toBeInTheDocument();
+        expect(
+            screen.getByRole('button', {
+                name: /Картка працівника: Іван Коментований.*стажування 3 з 5/,
+            }),
+        ).toBeInTheDocument();
+    });
+
+    it('draws nothing for somebody off a trainee post', () => {
+        renderTab({ workers: [{ ...worker, trial_days: null, trial_required: null }] });
+
+        expect(screen.queryByText(/^\d+ з \d+$/)).not.toBeInTheDocument();
+    });
+});

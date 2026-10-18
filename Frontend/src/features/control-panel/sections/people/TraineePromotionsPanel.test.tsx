@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-import TraineePromotionsPanel from './TraineePromotionsPanel';
+import TraineePromotionsPanel, { TraineeStagesPanel } from './TraineePromotionsPanel';
 import type { StaffMember } from '@/api/admin.api';
 import { staffApi, type TraineePromotion } from '@/api/staff.api';
 
@@ -14,6 +14,8 @@ vi.mock('@/api/staff.api', () => ({
         getTraineePromotions: vi.fn(),
         resolveTraineePromotion: vi.fn(),
         failTraineePromotion: vi.fn(),
+        extendTraineePromotion: vi.fn(),
+        endTraineeStage: vi.fn(),
     },
 }));
 
@@ -357,5 +359,168 @@ describe('TraineePromotionsPanel — group first, post second («Р-20»)', () =
 
         await user.selectOptions(screen.getByLabelText('Нова посада'), 'Паяльщик');
         expect(screen.getByRole('button', { name: 'Змінити посаду' })).toBeEnabled();
+    });
+});
+
+/**
+ * «Продовжити стажування» at the office door («Э-2») — the same two fields as
+ * the tablet's, and the reason required.
+ */
+describe('TraineePromotionsPanel — the extension', () => {
+    it('sends the days and the reason from the row', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([
+            { ...QUESTION, extension_default_days: 5 },
+        ]);
+        vi.mocked(staffApi.extendTraineePromotion).mockResolvedValue({
+            status: 'success',
+            worker_name: 'Коваль Петро',
+            outcome: 'extended',
+            chosen_label: 'продовжено на 4 дні',
+            extended_days: 4,
+        });
+        renderPanel();
+
+        await user.click(await screen.findByRole('button', { name: 'Продовжити стажування' }));
+        expect(screen.getByLabelText('На скільки робочих днів')).toHaveValue(5);
+        expect(screen.getByRole('button', { name: 'Продовжити на 5 днів' })).toBeDisabled();
+
+        const days = screen.getByLabelText('На скільки робочих днів');
+        await user.clear(days);
+        await user.type(days, '4');
+        await user.type(screen.getByLabelText('Причина'), 'Мало практики');
+        await user.click(screen.getByRole('button', { name: 'Продовжити на 4 дні' }));
+
+        await waitFor(() =>
+            expect(staffApi.extendTraineePromotion).toHaveBeenCalledWith(7, {
+                days: 4,
+                reason: 'Мало практики',
+            }),
+        );
+        expect(loadData).toHaveBeenCalled();
+    });
+
+    it('keeps the fields as typed when the server refuses', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([QUESTION]);
+        vi.mocked(staffApi.extendTraineePromotion).mockRejectedValue(
+            new Error('Це вже вирішив(ла) Груп Лідер: «Паяльщик»'),
+        );
+        renderPanel();
+
+        await user.click(await screen.findByRole('button', { name: 'Продовжити стажування' }));
+        await user.type(screen.getByLabelText('Причина'), 'Мало практики');
+        await user.click(screen.getByRole('button', { name: /Продовжити на/ }));
+
+        expect(await screen.findByText(/Це вже вирішив\(ла\) Груп Лідер/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Причина')).toHaveValue('Мало практики');
+    });
+
+    it('says «жодного відміченого дня» about a question opened early with none', async () => {
+        vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([
+            { ...QUESTION, qualifying_days: 0 },
+        ]);
+        renderPanel();
+
+        expect(await screen.findByText(/Жодного відміченого дня на посаді/)).toBeInTheDocument();
+    });
+});
+
+const RUNNING: StaffMember = {
+    ...PERSON,
+    trial: {
+        days: 3,
+        required: 5,
+        dates: ['2026-10-13', '2026-10-14', '2026-10-16'],
+        since: null,
+        extended_on: null,
+        reason: null,
+        waiting: false,
+    },
+};
+
+function renderStages(workers: StaffMember[]) {
+    const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    return render(
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+                <TraineeStagesPanel workers={workers} loadData={loadData} />
+            </ToastProvider>
+        </QueryClientProvider>,
+    );
+}
+
+/** «Люди → Стажування» («Э-3», «Э-4»): the stages still running. */
+describe('TraineeStagesPanel', () => {
+    it('says «день N з M» beside «триває», with the marked dates', () => {
+        renderStages([RUNNING]);
+
+        expect(screen.getByText('день 3 з 5').parentElement).toHaveTextContent(
+            'триває · день 3 з 5',
+        );
+        expect(screen.getByText('відмічені 13.10, 14.10, 16.10')).toBeInTheDocument();
+    });
+
+    it('names the extension that set the length', () => {
+        renderStages([
+            {
+                ...RUNNING,
+                trial: {
+                    ...RUNNING.trial!,
+                    days: 1,
+                    required: 3,
+                    dates: ['2026-10-21'],
+                    extended_on: '2026-10-20',
+                    reason: 'Мало практики',
+                },
+            },
+        ]);
+
+        expect(screen.getByText('день 1 з 3')).toBeInTheDocument();
+        expect(
+            screen.getByText('відмічені 21.10 · продовжено 20.10.2026: Мало практики'),
+        ).toBeInTheDocument();
+    });
+
+    it('leaves out a stage that already ended and nobody off a trainee post', () => {
+        const { container } = renderStages([
+            { ...RUNNING, trial: { ...RUNNING.trial!, waiting: true } },
+            { ...PERSON, id: 4, trial: null },
+        ]);
+
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it('ends a stage now only with a reason, and sends it', async () => {
+        const user = userEvent.setup();
+        vi.mocked(staffApi.endTraineeStage).mockResolvedValue({
+            status: 'success',
+            promotion_id: 9,
+            worker_name: 'Коваль Петро',
+            qualifying_days: 3,
+        });
+        renderStages([RUNNING]);
+
+        await user.click(screen.getByRole('button', { name: 'Завершити стажування зараз' }));
+        const submit = screen.getByRole('button', { name: 'Завершити зараз' });
+        expect(submit).toBeDisabled();
+        expect(screen.getByText(/Вкажіть причину/)).toBeInTheDocument();
+
+        await user.type(screen.getByLabelText('Причина'), 'Готова працювати сама');
+        await user.click(submit);
+
+        await waitFor(() =>
+            expect(staffApi.endTraineeStage).toHaveBeenCalledWith(3, 'Готова працювати сама'),
+        );
+        expect(loadData).toHaveBeenCalled();
+    });
+
+    it('says «жодного відміченого дня» for a stage with no marked day', () => {
+        renderStages([{ ...RUNNING, trial: { ...RUNNING.trial!, days: 0, dates: [] } }]);
+
+        expect(screen.getByText('день 0 з 5')).toBeInTheDocument();
+        expect(screen.getByText('жодного відміченого дня')).toBeInTheDocument();
     });
 });

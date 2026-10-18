@@ -24,6 +24,7 @@ vi.mock('@/api/staff.api', () => ({
         setSpecializationGroupDefault: vi.fn(),
         setSpecializationRetired: vi.fn(),
         setSpecializationRate: vi.fn(),
+        setSpecializationTraineeDays: vi.fn(),
         reorderSpecializations: vi.fn(),
         getPostRights: vi.fn(),
         updatePostRights: vi.fn(),
@@ -1025,5 +1026,93 @@ describe('SpecializationsPanel — post requests («Р-16»)', () => {
         // the retired one below is still restorable.
         expect(screen.queryByRole('button', { name: 'Вивести' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Повернути' })).toBeInTheDocument();
+    });
+});
+
+/** «Э-1»: a trainee post carries its own number of marked days. */
+describe('SpecializationsPanel trainee days', () => {
+    beforeEach(() => {
+        vi.mocked(staffApi.getPostDictionary).mockResolvedValue({
+            groups: GROUPS,
+            mayRetire: true,
+            payRates: [{ id: 2, label: 'Звичайна', amount: 150, is_default: true }],
+            rows: [
+                {
+                    id: 1,
+                    value: 'solderer',
+                    label: 'Паяльщик',
+                    is_retired: false,
+                    pay_rate_id: 2,
+                    pay_rate_label: 'Звичайна',
+                    pay_rate_amount: 150,
+                    display_order: 1,
+                    holders: 7,
+                    group_code: 'solderer',
+                    is_group_default: true,
+                    is_trainee: false,
+                    trainee_days: 5,
+                },
+                {
+                    id: 3,
+                    value: 'стажер-паяльник',
+                    label: 'Стажер-паяльник',
+                    is_retired: false,
+                    pay_rate_id: 2,
+                    pay_rate_label: 'Звичайна',
+                    pay_rate_amount: 150,
+                    display_order: 2,
+                    holders: 2,
+                    group_code: 'solderer',
+                    is_group_default: false,
+                    is_trainee: true,
+                    trainee_days: 7,
+                },
+            ],
+        });
+    });
+
+    it('draws the field on a trainee post only', async () => {
+        renderPanel();
+
+        expect(await screen.findByLabelText('Днів стажування: Стажер-паяльник')).toHaveValue(7);
+        expect(screen.queryByLabelText('Днів стажування: Паяльщик')).not.toBeInTheDocument();
+    });
+
+    it('saves a new number when the field is left', async () => {
+        vi.mocked(staffApi.setSpecializationTraineeDays).mockResolvedValue({ status: 'success' });
+        renderPanel();
+
+        const field = await screen.findByLabelText('Днів стажування: Стажер-паяльник');
+        await userEvent.clear(field);
+        await userEvent.type(field, '10');
+        await userEvent.tab();
+
+        await waitFor(() => {
+            expect(staffApi.setSpecializationTraineeDays).toHaveBeenCalledWith(3, 10);
+        });
+    });
+
+    it('names a number out of range and never sends it', async () => {
+        renderPanel();
+
+        const field = await screen.findByLabelText('Днів стажування: Стажер-паяльник');
+        await userEvent.clear(field);
+        await userEvent.type(field, '61');
+        await userEvent.tab();
+
+        expect(screen.getByText('Від 1 до 60')).toBeInTheDocument();
+        expect(staffApi.setSpecializationTraineeDays).not.toHaveBeenCalled();
+    });
+
+    it('shows the days in the post info on a trainee post', async () => {
+        renderPanel();
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Про посаду: Стажер-паяльник' }),
+        );
+
+        const dialog = within(screen.getByRole('dialog'));
+        expect(dialog.getByText('Днів стажування')).toBeInTheDocument();
+        expect(dialog.getByText('7')).toBeInTheDocument();
     });
 });
