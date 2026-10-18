@@ -862,8 +862,11 @@ volumes together with `DISK_METRICS_PATH=/hostfs`, the variable
 either. Because those two are set by hand in two different files, the disk is
 read on its own: a path that is not there leaves the CPU and memory meters
 standing, replaces the third with the path that was tried and the mount to
-repair, and the verdict is the worst of what was measured. «И-1» adds the
-remaining cards and moves `KioskPasswordCard` here from «Принтери».
+repair, and the verdict is the worst of what was measured. Since «И-1»
+(18.10.2026) the order is the order somebody works in: the server's load, the
+copies (the programmer only), the retention windows, the merge rules, and the
+tablet password last — the ordinals below count the cards everybody with the
+section sees.
 
 The second card is `RetentionPanel` («К-N5», 12.09.2026; a window per kind since «Ш-5»,
 16.10.2026), over `GET/PUT /director/retention-windows`, and **only at rank 5 and up**:
@@ -983,6 +986,32 @@ and the PUT carries only the half that did; a save invalidates the whole
 settled by this rule. The server's refusal reaches the toast in the CHECK's own
 words (`services/merge_settings.py` keeps copies of them, pinned equal to
 `main.CONSTRAINT_MESSAGES` by a test).
+
+**«Резервна копія»** (`system/BackupPanel.tsx`, «И-1», 18.10.2026) is drawn for
+`viewerRole === 'programmer'` alone, between the server's load and the retention
+windows: its three routes are behind `RequireProgrammer`, and nobody else is
+told the card exists, since there is nothing they could do with it. Four states
+and no spinner, from `GET /director/backup` (`directorKeys.backup()`,
+`validateStrict`): nothing remembered («Остання копія невідома: сервер
+перезапускався…», the times from the server's `schedule`), the last copy good
+(stamp in Kyiv time, megabytes, the restore-verification sentence, «Почав …»
+when pressed, «Відкрити на Диску»), the last copy failed in the job's own words,
+and a copy being made — a `role="status"` line, polled every 5 s while it lasts
+and not at all between runs. «Зробити копію зараз» is disabled with the reason
+under it while a copy is being made; a 409 reaches the toast in the server's
+sentence (invariant 29). «Завантажити копію (.sql.enc)» opens
+`directorApi.backupDownloadUrl()` in a new tab — the browser downloads it with
+the cookie, and a file of the whole plant is never held in the page as a blob.
+The rules in words under the buttons come from the GET too (`keep_days`,
+`keep_minimum`). The backend half: `docs/backups.md`, «From the panel (И-1)».
+
+**«Пароль планшетів»** (`system/KioskPasswordCard.tsx`) moved here from
+«Принтери та формати» with «И-1», word for word and with its gates unchanged:
+the section's own `manage_system` for the change, the emergency reset
+«Не знаю поточного пароля» from rank 5 (`canEmergencyReset={rank >=
+SUPERVISOR_RANK}`). Its tests moved with it into `SystemTab.test.tsx`;
+`PrintersTab` takes no props any more, and one test there pins that it never
+asks for the password.
 
 The same rule decides what the dossier marks. `DossierAttendance` draws one row
 per distinct value, not per foreman (`attendance.utils.groupMarks`: «Шпак Ж. І.,

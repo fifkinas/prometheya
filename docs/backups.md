@@ -50,6 +50,31 @@ docker compose cp scripts/check_backup_restore.py backend:/app/
 docker compose exec -T -w /app backend python check_backup_restore.py
 ```
 
+## From the panel (И-1)
+
+«Система» → «Резервна копія» (`BackupPanel.tsx`, 18.10.2026) answers «when was the last good copy» on screen and offers the two things somebody does about it. Until it existed the only record of a night was its Telegram message, and a copy before a risky step was `ssh` and `pg_dump` by hand.
+
+**The programmer alone.** All three routes in `api/routers/director.py` sit behind `core/security.RequireProgrammer(«Резервні копії бази робить і завантажують лише програміст»)` — the card's system role, not a rank and not a right, so «Директор» at the same rank 6 is refused and no tick in «Права посади» opens it (`docs/auth.md`, «The programmer's door»). The card is drawn for `viewerRole === 'programmer'` only; nobody else is told it exists.
+
+| Route | What it does |
+|---|---|
+| `GET /director/backup` | `{running, last, schedule, keep_days, keep_minimum}`. `schedule` is `BACKUP_SCHEDULE` rendered as «04:00», «18:10» — the same constant `start_scheduler()` unpacks into the two cron triggers, so the card cannot name a time the scheduler does not run. Bucket `backup_status`, 120 per 60 s. |
+| `POST /director/backup/run` | 202 and the night's whole chain in a background task: dump, encrypt, Drive, prune, restore-verification, the Telegram report. Bucket `backup_run`, 3 per hour. One journal line «Резервна копія» / «Створив копію вручну». |
+| `GET /director/backup/download` | A fresh dump sealed with the same key, streamed as `prometheya_db_backup_<stamp>_manual.sql.enc`; Google is not in the chain. Bucket `backup_download`, 3 per hour. One journal line «Завантажив копію (.sql.enc)». |
+
+**What the job remembers** lives in Redis, written by `auto_backup_database` for every run — scheduled or pressed:
+
+- `backup:last` — `{at, ok, size_bytes, verify_note, link, started_by, error}`, overwritten by each run, no TTL. `verify_note` is the restore-verification sentence without its leading mark; `error` is the job's own sentence when it failed. `started_by` is the presser's name, `null` for the schedule. A Redis restart empties it and the card says so («Остання копія невідома: сервер перезапускався…») instead of guessing — the Telegram report is still the record of every night.
+- `backup:running` — the lock, `{since, by}`, `SET NX EX 1800`. The route claims it **before** answering 202 and hands the job `claimed=True`, so two presses a second apart get one copy and one 409 «Копія вже створюється — почав … о …» (or «…за розкладом — почалася о …»). A scheduled run that finds the lock held logs one line and returns: the pressed copy that holds it is the same chain. The job deletes the lock in a `finally`; the 30-minute expiry is only for a process killed mid-run.
+
+Without Redis the lock is skipped (`claim_backup_lock` answers yes): a backup that refused to run because the cache was down would be worse than two overlapping ones.
+
+**Refusals, all 409 in the job's words:** no `BACKUP_ENCRYPTION_KEY` (on the run the job's own sentence; on the download «…відкритий дамп із ПІБ, телефонами й ставками сервер не видає» — the download never falls back to plaintext); a held lock (the run only — the download is a separate dump and does not wait); the standby machine (`core.quarantine.is_quarantined`, «На резервній машині копій не створюють» — И-2's box restores copies, it never makes them).
+
+**The download leaves nothing behind.** `seal_manual_copy` dumps through the job's own `_dump_database`, encrypts in `asyncio.to_thread`, and deletes the plaintext at once; any failure deletes both files before the 409. The sealed file is deleted by the response's background task after the last byte is sent. The temporary names carry a random suffix (`…_manual_<8 hex>.sql`) so two downloads in one second never share a path. Opening it is the same `python -m core.backup_crypto decrypt` as «Restore» above.
+
+Tests: `tests/test_backup_panel.py` (the door, the lock, the 409s, the download decrypting back to the dump with no file left in `/tmp`), `tests/test_backup_job.py` (`backup:last` after a good night and after a failed one that still raises).
+
 ## Restoring days a purge removed (Ш-2)
 
 Until «Ш-1» (16.10.2026) two night jobs deleted business rows: at 03:00 every **exported** shift older than sixty days with its `attendances` and `work_logs` (`attendance_audit` went with the attendances by `ON DELETE CASCADE`; `material_transactions` kept their rows and lost only `shift_id`, `ON DELETE SET NULL`), at 03:35 `attendance_history` and `worker_journal` rows older than sixty days. On the plant on 16.10.2026 the exported shifts started at 18.08 although the first shift is 28.07. Every Drive copy dated **16.09–26.09.2026** still holds those rows: the first night the sixty-day rule deleted a day was 27.09.

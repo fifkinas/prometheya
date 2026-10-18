@@ -487,7 +487,8 @@ it. The print grant does not help — it proves a worker scanned *something*,
 not that they scanned the wall tablet.
 
 The kiosk password closes it. It lives in the `kiosk_settings` row and is
-changed from the panel («Принтери та формати» → «Пароль планшетів»); the
+changed from the panel («Система» → «Пароль планшетів», on «Принтери та
+формати» until «И-1», 18.10.2026); the
 `TABLET_KIOSK_PASSWORD` variable survives only as the pre-database floor for
 tests and not-yet-migrated databases — the GitHub secret was deleted after the
 migration that seeded the row (`f2c7a91e4d63`, deployed 29.08.2026):
@@ -1273,6 +1274,12 @@ The power is mutual and has no undo short of database access. `tests/test_role_c
 ### A door by rank: «Розподіл персоналу» («И-6», 08.10.2026)
 
 `core/security.RequireRank(rank, refusal)` is the third kind of gate beside `RequirePermission` and `RequireAnyPermission`: it refuses below a rung of the ladder whatever is ticked on the card, with the sentence it is given, and `tests/test_route_gates.py` counts it as a gate. Two pages use it. The second is «Зберігання даних» («Ш-5», 16.10.2026): `GET` and `PUT /api/v1/director/retention-windows` and `GET …/retention-windows/preview`, behind `RequireRank(SUPERVISOR_RANK, «Вікна зберігання даних змінюють керівник зміни, директор і програміст»)` — the owner named the three posts, so a person below rank 5 holding `manage_system` sees «Система» without the card and one line in its place, and the «Права» tab says under `manage_system` «Вікна зберігання даних — з рівня керівника зміни.» (`tests/test_retention_windows.py`). The first is the personnel board, `GET` and `PUT /api/v1/personnel/board` (`api/routers/personnel.py`), both behind `RequireRank(SUPERVISOR_RANK, BOARD_REFUSAL)`: «Керівник зміни», «Директор» and «Програміст», the owner's answer of 07.10.2026 (Batch Х, question 1 — the plan had said rank 6). A right would be one more tick in «Права посади» that must never be ticked below rank 5; a rank cannot be ticked, so there is no permission, no seed and no migration. Under view-as the door reads the viewed person's rank, as every door does. The save has its own bucket, `personnel_save`, 300 per 600 s per cookie subject — the plant reaches the server from one address. The page says the same refusal before it asks anything (`PersonnelBoard.BOARD_REFUSAL` is the server's sentence word for word), and the control panel draws it as the section «Розподіл» from rank 5 only (`NavItem.minRank`, «И-6e», 16.10.2026; until then a link at the bottom of «Мій профіль»). The cards' marks for today read the roster's `GET /director/shifts/live-attendance` under `VIEW_ALL_LOGS`, which rank 5 and up hold by the bundle rule; a bundle without it gets the board without the marks, and the page does not ask. `tests/test_personnel_board.py`.
+
+### The programmer's door («И-1», 18.10.2026)
+
+`core/security.RequireProgrammer(refusal)` is the fourth kind of gate, and `tests/test_route_gates.py` counts it beside the other three. «Директор» and «Програміст» share rank 6, so `RequireRank` cannot tell them apart; the programmer stands above by role code alone («Х-3», `services.admin_authority.wears_programmer`: `system_role == "programmer"`), and this door asks exactly that and nothing else — no tick in «Права посади» opens it and no rank reaches it. A right was the alternative and was rejected in the design: a tick in the matrix that only one bundle may ever hold, seeded by a migration of its own, to serve one card. Under view-as `get_current_user` answers the viewed person, so a programmer looking through a director's screen meets the director's refusal, as at every door. The import of `wears_programmer` is inside `__call__` because `services.admin_authority` imports `core.security`.
+
+One page uses it: the backup card in «Система» — `GET /api/v1/director/backup`, `POST …/backup/run` and `GET …/backup/download`, all behind `RequireProgrammer(«Резервні копії бази робить і завантажують лише програміст»)` (`docs/backups.md`, «From the panel (И-1)»; `tests/test_backup_panel.py` refuses «Директор» and «Керівник зміни» on all three). The frontend draws the card for `viewerRole === 'programmer'` only.
 
 ### Two doors onto one field: the post editor («Р-15», 24.09.2026)
 

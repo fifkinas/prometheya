@@ -442,7 +442,7 @@ The rules live in `docs/orders.md` («The pick by order at assembly»); this is 
 
 ## The kiosk-password rule
 
-One password unlocks every wall tablet and every station. It lives in the `kiosk_settings` row and is changed on «Принтери та формати» → «Пароль планшетів» (`docs/auth.md`, «The kiosk password»).
+One password unlocks every wall tablet and every station. It lives in the `kiosk_settings` row and is changed on «Система» → «Пароль планшетів» (on «Принтери та формати» until «И-1») (`docs/auth.md`, «The kiosk password»).
 
 **A tablet-password rotation locks every station mid-shift.** The cookie is measured against the current password on every request, so within half a minute of the change every station in the plant shows «Пароль планшета змінено. Попросіть бригадира ввести новий.» and refuses every scan, and every wall tablet stops issuing login QR codes. It is a shop-floor event, not an office setting:
 

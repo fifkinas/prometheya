@@ -130,7 +130,7 @@ are not rotated.
 
 ## Credentials that are not GitHub Secrets
 
-- **The kiosk password** — the database; changed on «Принтери» → «Пароль планшетів» (routes
+- **The kiosk password** — the database; changed on «Система» → «Пароль планшетів» (routes
   `/admin/kiosk-password/change` and `/reset`). Every tablet and station asks for the new one at
   the next request, and the change is told to the journal's readers at rank 5 and above
   («M2-20f»).

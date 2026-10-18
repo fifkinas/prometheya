@@ -233,7 +233,7 @@ What shipped, after the owner asked for a hard limiter and a chooser:
 
 ## Editing the cards (`services/printer_admin_service.py`)
 
-The table is only half the trade: a row nobody can edit is still a deploy. The other half is the control-panel tab «Принтери та формати», `MANAGE_PRINTERS` (split off `MANAGE_SYSTEM` on 24.09.2026, «Р-16», so a group leader can run the machines without the settings `MANAGE_SYSTEM` opens; every former holder was seeded the new right, and the tablet-password card on the same tab stays on `MANAGE_SYSTEM`), five routes:
+The table is only half the trade: a row nobody can edit is still a deploy. The other half is the control-panel tab «Принтери та формати», `MANAGE_PRINTERS` (split off `MANAGE_SYSTEM` on 24.09.2026, «Р-16», so a group leader can run the machines without the settings `MANAGE_SYSTEM` opens; every former holder was seeded the new right, and the tablet-password card, which stayed on `MANAGE_SYSTEM`, moved to «Система» with «И-1», 18.10.2026), five routes:
 
 | Route | What it does |
 |---|---|
