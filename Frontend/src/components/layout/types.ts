@@ -18,4 +18,11 @@ export interface NavItem {
      * «0» is a section announcing that it has nothing to say.
      */
     badge?: number;
+    /**
+     * Something new happened here that this person has not read («Ю»): an
+     * entry of «Нововведення» about this section, newer than their
+     * «Прочитано» and than seven days ago. Drawn as the word «нове», never as
+     * a count; a badge, when there is one, wins.
+     */
+    dot?: boolean;
 }

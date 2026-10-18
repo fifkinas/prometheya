@@ -19,6 +19,11 @@ RUN npm ci
 
 # Then the source, and build
 COPY . .
+# The site's version (docs/ci.md, "The site's version"), baked into the bundle
+# for the line at the bottom of the panel; a local build says `dev`.
+ARG VITE_APP_VERSION=dev
+ARG VITE_APP_BUILT_AT=
+ENV VITE_APP_VERSION=${VITE_APP_VERSION} VITE_APP_BUILT_AT=${VITE_APP_BUILT_AT}
 RUN npm run build
 
 # ==========================================

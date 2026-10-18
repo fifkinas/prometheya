@@ -16,6 +16,7 @@ from api.routers import (
     audio,
     auth,
     catalog_media,
+    changes,
     devices,
     director,
     foreman,
@@ -52,6 +53,7 @@ from core.security import (
 )
 from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
+from services import changes as changes_service
 from services import telegram_service
 from services.health_service import health_snapshot
 from services.printer_service import condition_poller, print_worker
@@ -96,6 +98,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # before the table existed, so a database that is up but not yet
         # migrated still lets the wall tablets show their QR.
         await refresh_kiosk_settings(db)
+
+    # «Ю»: the release line, once per version («Сайт оновлено до версії …» in
+    # the admin journal). A failure must not stop the boot: the plant works
+    # without the line, a dead backend does not.
+    async with AsyncSessionLocal() as db:
+        try:
+            if await changes_service.record_release(db):
+                logger.info(
+                    "[RELEASE] Version %s recorded in the journal", changes_service.app_version()
+                )
+        except Exception as exc:
+            logger.warning("[RELEASE] The release line was not written: %s", exc)
 
     # The kiosk password binds the QR screen to the plant's own tablets. Unset,
     # the LAN gate is all that is left, and inside the plant that gate admits
@@ -825,6 +839,9 @@ app.include_router(orders.router)
 # «И-6»: «Розподіл персоналу», the board for rank 5 and up. Its own router
 # under /api/v1/personnel, see api/routers/personnel.py.
 app.include_router(personnel.router)
+# «Ю»: «Нововведення» -- the list, «Прочитано» and the director's workbook,
+# one file for all of them, see api/routers/changes.py.
+app.include_router(changes.router)
 
 
 @app.get("/")

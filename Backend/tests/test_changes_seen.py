@@ -1,7 +1,7 @@
 """«Нововведення»: which release notes a person has already read («Р-24»).
 
 The owner, 20.09.2026, item #29: the management should learn about a deploy
-from the panel, not from a chat. The entries live in the frontend bundle; the
+from the panel, not from a chat. The entries live in `data/changes.json` («Ю»); the
 server keeps one timestamp per account — the newest entry marked read — and
 these tests pin the three things that make that timestamp honest: it belongs
 to one person, it only moves forward, and it never runs ahead of the clock.
@@ -14,6 +14,7 @@ import pytest_asyncio
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
+# The pre-«Ю» path, kept one release; tests/test_changes.py covers the new one.
 SEEN = "/api/v1/auth/changes-seen"
 SESSION = "/api/v1/foreman/check-session"
 

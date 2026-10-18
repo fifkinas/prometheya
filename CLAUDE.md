@@ -55,6 +55,10 @@ alembic upgrade head
 
 `docs/roadmap.md` and its artifact (https://claude.ai/artifact/XvMfxvutXUNQKMU7vzMPe3, source `roadmap.html` in the session scratchpad) are the owner's live picture of the programme. **The moment an item is done, its row says so** — in the same commit as the change (`planned` → `on dev`), and the artifact is republished in the same turn. The «Where we are» section at the top (on the plant / on dev waiting for which main-push morning / waiting on the owner / next to design) is rewritten in the same turn too. Never batch roadmap updates to the end of a pass, never leave them for «later»: a deploy flips its rows to `deployed` the moment it is green, a design lands its rows the turn it is approved.
 
+## «Нововведення» — owner rule (17.10.2026)
+
+A change somebody on the floor or in the office would notice gets one entry appended to `Backend/data/changes.json` **in the same commit** — `{at, kind, section, text, by}`, the time read from the clock, one Ukrainian sentence ≤ 400 characters, «Стас, програміст». The format and the vocabulary: `docs/frontend.md` «Нововведення»; `tests/test_changes.py` checks it.
+
 ## Read before touching
 
 The deep rules live in `docs/`; each records defects that actually shipped. Read the matching doc **before** editing that area.

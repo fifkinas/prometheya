@@ -165,6 +165,14 @@ RUN chmod +x /app/prestart.sh \
     && install -d -o app -g app /app/logs \
     && install -d -o app -g app /var/spool/prometheya/models
 
+# The site's version (docs/ci.md, "The site's version"), last so a new number
+# rebuilds only these two thin layers. The deploy job passes both; a local build
+# says `dev`. /app/VERSION is the same number for whoever opens a shell here.
+ARG APP_VERSION=dev
+ARG APP_BUILT_AT=
+ENV APP_VERSION=${APP_VERSION} APP_BUILT_AT=${APP_BUILT_AT}
+RUN printf '%s\n' "$APP_VERSION" > /app/VERSION
+
 USER app
 
 # The port FastAPI listens on

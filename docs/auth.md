@@ -1682,14 +1682,21 @@ runs every two minutes on every open panel, and `WorkerPhoto` is the precedent.
 Each future setting is one more `NOT NULL` column with a server default and one
 more entry in `DEFAULTS`; there is no JSON blob, and `docs/database.md` has why.
 
-### «Нововведення» — what this person has already read («Р-24», 24.09.2026)
+### «Нововведення» — what this person has already read («Р-24», 24.09.2026; «Ю», 17.10.2026)
 
-`PUT /auth/changes-seen {up_to}` (`services/ui_settings.mark_changes_seen`)
-writes `worker_ui_settings.seen_changes_at`, and check-session carries it back
-as `seen_changes_at` (null = never read). The entries themselves live in the
-frontend bundle (`Frontend/src/data/changes.ts`); the server keeps one timestamp
-per account and nothing else. Self-scoped like the switches above: no
-`Permission`, `RateLimit("changes_seen", 60, 600)`, no journal line.
+`POST /api/v1/changes/seen {up_to}` (`api/routers/changes.py` →
+`services/ui_settings.mark_changes_seen`) writes
+`worker_ui_settings.seen_changes_at`; `GET /api/v1/changes` carries it back as
+`seen_at` beside the list, and check-session still carries it as
+`seen_changes_at` (null = never read). The old path `PUT /auth/changes-seen`
+answers the same for one release, for a tab still running a bundle from before
+«Ю»; remove it after the first deploy that carries «Ю». The entries live in
+`Backend/data/changes.json` (`docs/frontend.md`, «Нововведення»); the server
+keeps one timestamp per account and nothing else. Self-scoped like the
+switches above: no `Permission`, `RateLimit("changes_seen", 60, 600)`, no
+journal line. Reading the list needs the panel (`ACCESS_CONTROL_PANEL`); the
+workbook `GET /director/changes/export.xlsx` is rank 6 (`RequireRank`,
+«Нововведення вивантажують лише директор і програміст.»).
 
 - **`up_to` is the newest entry the card showed, never the moment of the
   press.** An entry reaches the plant with the build that carries it, which can

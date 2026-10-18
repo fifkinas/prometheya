@@ -470,7 +470,6 @@ const DevicesEnvelope = z.object({ status: z.string(), sessions: z.array(DeviceS
 // The same schema the session check parses — one definition, so the switch a
 // save answers with and the switch the panel started from cannot disagree.
 const UiSettingsEnvelope = z.object({ status: z.string(), ui_settings: UiSettingsSchema });
-const ChangesSeenEnvelope = z.object({ status: z.string(), seen_changes_at: z.string() });
 
 /**
  * The table PIN as a screen may know it («З-5b»): whether there is one and
@@ -793,16 +792,6 @@ export const authApi = {
     }): Promise<UiSettings> => {
         const data = await api.put<unknown>('/api/v1/auth/ui-settings', patch);
         return validate(UiSettingsEnvelope, data, 'auth/ui-settings PUT').ui_settings;
-    },
-
-    /**
-     * «Прочитано» under «Нововведення» («Р-24»): every entry up to `upTo` —
-     * the newest one the card showed, never the clock — stops being shown.
-     * Answers with the stamp the server kept, which only moves forward.
-     */
-    markChangesSeen: async (upTo: string): Promise<string> => {
-        const data = await api.put<unknown>('/api/v1/auth/changes-seen', { up_to: upTo });
-        return validate(ChangesSeenEnvelope, data, 'auth/changes-seen PUT').seen_changes_at;
     },
 
     /**

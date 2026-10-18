@@ -19,7 +19,11 @@ import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
 
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
-import ChangesCard from '@/features/control-panel/ChangesCard';
+import ChangesStrip from '@/features/control-panel/changes/ChangesStrip';
+import StaleVersionLine from '@/features/control-panel/changes/StaleVersionLine';
+import VersionLine from '@/features/control-panel/changes/VersionLine';
+import { freshBySection } from '@/features/control-panel/changes/changesCodes';
+import { useChanges } from '@/features/control-panel/changes/useChanges';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { NAV, opensSection, type TabId } from '@/features/control-panel/nav';
 
@@ -37,6 +41,7 @@ import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 import SystemTab from '@/features/control-panel/sections/SystemTab';
 import DevicesTab from '@/features/control-panel/sections/DevicesTab';
+import ChangesTab from '@/features/control-panel/sections/ChangesTab';
 // Lazy, as on its own route: the canvas is the heaviest screen of the panel and
 // only rank 5 and up ever open it.
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard'));
@@ -116,11 +121,21 @@ export default function ControlPanel() {
     // A third for «Розподіл» («И-6e»): the viewer's rank, read the way every
     // screen of the panel reads it — the server's, else the built-in table.
     const viewerStep = rankOf(viewerRank, role);
-    const visibleNav = NAV.filter((item: NavItem) =>
+    // «Нововведення» («Ю»): one read for the «нове» marks, the line inside a
+    // section, the version at the bottom and the stale line at the top.
+    const changes = useChanges(isReady);
+    const openedNav = NAV.filter((item: NavItem) =>
         opensSection(item, permissions, sections, viewerStep),
-    ).map((item) =>
-        item.id === 'people' && openTrials > 0 ? { ...item, badge: openTrials } : item,
     );
+    const fresh = freshBySection(
+        changes.data?.entries ?? [],
+        changes.data?.seen_at ?? null,
+        new Set(openedNav.map((item) => item.id)),
+    );
+    const visibleNav = openedNav.map((item) => {
+        const marked = fresh.has(item.id) ? { ...item, dot: true } : item;
+        return item.id === 'people' && openTrials > 0 ? { ...marked, badge: openTrials } : marked;
+    });
     // Nothing at all is a state of its own, and it is reachable: every section
     // in NAV but «Розподіл» (a rank's) carries a right, and
     // `access_control_panel` opens none of them — it opens the door. Somebody handed only that (which is exactly how the
@@ -301,8 +316,15 @@ export default function ControlPanel() {
                 onGo={goToHit}
             />
 
-            {/* On «Розподіл» one line, so the board starts on the first screen. */}
-            <ChangesCard collapsed={activeTab === 'personnel'} />
+            <StaleVersionLine serverVersion={changes.data?.version} />
+            {/* «Ю»: only the section a change is about says so, in one line
+                («Р-24»'s card above every section is gone). */}
+            {changes.data?.entries[0] && fresh.get(activeTab) && (
+                <ChangesStrip
+                    entries={fresh.get(activeTab) ?? []}
+                    upTo={changes.data.entries[0].at}
+                />
+            )}
 
             {hasNoSection && (
                 <Card padding="md" className="w-full max-w-2xl">
@@ -446,12 +468,16 @@ export default function ControlPanel() {
             <TabPanel nested id="system" active={activeTab}>
                 <SystemTab viewerRole={role || ''} viewerRank={viewerRank} />
             </TabPanel>
+            <TabPanel nested id="changes" active={activeTab}>
+                <ChangesTab />
+            </TabPanel>
             <TabPanel nested id="devices" active={activeTab}>
                 <DevicesTab />
             </TabPanel>
             <TabPanel nested id="audit" active={activeTab}>
                 <AuditTab />
             </TabPanel>
+            <VersionLine version={changes.data?.version} />
         </AppShell>
     );
 }

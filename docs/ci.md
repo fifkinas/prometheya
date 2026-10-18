@@ -13,7 +13,7 @@ Use `tsc -b`, never bare `tsc --noEmit`. `Frontend/tsconfig.json` is a solution 
 **One definition:** `.github/workflows/pr.yml` («🔍 Gates») runs on every push to `dev` and is called by `deploy.yml` (`gates: uses: ./.github/workflows/pr.yml`) before `deploy`, which `needs` it — so a green `dev` run has proved exactly the jobs a `main` push runs. Four gates, each a script in `scripts/ci/`:
 
 - `secrets.sh` («🔑 No credential in the tree») — `scripts/check_committed_secrets.py` on a depth-1 clone: what is tracked at this commit, not history.
-- `language.sh` («🗣️ Comment language») — `scripts/check_comment_language.py`.
+- `language.sh` («🗣️ Comment language») — `scripts/check_comment_language.py`; on a `main` push also `scripts/check_changes_entry.py` against `github.event.before` (`CHANGES_BEFORE`, fetched one deep after the checkout): one `::warning::` line when the push touches `Backend/` or `Frontend/src/` (tests, docs and the list itself excluded) without a new entry in `Backend/data/changes.json`. Never a failure — a hotfix must not wait for a sentence.
 - `frontend.sh` («🛡️ Frontend gate») — `npm ci`, `tsc -b --force`, eslint at `--max-warnings=0`, prettier, vitest with the coverage floor (plain `vitest run` on `main`), the production build, `npm audit --omit=dev --audit-level=high`.
 - `backend.sh` («🧪 Backend gate») — the union of what the two hosted backend jobs ran: `check_requirements_sync.py`, DejaVu Sans and `postgresql-client-15` from bookworm, `pip install -r requirements-dev.txt`, ruff check, ruff format --check, mypy, `alembic upgrade head` from empty, pytest, `scripts/check_migration_repairs.py` (migrating a deliberately damaged database), `scripts/check_backup_restore.py` (restoring the nightly backup with a client whose major matches the server's), `scripts/check_db_roles.py` (И-8, `docs/database.md`, «Database roles (И-8)»), pip-audit.
 
@@ -40,6 +40,18 @@ An `if: always()` step then removes the run's containers by name and its network
 **Trust.** Dev code runs in unprivileged containers on production's Docker, with outbound internet and the plant LAN reachable, but without the host's files, socket or secrets. The workflow YAML of a dev push runs on the host as the runner user — inherent to a self-hosted runner, acceptable while only the owner and his agents push. The structural fix, for later and with the owner's hands on the plant: a second runner instance with its own workspace, so the gates never share one with production.
 
 **Adding a gate:** a script in `scripts/ci/` (`set -euo pipefail`, run from the repo root, one `==> step` line per step) and one `include:` entry in `pr.yml`'s matrix with its image; a gate that needs a service starts it in the host step, on the run's network, without `-p`.
+
+## The site's version («Ю», 17.10.2026)
+
+Every deploy is a release number `1.MM.NN`, two digits each, as the owner writes it (`1.02.07`, `1.02.52`, `1.03.01`). `NN` counts deploys by itself; `MM` is the line, raised **by hand** when a letter batch is closed and the owner says so; `1` stays until the redesign.
+
+- **`VERSION.json`** at the repo root: `{"line": "1.02", "base_run": 396}`. `base_run` is the `github.run_number` of `deploy.yml` of the last deploy on the previous line (396 = the deploy of 17.10.2026), so the first deploy after «Ю» is `1.02.01`.
+- **Raising the line** (a batch closed): one commit to `VERSION.json` — `line` to the next number (`"1.03"`), `base_run` to the run number of the LAST deploy on the old line (the Actions page of `deploy.yml` shows it). The next deploy is then `1.03.01`. Nothing else changes.
+- **`scripts/release_version.sh <run_number> [VERSION.json]`** prints the number — bash and sed, because the plant runner's host is not promised python or jq — and refuses a run that is not after `base_run`. `tests/test_changes.py` pins `1.02.07`, `1.02.52`, `1.03.01`.
+- **The build step** of `deploy.yml` computes `APP_VERSION` from it and `APP_BUILT_AT` (`date -u`, shown in Kyiv), exports both and runs `docker compose build`; `docker-compose.yml` hands them to the images as build `args:` (`APP_VERSION` / `APP_BUILT_AT` to backend, bot and model_worker; `VITE_APP_VERSION` / `VITE_APP_BUILT_AT` to the frontend). The backend Dockerfile turns them into `ENV` and `/app/VERSION`; the frontend Dockerfile into the bundle's `import.meta.env`. A local build has neither and says `dev`.
+- **Never through `Backend/.env`.** One `env_file` feeds db, backend and bot, and a changed value there recreates all three — Postgres down ≈ 13 s on every deploy. Build args change only the images, which the deploy rebuilds anyway.
+- **Where it shows:** check-session and `GET /api/v1/changes` (`version`, `built_at`); the panel's bottom line «Версія …»; the header of «Нововведення»; the stale line when the open tab's bundle is older than the server (`docs/frontend.md`, «Нововведення»). `/health` does not carry it — a public page should not date the build.
+- **The release line:** at boot, once per version, «Система» writes «Сайт оновлено до версії …» into the admin journal (`services/changes.record_release`, action type «Випуск», kept for all time); a restart of the same image writes nothing, a rollback writes the older number again.
 
 ## Deploying without taking the plant down
 

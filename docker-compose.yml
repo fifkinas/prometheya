@@ -63,6 +63,12 @@ services:
     build:
       context: ./Backend # Path to the backend folder (case-sensitive)
       dockerfile: Dockerfile
+      # The site's version (docs/ci.md, "The site's version"): set by the
+      # deploy job's build step, `dev` on a local build. A build argument, never
+      # an env_file value -- a changed value there recreates db as well.
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_BUILT_AT: ${APP_BUILT_AT:-}
     container_name: prometheya_backend
     # Loopback only, same reasoning as db and redis above. nginx reaches the
     # API as `backend:8000` over the compose network, never through this
@@ -236,6 +242,9 @@ services:
     build:
       context: ./Backend
       dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_BUILT_AT: ${APP_BUILT_AT:-}
     container_name: prometheya_bot
     depends_on:
       - db
@@ -276,6 +285,9 @@ services:
     build:
       context: ./Backend
       dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_BUILT_AT: ${APP_BUILT_AT:-}
     container_name: prometheya_model_worker
     # Start order only, not `condition: service_healthy`. With a health
     # condition, `docker compose up -d` in the deploy's swap step fails the
@@ -329,6 +341,9 @@ services:
     build:
       context: ./Frontend # Path to the frontend folder (case-sensitive)
       dockerfile: Dockerfile
+      args:
+        VITE_APP_VERSION: ${APP_VERSION:-dev}
+        VITE_APP_BUILT_AT: ${APP_BUILT_AT:-}
     container_name: prometheya_frontend
     # nginx is the TLS edge for svarog.net.ua: the factory router forwards
     # 80+443 here. 3000 stays for the LAN bookmarks the kiosks already have.

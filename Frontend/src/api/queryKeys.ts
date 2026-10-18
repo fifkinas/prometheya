@@ -619,3 +619,13 @@ export const personnelKeys = {
     /** Today's marks on the board's cards («И-6c»): the same read as the panel's roster. */
     attendance: (day: string, drafts: boolean) => ['personnel', 'attendance', day, drafts] as const,
 };
+
+/**
+ * «Нововведення» («Ю»): one read — the version, every entry and this person's
+ * «Прочитано». The tab, the «нове» marks on the sections, the strip inside a
+ * section and the line at the bottom all draw from it.
+ */
+export const changesKeys = {
+    all: ['changes'] as const,
+    list: () => ['changes', 'list'] as const,
+};

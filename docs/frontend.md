@@ -415,28 +415,61 @@ switch arrives as a `goToJournal` callback threaded down from `ControlPanel`,
 the same way `goToHit` moves the global search between sections: the panel's
 sections are tab state, not URLs.
 
-## «Нововведення»: the same card rule, kept on the account («Р-24»)
+## «Нововведення»: a section for the director, a mark for everybody else («Ю»)
 
-`ChangesCard` sits above every section of the panel and follows the rule above —
-it draws nothing unless something is unread, and «Прочитано» closes it. Two
-things differ from `ChangeFeed`, both on purpose:
+The list of what changed on the site lives on the server since «Ю»
+(17.10.2026): `Backend/data/changes.json`, read by `services/changes.py` and
+served whole by `GET /api/v1/changes` (anybody with the panel). One read,
+`useChanges` (`features/control-panel/changes/`), polled every five minutes,
+feeds four things:
 
-- **The watermark is on the account, not in the browser.** `ChangeFeed` records
-  that *this screen* has been read; «Нововведення» records that *this person*
-  has been told, and a director who read it at the office must not meet it
-  again on the phone. It rides check-session (`seen_changes_at`), the answer
-  the panel already reads on mount, so the card needs no request of its own.
-  An answer without the field (an older server) draws no card at all — a
-  «Прочитано» that cannot be saved would bring the list back on every load.
-- **The entries are code, not data.** `Frontend/src/data/changes.ts` is a typed
-  module (the compiler checks every entry's shape; `tsconfig` has no
-  `resolveJsonModule`). The rule for writing one: **the entry lands in the same
-  commit as the change it describes**, so it reaches the plant with the build
-  that carries it; `published_at` is when the sentence was written, with its
-  offset, never ahead of the clock, and always later than the entry before it —
-  `changes.test.ts` fails otherwise. One sentence, in the words of the person
-  it changed things for, naming where to find it. A change nobody on the floor
-  or in the office would notice gets no entry.
+- **The section «Нововведення»** (`sections/ChangesTab.tsx`), after «Система»,
+  `minRank: FULL_AUTHORITY_RANK` — the director and the programmer. On top
+  «Версія 1.02.07 · збірка Пт 16.10.2026 17:58» and «Остання зміна …»; a filter
+  row «Період: від … до …» (the last thirty days by default, «весь час» clears
+  both ends), «Тип», «Розділ»; the list newest first, grouped under «П'ятниця, 16
+  жовтня 2026», each row the time, a kind chip (Нове `success`, Виправлено
+  `info`, Змінено `warning`, Прибрано `neutral` — muted tones, never the accent),
+  the section's name, the sentence and the signature. «Завантажити Excel» asks
+  `GET /director/changes/export.xlsx` with the same filter (rank 6 on the
+  server too). Zero state: «За цей період змін не було». Nothing is marked read
+  here — it is the whole list, not a notice.
+- **The «нове» mark on a section's tab** (`NavItem.dot`, drawn by `Sidebar` as
+  the word on the wide rail and a dot on the narrow one, by `TopBar` as the
+  tab's badge; a count wins over it): an entry about that section newer than
+  BOTH the person's «Прочитано» (`seen_at`) and seven days ago
+  (`freshBySection`, `FRESH_DAYS`). An entry about a place outside the panel
+  (`station`, `cabinet`, `phone`, `tablet`, `bot`, `site`) marks nothing — there
+  is no tab for it — and the «Нововведення» tab never marks itself.
+- **One line inside that section** (`ChangesStrip`): «Нове у цьому розділі: {the
+  newest sentence}», «ще N» opens the rest, «Прочитано» sends the newest entry
+  of the WHOLE list (as the «Р-24» card did) and clears every mark at once. The
+  card above every section (`ChangesCard`) is gone.
+- **The bottom line «Версія 1.02.07»** for everybody with the panel
+  (`VersionLine`), and **the stale line** at the top (`StaleVersionLine`): when
+  the bundle's `VITE_APP_VERSION` and the server's version differ — both
+  release numbers, never `dev` — «Сайт оновлено до версії … — перезавантажте
+  сторінку» with «Перезавантажити». It is needed: the service worker runs with
+  `registerType: 'prompt'` and looks for a new build only on a navigation, and
+  the panel is one page kept open all day. «Перезавантажити»
+  (`reloadToNewVersion`, `hooks/useAppUpdate.ts`) applies a waiting build, or
+  asks the worker to look and applies what it finds, and reloads plainly only
+  without a worker or after ten seconds — a plain reload alone would be
+  answered from the cache with the old build.
+
+**The rule for writing an entry** is unchanged from «Р-24»: **it lands in the
+same commit as the change it describes**, so it reaches the plant with the
+build that carries it. One object appended at the END of `changes.json`:
+`at` — when the sentence was written, read from the clock, with its offset,
+never ahead of it and never earlier than the entry before it; `kind` — `new` /
+`fixed` / `changed` / `removed`; `section` — a panel section id
+(`core/role_registry.PANEL_SECTIONS`) or one of the places outside it
+(`services/changes.OUTSIDE_AREAS`); `text` — one Ukrainian sentence of at most
+400 characters, in the words of the person it changed things for, naming where
+to find it; `by` — «Стас, програміст». `tests/test_changes.py` checks all of it.
+A change nobody on the floor or in the office would notice gets no entry. A
+`main` push that touches the product without an entry gets one warning line
+from the language gate (`scripts/check_changes_entry.py`), never a failure.
 
 «Прочитано» sends the newest entry shown, not the time of the press — the
 reason is in `docs/auth.md` («Нововведення» — what this person has already read).

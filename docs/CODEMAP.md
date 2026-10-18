@@ -22,7 +22,7 @@ useful fact about it, so it comes first in the clause.
 
 - `Frontend/src/features/auth` — sign-in for both worker and management, plus the session hooks every screen reads — `UnifiedLogin`, `useWorkerAuth`, `useManagementSession`
 - `Frontend/src/features/catalog-media` — catalogue photos and the 3D viewer, opened from the control panel — `MediaPanel`, `ModelViewer`, `useModelScene`; the server queue for a model over 6 MB («Р-25») `ModelQueueBlock`, `useModelQueue`
-- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav` (`NAV`, `opensSection`, `sectionsFor`; «Розподіл» behind a rank, «И-6e»), `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`; the one rights matrix, grouped and hinted («Ч-2», «Ч-3») `PermissionMatrix`, `permissionHints.hintsFor`, the card's two switches in «Права» `DossierRights`; «Система» with «Зберігання даних» at rank 5 and up, a window per kind («Ш-5») `SystemTab`, `RetentionPanel`
+- `Frontend/src/features/control-panel` — the management desktop: every tab from «Огляд» to «Журнал» hangs off here, «Пристрої» and «Замовлення» among them — `ControlPanel`, `GlobalSearch`, `nav` (`NAV`, `opensSection`, `sectionsFor`; «Розподіл» behind a rank, «И-6e»), `DevicesTab`, the table tablets' group `TabletGroup` («Т-2b»), `OrdersTab`, `StationPrintersCard`, the network-printer card `NetworkPrinterDialog`, the assembly pick-mode switch `PickModeForm`, the write-off-by-scan switch `ScanWriteOffCard`; the one rights matrix, grouped and hinted («Ч-2», «Ч-3») `PermissionMatrix`, `permissionHints.hintsFor`, the card's two switches in «Права» `DossierRights`; «Система» with «Зберігання даних» at rank 5 and up, a window per kind («Ш-5») `SystemTab`, `RetentionPanel`; «Нововведення» at rank 6 — the list by day, the filter, the Excel («Ю») `ChangesTab`, and for every section the «нове» mark, the line inside it, the version at the bottom and the stale-build line `changes/changesCodes.freshBySection`, `ChangesStrip`, `VersionLine`, `StaleVersionLine`, `useChanges`
 - `Frontend/src/features/foreman` — the foreman's shift, roster and battery queries and mutations, no screens of its own — `foremanQueries`, `foremanMutations`
 - `Frontend/src/features/hall` — «Схема залу», the hall plan: tables where they stand and who sits at them, drawn in «Розподіл»'s «Схема» mode since «Я» — `HallCanvas` (its `under` / `over` passive layers and `locked` items; the floor plan of «Я-3»: `TableFace`, `SCALE_NOTE`), `hallCodes` (`ZONE_TINTS`, `zoneColorAt`, `rotateItem`, `makeItem`)
 - `Frontend/src/features/instructions` — the instruction knowledge base as a worker and a station read it — `InstructionsViewer`, `InstructionBody`, `EmbeddedInstructions`
@@ -39,7 +39,6 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`; the newest scan with its model `LatestScanCard` («У-4»); «до норми» in the «Норма» card `NormClockLines` («У-5»)
 - `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`; the root `ErrorBoundary` and the per-card `CardBoundary` («Ш-5»)
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
-- `Frontend/src/data` — typed content the bundle ships, checked by the compiler rather than parsed at run time — `CHANGES`, `unseenChanges`
 - `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`
 - `Frontend/src/hooks` — cross-feature hooks: persistence, sockets, idle values — `usePersistentState`, `useStationChannel`, `useDashboardChannel`
 - `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`
@@ -55,6 +54,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/audio.api.ts` — the radio, the announcement slots and the «Звук» settings — `audioApi`, `RadioStatusSchema`, `AnnouncementSlotSchema`
 - `Frontend/src/api/authService.ts` — signing in, identifying, and one's own profile — `authApi`, `AuthResponseSchema`, `ProfileSchema`
 - `Frontend/src/api/catalog.api.ts` — catalogue photo and model URLs, and their uploads — `catalogApi`, `CatalogMediaSchema`, `CatalogLayerSchema`
+- `Frontend/src/api/changes.api.ts` — «Нововведення»: the list with the version, «Прочитано», the workbook for a filter («Ю») — `changesApi`, `ChangesSchema`, `exportParams`
 - `Frontend/src/api/client.ts` — the fetch wrapper every call goes through, and the error type they all throw — `api`, `ApiError`, `setSessionExpiredHandler`
 - `Frontend/src/api/devices.api.ts` — «Пристрої» and «Принтери столів»: every station PC, its cards and what it reported plugged in — `devicesApi`, `StationPcSchema`, `DevicesPageSchema`
 - `Frontend/src/api/director.api.ts` — materials, battery cards, label lines, payments, the retention windows («Ш-5») — `directorApi`, `MaterialSchema`, `BatterySpecSchema`, `RetentionWindowsSchema`
@@ -82,6 +82,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
 - `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`, `my_tables`
 - `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card, and the big model's pending door — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`, `upload_pending_model`, `confirm_pending_model`
+- `Backend/api/routers/changes.py` — «Нововведення» over HTTP: the list for the panel, «Прочитано» (and its pre-«Ю» path), the director's workbook at rank 6 — `list_changes`, `mark_changes_seen`, `mark_changes_seen_legacy`, `export_changes`
 - `Backend/api/routers/devices.py` — «Пристрої»: every station PC and what hangs on it, the renames, «Додати ПК» and «Прикріпити» — `list_devices`, `create_pc`, `attach_printer`
 - `Backend/api/routers/director.py` — the director's panel: analytics, quality, payroll, the battery catalogue, worker requests — `get_live_shifts_status`, `export_salary_report`, `list_batteries`
 - `Backend/api/routers/foreman.py` — the foreman's own door: the session, the crew, the shift — `request_foreman_auth`, `get_foreman_workers`, `close_shift`
@@ -115,11 +116,16 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/audio_pipeline.py` — ElevenLabs synthesis and the two-pass loudness normalisation — `synthesize`, `normalize_loudness`
 - `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `set_first_password`
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it — `auto_backup_database`
+- `scripts/release_version.sh` — «Ю»: the release number `1.MM.NN` for a deploy run, from `VERSION.json` and the run number (`docs/ci.md`)
+- `scripts/check_changes_entry.py` — «Ю»: one warning line when a `main` push touches the product without a `changes.json` entry; never a failure — `is_product`, `missing_entry`
 - `scripts/restore_purged_days.py` — «Ш-2»: the days the pre-Ш-1 purges deleted, copied back from one September copy restored into `prometheya_restore_check` with the job's own helpers; only what the purge took, dry run by default (`docs/backups.md`) — `scratch_copy`, `plan_restore`, `apply_plan`, `run`
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
 - `Backend/services/canvas_service.py` — the canvases saved whole: the hall plan and the personnel board, one `CanvasProfile` each (item rules, cross-check, journal), the version lock and the workbook seed — `CanvasProfile`, `load_document`, `save_document`, `seed_hall`, `load_board`, `load_scheme`, `live_bindings`
 - `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`
+- `Backend/services/changes.py` — «Нововведення» and the site's version («Ю»): `data/changes.json` read and checked once, the payload, a period's entries, the release line in the journal once per version — `parse`, `entries`, `payload`, `select_entries`, `app_version`, `built_at`, `record_release`, `text_limit`
+- `Backend/services/changes_export.py` — «Нововведення» as a workbook for the tab's filter: the title, the version and counts, the table — `collect`, `build`, `workbook`, `file_name`
+- `Backend/data/changes.json` — the list of changes itself, one entry per noticeable change, appended in the same commit as the change (`docs/frontend.md`, «Нововведення»)
 - `Backend/services/conflict_watch.py` — warning about attendance conflicts (twice an evening at most), the tablet's «Повідомити про розбіжність», and the Friday defect report — `check_and_spam_conflicts`, `send_conflict_notice`, `weekly_defect_report`
 - `Backend/services/day_plan.py` — the day plan read off the personnel board («И-6d»): which document the floor runs on today, each table card's rule, the 30-second seat cache dropped on every save, the station's plan block — `rule_for`, `rules_for_day`, `plan_block`, `drop_cache`, `changed_tables`, `effective_plan`, `zone_of` (the zone's default posts, «Я-4»)
 - `Backend/services/day_plan_export.py` — the day plan as a workbook («И-6f»): the plan by table, «Без стола», «Вільні столи», for `GET /personnel/board/export.xlsx` — `collect`, `build`, `workbook`, `file_name`
@@ -274,7 +280,7 @@ Copied to a table's PC alone; standard library only; never imported by the serve
 One script per gate of `.github/workflows/pr.yml`, run from the repo root inside a throwaway container on the plant runner that cloned the commit itself (`docs/ci.md`, «The gates on the plant runner»). `CI_STRICT=1` everywhere but `main` makes the coverage floor and the audits blocking.
 
 - `scripts/ci/secrets.sh` — `check_committed_secrets.py` on the depth-1 clone
-- `scripts/ci/language.sh` — `check_comment_language.py`
+- `scripts/ci/language.sh` — `check_comment_language.py`; on a `main` push also `check_changes_entry.py` against the commit before it
 - `scripts/ci/frontend.sh` — npm ci, `tsc -b --force`, eslint, prettier, vitest (with the coverage floor when strict), the build, npm audit
 - `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
 

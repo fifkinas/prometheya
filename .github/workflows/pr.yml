@@ -84,6 +84,10 @@ jobs:
       SERVICES: ${{ matrix.services }}
       # The coverage floor and the two audits block everywhere but main.
       CI_STRICT: ${{ github.ref != 'refs/heads/main' && '1' || '0' }}
+      # The commit before a main push, for the language gate alone: it warns
+      # when the deploy carries code without a changes.json entry (docs/ci.md,
+      # "The site's version"). Empty everywhere else, and then nothing runs.
+      CHANGES_BEFORE: ${{ github.ref == 'refs/heads/main' && matrix.gate == 'language' && github.event.before || '' }}
 
     steps:
       - name: Run the gate in a throwaway container
@@ -127,7 +131,7 @@ jobs:
             --label "prometheya-ci=$CI_NAME" \
             --cpus 2 --memory "$MEMORY" --pids-limit 4096 \
             --security-opt no-new-privileges \
-            -e GH_TOKEN -e GITHUB_SHA -e GITHUB_REPOSITORY -e GATE -e CI_STRICT \
+            -e GH_TOKEN -e GITHUB_SHA -e GITHUB_REPOSITORY -e GATE -e CI_STRICT -e CHANGES_BEFORE \
             -e CI=true -e TZ=Europe/Kyiv "${extra[@]}" \
             -v ci_npm_cache:/root/.npm -v ci_pip_cache:/root/.cache/pip \
             "$IMAGE" bash -c '
@@ -135,8 +139,16 @@ jobs:
               git init -q /src && cd /src
               git fetch -q --depth 1 --no-tags \
                 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"
-              unset GH_TOKEN
               git checkout -q FETCH_HEAD
+              # The commit before a main push, one deep as well, for the
+              # changes.json warning; fetched AFTER the checkout, because it
+              # moves FETCH_HEAD. A commit it cannot fetch is skipped.
+              if [ -n "${CHANGES_BEFORE:-}" ]; then
+                git fetch -q --depth 1 --no-tags \
+                  "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+                  "$CHANGES_BEFORE" || true
+              fi
+              unset GH_TOKEN
               echo "commit $(git rev-parse HEAD)"
               # Ends itself even if nothing on the host is left to stop it.
               exec timeout 28m bash "scripts/ci/$GATE.sh"

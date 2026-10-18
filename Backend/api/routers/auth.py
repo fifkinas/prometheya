@@ -11,7 +11,7 @@ from fastapi import (
     Request,
     Response,
 )
-from pydantic import AwareDatetime, BaseModel, Field
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -1548,29 +1548,8 @@ async def save_my_ui_settings(
     return {"status": "success", "ui_settings": saved}
 
 
-class ChangesSeen(BaseModel):
-    # The newest «Нововведення» entry the panel showed — never the clock.
-    up_to: AwareDatetime
-
-
-@router.put(
-    "/changes-seen",
-    # Self-scoped, like the settings above, and the same runaway ceiling.
-    dependencies=[Depends(RateLimit("changes_seen", limit=60, window=600))],
-)
-async def mark_my_changes_seen(
-    payload: ChangesSeen,
-    current_user: Worker = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """«Прочитано» under «Нововведення» («Р-24»): hide every entry up to `up_to`.
-
-    No journal line, for the settings' reason: whether somebody has read the
-    release notes is nothing anybody opens the journal to find.
-    """
-    stamp = await ui_settings.mark_changes_seen(db, current_user.id, payload.up_to)
-    await db.commit()
-    return {"status": "success", "seen_changes_at": stamp.isoformat()}
+# «Прочитано» under «Нововведення» moved to api/routers/changes.py («Ю»), the old
+# path with it for one release.
 
 
 # --------------------------------------------------------------------------

@@ -54,6 +54,7 @@ from database.models import (
 )
 from services import (
     auth_service,
+    changes,
     conflict_watch,
     defect_service,
     foreman_service,
@@ -467,6 +468,11 @@ async def check_session(
             if (read_up_to := await ui_settings.seen_changes_at(db, worker.id))
             else None
         ),
+        # «Ю»: the release this server runs (`1.02.07`, or `dev` on a local
+        # build) and when it was built; the panel's bottom line and the
+        # «сайт оновлено» banner compare it with the bundle's own.
+        "version": changes.app_version(),
+        "built_at": (stamp.isoformat() if (stamp := changes.built_at()) else None),
         # Null on every ordinary session; «К-N15» fills it, and the banner in
         # App.tsx is drawn from it.
         "viewing_as": viewing_as,

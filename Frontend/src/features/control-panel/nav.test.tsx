@@ -57,7 +57,10 @@ describe('sectionsFor', () => {
             'Батареї',
             'Люди',
             'Розподіл',
+            // «Ю»: rank 6 opens «Нововведення» as well.
+            'Нововведення',
         ]);
+        expect(sectionsFor(rights, null, 5)).not.toContain('Нововведення');
     });
 });
 
@@ -70,6 +73,20 @@ describe('the «Розподіл» section («И-6e»)', () => {
     it('is shown at rank 5 without any right of its own', () => {
         renderNav(['access_control_panel'], 5);
         expect(screen.getByRole('button', { name: 'Розподіл' })).toBeInTheDocument();
+    });
+});
+
+describe('the «Нововведення» section («Ю»)', () => {
+    it('is hidden at rank 5 whatever the rights', () => {
+        renderNav(['access_control_panel', 'view_all_logs', 'manage_system'], 5);
+        expect(screen.queryByRole('button', { name: 'Нововведення' })).not.toBeInTheDocument();
+    });
+
+    it('is shown at rank 6 without any right of its own, right after «Система»', () => {
+        renderNav(['access_control_panel', 'manage_system', 'manage_devices'], 6);
+        expect(screen.getByRole('button', { name: 'Нововведення' })).toBeInTheDocument();
+        const ids = NAV.map((item) => item.id);
+        expect(ids.indexOf('changes')).toBe(ids.indexOf('system') + 1);
     });
 });
 

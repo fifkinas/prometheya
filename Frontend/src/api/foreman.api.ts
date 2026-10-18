@@ -250,6 +250,13 @@ export const SessionCheckSchema = z.object({
      */
     seen_changes_at: z.string().nullable().optional(),
     /**
+     * The site's version on the server («Ю»): `1.02.07` on a release, `dev` on
+     * a local build; and when that build was made. Optional like the rest:
+     * an older server sends neither, and nothing is compared then.
+     */
+    version: z.string().optional(),
+    built_at: z.string().nullable().optional(),
+    /**
      * How far this person may print for somebody else — the whole plant, their
      * own trade, or nobody («Л-1»).
      *

@@ -829,6 +829,9 @@ PANEL_SECTIONS: dict[str, str] = {
     "printers": "Принтери",
     "audio": "Звук",
     "system": "Система",
+    # «Ю»: rank 6 (the director and the programmer), no right; here for the
+    # same reason as «Розподіл».
+    "changes": "Нововведення",
     "devices": "Пристрої",
     "audit": "Журнал",
 }

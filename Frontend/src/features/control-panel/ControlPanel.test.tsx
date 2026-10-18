@@ -7,6 +7,8 @@ import ControlPanel from './ControlPanel';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
 import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
+import { useChanges, useMarkChangesSeen } from '@/features/control-panel/changes/useChanges';
+import type { ChangeEntry, ChangesList } from '@/api/changes.api';
 
 vi.mock('@/features/auth/hooks/useManagementSession', () => ({
     useManagementSession: vi.fn(),
@@ -32,7 +34,7 @@ vi.mock('@/components/layout/AppShell', () => ({
         children,
     }: {
         title: string;
-        nav: { id: string; label: string; badge?: number }[];
+        nav: { id: string; label: string; badge?: number; dot?: boolean }[];
         userName: string;
         isExternal?: boolean;
         children: ReactNode;
@@ -48,6 +50,7 @@ vi.mock('@/components/layout/AppShell', () => ({
                     <li key={item.id}>
                         {item.label}
                         {item.badge ? ` · ${item.badge}` : ''}
+                        {item.dot ? ' · нове' : ''}
                     </li>
                 ))}
             </ul>
@@ -56,10 +59,14 @@ vi.mock('@/components/layout/AppShell', () => ({
     ),
 }));
 vi.mock('@/features/control-panel/GlobalSearch', () => ({ default: () => null }));
-vi.mock('@/features/control-panel/ChangesCard', () => ({
-    default: ({ collapsed }: { collapsed?: boolean }) => (
-        <p>changes:{collapsed ? 'collapsed' : 'open'}</p>
-    ),
+// «Нововведення» («Ю»): the read is a plain value here; the strip and the
+// marks are drawn from it for real.
+vi.mock('@/features/control-panel/changes/useChanges', () => ({
+    useChanges: vi.fn(() => ({ data: undefined })),
+    useMarkChangesSeen: vi.fn(),
+}));
+vi.mock('@/features/control-panel/sections/ChangesTab', () => ({
+    default: () => <div>changes-tab-stub</div>,
 }));
 vi.mock('@/features/profile/MyProfileModal', () => ({ default: () => null }));
 // «Схема залу» on «Виробництво» lives inside the tab; the stub only says
@@ -146,8 +153,39 @@ function withSession(
     } as unknown as ReturnType<typeof useManagementSession>);
 }
 
+const markSeen = vi.fn();
+
+/** What GET /changes answers: these entries (newest first), read up to `seenAt`. */
+function withChanges(entries: ChangeEntry[], seenAt: string | null = null, version = '1.02.03') {
+    vi.mocked(useChanges).mockReturnValue({
+        data: {
+            version,
+            built_at: null,
+            seen_at: seenAt,
+            kinds: [],
+            sections: [],
+            entries,
+        } satisfies ChangesList,
+    } as unknown as ReturnType<typeof useChanges>);
+}
+
+const entry = (at: string, section: string, text: string): ChangeEntry => ({
+    at,
+    kind: 'new',
+    section,
+    text,
+    by: 'Стас, програміст',
+});
+
 beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useChanges).mockReturnValue({ data: undefined } as unknown as ReturnType<
+        typeof useChanges
+    >);
+    vi.mocked(useMarkChangesSeen).mockReturnValue({
+        mutate: markSeen,
+        isPending: false,
+    } as unknown as ReturnType<typeof useMarkChangesSeen>);
     // clearAllMocks keeps a return value set by an earlier test.
     vi.mocked(useOpenTrialCount).mockReturnValue(0);
     window.localStorage.clear();
@@ -404,18 +442,6 @@ describe('ControlPanel and «Розподіл»', () => {
         expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
     });
 
-    it('folds «Нововведення» to one line on «Розподіл» alone', async () => {
-        remember('personnel');
-        withSession(rights, 'nobody', null, false, false, 5);
-        const { unmount } = render(<ControlPanel />);
-        expect(await screen.findByText('changes:collapsed')).toBeInTheDocument();
-        unmount();
-
-        remember('people');
-        render(<ControlPanel />);
-        expect(screen.getByText('changes:open')).toBeInTheDocument();
-    });
-
     it('leaves `panel-personnel` to the shell and gives the section an id of its own', async () => {
         remember('personnel');
         withSession(rights, 'nobody', null, false, false, 5);
@@ -481,5 +507,104 @@ describe('ControlPanel opened for the hall scheme', () => {
         render(<ControlPanel />);
 
         expect(await screen.findByText('board-mode:remembered')).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Нововведення» for everybody but the director («Ю», decision 5): the card
+ * above every section is gone; a section a recent change is about says «нове»
+ * on its tab and one line inside, and «Прочитано» reads the whole list.
+ */
+describe('ControlPanel and «Нововведення»', () => {
+    const recent = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+
+    afterEach(() => window.localStorage.removeItem('director_active_tab'));
+
+    it('marks the section a recent change is about, and no other', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([entry(recent(1), 'people', 'Люди: нова кнопка.')]);
+        render(<ControlPanel />);
+
+        const nav = screen.getByRole('list', { name: 'Розділи' });
+        expect(within(nav).getByText('Люди · нове')).toBeInTheDocument();
+        expect(within(nav).getByText('Огляд')).toBeInTheDocument();
+    });
+
+    it('marks nothing older than seven days, nor anything already read', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges(
+            [
+                entry(recent(2), 'main', 'Огляд: прочитане.'),
+                entry(recent(8 * 24), 'people', 'Люди: давнє.'),
+            ],
+            recent(1.5),
+        );
+        render(<ControlPanel />);
+
+        expect(screen.queryByText(/· нове/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Нове у цьому розділі/)).not.toBeInTheDocument();
+    });
+
+    it('marks nothing for a change outside the panel', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([entry(recent(1), 'station', 'Екран стола: нове.')]);
+        render(<ControlPanel />);
+
+        expect(screen.queryByText(/· нове/)).not.toBeInTheDocument();
+    });
+
+    it('says the newest line inside the section and reads the whole list on «Прочитано»', () => {
+        const newestOfAll = recent(0.5);
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([
+            entry(newestOfAll, 'people', 'Люди: зовсім нове.'),
+            entry(recent(1), 'main', 'Огляд: новий рядок.'),
+            entry(recent(3), 'main', 'Огляд: старіший рядок.'),
+        ]);
+        render(<ControlPanel />);
+
+        expect(screen.getByText('Огляд: новий рядок.')).toBeInTheDocument();
+        expect(screen.queryByText('Огляд: старіший рядок.')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'ще 1' }));
+        expect(screen.getByText('Огляд: старіший рядок.')).toBeInTheDocument();
+        // Another section's line is not drawn here.
+        expect(screen.queryByText('Люди: зовсім нове.')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Прочитано' }));
+        expect(markSeen).toHaveBeenCalledWith(newestOfAll);
+    });
+
+    it('draws no «Нововведення» card above the sections any more', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([entry(recent(1), 'people', 'Люди: нова кнопка.')]);
+        render(<ControlPanel />);
+
+        expect(screen.queryByRole('heading', { name: 'Нововведення' })).not.toBeInTheDocument();
+        expect(screen.queryByText(/Що змінилося на сайті/)).not.toBeInTheDocument();
+    });
+
+    it('shows the version at the bottom for everybody with the panel', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([], null, '1.02.07');
+        render(<ControlPanel />);
+
+        expect(screen.getByText('Версія 1.02.07')).toBeInTheDocument();
+    });
+
+    it('opens the «Нововведення» section at rank 6 and hides it at rank 5', () => {
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 5);
+        const { unmount } = render(<ControlPanel />);
+        expect(
+            within(screen.getByRole('list', { name: 'Розділи' })).queryByText('Нововведення'),
+        ).not.toBeInTheDocument();
+        unmount();
+
+        window.localStorage.setItem('director_active_tab', JSON.stringify('changes'));
+        withSession(['access_control_panel', 'view_all_logs'], 'nobody', null, false, false, 6);
+        render(<ControlPanel />);
+        expect(
+            within(screen.getByRole('list', { name: 'Розділи' })).getByText('Нововведення'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('changes-tab-stub')).toBeInTheDocument();
     });
 });

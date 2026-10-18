@@ -5,6 +5,7 @@ import {
     ClipboardList,
     Computer,
     Headphones,
+    History,
     LayoutDashboard,
     LayoutGrid,
     Package,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 
 import type { NavItem } from '@/components/layout/types';
-import { SUPERVISOR_RANK } from '@/lib/roles';
+import { FULL_AUTHORITY_RANK, SUPERVISOR_RANK } from '@/lib/roles';
 
 // One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
 // The permission on each item only hides the section from the chrome — the
@@ -60,6 +61,10 @@ export const NAV = [
     // The server itself («К-N13»): its load now, the rest of «И-1» later.
     // MANAGE_SYSTEM, the right GET /director/host-load checks.
     { id: 'system', label: 'Система', icon: Server, permission: 'manage_system' },
+    // «Нововведення» («Ю», 17.10.2026): every change with its date, time and
+    // author, and the Excel for a period — the director's and the programmer's,
+    // by rank, as GET /director/changes/export.xlsx checks (`RequireRank(6)`).
+    { id: 'changes', label: 'Нововведення', icon: History, minRank: FULL_AUTHORITY_RANK },
     // Every PC of the plant and what hangs on it («С-3», 27.09.2026). Its own
     // right, held by the director and the programmer only — the owner's
     // «только у элиты» of 19.09.
