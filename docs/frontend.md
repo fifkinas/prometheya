@@ -908,30 +908,41 @@ The card computes no figure: the counts, both lists, the plan's cap and the link
 come down with `GET /state`, which says whether the two keys are present and never what they are.
 
 - **State.** Without keys one sentence names both variables and the repair («… додайте їх у GitHub
-  Secrets і зробіть деплой»), and the switch and «Синхронізувати зараз» stay disabled with the
-  reason printed beside them. The switch cannot be turned on without a level either. «Остання
-  звірка: 18.10 12:03 — …» is the run's own message, in the warning colour for a stop and the danger
-  colour for a fault.
-- **Settings** are a dialog (three fields): «Оновити з Hik» reads `GET /catalog` live (a 503 says
-  why in the portal's terms), and until then each `Select` holds only the saved pick. Amendment I:
-  the site never grants a level to a person, so when the catalog says which level a department
-  carries the level is the department's and is shown, not picked — or the warning «підрозділ «…» не
-  має рівня доступу — призначте його в порталі»; until the read side can tell, the level is picked by
-  hand and required. «Підрозділ для архівованих» carries the hint of amendment D. A refused save
-  keeps the dialog open with the server's sentence (invariant 29).
+  Secrets і зробіть деплой»), and «Синхронізувати зараз» stays disabled with the reason printed
+  beside it. The switch's «Без ключів увімкнути не можна» shows only while the switch is off — a
+  switch already on reads «Увімкнено, але без ключів звірка не виконується». The switch is never
+  held for a level: only a run reads the department's level, so a gate on it could never open.
+  «Остання звірка: 18.10 12:03 — …» is the run's own message, in the warning colour for a stop and
+  the danger colour for a fault.
+- **Settings** are a dialog with two pickers, the department and «Підрозділ для архівованих» (the
+  hint of amendment D). Amendment I: the site never grants or picks a level — `PUT /settings` sends
+  none, and ХК-1b's `_read_departments` writes the level the portal shows on the department every
+  run. «Рівень доступу» is read-only: on the card, what the last run stored, else the run's own
+  `NO_LEVEL_LINE` with the department's name («підрозділ «…» не має рівня доступу — призначте його в
+  порталі») when the last run stopped on it, else «прочитає найближча звірка»; in the dialog, after
+  «Оновити з Hik» (`GET /catalog`, a 503 says why in the portal's terms), each department's own
+  level or that sentence. A refused save keeps the dialog open with the server's sentence
+  (invariant 29).
 - **Counts** are a wrapped definition list, not one run of middle dots; «очікують» is pending plus
   lost-from-the-portal. The cap's block («Не синхронізовано через ліміт плану: N», the portal's
   sentence verbatim, the pointer to `docs/hik-connect.md`) appears when refused rows carry the cap
-  sentence (`hik_card.CAP_PHRASES`). Laid out for the first run on the plant, not for zeros: 94
-  adopted, the `Prs…` strangers, 11 capped.
+  sentence (`hik_card.CAP_PHRASES`, each failed row's `cap`). The capped people are names inside
+  that block with one «Повторити всіх» (one retry request per person, in turn), not a row each —
+  eleven identical rows were a screen and a half at 375 px. Laid out for the first run on the plant,
+  not for zeros: 94 adopted, the `Prs…` strangers, 11 capped.
 - **«Невідомі в Hik»**: name, the code or the platform's id when there is none (amendment B), the
   face; «Зв'язати з …» opens a picker over `candidates` (the staff the portal does not hold), sorted
-  by `compareWorkers`, with a search field; «Ігнорувати» is not confirmed — a link undoes it.
-  **«Помилки»**: the person, the portal's sentence, attempts and the next attempt, «Повторити».
+  by `compareWorkers`, with a search field; «Ігнорувати» is not confirmed — a link undoes it, so
+  the ignored rows are listed under it with «Зв'язати з …» alone. A link leaves the row `pending`;
+  the run it wakes settles the door. **«Помилки»**: the refusals other than the cap — the person, the
+  portal's sentence, attempts and the next attempt, «Повторити». A link's or a retry's toast says
+  «звірку запущено» only when the sync is on and the keys are present; otherwise it names the cause.
 - **«Що буде зроблено»** fetches `GET /preview` on every opening (`gcTime: 0`) and groups the lines by
-  act; the revoke lines carry their way as the server words it («спосіб визначить проба» while
-  `REVOKE_WAY_KNOWN` is false). No acts reads «Все збігається, робити нічого», unless the dry run
-  itself stopped — then its reason.
+  act («Портал знову відкрив доступ — зняти» for `reopened`); a revoke line carries its way per
+  person as the server words it — «термін дії», «переміщення в «Архів»», «спосіб визначить проба», or
+  `NO_WAY` («немає способу зняти доступ: …», noted by the revoke walk's refusal branch). No acts
+  reads «Нових дій немає; N осіб чекають наступної спроби» while refused rows wait, «Все збігається,
+  робити нічого» otherwise, unless the dry run itself stopped — then its reason.
 - **After an act that starts a run** (the switch on, «Синхронізувати зараз», a link, a retry) the
   card refetches every 2 s for up to two minutes until `last_report.finished_at` changes, then says
   what the run did in a toast. The watch is a ref read by the query's own callbacks, never in render.
@@ -941,7 +952,9 @@ The person card's line is `features/staff/doorLine.ts`, drawn by `PersonCard` (t
 carries `door: {status, since, face, error} | null` from `hik_card.doors` (one query for the whole
 roster): «Прохід: активний з 17.10.2026 · обличчя є», «… доступ знято 16.10.2026», «… очікує
 синхронізації», «… помилка — {sentence}» (the cap in the card's own words, «портал відхилив: ліміт
-плану»), «… не налаштовано» while the switch is off. Null — an outside partner, or nobody in the
+плану»), «… доступ ще не знято — спосіб визначить проба» for a leaver whose way is not yet known
+(`revoke_waiting`), «… синхронізацію вимкнено» while the switch is off (the portal still opens the
+door). Null — an outside partner, or nobody in the
 mirror — draws no line, and so does a status this version does not know: `status` is a string in
 zod, so a state a newer server adds cannot fail the whole roster. The «Прохідна» day line belongs to
 «ХК-6» and goes after this one.

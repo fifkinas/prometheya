@@ -4,7 +4,7 @@ import type { StaffMember } from '@/api/admin.api';
  * The «Прохід» line both person cards draw («ХК-3», design §4): where this
  * person stands in the Hik-Connect portal that opens the plant's door.
  *
- * Five sentences, one per state the server folds the mirror row to
+ * Six sentences, one per state the server folds the mirror row to
  * (`services/hik_card.doors`). No line at all for an outside partner and for a
  * person the mirror has no row for (`door` null) — and for a state this
  * version of the site does not know, rather than a guess. The «Прохідна» day
@@ -39,10 +39,15 @@ export function doorLine(door: Door | null | undefined): string | null {
             return `Прохід: доступ знято${day ? ` ${day}` : ''}`;
         case 'pending':
             return 'Прохід: очікує синхронізації';
+        case 'revoke_waiting':
+            // A leaver whose door is still open: nobody can yet say which way
+            // takes it («ХК-1b»), and the card says so instead of a guess.
+            return 'Прохід: доступ ще не знято — спосіб визначить проба';
         case 'failed':
             return door.error ? `Прохід: помилка — ${door.error}` : 'Прохід: помилка';
         case 'off':
-            return 'Прохід: не налаштовано';
+            // The portal still opens the door; only the site stopped writing.
+            return 'Прохід: синхронізацію вимкнено';
         default:
             return null;
     }

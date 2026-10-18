@@ -27,6 +27,7 @@ import {
     Switch,
     useToast,
 } from '@/components/ui';
+import { plural } from '@/lib/plural';
 import { compareWorkers, getRoleLabel } from '@/lib/roles';
 
 /**
@@ -36,14 +37,15 @@ import { compareWorkers, getRoleLabel } from '@/lib/roles';
  * The reconciler is the server's (`services/hik_sync.py`): every ten minutes
  * and after every HR save it walks the staff against the portal. This card
  * only shows where that stands and holds the few decisions a person makes —
- * the switch, the department, the level, the department for leavers, who a
- * stranger in the portal is. Every figure on it is the server's count; the
- * card computes none.
+ * the switch, the department, the department for leavers, who a stranger in
+ * the portal is. Every figure on it is the server's count; the card computes
+ * none.
  *
- * Amendment I: the site never grants a level to a person. Access is
- * membership of the department that carries the level, so «Рівень доступу»
- * is the level the portal shows on the department — read from the catalog
- * when the read side can tell, picked by hand until then.
+ * Amendment I: the site never grants or picks a level. Access is membership
+ * of the department that carries the level, so «Рівень доступу» is only ever
+ * read — what the portal shows on the department, as the last run (or
+ * «Оновити з Hik») found it — and a department without one is said in the
+ * run's own sentence, never patched with a pick.
  *
  * The first-run picture on the plant (amendments B–C) is what this card is
  * laid out for: 94 people adopted from the Excel bridge, the `Prs…` persons
@@ -55,10 +57,9 @@ import { compareWorkers, getRoleLabel } from '@/lib/roles';
  */
 
 const VERSION_SENTENCE = 'Картка отримала відповідь іншої версії сайту — перезавантажте сторінку';
-const LEVEL_HINT =
-    'Рівень, який портал показує на підрозділі. Сайт не призначає рівень окремій особі.';
 const ARCHIVE_HINT = 'потрібен, якщо портал не має терміну дії особи';
-const NO_LEVEL_LINE = 'Рівень доступу не вибрано — синхронізація нікого не додасть';
+const NO_KEYS_CAUSE = 'ключі HIK_APP_KEY / HIK_SECRET_KEY не задані';
+const OFF_CAUSE = 'синхронізацію вимкнено';
 // How long the card keeps asking after «Синхронізувати зараз» before it stops
 // waiting for the run to report. A run over a hundred people is seconds.
 const WATCH_MS = 120_000;
@@ -75,10 +76,10 @@ const ACT_GROUPS: readonly { op: string; title: string }[] = [
     { op: 'add', title: 'Додати в портал' },
     { op: 'adopt', title: 'Прийняти з порталу' },
     { op: 'restore', title: 'Повернути доступ' },
-    { op: 'grant', title: 'Надати доступ' },
     { op: 'rename', title: 'Перейменувати' },
     { op: 'face', title: 'Обличчя' },
     { op: 'revoke', title: 'Зняти доступ' },
+    { op: 'reopened', title: 'Портал знову відкрив доступ — зняти' },
     { op: 'foreign', title: 'Невідомі в порталі' },
     { op: 'absent', title: 'Зникли з порталу' },
 ];
@@ -129,6 +130,33 @@ const finishedToast = (report: HikReport): { ok: boolean; text: string } =>
         ? { ok: true, text: `Доступ синхронізовано: ${report.message || 'змін немає'}` }
         : { ok: false, text: `Звірка зупинилася: ${report.message}` };
 
+/** Why an act's run will not start now, or null when it does. The server wakes
+ * a run after a link or a retry, but only an enabled sync with keys runs it. */
+const runBlocked = (state: HikState | undefined): string | null =>
+    !state
+        ? null
+        : !state.keys_configured
+          ? NO_KEYS_CAUSE
+          : !state.settings.enabled
+            ? OFF_CAUSE
+            : null;
+
+/** The run's own «no level» sentence with the department's name in it. */
+const noLevelLine = (state: HikState, name: string | null): string =>
+    state.no_level_line.replace('{name}', name ?? '—');
+
+/** The department's level as the card words it: read, never picked (amendment I). */
+function levelWords(state: HikState): { text: string; warn: boolean } {
+    const s = state.settings;
+    if (s.access_level_id) return { text: s.access_level_name ?? s.access_level_id, warn: false };
+    if (!s.department_id) return { text: 'спершу оберіть підрозділ', warn: false };
+    // Only a run reads the department's level; until one has, nothing is known.
+    if (state.last_report?.state === 'no_level') {
+        return { text: noLevelLine(state, s.department_name), warn: true };
+    }
+    return { text: 'прочитає найближча звірка', warn: false };
+}
+
 // ---- the counts ----------------------------------------------------------------
 
 function Counts({ state }: { state: HikState }) {
@@ -170,7 +198,6 @@ function Counts({ state }: { state: HikState }) {
 
 interface SettingsDraft {
     departmentId: string;
-    levelId: string;
     archiveId: string;
 }
 
@@ -196,7 +223,6 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
     const saved = state.settings;
     const [draft, setDraft] = useState<SettingsDraft>({
         departmentId: saved.department_id ?? '',
-        levelId: saved.access_level_id ?? '',
         archiveId: saved.archive_department_id ?? '',
     });
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -209,16 +235,6 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
         retry: false,
     });
     const live: HikCatalog | undefined = catalog.data;
-
-    const department = live?.departments.find((d) => d.id === draft.departmentId);
-    // Amendment I: when the read side tells which level a department carries,
-    // the level is the department's, not a second pick.
-    const levelFromDepartment = Boolean(live?.department_levels_known && department);
-    const levelId = levelFromDepartment ? (department?.level_id ?? '') : draft.levelId;
-    const levelName = levelFromDepartment
-        ? (department?.level_name ?? null)
-        : (live?.levels.find((l) => l.id === draft.levelId)?.name ??
-          (draft.levelId === saved.access_level_id ? saved.access_level_name : null));
 
     const nameOfDepartment = (id: string): string | null =>
         live?.departments.find((d) => d.id === id)?.name ??
@@ -247,15 +263,12 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
         },
     });
 
-    const needsLevel = !levelFromDepartment && draft.levelId === '';
     const submit = () => {
         setRefusal(null);
         save.mutate({
             enabled: saved.enabled,
             department_id: draft.departmentId || null,
             department_name: draft.departmentId ? nameOfDepartment(draft.departmentId) : null,
-            access_level_id: levelId || null,
-            access_level_name: levelId ? levelName : null,
             archive_department_id: draft.archiveId || null,
             archive_department_name: draft.archiveId ? nameOfDepartment(draft.archiveId) : null,
         });
@@ -266,19 +279,14 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
             isOpen
             onClose={onClose}
             title="Налаштування Hik-Connect"
-            description="Підрозділи й рівні — списки з порталу. Сайт їх не створює і не змінює."
+            description="Підрозділи — список з порталу. Сайт їх не створює і не змінює, а рівень доступу лише читає з підрозділу."
             size="md"
             footer={
                 <>
                     <Button variant="secondary" onClick={onClose}>
                         Скасувати
                     </Button>
-                    <Button
-                        variant="success"
-                        onClick={submit}
-                        isLoading={save.isPending}
-                        disabled={needsLevel}
-                    >
+                    <Button variant="success" onClick={submit} isLoading={save.isPending}>
                         Зберегти налаштування
                     </Button>
                 </>
@@ -318,36 +326,7 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
                     onChange={(event) => setDraft({ ...draft, departmentId: event.target.value })}
                 />
 
-                {levelFromDepartment ? (
-                    department?.level_id ? (
-                        <p className="text-sm text-ink">
-                            Рівень доступу підрозділу: <b>{department.level_name}</b>
-                        </p>
-                    ) : (
-                        <p role="alert" className="text-sm text-warning">
-                            підрозділ «{department?.name}» не має рівня доступу — призначте його в
-                            порталі
-                        </p>
-                    )
-                ) : (
-                    <Select
-                        label="Рівень доступу"
-                        hint={LEVEL_HINT}
-                        error={
-                            needsLevel
-                                ? 'Оберіть рівень — без нього нікого не буде додано'
-                                : undefined
-                        }
-                        options={optionsOf(
-                            live?.levels,
-                            saved.access_level_id,
-                            saved.access_level_name,
-                            'Не вибрано',
-                        )}
-                        value={draft.levelId}
-                        onChange={(event) => setDraft({ ...draft, levelId: event.target.value })}
-                    />
-                )}
+                <DepartmentLevel state={state} departmentId={draft.departmentId} live={live} />
 
                 <Select
                     label="Підрозділ для архівованих"
@@ -375,16 +354,67 @@ function SettingsModal({ state, onClose, onSaved }: SettingsModalProps) {
     );
 }
 
+/**
+ * The picked department's level, read only (amendment I). From the live list
+ * when «Оновити з Hik» was pressed; else what the last run stored for the
+ * saved department; a new pick not yet read says so.
+ */
+function DepartmentLevel({
+    state,
+    departmentId,
+    live,
+}: {
+    state: HikState;
+    departmentId: string;
+    live: HikCatalog | undefined;
+}) {
+    if (!departmentId) return null;
+    const department = live?.departments.find((d) => d.id === departmentId);
+    let text: string;
+    let warn = false;
+    if (department) {
+        if (!department.level_known) {
+            text = 'портал не сказав, чи має підрозділ рівень — це прочитає звірка';
+        } else if (department.level_id) {
+            text = department.level_name ?? department.level_id;
+        } else {
+            text = noLevelLine(state, department.name);
+            warn = true;
+        }
+    } else if (departmentId === state.settings.department_id) {
+        ({ text, warn } = levelWords(state));
+    } else {
+        text = 'прочитає звірка після збереження — або натисніть «Оновити з Hik»';
+    }
+    return (
+        <div className="flex flex-col gap-1 text-sm">
+            <p className="m-0 text-ink-muted">Рівень доступу підрозділу</p>
+            <p
+                role={warn ? 'alert' : undefined}
+                className={`m-0 ${warn ? 'text-warning' : 'text-ink'}`}
+            >
+                {text}
+            </p>
+            <p className="m-0 text-xs text-ink-muted">
+                Рівень, який портал показує на підрозділі. Сайт його не вибирає і не призначає
+                окремій особі.
+            </p>
+        </div>
+    );
+}
+
 // ---- «Зв'язати з …» --------------------------------------------------------------
 
 interface LinkModalProps {
     stranger: HikStranger;
     candidates: HikCandidate[];
+    /** Why the woken run will not start, or null when it does. */
+    blocked: string | null;
     onClose: () => void;
     onLinked: () => void;
 }
 
-function LinkModal({ stranger, candidates, onClose, onLinked }: LinkModalProps) {
+function LinkModal({ stranger, candidates, blocked, onClose, onLinked }: LinkModalProps) {
     const toast = useToast();
     const [query, setQuery] = useState('');
     const [picked, setPicked] = useState('');
@@ -406,7 +436,12 @@ function LinkModal({ stranger, candidates, onClose, onLinked }: LinkModalProps) 
         mutationFn: (workerId: number) => directorApi.linkHikPerson(stranger.id, workerId),
         onSuccess: (_answer, workerId) => {
             const who = candidates.find((c) => c.id === workerId)?.full_name ?? '';
-            toast.success(`Зв'язано: ${who} ↔ ${label}`);
+            // The link names who the person is; the run settles their door.
+            toast.success(
+                blocked
+                    ? `Зв'язано: ${who} ↔ ${label}. Звірку не запущено — ${blocked}`
+                    : `Зв'язано: ${who} ↔ ${label} — звірку запущено`,
+            );
             onLinked();
             onClose();
         },
@@ -489,8 +524,19 @@ function LinkModal({ stranger, candidates, onClose, onLinked }: LinkModalProps) 
 
 // ---- «Що буде зроблено» ---------------------------------------------------------
 
-function PreviewBody({ preview }: { preview: HikPreview }) {
+function PreviewBody({ preview, waiting }: { preview: HikPreview; waiting: number }) {
     if (preview.acts.length === 0) {
+        if (preview.report.state === OK_STATE && waiting > 0) {
+            // The refused climb a ladder and are not in this run's acts: «all
+            // matches» would hide them.
+            return (
+                <p className="text-sm text-ink">
+                    Нових дій немає; {waiting}{' '}
+                    {plural(waiting, 'особа чекає', 'особи чекають', 'осіб чекають')} наступної
+                    спроби
+                </p>
+            );
+        }
         return preview.report.state === OK_STATE ? (
             <p className="text-sm text-ink">Все збігається, робити нічого</p>
         ) : (
@@ -532,7 +578,7 @@ function PreviewBody({ preview }: { preview: HikPreview }) {
     );
 }
 
-function PreviewModal({ onClose }: { onClose: () => void }) {
+function PreviewModal({ waiting, onClose }: { waiting: number; onClose: () => void }) {
     const preview = useQuery({
         queryKey: directorKeys.hikPreview(),
         queryFn: directorApi.getHikPreview,
@@ -559,7 +605,7 @@ function PreviewModal({ onClose }: { onClose: () => void }) {
                     {preview.error.message || 'Не вдалося прочитати портал — спробуйте ще раз'}
                 </p>
             )}
-            {preview.data && <PreviewBody preview={preview.data} />}
+            {preview.data && <PreviewBody preview={preview.data} waiting={waiting} />}
         </Modal>
     );
 }
@@ -574,8 +620,9 @@ function StrangerRow({
 }: {
     stranger: HikStranger;
     onLink: () => void;
-    onIgnore: () => void;
-    ignoring: boolean;
+    /** Absent for an ignored row: it can only be linked, which undoes the ignore. */
+    onIgnore?: (() => void) | undefined;
+    ignoring?: boolean;
 }) {
     return (
         <li className="flex flex-col gap-2 border-t border-line py-3 first:border-t-0 md:flex-row md:items-center md:justify-between">
@@ -589,9 +636,16 @@ function StrangerRow({
                 <Button size="sm" variant="secondary" onClick={onLink}>
                     Зв'язати з …
                 </Button>
-                <Button size="sm" variant="ghost" isLoading={ignoring} onClick={onIgnore}>
-                    Ігнорувати
-                </Button>
+                {onIgnore && (
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        isLoading={ignoring === true}
+                        onClick={onIgnore}
+                    >
+                        Ігнорувати
+                    </Button>
+                )}
             </div>
         </li>
     );
@@ -680,8 +734,6 @@ export default function HikConnectPanel() {
                 enabled,
                 department_id: s.department_id,
                 department_name: s.department_name,
-                access_level_id: s.access_level_id,
-                access_level_name: s.access_level_name,
                 archive_department_id: s.archive_department_id,
                 archive_department_name: s.archive_department_name,
             });
@@ -722,27 +774,64 @@ export default function HikConnectPanel() {
             toast.error(failure.message || 'Не вдалося позначити запис як ігнорований', 6000),
     });
 
+    const blocked = runBlocked(data);
+    // What a retry says: the run it starts, or the cause it cannot.
+    const retried = (who: string): string =>
+        blocked
+            ? `${who}: повторна спроба буде з першою звіркою, але зараз її не запущено — ${blocked}`
+            : `${who}: повторна спроба — звірку запущено`;
+
     const retry = useMutation({
         mutationFn: (row: HikFailed) => directorApi.retryHikPerson(row.id),
         onSuccess: (_answer, row) => {
-            startWatching(data);
-            toast.success(`${row.full_name}: повторна спроба — звірку запущено`);
+            if (!blocked) startWatching(data);
+            toast.success(retried(row.full_name));
             void refresh();
         },
         onError: (failure: Error) =>
             toast.error(failure.message || 'Не вдалося повторити спробу', 6000),
     });
 
+    // «Повторити всіх» under the cap: one request per person, in turn; a
+    // refusal is counted and named, never reported as done (invariant 29).
+    const retryAll = useMutation({
+        mutationFn: async (rows: HikFailed[]) => {
+            const refused: string[] = [];
+            for (const row of rows) {
+                try {
+                    await directorApi.retryHikPerson(row.id);
+                } catch (failure) {
+                    refused.push(`${row.full_name}: ${(failure as Error).message}`);
+                }
+            }
+            return { done: rows.length - refused.length, refused };
+        },
+        onSuccess: ({ done, refused }) => {
+            if (done > 0) {
+                if (!blocked) startWatching(data);
+                toast.success(retried(`${done} ${plural(done, 'особа', 'особи', 'осіб')}`));
+            }
+            if (refused.length > 0) toast.error(`Не повторено: ${refused.join('; ')}`, 8000);
+            void refresh();
+        },
+        onError: (failure: Error) =>
+            toast.error(failure.message || 'Не вдалося повторити спроби', 6000),
+    });
+
     const settings = data?.settings;
-    const hasLevel = Boolean(settings?.access_level_id);
-    // Why the switch cannot be turned on, said beside it rather than a silent no.
-    const switchReason = !data
-        ? undefined
-        : !data.keys_configured
-          ? 'Без ключів увімкнути не можна'
-          : !hasLevel && !settings?.enabled
-            ? 'Спершу оберіть рівень доступу в налаштуваннях'
+    // Why the switch cannot be turned on, said beside it rather than a silent
+    // no — and only while it is off: a switch already on is not «cannot».
+    const switchReason =
+        data && settings && !settings.enabled && !data.keys_configured
+            ? 'Без ключів увімкнути не можна'
             : undefined;
+    const switchWords =
+        switchReason ??
+        (settings?.enabled
+            ? data?.keys_configured
+                ? 'Звірка кожні 10 хвилин і після кожного збереження картки'
+                : 'Увімкнено, але без ключів звірка не виконується'
+            : 'Портал не змінюється, поки перемикач вимкнено');
     const syncReason = !data
         ? undefined
         : !data.keys_configured
@@ -751,6 +840,9 @@ export default function HikConnectPanel() {
             ? 'Увімкніть синхронізацію, щоб звірити'
             : undefined;
     const report = reportLine(data?.last_report ?? null);
+    const level = data ? levelWords(data) : null;
+    const capped = data?.failed.filter((row) => row.cap) ?? [];
+    const refusedRows = data?.failed.filter((row) => !row.cap) ?? [];
 
     return (
         <Card padding="lg">
@@ -818,17 +910,12 @@ export default function HikConnectPanel() {
                                 (!settings.enabled && switchReason !== undefined)
                             }
                             label="Синхронізація увімкнена"
-                            description={
-                                switchReason ??
-                                (settings.enabled
-                                    ? 'Звірка кожні 10 хвилин і після кожного збереження картки'
-                                    : 'Портал не змінюється, поки перемикач вимкнено')
-                            }
+                            description={switchWords}
                         />
                         <p className={`text-sm ${report.tone}`}>{report.text}</p>
                     </section>
 
-                    {/* The three picks, read-only here; changed in the dialog. */}
+                    {/* The two picks and the department's level, read-only here. */}
                     <section aria-label="Налаштування" className="flex flex-col gap-2">
                         <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-1 text-sm md:grid-cols-[max-content_1fr]">
                             <dt className="text-ink-muted">Підрозділ</dt>
@@ -836,17 +923,14 @@ export default function HikConnectPanel() {
                                 {settings.department_name ?? 'не вибрано'}
                             </dd>
                             <dt className="text-ink-muted">Рівень доступу</dt>
-                            <dd className="m-0 text-ink">
-                                {settings.access_level_name ??
-                                    settings.access_level_id ??
-                                    'не вибрано'}
+                            <dd className={`m-0 ${level?.warn ? 'text-warning' : 'text-ink'}`}>
+                                {level?.text}
                             </dd>
                             <dt className="text-ink-muted">Підрозділ для архівованих</dt>
                             <dd className="m-0 text-ink">
                                 {settings.archive_department_name ?? 'не вибрано'}
                             </dd>
                         </dl>
-                        {!hasLevel && <p className="text-sm text-warning">{NO_LEVEL_LINE}</p>}
                         <div>
                             <Button
                                 size="sm"
@@ -867,6 +951,25 @@ export default function HikConnectPanel() {
                                 </p>
                                 <p className="m-0 break-words text-ink">{data.cap.sentence}</p>
                                 <p className="m-0 text-ink-muted">{data.cap.pointer}</p>
+                                {capped.length > 0 && (
+                                    <>
+                                        {/* Names only: eleven identical refusals as rows
+                                            were a screen and a half at 375 px. */}
+                                        <p className="m-0 break-words text-ink">
+                                            {capped.map((row) => row.full_name).join(', ')}
+                                        </p>
+                                        <div className="pt-1">
+                                            <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                isLoading={retryAll.isPending}
+                                                onClick={() => retryAll.mutate(capped)}
+                                            >
+                                                Повторити всіх
+                                            </Button>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         )}
                     </section>
@@ -902,27 +1005,37 @@ export default function HikConnectPanel() {
                             </>
                         )}
                         {data.ignored.length > 0 && (
-                            <p className="text-sm text-ink-muted">
-                                Ігноруються:{' '}
-                                {data.ignored
-                                    .map(
-                                        (s) =>
-                                            `${s.name || '—'} (${portalLabel(s.code, s.person_id)})`,
-                                    )
-                                    .join(', ')}
-                            </p>
+                            <>
+                                <p className="mt-2 text-sm text-ink-muted">
+                                    Ігноруються: {data.ignored.length}. Зв'язування знімає
+                                    ігнорування.
+                                </p>
+                                <ul className="m-0 list-none p-0">
+                                    {data.ignored.map((stranger) => (
+                                        <StrangerRow
+                                            key={stranger.id}
+                                            stranger={stranger}
+                                            onLink={() => setLinking(stranger)}
+                                        />
+                                    ))}
+                                </ul>
+                            </>
                         )}
                     </section>
 
                     <section aria-labelledby="hik-failed" className="flex flex-col gap-1">
                         <h4 id="hik-failed" className="text-sm font-semibold text-ink">
-                            Помилки: {data.failed.length}
+                            Помилки: {refusedRows.length}
                         </h4>
-                        {data.failed.length === 0 ? (
-                            <p className="text-sm text-ink-muted">Портал нікому не відмовив</p>
+                        {refusedRows.length === 0 ? (
+                            <p className="text-sm text-ink-muted">
+                                {capped.length > 0
+                                    ? 'Інших відмов немає — лише ліміт плану, вище'
+                                    : 'Портал нікому не відмовив'}
+                            </p>
                         ) : (
                             <ul className="m-0 list-none p-0">
-                                {data.failed.map((row) => (
+                                {refusedRows.map((row) => (
                                     <FailedRow
                                         key={row.id}
                                         row={row}
@@ -963,14 +1076,20 @@ export default function HikConnectPanel() {
                     }}
                 />
             )}
-            {previewOpen && <PreviewModal onClose={() => setPreviewOpen(false)} />}
+            {previewOpen && (
+                <PreviewModal
+                    waiting={data?.failed.length ?? 0}
+                    onClose={() => setPreviewOpen(false)}
+                />
+            )}
             {linking && data && (
                 <LinkModal
                     stranger={linking}
                     candidates={data.candidates}
+                    blocked={blocked}
                     onClose={() => setLinking(null)}
                     onLinked={() => {
-                        startWatching(data);
+                        if (!blocked) startWatching(data);
                         void refresh();
                     }}
                 />

@@ -8,9 +8,10 @@ commits.
 
   * `GET /state` -- the card's payload. Never a key's value: only whether both
     are present in the environment.
-  * `PUT /settings` -- the switch and the three picks, journaled under the
-    person who saved them. Switching the sync on starts a run at once.
-  * `GET /catalog` -- the portal's departments and levels, read live; a portal
+  * `PUT /settings` -- the switch and the two department picks, journaled
+    under the person who saved them. No level: the level is the department's,
+    read by every run (amendment I). Switching the sync on starts a run.
+  * `GET /catalog` -- the portal's departments and their levels, read live; a portal
     that cannot answer is a 503 with the sentence the card shows.
   * `GET /preview` -- «Що буде зроблено», the dry run: the portal read, nothing
     written anywhere.
@@ -55,8 +56,6 @@ class SettingsBody(BaseModel):
     enabled: bool
     department_id: str | None = None
     department_name: str | None = None
-    access_level_id: str | None = None
-    access_level_name: str | None = None
     archive_department_id: str | None = None
     archive_department_name: str | None = None
 
@@ -98,7 +97,6 @@ async def put_settings(
 ) -> dict:
     """Save the switch and the picks; the journal line names who and what."""
     department_id = _clean(body.department_id, ID_MAX, "Ідентифікатор департаменту")
-    level_id = _clean(body.access_level_id, ID_MAX, "Ідентифікатор рівня доступу")
     archive_id = _clean(body.archive_department_id, ID_MAX, "Ідентифікатор підрозділу «Архів»")
     answer = await hik_settings.set_settings(
         db,
@@ -106,10 +104,6 @@ async def put_settings(
         department_id=department_id,
         department_name=(
             _clean(body.department_name, NAME_MAX, "Назва департаменту") if department_id else None
-        ),
-        access_level_id=level_id,
-        access_level_name=(
-            _clean(body.access_level_name, NAME_MAX, "Назва рівня доступу") if level_id else None
         ),
         archive_department_id=archive_id,
         archive_department_name=(
@@ -135,7 +129,7 @@ async def put_settings(
     dependencies=[Depends(RateLimit("hik_catalog", limit=30, window=600))],
 )
 async def get_catalog(current_user: Worker = Depends(_may_run)) -> dict:
-    """The portal's departments and access levels, read now, for the pickers."""
+    """The portal's departments with their levels, read now, for the pickers."""
     return {"status": "success", "data": await hik_card.catalog(hik_sync.gateway_factory())}
 
 

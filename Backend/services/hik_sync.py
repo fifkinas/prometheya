@@ -1293,6 +1293,14 @@ async def _revoke_walk(run: _Run) -> None:
         try:
             way = await _take_away(run, ref, portal_person)
         except HikRefused as e:
+            # Said in «Що буде зроблено» too: without it a person with no way
+            # to take the door (`NO_WAY`) never reaches the dry run.
+            run.note(
+                "revoke",
+                label,
+                person.id,
+                f"− {person.full_name} ({label}) → зняти доступ ({reason}; {e.message or e})",
+            )
             await run.rollback()
             row = await run.row(row_id)
             _mark_failed(row, e.message or str(e), run.now)
@@ -1744,7 +1752,9 @@ async def link(db: AsyncSession, row_id: int, worker_id: int, actor: Worker) -> 
 
     versions = await photo_service.photo_versions(db, [worker_id])
     row.worker_id = worker_id
-    row.status = ACTIVE
+    # Not `active`: the link says who the portal person is, not that their door
+    # is open in the configured department. The run the route wakes settles it.
+    row.status = PENDING
     row.face_version = _face_baseline(row.face_seen, versions.get(worker_id))
     row.updated_at = now
     sentence = f"Hik-Connect: зв'язано {worker.full_name} ↔ {_label(row)}"

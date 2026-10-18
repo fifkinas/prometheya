@@ -393,7 +393,8 @@ async def test_link_gives_the_stranger_to_the_worker_and_keeps_the_face(db, hire
     row = await hik_sync.link(db, foreign.id, dima.id, ACTOR)
     await db.commit()
 
-    assert (row.worker_id, row.status, row.face_version) == (dima.id, "active", 1)
+    # Pending, not active: the run the route wakes settles the door (amendment I).
+    assert (row.worker_id, row.status, row.face_version) == (dima.id, "pending", 1)
     sentence = "Hik-Connect: зв'язано Кущ Дмитро ↔ Prs0000002"
     logged = (
         await db.execute(

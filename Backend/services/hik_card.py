@@ -8,8 +8,9 @@ of the sync on their own:
     present (never what they are), the last run's report, the counts, the
     strangers in the portal («Невідомі в Hik»), the refused people
     («Помилки»), the people a stranger may be linked to, and the plan's cap.
-  * `catalog(gateway)` -- the portal's departments and access levels for the
-    two pickers, read live. Every failure becomes `PortalUnavailable` (503)
+  * `catalog(gateway)` -- the portal's departments, each with the level it
+    carries, read live for the two department pickers (the level is never
+    picked, amendment I). Every failure becomes `PortalUnavailable` (503)
     with the sentence the card shows.
   * `doors(db, worker_ids)` -- the roster's `door` field for the person card's
     «Прохід» line, one query for the whole roster.
@@ -25,7 +26,6 @@ one observed by the Excel bridge; «ХК-2b» adds the API's own when the guide
 names it.
 """
 
-from dataclasses import fields
 from datetime import datetime
 from typing import Any
 
@@ -35,15 +35,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import DomainError
 from core.quarantine import QuarantineRefusalError, is_quarantined
 from database.models import HikPerson, Worker
-from services import hik_api, hik_settings, hik_sync
+from services import hik_settings, hik_sync
 from services.employment_dates import hik_desired, on_the_staff
 from services.hik_gateway import (
     HikAuthError,
-    HikCatalogItem,
     HikContractPending,
     HikGateway,
     HikOutage,
     HikRefused,
+    PortalDepartment,
 )
 from services.spec_order import name_sort_key, spec_priority_map, spec_rank, worker_sort_key
 
@@ -70,6 +70,9 @@ DOOR_REVOKED = "revoked"
 DOOR_PENDING = "pending"
 DOOR_FAILED = "failed"
 DOOR_OFF = "off"
+# A leaver whose door is owed a revoke nobody can yet word («ХК-1b»: the way is
+# per person, «спосіб визначить проба»): still open, said so.
+DOOR_REVOKE_WAITING = "revoke_waiting"
 _DOOR_OF_STATUS = {
     hik_sync.ACTIVE: DOOR_ACTIVE,
     hik_sync.REVOKED: DOOR_REVOKED,
@@ -130,7 +133,9 @@ async def _counts(db: AsyncSession) -> dict[str, int]:
         "revoked": int(by_status.get(hik_sync.REVOKED, 0)),
         "foreign": int(by_status.get(hik_sync.FOREIGN, 0)),
         "ignored": int(by_status.get(hik_sync.IGNORED, 0)),
-        "pending": int(by_status.get(hik_sync.PENDING, 0)),
+        # «очікують»: owed a write, and the rows the last run found missing
+        # from the portal («ХК-1b» gives a leaver no longer there `absent`).
+        "pending": int(by_status.get(hik_sync.PENDING, 0) + by_status.get(hik_sync.ABSENT, 0)),
         "failed": int(by_status.get(hik_sync.FAILED, 0)),
         "absent": int(by_status.get(hik_sync.ABSENT, 0)),
     }
@@ -163,6 +168,9 @@ async def _failed(db: AsyncSession, ranks: dict[str, int]) -> list[dict[str, Any
             "error": row.last_error or "",
             "attempts": row.attempts,
             "next_attempt_at": _iso(row.next_attempt_at),
+            # Refused by the plan's cap: the card folds these into the cap's
+            # block as names with one «Повторити всіх», not a row each.
+            "cap": _is_cap(row.last_error),
         }
         for row, worker in sorted(rows, key=order)
     ]
@@ -205,7 +213,7 @@ async def _candidates(db: AsyncSession, ranks: dict[str, int]) -> list[dict[str,
 
 
 def _cap(failed: list[dict[str, Any]]) -> dict[str, Any] | None:
-    refused = [entry for entry in failed if _is_cap(entry["error"])]
+    refused = [entry for entry in failed if entry["cap"]]
     if not refused:
         return None
     return {"count": len(refused), "sentence": refused[0]["error"], "pointer": CAP_POINTER}
@@ -243,43 +251,52 @@ async def state(db: AsyncSession) -> dict[str, Any]:
         "failed": failed,
         "cap": _cap(failed),
         "candidates": await _candidates(db, ranks),
-        # Until the read side has told whether a person carries an effective
-        # period, a revoke in «Що буде зроблено» says «спосіб визначить проба».
-        "revoke_way_known": bool(hik_api.REVOKE_WAY_KNOWN),
+        # The department's level as the last run read it, and the line the
+        # card shows when it carries none (amendment I: never picked here).
+        "no_level_line": hik_sync.NO_LEVEL_LINE,
     }
 
 
-# Whether the portal's department carries the level it grants (amendment I):
-# a department item that says so. «ХК-2a»'s catalog read decides it; until then
-# the card picks the level by hand and says which one the department must carry.
-_DEPARTMENT_LEVEL_FIELDS = ("access_level_id", "access_level_name")
+def _department(item: PortalDepartment, level_names: dict[str, str]) -> dict[str, Any]:
+    """A department and the level the portal shows on it (amendment I).
 
-
-def _department(item: HikCatalogItem) -> dict[str, Any]:
+    `level_known` False means the list did not say -- distinct from a
+    department the list shows without a level.
+    """
+    level_id = item.access_level_id if item.carries_level else None
     return {
         "id": item.id,
         "name": item.name,
-        "level_id": getattr(item, "access_level_id", None),
-        "level_name": getattr(item, "access_level_name", None),
+        "level_known": item.level_known,
+        "level_id": level_id,
+        "level_name": (
+            (item.access_level_name or level_names.get(level_id)) if level_id is not None else None
+        ),
     }
 
 
-def _item(item: HikCatalogItem) -> dict[str, Any]:
-    return {"id": item.id, "name": item.name}
+async def _level_names(gateway: HikGateway) -> dict[str, str]:
+    """The levels' names, to word a department's level the list gave only by id.
+    A level list still pending is no names, not a failed card."""
+    try:
+        return {level.id: level.name for level in await gateway.list_access_levels()}
+    except HikContractPending:
+        return {}
 
 
 async def catalog(gateway: HikGateway | None) -> dict[str, Any]:
-    """The portal's departments and access levels, live, for «Оновити з Hik».
+    """The portal's departments, each with its level, live, for «Оновити з Hik».
 
-    Raises `PortalUnavailable` with the card's sentence for every way the read
-    can fail -- no keys, the standby's quarantine, a refused key, a contract
-    still pending, the portal down or refusing.
+    No level picker: the level is the department's (amendment I). Raises
+    `PortalUnavailable` with the card's sentence for every way the read can
+    fail -- no keys, the standby's quarantine, a refused key, a contract still
+    pending, the portal down or refusing.
     """
     if gateway is None:
         raise PortalUnavailable(NO_KEYS_SENTENCE, code="hik_no_keys")
     try:
         departments = await gateway.list_departments()
-        levels = await gateway.list_access_levels()
+        names = await _level_names(gateway)
     except QuarantineRefusalError as e:
         raise PortalUnavailable(QUARANTINE_SENTENCE, code="hik_quarantine") from e
     except HikContractPending as e:
@@ -290,12 +307,7 @@ async def catalog(gateway: HikGateway | None) -> dict[str, Any]:
         raise PortalUnavailable(f"Hik-Connect не відповідає: {e}", code="hik_outage") from e
     except HikRefused as e:
         raise PortalUnavailable(f"Hik-Connect відмовив: {e.message}", code="hik_refused") from e
-    known = {f.name for f in fields(HikCatalogItem)}
-    return {
-        "departments": [_department(d) for d in departments],
-        "levels": [_item(level) for level in levels],
-        "department_levels_known": all(name in known for name in _DEPARTMENT_LEVEL_FIELDS),
-    }
+    return {"departments": [_department(d, names) for d in departments]}
 
 
 def _door_error(error: str | None) -> str:
@@ -309,7 +321,8 @@ async def doors(db: AsyncSession, worker_ids: list[int]) -> dict[int, dict[str, 
     the row last settled, for «активний з …» / «доступ знято …»; `face` what
     the portal said about a face (None when it cannot say); `error` the
     portal's sentence when refused. With the switch off every row reads `off`
-    -- «Прохід: не налаштовано» -- whatever it was when the switch went off.
+    -- «Прохід: синхронізацію вимкнено» -- whatever it was when the switch
+    went off: the portal still opens the door, the ERP only stopped writing.
     """
     if not worker_ids:
         return {}
@@ -332,6 +345,8 @@ async def doors(db: AsyncSession, worker_ids: list[int]) -> dict[int, dict[str, 
         status = _DOOR_OF_STATUS.get(row.status)
         if status is None:
             continue
+        if row.status == hik_sync.PENDING and row.last_error == hik_sync.WAY_UNKNOWN:
+            status = DOOR_REVOKE_WAITING
         if not enabled:
             status = DOOR_OFF
         answer[int(row.worker_id)] = {

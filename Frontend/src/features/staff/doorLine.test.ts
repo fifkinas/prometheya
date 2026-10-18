@@ -40,8 +40,14 @@ describe('doorLine («ХК-3»: the person card’s «Прохід» line)', () 
         );
     });
 
-    it('says the integration is off', () => {
-        expect(doorLine(door({ status: 'off' }))).toBe('Прохід: не налаштовано');
+    it('says the sync is switched off, not that the door is unset', () => {
+        expect(doorLine(door({ status: 'off' }))).toBe('Прохід: синхронізацію вимкнено');
+    });
+
+    it('says a leaver’s door is still open while nobody can word the way to take it', () => {
+        expect(doorLine(door({ status: 'revoke_waiting' }))).toBe(
+            'Прохід: доступ ще не знято — спосіб визначить проба',
+        );
     });
 
     it('draws nothing for a partner, a person with no record, or a state it does not know', () => {

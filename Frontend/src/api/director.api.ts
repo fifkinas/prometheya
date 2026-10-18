@@ -1085,6 +1085,8 @@ export const HikFailedSchema = z.object({
     error: z.string(),
     attempts: z.number(),
     next_attempt_at: z.string().nullable(),
+    // Refused by the plan's cap: drawn inside the cap's block, not as a row.
+    cap: z.boolean(),
 });
 export type HikFailed = z.infer<typeof HikFailedSchema>;
 
@@ -1121,29 +1123,29 @@ export const HikStateSchema = z.object({
     // Amendments B–C: the people the plan's cap refused, and its own sentence.
     cap: z.object({ count: z.number(), sentence: z.string(), pointer: z.string() }).nullable(),
     candidates: z.array(HikCandidateSchema),
-    revoke_way_known: z.boolean(),
+    // The run's own `NO_LEVEL_LINE` with a `{name}` slot, for a department the
+    // last run found without a level (amendment I).
+    no_level_line: z.string(),
     // The PUT alone answers it — «did anything actually move».
     changed: z.boolean().optional(),
 });
 export type HikState = z.infer<typeof HikStateSchema>;
 
 /**
- * The portal's live lists for the pickers. `level_id` on a department is the
- * level the portal carries on it (amendment I: the ERP never grants a level to
- * a person); `department_levels_known` false means the read side cannot tell
- * yet, and the card then asks for the level by hand.
+ * The portal's live departments for the pickers. `level_id` is the level the
+ * portal carries on the department (amendment I: the ERP never grants or picks
+ * a level); `level_known` false means the list did not say whether it has one.
  */
 export const HikCatalogSchema = z.object({
     departments: z.array(
         z.object({
             id: z.string(),
             name: z.string(),
+            level_known: z.boolean(),
             level_id: z.string().nullable(),
             level_name: z.string().nullable(),
         }),
     ),
-    levels: z.array(z.object({ id: z.string(), name: z.string() })),
-    department_levels_known: z.boolean(),
 });
 export type HikCatalog = z.infer<typeof HikCatalogSchema>;
 
@@ -1173,13 +1175,11 @@ export const HikRowAnswerSchema = z.object({
 });
 export type HikRowAnswer = z.infer<typeof HikRowAnswerSchema>;
 
-/** What «Зберегти» on the card sends: the switch and the three picks. */
+/** What «Зберегти» on the card sends: the switch and the two department picks — never a level. */
 export interface HikSettingsChange {
     enabled: boolean;
     department_id: string | null;
     department_name: string | null;
-    access_level_id: string | null;
-    access_level_name: string | null;
     archive_department_id: string | null;
     archive_department_name: string | null;
 }
@@ -1254,7 +1254,7 @@ export const directorApi = {
         return validateStrict(HikStateSchema, res.data, 'director/hik/settings PUT');
     },
 
-    /** «Оновити з Hik»: the portal's departments and levels, read now. */
+    /** «Оновити з Hik»: the portal's departments with their levels, read now. */
     getHikCatalog: async (): Promise<HikCatalog> => {
         const res = await api.get<{ status: string; data: unknown }>(
             '/api/v1/director/hik/catalog',

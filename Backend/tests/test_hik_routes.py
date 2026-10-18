@@ -21,10 +21,19 @@ from sqlalchemy import delete, select, text
 from core import hik_codes
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
+from core.security import Permission
 from core.timeutils import now_kyiv
-from database.models import AdminActionLog, HikPerson, HikSettings, WorkerJournalEntry
+from database.models import (
+    AdminActionLog,
+    HikPerson,
+    HikSettings,
+    Role,
+    RolePermission,
+    WorkerJournalEntry,
+)
 from services import hik_card, hik_sync
 from services.admin_leaderboard import get_leaderboard_data
+from services.hik_types import PortalDepartment
 
 pytestmark = pytest.mark.db
 
@@ -161,6 +170,36 @@ async def test_every_route_is_refused_below_manage_system(client, make_worker, a
         assert response.status_code == 403, (method, url, response.text)
 
 
+async def test_a_rank_five_post_without_manage_system_is_refused_everywhere(
+    db, client, make_worker, auth_cookie
+):
+    """The door is the right, not the rung: a post at the shift lead's rank
+    whose bundle lacks MANAGE_SYSTEM opens none of the card's routes."""
+    code = "post_hk_rank5"
+    db.add(
+        Role(
+            code=code,
+            label_uk="Посада без системи",
+            rank=5,
+            display_order=913,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+            is_post_base=True,
+        )
+    )
+    for right in (Permission.VIEW_ALL_LOGS, Permission.REGISTER_WORKERS):
+        db.add(RolePermission(role_code=code, permission_code=right.value))
+    await db.flush()
+    await refresh_roles(db)
+    person = await make_worker(code)
+
+    for method, url, body in ROUTES:
+        kwargs = {"json": body} if body is not None else {}
+        response = await getattr(client, method)(url, headers=auth_cookie(person), **kwargs)
+        assert response.status_code == 403, (method, url, response.text)
+
+
 async def test_the_shift_lead_holds_the_card(client, make_worker, auth_cookie):
     """Rank 5 holds every right but the programmer's, MANAGE_SYSTEM among them."""
     lead = await make_worker("shift_lead")
@@ -187,7 +226,9 @@ async def test_the_state_without_keys_says_so_and_never_names_a_value(
     assert data["settings"]["enabled"] is False
     assert data["last_report"] is None
     assert data["foreign"] == [] and data["failed"] == [] and data["cap"] is None
-    assert data["revoke_way_known"] is False
+    # The run's own sentence for a department without a level (amendment I).
+    assert data["no_level_line"] == hik_sync.NO_LEVEL_LINE
+    assert "revoke_way_known" not in data, "the way is per person since «ХК-1b»"
 
 
 async def test_the_state_with_keys_reads_present_and_carries_no_value(
@@ -269,8 +310,6 @@ async def test_saving_the_settings_journals_them_under_the_actor_and_starts_a_ru
         "enabled": True,
         "department_id": "dep-1",
         "department_name": "Prometeya",
-        "access_level_id": "lvl-1",
-        "access_level_name": "Prometeya",
         "archive_department_id": " ",
         "archive_department_name": "ignored without an id",
     }
@@ -286,11 +325,31 @@ async def test_saving_the_settings_journals_them_under_the_actor_and_starts_a_ru
     assert await journal(db) == [
         (
             "Директор Тестовий",
-            "Hik-Connect: налаштування — рівень «Prometeya», департамент «Prometeya», "
+            "Hik-Connect: налаштування — департамент «Prometeya», "
             "архів «—», синхронізація увімкнена",
         )
     ]
     assert runs == ["run"]
+
+
+async def test_a_level_sent_with_the_settings_is_never_stored(
+    db, client, auth_cookie, director, runs
+):
+    """Amendment I: the level is the department's, read by every run. A client
+    that still sends one changes nothing about it."""
+    body = {
+        "enabled": False,
+        "department_id": "dep-1",
+        "department_name": "Prometeya",
+        "access_level_id": "lvl-forged",
+        "access_level_name": "Підроблений",
+    }
+
+    response = await client.put(f"{BASE}/settings", headers=auth_cookie(director), json=body)
+
+    assert response.status_code == 200, response.text
+    settings = response.json()["data"]["settings"]
+    assert (settings["access_level_id"], settings["access_level_name"]) == (None, None)
 
 
 async def test_an_unchanged_save_writes_no_line_and_starts_no_run(
@@ -301,8 +360,6 @@ async def test_an_unchanged_save_writes_no_line_and_starts_no_run(
         "enabled": True,
         "department_id": "dep-1",
         "department_name": "Prometeya",
-        "access_level_id": "lvl-1",
-        "access_level_name": "Prometeya",
     }
 
     response = await client.put(f"{BASE}/settings", headers=auth_cookie(director), json=body)
@@ -327,26 +384,60 @@ async def test_an_over_long_id_is_a_sentence_not_a_500(client, auth_cookie, dire
     response = await client.put(
         f"{BASE}/settings",
         headers=auth_cookie(director),
-        json={"enabled": True, "access_level_id": "x" * 65},
+        json={"enabled": True, "department_id": "x" * 65},
     )
 
     assert response.status_code == 422
-    assert response.json()["detail"] == "Ідентифікатор рівня доступу: не довше 64 символів"
+    assert response.json()["detail"] == "Ідентифікатор департаменту: не довше 64 символів"
 
 
 # ---- GET /catalog --------------------------------------------------------------
 
 
 async def test_the_catalog_reads_the_portal(client, auth_cookie, director, portal):
+    portal.departments.append(PortalDepartment("dep-2", "відділ1"))
+
     response = await client.get(f"{BASE}/catalog", headers=auth_cookie(director))
 
     assert response.status_code == 200
     data = response.json()["data"]
-    assert data["departments"] == [
-        {"id": "dep-1", "name": "Prometeya", "level_id": None, "level_name": None}
-    ]
-    assert data["levels"] == [{"id": "lvl-1", "name": "Prometeya"}]
-    assert isinstance(data["department_levels_known"], bool)
+    # Each department with the level the portal shows on it (amendment I);
+    # a department the list says nothing about reads `level_known` false.
+    assert data == {
+        "departments": [
+            {
+                "id": "dep-1",
+                "name": "Prometeya",
+                "level_known": True,
+                "level_id": "lvl-1",
+                "level_name": "Prometeya",
+            },
+            {
+                "id": "dep-9",
+                "name": "Архів",
+                "level_known": True,
+                "level_id": None,
+                "level_name": None,
+            },
+            {
+                "id": "dep-2",
+                "name": "відділ1",
+                "level_known": False,
+                "level_id": None,
+                "level_name": None,
+            },
+        ]
+    }
+
+
+async def test_a_level_given_only_by_id_is_named_from_the_level_list(
+    client, auth_cookie, director, portal
+):
+    portal.departments = [PortalDepartment("dep-1", "Prometeya", "lvl-1", level_known=True)]
+
+    response = await client.get(f"{BASE}/catalog", headers=auth_cookie(director))
+
+    assert response.json()["data"]["departments"][0]["level_name"] == "Prometeya"
 
 
 async def test_the_catalog_without_keys_is_a_503_naming_the_repair(
@@ -476,7 +567,8 @@ async def test_linking_a_stranger_journals_it_under_the_actor(
     assert response.json()["data"] == {
         "id": stranger.id,
         "worker_id": dima.id,
-        "status": "active",
+        # Not «active»: the woken run settles the door (amendment I).
+        "status": "pending",
         "code": "Prs0000002",
         "person_id": "p-2",
     }
@@ -650,3 +742,78 @@ async def test_with_the_switch_off_every_door_reads_off(db, make_worker):
     doors = await _doors(db)
 
     assert doors["Бойко Іван Петрович"]["status"] == "off"
+
+
+# ---- the review's fixes («ХК-3» review, amendment I) ---------------------------
+
+
+async def test_the_preview_says_why_a_leaver_cannot_be_shut_out(
+    db, client, auth_cookie, director, make_worker, monkeypatch
+):
+    """No effective period and no «Архів»: the dry run names the missing way,
+    not silence (the refusal branch of the revoke walk notes it too)."""
+    await switch_on(db)
+    portal = FakeHikGateway(validity=False)
+    monkeypatch.setattr(hik_sync, "gateway_factory", lambda: portal)
+    olena = await make_worker("worker", full_name="Коваленко Олена Петрівна")
+    await db.commit()
+    await hik_sync.reconcile(db, portal)
+    await db.execute(
+        text("UPDATE workers SET archived_at = now() WHERE id = :id"), {"id": olena.id}
+    )
+    await db.commit()
+
+    response = await client.get(f"{BASE}/preview", headers=auth_cookie(director))
+
+    assert response.status_code == 200, response.text
+    revokes = [act["line"] for act in response.json()["data"]["acts"] if act["op"] == "revoke"]
+    assert len(revokes) == 1
+    assert revokes[0].startswith("− Коваленко Олена Петрівна")
+    assert hik_sync.NO_WAY in revokes[0]
+
+
+async def test_a_leaver_waiting_for_the_way_reads_so_and_is_counted_waiting(
+    db, client, auth_cookie, director, make_worker
+):
+    await switch_on(db)
+    leaver = await make_worker("worker", full_name="Гнатюк Олег Іванович")
+    gone = await make_worker("worker", full_name="Мазур Інна Петрівна")
+    await mirror_row(
+        db,
+        worker_id=leaver.id,
+        hik_code=hik_codes.code_for(leaver.id),
+        status="pending",
+        last_error=hik_sync.WAY_UNKNOWN,
+    )
+    await mirror_row(db, worker_id=gone.id, hik_code=hik_codes.code_for(gone.id), status="absent")
+
+    doors = await hik_card.doors(db, [leaver.id])
+    data = (await client.get(f"{BASE}/state", headers=auth_cookie(director))).json()["data"]
+
+    assert doors[leaver.id]["status"] == hik_card.DOOR_REVOKE_WAITING
+    # «очікують»: the pending row and the one the portal no longer holds.
+    assert data["counts"]["pending"] == 2
+
+
+async def test_a_refusal_by_the_cap_is_marked_so_the_card_folds_it(
+    db, client, auth_cookie, director, make_worker
+):
+    await switch_on(db)
+    capped = await make_worker("worker", full_name="Андрієнко Марія Олегівна")
+    other = await make_worker("worker", full_name="Бойко Іван Петрович")
+    for person, error in ((capped, CAP_SENTENCE), (other, "у картці порожнє ім'я")):
+        await mirror_row(
+            db,
+            worker_id=person.id,
+            hik_code=hik_codes.code_for(person.id),
+            status="failed",
+            last_error=error,
+        )
+
+    data = (await client.get(f"{BASE}/state", headers=auth_cookie(director))).json()["data"]
+
+    assert {f["full_name"]: f["cap"] for f in data["failed"]} == {
+        "Андрієнко Марія Олегівна": True,
+        "Бойко Іван Петрович": False,
+    }
+    assert data["cap"]["count"] == 1

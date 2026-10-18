@@ -89,6 +89,18 @@ const FIRST_RUN: HikState = {
             error: CAP,
             attempts: 2,
             next_attempt_at: '2026-10-18T10:03:00+00:00',
+            cap: true,
+        },
+        {
+            id: 302,
+            worker_id: 96,
+            full_name: 'Бойко Олена',
+            code: 'E0000096',
+            person_id: null,
+            error: "у картці порожнє ім'я — нічого надсилати",
+            attempts: 1,
+            next_attempt_at: null,
+            cap: false,
         },
     ],
     cap: { count: 11, sentence: CAP, pointer: POINTER },
@@ -115,7 +127,7 @@ const FIRST_RUN: HikState = {
             spec_order: 3,
         },
     ],
-    revoke_way_known: false,
+    no_level_line: 'підрозділ «{name}» не має рівня доступу — призначте його в порталі',
 };
 
 const state = (overrides: Partial<HikState> = {}): HikState => ({ ...FIRST_RUN, ...overrides });
@@ -149,6 +161,10 @@ describe('HikConnectPanel («ХК-3»)', () => {
         renderPanel();
 
         const counts = await screen.findByLabelText('Лічильники');
+        // The cap's people are names inside its block, not a row each.
+        expect(screen.getByText('Андрієнко Марія Олегівна')).not.toBeNull();
+        expect(screen.getByRole('button', { name: 'Повторити всіх' })).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: 'Повторити' })).toHaveLength(1);
         expect(counts).toHaveTextContent('У штаті105');
         expect(counts).toHaveTextContent('з доступом94');
         expect(counts).toHaveTextContent('помилки11');
@@ -181,7 +197,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         expect(screen.getByText('Звірка неможлива без ключів')).toBeInTheDocument();
     });
 
-    it('requires the level before the settings can be saved', async () => {
+    it('reads the level from the department, never picks it, and never sends one', async () => {
         vi.mocked(directorApi.getHikState).mockResolvedValue(
             state({
                 settings: {
@@ -190,84 +206,99 @@ describe('HikConnectPanel («ХК-3»)', () => {
                     access_level_id: null,
                     access_level_name: null,
                 },
+                last_report: { ...FIRST_RUN.last_report!, state: 'no_level', message: 'x' },
             }),
         );
         vi.mocked(directorApi.getHikCatalog).mockResolvedValue({
             departments: [
-                { id: 'dep-1', name: 'Prometeya', level_id: null, level_name: null },
-                { id: 'dep-9', name: 'Архів', level_id: null, level_name: null },
+                {
+                    id: 'dep-1',
+                    name: 'Prometeya',
+                    level_known: true,
+                    level_id: 'lvl-1',
+                    level_name: 'Prometeya',
+                },
+                {
+                    id: 'dep-2',
+                    name: 'відділ1',
+                    level_known: true,
+                    level_id: null,
+                    level_name: null,
+                },
+                {
+                    id: 'dep-9',
+                    name: 'Архів',
+                    level_known: false,
+                    level_id: null,
+                    level_name: null,
+                },
             ],
-            levels: [{ id: 'lvl-1', name: 'Prometeya' }],
-            department_levels_known: false,
         });
         vi.mocked(directorApi.saveHikSettings).mockResolvedValue(state({ changed: true }));
         renderPanel();
 
+        // The run found the department without a level: its own sentence, named.
         expect(
-            await screen.findByText('Рівень доступу не вибрано — синхронізація нікого не додасть'),
+            await screen.findByText(
+                'підрозділ «Prometeya» не має рівня доступу — призначте його в порталі',
+            ),
         ).toBeInTheDocument();
-        expect(screen.getByRole('switch', { name: /Синхронізація увімкнена/ })).toBeDisabled();
+        // The level is learned only by a run, so the switch is never held for it.
+        expect(screen.getByRole('switch', { name: /Синхронізація увімкнена/ })).toBeEnabled();
 
         await userEvent.click(screen.getByRole('button', { name: 'Змінити налаштування' }));
         const dialog = await screen.findByRole('dialog', { name: 'Налаштування Hik-Connect' });
-        const save = within(dialog).getByRole('button', { name: 'Зберегти налаштування' });
-        expect(save).toBeDisabled();
-        expect(
-            within(dialog).getByText('Оберіть рівень — без нього нікого не буде додано'),
-        ).toBeInTheDocument();
+        expect(within(dialog).queryByLabelText('Рівень доступу')).not.toBeInTheDocument();
 
         await userEvent.click(within(dialog).getByRole('button', { name: 'Оновити з Hik' }));
         await waitFor(() => expect(directorApi.getHikCatalog).toHaveBeenCalledTimes(1));
-        await userEvent.selectOptions(
-            await within(dialog).findByLabelText('Рівень доступу'),
-            'lvl-1',
-        );
+        expect(await within(dialog).findByText('Prometeya', { selector: 'p' })).toBeInTheDocument();
+        await userEvent.selectOptions(within(dialog).getByLabelText('Підрозділ'), 'dep-2');
+        expect(
+            within(dialog).getByText(
+                'підрозділ «відділ1» не має рівня доступу — призначте його в порталі',
+            ),
+        ).toBeInTheDocument();
+        await userEvent.selectOptions(within(dialog).getByLabelText('Підрозділ'), 'dep-1');
         await userEvent.selectOptions(
             within(dialog).getByLabelText('Підрозділ для архівованих'),
             'dep-9',
         );
-        expect(save).toBeEnabled();
-        await userEvent.click(save);
+        await userEvent.click(
+            within(dialog).getByRole('button', { name: 'Зберегти налаштування' }),
+        );
 
         await waitFor(() => expect(directorApi.saveHikSettings).toHaveBeenCalledTimes(1));
         expect(directorApi.saveHikSettings).toHaveBeenCalledWith({
             enabled: false,
             department_id: 'dep-1',
             department_name: 'Prometeya',
-            access_level_id: 'lvl-1',
-            access_level_name: 'Prometeya',
             archive_department_id: 'dep-9',
             archive_department_name: 'Архів',
         });
-        await waitFor(() =>
-            expect(
-                screen.queryByRole('dialog', { name: 'Налаштування Hik-Connect' }),
-            ).not.toBeInTheDocument(),
-        );
         expect(await screen.findByText('Налаштування Hik-Connect збережено')).toBeInTheDocument();
     });
 
-    it('shows the department’s own level, or says the portal must give it one', async () => {
-        vi.mocked(directorApi.getHikCatalog).mockResolvedValue({
-            departments: [
-                { id: 'dep-1', name: 'Prometeya', level_id: 'lvl-1', level_name: 'Prometeya' },
-                { id: 'dep-2', name: 'відділ1', level_id: null, level_name: null },
-            ],
-            levels: [{ id: 'lvl-1', name: 'Prometeya' }],
-            department_levels_known: true,
-        });
+    it('says a level nobody has read yet will be read by the next run', async () => {
+        vi.mocked(directorApi.getHikState).mockResolvedValue(
+            state({
+                settings: { ...FIRST_RUN.settings, access_level_id: null, access_level_name: null },
+                last_report: null,
+            }),
+        );
         renderPanel();
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Змінити налаштування' }));
-        const dialog = await screen.findByRole('dialog', { name: 'Налаштування Hik-Connect' });
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Оновити з Hik' }));
+        expect(await screen.findByText('прочитає найближча звірка')).toBeInTheDocument();
+    });
 
-        expect(await within(dialog).findByText('Prometeya', { selector: 'b' })).toBeInTheDocument();
-        await userEvent.selectOptions(within(dialog).getByLabelText('Підрозділ'), 'dep-2');
+    it('never says «cannot switch on» under a switch that is already on', async () => {
+        vi.mocked(directorApi.getHikState).mockResolvedValue(state({ keys_configured: false }));
+        renderPanel();
+
+        await screen.findByRole('switch', { name: /Синхронізація увімкнена/ });
+        expect(screen.queryByText('Без ключів увімкнути не можна')).not.toBeInTheDocument();
         expect(
-            within(dialog).getByText(
-                'підрозділ «відділ1» не має рівня доступу — призначте його в порталі',
-            ),
+            screen.getByText('Увімкнено, але без ключів звірка не виконується'),
         ).toBeInTheDocument();
     });
 
@@ -295,7 +326,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
         vi.mocked(directorApi.linkHikPerson).mockResolvedValue({
             id: 201,
             worker_id: 4,
-            status: 'active',
+            status: 'pending',
             code: 'Prs0000002',
             person_id: 'p-2',
         });
@@ -320,7 +351,7 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
         await waitFor(() => expect(directorApi.linkHikPerson).toHaveBeenCalledWith(201, 4));
         expect(
-            await screen.findByText("Зв'язано: Кущ Дмитро Олегович ↔ Prs0000002"),
+            await screen.findByText("Зв'язано: Кущ Дмитро Олегович ↔ Prs0000002 — звірку запущено"),
         ).toBeInTheDocument();
     });
 
@@ -362,6 +393,25 @@ describe('HikConnectPanel («ХК-3»)', () => {
 
     it('retries a refused person', async () => {
         vi.mocked(directorApi.retryHikPerson).mockResolvedValue({
+            id: 302,
+            worker_id: 96,
+            status: 'failed',
+            code: 'E0000096',
+            person_id: null,
+        });
+        renderPanel();
+
+        const row = (await screen.findByText('Бойко Олена')).closest('li') as HTMLElement;
+        await userEvent.click(within(row).getByRole('button', { name: 'Повторити' }));
+
+        await waitFor(() => expect(directorApi.retryHikPerson).toHaveBeenCalledWith(302));
+        expect(
+            await screen.findByText('Бойко Олена: повторна спроба — звірку запущено'),
+        ).toBeInTheDocument();
+    });
+
+    it('retries everybody the cap refused with one button', async () => {
+        vi.mocked(directorApi.retryHikPerson).mockResolvedValue({
             id: 301,
             worker_id: 95,
             status: 'failed',
@@ -370,15 +420,58 @@ describe('HikConnectPanel («ХК-3»)', () => {
         });
         renderPanel();
 
-        const row = (await screen.findByText('Андрієнко Марія Олегівна')).closest(
-            'li',
-        ) as HTMLElement;
-        await userEvent.click(within(row).getByRole('button', { name: 'Повторити' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Повторити всіх' }));
 
         await waitFor(() => expect(directorApi.retryHikPerson).toHaveBeenCalledWith(301));
+        expect(directorApi.retryHikPerson).toHaveBeenCalledTimes(1);
         expect(
-            await screen.findByText('Андрієнко Марія Олегівна: повторна спроба — звірку запущено'),
+            await screen.findByText('1 особа: повторна спроба — звірку запущено'),
         ).toBeInTheDocument();
+    });
+
+    it('says the run did not start when the sync is off, naming why', async () => {
+        vi.mocked(directorApi.getHikState).mockResolvedValue(
+            state({ settings: { ...FIRST_RUN.settings, enabled: false } }),
+        );
+        vi.mocked(directorApi.retryHikPerson).mockResolvedValue({
+            id: 302,
+            worker_id: 96,
+            status: 'failed',
+            code: 'E0000096',
+            person_id: null,
+        });
+        renderPanel();
+
+        const row = (await screen.findByText('Бойко Олена')).closest('li') as HTMLElement;
+        await userEvent.click(within(row).getByRole('button', { name: 'Повторити' }));
+
+        expect(
+            await screen.findByText(
+                'Бойко Олена: повторна спроба буде з першою звіркою, але зараз її не запущено — синхронізацію вимкнено',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/звірку запущено$/)).not.toBeInTheDocument();
+    });
+
+    it('lets an ignored person be linked, which undoes the ignore', async () => {
+        vi.mocked(directorApi.getHikState).mockResolvedValue(
+            state({
+                ignored: [
+                    {
+                        id: 207,
+                        code: 'Prs0000007',
+                        person_id: 'p-7',
+                        name: 'Гість Петро',
+                        face: false,
+                    },
+                ],
+            }),
+        );
+        renderPanel();
+
+        const row = (await screen.findByText('Гість Петро')).closest('li') as HTMLElement;
+        expect(within(row).getByRole('button', { name: "Зв'язати з …" })).toBeInTheDocument();
+        expect(within(row).queryByRole('button', { name: 'Ігнорувати' })).not.toBeInTheDocument();
     });
 
     it('lists the dry run by what would happen, revoke way included', async () => {
@@ -422,7 +515,53 @@ describe('HikConnectPanel («ХК-3»)', () => {
         ).toBeInTheDocument();
     });
 
+    it('lists a revoke with no way to take the door, and the reopened', async () => {
+        vi.mocked(directorApi.getHikPreview).mockResolvedValue({
+            report: { ...FIRST_RUN.last_report! },
+            acts: [
+                {
+                    op: 'revoke',
+                    code: 'E0000008',
+                    worker_id: 8,
+                    line: '− Гнатюк Олег (E0000008) → зняти доступ (архівовано; немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи)',
+                },
+                {
+                    op: 'reopened',
+                    code: 'E0000009',
+                    worker_id: 9,
+                    line: '! Мазур Інна (E0000009) → доступ знову відкрито порталом, зняти',
+                },
+            ],
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Що буде зроблено' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Що буде зроблено' });
+
+        expect(await within(dialog).findByText(/немає способу зняти доступ/)).toBeInTheDocument();
+        expect(
+            within(dialog).getByRole('heading', {
+                name: 'Портал знову відкрив доступ — зняти: 1',
+            }),
+        ).toBeInTheDocument();
+    });
+
+    it('names the people still waiting when the dry run has no new acts', async () => {
+        vi.mocked(directorApi.getHikPreview).mockResolvedValue({
+            report: { ...FIRST_RUN.last_report! },
+            acts: [],
+        });
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Що буде зроблено' }));
+
+        expect(
+            await screen.findByText('Нових дій немає; 2 особи чекають наступної спроби'),
+        ).toBeInTheDocument();
+    });
+
     it('says there is nothing to do when the dry run finds nothing', async () => {
+        vi.mocked(directorApi.getHikState).mockResolvedValue(state({ failed: [], cap: null }));
         vi.mocked(directorApi.getHikPreview).mockResolvedValue({
             report: { ...FIRST_RUN.last_report! },
             acts: [],

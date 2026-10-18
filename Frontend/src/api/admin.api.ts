@@ -154,7 +154,7 @@ export const StaffMemberSchema = z.object({
     // makes a replaced photograph win against a month-long immutable cache.
     photo_version: z.number().nullable().optional(),
     // The «Прохід» line («ХК-3»): this person's record in the Hik-Connect
-    // portal, folded to five states by `services/hik_card.doors`. Null for
+    // portal, folded to six states by `services/hik_card.doors`. Null for
     // an outside partner and for a person the mirror has no row for —
     // then the card draws no line at all.
     door: z
