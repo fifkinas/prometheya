@@ -576,6 +576,7 @@ function WorkplaceSection({
 
             <Input
                 label="Примітка"
+                hint="Видно на екрані столу та в телефоні"
                 value={p.note ?? ''}
                 maxLength={WORKPLACE_NOTE_MAX}
                 onChange={(e) => put({ note: e.target.value })}

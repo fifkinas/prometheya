@@ -79,7 +79,10 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
     scheme = [
         item for item in (await canvas_service.load_scheme(db))["items"] if isinstance(item, dict)
     ]
-    rules = day_plan.rules_of(items, scheme)
+    # Somebody archived or hidden since the card was drawn is not on the sheet
+    # at all: he reserves nothing anywhere else either («И-6» review).
+    present = await day_plan.present_people(db, day_plan.named_people(items))
+    rules = day_plan.rules_of(items, scheme, present)
     stubs = [
         item
         for item in items
@@ -95,20 +98,20 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
     roster = (
         (
             await db.execute(
-                select(Worker).where(on_the_books(), on_the_staff(), Worker.is_hidden.is_(False))
+                select(Worker).where(on_the_books(), on_the_staff(), Worker.is_hidden.isnot(True))
             )
         )
         .scalars()
         .all()
     )
     named = {pid for rule in rules.values() for pid in rule.people} | {
-        pid for stub in stubs for pid in stub["payload"].get("people") or []
+        pid for stub in stubs for pid in stub["payload"].get("people") or [] if pid in present
     }
     known = {worker.id: worker for worker in roster}
     missing = named - known.keys()
     if missing:
-        # Named on a card but off the roster since (archived, hidden): the
-        # plan still names him, so the sheet does too.
+        # On the floor but off the picker's roster (not started yet, say): the
+        # plan names him, so the sheet does too.
         for worker in (await db.execute(select(Worker).where(Worker.id.in_(missing)))).scalars():
             known[worker.id] = worker
 
@@ -167,7 +170,7 @@ async def collect(db: AsyncSession, day: date | None, author: Worker) -> Export:
     }
     for stub in stubs:
         payload = stub["payload"]
-        people = [p for p in payload.get("people") or [] if isinstance(p, int)]
+        people = [p for p in payload.get("people") or [] if isinstance(p, int) and p in present]
         posts = [p for p in payload.get("posts") or [] if isinstance(p, str)]
         note = payload.get("note") or ""
         if not (people or posts or note):

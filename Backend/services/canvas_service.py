@@ -198,6 +198,11 @@ HALL_TOO_BIG = (
 BOARD_TOO_BIG = "Дошка завелика: {kb} КБ понад 1 МБ — зменшіть таблиці або тексти."
 NO_SUCH_WORKER = "Працівника з карткою №{worker_id} немає в базі — оновіть сторінку."
 EXTERNAL_WORKER = "{name} — зовнішній партнер, не працівник заводу."
+# A table card naming somebody archived or hidden since, or an id nobody holds.
+# Never the name: the hidden are not named even in a refusal.
+OFF_THE_FLOOR_ON_CARD = (
+    "На картці стола «{label}» є людина, якої немає в списку працівників — приберіть її"
+)
 PERSON_TWICE = "{name} уже на дошці."
 BOARD_TABLE_TWICE = "Стіл «{label}» стоїть на дошці двічі — залиште одну картку."
 BOARD_STUB_TWICE = "Заготовка «{code}» стоїть на дошці двічі — залиште одну картку."
@@ -877,7 +882,7 @@ async def _check_board_tables(
             await db.execute(
                 select(Worker.id, Worker.full_name, Role.is_external)
                 .outerjoin(Role, Role.code == Worker.system_role)
-                .where(Worker.id.in_(people))
+                .where(Worker.id.in_(people), *day_plan.on_the_floor())
             )
         ).all()
         workers = {row.id: row for row in worker_rows}
@@ -887,7 +892,10 @@ async def _check_board_tables(
             for pid in card["payload"]["people"]:
                 person = workers.get(pid)
                 if person is None:
-                    raise ValidationError(NO_SUCH_WORKER.format(worker_id=pid))
+                    # Archived, hidden or never there: one nameless sentence for
+                    # all three, so a save cannot tell a hidden card from no card
+                    # («И-6» review, the stealth rule of N4).
+                    raise ValidationError(OFF_THE_FLOOR_ON_CARD.format(label=label))
                 if person.is_external:
                     raise ValidationError(EXTERNAL_WORKER.format(name=person.full_name))
                 if pid in placed:
@@ -1225,7 +1233,7 @@ async def _plan_saved(
     rule changed are signalled; the station refetches its view on the signal,
     so the plan line and the lock arrive within a couple of seconds.
     """
-    await day_plan.drop_cache()
+    await day_plan.drop_cache(key)
     today = day_plan.day_key(today_kyiv())
     if key != today and (key != PERSONNEL or await _find(db, today) is not None):
         return

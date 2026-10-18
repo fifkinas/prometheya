@@ -21,10 +21,18 @@ box stands in (`zone_of`); the card's rule always wins over the zone's. The
 zone's label is the table's `frame_label`; the board's frame is read only for
 a table no zone holds.
 
+Only people on the floor count («И-6» review, 18.10.2026). A card that still
+names somebody archived or hidden since reads as if he were not on it: he
+reserves nothing and is never named, on the station, the phone or the sheet
+(`present_people`); the save refuses such a card without naming him.
+
 `bind_worker` asks `rule_for` on every seat. The answer is cached in Redis per
-(day, table) for thirty seconds and the whole cache is dropped on every save of
-the board, so a plan edited during the shift reaches the table at once; with
-Redis down the document is read (one JSONB row).
+(day, table) for thirty seconds under a version: `day_plan:ver:<day>` and
+`day_plan:ver:default` are INCRed after every save (the day's own document,
+or the default and the hall's scheme, which reach every day), and the rule
+key carries both, so a read racing a save can only ever write under the
+version the save has already left behind. With Redis down the document is
+read (one JSONB row).
 
 Kept free of `production_service` and `canvas_service` on purpose: the first
 calls this on every bind, the second calls it on every save, and either import
@@ -53,6 +61,10 @@ HALL_KEY = "hall"
 DAY_PREFIX = "personnel_"
 CACHE_PREFIX = "day_plan:"
 CACHE_SECONDS = 30
+VERSION_PREFIX = f"{CACHE_PREFIX}ver:"
+DEFAULT_VERSION = f"{VERSION_PREFIX}default"
+# A day's counter outlives its day by a margin; the default's lives for good.
+DAY_VERSION_SECONDS = 3 * 86_400
 
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -158,9 +170,15 @@ def _zone_words(zone: dict[str, Any] | None) -> tuple[str | None, list[str]]:
 
 
 def rules_of(
-    items: list[dict[str, Any]] | None, scheme: list[dict[str, Any]] | None = None
+    items: list[dict[str, Any]] | None,
+    scheme: list[dict[str, Any]] | None = None,
+    present: set[int] | None = None,
 ) -> dict[int, Rule]:
     """Every table's rule in one document over the scheme, by workplace id.
+
+    `present`, when given, is who of the named people is on the floor: the
+    rest are read as if the card did not name them -- a card left naming
+    nobody falls to its zone like any other («И-6» review).
 
     A table card gives its own rule, labelled with the scheme's zone it stands
     in; a table without a card -- or with a card that says nothing -- in a
@@ -179,7 +197,11 @@ def rules_of(
         workplace_id = payload.get("workplace_id")
         if not isinstance(workplace_id, int):
             continue
-        people = [p for p in payload.get("people") or [] if isinstance(p, int)]
+        people = [
+            p
+            for p in payload.get("people") or []
+            if isinstance(p, int) and (present is None or p in present)
+        ]
         posts = [p for p in payload.get("posts") or [] if isinstance(p, str)]
         box = boxes.get(workplace_id)
         zone = zone_of(scheme, box) if box is not None else None
@@ -239,28 +261,82 @@ async def effective_plan(
     return None, [], scheme
 
 
+def named_people(items: list[dict[str, Any]] | None) -> set[int]:
+    """Every worker id a table card in the document names."""
+    return {
+        pid
+        for item in items or []
+        if isinstance(item, dict) and item.get("kind") == "workplace"
+        for pid in (item.get("payload") or {}).get("people") or []
+        if isinstance(pid, int)
+    }
+
+
+def on_the_floor() -> tuple:
+    """Who a plan may still reserve a table for: not archived, not hidden («И-6» review).
+
+    `isnot(True)`, never `== False` (invariant 4): a legacy NULL is a visible card.
+    """
+    return (Worker.archived_at.is_(None), Worker.is_hidden.isnot(True))
+
+
+async def present_people(db: AsyncSession, ids: set[int]) -> set[int]:
+    """Which of these worker ids are on the floor: the rest reserve nothing and are never named."""
+    if not ids:
+        return set()
+    rows = await db.execute(select(Worker.id).where(Worker.id.in_(ids), *on_the_floor()))
+    return {int(wid) for wid in rows.scalars()}
+
+
 async def rules_for_day(db: AsyncSession, day: date) -> dict[int, Rule]:
     """Every table's rule that day, read from the document (no cache: a list wants them all)."""
     _key, items, scheme = await effective_plan(db, day)
-    return rules_of(items, scheme)
+    return rules_of(items, scheme, await present_people(db, named_people(items)))
 
 
-def _cache_key(day: date, workplace_id: int) -> str:
-    return f"{CACHE_PREFIX}{day.isoformat()}:{workplace_id}"
+def _day_version_key(day: date) -> str:
+    return f"{VERSION_PREFIX}{day.isoformat()}"
+
+
+async def _cache_key(day: date, workplace_id: int) -> str:
+    """The rule's key under the two versions it depends on: the day's own and the default's.
+
+    Raises when Redis cannot answer -- the caller then reads the board.
+    """
+    day_ver, default_ver = (
+        value.decode() if isinstance(value, bytes) else (value or "0")
+        for value in await redis_client.mget([_day_version_key(day), DEFAULT_VERSION])
+    )
+    return f"{CACHE_PREFIX}{day.isoformat()}:{day_ver}.{default_ver}:{workplace_id}"
+
+
+def _cached_rule(cached: str) -> tuple[bool, Rule | None]:
+    """A cached entry read back: (usable, rule). A shape from before a deploy is not usable."""
+    try:
+        data = json.loads(cached)
+        return True, (Rule(**data) if data is not None else None)
+    except (TypeError, ValueError) as exc:
+        logger.warning("[DAY PLAN] A cached rule of an old shape is dropped: %s", exc)
+        return False, None
 
 
 async def rule_for(db: AsyncSession, workplace_id: int, day: date) -> Rule | None:
     """One table's rule that day, or None when the plan has no card for it."""
-    key = _cache_key(day, workplace_id)
     try:
+        key = await _cache_key(day, workplace_id)
         cached = await redis_get_str(key)
     except Exception as exc:
         logger.warning("[DAY PLAN] Cache unavailable, reading the board: %s", exc)
         cached = None
         key = ""
     if cached is not None:
-        data = json.loads(cached)
-        return Rule(**data) if data is not None else None
+        usable, cached_rule = _cached_rule(cached)
+        if usable:
+            return cached_rule
+        try:
+            await redis_client.delete(key)
+        except Exception as exc:
+            logger.warning("[DAY PLAN] Could not drop a stale cached rule: %s", exc)
 
     rule = (await rules_for_day(db, day)).get(workplace_id)
     if key:
@@ -273,18 +349,27 @@ async def rule_for(db: AsyncSession, workplace_id: int, day: date) -> Rule | Non
     return rule
 
 
-async def drop_cache() -> None:
-    """Forget every cached rule. Called after every save of any board document.
+async def drop_cache(key: str | None = None) -> None:
+    """Move the version the cached rules live under. Called after every save, past the commit.
 
-    A save of the default reaches every day that has no document of its own,
-    so the whole cache goes rather than one day's keys.
+    A day's own document moves that day's counter; the default, the hall's
+    scheme or no key at all move the default's, which every day's rule key
+    carries. The old entries are never read again and expire by their TTL.
     """
+    day = day_of(key) if key is not None else None
     try:
-        keys = [key async for key in redis_client.scan_iter(match=f"{CACHE_PREFIX}*")]
-        if keys:
-            await redis_client.delete(*keys)
+        if day is not None:
+            counter = _day_version_key(day)
+            pipe = redis_client.pipeline(transaction=False)
+            pipe.incr(counter)
+            pipe.expire(counter, DAY_VERSION_SECONDS)
+            await pipe.execute()
+        else:
+            await redis_client.incr(DEFAULT_VERSION)
     except Exception as exc:
-        logger.warning("[DAY PLAN] Cache drop failed, rules expire in %ss: %s", CACHE_SECONDS, exc)
+        logger.warning(
+            "[DAY PLAN] Cache version not moved, rules expire in %ss: %s", CACHE_SECONDS, exc
+        )
 
 
 def changed_tables(
@@ -317,11 +402,13 @@ async def plan_block(db: AsyncSession, workplace_id: int, day: date) -> dict[str
         return None
     people: list[dict[str, Any]] = []
     if rule.people:
+        # The name and the photo version, and never the payroll number: the
+        # wall draws initials and the phone the face («И-6» review, 18.10.2026).
         rows = (
             await db.execute(
-                select(Worker.id, Worker.full_name, Worker.unique_code, WorkerPhoto.version)
+                select(Worker.id, Worker.full_name, WorkerPhoto.version)
                 .outerjoin(WorkerPhoto, WorkerPhoto.worker_id == Worker.id)
-                .where(Worker.id.in_(rule.people))
+                .where(Worker.id.in_(rule.people), *on_the_floor())
             )
         ).all()
         by_id = {row.id: row for row in rows}
@@ -333,7 +420,6 @@ async def plan_block(db: AsyncSession, workplace_id: int, day: date) -> dict[str
                 {
                     "worker_id": row.id,
                     "full_name": row.full_name,
-                    "unique_code": row.unique_code,
                     "photo_version": int(row.version) if row.version is not None else None,
                 }
             )

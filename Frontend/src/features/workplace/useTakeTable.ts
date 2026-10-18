@@ -173,9 +173,10 @@ export function useTakeTable({ isMine, onBound }: TakeTableOptions) {
         const now = await readNow(code);
         if (!now) return;
         if (now.occupant === null) bindMutation.mutate({ code, displace: false });
-        // «И-6d»: a table today's plan reserves offers no «Пересісти сюди».
-        // `/bind` answers why with the occupant's name and who can move him,
-        // and that sentence is the one the card shows.
+        // «И-6d»: a table today's plan reserves offers no «Пересісти сюди» of
+        // its own. `/bind` decides: the refusal, with the occupant's name and
+        // who can move him, or — for the person the plan names, at a table an
+        // unnamed one holds («И-6» review) — `occupied`, which opens the dialog.
         else if (!isMine(now.occupant) && now.plan?.reserved)
             bindMutation.mutate({ code, displace: false });
         else if (!isMine(now.occupant)) setAsked({ code, seenId: now.occupant.worker_id });

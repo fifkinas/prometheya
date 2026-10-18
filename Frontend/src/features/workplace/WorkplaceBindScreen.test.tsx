@@ -202,7 +202,6 @@ describe('WorkplaceBindScreen', () => {
                         {
                             worker_id: 77,
                             full_name: 'Іваненко Іван',
-                            unique_code: '077',
                             photo_version: 2,
                         },
                     ],

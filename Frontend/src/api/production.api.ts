@@ -264,14 +264,15 @@ const EventCountsSchema = z.object({
  * Today's plan for one table («И-6d»), from the personnel board: who may sit
  * here by name, or by post, and the card's note. Null for a table anyone may
  * take that carries no note. `reserved` = the plan names people or posts,
- * and then nobody displaces the person at the table by his own scan.
+ * and then nobody displaces the person at the table by his own scan. No
+ * payroll number rides it: the wall draws initials, the phone the face
+ * («И-6» review, 18.10.2026).
  */
 export const TablePlanSchema = z.object({
     people: z.array(
         z.object({
             worker_id: z.number().int(),
             full_name: z.string(),
-            unique_code: z.string().nullable(),
             photo_version: z.number().int().nullable(),
         }),
     ),

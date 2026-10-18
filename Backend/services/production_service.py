@@ -375,6 +375,9 @@ TABLE_RESERVED_OCCUPIED = (
     "Пересадити може керівник зміни — з панелі або з плану на день"
 )
 RESERVED_NOBODY = "іншою людиною"
+# The cabinet's table list («П-10») names nobody the plan reserves a table for;
+# the single table's `/bind` refusal keeps the names («И-6» review).
+TABLE_RESERVED_LIST = "Стіл закріплено за іншою людиною"
 # What «{post}» reads for a card whose post was never filled in. It is not
 # «Без посади» -- the archive's word for somebody who has left; this one is
 # standing at a bench right now, and the gap is the dictionary's to close.
@@ -808,7 +811,11 @@ async def _planned_names(db: AsyncSession, ids: Iterable[int]) -> dict[int, str]
     if not wanted:
         return {}
     rows = (
-        await db.execute(select(Worker.id, Worker.full_name).where(Worker.id.in_(wanted)))
+        await db.execute(
+            select(Worker.id, Worker.full_name).where(
+                Worker.id.in_(wanted), *day_plan.on_the_floor()
+            )
+        )
     ).all()
     return {int(row.id): str(row.full_name) for row in rows}
 
@@ -842,7 +849,14 @@ async def _assert_plan_admits(
         )
     if rule.from_zone:
         return
-    if occupant is not None and occupant.worker_id is not None:
+    # «И-6» review: the refusal guards the plan's own people. A named person
+    # arriving at his table while somebody the plan does not name sits there
+    # takes the ordinary «Пересісти сюди» path with its warning.
+    if (
+        occupant is not None
+        and occupant.worker_id is not None
+        and (occupant.worker_id in rule.people or worker.id not in rule.people)
+    ):
         holder = await db.get(Worker, occupant.worker_id)
         since = to_kyiv(occupant.bound_at)
         raise ConflictError(
@@ -3454,16 +3468,25 @@ async def tables_for(
     }
 
     # «И-6d»: today's plan, read once for the list, through the bind's own rule.
+    # The list names nobody the plan reserves a table for («И-6» review).
     rules = await day_plan.rules_for_day(db, today_kyiv())
-    names = await _planned_names(db, (pid for rule in rules.values() for pid in rule.people))
+
+    def by_plan(workplace: Workplace) -> str | None:
+        rule = rules.get(workplace.id)
+        refusal = plan_refusal(workplace, rule, worker, is_trainee, next_posts, {})
+        if (
+            refusal is not None
+            and rule is not None
+            and rule.people
+            and worker.id not in rule.people
+        ):
+            return TABLE_RESERVED_LIST
+        return refusal
 
     tables = []
     for workplace in workplaces:
         refusal = (
-            table_refusal(workplace, post, is_trainee, next_posts)
-            or plan_refusal(
-                workplace, rules.get(workplace.id), worker, is_trainee, next_posts, names
-            )
+            table_refusal(workplace, post, is_trainee, next_posts) or by_plan(workplace)
             if workplace.is_active
             else INACTIVE_WORKPLACE.format(label=workplace.label_uk)
         )

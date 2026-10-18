@@ -15,6 +15,7 @@ the tables whose rule changed, and only for the document the floor runs on
 today; the table cards' validation; `?day`, `/days`, `/tables` and their door.
 """
 
+import json
 import uuid
 from datetime import date, timedelta
 
@@ -443,7 +444,6 @@ async def test_the_station_reads_the_plan_block(db, make_worker):
             {
                 "worker_id": named.id,
                 "full_name": "Іваненко Іван",
-                "unique_code": named.unique_code,
                 "photo_version": None,
             }
         ],
@@ -487,7 +487,7 @@ async def test_the_cabinet_s_list_refuses_what_the_bind_refuses(db, make_worker)
     )
 
     assert row["may_take"] is False
-    assert "сьогодні закріплено за" in row["refusal"]
+    assert row["refusal"] == production.TABLE_RESERVED_LIST
     assert own["may_take"] is True
 
 
@@ -511,7 +511,8 @@ async def test_a_save_reaches_the_table_at_once_through_the_cache(
     assert put.status_code == 200, put.text
     with pytest.raises(ConflictError):
         await production.bind_worker(db, second, table.code)
-    assert await redis_client.exists(f"day_plan:{today_kyiv().isoformat()}:{table.id}")
+    cached = [key async for key in redis_client.scan_iter(f"day_plan:{today_kyiv().isoformat()}:*")]
+    assert any(key.endswith(f":{table.id}") for key in cached)
 
     again = await client.put(
         BOARD,
@@ -533,6 +534,7 @@ async def test_without_redis_the_rule_is_read_from_the_document(db, make_worker,
         raise ConnectionError("redis is down")
 
     monkeypatch.setattr(day_plan, "redis_get_str", down)
+    monkeypatch.setattr(day_plan.redis_client, "mget", down)
     monkeypatch.setattr(day_plan.redis_client, "set", down)
 
     with pytest.raises(ConflictError):
@@ -705,7 +707,9 @@ async def test_an_unknown_person_or_post_is_refused(client, db, make_worker, aut
     post = await save(client, lead, auth_cookie, [card(table, posts=["no_such_post"])])
 
     assert person.status_code == 422
-    assert person.json()["detail"] == canvas_service.NO_SUCH_WORKER.format(worker_id=10**8)
+    assert person.json()["detail"] == canvas_service.OFF_THE_FLOOR_ON_CARD.format(
+        label=table.label_uk
+    )
     assert post.status_code == 422
     assert post.json()["detail"] == canvas_service.BOARD_UNKNOWN_POST.format(code="no_such_post")
 
@@ -1107,3 +1111,155 @@ async def test_the_refill_drops_the_seat_cache(client, db, make_worker, auth_coo
 
     assert resp.status_code == 200, resp.text
     assert dropped
+
+
+# --------------------------------------------------------------------------
+# The «И-6» review's fixes (18.10.2026)
+# --------------------------------------------------------------------------
+
+
+async def test_a_named_arrival_takes_his_table_from_an_unnamed_occupant(db, make_worker):
+    named = await make_worker("worker")
+    stranger = await make_worker("worker")
+    table = await make_table(db)
+    await production.bind_worker(db, stranger, table.code)
+    await write_plan(db, "personnel", [card(table, people=[named])])
+
+    asked = await production.bind_worker(db, named, table.code)
+    taken = await production.bind_worker(db, named, table.code, True, stranger.id)
+
+    assert asked["result"] == "occupied"
+    assert asked["occupant"]["worker_id"] == stranger.id
+    assert taken["result"] == "bound"
+    assert (await open_binding(db, table)).worker_id == named.id
+
+
+async def test_an_unnamed_scanner_still_meets_the_plan_at_an_occupied_table(db, make_worker):
+    named = await make_worker("worker")
+    first = await make_worker("worker")
+    second = await make_worker("worker")
+    table = await make_table(db)
+    await production.bind_worker(db, first, table.code)
+    await write_plan(db, "personnel", [card(table, people=[named])])
+
+    with pytest.raises(ConflictError) as refused:
+        await production.bind_worker(db, second, table.code)
+
+    assert refused.value.code == "table_reserved"
+
+
+@pytest.mark.parametrize("gone", ["archived", "hidden"])
+async def test_a_planned_person_off_the_floor_reserves_nothing_and_is_not_named(
+    db, make_worker, gone
+):
+    fields = {"archived_at": now_kyiv()} if gone == "archived" else {"is_hidden": True}
+    left = await make_worker("worker", full_name="Пішов Давно", **fields)
+    stranger = await make_worker("worker")
+    table = await make_table(db)
+    await write_plan(db, "personnel", [card(table, people=[left])])
+
+    rule = await day_plan.rule_for(db, table.id, today_kyiv())
+    view = await production.station_view(db, table.code)
+    phone = await production.phone_workplace(db, stranger, table.code)
+    rows = (await production.tables_for(db, stranger, None))["tables"]
+
+    assert rule is not None and not rule.reserved
+    assert view["plan"] is None
+    assert phone["plan"] is None
+    assert next(r for r in rows if r["id"] == table.id)["may_take"] is True
+    assert (await production.bind_worker(db, stranger, table.code))["result"] == "bound"
+
+
+async def test_a_card_left_naming_only_a_leaver_falls_to_its_zone(db, make_worker):
+    left = await make_worker("worker", archived_at=now_kyiv())
+    table = await make_table(db)
+    await write_plan(db, "hall", [zone("Пайка", posts=["solderer"]), on_scheme(table)])
+    await write_plan(db, "personnel", [card(table, people=[left])])
+
+    rule = await day_plan.rule_for(db, table.id, today_kyiv())
+
+    assert rule is not None and rule.from_zone and rule.posts == ["solderer"]
+
+
+async def test_a_card_naming_a_hidden_person_is_refused_without_the_name(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    hidden = await make_worker("worker", full_name="Схований Іван", is_hidden=True)
+    table = await make_table(db)
+
+    resp = await save(client, lead, auth_cookie, [card(table, people=[hidden])])
+
+    assert resp.status_code == 422
+    detail = resp.json()["detail"]
+    assert detail == canvas_service.OFF_THE_FLOOR_ON_CARD.format(label=table.label_uk)
+    assert "Схований" not in detail and str(hidden.id) not in detail
+
+
+async def test_no_payroll_number_reaches_the_station_or_the_phone(db, make_worker):
+    named = await make_worker("worker")
+    table = await make_table(db)
+    await write_plan(db, "personnel", [card(table, people=[named])])
+
+    view = await production.station_view(db, table.code)
+    phone = await production.phone_workplace(db, named, table.code)
+
+    for block in (view["plan"], phone["plan"]):
+        assert block["people"][0]["worker_id"] == named.id
+        assert "unique_code" not in block["people"][0]
+
+
+async def test_the_cabinet_s_list_names_nobody_the_plan_reserves_for(db, make_worker):
+    named = await make_worker("worker", full_name="Названий Петро")
+    stranger = await make_worker("worker")
+    table = await make_table(db)
+    await write_plan(db, "personnel", [card(table, people=[named])])
+
+    rows = (await production.tables_for(db, stranger, None))["tables"]
+    row = next(r for r in rows if r["id"] == table.id)
+
+    assert row["refusal"] == "Стіл закріплено за іншою людиною"
+    with pytest.raises(ConflictError) as refused:
+        await production.bind_worker(db, stranger, table.code)
+    assert "Названий Петро" in refused.value.detail
+
+
+async def test_a_save_moves_the_version_so_a_stale_entry_is_never_read(db, make_worker):
+    first = await make_worker("worker")
+    second = await make_worker("worker")
+    table = await make_table(db)
+    await write_plan(db, "personnel", [card(table, people=[first])])
+    assert (await day_plan.rule_for(db, table.id, today_kyiv())).people == [first.id]
+
+    # The race of the review: a read that began before the save writes the old
+    # rule after it. Under the version the save has left behind, nobody reads it.
+    stale_key = await day_plan._cache_key(today_kyiv(), table.id)
+    await write_plan(db, "personnel", [card(table, people=[second])])
+    await redis_client.set(stale_key, json.dumps({"people": [first.id]}), ex=30)
+
+    assert (await day_plan.rule_for(db, table.id, today_kyiv())).people == [second.id]
+
+
+async def test_a_day_s_own_save_moves_that_day_s_version_only(db):
+    today = today_kyiv()
+    before_today = await day_plan._cache_key(today, 1)
+    before_tomorrow = await day_plan._cache_key(today + timedelta(days=1), 1)
+
+    await day_plan.drop_cache(day_plan.day_key(today))
+
+    assert await day_plan._cache_key(today, 1) != before_today
+    assert await day_plan._cache_key(today + timedelta(days=1), 1) == before_tomorrow
+    assert 0 < await redis_client.ttl(f"day_plan:ver:{today.isoformat()}") <= 3 * 86_400
+
+
+async def test_a_cached_rule_of_an_old_shape_is_dropped_and_the_board_read(db, make_worker):
+    named = await make_worker("worker")
+    table = await make_table(db)
+    await write_plan(db, "personnel", [card(table, people=[named])])
+    key = await day_plan._cache_key(today_kyiv(), table.id)
+    await redis_client.set(key, '{"people": [1], "retired_field": true}', ex=30)
+
+    rule = await day_plan.rule_for(db, table.id, today_kyiv())
+
+    assert rule is not None and rule.people == [named.id]
+    assert await redis_client.get(key) != '{"people": [1], "retired_field": true}'

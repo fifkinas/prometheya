@@ -285,9 +285,7 @@ describe('StationHeader badge', () => {
 /** «И-6d»: today's plan on the wall, and the reserved table's refusal. */
 describe('StationHeader and the day plan', () => {
     const PLAN = {
-        people: [
-            { worker_id: 9, full_name: 'Іваненко Іван', unique_code: '009', photo_version: 3 },
-        ],
+        people: [{ worker_id: 9, full_name: 'Іваненко Іван', photo_version: 3 }],
         posts: [],
         note: 'До обіду',
         frame_label: 'Пайка',
