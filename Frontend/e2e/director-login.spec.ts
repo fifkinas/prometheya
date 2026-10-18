@@ -19,16 +19,21 @@ test('the director signs in with the password and the Telegram step, and the pan
     await loginAsDirector(page, seed);
 
     await page.goto('/control-panel');
-    // Not the promotion screen: the seed left nothing pending.
+    // The panel's first section, not the promotion screen: the seed left
+    // nothing pending.
+    await expect(page.getByRole('heading', { level: 1, name: 'Огляд' })).toBeVisible();
     await expect(page.getByText(/Вас підвищено/)).toBeHidden();
 
-    await page.getByRole('tab', { name: 'Пристрої' }).click();
+    // The sidebar's buttons; a section with something unread is named
+    // «{section}: нове», so the names are matched from the start.
+    const sections = page.getByRole('navigation', { name: 'Розділи панелі' });
+    await sections.getByRole('button', { name: /^Пристрої/ }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Пристрої' })).toBeVisible();
     // The server's card is drawn from the devices answer, so it proves the
     // route let the director through, not only that the tab was clicked.
     await expect(page.getByRole('heading', { name: 'Сервер', exact: true })).toBeVisible();
 
-    await page.getByRole('tab', { name: 'Система' }).click();
+    await sections.getByRole('button', { name: /^Система/ }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Система' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Навантаження сервера' })).toBeVisible();
 });
