@@ -153,25 +153,32 @@ function TraineeDaysField({
         if (valid && days !== saved) onSave(spec, days);
     };
     return (
-        <div className="w-36 shrink-0">
-            <Input
-                inputSize="sm"
-                type="number"
-                inputMode="numeric"
-                min={TRAINEE_DAYS_MIN}
-                max={TRAINEE_DAYS_MAX}
-                step={1}
-                aria-label={`Днів стажування: ${spec.label}`}
-                placeholder="Днів стажування"
-                value={text}
-                disabled={pending || disabled}
-                error={valid ? undefined : `Від ${TRAINEE_DAYS_MIN} до ${TRAINEE_DAYS_MAX}`}
-                onChange={(e) => setText(e.target.value)}
-                onBlur={commit}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter') commit();
-                }}
-            />
+        // The unit stands beside the number: once a value is in the field its
+        // placeholder is gone, and a bare «3» on a row says nothing (the review).
+        <div className="flex shrink-0 items-start gap-2">
+            <div className="w-16">
+                <Input
+                    inputSize="sm"
+                    type="number"
+                    inputMode="numeric"
+                    min={TRAINEE_DAYS_MIN}
+                    max={TRAINEE_DAYS_MAX}
+                    step={1}
+                    aria-label={`Днів стажування: ${spec.label}`}
+                    placeholder="Днів стажування"
+                    value={text}
+                    disabled={pending || disabled}
+                    error={valid ? undefined : `Від ${TRAINEE_DAYS_MIN} до ${TRAINEE_DAYS_MAX}`}
+                    onChange={(e) => setText(e.target.value)}
+                    onBlur={commit}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') commit();
+                    }}
+                />
+            </div>
+            <span aria-hidden="true" className="whitespace-nowrap pt-1.5 text-sm text-ink-muted">
+                {plural(valid ? days : saved, 'день', 'дні', 'днів')} стажування
+            </span>
         </div>
     );
 }

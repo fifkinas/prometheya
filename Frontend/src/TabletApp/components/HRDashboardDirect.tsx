@@ -7,6 +7,9 @@ import { useManagementSession } from '@/features/auth/hooks/useManagementSession
 import HRTab from '@/features/control-panel/sections/HRTab';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
+import TraineePromotionsPanel, {
+    TraineeStagesPanel,
+} from '@/features/control-panel/sections/people/TraineePromotionsPanel';
 import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
@@ -73,6 +76,7 @@ export default function HRDashboardDirect() {
         rank,
         roleLabel,
         permissions,
+        mayEndTrial,
     } = useManagementSession('view_all_logs');
 
     const logout = useLogout();
@@ -97,6 +101,7 @@ export default function HRDashboardDirect() {
         data: dashboardData,
         isLoading: isDataLoading,
         isError,
+        refetch,
     } = useDirectorData(workerCode ?? null, attDate, permissions);
 
     /**
@@ -222,6 +227,21 @@ export default function HRDashboardDirect() {
 
             {active === 'staff' && (
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+                    {/* «Э» (the review of 18.10.2026): HR reaches the trial
+                        questions and «Завершити стажування зараз» here — the
+                        control panel's own two components, not copies. Both
+                        render nothing on a day nobody is interning, and both
+                        sit behind the right their routes ask for. */}
+                    {permissions.includes('register_workers') && (
+                        <>
+                            <TraineePromotionsPanel
+                                workers={dashboardData?.workers ?? []}
+                                loadData={() => void refetch()}
+                                mayEndTrial={mayEndTrial}
+                            />
+                            <TraineeStagesPanel workers={staff} loadData={() => void refetch()} />
+                        </>
+                    )}
                     <RegisterWorkerPanel canSetEmployment={permissions.includes('export_salary')} />
 
                     <Card padding="md" className="min-w-0">

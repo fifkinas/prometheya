@@ -1415,7 +1415,11 @@ after their trial ended.
   at `POST /foreman/trainee-promotions/{id}/resolve`, so a foreman or a senior (rank ≤ 3) gets 403
   `EXTENSION_TABLET_REFUSAL` («Відмова: продовжити стажування на планшеті може груп лідер або
   керівник зміни…»). At the office door the right alone decides: whoever holds `REGISTER_WORKERS`
-  may extend, HR included, because she is the one who keeps the people's dates. «Завершити
+  may extend, HR included (from her own «Штат» too), because she is the one who keeps the
+  people's dates. On both doors the extension then runs `_fail_promotion`'s three refusals
+  (the review of 18.10.2026): nobody extends their own stage («Не можна продовжити стажування
+  самому собі»), `assert_can_manage` refuses a peer or a superior, and a manager's trial is
+  extended only by somebody with supervisor authority. «Завершити
   стажування зараз» exists only at the office — `POST /admin/trainees/{worker_id}/end-stage`,
   `REGISTER_WORKERS` plus `assert_can_manage` on the trainee — and opens the question rather than
   answering it, so the rank rules above still decide who may answer it afterwards.

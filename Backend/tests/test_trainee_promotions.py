@@ -1753,6 +1753,15 @@ class TestTheThirdAnswer:
         await db.commit()
         return foreman, lead, trainee, row
 
+    async def _answered_days_ago(self, db, row_id: int, days: int) -> None:
+        """Moves an answer into the past, so marks can fall on either side of it."""
+        await db.execute(
+            update(TraineePromotion)
+            .where(TraineePromotion.id == row_id)
+            .values(resolved_at=TraineePromotion.resolved_at - timedelta(days=days))
+        )
+        await db.commit()
+
     async def test_extending_closes_the_row_and_keeps_the_post(
         self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
     ):
@@ -1782,7 +1791,7 @@ class TestTheThirdAnswer:
         # And the tablets stop asking.
         assert (await client.get(OPEN, headers=auth_cookie(lead))).json() == []
 
-    async def test_the_next_count_starts_after_the_ended_row_against_the_extension(
+    async def test_the_next_count_starts_on_the_answer_day_against_the_extension(
         self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
     ):
         foreman, lead, trainee, row = await self._ended(db, make_worker, make_post, worked)
@@ -1792,8 +1801,14 @@ class TestTheThirdAnswer:
             headers=auth_cookie(lead),
         )
         assert res.status_code == 200, res.text
+        # The stage ended 20 days ago and the answer came 12 days ago.
+        await self._answered_days_ago(db, row.id, 12)
 
         # The five days that ended the stage are spent: nothing opens tonight.
+        assert await trainee_promotions.open_promotions() == 0
+        # Days marked while the question waited are not the extension's: the
+        # extension counts from the answer (the «Э» review).
+        await worked(foreman, trainee, 4, start=13)
         assert await trainee_promotions.open_promotions() == 0
         await worked(foreman, trainee, 2, start=10)
         assert await trainee_promotions.open_promotions() == 0
@@ -1817,6 +1832,7 @@ class TestTheThirdAnswer:
             json={"outcome": "extended", "extended_days": 2, "extension_reason": "Перша"},
             headers=auth_cookie(lead),
         )
+        await self._answered_days_ago(db, row.id, 10)
         await worked(foreman, trainee, 2, start=5)
         assert await trainee_promotions.open_promotions() == 1
         [second] = await open_rows(db)
@@ -1834,7 +1850,8 @@ class TestTheThirdAnswer:
         assert progress is not None
         assert (progress.days, progress.required) == (0, 4)
         assert progress.reason == "Друга"
-        assert progress.since == second.ended_on
+        # Answered today, so the stage runs from today: «0 з 4».
+        assert progress.since == today_kyiv() - timedelta(days=1)
         closed = (
             (
                 await db.execute(
@@ -1936,3 +1953,91 @@ class TestTheThirdAnswer:
         assert tablet.json()["detail"] == trainee_promotions.EXTENSION_TABLET_REFUSAL
         assert office.status_code == 403
         assert [r.id for r in await open_rows(db)] == [row.id]
+
+
+EXTEND_BODY = {"outcome": "extended", "extended_days": 3, "extension_reason": "Ще тиждень"}
+
+
+class TestWhoMayExtend:
+    """The extension runs the actor guards the other two endings run (the «Э» review).
+
+    Before the fix a group leader extended his own stage and a shift lead's,
+    both answered 200, while «Не пройшов» on that shift lead was a 403: one
+    question with answers that disagreed about who may give them.
+    """
+
+    @pytest.fixture(autouse=True)
+    async def _posts(self, make_post):
+        await make_post("solder_end")
+        await make_post("trial_solderer", is_trainee=True, trainee_next_posts=["solder_end"])
+
+    async def _question(self, db, worker) -> TraineePromotion:
+        row = TraineePromotion(
+            worker_id=worker.id,
+            worker_name=worker.full_name,
+            spec_code="trial_solderer",
+            qualifying_days=5,
+            ended_on=today_kyiv(),
+        )
+        db.add(row)
+        await db.commit()
+        return row
+
+    async def test_nobody_extends_their_own_stage(
+        self, client, db, make_worker, auth_cookie, quiet_telegram
+    ):
+        lead = await make_worker(role="shift_lead", specialization="trial_solderer")
+        row = await self._question(db, lead)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id), json=EXTEND_BODY, headers=auth_cookie(lead)
+        )
+
+        assert res.status_code == 403
+        assert "самому собі" in res.json()["detail"]
+        assert [r.id for r in await open_rows(db)] == [row.id]
+
+    async def test_a_peer_is_refused_on_the_tablet(
+        self, client, db, make_worker, auth_cookie, quiet_telegram
+    ):
+        lead = await make_worker(role="shift_lead")
+        peer = await make_worker(role="shift_lead", specialization="trial_solderer")
+        row = await self._question(db, peer)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id), json=EXTEND_BODY, headers=auth_cookie(lead)
+        )
+
+        assert res.status_code == 403
+        assert [r.id for r in await open_rows(db)] == [row.id]
+
+    async def test_management_is_extended_only_from_the_top_tier(
+        self, client, db, make_worker, auth_cookie, quiet_telegram
+    ):
+        # HR holds REGISTER_WORKERS and outranks a foreman, and still may not
+        # decide about a manager's trial -- the line `_fail_promotion` holds.
+        hr = await make_worker(role="hr")
+        foreman = await make_worker(role="sub_admin", specialization="trial_solderer")
+        row = await self._question(db, foreman)
+
+        res = await client.post(
+            OFFICE_RESOLVE.format(id=row.id), json=EXTEND_BODY, headers=auth_cookie(hr)
+        )
+
+        assert res.status_code == 403
+        assert "керівництву" in res.json()["detail"]
+        assert [r.id for r in await open_rows(db)] == [row.id]
+
+    async def test_the_director_extends_a_shift_lead(
+        self, client, db, make_worker, auth_cookie, quiet_telegram
+    ):
+        director = await make_worker(role="super_admin")
+        lead = await make_worker(role="shift_lead", specialization="trial_solderer")
+        row = await self._question(db, lead)
+
+        res = await client.post(
+            OFFICE_RESOLVE.format(id=row.id), json=EXTEND_BODY, headers=auth_cookie(director)
+        )
+
+        assert res.status_code == 200, res.text
+        assert await open_rows(db) == []

@@ -55,15 +55,23 @@ export function trialCount(days: number, required: number): string {
  * Zero days says so in words («жодного відміченого дня») rather than
  * «день 0», which reads like a counter that broke. After an extension the
  * line names the day it was given and why: «· продовжено 20.10.2026: …».
+ *
+ * `startedOn`, when the card may show it, folds the internship's start into
+ * the same line — «Стажування: з 14.10.2026, день 3 з 5 — …» — so the card
+ * never carries two lines that both begin «Стажування:».
  */
-export function trialLine(progress: TrialProgress): string {
+export function trialLine(progress: TrialProgress, startedOn?: string | null): string {
+    const count = trialCount(progress.days, progress.required);
     if (progress.waiting) {
-        return `Стажування закінчилось (${trialCount(progress.days, progress.required)}) — чекає на рішення`;
+        return startedOn
+            ? `Стажування: з ${formatFullDate(startedOn)}, закінчилось (${count}) — чекає на рішення`
+            : `Стажування закінчилось (${count}) — чекає на рішення`;
     }
+    const lead = startedOn ? `Стажування: з ${formatFullDate(startedOn)}, ` : 'Стажування: ';
     const head =
         progress.days === 0
-            ? `Стажування: 0 з ${progress.required} — жодного відміченого дня`
-            : `Стажування: день ${trialCount(progress.days, progress.required)} — відмічені ${progress.dates.map(dayAndMonth).join(', ')}`;
+            ? `${lead}0 з ${progress.required} — жодного відміченого дня`
+            : `${lead}день ${count} — відмічені ${progress.dates.map(dayAndMonth).join(', ')}`;
     return head + extensionNote(progress);
 }
 

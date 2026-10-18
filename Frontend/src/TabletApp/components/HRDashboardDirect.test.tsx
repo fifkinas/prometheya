@@ -128,6 +128,18 @@ vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({
     ),
 }));
 
+// The control panel's two trial components, stubbed: they are tested where
+// they live, and what belongs here is that HR's «Штат» mounts them (the «Э»
+// review — she had no door to «Завершити стажування зараз»).
+vi.mock('@/features/control-panel/sections/people/TraineePromotionsPanel', () => ({
+    default: ({ workers }: { workers: unknown[] }) => (
+        <div>Питання про стажування: {workers.length}</div>
+    ),
+    TraineeStagesPanel: ({ workers }: { workers: unknown[] }) => (
+        <div>Стажування триває: {workers.length}</div>
+    ),
+}));
+
 // The worker card is real here, not stubbed: what this file is about is
 // whether the roster opens it on the right person and leaves the rest alone.
 vi.mock('@/api/admin.api', () => ({
@@ -195,6 +207,27 @@ describe('HRDashboardDirect', () => {
         expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
         expect(screen.getByText('Пайщик Павло')).toBeInTheDocument();
         expect(screen.getByText('№ 102')).toBeInTheDocument();
+    });
+
+    it('puts the trial questions and the running stages on «Штат»', async () => {
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.getByText('Питання про стажування: 3')).toBeInTheDocument();
+        expect(screen.getByText('Стажування триває: 3')).toBeInTheDocument();
+    });
+
+    it('mounts neither trial panel without register_workers', async () => {
+        session.permissions = ['view_all_logs'];
+        const user = userEvent.setup();
+        renderDashboard();
+
+        await user.click(screen.getByRole('button', { name: 'Штат' }));
+
+        expect(screen.queryByText(/Питання про стажування/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Стажування триває/)).not.toBeInTheDocument();
     });
 
     /**

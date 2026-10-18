@@ -763,10 +763,17 @@ Four more things about it are worth keeping if it is ever touched:
   never «день 0»), the «3 з 5» badge on the tablet's attendance row (also in
   the row button's aria-label, which replaces its content), and «Люди →
   Стажування» (`TraineeStagesPanel`), the list of running stages with
-  «Завершити стажування зараз» per row.
+  «Завершити стажування зараз» per row. HR works from her own shell
+  (`HRDashboardDirect`), so its «Штат» mounts the same two components — the
+  question list and `TraineeStagesPanel` — behind `register_workers`, never
+  copies. On the person's card a running internship's start folds into the
+  trial's line («Стажування: з 14.10.2026, день 3 з 3 — …»): one line opening
+  «Стажування:», not two.
 - **«Днів стажування» in «Довідник посад»** is drawn on trainee posts only and
   saves on blur or Enter, like the rate Select beside it; a number outside
-  1…60 is named under the field («Від 1 до 60») and never sent.
+  1…60 is named under the field («Від 1 до 60») and never sent. The unit
+  («днів стажування») stands beside the number, because once a value is in the
+  field its placeholder is gone.
 
 ## Window-virtualized lists
 

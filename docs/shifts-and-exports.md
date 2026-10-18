@@ -381,7 +381,7 @@ Nothing is stored: changing a post's days moves everybody on it from the next
 read on.
 
 **Where a stage runs.** It starts after the latest CLOSED row's `ended_on` (or
-at the beginning of time) and, while a question is open, ends at that row's
+at the beginning of time; after an extension, on its answer day) and, while a question is open, ends at that row's
 `ended_on` — days worked while nobody answers are not days of it. Its length
 is the latest closed row's `extended_days` when that row is `extended` and the
 person has not started a new internship since; otherwise the post's
@@ -393,9 +393,11 @@ is no weekday logic anywhere.
 unchanged. «Продовжити стажування» (`outcome = 'extended'`, days 1…30 on the
 form — default the post's own — and a required reason ≤ 120) closes the
 question, leaves the post, rate and internship dates alone, and the question
-comes back by itself after the days: the next stage starts at the closed row's
-`ended_on`, so a day marked between the end and the answer already counts
-toward the extension. The tablet offers it at rank ≥ 4 (`may_extend_on_tablet`;
+comes back by itself after the days: the next stage starts on the ANSWER day
+(the later of the closed row's `ended_on` and the answer's Kyiv date − 1, as
+the exclusive start), so «продовжити на N днів» is N marked days from the
+answer — a day marked while the question waited does not count toward it, and
+today, if marked, is day 1 (the review of 18.10.2026). The tablet offers it at rank ≥ 4 (`may_extend_on_tablet`;
 a rank-3 foreman gets 403 «Відмова: продовжити стажування на планшеті може
 груп лідер або керівник зміни…», `EXTENSION_TABLET_REFUSAL`), the office
 behind `register_workers`. Journal

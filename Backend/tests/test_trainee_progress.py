@@ -192,14 +192,16 @@ class TestDayNOfM:
             headers=auth_cookie(lead),
         )
         assert res.status_code == 200, res.text
-        await marked(lead, trainee, 2)
+        # A day marked while the question waited is not the extension's; today,
+        # the answer day, is its first (the «Э» review).
+        await marked(lead, trainee, 2, 0)
         await db.commit()
 
         trial = await _roster_trial(client, auth_cookie, director, trainee.id)
         # «день 1 з 3 · продовжено 18.10.2026: Не встигає»
         assert (trial["days"], trial["required"]) == (1, 3)
-        assert trial["dates"] == [_day(2)]
-        assert trial["since"] == _day(8)
+        assert trial["dates"] == [_day(0)]
+        assert trial["since"] == _day(1)
         assert trial["extended_on"] == today_kyiv().isoformat()
         assert trial["reason"] == "Не встигає"
         assert trial["waiting"] is False

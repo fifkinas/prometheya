@@ -834,6 +834,33 @@ describe('the internship dates on somebody’s card', () => {
         );
     });
 
+    it('folds a running internship into the trial line — one «Стажування:», not two', async () => {
+        renderTab({
+            workers: [
+                dated({
+                    employment_kind: null,
+                    internship_started_on: '2026-10-14',
+                    internship_ended_on: null,
+                    trial: {
+                        days: 3,
+                        required: 3,
+                        dates: ['2026-10-14', '2026-10-15', '2026-10-16'],
+                        since: null,
+                        extended_on: null,
+                        reason: null,
+                        waiting: false,
+                    },
+                }),
+            ],
+        });
+
+        const card = await openCard();
+        expect(card).toHaveTextContent(
+            'Стажування: з 14.10.2026, день 3 з 3 — відмічені 14.10, 15.10, 16.10',
+        );
+        expect(card.textContent?.match(/Стажування:/g)).toHaveLength(1);
+    });
+
     it('names the extension that set the stage', async () => {
         renderTab({
             workers: [

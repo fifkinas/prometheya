@@ -727,6 +727,20 @@ async def _extend_promotion(
     if worker.archived_at is not None:
         raise ConflictError(f"{worker.full_name} вже не працює — продовжувати нічого")
 
+    # The same three refusals `_fail_promotion` runs, on both doors (the «Э»
+    # review): an extension keeps somebody on a trainee rate for N more days,
+    # so it is no smaller a decision about the person than the other two
+    # endings, and one question must not have answers that disagree about who
+    # may give them. Without these a group leader extended his own stage.
+    if worker.id == actor.id:
+        raise ForbiddenError("Не можна продовжити стажування самому собі")
+    assert_can_manage(actor, worker)
+    if worker.system_role in management_roles() and not has_supervisor_authority(actor):
+        raise ForbiddenError(
+            "Відмова: продовжити стажування керівництву можуть лише керівник зміни, "
+            "директор і програміст!"
+        )
+
     promotion.resolved_at = now_kyiv()
     promotion.resolved_by_id = actor.id
     promotion.resolved_by_name = actor.full_name

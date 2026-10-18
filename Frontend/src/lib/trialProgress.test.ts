@@ -57,6 +57,15 @@ describe('trialProgress', () => {
         expect(line).toMatch(/: Мало практики$/);
     });
 
+    it('folds the internship start into the one line', () => {
+        expect(trialLine(progress(), '2026-10-14')).toMatch(
+            /^Стажування: з \d{2}\.\d{2}\.2026, день 3 з 5 — відмічені 13\.10, 14\.10, 16\.10$/,
+        );
+        expect(trialLine(progress({ days: 0, dates: [] }), '2026-10-14')).toMatch(
+            /^Стажування: з .+, 0 з 5 — жодного відміченого дня$/,
+        );
+    });
+
     it('says a finished stage waits for an answer', () => {
         expect(trialLine(progress({ days: 5, waiting: true }))).toBe(
             'Стажування закінчилось (5 з 5) — чекає на рішення',

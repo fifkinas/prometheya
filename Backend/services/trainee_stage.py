@@ -9,7 +9,10 @@ think has finished, and the plant would be told two things.
 A stage, for one person on a trainee post:
 
 - **starts after the latest CLOSED `trainee_promotions` row** (its `ended_on`),
-  or at the beginning of time when there is none. Somebody rehired onto a trial
+  or at the beginning of time when there is none. After an extension it starts
+  on the ANSWER day instead, when that is later: «продовжити на N днів» means N
+  marked days from the answer, so the days marked while the question waited
+  are not counted twice (the «Э» review; today, if marked, is day 1). Somebody rehired onto a trial
   post a year later counts fresh days; somebody whose trial was extended counts
   the days after the stage the extension answered.
 - **ends at the open row's `ended_on`** when a question is waiting -- the stage
@@ -36,7 +39,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import CTE, Select, and_, case, func, or_, select
+from sqlalchemy import CTE, Date, Select, and_, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -46,12 +49,15 @@ from database.models import Attendance, Shift, Specialization, TraineePromotion,
 
 # `trainee_promotions.outcome` for the third answer, as the CHECK spells it.
 OUTCOME_EXTENDED = "extended"
+# The plant's calendar: an answer given at 00:30 Kyiv time is that day's answer.
+KYIV = "Europe/Kyiv"
 
 
 def stage_frame(worker_ids: list[int] | None = None) -> CTE:
     """One row per active person on a trainee post: where their stage runs, and how long.
 
-    `since` is the exclusive start (the latest closed row's `ended_on`), `until`
+    `since` is the exclusive start (the latest closed row's `ended_on`, or the
+    day before an extension's answer when that is later), `until`
     the inclusive end (the open row's `ended_on`), `required` the length. The
     extension columns ride along only when the extension is what sets the
     length, so a screen never prints «продовжено» about a stage it does not
@@ -97,7 +103,16 @@ def stage_frame(worker_ids: list[int] | None = None) -> CTE:
             case((extended, basis.c.extended_days), else_=Specialization.trainee_days).label(
                 "required"
             ),
-            basis.c.ended_on.label("since"),
+            case(
+                (
+                    extended,
+                    func.greatest(
+                        basis.c.ended_on,
+                        cast(func.timezone(KYIV, basis.c.resolved_at), Date) - 1,
+                    ),
+                ),
+                else_=basis.c.ended_on,
+            ).label("since"),
             case((extended, basis.c.resolved_at)).label("extended_at"),
             case((extended, basis.c.extension_reason)).label("extension_reason"),
             waiting.id.label("open_id"),

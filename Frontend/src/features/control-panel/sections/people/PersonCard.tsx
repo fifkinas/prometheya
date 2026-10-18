@@ -194,6 +194,12 @@ export default function PersonCard({
     // The remembered tab may be one this viewer cannot see — «Права» is behind
     // assign_roles — so fall back rather than render an empty card.
     const activeTab: PersonTabId = tabs.some((t) => t.id === storedTab) ? storedTab : 'data';
+    // The running internship's start, when it goes into the trial's own line
+    // (the review of 18.10.2026): two lines both opening «Стажування:» read as two trials.
+    const foldedStart =
+        d.worker.trial && d.employmentKnown && !d.worker.internship_ended_on
+            ? (d.worker.internship_started_on ?? null)
+            : null;
 
     return (
         // `min-w-0`: the card is a grid item, and its automatic minimum is
@@ -259,6 +265,7 @@ export default function PersonCard({
                     {/* Drawn on the same authority as «Оформлення», because the
                         server ships the columns together — see `employmentKnown`. */}
                     {d.employmentKnown &&
+                        !foldedStart &&
                         (() => {
                             const line = internshipLine(
                                 d.worker.internship_started_on,
@@ -268,10 +275,11 @@ export default function PersonCard({
                         })()}
                     {/* «Э-4»: where the trial stands, for every viewer of the
                         card — a count of attendance marks, not an office
-                        column, so it needs no EXPORT_SALARY. */}
+                        column, so it needs no EXPORT_SALARY. A running
+                        internship's start folds into it, one line, not two. */}
                     {d.worker.trial && (
                         <span className="text-xs font-medium text-ink">
-                            {trialLine(d.worker.trial)}
+                            {trialLine(d.worker.trial, foldedStart)}
                         </span>
                     )}
                 </p>
