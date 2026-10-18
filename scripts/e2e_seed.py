@@ -11,9 +11,13 @@ not name `prometheya_e2e` is refused before a single row is written.
 The last line on stdout is `E2E_SEED_JSON <json>`: the workplaces, the battery,
 and one session cookie per person. The cookies are minted the way the two login
 routes mint theirs -- a `worker_sessions` row through `open_session`, then
-`create_session_token` -- because neither real sign-in can be driven from a
-browser on this stack: a worker's is a QR shown on a wall tablet, and a
-manager's second factor is a Telegram message.
+`create_session_token` -- because a worker's real sign-in is a QR shown on a
+wall tablet, which a browser on this stack cannot scan.
+
+The director can also sign in for real («CI-2»): a contact, a password from
+`E2E_ADMIN_PASSWORD` (minted per run by Frontend/e2e/global-setup.ts, never
+written down), and the Telegram step, which this stack delivers to the
+backend's log (`E2E_2FA_TO_LOG`, core/e2e_two_factor.py).
 """
 
 import asyncio
@@ -25,6 +29,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 
 from core.badges import badge_hash, new_badge_code
+from core.passwords import hash_secret, password_too_short
 from core.security import create_session_token, session_expire_minutes
 from core.sessions import open_session
 from database.config import DATABASE_URL, AsyncSessionLocal
@@ -44,7 +49,8 @@ DATABASE_NAME = "prometheya_e2e"
 # key -> (unique_code, full_name, system_role, specialization, tg_chat_id).
 # The admin's chat id is a placeholder: a password + Telegram role is refused
 # without one (`get_current_user`), and this stack has no bot token, so
-# nothing is ever sent to it.
+# nothing is ever sent to it -- the 2FA confirm token addressed to it goes to
+# the backend's log instead («CI-2»).
 PEOPLE = {
     "admin": ("e2e_901", "e2e_Директор Тестовий", "super_admin", None, "1000901"),
     "welder": ("e2e_911", "e2e_Зварник Станційний", "worker", "welder", None),
@@ -91,13 +97,17 @@ WORKPLACES = {
 
 BATTERY_NAME = "e2e_battery"
 
+# The director's contact for the login screen's one field (`/auth/identify`).
+# `.test` is reserved (RFC 2606): nothing can ever be delivered to it.
+ADMIN_EMAIL = "e2e-director@prometheya.test"
+
 
 def fail(message: str) -> int:
     sys.stderr.write(f"[E2E SEED] {message}\n")
     return 1
 
 
-async def seed(kiosk_password: str) -> dict:
+async def seed(kiosk_password: str, admin_password: str) -> dict:
     async with AsyncSessionLocal() as db:
         # MOCK or nothing. The migration seeded these from PRINTER_* in the
         # compose file; a card pointing at a device would mean a flow that
@@ -118,6 +128,21 @@ async def seed(kiosk_password: str) -> dict:
             )
             db.add(person)
             people[key] = person
+
+        # The director in the state the promotion screen leaves a person in once
+        # both steps are done (`set_promotion_password`, «Х-4»): a bcrypt hash,
+        # no legacy pin, no door left open, nothing to force-change -- with the
+        # placeholder chat above as the bound Telegram. `promotion_step` is then
+        # None, so neither the gate nor `get_current_user` stops the cookie
+        # below or a real login. No service sets a password outside a request
+        # (each one spends a ticket or a session); these are its columns.
+        admin = people["admin"]
+        admin.email = ADMIN_EMAIL
+        admin.password_hash = hash_secret(admin_password)
+        admin.pin_code = None
+        admin.first_password_open_until = None
+        admin.password_reset_required = False
+        admin.must_change_password = False
 
         places: dict[str, Workplace] = {}
         for key, (code, kind, label) in WORKPLACES.items():
@@ -183,6 +208,9 @@ async def seed(kiosk_password: str) -> dict:
                 for key, person in people.items()
             },
             "badges": badges,
+            # The password is not here: global-setup minted it and writes it
+            # into the seed file itself, as it does the kiosk one.
+            "admin_contact": ADMIN_EMAIL,
         }
 
 
@@ -192,8 +220,13 @@ def main() -> int:
     kiosk_password = os.getenv("E2E_KIOSK_PASSWORD", "").strip()
     if not kiosk_password:
         return fail("E2E_KIOSK_PASSWORD is empty; run the stack through Frontend/e2e/stack.ts")
+    admin_password = os.getenv("E2E_ADMIN_PASSWORD", "").strip()
+    if not admin_password:
+        return fail("E2E_ADMIN_PASSWORD is empty; run the stack through Frontend/e2e/stack.ts")
+    if too_short := password_too_short(admin_password):
+        return fail(f"E2E_ADMIN_PASSWORD is refused by the password rule: {too_short}")
     try:
-        payload = asyncio.run(seed(kiosk_password))
+        payload = asyncio.run(seed(kiosk_password, admin_password))
     except Exception as exc:  # any failure is a seed that did not happen
         return fail(f"seeding failed: {exc!r}")
     # The one line Frontend/e2e/global-setup.ts reads; ensure_ascii keeps the

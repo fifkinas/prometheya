@@ -48,6 +48,10 @@ export interface Place {
 
 export interface SeedState {
     kiosk_password: string;
+    /** The director's password, minted by global-setup per run («CI-2»). */
+    admin_password: string;
+    /** The director's email, the login screen's one field. */
+    admin_contact: string;
     battery: { id: number; name: string };
     workplaces: Record<
         | 'weld'

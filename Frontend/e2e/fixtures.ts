@@ -1,6 +1,6 @@
 import { devices, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 
-import { BASE_URL, type SeedState } from './stack.ts';
+import { BASE_URL, compose, type SeedState } from './stack.ts';
 
 export { readSeed } from './stack.ts';
 
@@ -38,6 +38,57 @@ export async function desk(browser: Browser, cookie?: string): Promise<Page> {
     });
     if (cookie) await signIn(context, cookie);
     return context.newPage();
+}
+
+/**
+ * Every 2FA confirm token the backend has delivered so far, oldest first.
+ *
+ * The stack has no bot, so under `E2E_2FA_TO_LOG` (core/e2e_two_factor.py) the
+ * backend writes the token Telegram would have carried into its own log, one
+ * `[E2E 2FA] chat=… confirm_token=…` line per login. Reading it takes the
+ * stack's `docker compose logs` — the stack's stand-in for holding the phone.
+ */
+export function confirmTokens(): string[] {
+    const out = compose(['logs', '--no-color', '--no-log-prefix', 'backend'], {}, true);
+    return [...out.matchAll(/\[E2E 2FA\] chat=\S+ confirm_token=([A-Za-z0-9_-]+)/g)].map(
+        (match) => match[1] ?? '',
+    );
+}
+
+/**
+ * Sign in as the seeded director the way a person does («CI-2»): the email on
+ * the one-field screen, the password, then the Telegram step — the confirm
+ * token read from the backend's log and spent on the same
+ * `/foreman/confirm-auth` route the bot's fallback uses. The screen's own poll
+ * then mints the cookie; this returns once the browser holds it.
+ */
+export async function loginAsDirector(page: Page, seed: SeedState): Promise<void> {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Увійти за допомогою email' }).click();
+    await page.getByLabel('Електронна пошта').fill(seed.admin_contact);
+    await page.getByRole('button', { name: 'Далі' }).click();
+
+    const delivered = confirmTokens().length;
+    await page.getByLabel('Пароль або PIN-код').fill(seed.admin_password);
+    await page.getByRole('button', { name: 'Увійти', exact: true }).click();
+    await expect(page.getByText('Натисніть кнопку в Telegram, щоб завершити вхід.')).toBeVisible();
+
+    // The token this login sent, not an older one: the log keeps every run's.
+    let token = '';
+    await expect
+        .poll(() => {
+            token = confirmTokens()[delivered] ?? '';
+            return token;
+        })
+        .not.toBe('');
+    const confirmed = await page.request.post(`/api/v1/foreman/confirm-auth/${token}`);
+    expect(confirmed.status(), await confirmed.text()).toBe(200);
+
+    await expect
+        .poll(async () =>
+            (await page.context().cookies(BASE_URL)).some((c) => c.name === 'worker_code'),
+        )
+        .toBe(true);
 }
 
 /** Open a station in a browser with no kiosk cookie and unlock it the brigadier's way. */

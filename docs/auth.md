@@ -133,6 +133,8 @@ via `refetch`, never by reloading `/`: a reload throws away the scanned
 
 **The two tokens must stay distinct**: when one value did both jobs, an attacker completed both 2FA steps from one machine.
 
+**On the e2e stack only, the confirm token goes to the backend's log instead of Telegram** (`E2E_2FA_TO_LOG`, `core/e2e_two_factor.py`, «CI-2»): the HTTP answer is unchanged, and the backend refuses to start with the switch beside `COOKIE_SECURE=true` or a bot token — `docs/testing.md` «The director signs in for real».
+
 **The confirmation happens inside Telegram, not on a web page.** `send_tg_confirmation` ships two `callback_data` buttons — `tg2fa_ok_{confirm_token}` / `tg2fa_no_{confirm_token}` — handled by `callback_login_2fa` in `auth_bot.py`, which calls `confirm_session` / `deny_session` directly (they touch only Redis). Three things must not be broken:
 
 - **Parse with `split("_", 2)`**. `secrets.token_urlsafe` emits `[A-Za-z0-9_-]`, so the token itself contains underscores; a bare `split("_")[2]` truncates it and every confirmation answers «запит не знайдено».

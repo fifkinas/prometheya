@@ -50,6 +50,12 @@ x-backend-env: &backend-env
   # «С-2»: the plant refuses a run into MOCK; this stack has no Godex and
   # exists to print into one. Never set by deploy.yml.
   PRINT_EMULATION_ALLOWED: "true"
+  # «CI-2»: the 2FA confirm token goes to the backend's log, because this
+  # stack has no bot to send it with -- the director's real login reads it
+  # there (Frontend/e2e/fixtures.ts, `loginAsDirector`). The backend refuses to
+  # start with it beside COOKIE_SECURE=true or a bot token, both true on the
+  # plant (core/e2e_two_factor.py). Never set by docker-compose.yml or deploy.yml.
+  E2E_2FA_TO_LOG: "true"
 
 services:
   db:
@@ -99,6 +105,8 @@ services:
     environment:
       <<: *backend-env
       E2E_KIOSK_PASSWORD: ${E2E_KIOSK_PASSWORD:-}
+      # The director's password («CI-2»), minted per run like the kiosk one.
+      E2E_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:-}
     volumes:
       - ./scripts/e2e_seed.py:/app/e2e_seed.py:ro
     depends_on:

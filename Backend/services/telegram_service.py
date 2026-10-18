@@ -12,7 +12,7 @@ import httpx
 from dotenv import load_dotenv
 from sqlalchemy.future import select
 
-from core import http
+from core import e2e_two_factor, http
 from core.logger import logger
 from core.quarantine import is_quarantined
 from database.config import AsyncSessionLocal
@@ -228,7 +228,13 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
 
     Returns whether Telegram accepted the message: the login flow refuses to
     tell the person «натисніть кнопку в Telegram» over a chat that stayed empty.
+
+    On the e2e stack alone (`E2E_2FA_TO_LOG`, core/e2e_two_factor.py) the
+    token goes to the backend's log instead: that stack has no bot, and the
+    switch refuses to exist wherever one could be.
     """
+    if e2e_two_factor.enabled():
+        return e2e_two_factor.deliver(chat_id, confirm_token)
     return await send_message(
         chat_id,
         "🔒 Запит на вхід у панель бригадира!\n\n"

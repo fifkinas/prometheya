@@ -15,13 +15,18 @@ const MARKER = 'E2E_SEED_JSON ';
  * startup; seeded afterwards, every station would stay open and the unlock
  * screen the flows assert would never appear.
  *
- * Both secrets are minted here per run and never written down: the JWT key
- * the backend and the seed share, and the kiosk password the stations ask for.
+ * The secrets are minted here per run and never written down: the JWT key
+ * the backend and the seed share, the kiosk password the stations ask for,
+ * and the director's password («CI-2») — the last two land in the seed file
+ * the specs read, and die with it in the teardown.
  */
 export default function globalSetup(): void {
     const env = {
         E2E_JWT_SECRET: randomBytes(32).toString('hex'),
         E2E_KIOSK_PASSWORD: `e2e-${randomBytes(4).toString('hex')}`,
+        // Eight characters at least, the floor every person's password keeps
+        // («M2-20k»); the seed refuses a shorter one.
+        E2E_ADMIN_PASSWORD: `e2e-${randomBytes(8).toString('hex')}`,
     };
 
     // A run killed before its teardown leaves its volume behind; start clean.
@@ -43,7 +48,15 @@ export default function globalSetup(): void {
         mkdirSync(path.dirname(STATE_FILE), { recursive: true });
         writeFileSync(
             STATE_FILE,
-            JSON.stringify({ ...seed, kiosk_password: env.E2E_KIOSK_PASSWORD }, null, 2),
+            JSON.stringify(
+                {
+                    ...seed,
+                    kiosk_password: env.E2E_KIOSK_PASSWORD,
+                    admin_password: env.E2E_ADMIN_PASSWORD,
+                },
+                null,
+                2,
+            ),
         );
     } catch (error) {
         // Playwright may not run the teardown after a failed setup, and a

@@ -1,0 +1,34 @@
+import { expect, test } from '@playwright/test';
+
+import { desk, loginAsDirector, readSeed } from './fixtures.ts';
+
+/**
+ * «CI-2»: the director signs in with a password and the Telegram step, and the
+ * control panel opens. Until this spec nothing in CI logged in as management at
+ * all — the flows used the kiosk password and the workers' QR — and the seeded
+ * director had no password, so every reviewer who opened the panel on this
+ * stack met the promotion screen («Х-4») and wrote a hash into the database by
+ * hand.
+ */
+test('the director signs in with the password and the Telegram step, and the panel opens «Пристрої» and «Система»', async ({
+    browser,
+}) => {
+    const seed = readSeed();
+    const page = await desk(browser);
+
+    await loginAsDirector(page, seed);
+
+    await page.goto('/control-panel');
+    // Not the promotion screen: the seed left nothing pending.
+    await expect(page.getByText(/Вас підвищено/)).toBeHidden();
+
+    await page.getByRole('tab', { name: 'Пристрої' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Пристрої' })).toBeVisible();
+    // The server's card is drawn from the devices answer, so it proves the
+    // route let the director through, not only that the tab was clicked.
+    await expect(page.getByRole('heading', { name: 'Сервер', exact: true })).toBeVisible();
+
+    await page.getByRole('tab', { name: 'Система' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Система' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Навантаження сервера' })).toBeVisible();
+});

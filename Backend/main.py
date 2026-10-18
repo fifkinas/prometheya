@@ -38,7 +38,7 @@ from api.routers import (
 from api.routers import (
     print as print_router,
 )
-from core import http
+from core import e2e_two_factor, http
 from core.errors import DomainError
 from core.label_layout_registry import refresh_label_layouts
 from core.log_context import log_context
@@ -70,6 +70,10 @@ init_sentry()
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("[СИСТЕМА] Запуск фонових задач...")
+
+    # «CI-2»: the e2e stack's 2FA delivery. Raises, and so stops the boot, when
+    # the switch is on behind https or beside a bot token -- the plant has both.
+    e2e_two_factor.check_at_startup()
 
     # The schema is prepared by prestart.sh (alembic upgrade head) before the app starts.
     # This used to be Base.metadata.create_all(): it only creates new tables and
