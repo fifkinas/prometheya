@@ -2,7 +2,8 @@
 
 The rule is the owner's, 27.08.2026: **five different days on which the person
 was present for at least an hour**. On the sixth day they are no longer a
-trainee. Not five consecutive days and not «a week» — a trainee who comes in on
+trainee. Since «Э-1» (17.10.2026) the five is the post's own number,
+`specializations.trainee_days`, set in «Довідник посад». Not five consecutive days and not «a week» — a trainee who comes in on
 Monday, Wednesday and Friday has been looked at three times, and that is what
 the plant is counting.
 
@@ -41,10 +42,17 @@ from core.role_registry import DEFAULT_ROLE_CODE, known_role, role_rank
 if TYPE_CHECKING:
     from database.models import Attendance
 
-# Five different days, from the owner's instruction. The sixth day is when the
-# period is over, which is why the job that checks this runs before the shift
-# opens rather than during it.
-QUALIFYING_DAYS = 5
+# Five different days, the owner's instruction of 27.08.2026 -- and since «Э-1»
+# (17.10.2026) only the DEFAULT: every trainee post carries its own number in
+# `specializations.trainee_days`, and the nightly pass reads that column, never
+# this constant. Two readers keep it: the column's server default says the same
+# five, and the HR reminder about the paper status «стажер»
+# (`admin_incomplete.finished_paper_trainees`), which has no post to read a
+# number from -- it asks whether somebody has worked five days here at all.
+DEFAULT_TRAINEE_DAYS = 5
+# The bounds `ck_specializations_trainee_days` holds the column to («Э-1»).
+TRAINEE_DAYS_MIN = 1
+TRAINEE_DAYS_MAX = 60
 
 # «присутствует ≥1 часа» — sixty minutes, counted as hours*60 + minutes so that
 # a mark of «0 год 90 хв» is the hour and a half it plainly is.

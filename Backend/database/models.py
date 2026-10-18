@@ -678,6 +678,15 @@ class Specialization(Base):
     # the service filters what it finds here against the live dictionary.
     trainee_next_posts: Mapped[list[str] | None] = mapped_column(ARRAY(String), nullable=True)
 
+    # How many marked days a trial on this post lasts («Э-1», 17.10.2026) --
+    # read only where `is_trainee` is set. Until a4c7e2f9b318 this was the
+    # constant five for every trainee post. A changed number applies to
+    # everybody on the post from the next nightly pass: the count is derived
+    # from attendance, nothing about it is stored on the person.
+    trainee_days: Mapped[int] = mapped_column(
+        Integer, default=5, server_default="5", nullable=False
+    )
+
     # Which trade a post belongs to («Р-20», 24.09.2026). The trainee picker
     # asks for the group first and the post second, so the group is what makes
     # a list of twenty posts answerable on a tablet. NULL means «nobody has
@@ -714,6 +723,10 @@ class Specialization(Base):
         CheckConstraint(
             "NOT is_group_default OR group_code IS NOT NULL",
             name="ck_specializations_group_default_in_a_group",
+        ),
+        CheckConstraint(
+            "trainee_days BETWEEN 1 AND 60",
+            name="ck_specializations_trainee_days",
         ),
         Index(
             "uq_specializations_group_default",
@@ -4882,6 +4895,11 @@ class TraineePromotion(Base):
     # person with `archive_reason = 'internship_failed'`. NULL while the
     # question is open; message in CONSTRAINT_MESSAGES.
     outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # «Э-2»: the third answer, «Продовжити стажування». The row closes with
+    # `outcome = 'extended'` and the next stage is counted after `ended_on`
+    # against this many marked days instead of the post's `trainee_days`.
+    extended_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extension_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
     __table_args__ = (
         # Resolved means the name, the moment and the result; open means none
@@ -4892,18 +4910,28 @@ class TraineePromotion(Base):
         # closed row). In the schema (invariant 9) because two different
         # writers close these rows, and a half-closed one is a person who is
         # neither promoted nor on anybody's list.
+        # «Э-2» (a4c7e2f9b318): an extended row names no post either, and says
+        # by how many days instead.
         CheckConstraint(
             "(resolved_at IS NULL AND chosen_spec IS NULL AND resolved_by_name IS NULL "
             "    AND outcome IS NULL) "
             "OR (resolved_at IS NOT NULL AND resolved_by_name IS NOT NULL "
-            "    AND (outcome = 'failed' OR chosen_spec IS NOT NULL))",
+            "    AND (outcome = 'failed' "
+            "         OR (outcome = 'extended' AND extended_days IS NOT NULL) "
+            "         OR chosen_spec IS NOT NULL))",
             name="ck_trainee_promotions_resolved",
         ),
         CheckConstraint(
-            "outcome IS NULL OR outcome IN ('promoted', 'failed')",
+            "outcome IS NULL OR outcome IN ('promoted', 'failed', 'extended')",
             name="ck_trainee_promotions_outcome",
         ),
-        CheckConstraint("qualifying_days > 0", name="ck_trainee_promotions_days"),
+        CheckConstraint(
+            "extended_days IS NULL OR extended_days BETWEEN 1 AND 60",
+            name="ck_trainee_promotions_extended_days",
+        ),
+        # Zero is allowed since «Э-3»: «Завершити стажування зараз» may open the
+        # question on somebody with no marked day at all.
+        CheckConstraint("qualifying_days >= 0", name="ck_trainee_promotions_days"),
         # One OPEN row per person, any number of closed ones — a rehire a year
         # later gets a second trial period. Partial, so the rule in the index
         # is exactly the rule; it is also what lets the nightly job insert with

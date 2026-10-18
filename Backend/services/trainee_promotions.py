@@ -35,7 +35,7 @@ through a tablet — `_choices_for` filters every offer through
 
 from typing import Any
 
-from sqlalchemy import Row, Select, and_, delete, func, or_, select
+from sqlalchemy import Row, Select, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,13 +53,11 @@ from core.role_registry import (
 from core.schemas import post_label
 from core.security import permissions_for
 from core.timeutils import now_kyiv, today_kyiv
-from core.trainee_policy import QUALIFYING_DAYS, promotion_refusal, qualifying_mark
+from core.trainee_policy import promotion_refusal
 from core.worker_status import INTERNSHIP_FAILED, INTERNSHIP_FAILED_LABEL
 from database.config import AsyncSessionLocal
 from database.models import (
     AdminActionLog,
-    Attendance,
-    Shift,
     Specialization,
     TraineePromotion,
     Worker,
@@ -72,6 +70,7 @@ from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.self_attendance import follow_post_default
 from services.telegram_service import escape_html, notify_chats
+from services.trainee_stage import OUTCOME_EXTENDED, finished_stages_query, trial_progress
 from services.ws_manager import manager
 
 # The two ways a trial period ends, as `ck_trainee_promotions_outcome` spells
@@ -80,6 +79,22 @@ from services.ws_manager import manager
 # and the person stayed on the trainee rate.
 OUTCOME_PROMOTED = "promoted"
 OUTCOME_FAILED = "failed"
+# The third, since «Э-2» (owner, 17.10.2026): «Продовжити стажування» closes
+# the question and opens a counted extension. `OUTCOME_EXTENDED` itself lives
+# in `services/trainee_stage.py`, which reads it to find the next stage's length.
+
+# «на скільки робочих днів» on both screens -- the plan's 1…30; the column
+# allows 60 (`ck_trainee_promotions_extended_days`) so a later widening of the
+# form is not a migration.
+EXTENSION_MIN_DAYS = 1
+EXTENSION_MAX_DAYS = 30
+# «причина» on the extension and on the early end -- the column's width.
+REASON_MAX_LENGTH = 120
+
+EXTENSION_TABLET_REFUSAL = (
+    "Відмова: продовжити стажування на планшеті може груп лідер або керівник зміни. "
+    "У панелі керування — той, хто реєструє працівників."
+)
 
 # «Р-17», owner 20.09.2026: the end of a trial belongs to «Груп лідер»
 # (rank 4) and «Керівник зміни» (rank 5) — one step above the foreman, who
@@ -148,89 +163,23 @@ def asked_about_trials(actor: Worker) -> bool:
 def _finished_trials_query() -> Select[Any]:
     """Whose trial period has ended, and on which day it ended.
 
-    Two CTEs. The first is every qualifying day for every trainee; the second
-    numbers them oldest-first, and the answer is the row where the number
-    reaches five. Taking the FIFTH day rather than the latest one is what makes
-    `ended_on` mean «the period ended then» — somebody with twenty qualifying
-    days finished their trial fifteen days ago, and a row written tonight has
-    to say so, because that is how long the plant has been paying the low rate
-    to somebody who stopped being a trainee.
+    Since «Э-4» (17.10.2026) the count itself lives in `services/trainee_stage.py`,
+    because three screens print «день N з M» off it and a second copy of the
+    rule there would one day disagree with the night. What the night adds is
+    only the ranking: the stage ends on its `required`-th counted day, not the
+    latest one, and that day is `ended_on` -- somebody with twenty qualifying
+    days on a five-day post finished their trial fifteen days ago, and a row
+    written tonight has to say so, because that is how long the plant has been
+    paying the low rate to somebody who stopped being a trainee.
 
-    Four conditions decide whether a day counts, and each of them is a way of
-    getting this wrong:
-
-    - **the post is a trial post**, by `specializations.is_trainee` rather than
-      by the look of its name.
-    - **the day was worked IN that post.** Attendance stamps the post held on
-      the day (H-2), so a packer of two years moved onto a trial post does not
-      finish it the same night on the strength of days worked as a packer. A
-      NULL stamp is history from before that column and falls back to the live
-      post — the same fallback the salary report makes.
-    - **an hour, at least.** Present-with-zero-hours is what a foreman leaves
-      behind after ticking the roster and filling the times in later; nobody
-      watched anybody work on such a day.
-    - **only days since the previous trial period**, if there was one.
-      Somebody rehired onto a trial post a year later gets a fresh five days,
-      not an instant promotion off the old ones.
-
-    DISTINCT because two foremen may both mark the same person on the same
-    date, in two shift rows: that is one day the person was looked at, and the
-    owner's rule counts days.
+    The conditions on a day are the ones that always held -- a trial post by
+    `specializations.is_trainee`, the day worked IN that post (a NULL stamp
+    falls back to the live post), at least the hour, DISTINCT dates, only days
+    since the previous trial period -- and the length is the post's own
+    `trainee_days` («Э-1») or, after «Продовжити стажування», the extension's
+    `extended_days` («Э-2»).
     """
-    last_trial = (
-        select(func.max(TraineePromotion.ended_on))
-        .where(TraineePromotion.worker_id == Worker.id)
-        .correlate(Worker)
-        .scalar_subquery()
-    )
-    qualifying = (
-        select(Worker.id.label("worker_id"), Shift.date.label("day"))
-        .distinct()
-        .select_from(Worker)
-        .join(
-            Specialization,
-            and_(
-                Specialization.code == Worker.specialization,
-                Specialization.is_trainee.is_(True),
-            ),
-        )
-        .join(
-            Attendance,
-            and_(
-                Attendance.worker_id == Worker.id,
-                qualifying_mark(Attendance),
-                func.coalesce(Attendance.spec_code, Worker.specialization) == Worker.specialization,
-            ),
-        )
-        .join(Shift, Shift.id == Attendance.shift_id)
-        .where(
-            Worker.archived_at.is_(None),
-            # `IS NULL OR >` rather than a COALESCE against a floor date: there
-            # is no honest floor to invent, and invariant 2 keeps `date.min`
-            # out of this codebase for the same reason.
-            or_(last_trial.is_(None), Shift.date > last_trial),
-        )
-        .cte("qualifying")
-    )
-    ranked = select(
-        qualifying.c.worker_id,
-        qualifying.c.day,
-        func.row_number()
-        .over(partition_by=qualifying.c.worker_id, order_by=qualifying.c.day)
-        .label("n"),
-    ).cte("ranked")
-
-    return (
-        select(
-            ranked.c.worker_id,
-            ranked.c.day.label("ended_on"),
-            Worker.full_name,
-            Worker.specialization,
-        )
-        .join(Worker, Worker.id == ranked.c.worker_id)
-        .where(ranked.c.n == QUALIFYING_DAYS)
-        .order_by(ranked.c.day, Worker.full_name)
-    )
+    return finished_stages_query()
 
 
 async def finished_trials(db: AsyncSession) -> list[Row[Any]]:
@@ -451,7 +400,7 @@ async def open_promotions() -> int:
                                 "worker_id": row.worker_id,
                                 "worker_name": row.full_name,
                                 "spec_code": row.specialization,
-                                "qualifying_days": QUALIFYING_DAYS,
+                                "qualifying_days": row.required,
                                 "ended_on": row.ended_on,
                             }
                             for row in finished
@@ -504,12 +453,7 @@ async def _tell_the_foremen(db: AsyncSession, to_ask: list[TraineePromotion]) ->
     """
     if not to_ask:
         return
-    recipients = [
-        person
-        for person in await workers_with_permission(db, Permission.SUBMIT_REPORTS)
-        if asked_about_trials(person)
-    ]
-    chat_ids = await filter_chats(db, "trainee_prompt", recipients)
+    chat_ids = await _trial_audience(db)
     if not chat_ids:
         return
 
@@ -564,6 +508,19 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
         .scalars()
         .all()
     )
+    # «Э-2»: what «на скільки робочих днів» starts on -- the post's own length,
+    # within the form's 1…30.
+    post_days = dict(
+        (
+            await db.execute(
+                select(Specialization.code, Specialization.trainee_days).where(
+                    Specialization.code.in_({p.spec_code for p in rows})
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
     result: list[dict[str, Any]] = []
     for promotion in rows:
         choices = await _choices_for(db, promotion.spec_code)
@@ -578,6 +535,7 @@ async def list_open_promotions(db: AsyncSession) -> list[dict[str, Any]]:
                 "ended_on": promotion.ended_on.isoformat(),
                 "choices": choices,
                 "groups": _groups_of(choices),
+                "extension_default_days": _extension_default(post_days.get(promotion.spec_code)),
             }
         )
     return result
@@ -697,6 +655,204 @@ async def _fail_promotion(
     return worker
 
 
+def _days_word(n: int) -> str:
+    """«день» / «дні» / «днів» after a number -- «продовжено на 3 дні»."""
+    return plural(n, "день", "дні", "днів")
+
+
+def _extended_label(days: int) -> str:
+    return f"продовжено на {days} {_days_word(days)}"
+
+
+def _extension_default(post_days: int | None) -> int:
+    """The post's own length, clamped into the form's 1…30 -- the field's starting value."""
+    return min(max(int(post_days or 5), EXTENSION_MIN_DAYS), EXTENSION_MAX_DAYS)
+
+
+def _clean_reason(reason: str | None) -> str:
+    """The one line both «Продовжити» and «Завершити зараз» require; Ukrainian refusals."""
+    text = " ".join((reason or "").split())
+    if not text:
+        raise ValidationError("Вкажіть причину — вона піде в журнал і в повідомлення")
+    if len(text) > REASON_MAX_LENGTH:
+        raise ValidationError(f"Причина — не довше {REASON_MAX_LENGTH} символів")
+    return text
+
+
+def _clean_extension(days: int | None, reason: str | None) -> tuple[int, str]:
+    if days is None or not EXTENSION_MIN_DAYS <= days <= EXTENSION_MAX_DAYS:
+        raise ValidationError(
+            f"Продовжити можна на {EXTENSION_MIN_DAYS}–{EXTENSION_MAX_DAYS} робочих днів"
+        )
+    return days, _clean_reason(reason)
+
+
+def may_extend_on_tablet(actor: Worker) -> bool:
+    """Whether the TABLET's door may extend a trial («Э-2», decision 7).
+
+    Exactly the people the tablet's question is put to and up --
+    `may_end_a_trial`'s rank -- because the modal is the only place the tablet
+    offers the answer. The office door is REGISTER_WORKERS and needs no rank:
+    whoever answers the question in «Люди» today may extend it there.
+    """
+    return may_end_a_trial(actor)
+
+
+async def _extend_promotion(
+    db: AsyncSession,
+    promotion: TraineePromotion,
+    days: int,
+    reason: str,
+    *,
+    actor: Worker,
+) -> Worker:
+    """«Продовжити стажування»: the question closes, the person stays a trainee. No commit.
+
+    The row closes like the other two answers -- `resolved_at`,
+    `resolved_by_id`, `resolved_by_name` -- with `outcome = 'extended'`, the
+    number of days and the reason, and nothing about the person changes: the
+    post, the rate and the internship dates stay. The next stage is counted by
+    `services/trainee_stage.py` after this row's `ended_on` against
+    `extended_days`, and when it is reached the night opens a new row -- the
+    same question again, which may be extended again (owner, 17.10.2026: no
+    limit; each extension is a row and a journal line).
+    """
+    worker = None
+    if promotion.worker_id is not None:
+        worker = (
+            await db.execute(select(Worker).where(Worker.id == promotion.worker_id))
+        ).scalar_one_or_none()
+    if worker is None:
+        raise NotFoundError("Картку працівника видалено — продовжувати нікому")
+    if worker.archived_at is not None:
+        raise ConflictError(f"{worker.full_name} вже не працює — продовжувати нічого")
+
+    promotion.resolved_at = now_kyiv()
+    promotion.resolved_by_id = actor.id
+    promotion.resolved_by_name = actor.full_name
+    promotion.outcome = OUTCOME_EXTENDED
+    promotion.extended_days = days
+    promotion.extension_reason = reason
+
+    line = f"Стажування {worker.full_name} продовжено на {days} {_days_word(days)}: {reason}"
+    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Посади", description=line))
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="post",
+        details=line,
+    )
+    return worker
+
+
+async def _trial_audience(db: AsyncSession) -> set:
+    """The chats the end of a stage is told to -- the night's own audience («Р-17»)."""
+    recipients = [
+        person
+        for person in await workers_with_permission(db, Permission.SUBMIT_REPORTS)
+        if asked_about_trials(person)
+    ]
+    return await filter_chats(db, "trainee_prompt", recipients)
+
+
+async def _tell_about_extension(
+    db: AsyncSession, name: str, days: int, who: str, reason: str
+) -> None:
+    """One Telegram line to whoever the question is put to: who extended, by how much, why."""
+    chat_ids = await _trial_audience(db)
+    if not chat_ids:
+        return
+    await notify_chats(
+        chat_ids,
+        f"Стажування {escape_html(name)} продовжено на {days} {_days_word(days)} "
+        f"({escape_html(who)}): {escape_html(reason)}",
+    )
+
+
+async def end_stage_now(
+    db: AsyncSession, worker_id: int, reason: str | None, actor: Worker
+) -> dict[str, Any]:
+    """«Завершити стажування зараз» («Э-3»): the question opens today, by hand.
+
+    Office only (REGISTER_WORKERS -- the owner's «в крайних случаях, если HR»):
+    a row with `ended_on` = today and the marked days so far -- zero is allowed,
+    and the screens say «жодного відміченого дня» -- journaled with its reason,
+    told by Telegram and signalled to the tablets exactly as the night's are.
+    Refused while a question is already open: there is one to answer.
+    """
+    clean = _clean_reason(reason)
+    worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
+    if worker is None:
+        raise NotFoundError("Працівника не знайдено")
+    if worker.archived_at is not None:
+        raise ConflictError(f"{worker.full_name} вже не працює — завершувати нічого")
+    assert_can_manage(actor, worker)
+    progress = await trial_progress(db, worker.id)
+    if progress is None:
+        raise ConflictError(f"{worker.full_name} не на стажерській посаді — завершувати нічого")
+    if progress.waiting:
+        raise ConflictError(
+            f"Стажування {worker.full_name} вже закінчилось і чекає на рішення — "
+            "оберіть відповідь у списку «Стажування закінчилось»"
+        )
+
+    # ON CONFLICT against the one-open-row index (invariant 8): the night or a
+    # second office tab opening the same question a moment earlier is a 409,
+    # not a second row.
+    opened = (
+        await db.execute(
+            pg_insert(TraineePromotion)
+            .values(
+                worker_id=worker.id,
+                worker_name=worker.full_name,
+                spec_code=worker.specialization,
+                qualifying_days=progress.days,
+                ended_on=today_kyiv(),
+            )
+            .on_conflict_do_nothing(
+                index_elements=["worker_id"],
+                index_where=TraineePromotion.resolved_at.is_(None),
+            )
+            .returning(TraineePromotion.id)
+        )
+    ).scalar_one_or_none()
+    if opened is None:
+        await db.rollback()
+        raise ConflictError(
+            f"Стажування {worker.full_name} вже чекає на рішення — оновіть сторінку"
+        )
+
+    line = f"Стажування {worker.full_name} завершено достроково ({actor.full_name}): {clean}"
+    db.add(AdminActionLog(admin_name=actor.full_name, action_type="Посади", description=line))
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=actor.full_name,
+        action_type="post",
+        details=line,
+    )
+    await db.commit()
+    logger.info(
+        "[СТАЖУВАННЯ] %s ended %s's stage early after %d day(s)",
+        actor.full_name,
+        worker.full_name,
+        progress.days,
+    )
+
+    row = (
+        await db.execute(select(TraineePromotion).where(TraineePromotion.id == opened))
+    ).scalar_one()
+    await _tell_the_foremen(db, [row])
+    await manager.notify_dashboard("trainees")
+    return {
+        "status": "success",
+        "promotion_id": opened,
+        "worker_name": worker.full_name,
+        "qualifying_days": progress.days,
+    }
+
+
 async def resolve_promotion(
     db: AsyncSession,
     promotion_id: int,
@@ -705,8 +861,13 @@ async def resolve_promotion(
     *,
     outcome: str = OUTCOME_PROMOTED,
     chosen_group: str | None = None,
+    extended_days: int | None = None,
+    extension_reason: str | None = None,
 ) -> dict[str, Any]:
-    """A foreman's answer: this trainee is now that — or did not pass.
+    """A foreman's answer: this trainee is now that — or did not pass — or needs longer.
+
+    The third ending since «Э-2»: `extended` closes the row with the number of
+    days and the reason, and the person stays a trainee (`_extend_promotion`).
 
     Two endings since «К-N16», and the second one is why the column exists: a
     foreman who had watched somebody fail had nothing to press, so the question
@@ -733,12 +894,46 @@ async def resolve_promotion(
     if promotion.resolved_at is not None:
         # A row closed as failed carries no post, so the sentence names the
         # ending instead of printing «» where a post would have been.
-        already = (
-            INTERNSHIP_FAILED_LABEL
-            if promotion.outcome == OUTCOME_FAILED
-            else post_label(promotion.chosen_spec or "")
-        )
+        if promotion.outcome == OUTCOME_FAILED:
+            already = INTERNSHIP_FAILED_LABEL
+        elif promotion.outcome == OUTCOME_EXTENDED:
+            already = _extended_label(promotion.extended_days or 0)
+        else:
+            already = post_label(promotion.chosen_spec or "")
         raise ConflictError(f"Це вже вирішив(ла) {promotion.resolved_by_name}: «{already}»")
+
+    if outcome == OUTCOME_EXTENDED:
+        days, reason = _clean_extension(extended_days, extension_reason)
+        try:
+            worker = await _extend_promotion(db, promotion, days, reason, actor=actor)
+            await db.commit()
+        except NotFoundError:
+            # The same shape as the other two endings: an unanswerable question
+            # must not block a tablet forever.
+            await db.rollback()
+            await db.execute(delete(TraineePromotion).where(TraineePromotion.id == promotion_id))
+            await db.commit()
+            raise NotFoundError("Картку працівника видалено — питання знято") from None
+        except Exception:
+            await db.rollback()
+            raise
+
+        logger.info(
+            "[СТАЖУВАННЯ] %s extended %s by %d day(s)",
+            actor.full_name,
+            promotion.worker_name,
+            days,
+        )
+        await _tell_about_extension(db, worker.full_name, days, actor.full_name, reason)
+        await manager.notify_dashboard("trainees")
+        return {
+            "status": "success",
+            "worker_name": promotion.worker_name,
+            "outcome": OUTCOME_EXTENDED,
+            "chosen_spec": None,
+            "chosen_label": _extended_label(days),
+            "extended_days": days,
+        }
 
     if outcome == OUTCOME_FAILED:
         try:

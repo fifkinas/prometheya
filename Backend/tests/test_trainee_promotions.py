@@ -1671,3 +1671,268 @@ class TestTheRuleOnItsOwn:
             )
             == "Ця посада виведена з ужитку — оберіть чинну"
         )
+
+
+class TestDaysPerPost:
+    """«Э-1», owner 17.10.2026: every trainee post carries its own number of days.
+
+    The constant five went; `specializations.trainee_days` is what the night
+    compares against. The rest of the rule -- an hour, a distinct date, the
+    post stamped on the mark -- is unchanged and pinned above.
+    """
+
+    async def test_a_three_day_post_ends_on_the_third_mark(
+        self, db, make_worker, make_post, worked
+    ):
+        await make_post("trial_short", is_trainee=True, trainee_days=3)
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_short")
+        await worked(foreman, trainee, 2, start=2)
+
+        assert await trainee_promotions.finished_trials(db) == []
+
+        await worked(foreman, trainee, 1, start=1)
+        [finished] = await trainee_promotions.finished_trials(db)
+        assert finished.worker_id == trainee.id
+        assert finished.ended_on == today_kyiv() - timedelta(days=1)
+
+    async def test_a_seven_day_post_does_not_end_on_the_fifth(
+        self, db, make_worker, make_post, worked, job_session, quiet_telegram
+    ):
+        await make_post("trial_long", is_trainee=True, trainee_days=7)
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_long")
+        await worked(foreman, trainee, 5, start=3)
+
+        assert await trainee_promotions.open_promotions() == 0
+
+        await worked(foreman, trainee, 2, start=1)
+        assert await trainee_promotions.open_promotions() == 1
+        [row] = await open_rows(db)
+        # The row says how long the stage was, not the old constant.
+        assert row.qualifying_days == 7
+        assert row.ended_on == today_kyiv() - timedelta(days=1)
+
+    async def test_changing_the_number_moves_everybody_already_on_the_post(
+        self, db, make_worker, make_post, worked
+    ):
+        # Owner rule B2: the days are the person's marks, not a counter, so a
+        # shorter stage ends at once for somebody who already has the days.
+        spec = await make_post("trial_short", is_trainee=True, trainee_days=6)
+        foreman = await make_worker(role="sub_admin")
+        trainee = await make_worker(specialization="trial_short")
+        await worked(foreman, trainee, 4)
+        assert await trainee_promotions.finished_trials(db) == []
+
+        spec.trainee_days = 4
+        await db.flush()
+
+        assert [r.worker_id for r in await trainee_promotions.finished_trials(db)] == [trainee.id]
+
+
+class TestTheThirdAnswer:
+    """«Продовжити стажування» («Э-2»): the question closes, the person stays a trainee.
+
+    The row closes with `outcome = 'extended'`, the number of days and the
+    reason; the next stage counts the marks after that row's `ended_on`
+    against the number, and when it is reached the question comes back --
+    which may be extended again, with no limit.
+    """
+
+    async def _ended(self, db, make_worker, make_post, worked, *, name="Стажер Подовжений"):
+        await make_post("solder_end")
+        await make_post(
+            "trial_solderer", is_trainee=True, trainee_days=5, trainee_next_posts=["solder_end"]
+        )
+        foreman = await make_worker(role="sub_admin")
+        lead = await make_worker(role="shift_lead", tg_chat_id="778002")
+        trainee = await make_worker(specialization="trial_solderer", full_name=name)
+        await worked(foreman, trainee, 5, start=20)
+        await trainee_promotions.open_promotions()
+        [row] = await open_rows(db)
+        await db.commit()
+        return foreman, lead, trainee, row
+
+    async def test_extending_closes_the_row_and_keeps_the_post(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        _, lead, trainee, row = await self._ended(db, make_worker, make_post, worked)
+
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 3, "extension_reason": "Повільно паяє"},
+            headers=auth_cookie(lead),
+        )
+
+        assert res.status_code == 200, res.text
+        assert res.json()["chosen_label"] == "продовжено на 3 дні"
+        db.expunge_all()
+        closed = (
+            await db.execute(select(TraineePromotion).where(TraineePromotion.id == row.id))
+        ).scalar_one()
+        assert closed.outcome == "extended"
+        assert closed.extended_days == 3
+        assert closed.extension_reason == "Повільно паяє"
+        assert closed.resolved_at is not None
+        assert closed.resolved_by_id == lead.id
+        assert closed.resolved_by_name == lead.full_name
+        fresh = (await db.execute(select(Worker).where(Worker.id == trainee.id))).scalar_one()
+        assert fresh.specialization == "trial_solderer"
+        assert fresh.archived_at is None
+        # And the tablets stop asking.
+        assert (await client.get(OPEN, headers=auth_cookie(lead))).json() == []
+
+    async def test_the_next_count_starts_after_the_ended_row_against_the_extension(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, lead, trainee, row = await self._ended(db, make_worker, make_post, worked)
+        res = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 3, "extension_reason": "Ще тиждень"},
+            headers=auth_cookie(lead),
+        )
+        assert res.status_code == 200, res.text
+
+        # The five days that ended the stage are spent: nothing opens tonight.
+        assert await trainee_promotions.open_promotions() == 0
+        await worked(foreman, trainee, 2, start=10)
+        assert await trainee_promotions.open_promotions() == 0
+        # The third mark after the ended stage ends the extension -- three, not five.
+        await worked(foreman, trainee, 1, start=3)
+        assert await trainee_promotions.open_promotions() == 1
+        [again] = await open_rows(db)
+        assert again.id != row.id
+        assert again.qualifying_days == 3
+        assert again.ended_on == today_kyiv() - timedelta(days=3)
+
+    async def test_a_second_extension_is_allowed_and_counts_its_own_number(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        from services.trainee_stage import trial_progress
+
+        foreman, lead, trainee, row = await self._ended(db, make_worker, make_post, worked)
+        hr = await make_worker(role="hr")
+        await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 2, "extension_reason": "Перша"},
+            headers=auth_cookie(lead),
+        )
+        await worked(foreman, trainee, 2, start=5)
+        assert await trainee_promotions.open_promotions() == 1
+        [second] = await open_rows(db)
+        await db.commit()
+
+        res = await client.post(
+            OFFICE_RESOLVE.format(id=second.id),
+            json={"outcome": "extended", "extended_days": 4, "extension_reason": "Друга"},
+            headers=auth_cookie(hr),
+        )
+
+        assert res.status_code == 200, res.text
+        db.expunge_all()
+        progress = await trial_progress(db, trainee.id)
+        assert progress is not None
+        assert (progress.days, progress.required) == (0, 4)
+        assert progress.reason == "Друга"
+        assert progress.since == second.ended_on
+        closed = (
+            (
+                await db.execute(
+                    select(TraineePromotion.outcome).where(TraineePromotion.worker_id == trainee.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert closed == ["extended", "extended"]
+
+    async def test_the_journal_and_telegram_say_who_by_how_much_and_why(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        from database.models import WorkerJournalEntry
+
+        _, lead, trainee, row = await self._ended(
+            db, make_worker, make_post, worked, name="Коваль Ірина"
+        )
+        quiet_telegram.clear()
+
+        await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 5, "extension_reason": "Мало практики"},
+            headers=auth_cookie(lead),
+        )
+
+        line = "Стажування Коваль Ірина продовжено на 5 днів: Мало практики"
+        logged = (
+            (
+                await db.execute(
+                    select(AdminActionLog).where(
+                        AdminActionLog.action_type == "Посади",
+                        AdminActionLog.description == line,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(logged) == 1
+        assert logged[0].admin_name == lead.full_name
+        journal = (
+            (
+                await db.execute(
+                    select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == trainee.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [(e.action_type, e.details) for e in journal] == [("post", line)]
+        [(chat_ids, text)] = quiet_telegram
+        assert lead.tg_chat_id in chat_ids
+        assert text == (
+            f"Стажування Коваль Ірина продовжено на 5 днів ({lead.full_name}): Мало практики"
+        )
+
+    async def test_a_reason_and_a_number_in_range_are_required(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        _, lead, _, row = await self._ended(db, make_worker, make_post, worked)
+
+        no_reason = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 3, "extension_reason": "  "},
+            headers=auth_cookie(lead),
+        )
+        too_long = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 31, "extension_reason": "Так"},
+            headers=auth_cookie(lead),
+        )
+
+        assert no_reason.status_code == 422
+        assert "причину" in no_reason.json()["detail"]
+        assert too_long.status_code == 422
+        assert "1–30" in too_long.json()["detail"]
+        assert [r.id for r in await open_rows(db)] == [row.id]
+
+    async def test_a_foreman_below_the_question_is_refused_on_the_tablet(
+        self, client, db, make_worker, make_post, worked, auth_cookie, job_session, quiet_telegram
+    ):
+        foreman, _, _, row = await self._ended(db, make_worker, make_post, worked)
+        outsider = await make_worker()
+
+        tablet = await client.post(
+            RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 3, "extension_reason": "Так"},
+            headers=auth_cookie(foreman),
+        )
+        office = await client.post(
+            OFFICE_RESOLVE.format(id=row.id),
+            json={"outcome": "extended", "extended_days": 3, "extension_reason": "Так"},
+            headers=auth_cookie(outsider),
+        )
+
+        assert tablet.status_code == 403
+        assert tablet.json()["detail"] == trainee_promotions.EXTENSION_TABLET_REFUSAL
+        assert office.status_code == 403
+        assert [r.id for r in await open_rows(db)] == [row.id]

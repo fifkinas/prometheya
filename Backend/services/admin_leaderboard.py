@@ -19,7 +19,7 @@ from database.models import (
     PrintLog,
     Worker,
 )
-from services import self_attendance
+from services import self_attendance, trainee_stage
 from services.director_analytics import worker_output_totals
 from services.employment_dates import on_the_books, on_the_staff
 from services.photo_service import photo_versions
@@ -181,6 +181,10 @@ async def get_leaderboard_data(
         # the images live in their own table precisely so this query, refetched
         # every two minutes on every management screen, does not carry them.
         photos = await photo_versions(db, [w.id for w in workers])
+        # «Э-4»: «день N з M» for everybody on a trainee post, by the night's
+        # own count (`services/trainee_stage.py`) — two queries for the whole
+        # roster, and the card and the «Стажування» list read it from here.
+        stages = await trainee_stage.progress_of(db)
 
         leaderboard = [
             {
@@ -249,6 +253,10 @@ async def get_leaderboard_data(
                 # instead. Any number is also the cache key: the avatar's URL
                 # carries it, so a replaced photo is a different URL.
                 "photo_version": photos.get(w.id),
+                # Null for everybody not on a trainee post. Not behind the
+                # office gate: it is a count of attendance marks, which every
+                # reader of this roster already sees day by day.
+                "trial": stages[w.id].as_dict() if w.id in stages else None,
                 # Omitted entirely rather than zeroed or nulled: a null
                 # stealth reason reads as «hidden, no paperwork», which is a
                 # real state the dossier distinguishes. The zod block already

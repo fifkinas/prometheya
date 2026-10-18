@@ -30,6 +30,7 @@ from core.role_registry import (
 )
 from core.security import permissions_for
 from core.spec_registry import refresh_specs, slugify_post_code
+from core.trainee_policy import TRAINEE_DAYS_MAX, TRAINEE_DAYS_MIN
 from database.models import (
     AdminActionLog,
     PayRate,
@@ -427,8 +428,14 @@ async def update_specialization_flags(
     current_user: Worker,
     group: GroupEdit = KEEP_GROUP,
     group_default: bool | None = None,
+    trainee_days: int | None = None,
 ):
     """Retire/restore a post, or move it to another rate. Never touches holders (D-5).
+
+    `trainee_days` («Э-1») is the length of a trainee post's stage in marked
+    days; refused on any other post, since nothing reads it there. A change
+    moves everybody already on the post from the next read on -- nothing is
+    stored per person to reset (owner rule B2).
 
     None means "leave unchanged" — the same partial-payload contract as the
     worker profile: an is_retired-only payload must not silently reset the
@@ -453,6 +460,7 @@ async def update_specialization_flags(
         or pay_rate_id is not None
         or not isinstance(group, _KeepGroup)
         or group_default is not None
+        or trainee_days is not None
     )
     if wants_edit:
         # The post's rank is its bundle's, read from the registry -- which
@@ -497,6 +505,26 @@ async def update_specialization_flags(
         changed = True
 
     if await _apply_group_edits(db, spec, group, group_default, current_user):
+        changed = True
+
+    if trainee_days is not None and spec.trainee_days != trainee_days:
+        if not spec.is_trainee:
+            raise ValidationError(
+                f"Посада «{spec.label_uk}» не стажерська — днів стажування в неї немає"
+            )
+        if not TRAINEE_DAYS_MIN <= trainee_days <= TRAINEE_DAYS_MAX:
+            raise ValidationError(f"Днів стажування — від {TRAINEE_DAYS_MIN} до {TRAINEE_DAYS_MAX}")
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Посади",
+                description=(
+                    f"Днів стажування: посада «{spec.label_uk}»: "
+                    f"{spec.trainee_days} → {trainee_days}"
+                ),
+            )
+        )
+        spec.trainee_days = trainee_days
         changed = True
 
     if changed:

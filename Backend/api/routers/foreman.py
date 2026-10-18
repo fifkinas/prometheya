@@ -59,6 +59,7 @@ from services import (
     defect_service,
     foreman_service,
     trainee_promotions,
+    trainee_stage,
     ui_settings,
 )
 from services.admin_authority import has_supervisor_authority
@@ -135,6 +136,10 @@ class WorkerResponse(BaseModel):
     # drops a row flagged false; a row with no flag at all is an older server
     # and is left where it is.
     can_print_for: bool | None = None
+    # «Э-4»: «3 з 5» beside a trainee's name — the counted days of the current
+    # stage and its length, by the night's own count. None off a trainee post.
+    trial_days: int | None = None
+    trial_required: int | None = None
     model_config = {"from_attributes": True}
 
 
@@ -558,6 +563,8 @@ async def get_foreman_workers(
     # which posts that covers («Р-2»). Resolved once here rather than per row —
     # the print route asks the same pair of questions of the same function.
     print_reach, print_posts = await foreman_service.print_reach_of(db, current_user)
+    # And one count for every trainee on it («Э-4»), not one per row.
+    stages = await trainee_stage.progress_of(db, [w.id for w in workers])
     out = []
     for w in workers:
         item = WorkerResponse.model_validate(w)
@@ -572,6 +579,10 @@ async def get_foreman_workers(
         item.can_print_for = foreman_service.may_print_for(
             current_user, w, print_reach, print_posts
         )
+        stage = stages.get(w.id)
+        if stage is not None:
+            item.trial_days = stage.days
+            item.trial_required = stage.required
         out.append(item)
     return out
 
@@ -878,7 +889,10 @@ class ResolvePromotionRequest(BaseModel):
     # «Р-20»: the group picked first. Alone, it ends the trial on the group's
     # «типова посада»; beside a post, the post must be one of the group's.
     chosen_group: str | None = Field(default=None, min_length=1)
-    outcome: Literal["promoted", "failed"] = "promoted"
+    # «Э-2»: «Продовжити стажування», by how many marked days and why.
+    outcome: Literal["promoted", "failed", "extended"] = "promoted"
+    extended_days: int | None = None
+    extension_reason: str | None = Field(default=None, max_length=400)
 
 
 @router.get("/trainee-promotions")
@@ -907,7 +921,11 @@ async def resolve_trainee_promotion(
 
     Or «Не пройшов стажування», which closes the same question the other way:
     the person is archived with that reason and leaves every roster («К-N16»).
+    Or «Продовжити стажування» («Э-2»), which the tablet offers only to the
+    people its question is put to — refused here for anybody below them.
     """
+    if data.outcome == "extended" and not trainee_promotions.may_extend_on_tablet(current_user):
+        raise HTTPException(status_code=403, detail=trainee_promotions.EXTENSION_TABLET_REFUSAL)
     result = await trainee_promotions.resolve_promotion(
         db,
         promotion_id,
@@ -915,6 +933,8 @@ async def resolve_trainee_promotion(
         current_user,
         outcome=data.outcome,
         chosen_group=data.chosen_group,
+        extended_days=data.extended_days,
+        extension_reason=data.extension_reason,
     )
     # The panels learn immediately, like an attendance edit does: a post change
     # moves the person in every roster that orders by «посада» (invariant 28).

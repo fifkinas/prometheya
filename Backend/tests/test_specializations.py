@@ -711,3 +711,70 @@ async def test_the_programmer_post_can_be_assigned_like_any_other(
     assert res.status_code == 200, res.text
     row = (await db.execute(select(Worker).where(Worker.id == worker.id))).scalar_one()
     assert row.specialization == "programmer"
+
+
+async def test_the_days_field_is_a_trainee_posts_alone(client, db, make_worker, auth_cookie):
+    """«Э-1»: «Днів стажування» shows and saves on a trainee post only."""
+    from database.models import AdminActionLog
+
+    director = await make_worker("super_admin")
+    code = f"trial_{uuid.uuid4().hex[:8]}"
+    db.add(Specialization(code=code, label_uk="Стажер днів", is_trainee=True, display_order=881))
+    await db.commit()
+
+    manage = await client.get("/api/v1/admin/specializations/manage", headers=auth_cookie(director))
+    rows = {r["value"]: r for r in manage.json()["data"]}
+    assert (rows[code]["is_trainee"], rows[code]["trainee_days"]) == (True, 5)
+    assert rows["packer"]["is_trainee"] is False
+
+    saved = await client.put(
+        f"/api/v1/admin/specializations/{rows[code]['id']}",
+        json={"trainee_days": 8},
+        headers=auth_cookie(director),
+    )
+    refused = await client.put(
+        f"/api/v1/admin/specializations/{rows['packer']['id']}",
+        json={"trainee_days": 8},
+        headers=auth_cookie(director),
+    )
+    out_of_range = await client.put(
+        f"/api/v1/admin/specializations/{rows[code]['id']}",
+        json={"trainee_days": 61},
+        headers=auth_cookie(director),
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert refused.status_code == 422
+    assert "не стажерська" in refused.json()["detail"]
+    assert out_of_range.status_code == 422
+    assert out_of_range.json()["detail"] == "Днів стажування — від 1 до 60"
+    db.expunge_all()
+    spec = (
+        await db.execute(select(Specialization).where(Specialization.code == code))
+    ).scalar_one()
+    assert spec.trainee_days == 8
+    line = "Днів стажування: посада «Стажер днів»: 5 → 8"
+    assert (
+        await db.execute(select(AdminActionLog).where(AdminActionLog.description == line))
+    ).scalar_one_or_none() is not None
+
+
+async def test_the_schema_holds_the_days_to_one_through_sixty(db):
+    """The CHECK, and the sentence `CONSTRAINT_MESSAGES` turns it into."""
+    from sqlalchemy.exc import IntegrityError
+
+    from main import CONSTRAINT_MESSAGES
+
+    assert CONSTRAINT_MESSAGES["ck_specializations_trainee_days"] == "Днів стажування — від 1 до 60"
+    db.add(
+        Specialization(
+            code=f"trial_{uuid.uuid4().hex[:8]}",
+            label_uk="Стажер нуль",
+            is_trainee=True,
+            trainee_days=0,
+            display_order=882,
+        )
+    )
+    with pytest.raises(IntegrityError, match="ck_specializations_trainee_days"):
+        await db.flush()
+    await db.rollback()

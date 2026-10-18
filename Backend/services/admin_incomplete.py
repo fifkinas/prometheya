@@ -44,7 +44,7 @@ from typing import cast
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.trainee_policy import QUALIFYING_DAYS, qualifying_mark
+from core.trainee_policy import DEFAULT_TRAINEE_DAYS, qualifying_mark
 from database.models import Attendance, Shift, Worker
 from services.admin_authority import can_manage
 from services.employment_dates import on_the_books, on_the_staff
@@ -185,7 +185,7 @@ async def finished_paper_trainees(db: AsyncSession, current_user: Worker) -> lis
         .join(Shift, Shift.id == Attendance.shift_id)
         .where(qualifying_mark(Attendance))
         .group_by(Attendance.worker_id)
-        .having(func.count(func.distinct(Shift.date)) >= QUALIFYING_DAYS)
+        .having(func.count(func.distinct(Shift.date)) >= DEFAULT_TRAINEE_DAYS)
         .subquery()
     )
     found = (

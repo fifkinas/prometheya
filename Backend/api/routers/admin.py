@@ -193,6 +193,9 @@ class SpecializationUpdate(BaseModel):
     # null clears it — read off `model_fields_set`, like the section list.
     group_code: str | None = Field(default=None, max_length=16)
     is_group_default: bool | None = None
+    # «Э-1»: a trainee post's stage length in marked days. The bounds are the
+    # service's (and the CHECK's), so a wrong number is a Ukrainian sentence.
+    trainee_days: int | None = None
 
 
 class PostRightsUpdate(BaseModel):
@@ -327,6 +330,9 @@ async def list_specializations_for_management(
                 # falls back to it when only the group is chosen.
                 "group_code": row.group_code,
                 "is_group_default": bool(row.is_group_default),
+                # «Э-1»: the field «Днів стажування» shows on a trainee post only.
+                "is_trainee": bool(row.is_trainee),
+                "trainee_days": row.trainee_days,
                 # «Р-16»: whether THIS viewer may change the row at all -- the
                 # ladder, answered by the server so the client never keeps a
                 # second copy of it.
@@ -928,6 +934,7 @@ async def update_specialization(
             data.group_code if "group_code" in data.model_fields_set else admin_posts.KEEP_GROUP
         ),
         group_default=data.is_group_default,
+        trainee_days=data.trainee_days,
     )
     return {"status": "success"}
 
@@ -1802,7 +1809,18 @@ class AdminResolvePromotion(BaseModel):
     chosen_spec: str | None = Field(default=None, min_length=1)
     # «Р-20»: the group picked first — the tablet's rule, one list, two doors.
     chosen_group: str | None = Field(default=None, min_length=1)
-    outcome: Literal["promoted", "failed"] = "promoted"
+    # «Э-2»: the third answer, «Продовжити стажування» — by how many marked
+    # days and why. Bounds and the required reason are the service's, so the
+    # refusal is a Ukrainian sentence rather than a 422 about a field.
+    outcome: Literal["promoted", "failed", "extended"] = "promoted"
+    extended_days: int | None = None
+    extension_reason: str | None = Field(default=None, max_length=400)
+
+
+class AdminEndStage(BaseModel):
+    # «Э-3»: the one line «Завершити стажування зараз» requires; the service
+    # trims it and holds it to the column's 120.
+    reason: str | None = Field(default=None, max_length=400)
 
 
 @router.get("/trainee-promotions")
@@ -1843,10 +1861,30 @@ async def admin_resolve_trainee_promotion(
         current_user,
         outcome=data.outcome,
         chosen_group=data.chosen_group,
+        extended_days=data.extended_days,
+        extension_reason=data.extension_reason,
     )
     # Same signal the foreman route sends: a post change moves the person in
     # every roster ordered by «посада» (invariant 28). A failed trial moves
     # them further still — out of every roster, into the archive.
+    await manager.notify_dashboard("worker_updated")
+    return result
+
+
+@router.post("/trainees/{worker_id}/end-stage")
+async def admin_end_trainee_stage(
+    worker_id: int,
+    data: AdminEndStage,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """«Завершити стажування зараз» («Э-3») — the office opens the question today.
+
+    Office only, behind the right that answers the question here: the owner's
+    «extreme case» is HR's. The tablets get the question exactly as they get
+    the night's, and the roster's «день N з M» becomes «чекає на рішення».
+    """
+    result = await trainee_promotions.end_stage_now(db, worker_id, data.reason, current_user)
     await manager.notify_dashboard("worker_updated")
     return result
 

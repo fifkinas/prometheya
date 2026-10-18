@@ -417,12 +417,18 @@ CONSTRAINT_MESSAGES = {
     # learn that a second writer got it wrong. The first sentence was reworded
     # by «К-N16» (d8f1a3c5e580): a failed trial ends in no post at all, so the
     # post is asked for only where there is one to name.
+    # «Э-2» (a4c7e2f9b318) widened it once more: an extended trial names no
+    # post either, and says by how many days instead.
     "ck_trainee_promotions_resolved": (
         "Стажування закривають разом: хто, коли і результат; посаду вказують, "
-        "якщо стажера підвищено"
+        "якщо стажера підвищено, а кількість днів — якщо стажування продовжено"
     ),
     "ck_trainee_promotions_outcome": "Невідомий результат стажування",
-    "ck_trainee_promotions_days": "Стажування не може тривати нуль днів",
+    # Zero is a legal count since «Э-3» (the early end with no marked day).
+    "ck_trainee_promotions_days": "Кількість відмічених днів стажування не може бути від'ємною",
+    "ck_trainee_promotions_extended_days": "Продовження — від 1 до 60 днів",
+    # «Э-1»: the post's own length of a trial, «Довідник посад».
+    "ck_specializations_trainee_days": "Днів стажування — від 1 до 60",
     # The nightly pass inserts ON CONFLICT DO NOTHING, so only a second writer
     # racing it reaches this; the sentence keeps that from being a 500.
     "uq_trainee_promotions_open": "У цього стажера вже є відкрите питання про посаду",

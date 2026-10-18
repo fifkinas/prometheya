@@ -416,9 +416,10 @@ class TestArchiveReasonAndTrialOutcome:
             "Причину архівації вказують лише для архівованого працівника"
         )
         assert CONSTRAINT_MESSAGES[self.OUTCOME] == "Невідомий результат стажування"
+        # «Э-2» added the third result, and the number of days it carries.
         assert CONSTRAINT_MESSAGES[self.RESOLVED] == (
             "Стажування закривають разом: хто, коли і результат; посаду вказують, "
-            "якщо стажера підвищено"
+            "якщо стажера підвищено, а кількість днів — якщо стажування продовжено"
         )
 
     async def test_the_repair_reads_the_words_a_person_types(self, db, make_worker):
