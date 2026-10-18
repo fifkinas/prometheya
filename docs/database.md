@@ -2620,6 +2620,46 @@ final block.
 one printed. The labels lose nothing: one release back every kind prints as the code lays it
 out, which is what it did before the first save.
 
+## The trainee stage (`specializations.trainee_days`, the extension, `a4c7e2f9b318`)
+
+Batch «Э» (owner, 17.10.2026). Until this revision a trial was five marked days on every trainee
+post — a constant in `core/trainee_policy.py` — and an ended trial had two answers. The behaviour
+lives in `docs/shifts-and-exports.md` «The trainee stage»; this is the schema under it.
+
+| Column | Values | CHECK | Message |
+|---|---|---|---|
+| `specializations.trainee_days` INTEGER NOT NULL DEFAULT 5 | 1…60 | `ck_specializations_trainee_days` | «Днів стажування — від 1 до 60» |
+| `trainee_promotions.extended_days` INTEGER NULL | NULL or 1…60 | `ck_trainee_promotions_extended_days` | «Продовження — від 1 до 60 днів» |
+| `trainee_promotions.extension_reason` VARCHAR(120) NULL | the reason typed with the extension | — | — |
+| `trainee_promotions.outcome` | `promoted`, `failed`, **`extended`** | `ck_trainee_promotions_outcome` | «Невідомий результат стажування» |
+| `trainee_promotions.qualifying_days` | **`>= 0`** (was `> 0`) | `ck_trainee_promotions_days` | «Кількість відмічених днів стажування не може бути від'ємною» |
+
+- **`trainee_days` is read only on a post flagged `is_trainee`.** Every other post carries the
+  default and nothing reads it; the dictionary route refuses to set it on one («Посада «X» не
+  стажерська — днів стажування в неї немає»). The extension form's own bound is 1…30
+  (`trainee_promotions.EXTENSION_MAX_DAYS`); the column admits 60 so that a later owner decision
+  is not a migration.
+- **`ck_trainee_promotions_resolved`, widened again.** A closed row may now name no post when
+  `outcome = 'extended' AND extended_days IS NOT NULL`, besides the `failed` shape `d8f1a3c5e580`
+  allowed; the open shape is unchanged. The message gains «…а кількість днів — якщо стажування
+  продовжено».
+- **Zero qualifying days is a real row.** «Завершити стажування зараз» opens the question on
+  somebody with no marked day, so the days CHECK became `>= 0`.
+- **A literal is a migration** (the «Ш-6» lesson): `'extended'` could not reach the plant as a
+  code change alone.
+- **Repair, then constrain** (invariant 10). Nothing at `c5e8a2f4d716` can violate these rules —
+  the columns are new, and the old CHECKs were strictly narrower — so the repairs exist for a
+  column somebody added by hand from the plan: an empty or out-of-range `trainee_days` becomes 5,
+  an out-of-range `extended_days` is cleared, an outcome neither CHECK knows is cleared, each
+  with a `[МІГРАЦІЯ]` count. `check_migration_repairs.py` stage `[52/53]` takes the site down to
+  `c5e8a2f4d716`, plants three hand-added posts (NULL, 99, 7) and a promotion, upgrades, reads
+  every count and every refusal (`verify_trainee_stage`).
+- **The downgrade is lossy and says so.** One release back there is no word for an extension: an
+  `extended` row folds into `failed` (closed with no post — reopening it is impossible beside the
+  open question the extension led to) and its reason leaves the row, though the journal keeps it;
+  a zero-day row comes back as 1; the post's own days go with the column. All three are counted
+  in the log. `[53/53]` checks it (`verify_trainee_stage_downgrade`).
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

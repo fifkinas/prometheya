@@ -1410,6 +1410,15 @@ after their trial ended.
   answer at the office door. `GET /foreman/check-session` ships both `may_end_trial` and
   `asked_about_trials`; the dialog is closable since the same day and comes back an hour later
   (`docs/frontend.md`, «The trial question»).
+- **Who may extend a trial, and who may end one early** (batch «Э», 17.10.2026). «Продовжити
+  стажування» on the tablet needs rank ≥ 4 — `trainee_promotions.may_extend_on_tablet`, checked
+  at `POST /foreman/trainee-promotions/{id}/resolve`, so a foreman or a senior (rank ≤ 3) gets 403
+  `EXTENSION_TABLET_REFUSAL` («Відмова: продовжити стажування на планшеті може груп лідер або
+  керівник зміни…»). At the office door the right alone decides: whoever holds `REGISTER_WORKERS`
+  may extend, HR included, because she is the one who keeps the people's dates. «Завершити
+  стажування зараз» exists only at the office — `POST /admin/trainees/{worker_id}/end-stage`,
+  `REGISTER_WORKERS` plus `assert_can_manage` on the trainee — and opens the question rather than
+  answering it, so the rank rules above still decide who may answer it afterwards.
 - **The word «архів» is never written about these people** — not in either dialog, not in the
   journal line, not on the card, not in the payments grid where they still appear for days already
   worked. That is a copy rule with no enforcement in code, so it is a review item, not a test.

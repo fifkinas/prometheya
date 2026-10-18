@@ -361,8 +361,56 @@ at work. `tests/test_employment_columns.py`.
 
 `services/trainee_promotions.open_promotions` counts the qualifying days and
 opens one row in `trainee_promotions` per person whose trial has ended — the
-owner's rule of 27.08.2026: **five different days with at least an hour on
-each**, and on the sixth day the person is not a trainee any more.
+owner's rule of 27.08.2026: **N different days with at least an hour on
+each**, and on the next day the person is not a trainee any more. N was a
+constant five until batch «Э» (17.10.2026); it is now the post's own
+`specializations.trainee_days` (1…60, default 5, edited in «Довідник посад» on
+trainee posts only), or the extension's days when the last answer was
+«Продовжити стажування».
+
+### The trainee stage (batch «Э», 17.10.2026)
+
+**One count, four readers.** `services/trainee_stage.py` builds the stage once
+and everybody reads it: the night (`finished_stages_query`, which
+`open_promotions` wraps), the person's card in «Люди» (the roster's `trial`
+object, `progress_of`), the new «Люди → Стажування» list (the same object) and
+the tablet's attendance roster («3 з 5» beside the post, `trial_days` /
+`trial_required` on `WorkerResponse`). A second copy of the rule on a screen
+would one day print «день 5 з 5» about somebody the night has not finished.
+Nothing is stored: changing a post's days moves everybody on it from the next
+read on.
+
+**Where a stage runs.** It starts after the latest CLOSED row's `ended_on` (or
+at the beginning of time) and, while a question is open, ends at that row's
+`ended_on` — days worked while nobody answers are not days of it. Its length
+is the latest closed row's `extended_days` when that row is `extended` and the
+person has not started a new internship since; otherwise the post's
+`trainee_days`. A day counts by the old rules (`core/trainee_policy.qualifying_mark`,
+DISTINCT shift dates); weekends count only when somebody marked them — there
+is no weekday logic anywhere.
+
+**The three answers.** «Підтвердити посаду» and «Не пройшов стажування» are
+unchanged. «Продовжити стажування» (`outcome = 'extended'`, days 1…30 on the
+form — default the post's own — and a required reason ≤ 120) closes the
+question, leaves the post, rate and internship dates alone, and the question
+comes back by itself after the days: the next stage starts at the closed row's
+`ended_on`, so a day marked between the end and the answer already counts
+toward the extension. The tablet offers it at rank ≥ 4 (`may_extend_on_tablet`;
+a rank-3 foreman gets 403 «Відмова: продовжити стажування на планшеті може
+груп лідер або керівник зміни…», `EXTENSION_TABLET_REFUSAL`), the office
+behind `register_workers`. Journal
+(`AdminActionLog`, «Посади», and the worker's own journal, `post`):
+«Стажування {ПІБ} продовжено на N днів: {причина}»; Telegram to the night's
+audience: «Стажування {ПІБ} продовжено на N днів ({хто}): {причина}».
+
+**«Завершити стажування зараз»** (office only, `POST
+/api/v1/admin/trainees/{worker_id}/end-stage`, `register_workers` plus
+`assert_can_manage`) writes the open row the night would have written, with
+`ended_on` = today and the marked days so far — zero allowed, printed
+«жодного відміченого дня» — and the reason in the journal: «Стажування {ПІБ}
+завершено достроково ({хто}): {причина}». It is refused (409) while a question
+is already open. `tests/test_trainee_progress.py`, `TestDaysPerPost` and
+`TestTheThirdAnswer` in `tests/test_trainee_promotions.py`.
 
 Night work, and it has to be. The rule is «on the sixth day», so the question
 must already be on the tablet when the first foreman unlocks one; asking

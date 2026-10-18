@@ -744,6 +744,30 @@ Four more things about it are worth keeping if it is ever touched:
   be there. A cached «yes, still open» is the one answer this query must not
   give. `TraineePromotionModal.test.tsx`.
 
+### Three answers and «день N з M» (batch «Э», 17.10.2026)
+
+- **The third answer is one component behind both doors.** «Продовжити
+  стажування» opens `components/trainee/ExtendTrialForm` in place of the pick
+  on the tablet (the footer's buttons step aside, so the dialog never shows
+  five answers) and under the row on «Люди». Days 1…30, starting at the post's
+  own (`extension_default_days` in the payload), and a required reason ≤ 120;
+  the submit stays grey until both are right and the hint under the fields
+  says which one is missing (`lib/trialProgress.readExtension`). Inline, not a
+  dialog, and no confirmation: the extension changes nothing about the person
+  and the question comes back by itself — it is its own undo. A refusal keeps
+  the fields as typed (invariant 29).
+- **Nothing on a screen counts days.** `lib/trialProgress` only prints what
+  the server counted with the night's own query (`services/trainee_stage.py`):
+  the card's line («Стажування: день 3 з 5 — відмічені 13.10, 14.10, 16.10»,
+  «· продовжено 20.10.2026: …» after an extension, «жодного відміченого дня» —
+  never «день 0»), the «3 з 5» badge on the tablet's attendance row (also in
+  the row button's aria-label, which replaces its content), and «Люди →
+  Стажування» (`TraineeStagesPanel`), the list of running stages with
+  «Завершити стажування зараз» per row.
+- **«Днів стажування» in «Довідник посад»** is drawn on trainee posts only and
+  saves on blur or Enter, like the rate Select beside it; a number outside
+  1…60 is named under the field («Від 1 до 60») and never sent.
+
 ## Window-virtualized lists
 
 **Nothing is virtualized today.** Batch 10 removed the virtualizer from both rosters: with the viewport not overlapping the measured span, `calculateRange` collapses to `startIndex = endIndex = 0` and renders `overscan` rows into a container sized for all of them — which is what the owner saw as twelve cards above an empty band. Two attempts at keeping the offset honest (`0a03caf`, `3d9364b`) did not settle it, and at fifty workers there is nothing worth virtualizing: the re-render cost that justified it is paid by `memo` on the card instead. `useWindowListOffset` and `useVirtualScaleReset` stay in the tree with their tests — they are correct, and past roughly 300 workers the lists will want them again. Everything below is what to do when that day comes.

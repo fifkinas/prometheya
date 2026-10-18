@@ -39,9 +39,9 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`; the newest scan with its model `LatestScanCard` («У-4»); «до норми» in the «Норма» card `NormClockLines` («У-5»)
 - `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`; the root `ErrorBoundary` and the per-card `CardBoundary` («Ш-5»)
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
-- `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`
+- `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`; the extension's two fields behind both doors `trainee/ExtendTrialForm` («Э-2»)
 - `Frontend/src/hooks` — cross-feature hooks: persistence, sockets, idle values — `usePersistentState`, `useStationChannel`, `useDashboardChannel`
-- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`
+- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`; «день N з M» and the extension's checks `trialProgress` («Э-4»)
 - `Frontend/src/store` — the zustand stores that outlive a screen — `useAuthStore`, `useForemanStore`, `useWarehouseStore`
 - `Frontend/src/test` — shared test setup and the assertions every suite reuses — `setup`, `a11y`
 - `Frontend/src/theme` — resolving and persisting the dark or light choice — `useTheme`, `applyTheme`, `setThemeChoice`
@@ -203,7 +203,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
 - `Backend/services/stock_prediction.py` — the nightly stock forecast
 - `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
-- `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion`, `may_end_a_trial`
+- `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion` (promote, fail, extend), `may_end_a_trial`, `may_extend_on_tablet`, `end_stage_now`
+- `Backend/services/trainee_stage.py` — the one count of a trial stage the night and three screens read («Э») — `finished_stages_query`, `progress_of`, `trial_progress`
 - `Backend/services/ui_settings.py` — one person's own screen preferences
 - `Backend/services/unexported_shifts.py` — the 03:00 reminder to the supervisors about old days that never reached a report; deletes nothing («Ш-1») — `remind_unexported_shifts`, `UNEXPORTED_REMINDER_DAYS`
 - `Backend/services/unit_labels.py` — queueing the unit QR label for each serial just minted — `queue_unit_labels`
