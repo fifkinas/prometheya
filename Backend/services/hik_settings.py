@@ -16,11 +16,14 @@ present (`keys_configured`), never what they are. The department and the access
 level are here because they are picks from the portal's live lists, and a
 `.env` change recreates Postgres (`env-change-recreates-postgres`).
 
-`access_level_id` is the gate the reconciler checks before it adds anybody: a
-person in the portal without a level cannot open the door, so adding them would
-be a «done» that is not. `archive_department_*` is where an archived person is
-moved when the portal has no effective period (amendment D); the ERP never
-creates it -- the owner does, and picks it here.
+`access_level_id` is the level the portal shows on the picked department --
+read from the portal every run, never chosen here (amendment I, H-1: access is
+membership of the department that carries the level, and the ERP grants no
+level of its own). It is the gate before anybody is added: a person in a
+department without a level cannot open the door, so adding them would be a
+«done» that is not. `archive_department_*` is where an archived person is moved
+when the portal has no effective period (amendment D); the ERP never creates it
+-- the owner does, and picks it here.
 """
 
 import os
@@ -39,6 +42,18 @@ JOURNAL_ACTION = "Hik-Connect"
 APP_KEY_ENV = "HIK_APP_KEY"
 SECRET_KEY_ENV = "HIK_SECRET_KEY"  # noqa: S105 — the variable's name, never its value
 BASE_ENV = "HIK_API_BASE"
+
+# The row's choices, in one place: the save's before/after, the card's shape
+# and the reconciler's copy all read this list (amendment I, the lows).
+FIELDS: tuple[str, ...] = (
+    "enabled",
+    "department_id",
+    "department_name",
+    "access_level_id",
+    "access_level_name",
+    "archive_department_id",
+    "archive_department_name",
+)
 
 
 async def get_settings(db: AsyncSession) -> HikSettings:
@@ -82,34 +97,20 @@ async def set_settings(
     identical lines would bury the one that changed something.
     """
     settings = await get_settings(db)
-    before = (
-        settings.enabled,
-        settings.department_id,
-        settings.department_name,
-        settings.access_level_id,
-        settings.access_level_name,
-        settings.archive_department_id,
-        settings.archive_department_name,
-    )
-    after = (
-        enabled,
-        department_id,
-        department_name,
-        access_level_id,
-        access_level_name,
-        archive_department_id,
-        archive_department_name,
-    )
-    if before == after:
+    after = {
+        "enabled": enabled,
+        "department_id": department_id,
+        "department_name": department_name,
+        "access_level_id": access_level_id,
+        "access_level_name": access_level_name,
+        "archive_department_id": archive_department_id,
+        "archive_department_name": archive_department_name,
+    }
+    if all(getattr(settings, name) == after[name] for name in FIELDS):
         return _answer(settings, changed=False)
 
-    settings.enabled = enabled
-    settings.department_id = department_id
-    settings.department_name = department_name
-    settings.access_level_id = access_level_id
-    settings.access_level_name = access_level_name
-    settings.archive_department_id = archive_department_id
-    settings.archive_department_name = archive_department_name
+    for name in FIELDS:
+        setattr(settings, name, after[name])
     settings.updated_at = now_kyiv()
     settings.updated_by = actor.full_name
 
@@ -141,31 +142,13 @@ def keys_configured() -> bool:
 
 def as_dict(settings: HikSettings | None) -> dict:
     """The shape the card draws from; a missing row reads as a fresh one."""
-    if settings is None:
-        return {
-            "enabled": False,
-            "department_id": None,
-            "department_name": None,
-            "access_level_id": None,
-            "access_level_name": None,
-            "archive_department_id": None,
-            "archive_department_name": None,
-            "updated_at": None,
-            "updated_by": None,
-            "keys_configured": keys_configured(),
-        }
-    return {
-        "enabled": settings.enabled,
-        "department_id": settings.department_id,
-        "department_name": settings.department_name,
-        "access_level_id": settings.access_level_id,
-        "access_level_name": settings.access_level_name,
-        "archive_department_id": settings.archive_department_id,
-        "archive_department_name": settings.archive_department_name,
-        "updated_at": settings.updated_at.isoformat() if settings.updated_at else None,
-        "updated_by": settings.updated_by,
-        "keys_configured": keys_configured(),
-    }
+    shape: dict = {name: getattr(settings, name, None) for name in FIELDS}
+    shape["enabled"] = bool(shape["enabled"])
+    updated_at = settings.updated_at if settings is not None else None
+    shape["updated_at"] = updated_at.isoformat() if updated_at else None
+    shape["updated_by"] = settings.updated_by if settings is not None else None
+    shape["keys_configured"] = keys_configured()
+    return shape
 
 
 def _answer(settings: HikSettings, changed: bool) -> dict:

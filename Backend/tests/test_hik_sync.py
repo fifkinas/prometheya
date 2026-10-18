@@ -2,13 +2,18 @@
 
 Every test runs the real walk (`services/hik_sync.py`) against `FakeHikGateway`,
 an in-memory portal -- the suite never reaches the Hik cloud. The cases are the
-design's §9 list and amendments A–F of 17.10.2026: who is added, renamed, given
-and denied the door, what is never done (a delete), the platform's own id as
-the identity, the Excel bridge's people adopted, a full portal's refusal, the
-three ways a door is taken and given back, the name without the patronymic, the
-face that follows the ERP photo, how a refusal, an outage and a refused key
-each stop or do not stop the run, the strangers in the portal, and the dry run
-that writes nothing.
+design's §9 list and amendments A–F and I: who is added, renamed, given and
+denied the door, what is never done (a delete, a personal level), the platform's
+own id as the identity, the Excel bridge's people adopted, a full portal's
+refusal, the two ways a door is taken and given back and the re-check of every
+taken door, the name without the patronymic, the face that follows the ERP
+photo, how a refusal, an uncertain write, a partial list, an outage and a
+refused key each stop or do not stop the run, the strangers in the portal, and
+the dry run that writes nothing.
+
+The portal's access is its own: a person can walk in when their department
+carries the level (`FakeHikGateway.can_enter`). The ERP grants the department,
+never a level on the person (amendment I, H-1).
 
 A fixture archives every worker the database already holds, inside the test's
 own transaction, so «who should be able to walk in» is exactly the people each
@@ -36,8 +41,9 @@ from database.models import (
     WorkerJournalEntry,
     WorkerPhoto,
 )
-from services import employment_dates, hik_sync
+from services import employment_dates, hik_api, hik_sync
 from services.hik_gateway import HikGateway, HttpHikGateway
+from services.hik_types import UNCERTAIN_WRITE
 
 pytestmark = pytest.mark.db
 
@@ -86,6 +92,15 @@ def alerts(monkeypatch):
     return sent
 
 
+@pytest.fixture(autouse=True)
+def the_way_is_known(monkeypatch):
+    """The suite runs as after the probe: the read side says who carries a period.
+
+    The state before it -- every revoke `pending` -- has tests of its own.
+    """
+    monkeypatch.setattr(hik_api, "REVOKE_WAY_KNOWN", True)
+
+
 @pytest.fixture
 def portal():
     return FakeHikGateway()
@@ -103,26 +118,19 @@ def hire(db, make_worker):
     return _hire
 
 
-async def switch_on(db, *, enabled: bool = True, level: bool = True, archive: bool = False) -> None:
+async def switch_on(db, *, enabled: bool = True, archive: bool = False) -> None:
+    """The card's choices. The level is not one of them: the department carries
+    it, and each run reads it from the portal (amendment I, H-1)."""
     db.add(
         HikSettings(
             id=1,
             enabled=enabled,
             department_id="dep-1",
             department_name="Prometeya",
-            access_level_id="lvl-1" if level else None,
-            access_level_name=LEVEL if level else None,
             archive_department_id="dep-9" if archive else None,
             archive_department_name="Архів" if archive else None,
         )
     )
-    await db.commit()
-
-
-async def set_level(db, level: bool) -> None:
-    settings = await db.get(HikSettings, 1)
-    settings.access_level_id = "lvl-1" if level else None
-    settings.access_level_name = LEVEL if level else None
     await db.commit()
 
 
@@ -184,7 +192,7 @@ async def person_lines(db, worker_id: int) -> list[str]:
 # ---- who is added, renamed, given and denied the door ------------------------
 
 
-async def test_a_new_hire_is_added_and_granted_with_both_journal_lines(db, hire, portal):
+async def test_a_new_hire_is_added_into_the_department_with_both_journal_lines(db, hire, portal):
     await switch_on(db)
     olena = await hire("Коваленко Олена Петрівна")
 
@@ -193,16 +201,18 @@ async def test_a_new_hire_is_added_and_granted_with_both_journal_lines(db, hire,
     assert report.state == hik_sync.OK
     assert (report.added, report.granted, report.failed) == (1, 0, 0)
     assert report.message == "додано 1"
-    assert portal.writes() == [("add_person", olena.code), ("grant_access", olena.code)]
+    # One write: the department carries the level, so no personal grant follows.
+    assert portal.writes() == [("add_person", olena.code)]
     person = portal.by_code(olena.code)
     # Amendment E: the patronymic stays out of the portal's given name.
     assert (person.last_name, person.first_name) == ("Коваленко", "Олена")
-    assert (person.level_id, person.department_id) == ("lvl-1", "dep-1")
+    assert (person.level_id, person.department_id) == (None, "dep-1")
+    assert portal.can_enter(olena.code, today_kyiv())
     row = (await mirror(db))[olena.code]
     assert (row.worker_id, row.status) == (olena.id, "active")
     assert row.synced_name == "Коваленко Олена"
     assert row.hik_person_id == person.person_id
-    assert row.access_level_id == "lvl-1"
+    assert row.access_level_id is None, "the level observed on the person: none"
     line = f"Hik-Connect: додано Коваленко Олена Петрівна ({olena.code}), рівень «{LEVEL}»"
     assert await management_lines(db) == [line]
     assert await person_lines(db, olena.id) == [line]
@@ -381,7 +391,8 @@ async def test_an_erp_shaped_code_with_no_such_worker_stays_foreign(db, portal):
 
 
 async def test_link_gives_the_stranger_to_the_worker_and_keeps_the_face(db, hire, portal):
-    await switch_on(db, level=False)
+    await switch_on(db)
+    portal.department_level(None)
     dima = await hire("Кущ Дмитро")
     await give_photo(db, dima.id, version=1)
     portal.seed("Prs0000002", "Кущ", "Діма", face=True)
@@ -401,17 +412,19 @@ async def test_link_gives_the_stranger_to_the_worker_and_keeps_the_face(db, hire
     assert logged == ACTOR.full_name
     assert await person_lines(db, dima.id) == [sentence]
 
-    await set_level(db, True)
+    portal.department_level("lvl-1")
     report = await hik_sync.reconcile(db, portal)
 
-    # The ERP's name wins; the level is granted once; the face is not resent.
-    assert portal.writes() == [("rename_person", "Prs0000002"), ("grant_access", "Prs0000002")]
+    # The ERP's name wins; no level is granted -- the department carries it; the
+    # face is not resent.
+    assert portal.writes() == [("rename_person", "Prs0000002")]
     assert (report.added, report.faces) == (0, 0)
     assert dima.code not in await mirror(db), "no second portal person for a linked worker"
 
 
 async def test_a_second_link_for_one_worker_is_refused(db, hire, portal):
-    await switch_on(db, level=False)
+    await switch_on(db)
+    portal.department_level(None)
     dima = await hire("Кущ Дмитро")
     portal.seed("Prs0000002", "Кущ", "Діма")
     portal.seed("Prs0000003", "Кущ", "Дмитро")
@@ -477,7 +490,9 @@ async def test_an_erp_code_already_in_the_portal_is_adopted_not_added(db, hire, 
     assert portal.writes() == [], "no add_person, no grant: the bridge already did both"
     row = (await mirror(db))[taras.code]
     assert (row.worker_id, row.status, row.access_level_id) == (taras.id, "active", "lvl-1")
-    assert await management_lines(db) == ["Hik-Connect: прийнято з порталу 1 особу"]
+    assert await management_lines(db) == [
+        "Hik-Connect: прийнято з порталу 1 особу (міст 17.10.2026)"
+    ]
     assert await person_lines(db, taras.id) == [
         f"Hik-Connect: обліковий запис у порталі прийнято ({taras.code})"
     ]
@@ -487,7 +502,8 @@ async def test_an_erp_code_already_in_the_portal_is_adopted_not_added(db, hire, 
     assert again.message == "змін немає"
 
 
-async def test_an_adopted_person_without_a_known_level_is_granted_once(db, hire, portal):
+async def test_an_adopted_person_in_the_department_is_granted_nothing(db, hire, portal):
+    """The bridge put them in the department, and the department is the door."""
     await switch_on(db)
     taras = await hire("Шевченко Тарас Григорович")
     portal.seed(taras.code, "Шевченко", "Тарас")
@@ -495,9 +511,9 @@ async def test_an_adopted_person_without_a_known_level_is_granted_once(db, hire,
     report = await hik_sync.reconcile(db, portal)
     await hik_sync.reconcile(db, portal)
 
-    assert (report.adopted, report.granted) == (1, 1)
-    assert portal.writes() == [("grant_access", taras.code)]
-    assert not [call for call in portal.calls if call[0] == "add_person"]
+    assert (report.adopted, report.granted) == (1, 0)
+    assert portal.writes() == []
+    assert portal.can_enter(taras.code, today_kyiv())
 
 
 async def test_adoption_with_a_reported_face_takes_the_current_photo(db, hire, portal):
@@ -748,26 +764,50 @@ async def test_retry_sends_a_refused_person_into_the_next_run(db, hire, portal):
         await hik_sync.retry(db, row.id)
 
 
-async def test_a_grant_refused_after_the_add_is_granted_next_time_without_a_second_add(
-    db, hire, portal
-):
+async def test_a_face_refused_after_the_add_keeps_the_add_and_never_adds_twice(db, hire, portal):
+    """Amendment I, M-1: the add is committed with its journal line before the
+    face goes, so the face's refusal undoes nothing the portal already did."""
     await switch_on(db)
     olena = await hire("Коваленко Олена Петрівна")
-    portal.refuse_next(olena.code, "Access level busy", op="grant_access")
+    await give_photo(db, olena.id, version=1)
+    portal.refuse_next(olena.code, "Face is blurred", op="upload_face")
 
     first = await hik_sync.reconcile(db, portal)
     row = await db.get(HikPerson, (await mirror(db))[olena.code].id)
-    assert (first.failed, row.status) == (1, "failed")
+    assert (first.failed, row.status, row.last_error) == (1, "failed", "Face is blurred")
+    assert row.hik_person_id == portal.by_code(olena.code).person_id
+    assert row.synced_name == "Коваленко Олена"
+    added = f"Hik-Connect: додано Коваленко Олена Петрівна ({olena.code}), рівень «{LEVEL}»"
+    assert await person_lines(db, olena.id) == [added]
     row.next_attempt_at = None
     await db.commit()
     second = await hik_sync.reconcile(db, portal)
 
-    assert (second.added, second.granted) == (0, 1)
+    assert (second.added, second.faces) == (0, 1)
     assert [call for call in portal.calls if call[0] == "add_person"] == [
         ("add_person", olena.code)
     ]
-    assert portal.by_code(olena.code).level_id == "lvl-1"
     assert (await mirror(db))[olena.code].status == "active"
+
+
+async def test_a_refusal_after_the_rename_keeps_the_rename_and_its_line(db, hire, portal):
+    """M-1 again, one act further: the rename reached the portal, the face did not."""
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, full_name="Шевчук Олена Петрівна")
+    await give_photo(db, olena.id, version=1)
+    portal.refuse_next(olena.code, "Face is blurred", op="upload_face")
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.failed, report.renamed) == (1, 0)
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.synced_name) == ("failed", "Шевчук Олена")
+    assert portal.by_code(olena.code).last_name == "Шевчук"
+    assert (await person_lines(db, olena.id))[-1] == (
+        f"Hik-Connect: ім'я оновлено Коваленко Олена → Шевчук Олена ({olena.code})"
+    )
 
 
 async def test_an_outage_mid_run_keeps_the_done_and_leaves_the_rest_pending(db, hire, portal):
@@ -777,7 +817,7 @@ async def test_an_outage_mid_run_keeps_the_done_and_leaves_the_rest_pending(db, 
         await hire("Бойко Іван Іванович"),
         await hire("Ткаченко Марія"),
     ]
-    portal.outage_after(2)
+    portal.outage_after(1)
 
     report = await hik_sync.reconcile(db, portal)
 
@@ -865,16 +905,32 @@ async def test_a_run_holding_the_lock_turns_the_next_one_away(db, hire, portal):
     assert (stored["state"], stored["added"]) == ("ok", 1)
 
 
-async def test_no_level_adds_nobody_and_says_why(db, hire, portal):
-    await switch_on(db, level=False)
+async def test_a_department_without_a_level_adds_nobody_and_says_why(db, hire, portal):
+    await switch_on(db)
+    portal.department_level(None)
     olena = await hire("Коваленко Олена Петрівна")
 
     report = await hik_sync.reconcile(db, portal)
 
     assert report.state == hik_sync.NO_LEVEL
-    assert report.message.startswith("Оберіть рівень доступу — нікого не додано")
+    assert report.message == (
+        "підрозділ «Prometeya» не має рівня доступу — призначте його в порталі; змін немає"
+    )
     assert portal.writes() == []
     assert olena.code not in await mirror(db)
+    stored = await db.get(HikSettings, 1, populate_existing=True)
+    assert (stored.access_level_id, stored.access_level_name) == (None, None)
+
+
+async def test_the_departments_level_is_what_the_card_keeps(db, hire, portal):
+    """Observed, not chosen: each run writes what the portal shows into the settings."""
+    await switch_on(db)
+
+    await hik_sync.reconcile(db, portal)
+
+    stored = await db.get(HikSettings, 1, populate_existing=True)
+    assert (stored.access_level_id, stored.access_level_name) == ("lvl-1", LEVEL)
+    assert await management_lines(db) == [], "nobody chose it here: no journal line"
 
 
 async def test_no_level_still_takes_the_door_from_an_archived_card(db, hire, portal):
@@ -882,7 +938,7 @@ async def test_no_level_still_takes_the_door_from_an_archived_card(db, hire, por
     olena = await hire("Коваленко Олена Петрівна")
     await hik_sync.reconcile(db, portal)
     await edit_worker(db, olena.id, archived_at=now_kyiv())
-    await set_level(db, False)
+    portal.department_level(None)
 
     report = await hik_sync.reconcile(db, portal)
 
@@ -930,7 +986,8 @@ async def test_a_newer_erp_photo_is_sent_again(db, hire, portal):
 
 async def test_a_face_the_portal_already_has_is_not_overwritten(db, hire, portal):
     """Enrolled at the terminal, linked by hand: an unchanged ERP photo stays home."""
-    await switch_on(db, level=False)
+    await switch_on(db)
+    portal.department_level(None)
     dima = await hire("Кущ Дмитро")
     await give_photo(db, dima.id, version=4)
     portal.seed("Prs0000002", "Кущ", "Дмитро", face=True)
@@ -938,7 +995,7 @@ async def test_a_face_the_portal_already_has_is_not_overwritten(db, hire, portal
     foreign = (await mirror(db))["Prs0000002"]
     await hik_sync.link(db, foreign.id, dima.id, ACTOR)
     await db.commit()
-    await set_level(db, True)
+    portal.department_level("lvl-1")
 
     report = await hik_sync.reconcile(db, portal)
 
@@ -1061,7 +1118,7 @@ async def test_a_code_the_platform_generates_is_the_one_kept(db, hire):
 
     assert (first.added, second.message) == (1, "змін немає")
     assert (await row_of(db, olena.id)).hik_code == "Prs0000101"
-    assert portal.writes() == [("add_person", olena.code), ("grant_access", "Prs0000101")]
+    assert portal.writes() == [("add_person", olena.code)]
     assert await person_lines(db, olena.id) == [
         f"Hik-Connect: додано Коваленко Олена Петрівна (Prs0000101), рівень «{LEVEL}»"
     ]
@@ -1198,31 +1255,26 @@ async def test_a_refused_restore_reopens_the_period_on_the_next_try(db, hire, po
     assert (row.status, row.revoked_via) == ("active", None)
 
 
-async def test_without_a_period_or_an_archive_the_own_level_is_taken(db, hire):
+async def test_a_personal_level_is_never_a_way_to_take_the_door(db, hire):
+    """Amendment I, H-1: under a department's level, unassigning the person's own
+    takes nothing away. Without a period or an «Архів» the person fails and says
+    why -- and is never recorded as revoked."""
     await switch_on(db)
     portal = FakeHikGateway(validity=False, levels_known=True)
     olena = await hire("Коваленко Олена Петрівна")
+    portal.seed(olena.code, "Коваленко", "Олена", level_id="lvl-1")
     await hik_sync.reconcile(db, portal)
     await edit_worker(db, olena.id, archived_at=now_kyiv())
+    written = portal.writes()
 
     report = await hik_sync.reconcile(db, portal)
 
-    assert report.revoked == 1
-    assert portal.writes()[-1] == ("revoke_access", olena.code)
-    assert portal.by_code(olena.code).level_id is None
+    assert (report.revoked, report.failed) == (0, 1)
+    assert portal.writes() == written, "no revoke_access, no grant_access -- ever"
+    assert portal.can_enter(olena.code, today_kyiv()), "and the card says so"
     row = (await mirror(db))[olena.code]
-    assert (row.revoked_via, row.access_level_id) == ("level", None)
-    assert (await person_lines(db, olena.id))[-1] == (
-        f"Hik-Connect: доступ знято — Коваленко Олена Петрівна (рівень знято), {olena.code}, архів"
-    )
-
-    await edit_worker(db, olena.id, archived_at=None)
-    await hik_sync.reconcile(db, portal)
-
-    assert portal.writes()[-1] == ("grant_access", olena.code)
-    assert portal.by_code(olena.code).level_id == "lvl-1"
-    row = (await mirror(db))[olena.code]
-    assert (row.status, row.revoked_via, row.access_level_id) == ("active", None, "lvl-1")
+    assert (row.status, row.revoked_via, row.last_error) == ("failed", None, hik_sync.NO_WAY)
+    assert row.access_level_id == "lvl-1", "the level the list shows on her"
 
 
 async def test_with_no_way_to_take_the_door_the_person_fails_and_says_why(db, hire):
@@ -1241,7 +1293,7 @@ async def test_with_no_way_to_take_the_door_the_person_fails_and_says_why(db, hi
     rows = await mirror(db)
     assert (rows[olena.code].status, rows[olena.code].last_error) == (
         "failed",
-        hik_sync.NO_ARCHIVE,
+        "немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи",
     )
     assert rows[ivan.code].status == "active"
 
@@ -1293,21 +1345,306 @@ async def test_a_revoke_still_pending_still_lets_the_hires_in(db, hire, portal):
     assert (rows[ivan.code].status, rows[olena.code].status) == ("active", "active")
 
 
-async def test_the_dry_run_does_not_guess_the_way_a_door_is_taken(db, hire, portal):
-    await switch_on(db)
+@pytest.mark.parametrize("unknown", ["before_the_probe", "a_list_without_periods"])
+async def test_until_the_way_is_known_a_leaver_waits_pending_never_revoked(
+    db, hire, monkeypatch, unknown
+):
+    """Amendment I, H-2: nobody can yet say which way takes the door -- `pending`
+    with «спосіб визначить проба», never a guessed `revoked`, never `failed`."""
+    await switch_on(db, archive=True)
+    portal = FakeHikGateway(validity_reported=unknown != "a_list_without_periods")
     olena = await hire("Коваленко Олена Петрівна")
     await hik_sync.reconcile(db, portal)
     await edit_worker(db, olena.id, archived_at=now_kyiv())
+    if unknown == "before_the_probe":
+        monkeypatch.setattr(hik_api, "REVOKE_WAY_KNOWN", False)
     written = portal.writes()
 
     result = await hik_sync.preview(db, portal)
+    report = await hik_sync.reconcile(db, portal)
+    again = await hik_sync.reconcile(db, portal)
 
     assert (
         f"− Коваленко Олена Петрівна ({olena.code}) → зняти доступ (архів; спосіб визначить проба)"
         in [act.line for act in result.acts]
     )
+    assert (report.state, report.revoked, report.failed) == (hik_sync.OK, 0, 0)
+    assert report.message == "змін немає; доступ не знято — 1 особа: спосіб визначить проба"
+    assert again.message == report.message
     assert portal.writes() == written
-    assert (await mirror(db))[olena.code].status == "active"
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.last_error, row.revoked_via) == (
+        "pending",
+        hik_sync.WAY_UNKNOWN,
+        None,
+    )
+    assert not [line for line in await person_lines(db, olena.id) if "знято" in line]
+
+
+# ---- amendment I, H-2: every taken door is checked again ------------------------
+
+
+async def test_a_period_reopened_in_the_portal_is_closed_again_with_one_line(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    await hik_sync.reconcile(db, portal)
+    # Somebody gives the period back by hand in the portal.
+    portal.by_code(olena.code).valid_until = None
+    assert portal.can_enter(olena.code, today_kyiv())
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert report.revoked == 1
+    assert not portal.can_enter(olena.code, today_kyiv())
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.revoked_via) == ("revoked", "validity")
+    lines = await person_lines(db, olena.id)
+    assert (
+        lines[-2]
+        == "Hik-Connect: доступ знову відкрито порталом — знімаю (Коваленко Олена Петрівна)"
+    )
+    assert lines[-1].startswith("Hik-Connect: доступ знято — Коваленко Олена Петрівна (термін дії)")
+    assert lines[-2] in await management_lines(db)
+
+    # The door shut: the next run finds nothing to re-open.
+    again = await hik_sync.reconcile(db, portal)
+    assert (again.revoked, again.message) == (0, "змін немає")
+
+
+async def test_a_person_moved_back_into_the_department_by_hand_is_moved_out_again(db, hire):
+    await switch_on(db, archive=True)
+    portal = FakeHikGateway(validity=False)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    await hik_sync.reconcile(db, portal)
+    portal.by_code(olena.code).department_id = "dep-1"
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert report.revoked == 1
+    assert portal.by_code(olena.code).department_id == "dep-9"
+    assert (await person_lines(db, olena.id))[-2] == (
+        "Hik-Connect: доступ знову відкрито порталом — знімаю (Коваленко Олена Петрівна)"
+    )
+
+
+async def test_an_outage_inside_the_desired_walk_leaves_every_revoke_of_the_run_done(
+    db, hire, portal
+):
+    """Doors are taken before anybody is added: the outage that stops the adds
+    comes after every leaver of the run has lost the door."""
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    petro = await hire("Звільнений Петро")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, archived_at=now_kyiv())
+    await edit_worker(db, petro.id, archived_at=now_kyiv())
+    ivan = await hire("Бойко Іван")
+    maria = await hire("Ткаченко Марія")
+    # Two adds were written; two revokes and the first new add go through.
+    portal.outage_after(5)
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.state, report.revoked, report.added) == (hik_sync.OUTAGE, 2, 1)
+    rows = await mirror(db)
+    assert (rows[olena.code].status, rows[petro.code].status) == ("revoked", "revoked")
+    for leaver in (olena, petro):
+        assert not portal.can_enter(leaver.code, today_kyiv())
+    assert sorted(portal.has(p.code) for p in (ivan, maria)) == [False, True]
+
+
+# ---- amendment I, M-2: a write whose answer never came --------------------------
+
+
+async def test_an_add_that_timed_out_and_happened_is_adopted_by_its_code(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    portal.lose_answer(olena.code, op="add_person")
+
+    first = await hik_sync.reconcile(db, portal)
+
+    assert (first.added, first.failed) == (0, 1)
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.last_error, row.hik_person_id) == ("failed", UNCERTAIN_WRITE, None)
+    assert row.synced_name == "Коваленко Олена", "the name it sent, for the next list"
+    assert [c for c in portal.calls if c[0] == "add_person"] == [("add_person", olena.code)]
+
+    # Not on the ladder: the next list decides at once, and nothing is resent.
+    second = await hik_sync.reconcile(db, portal)
+
+    assert (second.added, second.failed, second.foreign) == (0, 0, 0)
+    assert [c for c in portal.calls if c[0] == "add_person"] == [("add_person", olena.code)]
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.last_error) == ("active", None)
+    assert row.hik_person_id == portal.by_code(olena.code).person_id
+    assert (await person_lines(db, olena.id))[-1] == (
+        f"Hik-Connect: додавання підтверджено списком порталу ({olena.code})"
+    )
+
+
+async def test_an_add_that_timed_out_on_a_platform_with_its_own_codes_is_found_by_name(db, hire):
+    await switch_on(db)
+    portal = FakeHikGateway(own_codes=True)
+    olena = await hire("Коваленко Олена Петрівна")
+    portal.lose_answer(olena.code, op="add_person")
+    await hik_sync.reconcile(db, portal)
+
+    second = await hik_sync.reconcile(db, portal)
+
+    assert (second.added, second.foreign) == (0, 0), "her, not a stranger"
+    row = await row_of(db, olena.id)
+    assert (row.status, row.hik_code) == ("active", "Prs0000101")
+    assert len(portal.persons) == 1
+
+
+async def test_an_add_that_timed_out_and_never_happened_goes_again(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    portal.lose_answer(olena.code, op="add_person", applied=False)
+    await hik_sync.reconcile(db, portal)
+    assert not portal.has(olena.code)
+
+    second = await hik_sync.reconcile(db, portal)
+
+    assert second.added == 1
+    assert portal.has(olena.code)
+    assert (await row_of(db, olena.id)).status == "active"
+
+
+async def test_a_rename_that_timed_out_is_not_sent_again_in_the_same_run(db, hire, portal):
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    await hik_sync.reconcile(db, portal)
+    await edit_worker(db, olena.id, full_name="Шевчук Олена Петрівна")
+    portal.lose_answer(olena.code, op="rename_person")
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert report.failed == 1
+    assert [c for c in portal.calls if c[0] == "rename_person"] == [("rename_person", olena.code)]
+    row = (await mirror(db))[olena.code]
+    assert (row.status, row.last_error) == ("failed", UNCERTAIN_WRITE)
+
+
+# ---- amendment I, M-3: a list that lost too many is not believed ----------------
+
+
+@pytest.mark.parametrize(
+    ("known", "missing", "believed"),
+    [(100, 10, True), (100, 11, False), (20, 5, True), (20, 6, False)],
+)
+async def test_a_list_missing_too_many_known_people_is_a_fault(
+    db, hire, portal, known, missing, believed
+):
+    await switch_on(db)
+    codes = [f"Prs{number:07d}" for number in range(1, known + 1)]
+    for code in codes:
+        portal.seed(code, "Гість", code)
+    await hik_sync.reconcile(db, portal)
+    olena = await hire("Коваленко Олена Петрівна")
+    portal.hidden = set(codes[:missing])
+
+    report = await hik_sync.reconcile(db, portal)
+
+    rows = await mirror(db)
+    if believed:
+        assert (report.state, report.absent, report.added) == (hik_sync.OK, missing, 1)
+        assert rows[codes[0]].status == "absent"
+    else:
+        assert report.state == hik_sync.OUTAGE
+        assert report.message.startswith(
+            f"портал повернув неповний список: {missing} з {known} відомих відсутні — пропускаю"
+        )
+        assert (report.absent, report.added) == (0, 0)
+        assert {rows[code].status for code in codes} == {"foreign"}
+        assert not portal.has(olena.code)
+
+
+# ---- the lock --------------------------------------------------------------------
+
+
+async def test_the_lock_is_extended_and_freed_only_by_its_owner():
+    await redis_client.set(hik_sync.LOCK_KEY, "another-run", ex=60)
+
+    assert await hik_sync._refresh_lock("mine") is False
+    await hik_sync._release_lock("mine")
+    assert await redis_client.get(hik_sync.LOCK_KEY) == "another-run"
+    assert await redis_client.ttl(hik_sync.LOCK_KEY) <= 60
+
+    await redis_client.set(hik_sync.LOCK_KEY, "mine", ex=10)
+    assert await hik_sync._refresh_lock("mine") is True
+    assert await redis_client.ttl(hik_sync.LOCK_KEY) > 10
+    await hik_sync._release_lock("mine")
+    assert await redis_client.get(hik_sync.LOCK_KEY) is None
+
+
+async def test_a_run_that_lost_its_lock_stops_walking(db, hire, portal, monkeypatch):
+    await switch_on(db)
+    await hire("Коваленко Олена Петрівна")
+    await hire("Бойко Іван")
+
+    async def lost(token: str) -> bool:
+        return False
+
+    monkeypatch.setattr(hik_sync, "_refresh_lock", lost)
+
+    report = await hik_sync.reconcile(db, portal)
+
+    assert (report.state, report.message) == (hik_sync.BUSY, hik_sync.LOCK_LOST)
+    assert portal.writes() == [], "it stopped at its first commit, before any write"
+
+
+async def test_the_dry_run_waits_for_a_run_holding_the_lock(db, hire, portal):
+    await switch_on(db)
+    await hire("Коваленко Олена Петрівна")
+    await redis_client.set(hik_sync.LOCK_KEY, "another-run", ex=60)
+
+    result = await hik_sync.preview(db, portal)
+
+    assert result.report.state == hik_sync.BUSY
+    assert (result.acts, portal.calls) == ([], [])
+
+
+# ---- the log says what the card cannot -------------------------------------------
+
+
+async def test_a_code_held_by_somebody_elses_row_is_logged(db, hire, portal, monkeypatch):
+    warned: list[str] = []
+    monkeypatch.setattr(
+        hik_sync,
+        "logger",
+        SimpleNamespace(
+            warning=lambda message, *args: warned.append(message % args),
+            error=lambda *a: None,
+            info=lambda *a: None,
+            debug=lambda *a: None,
+        ),
+    )
+    await switch_on(db)
+    olena = await hire("Коваленко Олена Петрівна")
+    ivan = await hire("Бойко Іван")
+    db.add(
+        HikPerson(
+            worker_id=olena.id,
+            hik_code=ivan.code,
+            status="pending",
+            attempts=0,
+            created_at=now_kyiv(),
+            updated_at=now_kyiv(),
+        )
+    )
+    await db.commit()
+
+    await hik_sync.reconcile(db, portal)
+
+    assert (
+        f"[HIK] Worker {ivan.id} gets no mirror row: code {ivan.code} is held by worker {olena.id}"
+        in warned
+    )
 
 
 # ---- amendment F: the face follows the ERP photo ---------------------------------
@@ -1433,6 +1770,37 @@ async def test_archiving_a_card_wakes_the_sync(client, db, make_worker, auth_coo
     assert woken == []
 
     done = await client.delete(f"/api/v1/admin/worker/{person.id}", headers=auth_cookie(director))
+    assert done.status_code == 200, done.text
+    assert woken == [True]
+
+
+@pytest.mark.parametrize("route", ["role", "apply-post-base"])
+async def test_a_bundle_change_wakes_the_sync(
+    client, db, make_worker, auth_cookie, monkeypatch, route
+):
+    """A card moved onto (or off) the outside-partner bundle changes who keeps
+    the door; the change wakes the run rather than waiting for the job."""
+    woken = []
+
+    async def record():
+        woken.append(True)
+
+    monkeypatch.setattr(hik_sync, "wake_now", record)
+    director = await make_worker(role="super_admin", tg_chat_id="2000012")
+    person = await make_worker(role="senior")
+
+    if route == "role":
+        done = await client.put(
+            f"/api/v1/admin/worker/{person.id}/role",
+            json={"system_role": "worker"},
+            headers=auth_cookie(director),
+        )
+    else:
+        done = await client.post(
+            f"/api/v1/admin/worker/{person.id}/rights/apply-post-base",
+            headers=auth_cookie(director),
+        )
+
     assert done.status_code == 200, done.text
     assert woken == [True]
 

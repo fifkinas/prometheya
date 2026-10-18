@@ -1195,6 +1195,7 @@ async def withdraw_worker_pay_rate(
 @router.post("/worker/{worker_id}/rights/apply-post-base")
 async def apply_worker_post_base(
     worker_id: int,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.ASSIGN_ROLES)),
 ):
@@ -1205,10 +1206,11 @@ async def apply_worker_post_base(
     right the «Права» tab is behind, plus the rank ladder in the service —
     see `admin_rights.apply_post_base`.
     """
-    return {
-        "status": "success",
-        "data": await admin_rights.apply_post_base(db, worker_id, current_user),
-    }
+    data = await admin_rights.apply_post_base(db, worker_id, current_user)
+    # After the service's commit: the bundle can decide whether the person is
+    # an outside partner, and so whether they keep the door («ХК-1b»).
+    hik_sync.wake(background_tasks)
+    return {"status": "success", "data": data}
 
 
 @router.get("/worker/{worker_id}/contacts")
@@ -1311,6 +1313,9 @@ async def update_worker_role(
         background_tasks,
         keep_session=session_id_of(request),
     )
+    # After the service's commit: a card moved onto the outside-partner bundle
+    # loses the door at once rather than at the next ten-minute pass («ХК-1b»).
+    hik_sync.wake(background_tasks)
 
     session_refreshed = worker.id == current_user.id
     if session_refreshed:

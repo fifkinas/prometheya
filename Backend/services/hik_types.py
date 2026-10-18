@@ -1,4 +1,4 @@
-"""The words both halves of the Hik-Connect client share: three values and four failures («ХК-1»).
+"""The words both halves of the Hik-Connect client share: four values and five failures («ХК-1»).
 
 A module of their own because both halves use them: the gateway
 (`services/hik_gateway.py`, the HTTP) and the contract (`services/hik_api.py`,
@@ -20,9 +20,12 @@ and never one error with a flag:
   * `HikOutage` -- the network or the portal is down past the retries. The walk
     stops where it is; the done persons stay done and the rest wait for the
     next run.
+  * `HikUncertain` -- a write whose answer was lost. A refusal of that one
+    person with `UNCERTAIN_WRITE`, never a blind resend (amendment I, M-2).
 """
 
 from dataclasses import dataclass
+from datetime import date
 
 
 @dataclass(frozen=True)
@@ -39,15 +42,28 @@ class HikRef:
 
 
 @dataclass(frozen=True)
-class HikPerson:
-    """One person as the portal lists them.
+class PortalPerson:
+    """One person as the portal lists them -- the portal's view, never our row.
+
+    Named apart from `database.models.HikPerson` (the mirror row) on purpose: the
+    two used to share a name and each importer had to alias one of them.
 
     `code` is None for a person the portal keeps no «Идентификатор» for. The name
     comes as the two fields when the portal stores two, else in `full_name`
     when it stores one (amendment B). `face` and `access_level_id` are None when
-    the list cannot say -- which of them the guide's person list carries is
-    «ХК-2»'s to read; a level here is the person's own, not one inherited from
-    the department.
+    the list cannot say; a level here is the person's own, not one inherited
+    from the department -- the ERP never sets one (amendment I, H-1) and only
+    records what it sees.
+
+    The three fields the revoke rules run on (amendment I, H-2):
+
+      * `department_id` -- the department the person sits in, None when the
+        list does not say. The level that opens the door sits there.
+      * `has_validity` -- whether the person record carries effective-period
+        fields at all: True / False when the list was read, None when it could
+        not tell. None keeps a door that must be taken `pending`
+        («спосіб визначить проба») rather than guessing a way.
+      * `valid_until` -- the end of the effective period when it has one.
     """
 
     code: str | None
@@ -57,6 +73,13 @@ class HikPerson:
     face: bool | None = None
     access_level_id: str | None = None
     full_name: str = ""
+    department_id: str | None = None
+    has_validity: bool | None = None
+    valid_until: date | None = None
+
+    def validity_closed(self, today: date) -> bool:
+        """Whether the period has ended: the last valid day is before `today`."""
+        return self.valid_until is not None and self.valid_until < today
 
 
 @dataclass(frozen=True)
@@ -65,6 +88,26 @@ class HikCatalogItem:
 
     id: str
     name: str
+
+
+@dataclass(frozen=True)
+class PortalDepartment(HikCatalogItem):
+    """A department, and the access level the portal shows on it.
+
+    Access is membership of the department that carries the level (amendment
+    I, H-1), so the reconciler reads it every run: the gate before any add,
+    and the re-check of every `revoked` row. `level_known` is False when the
+    list did not say whether the department has a level at all -- distinct
+    from a department the list shows without one.
+    """
+
+    access_level_id: str | None = None
+    access_level_name: str | None = None
+    level_known: bool = False
+
+    @property
+    def carries_level(self) -> bool:
+        return self.level_known and self.access_level_id is not None
 
 
 class HikError(Exception):
@@ -94,3 +137,20 @@ class HikContractPending(HikError):  # noqa: N818 — the design's name
 
 class HikOutage(HikError):  # noqa: N818 — the design's name
     """The portal could not be reached, or kept failing, past the retries."""
+
+
+# What a row says after a write whose answer never came (amendment I, M-2).
+UNCERTAIN_WRITE = "портал не відповів; наступна звірка спочатку прочитає список"
+
+
+class HikUncertain(HikRefused):
+    """A write that may or may not have reached the portal: the request left, no
+    answer came back (a read timeout, a dropped connection, a 5xx).
+
+    Never sent again blindly -- an `add_person` repeated after a lost answer is a
+    second person and a seat of the 100-person cap. The row goes `failed` with
+    `UNCERTAIN_WRITE`, and the next run's list read decides what happened.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("timeout", UNCERTAIN_WRITE)

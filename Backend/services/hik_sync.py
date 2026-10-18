@@ -3,9 +3,12 @@
 **What it does.** `reconcile` diffs who should be able to walk in
 (`employment_dates.hik_desired()` -- the whole staff, the hidden included)
 against who the portal holds, and closes the gap one person at a time: a new
-hire is added with the default access level and their ERP photograph; a
-renamed card is renamed in the portal; an archived, not-yet-started or
-outside-partner card loses the door. **Nobody is ever deleted from the portal**
+hire is added into the department that carries the access level, with their
+ERP photograph; a renamed card is renamed in the portal; an archived,
+not-yet-started or outside-partner card loses the door. **Access is membership
+of that department, and only that** (amendment I, H-1): the ERP never grants a
+person a level of their own, so a leaver moved out of the department has no
+second source of access left behind. **Nobody is ever deleted from the portal**
 (the owner's fork of 17.10.2026, «только снимать доступ»): an archived person
 keeps their record and face, so a restore is one call.
 
@@ -21,43 +24,58 @@ keeps their record and face, so a restore is one call.
     own drift, and every writer the hooks do not see. It re-raises a database
     error (invariant 22); a portal failure is a report, not a crash.
 
-Single-flight behind Redis `hik:lock` (the lock is refreshed after every
-person, so a long first run does not lose it). A wake that finds the lock taken
-leaves `hik:again`, and the run holding the lock goes round once more when it
-finishes -- otherwise a trainee saved during a run would wait for the next ten
-minutes.
+Single-flight behind Redis `hik:lock` -- the dry run included, since a preview
+over rows another run is rewriting is noise. The lock is refreshed after every
+commit, and only while this run still owns it (compare-and-expire); a run that
+finds it gone stops. A wake that finds the lock taken leaves `hik:again`, and
+the run holding the lock goes round once more when it finishes -- otherwise a
+trainee saved during a run would wait for the next ten minutes.
 
-**The walk** (design §3, amendment A):
+**The walk** (design §3, amendments A, D, H and I):
 
+  0. the reads -- the person list, then the departments with the level each
+     carries. The configured department's level is the gate before anybody is
+     added: none, and the run adds nobody and says why (`NO_LEVEL_LINE`, the
+     department named). A list that lost more than
+     max(5, 10 %) of the people known to be in the portal is a fault (M-3):
+     nobody is marked `absent` and nobody is added from it.
   1. the linking pass -- every portal person is matched to a row by the
-     platform's own id first, then by the code (amendment B). A row the portal
-     no longer has goes `absent` (one journal line; a desired worker is added
+     platform's own id first, then by the code (amendment B), and a write
+     whose answer was lost by the name it sent (M-2). A row the portal no
+     longer has goes `absent` (one journal line; a desired worker is added
      again on the walk, under a new id -- amendment C); a code the ERP made
      (`hik_codes.HIK_CODE_PATTERN`) whose digits name an existing worker
      without a row is **adopted** -- the Excel bridge of 17.10.2026 imported the
      staff with the sync's own codes, and a second `add_person` would be a
      duplicate; any other unknown person becomes a `foreign` row for the card's
      «Невідомі в Hik».
-  2. the revoke walk, before anything is added -- every row whose worker is not
+  2. the re-check -- every `revoked` row against the list: a leaver the portal
+     shows back in a level-bearing department with an open period goes back to
+     `pending` and loses the door again in the same run (H-2).
+  3. the revoke walk, before anything is added -- every row whose worker is not
      desired and still has the door: access removed by the effective period,
-     else a move to «Архів», else the person's own level (amendment D), the
-     person and the face left in place. Never held back by the retry ladder.
-  3. the desired walk -- every desired worker: added if the portal lacks them,
-     granted the default level if no level is known, renamed if the portal's
-     name differs from `hik_codes.split_name` (surname and given name, the
-     patronymic dropped -- amendment E), given back the door if `revoked` by
-     undoing the way it was taken, sent a face by the face rule (amendment F).
+     else by a move to «Архів» (amendment D), the person and the face left in
+     place. Until the read side says whether a person carries a period at all
+     the row waits `pending` with «спосіб визначить проба»; with neither way
+     available it fails with a sentence the owner can act on. Never held back
+     by the retry ladder.
+  4. the desired walk -- every desired worker: added if the portal lacks them,
+     renamed if the portal's name differs from `hik_codes.split_name` (surname
+     and given name, the patronymic dropped -- amendment E), given back the
+     door if `revoked` by undoing the way it was taken, sent a face by the face
+     rule (amendment F).
 
-One commit per person, with the journal pair (`AdminActionLog` + the person's
-`worker_journal` line) in it, so a crash mid-run leaves the done persons done
-and a re-run does the rest, never twice.
+Every portal write commits its own row state and journal pair (`AdminActionLog`
++ the person's `worker_journal` line) before the next one is sent (M-1), so a
+later refusal or a crash keeps what the portal already did, and a re-run does
+the rest, never twice.
 
 **Failures** decide the next step by type (`services/hik_types.py`): a refusal
 fails that person and climbs the backoff ladder; an outage stops the walk; a
 refused key stops it, turns the card red and tells management once a day; an
-operation still `HikContractPending` stops it with the card saying so -- in
-«ХК-1» that is every operation, so on the plant this module answers
-«Контракт API ще не підключено» until «ХК-2» fills `hik_api.py` in.
+operation still `HikContractPending` stops it with the card saying so; a write
+whose answer was lost (`HikUncertain`) fails that person with
+`UNCERTAIN_WRITE` and is never resent blind: the next list decides.
 
 `preview` is the same walk over a `PreviewGateway` inside a savepoint that is
 rolled back: the portal is read, nothing is written anywhere, and the result is
@@ -67,11 +85,11 @@ the list «Що буде зроблено» the owner reads before the switch go
 import json
 import os
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import hik_codes
@@ -90,14 +108,16 @@ from services.hik_gateway import (
     HikAuthError,
     HikCatalogItem,
     HikContractPending,
-    HikError,
     HikGateway,
     HikOutage,
     HikRef,
     HikRefused,
+    HikUncertain,
     HttpHikGateway,
+    PortalDepartment,
+    PortalPerson,
 )
-from services.hik_gateway import HikPerson as PortalPerson
+from services.hik_types import UNCERTAIN_WRITE
 from services.telegram_service import escape_html, management_chat_ids, notify_chats
 
 # ---- the states of a row (`core/hik_codes.STATUSES`) -----------------------
@@ -160,19 +180,39 @@ MESSAGES = {
     AUTH_ERROR: "Ключ недійсний або відкликаний",
     BUSY: "Звірка вже виконується",
 }
-NO_LEVEL_MESSAGE = "Оберіть рівень доступу — нікого не додано"
+# The gate before any add (amendment I, H-1): the level is the department's.
+NO_LEVEL_LINE = "підрозділ «{name}» не має рівня доступу — призначте його в порталі"
 # Until «ХК-2b» fills `upload_face` (amendment F): no attempt, no failure.
 FACES_AT_TERMINAL = "обличчя: завантажено мостом / реєструється на терміналі"
 FACE_NO_PHOTO = "обличчя: немає фото на сайті"
 FACE_KEPT = "обличчя в порталі залишено (фото на сайті видалено)"
-NO_ARCHIVE = "Не вибрано підрозділ «Архів» у порталі"
+NO_WAY = "немає способу зняти доступ: потрібен підрозділ «Архів» або термін дії особи"
+REOPENED = "Hik-Connect: доступ знову відкрито порталом — знімаю ({name})"
+PARTIAL_LIST = "портал повернув неповний список: {missing} з {known} відомих відсутні — пропускаю"
+LOCK_LOST = "Звірку зупинено: блокування перейшло до іншого запуску"
 
-# The three ways a door is taken away, in the order tried
-# (`ck_hik_persons_revoked_via`); the restore undoes the one recorded.
+# The two ways a door is taken away, in the order tried; the restore undoes
+# the one recorded. Their values are literals of `ck_hik_persons_revoked_via`.
+# That CHECK also still allows 'level' -- the per-person unassign the first
+# build counted as a way. Amendment I took it out (under a department's level it
+# takes nothing away), the value is never written any more, and the literal
+# stays only because changing a CHECK is a migration this fix does not need.
 VIA_VALIDITY = "validity"
-VIA_DEPARTMENT = "department"
-VIA_LEVEL = "level"
+VIA_ARCHIVE = "department"
 WAY_UNKNOWN = "спосіб визначить проба"
+
+# A list is a fault, not a portal that lost people, when more than this many of
+# the persons known to be there are missing from it (amendment I, M-3): at least
+# five, or a tenth of the known rows, whichever is larger.
+PARTIAL_MIN_MISSING = 5
+PARTIAL_SHARE = 0.10
+
+# The lock is extended and released only by the run that holds it.
+_REFRESH_LOCK = (
+    "if redis.call('get', KEYS[1]) == ARGV[1] then "
+    "return redis.call('expire', KEYS[1], ARGV[2]) else return 0 end"
+)
+_RELEASE_LOCK = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
 
 # How many causes the daily line names before «та ще N».
 ALERT_CAUSES = 3
@@ -268,7 +308,7 @@ class PreviewGateway:
         self._inner = inner
         self.calls: list[tuple[str, str]] = []
 
-    async def list_departments(self) -> list[HikCatalogItem]:
+    async def list_departments(self) -> list[PortalDepartment]:
         return await self._inner.list_departments()
 
     async def list_access_levels(self) -> list[HikCatalogItem]:
@@ -340,14 +380,20 @@ class PreviewResult:
 @dataclass(frozen=True)
 class _Settings:
     """The settings row copied out of the ORM: a rollback expires the row, and an
-    expired attribute read outside the greenlet is a crash."""
+    expired attribute read outside the greenlet is a crash. Exactly
+    `hik_settings.FIELDS` -- one list of the row's choices."""
 
-    enabled: bool
-    department_id: str | None
-    access_level_id: str | None
-    access_level_name: str | None
+    enabled: bool = False
+    department_id: str | None = None
+    department_name: str | None = None
+    access_level_id: str | None = None
+    access_level_name: str | None = None
     archive_department_id: str | None = None
     archive_department_name: str | None = None
+
+
+class _LockLostError(Exception):
+    """The run's lock expired and another run holds it now: stop walking."""
 
 
 @dataclass(frozen=True)
@@ -381,20 +427,31 @@ class _Run:
     lock_token: str | None = None
     faces_unsupported: bool = False
     acts: list[PreviewAct] = field(default_factory=list)
+    # The departments by id, each with the level it carries (the reads).
+    departments: dict[str, PortalDepartment] = field(default_factory=dict)
+    department_name: str = "—"
+    # The list lost too many known people to be acted on (M-3).
+    partial_list: bool = False
+    # Doors owed but not taken: the read side cannot yet say how (H-2).
+    revoke_waiting: int = 0
 
     async def commit(self) -> None:
         # The dry run writes into a savepoint `preview` rolls back; a flush
         # keeps the walk's own reads consistent with what it «did».
         if self.dry_run:
             await self.db.flush()
-            return
-        await self.db.commit()
-        if self.lock_token is not None:
-            await redis_client.expire(LOCK_KEY, LOCK_TTL_SECONDS)
+        else:
+            await self.db.commit()
+        if self.lock_token is not None and not await _refresh_lock(self.lock_token):
+            raise _LockLostError()
 
     async def rollback(self) -> None:
         if not self.dry_run:
             await self.db.rollback()
+
+    @property
+    def level_name(self) -> str:
+        return self.settings.access_level_name or self.settings.access_level_id or "—"
 
     async def row(self, row_id: int) -> HikPerson:
         # From the identity map when fresh; one SELECT after a rollback expired it.
@@ -404,10 +461,6 @@ class _Run:
 
     def note(self, op: str, code: str, worker_id: int | None, line: str) -> None:
         self.acts.append(PreviewAct(op=op, code=code, worker_id=worker_id, line=line))
-
-    @property
-    def level_name(self) -> str:
-        return self.settings.access_level_name or self.settings.access_level_id or "—"
 
 
 def _journal(run: _Run, worker_id: int | None, sentence: str) -> None:
@@ -447,9 +500,48 @@ def _way_words(run: "_Run", way: str) -> str:
     """The way a door was taken away, as the journal names it (amendment D)."""
     if way == VIA_VALIDITY:
         return "термін дії"
-    if way == VIA_DEPARTMENT:
-        return f"переміщено в «{run.settings.archive_department_name or 'Архів'}»"
-    return "рівень знято"
+    return f"переміщено в «{run.settings.archive_department_name or 'Архів'}»"
+
+
+def _way_known(portal_person: PortalPerson) -> bool:
+    """Whether the read side has said if this person carries an effective period.
+
+    Until it has, nobody can say which way takes the door, and the row waits
+    `pending` rather than being recorded `revoked` on a guess (amendment I, H-2).
+    """
+    return hik_api.REVOKE_WAY_KNOWN and portal_person.has_validity is not None
+
+
+def _door_open(run: "_Run", portal_person: PortalPerson, today: date) -> bool:
+    """Whether the list shows this person able to walk in: in a department that
+    carries a level, with no period that has ended (amendment I, H-2)."""
+    department = (
+        run.departments.get(portal_person.department_id) if portal_person.department_id else None
+    )
+    if department is None or not department.carries_level:
+        return False
+    return not portal_person.validity_closed(today)
+
+
+def _uncertain_add(row: HikPerson) -> bool:
+    """A worker's row whose add left and never answered: the portal may hold them
+    or not, and only the next list can say (amendment I, M-2)."""
+    return (
+        row.worker_id is not None
+        and row.last_error == UNCERTAIN_WRITE
+        and row.hik_person_id is None
+        and row.last_synced_at is None
+    )
+
+
+def _known_in_portal(row: HikPerson) -> bool:
+    """A row the portal is known to hold: written there or read from there, not
+    since lost, and not an add whose answer never came."""
+    return (
+        row.synced_name is not None
+        and row.status not in (ABSENT, IGNORED)
+        and not (_uncertain_add(row))
+    )
 
 
 def face_line(face_version: int | None, photo_version: int | None) -> str | None:
@@ -612,13 +704,74 @@ def _match(run: _Run, rows: list[HikPerson]) -> set[int]:
     return {id(p) for p in run.portal} - taken
 
 
+def _partial(run: _Run, rows: list[HikPerson]) -> tuple[int, int] | None:
+    """(missing, known) when this list lost too many known people to be believed.
+
+    A lost page, a pagination fault, a portal answering half: taken at its
+    word it would mark those people `absent` and the desired walk would add
+    them again -- duplicates and seats of the 100-person cap (amendment I, M-3).
+    At or under the threshold the portal may really have lost a few, and the
+    usual `absent` → re-add path runs.
+    """
+    known = [row for row in rows if _known_in_portal(row)]
+    missing = sum(1 for row in known if row.id not in run.matched)
+    if missing > max(PARTIAL_MIN_MISSING, PARTIAL_SHARE * len(known)):
+        return missing, len(known)
+    return None
+
+
+async def _settle_uncertain_adds(run: _Run, rows: list[HikPerson], unclaimed: set[int]) -> None:
+    """An add whose answer was lost, decided by this list (amendment I, M-2).
+
+    Found by its code, `_match` already took it. Else by the name it sent,
+    when exactly one stranger carries it -- a platform that keeps its own codes
+    answers the add with an id the ERP never saw. Either way the add happened,
+    and the journal says so now. Not there at all: the add did not happen, and
+    it goes again now. Both leave the ladder this run -- the list has decided.
+    """
+    for row in rows:
+        if not _uncertain_add(row):
+            continue
+        if row.id not in run.matched:
+            same_name = [
+                p for p in run.portal if id(p) in unclaimed and _portal_name(p) == row.synced_name
+            ]
+            if len(same_name) == 1:
+                run.matched[row.id] = same_name[0]
+                unclaimed.discard(id(same_name[0]))
+            elif run.partial_list:
+                continue
+            else:
+                row.synced_name = None
+        if row.id in run.matched:
+            found = run.matched[row.id]
+            label = found.code or found.person_id or _label(row)
+            _journal(
+                run,
+                row.worker_id,
+                f"Hik-Connect: додавання підтверджено списком порталу ({label})",
+            )
+        row.next_attempt_at = None
+        row.updated_at = run.now
+        await run.commit()
+
+
 async def _link_pass(run: _Run, row_ids: list[int]) -> None:
     now = run.now
     rows = [await run.row(row_id) for row_id in row_ids]
     unclaimed = _match(run, rows)
+    partial = _partial(run, rows)
+    if partial is not None:
+        missing, known = partial
+        run.partial_list = True
+        logger.warning("[HIK] Partial person list: %s of %s known persons missing", missing, known)
+        run.report.message = PARTIAL_LIST.format(missing=missing, known=known)
+    await _settle_uncertain_adds(run, rows, unclaimed)
 
-    # Rows the portal no longer has.
+    # Rows the portal no longer has -- unless the list itself is in doubt.
     for row_id in row_ids:
+        if run.partial_list:
+            break
         if row_id in run.matched:
             continue
         row = await run.row(row_id)
@@ -667,6 +820,11 @@ async def _link_pass(run: _Run, row_ids: list[int]) -> None:
             changed = True
         if portal_person.face is not None and row.face_seen != portal_person.face:
             row.face_seen = portal_person.face
+            changed = True
+        if row.access_level_id != portal_person.access_level_id:
+            # The level the read-back shows on the person, NULL when none --
+            # observed, never one the ERP set (amendment I, H-1).
+            row.access_level_id = portal_person.access_level_id
             changed = True
         if row.worker_id is None:
             name = _portal_name(portal_person)
@@ -745,7 +903,7 @@ async def _link_pass(run: _Run, row_ids: list[int]) -> None:
                 action_type=JOURNAL_ACTION,
                 description=(
                     f"Hik-Connect: прийнято з порталу {adopted} "
-                    f"{plural(adopted, 'особу', 'особи', 'осіб')}"
+                    f"{plural(adopted, 'особу', 'особи', 'осіб')} (міст 17.10.2026)"
                 ),
             )
         )
@@ -779,6 +937,16 @@ async def _ensure_rows(run: _Run) -> None:
                 row.updated_at = run.now
                 run.row_by_worker[person.id] = row.id
                 created = True
+            else:
+                # Their own code is held by a row linked to somebody else: no
+                # row for them this run, and the card cannot show why -- the log
+                # at least can.
+                logger.warning(
+                    "[HIK] Worker %s gets no mirror row: code %s is held by worker %s",
+                    person.id,
+                    code,
+                    row.worker_id,
+                )
             continue
         new = HikPerson(
             worker_id=person.id,
@@ -836,25 +1004,28 @@ async def _face(run: _Run, person: _Person, row: HikPerson, ref: HikRef) -> bool
         person.id,
         f"{person.full_name} ({label}) → надіслати обличчя (фото v{version})",
     )
+    await run.commit()
     return True
 
 
-async def _grant(run: _Run, ref: HikRef, level: str) -> None:
-    """The default level on the person; «already assigned» is a success (amendment A)."""
-    try:
-        await run.gateway.grant_access(ref, level)
-    except HikRefused as e:
-        if not hik_api.already_assigned(e):
-            raise
+async def _add(run: _Run, person: _Person, row: HikPerson, surname: str, given: str) -> HikRef:
+    """The person added into the configured department -- and that is the grant.
 
-
-async def _add(
-    run: _Run, person: _Person, row: HikPerson, surname: str, given: str, level: str
-) -> HikRef:
+    The department carries the level (amendment I, H-1), so no personal level
+    follows. The row, the platform's id and the journal pair are committed
+    together before anything else is sent (M-1). An add whose answer was lost
+    records the name it sent, so the next list can find the person by it (M-2).
+    """
     name = hik_codes.joined(surname, given)
-    stored = await run.gateway.add_person(
-        hik_codes.code_for(person.id), given, surname, name, run.settings.department_id
-    )
+    try:
+        stored = await run.gateway.add_person(
+            hik_codes.code_for(person.id), given, surname, name, run.settings.department_id
+        )
+    except HikUncertain:
+        row.synced_name = name
+        row.updated_at = run.now
+        await run.commit()
+        raise
     # What the portal stored: its own id, and the code it keeps -- the one sent,
     # one it generated, or none until a later list reads it back (amendment B).
     await _claim(run, row, "hik_code", run.row_by_code, stored.code)
@@ -865,24 +1036,7 @@ async def _add(
     row.access_level_id = None
     row.revoked_via = None
     row.updated_at = run.now
-    # Committed before the grant: the portal holds them now, and a refused
-    # grant must not lose the platform's id and leave the next run adding them
-    # a second time.
-    await run.commit()
-    ref = HikRef(row.hik_code, row.hik_person_id)
     label = _label(row)
-    try:
-        await _grant(run, ref, level)
-    except HikError:
-        _journal(
-            run,
-            person.id,
-            f"Hik-Connect: додано {person.full_name} ({label}), "
-            f"рівень «{run.level_name}» не призначено",
-        )
-        await run.commit()
-        raise
-    row.access_level_id = level
     _journal(
         run,
         person.id,
@@ -892,26 +1046,35 @@ async def _add(
     if run.photo_versions.get(person.id) is None:
         line = f"{line}; {FACE_NO_PHOTO}"
     run.note("add", label, person.id, line)
-    return ref
+    await run.commit()
+    return HikRef(row.hik_code, row.hik_person_id)
 
 
-async def _restore(run: _Run, ref: HikRef, row: HikPerson, level: str) -> None:
-    """The door given back by undoing whichever way took it (amendment D)."""
+async def _restore(run: _Run, ref: HikRef, row: HikPerson) -> None:
+    """The door given back by undoing whichever way took it (amendment D).
+
+    `level` -- the way amendment I retired -- and no way at all leave nothing to
+    undo: the person never left the department that carries the level.
+    """
     if row.revoked_via == VIA_VALIDITY:
         await run.gateway.set_validity(ref, None)
-    elif row.revoked_via == VIA_DEPARTMENT:
+    elif row.revoked_via == VIA_ARCHIVE:
         await run.gateway.move_person(ref, run.settings.department_id)
-    else:
-        await _grant(run, ref, level)
-        row.access_level_id = level
     row.revoked_via = None
 
 
+def _in_archive(run: _Run, portal_person: PortalPerson) -> bool:
+    archive = run.settings.archive_department_id
+    return archive is not None and portal_person.department_id == archive
+
+
 async def _desired_acts(run: _Run, person: _Person, row_id: int) -> list[str]:
-    """Everything one desired person is owed, in order. Raises on a refusal."""
+    """Everything one desired person is owed, in order. Raises on a refusal.
+
+    Each act that reached the portal is committed with its journal line before
+    the next is sent (amendment I, M-1): a refusal further down keeps it.
+    """
     row = await run.row(row_id)
-    level = run.settings.access_level_id
-    assert level is not None  # noqa: S101 — the walk runs only with a level
     surname, given = hik_codes.split_name(person.full_name)
     if not given:
         raise HikRefused("ERP", "у картці порожнє ім'я — нічого надсилати")
@@ -919,7 +1082,7 @@ async def _desired_acts(run: _Run, person: _Person, row_id: int) -> list[str]:
     acts: list[str] = []
 
     if portal_person is None:
-        ref = await _add(run, person, row, surname, given, level)
+        ref = await _add(run, person, row, surname, given)
         acts.append("added")
     else:
         ref = HikRef(row.hik_code, row.hik_person_id)
@@ -928,37 +1091,27 @@ async def _desired_acts(run: _Run, person: _Person, row_id: int) -> list[str]:
         if _renamed(portal_person, surname, given):
             old = _portal_name(portal_person)
             await run.gateway.rename_person(ref, given, surname, name)
+            row.synced_name = name
             sentence = f"Hik-Connect: ім'я оновлено {old} → {name} ({label})"
             _journal(run, person.id, sentence)
             run.note("rename", label, person.id, f"~ {old} → {name} ({label}) → перейменувати")
+            await run.commit()
             acts.append("renamed")
         row.synced_name = name
 
-        if row.status == REVOKED or row.revoked_via is not None:
+        if row.status == REVOKED or row.revoked_via is not None or _in_archive(run, portal_person):
             # A door taken away and not yet given back -- a restore the portal
-            # refused last time leaves the row `failed` with the way still on it.
-            await _restore(run, ref, row, level)
+            # refused last time leaves the row `failed` with the way still on
+            # it; a person somebody moved into «Архів» by hand is the same.
+            if row.revoked_via is None and _in_archive(run, portal_person):
+                row.revoked_via = VIA_ARCHIVE
+            await _restore(run, ref, row)
             sentence = f"Hik-Connect: доступ повернуто — {person.full_name} ({label})"
             _journal(run, person.id, sentence)
             run.note(
                 "restore", label, person.id, f"+ {person.full_name} ({label}) → повернути доступ"
             )
-            acts.append("granted")
-        elif row.access_level_id is None:
-            # In the portal with no level the ERP knows of: adopted, linked, or
-            # an add whose grant was refused last time. Granted once.
-            await _grant(run, ref, level)
-            row.access_level_id = level
-            sentence = (
-                f"Hik-Connect: рівень «{run.level_name}» призначено — {person.full_name} ({label})"
-            )
-            _journal(run, person.id, sentence)
-            run.note(
-                "grant",
-                label,
-                person.id,
-                f"+ {person.full_name} ({label}) → призначити рівень «{run.level_name}»",
-            )
+            await run.commit()
             acts.append("granted")
 
     if await _face(run, person, row, ref):
@@ -983,12 +1136,13 @@ async def _desired_walk(run: _Run) -> None:
             # The portal's sentence verbatim, a full portal's included
             # (amendment C): «Достигнуто максимальное количество людей».
             # That person climbs the ladder; the walk goes on to the next.
+            # Whatever the portal already did for them was committed act by act.
             await run.rollback()
             row = await run.row(row_id)
             _mark_failed(row, e.message or str(e), run.now)
             run.report.failed += 1
             await run.commit()
-            logger.warning("[HIK] %s: відмова порталу (%s)", _label(row), e.code)
+            logger.warning("[HIK] %s: refused by the portal (%s)", _label(row), e.code)
             continue
         row = await run.row(row_id)
         if acts or before != (ACTIVE, 0, None) or run.db.is_modified(row):
@@ -999,40 +1153,80 @@ async def _desired_walk(run: _Run) -> None:
 
 
 # ===========================================================================
-# 2. The revoke walk (runs first, see `_walk`)
+# 2. The re-check, 3. the revoke walk (both before the desired walk)
 # ===========================================================================
 
 
-async def _take_away(run: _Run, ref: HikRef, portal_person: PortalPerson) -> str:
-    """The door taken away by the first way the portal allows (amendment D).
+async def _recheck_revoked(run: _Run) -> None:
+    """Every `revoked` row against the list: is the door really still shut?
 
-    The level sits on the department, so unassigning the person's own takes
-    nothing away. In order: the effective period ended yesterday; else the move
-    to the «Архів» department picked on the card; else the person's own level,
-    only when the list shows one on them. A way still `HikContractPending` is
-    not «impossible» -- the run stops on it rather than failing anybody; with
-    every way known to be absent the person fails with a sentence the owner can
-    act on.
+    A hand re-grant in the portal, a person moved back into the department, a
+    period reopened, a person deleted and recreated and re-matched by code --
+    the row says `revoked` and the door is open. Such a row goes back to
+    `pending` for the revoke walk right after this, with one journal line
+    (amendment I, H-2). A row taken by its period is judged only by a list
+    that reports periods.
+    """
+    today = today_kyiv()
+    for worker_id, row_id in list(run.row_by_worker.items()):
+        person = run.people.get(worker_id)
+        if person is None or person.desired:
+            continue
+        row = await run.row(row_id)
+        if row.status != REVOKED:
+            continue
+        portal_person = run.matched.get(row_id)
+        if portal_person is None:
+            continue
+        if row.revoked_via == VIA_VALIDITY and portal_person.has_validity is None:
+            continue
+        if not _door_open(run, portal_person, today):
+            continue
+        label = _label(row)
+        row.status = PENDING
+        row.revoked_via = None
+        row.updated_at = run.now
+        _journal(run, person.id, REOPENED.format(name=person.full_name))
+        run.note(
+            "reopened",
+            label,
+            person.id,
+            f"! {person.full_name} ({label}) → доступ знову відкрито порталом, зняти",
+        )
+        await run.commit()
+
+
+async def _take_away(run: _Run, ref: HikRef, portal_person: PortalPerson) -> str:
+    """The door taken away by the first way the portal allows (amendments D, I).
+
+    The level sits on the department, so the two ways are the ones that take a
+    person out of it: the effective period ended yesterday, when the person
+    carries one; else the move to the «Архів» department picked on the card.
+    A way still `HikContractPending` is not «impossible» -- the run stops on it
+    rather than failing anybody; with neither way available the person fails
+    with a sentence the owner can act on.
+
+    TODO(HK-2b): after either way, unassign a personal level the read-back
+    shows on the person (`revoke_access`) -- the belt and braces of amendment
+    I, H-1. An extra step, not a way: its refusal never fails the revoke.
     """
     pending: HikContractPending | None = None
-    try:
-        if await run.gateway.set_validity(ref, today_kyiv() - timedelta(days=1)):
-            return VIA_VALIDITY
-    except HikContractPending as e:
-        pending = e
+    if portal_person.has_validity:
+        try:
+            if await run.gateway.set_validity(ref, today_kyiv() - timedelta(days=1)):
+                return VIA_VALIDITY
+        except HikContractPending as e:
+            pending = e
     archive = run.settings.archive_department_id
     if archive:
         try:
             await run.gateway.move_person(ref, archive)
-            return VIA_DEPARTMENT
+            return VIA_ARCHIVE
         except HikContractPending as e:
             pending = pending or e
-    if portal_person.access_level_id is not None:
-        await run.gateway.revoke_access(ref)
-        return VIA_LEVEL
     if pending is not None:
         raise pending
-    raise HikRefused("ERP", NO_ARCHIVE)
+    raise HikRefused("ERP", NO_WAY)
 
 
 async def _revoke_walk(run: _Run) -> None:
@@ -1047,6 +1241,9 @@ async def _revoke_walk(run: _Run) -> None:
             continue
         portal_person = run.matched.get(row_id)
         if portal_person is None:
+            if run.partial_list:
+                # The list is in doubt: «not in the portal» proves nothing.
+                continue
             # Not in the portal and not wanted there: nothing owed. A row that
             # was waiting for its add says so instead of «очікує».
             if row.status != ABSENT:
@@ -1056,6 +1253,23 @@ async def _revoke_walk(run: _Run) -> None:
             continue
         ref = HikRef(row.hik_code, row.hik_person_id)
         label = _label(row)
+        reason = _why_not(person)
+        if not _way_known(portal_person):
+            # Nobody can yet say which way takes this door: `pending`, never a
+            # guessed `revoked`, never a `failed` for a way not looked for.
+            run.revoke_waiting += 1
+            run.note(
+                "revoke",
+                label,
+                person.id,
+                f"− {person.full_name} ({label}) → зняти доступ ({reason}; {WAY_UNKNOWN})",
+            )
+            if (row.status, row.last_error) != (PENDING, WAY_UNKNOWN):
+                row.status = PENDING
+                row.last_error = WAY_UNKNOWN
+                row.updated_at = run.now
+                await run.commit()
+            continue
         try:
             way = await _take_away(run, ref, portal_person)
         except HikRefused as e:
@@ -1064,24 +1278,18 @@ async def _revoke_walk(run: _Run) -> None:
             _mark_failed(row, e.message or str(e), run.now)
             run.report.failed += 1
             await run.commit()
-            logger.warning("[HIK] %s: відмова порталу (%s)", label, e.code)
+            logger.warning("[HIK] %s: refused by the portal (%s)", label, e.code)
             continue
         row = await run.row(row_id)
         row.revoked_via = way
-        if way == VIA_LEVEL:
-            row.access_level_id = None
-        reason = _why_not(person)
         words = _way_words(run, way)
         sentence = f"Hik-Connect: доступ знято — {person.full_name} ({words}), {label}, {reason}"
         _journal(run, person.id, sentence)
-        # The dry run answers every write as a success, so the first way would
-        # always «win» there; until the probe names it, the list says so.
-        shown = words if hik_api.REVOKE_WAY_KNOWN or not run.dry_run else WAY_UNKNOWN
         run.note(
             "revoke",
             label,
             person.id,
-            f"− {person.full_name} ({label}) → зняти доступ ({reason}; {shown})",
+            f"− {person.full_name} ({label}) → зняти доступ ({reason}; {words})",
         )
         _mark_settled(row, REVOKED, run.now)
         run.report.revoked += 1
@@ -1096,14 +1304,9 @@ async def _revoke_walk(run: _Run) -> None:
 def _snapshot(row: Any) -> _Settings | None:
     if row is None:
         return None
-    return _Settings(
-        enabled=bool(row.enabled),
-        department_id=row.department_id,
-        access_level_id=row.access_level_id,
-        access_level_name=row.access_level_name,
-        archive_department_id=row.archive_department_id,
-        archive_department_name=row.archive_department_name,
-    )
+    values = {name: getattr(row, name) for name in hik_settings.FIELDS}
+    values["enabled"] = bool(values["enabled"])
+    return _Settings(**values)
 
 
 def _stamp(report: SyncReport, started: datetime) -> SyncReport:
@@ -1119,10 +1322,20 @@ async def _acquire_lock() -> str | None:
     return None
 
 
+async def _refresh_lock(token: str) -> bool:
+    """Extend the lock for another TTL -- only while this run still owns it.
+
+    A run stalled past the TTL must not extend a newer run's lock and walk
+    beside it; it learns here that it lost the lock and stops.
+    """
+    extended = await redis_client.eval(_REFRESH_LOCK, 1, LOCK_KEY, token, str(LOCK_TTL_SECONDS))
+    return bool(extended)
+
+
 async def _release_lock(token: str) -> None:
-    # Only our own: a run that outlived its TTL must not free a newer run's lock.
-    if await redis_get_str(LOCK_KEY) == token:
-        await redis_client.delete(LOCK_KEY)
+    # Only our own, in one step: a run that outlived its TTL must not free a
+    # newer run's lock between a GET and a DEL.
+    await redis_client.eval(_RELEASE_LOCK, 1, LOCK_KEY, token)
 
 
 async def _alert_management(text: str) -> None:
@@ -1139,17 +1352,69 @@ async def _alert_once(key_template: str, day: date, text: str) -> None:
 
 
 async def _pushed_rows(run: _Run) -> int:
-    """Rows the portal is known to hold: written there, and not since lost."""
+    """Rows the portal is known to hold: written there, and not since lost.
+
+    The SQL twin of `_known_in_portal`: an add whose answer never came is not
+    known to be there, so a portal that is empty but for it is believed.
+    """
     return int(
         (
             await run.db.execute(
                 select(func.count()).where(
                     HikPerson.synced_name.isnot(None),
                     HikPerson.status.not_in((ABSENT, IGNORED)),
+                    or_(
+                        HikPerson.worker_id.is_(None),
+                        HikPerson.last_error.is_distinct_from(UNCERTAIN_WRITE),
+                        HikPerson.hik_person_id.isnot(None),
+                        HikPerson.last_synced_at.isnot(None),
+                    ),
                 )
             )
         ).scalar_one()
     )
+
+
+async def _level_name(run: _Run, department: PortalDepartment) -> str | None:
+    """The name of the level the department carries, for the card and the journal."""
+    if department.access_level_name:
+        return department.access_level_name
+    if department.access_level_id == run.settings.access_level_id:
+        return run.settings.access_level_name
+    try:
+        levels = await run.gateway.list_access_levels()
+    except HikContractPending:
+        return None
+    return next((lvl.name for lvl in levels if lvl.id == department.access_level_id), None)
+
+
+async def _read_departments(run: _Run) -> None:
+    """The departments, and the level the configured one carries (amendment I, H-1).
+
+    That level is the gate before anybody is added, and `hik_settings` keeps
+    what the portal shows -- the card reads it from there. Observed, so no
+    journal line: nobody chose it here.
+    """
+    departments = await run.gateway.list_departments()
+    run.departments = {d.id: d for d in departments}
+    wanted = run.settings.department_id
+    department = run.departments.get(wanted) if wanted else None
+    run.department_name = (
+        department.name if department is not None else run.settings.department_name or "—"
+    )
+    level_id: str | None = None
+    level_name: str | None = None
+    if department is not None and department.carries_level:
+        level_id = department.access_level_id
+        level_name = await _level_name(run, department)
+    if (level_id, level_name) == (run.settings.access_level_id, run.settings.access_level_name):
+        return
+    run.settings = replace(run.settings, access_level_id=level_id, access_level_name=level_name)
+    stored = await hik_settings.load(run.db)
+    if stored is not None:
+        stored.access_level_id = level_id
+        stored.access_level_name = level_name
+        await run.commit()
 
 
 async def _walk(run: _Run) -> None:
@@ -1161,7 +1426,9 @@ async def _walk(run: _Run) -> None:
         # a portal emptied overnight: taken at its word it would mark the whole
         # staff absent and add them all again. Nothing is changed.
         raise HikOutage("портал повернув порожній список осіб")
+    await _read_departments(run)
     await _link_pass(run, row_ids)
+    await _recheck_revoked(run)
     # Doors are taken first: an outage or a pending operation while adding or
     # renaming must never leave a leaver's door open. A way of taking a door
     # that is still pending stops only the revocations -- the hires are still
@@ -1171,11 +1438,27 @@ async def _walk(run: _Run) -> None:
         await _revoke_walk(run)
     except HikContractPending as e:
         pending = e
-    if run.settings.access_level_id:
+    if run.settings.access_level_id and not run.partial_list:
         await _ensure_rows(run)
         await _desired_walk(run)
     if pending is not None:
         raise pending
+
+
+def _message(run: _Run) -> tuple[str, str]:
+    """The run's state and the card's sentence, once the walk is through."""
+    report = run.report
+    text = summary(report)
+    if run.revoke_waiting:
+        text = (
+            f"{text}; доступ не знято — {run.revoke_waiting} "
+            f"{plural(run.revoke_waiting, 'особа', 'особи', 'осіб')}: {WAY_UNKNOWN}"
+        )
+    if run.partial_list:
+        return OUTAGE, f"{report.message}; {text}"
+    if not run.settings.access_level_id:
+        return NO_LEVEL, f"{NO_LEVEL_LINE.format(name=run.department_name)}; {text}"
+    return OK, text
 
 
 async def _reconcile(
@@ -1187,19 +1470,17 @@ async def _reconcile(
     if not dry_run and (settings is None or not settings.enabled):
         return _stamp(SyncReport(state=DISABLED, message=MESSAGES[DISABLED]), started), []
     if settings is None:
-        settings = _Settings(
-            enabled=False, department_id=None, access_level_id=None, access_level_name=None
-        )
+        settings = _Settings()
     if gateway is None:
         return _stamp(SyncReport(state=NO_KEYS, message=MESSAGES[NO_KEYS]), started), []
     if is_quarantined():
         return _stamp(SyncReport(state=QUARANTINE, message=MESSAGES[QUARANTINE]), started), []
 
-    token: str | None = None
-    if not dry_run:
-        token = await _acquire_lock()
-        if token is None:
-            return SyncReport(state=BUSY, message=MESSAGES[BUSY]), []
+    # The dry run takes the lock too: a preview over rows another run is
+    # rewriting would be noise, and its flushes could wait on that run's rows.
+    token = await _acquire_lock()
+    if token is None:
+        return SyncReport(state=BUSY, message=MESSAGES[BUSY]), []
 
     run = _Run(
         db=db,
@@ -1213,11 +1494,12 @@ async def _reconcile(
     report = run.report
     try:
         await _walk(run)
-        if settings.access_level_id:
-            report.message = summary(report)
-        else:
-            report.state = NO_LEVEL
-            report.message = f"{NO_LEVEL_MESSAGE}; {summary(report)}"
+        report.state, report.message = _message(run)
+    except _LockLostError:
+        await run.rollback()
+        report.state = BUSY
+        report.message = LOCK_LOST
+        logger.warning("[HIK] The run lost its lock and stopped")
     except QuarantineRefusalError:
         await run.rollback()
         report.state = QUARANTINE
@@ -1231,7 +1513,7 @@ async def _reconcile(
         await run.rollback()
         report.state = AUTH_ERROR
         report.message = f"{MESSAGES[AUTH_ERROR]}: {e}" if str(e) else MESSAGES[AUTH_ERROR]
-        logger.error("[HIK] Ключ відхилено порталом")
+        logger.error("[HIK] The portal refused the key")
         if not dry_run:
             await _alert_once(
                 ALERT_AUTH_KEY,
@@ -1247,16 +1529,15 @@ async def _reconcile(
             f"Hik-Connect не відповідає ({e}); зроблене збережено, решта — наступною звіркою. "
             f"{summary(report)}"
         )
-        logger.warning("[HIK] Портал недоступний: %s", e)
+        logger.warning("[HIK] The portal is unreachable: %s", e)
     except HikRefused as e:
-        # A refusal outside any one person -- the list itself.
+        # A refusal outside any one person -- a list itself.
         await run.rollback()
         report.state = REFUSED
         report.message = f"Hik-Connect відмовив: {e.message}"
-        logger.error("[HIK] Портал відмовив у переліку осіб (%s)", e.code)
+        logger.error("[HIK] The portal refused a list read (%s)", e.code)
     finally:
-        if token is not None:
-            await _release_lock(token)
+        await _release_lock(token)
 
     _stamp(report, started)
     if not dry_run:

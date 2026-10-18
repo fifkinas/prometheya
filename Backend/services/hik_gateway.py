@@ -2,10 +2,14 @@
 
 `HikGateway` is the whole vocabulary the reconciler (`services/hik_sync.py`) is
 allowed to speak to the portal, and it is deliberately short: list the
-departments, the access levels and the persons; add a person, rename them, grant
-their access and take it away -- by the effective period, by a move to another
-department, or by unassigning their own level (amendment D) -- send and read
-their face. **There is no delete** -- not
+departments, the access levels and the persons; add a person, rename them, take
+their door away and give it back -- by the effective period, or by a move to
+another department (amendments D and I) -- send and read their face. Access is
+membership of the department that carries the level: the reconciler never
+grants a person a level of their own (amendment I, H-1). `grant_access` and
+`revoke_access` stay in the vocabulary for one job only, «ХК-2b»'s belt and
+braces -- unassigning a personal level the read-back shows on a leaver.
+**There is no delete** -- not
 of a person (the owner's fork of 17.10.2026: an archived person keeps their
 record and face, only the access goes), and not of a department or a level (the
 portal deletes a department's persons with it). Nothing here applies settings to
@@ -22,10 +26,15 @@ Three implementations:
     second (the census's «5 req/s» is unverified, so half of it, rounded down),
     and the retry loop `telegram_service.send_message` taught the house: three
     attempts with backoff and jitter on a network failure, a 5xx or a 429, a 4xx
-    refused at once. `refuse_in_quarantine("Hik-Connect")` runs before anything
-    else: the standby holds the plant's `.env`, keys included. **No request or
-    answer body is ever logged** -- the token call carries the secret key, and an
-    answer names people; the log gets the status code and the portal's sentence.
+    refused at once. A **write** is retried only when it provably never left
+    (a failed connect) or was turned away unprocessed (a 429); a lost answer is
+    `HikUncertain` at once, never a resend (amendment I, M-2).
+    `refuse_in_quarantine("Hik-Connect")` runs before anything else: the
+    standby holds the plant's `.env`, keys included. **No request or answer
+    body is ever logged** -- the token call carries the secret key, and an
+    answer names people; the log gets the status code and the portal's
+    sentence, and that sentence is scrubbed of both keys and every token
+    before it goes anywhere (`_scrub`, amendment I, M-4).
   * `PreviewGateway` (in `hik_sync`) -- the dry run: reads go through, writes
     are written down instead of sent.
   * `FakeHikGateway` (`tests/hik_fake.py`) -- an in-memory portal for the suite,
@@ -59,9 +68,11 @@ from services.hik_types import (
     HikContractPending,
     HikError,
     HikOutage,
-    HikPerson,
     HikRef,
     HikRefused,
+    HikUncertain,
+    PortalDepartment,
+    PortalPerson,
 )
 
 __all__ = [
@@ -71,10 +82,12 @@ __all__ = [
     "HikError",
     "HikGateway",
     "HikOutage",
-    "HikPerson",
     "HikRef",
     "HikRefused",
+    "HikUncertain",
     "HttpHikGateway",
+    "PortalDepartment",
+    "PortalPerson",
 ]
 
 TOKEN_KEY = "hik:token"  # noqa: S105 — a Redis key name, not a secret
@@ -85,6 +98,14 @@ MAX_ATTEMPTS = 3
 FIRST_BACKOFF_SECONDS = 1.0
 # At most three requests a second.
 MIN_INTERVAL_SECONDS = 1 / 3
+
+# What a scrubbed secret reads as in a portal sentence.
+SCRUBBED = "***"
+
+# The transport failures that prove the request never reached the portal: the
+# connection was never made. Anything later -- a timeout waiting for the answer,
+# a dropped connection mid-answer -- may have left the write done.
+_NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 QUARANTINE_WHAT = "Hik-Connect"
 
@@ -97,11 +118,15 @@ _sleep = asyncio.sleep
 class HikGateway(Protocol):
     """Everything the ERP may ask of the portal. No delete, no apply, by design."""
 
-    async def list_departments(self) -> list[HikCatalogItem]: ...
+    async def list_departments(self) -> list[PortalDepartment]:
+        """Every department, each with the access level the portal shows on it."""
+        ...
 
     async def list_access_levels(self) -> list[HikCatalogItem]: ...
 
-    async def list_persons(self) -> list[HikPerson]: ...
+    async def list_persons(self) -> list[PortalPerson]:
+        """Every person, each with their department and effective period."""
+        ...
 
     async def add_person(
         self,
@@ -119,7 +144,10 @@ class HikGateway(Protocol):
         self, ref: HikRef, first_name: str, last_name: str, full_name: str
     ) -> None: ...
 
-    async def grant_access(self, ref: HikRef, level_id: str) -> None: ...
+    async def grant_access(self, ref: HikRef, level_id: str) -> None:
+        """A personal level on the person. Never called by the reconciler
+        (amendment I, H-1): the door is the department's."""
+        ...
 
     async def set_validity(self, ref: HikRef, ends_on: date | None) -> bool:
         """End the person's effective period on `ends_on`, or reopen it with None.
@@ -133,7 +161,10 @@ class HikGateway(Protocol):
         ...
 
     async def revoke_access(self, ref: HikRef) -> None:
-        """Unassign the person's own levels, leaving the person and the face."""
+        """Unassign the person's own levels, leaving the person and the face.
+
+        Not a way of taking a door (amendment I): «ХК-2b» calls it as the extra
+        step after either way, when the read-back shows a personal level."""
         ...
 
     async def upload_face(self, ref: HikRef, jpeg: bytes) -> None: ...
@@ -161,6 +192,8 @@ class HttpHikGateway:
         # all the traffic there is.
         self._spacing = asyncio.Lock()
         self._last_start = 0.0
+        # Every token this instance has held, for `_scrub`.
+        self._tokens: set[str] = set()
 
     # ---- the plumbing -----------------------------------------------------
 
@@ -171,11 +204,39 @@ class HttpHikGateway:
                 await _sleep(wait)
             self._last_start = _monotonic()
 
-    async def _send(self, url: str, call: hik_api.ApiCall, headers: dict[str, str]) -> Any:
+    def _scrub(self, text: str) -> str:
+        """The sentence with both keys and every token this gateway held cut out.
+
+        The one door every portal sentence passes before it is stored, logged,
+        shown on the card or sent to Telegram (amendment I, M-4): a refusal that
+        echoes «appKey … does not exist» must not carry the key into four sinks.
+        Longest first, so a key that contains a token is cut whole.
+        """
+        secrets = sorted(
+            {value for value in (self._app_key, self._secret_key, *self._tokens) if value},
+            key=len,
+            reverse=True,
+        )
+        for secret in secrets:
+            text = text.replace(secret, SCRUBBED)
+        return text
+
+    async def _send(
+        self,
+        url: str,
+        call: hik_api.ApiCall,
+        headers: dict[str, str],
+        *,
+        write: bool = False,
+    ) -> Any:
         """One call with the house retry loop. Answers the decoded JSON body.
 
         A 4xx is `HikRefused` at once -- persistence changes nothing there. A
-        network failure, a 5xx or a 429 is tried three times; then `HikOutage`.
+        read is tried three times on a network failure, a 5xx or a 429; then
+        `HikOutage`. A write (`write=True`) is tried again only when it never
+        left -- a failed connect -- or was turned away unprocessed (a 429): a
+        lost answer or a 5xx may mean it was done, so it is `HikUncertain` at
+        once (amendment I, M-2).
         """
         delay = FIRST_BACKOFF_SECONDS
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -190,21 +251,28 @@ class HttpHikGateway:
                 )
             except httpx.TransportError as e:
                 logger.warning(
-                    "[HIK] Збій зв'язку з порталом (%s), спроба %s/%s",
+                    "[HIK] The portal could not be reached (%s), attempt %s/%s",
                     type(e).__name__,
                     attempt,
                     MAX_ATTEMPTS,
                 )
+                if write and not isinstance(e, _NEVER_SENT):
+                    raise HikUncertain() from e
             else:
                 status = response.status_code
                 if status < 400:
                     return _decoded(response)
-                message = hik_api.portal_message(_decoded(response)) or response.reason_phrase
+                message = self._scrub(
+                    hik_api.portal_message(_decoded(response)) or response.reason_phrase
+                )
+                if write and status >= 500:
+                    logger.warning("[HIK] The portal answered %s to a write (%s)", status, message)
+                    raise HikUncertain()
                 if status != 429 and status < 500:
-                    logger.error("[HIK] Портал відмовив (%s: %s)", status, message)
+                    logger.error("[HIK] The portal refused (%s: %s)", status, message)
                     raise HikRefused(status, message)
                 logger.warning(
-                    "[HIK] Портал відповів %s (%s), спроба %s/%s",
+                    "[HIK] The portal answered %s (%s), attempt %s/%s",
                     status,
                     message,
                     attempt,
@@ -224,7 +292,11 @@ class HttpHikGateway:
             if e.code in (401, 403):
                 raise HikAuthError(e.message) from e
             raise
-        answer = hik_api.parse_token(body)
+        try:
+            answer = hik_api.parse_token(body)
+        except HikAuthError as e:
+            raise HikAuthError(self._scrub(str(e))) from None
+        self._tokens.add(answer.access_token)
         token = _Token(
             access_token=answer.access_token,
             domain=hik_api.domain_url(answer.area_domain, self._base),
@@ -242,26 +314,34 @@ class HttpHikGateway:
         if cached:
             try:
                 stored = json.loads(cached)
-                return _Token(access_token=stored["token"], domain=stored["domain"])
+                token = _Token(access_token=stored["token"], domain=stored["domain"])
+                self._tokens.add(token.access_token)
+                return token
             except (ValueError, KeyError, TypeError):
                 await redis_client.delete(TOKEN_KEY)
         return await self._fresh_token()
 
-    async def _call(self, build: Callable[[], hik_api.ApiCall]) -> Any:
-        """Quarantine, the contract, the token, the call; a 401 re-fetches once."""
+    async def _call(self, build: Callable[[], hik_api.ApiCall], *, write: bool = False) -> Any:
+        """Quarantine, the contract, the token, the call; a 401 re-fetches once.
+
+        A 401 is the portal turning the request away before doing anything, so
+        a write goes again on the fresh token like a read.
+        """
         refuse_in_quarantine(QUARANTINE_WHAT)
         # Built before the token: a call still `HikContractPending` costs nothing.
         call = build()
         token = await self._token()
+        headers = {hik_api.TOKEN_HEADER: token.access_token}
         try:
-            return await self._send(token.domain, call, {hik_api.TOKEN_HEADER: token.access_token})
+            return await self._send(token.domain, call, headers, write=write)
         except HikRefused as e:
-            if e.code != 401:
+            if e.code != 401 or isinstance(e, HikUncertain):
                 raise
         await redis_client.delete(TOKEN_KEY)
         token = await self._fresh_token()
+        headers = {hik_api.TOKEN_HEADER: token.access_token}
         try:
-            return await self._send(token.domain, call, {hik_api.TOKEN_HEADER: token.access_token})
+            return await self._send(token.domain, call, headers, write=write)
         except HikRefused as e:
             if e.code == 401:
                 raise HikAuthError(e.message) from e
@@ -269,15 +349,15 @@ class HttpHikGateway:
 
     # ---- the vocabulary -----------------------------------------------------
 
-    async def list_departments(self) -> list[HikCatalogItem]:
+    async def list_departments(self) -> list[PortalDepartment]:
         return hik_api.parse_departments(await self._call(hik_api.list_departments_call))
 
     async def list_access_levels(self) -> list[HikCatalogItem]:
         return hik_api.parse_access_levels(await self._call(hik_api.list_access_levels_call))
 
-    async def list_persons(self) -> list[HikPerson]:
+    async def list_persons(self) -> list[PortalPerson]:
         """Every page, in one list: the reconciler diffs the whole set at once."""
-        persons: list[HikPerson] = []
+        persons: list[PortalPerson] = []
         page: int | None = 1
         while page is not None:
             current = page
@@ -295,7 +375,8 @@ class HttpHikGateway:
         department_id: str | None,
     ) -> HikRef:
         body = await self._call(
-            lambda: hik_api.add_person_call(code, first_name, last_name, full_name, department_id)
+            lambda: hik_api.add_person_call(code, first_name, last_name, full_name, department_id),
+            write=True,
         )
         return hik_api.parse_added_person(body, code)
 
@@ -305,11 +386,14 @@ class HttpHikGateway:
         await self._call(
             lambda: hik_api.rename_person_call(
                 ref.code, ref.person_id, first_name, last_name, full_name
-            )
+            ),
+            write=True,
         )
 
     async def grant_access(self, ref: HikRef, level_id: str) -> None:
-        await self._call(lambda: hik_api.grant_access_call(ref.code, ref.person_id, level_id))
+        await self._call(
+            lambda: hik_api.grant_access_call(ref.code, ref.person_id, level_id), write=True
+        )
 
     async def set_validity(self, ref: HikRef, ends_on: date | None) -> bool:
         refuse_in_quarantine(QUARANTINE_WHAT)
@@ -317,17 +401,21 @@ class HttpHikGateway:
         if maybe is None:
             return False
         call: hik_api.ApiCall = maybe
-        await self._call(lambda: call)
+        await self._call(lambda: call, write=True)
         return True
 
     async def move_person(self, ref: HikRef, department_id: str | None) -> None:
-        await self._call(lambda: hik_api.move_person_call(ref.code, ref.person_id, department_id))
+        await self._call(
+            lambda: hik_api.move_person_call(ref.code, ref.person_id, department_id), write=True
+        )
 
     async def revoke_access(self, ref: HikRef) -> None:
-        await self._call(lambda: hik_api.revoke_access_call(ref.code, ref.person_id))
+        await self._call(lambda: hik_api.revoke_access_call(ref.code, ref.person_id), write=True)
 
     async def upload_face(self, ref: HikRef, jpeg: bytes) -> None:
-        await self._call(lambda: hik_api.upload_face_call(ref.code, ref.person_id, jpeg))
+        await self._call(
+            lambda: hik_api.upload_face_call(ref.code, ref.person_id, jpeg), write=True
+        )
 
     async def face_state(self, ref: HikRef) -> bool | None:
         body = await self._call(lambda: hik_api.face_state_call(ref.code, ref.person_id))

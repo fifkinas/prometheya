@@ -36,9 +36,10 @@ from services.hik_types import (
     HikAuthError,
     HikCatalogItem,
     HikContractPending,
-    HikPerson,
     HikRef,
     HikRefused,
+    PortalDepartment,
+    PortalPerson,
 )
 
 # The EU host the census found [secondary]; the Actions variable `HIK_API_BASE`
@@ -132,17 +133,26 @@ def token_ttl(expire_time: Any, now_epoch: float) -> int:
     return max(MIN_TTL_SECONDS, min(MAX_TTL_SECONDS, ttl))
 
 
+# Said when the token named a host the token itself must not travel to.
+NOT_HTTPS = "портал назвав адресу без https — запит не надіслано"
+
+
 def domain_url(area_domain: str | None, base: str) -> str:
     """The host every call after the token goes to: the one the token named.
 
     Whether `areaDomain` carries its scheme is not documented, so a bare host
     gets `https://`; no domain at all keeps the base the token was asked of.
+    Any other scheme is refused before the token is sent anywhere: every later
+    call carries it in a header, and `http://` would hand it to the wire in
+    clear (amendment I, the lows).
     """
     if not area_domain:
         return base.rstrip("/")
     domain = area_domain.strip().rstrip("/")
     if "://" not in domain:
         domain = f"https://{domain}"
+    if not domain.lower().startswith("https://"):
+        raise HikRefused("ERP", NOT_HTTPS)
     return domain
 
 
@@ -175,7 +185,7 @@ def list_departments_call() -> ApiCall:
     raise HikContractPending("list_departments")
 
 
-def parse_departments(body: Any) -> list[HikCatalogItem]:
+def parse_departments(body: Any) -> list[PortalDepartment]:
     raise HikContractPending("list_departments")
 
 
@@ -191,7 +201,7 @@ def list_persons_call(page: int) -> ApiCall:
     raise HikContractPending("list_persons")
 
 
-def parse_persons(body: Any) -> list[HikPerson]:
+def parse_persons(body: Any) -> list[PortalPerson]:
     raise HikContractPending("list_persons")
 
 
@@ -226,16 +236,18 @@ def rename_person_call(
 
 
 def grant_access_call(code: str | None, person_id: str | None, level_id: str) -> ApiCall:
+    """A personal level on a person. The reconciler never sends it (amendment I,
+    H-1): the door is the department's, and a personal level would be a second
+    source of access a move to «Архів» leaves standing."""
     raise HikContractPending("grant_access")
 
 
 def already_assigned(refusal: HikRefused) -> bool:
     """Whether a refused grant means «that level is already on the person».
 
-    Such a refusal is a success for the reconciler (amendment A: the bridge's
-    people may hold the level already). False until «ХК-2» reads the portal's
-    code for it from the guide: a refusal stays a refusal until somebody has
-    seen what that one looks like.
+    Unused by the reconciler since amendment I (it grants no personal level);
+    kept for «ХК-2b», which reads the portal's code for it from the guide. A
+    refusal stays a refusal until somebody has seen what that one looks like.
     """
     return False
 
@@ -256,14 +268,17 @@ def set_validity_call(
 def move_person_call(code: str | None, person_id: str | None, department_id: str | None) -> ApiCall:
     """The person moved to another department; None is the team's root, where
     `add_person` puts people without a department. The second way: the move
-    to «Архів», a department with no access level."""
+    to «Архів», a department with no access level -- and, back into the
+    configured department, the way a door is given (amendment I, H-1)."""
     raise HikContractPending("move_person")
 
 
 def revoke_access_call(code: str | None, person_id: str | None) -> ApiCall:
-    """The person's own access levels unassigned. The last way, used only when the
-    list shows the level on the person: under a department's level it takes
-    nothing away. The person and the face stay in place."""
+    """The person's own access levels unassigned. Not a way of taking a door
+    (amendment I): under a department's level it takes nothing away. «ХК-2b»
+    sends it as the extra step after either way when the read-back shows a
+    personal level on a leaver; its refusal does not fail the revoke. The
+    person and the face stay in place."""
     raise HikContractPending("revoke_access")
 
 
@@ -279,9 +294,10 @@ def parse_face_state(body: Any) -> bool | None:
     raise HikContractPending("face_state")
 
 
-# Whether the dry run can name the way a door will be taken away. False until
-# «ХК-2a»'s probe has shown which of the three the API allows (amendment D2):
-# till then «Що буде зроблено» says «спосіб визначить проба» instead of a guess.
+# Whether the read side has told us if a person carries validity fields
+# (amendment I, H-2). False until «ХК-2a» reads the person list: till then a
+# door that must be taken stays `pending` with «спосіб визначить проба» --
+# never `revoked` on a guess, never `failed` for a way nobody has looked for.
 REVOKE_WAY_KNOWN = False
 
 

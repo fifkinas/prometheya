@@ -27,8 +27,10 @@ from services.hik_gateway import (
     HikContractPending,
     HikOutage,
     HikRefused,
+    HikUncertain,
     HttpHikGateway,
 )
+from services.hik_types import UNCERTAIN_WRITE
 
 pytestmark = pytest.mark.own_transport
 
@@ -347,6 +349,64 @@ async def test_no_body_reaches_the_log(transport, log):
     assert "Шевченко" not in text
 
 
+async def test_the_keys_and_the_token_never_leave_in_a_portal_sentence(transport, log):
+    """A portal that echoes the request back must not put the secret into the
+    card, the journal or the log (amendment I, M-4)."""
+    sentence = f"Bad request: appKey={APP_KEY} secretKey={SECRET_KEY} token=tok-1"
+    transport((200, token_body()), (400, {"message": sentence}))
+
+    with pytest.raises(HikRefused) as refused:
+        await gateway()._call(probe)
+
+    message = refused.value.message
+    assert message == "Bad request: appKey=*** secretKey=*** token=***"
+    text = "\n".join(log.lines)
+    for secret in (APP_KEY, SECRET_KEY, "tok-1"):
+        assert secret not in message
+        assert secret not in text
+
+
+async def test_a_refused_key_sentence_is_scrubbed_too(transport):
+    transport((200, {"errorCode": "OPEN000001", "message": f"invalid {SECRET_KEY}"}))
+
+    with pytest.raises(HikAuthError) as refused:
+        await gateway().check_keys()
+
+    assert SECRET_KEY not in str(refused.value)
+
+
+# ---- a write whose answer never came (amendment I, M-2) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [httpx.ReadTimeout("slow"), httpx.RemoteProtocolError("cut"), (502, {}), (500, {})],
+    ids=["read-timeout", "cut-mid-answer", "502", "500"],
+)
+async def test_a_write_that_may_have_landed_is_never_sent_twice(transport, lost):
+    fake = transport((200, token_body()), lost, (200, {}))
+
+    with pytest.raises(HikUncertain) as uncertain:
+        await gateway()._call(probe, write=True)
+
+    assert uncertain.value.message == UNCERTAIN_WRITE
+    assert len(fake.requests) == 2, "the token, and the write once"
+
+
+async def test_a_write_that_never_left_is_tried_again(transport):
+    fake = transport((200, token_body()), httpx.ConnectError("down"), (200, {"data": 1}))
+
+    assert await gateway()._call(probe, write=True) == {"data": 1}
+    assert len(fake.requests) == 3
+
+
+async def test_a_read_that_timed_out_is_tried_again(transport):
+    fake = transport((200, token_body()), httpx.ReadTimeout("slow"), (200, {"data": 1}))
+
+    assert await gateway()._call(probe) == {"data": 1}
+    assert len(fake.requests) == 3
+
+
 # ---- the contract module --------------------------------------------------------
 
 
@@ -430,13 +490,32 @@ def test_token_ttl_reads_epoch_seconds():
     [
         ("isgp.hikcentralconnect.invalid", "https://isgp.hikcentralconnect.invalid"),
         ("https://area.invalid/", "https://area.invalid"),
-        ("http://area.invalid", "http://area.invalid"),
         (None, BASE),
         ("", BASE),
     ],
 )
 def test_the_domain_every_later_call_goes_to(area, expected):
     assert hik_api.domain_url(area, BASE + "/") == expected
+
+
+@pytest.mark.parametrize("area", ["http://area.invalid", "ftp://area.invalid"])
+def test_a_domain_without_https_is_refused(area):
+    with pytest.raises(HikRefused) as refused:
+        hik_api.domain_url(area, BASE + "/")
+    assert refused.value.message == hik_api.NOT_HTTPS
+
+
+async def test_a_token_naming_an_http_domain_is_never_sent_there(transport):
+    """Every call after the token carries it in a header; over http that is the
+    token on the wire in clear (amendment I, the lows)."""
+    fake = transport((200, token_body(area="http://area.invalid")), (200, {}))
+
+    with pytest.raises(HikRefused) as refused:
+        await gateway()._call(probe)
+
+    assert refused.value.message == hik_api.NOT_HTTPS
+    assert [r["url"] for r in fake.requests] == [fake.requests[0]["url"]]
+    assert fake.requests[0]["url"].startswith(BASE)
 
 
 def test_the_portals_sentence_is_read_and_cut_to_the_column():

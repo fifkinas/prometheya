@@ -7,6 +7,10 @@ cloud: the plant's keys are in the container's `.env`, and
 `conftest.no_outbound_hik` hands this class to anything that asks
 `hik_sync.gateway_factory()` for a gateway.
 
+Access works as the portal's does since amendment D: a person can walk in when
+their department carries the level and their period has not ended
+(`can_enter`). The ERP's own grant is only ever the department (amendment I).
+
 The knobs are the failures the reconciler branches on and the shapes the
 guide may turn out to have:
 
@@ -19,6 +23,12 @@ guide may turn out to have:
   * `face_upload=False` -- a portal that takes no face over the API;
   * `levels_known=True` -- a list that names each person's own access level;
   * `validity=False` -- a portal with no effective period on a person;
+  * `validity_reported=False` -- a list that does not say whether a person
+    carries one (`has_validity` None: the way a door is taken stays unknown);
+  * `lose_answer(code)` -- the next write for that code reaches the portal (or
+    not) and its answer never comes back (`HikUncertain`, amendment I, M-2);
+  * `hidden` -- codes a broken list leaves out (a lost page, M-3);
+  * `department_level(None)` -- the configured department loses its level;
   * `own_codes=True` -- a platform that ignores the caller's code and
     generates its own (amendment B);
   * `returns_code=False` -- an add that answers the platform's id and no code,
@@ -26,7 +36,7 @@ guide may turn out to have:
 """
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from core.quarantine import refuse_in_quarantine
@@ -35,10 +45,16 @@ from services.hik_gateway import (
     HikCatalogItem,
     HikContractPending,
     HikOutage,
-    HikPerson,
     HikRef,
     HikRefused,
+    HikUncertain,
+    PortalDepartment,
+    PortalPerson,
 )
+
+# The department the suite's settings pick, and the «Архів» without a level.
+HOME = "dep-1"
+ARCHIVE = "dep-9"
 
 
 @dataclass
@@ -62,22 +78,30 @@ class FakeHikGateway:
         face_upload: bool = True,
         levels_known: bool = False,
         validity: bool = True,
+        validity_reported: bool = True,
         own_codes: bool = False,
         returns_code: bool = True,
     ) -> None:
         self.persons: dict[str, FakePerson] = {}
-        self.departments = [HikCatalogItem("dep-1", "Prometeya")]
+        self.departments = [
+            PortalDepartment(HOME, "Prometeya", "lvl-1", "Prometeya", level_known=True),
+            PortalDepartment(ARCHIVE, "Архів", level_known=True),
+        ]
         self.levels = [HikCatalogItem("lvl-1", "Prometeya")]
         self.calls: list[tuple[str, str]] = []
         self.faces_known = faces_known
         self.face_upload = face_upload
         self.levels_known = levels_known
         self.validity = validity
+        self.validity_reported = validity_reported
+        self.hidden: set[str] = set()
         self.own_codes = own_codes
         self.returns_code = returns_code
         self.auth_refused = False
         self.pending: set[str] = set()
         self._refusals: dict[str, deque[tuple[str | None, int, str]]] = {}
+        self._lost: dict[str, deque[tuple[str | None, bool]]] = {}
+        self._answer_lost = False
         self._outage_after: int | None = None
         self._writes = 0
         self._next_id = 1
@@ -93,7 +117,7 @@ class FakeHikGateway:
         *,
         face: bool = False,
         level_id: str | None = None,
-        department_id: str | None = None,
+        department_id: str | None = HOME,
     ) -> FakePerson:
         """A person who is in the portal already -- typed by hand, or imported."""
         person = FakePerson(
@@ -114,6 +138,22 @@ class FakeHikGateway:
     def has(self, code: str) -> bool:
         return any(p.code == code for p in self.persons.values())
 
+    def department_level(self, level_id: str | None, *, known: bool = True) -> None:
+        """What the owner does in the portal to the configured department's level."""
+        self.departments = [
+            replace(d, access_level_id=level_id, level_known=known) if d.id == HOME else d
+            for d in self.departments
+        ]
+
+    def can_enter(self, code: str, today: date) -> bool:
+        """The portal's own answer: a level on the department or on the person,
+        and a period that has not ended."""
+        person = self.by_code(code)
+        department = next((d for d in self.departments if d.id == person.department_id), None)
+        level = person.level_id or (department.access_level_id if department else None)
+        ended = person.valid_until is not None and person.valid_until < today
+        return level is not None and not ended
+
     def lose_by_hand(self, code: str) -> None:
         """What the owner does in the portal to free a slot; the ERP never does it."""
         del self.persons[self.by_code(code).person_id]
@@ -123,11 +163,17 @@ class FakeHikGateway:
     ) -> None:
         self._refusals.setdefault(code, deque()).append((op, status, message))
 
+    def lose_answer(self, code: str, *, op: str | None = None, applied: bool = True) -> None:
+        """The next write for `code` times out after it was sent: done in the
+        portal when `applied`, not done otherwise -- the ERP cannot tell which."""
+        self._lost.setdefault(code, deque()).append((op, applied))
+
     def outage_after(self, writes: int | None) -> None:
         self._outage_after = writes
 
     def writes(self) -> list[tuple[str, str]]:
-        return [call for call in self.calls if call[0] not in ("list_persons", "face_state")]
+        reads = ("list_persons", "list_departments", "list_access_levels", "face_state")
+        return [call for call in self.calls if call[0] not in reads]
 
     # ---- the plumbing ---------------------------------------------------------
 
@@ -149,9 +195,18 @@ class FakeHikGateway:
             _, status, message = queue.popleft()
             raise HikRefused(status, message)
         self.calls.append((operation, code or ""))
+        lost = self._lost.get(code or "")
+        if lost and lost[0][0] in (None, operation):
+            _, applied = lost.popleft()
+            if not applied:
+                raise HikUncertain()
+            self._answer_lost = True
 
     def _wrote(self) -> None:
         self._writes += 1
+        if self._answer_lost:
+            self._answer_lost = False
+            raise HikUncertain()
 
     def _person(self, ref: HikRef) -> FakePerson:
         """By the platform's id when the call names one, else by the code."""
@@ -171,7 +226,7 @@ class FakeHikGateway:
 
     # ---- the vocabulary -------------------------------------------------------
 
-    async def list_departments(self) -> list[HikCatalogItem]:
+    async def list_departments(self) -> list[PortalDepartment]:
         self._gate("list_departments")
         return list(self.departments)
 
@@ -179,18 +234,22 @@ class FakeHikGateway:
         self._gate("list_access_levels")
         return list(self.levels)
 
-    async def list_persons(self) -> list[HikPerson]:
+    async def list_persons(self) -> list[PortalPerson]:
         self._gate("list_persons")
         return [
-            HikPerson(
+            PortalPerson(
                 code=p.code,
                 first_name=p.first_name,
                 last_name=p.last_name,
                 person_id=p.person_id,
                 face=p.face if self.faces_known else None,
                 access_level_id=p.level_id if self.levels_known else None,
+                department_id=p.department_id,
+                has_validity=self.validity if self.validity_reported else None,
+                valid_until=p.valid_until if self.validity else None,
             )
             for p in self.persons.values()
+            if p.code is None or p.code not in self.hidden
         ]
 
     async def add_person(
