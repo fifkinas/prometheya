@@ -126,3 +126,84 @@ never cut off by it; while a run holds the lock it prints
 «звірка виконується — спробуйте пізніше» and sends nothing. Exit 0 when every step answered, 1 when any failed, 2 without keys,
 3 while a run holds the lock. Its paste decides whether the read side is confirmed — the dry run from the card
 («ХК-3») over the real portal comes after it.
+
+## The door's events — «Прохідна» («ХК-6», 18.10.2026)
+
+Every pass through the terminal is kept on our server in `door_events`, never deleted. Each
+person's day is computed from them into `presence_days`. The foreman's mark is never touched:
+the door's net time is shown beside it (decision D6), on the «Прохідна» tab, on the person's card
+on the board, in the dossier and in the Excel.
+
+**Three doors in, one insert.** `services/door_ingest.insert_events` writes with
+`INSERT … ON CONFLICT (source, external_id) DO NOTHING` (`uq_door_events_source_external`, partial
+on a present key). Each door can deliver the same pass any number of times and it is stored once
+for that door. A pass the webhook and the poll both bring is two rows (the plan's key): the day's
+first and last pass and its minutes are unchanged, only `events_count` counts both.
+
+- **The webhook.** `POST /api/v1/hik/events/webhook` is public: no cookie, signed instead.
+  - **Signature.** The `X-Hook-Signature` header is HMAC-SHA256 of the raw body under
+    `HIK_WEBHOOK_SECRET`, sent as `sha256=<hex>` or as bare hex, and compared in constant time.
+  - **Answers.** 503 while the secret is unset, 401 on a bad signature, 413 past 64 KB. Otherwise
+    202, with the day recomputed in a background task.
+  - **Verification.** `GET` on the same path answers the portal's check by signing
+    `timestamp.batch_id` from the `X-Hook-Timestamp` and `X-Hook-Batch-Id` headers.
+  - **Rate.** Limited to 600 requests a minute.
+  - The header names and `FIELD_MAP` in `core/door_events.py` are the guide's sketch. «ХК-2»
+    confirms them against the guide.
+- **The poll.** `run_door_events_poll` runs every 5 minutes through
+  `services/door_event_source.py`.
+  - **Until «ХК-2».** `HikDoorEventSource` raises `HikContractPending`. The poll records a
+    `pending` state in Redis (`hik:events:poll`) and logs one line a day, so it is silent rather
+    than red.
+  - **The watermark.** It moves only past records actually received, and re-reads the last
+    10 minutes.
+  - **Failures.** A Hik error is recorded as the `error` state. A database error re-raises into
+    `job_guard`.
+- **The import.** «Імпортувати вивантаження порталу», under `MANAGE_SYSTEM`, reads the portal's
+  xlsx or csv export, up to 5 MB.
+  - **Two presses.** The first is a dry run that only counts. The second writes, journals
+    `Прохідна` and relinks.
+  - **Keys.** A row without the portal's id gets a `sha1:` key over person · time · device, so the
+    same file imported twice adds nothing.
+
+**Unparsed is kept, not dropped.** A record the parser cannot read is stored with `parsed = false`,
+with a `raw:` key and its payload bounded to 4 KB, images stripped. A signed non-JSON body is kept
+this way too. It is counted on «Система» and never enters a day.
+
+**Matching a person.** The portal's id is matched against `hik_persons.hik_person_id`, then
+`hik_code`, then an ERP code naming an existing worker, then (import only) the name; a match by
+name is reported in the import's line, to be checked.
+
+- A pass nobody matches is kept with `worker_id` NULL and listed under «Невідомі особи».
+- After every «ХК-1» reconcile and every import, `relink_door_events` fills `worker_id` where the
+  person has since become known, and recomputes those days.
+
+**The day.** `presence.compute_day`, for one person and one Kyiv day:
+
+| Field | Value |
+|---|---|
+| first pass | `first_in` |
+| last pass | `last_out` |
+| `span_minutes` | the minutes between `first_in` and `last_out` |
+| `break_minutes` | the overlap of the span with every deducted break in force that day |
+| `net_minutes` | `span_minutes − break_minutes`, never below zero |
+
+The day's status:
+
+- one pass today, or a last pass `in` today: `at_work`;
+- one pass on a past day: `no_exit`;
+- otherwise: `closed`.
+
+A recompute is a target, not an increment. `nightly_recompute` (00:25) redoes the last three days,
+so a pass that arrived late is counted.
+
+**Breaks («ХК-7»).** `work_breaks` holds dated rows: a time span, a weekday mask and whether the
+break is deducted.
+
+- **Dated, never edited.** A change is made from today on. «Зняти з …» sets `retired_on`, and a
+  new row starts the same day.
+- **The past stays.** A past day keeps the breaks it was computed with, and the server refuses a
+  date before today.
+- **Seed.** The migration seeded the plant's six breaks, 70 minutes a day.
+- **Where.** The card is «Перерви на заводі» in «Система». The announcements of the breaks stay on
+  «Звук».

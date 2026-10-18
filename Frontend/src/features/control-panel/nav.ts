@@ -4,6 +4,7 @@ import {
     BookOpen,
     ClipboardList,
     Computer,
+    DoorOpen,
     Headphones,
     History,
     LayoutDashboard,
@@ -46,6 +47,16 @@ export const NAV = [
     // rank and not by a right — the owner gave it to the shift lead and up in
     // «Х», and its routes check exactly that (`RequireRank(5)`).
     { id: 'personnel', label: 'Розподіл', icon: LayoutGrid, minRank: SUPERVISOR_RANK },
+    // «Прохідна» («ХК-6», 18.10.2026): the door's day beside the mark. Rank 5
+    // AND the live attendance board's right — the one /api/v1/hik/events/day
+    // checks (decision D9: no right of its own for one tab).
+    {
+        id: 'door',
+        label: 'Прохідна',
+        icon: DoorOpen,
+        permission: 'view_all_logs',
+        minRank: SUPERVISOR_RANK,
+    },
     // export_salary, the same right the payroll workbook is behind: this IS
     // salary information, and the owner hands that right out without a deploy,
     // from «Системні ролі».

@@ -19,6 +19,7 @@ from api.routers import (
     changes,
     devices,
     director,
+    door_events,
     foreman,
     hik,
     instructions,
@@ -691,6 +692,23 @@ CONSTRAINT_MESSAGES = {
         "Людина має запис у Hik-Connect — людей не видаляють, архівуйте з причиною"
     ),
     "ck_hik_settings_singleton": "Налаштування Hik-Connect зберігаються одним рядком",
+    # «ХК-6 / ХК-7» (18.10.2026): the door's events, the day at work, the breaks.
+    # Only the parser, the recompute and the breaks card write them.
+    "ck_door_events_source": "Джерело події прохідної — вебхук, опитування, імпорт або вручну",
+    "ck_door_events_direction": "Напрямок проходу — вхід, вихід або невідомо",
+    "ck_door_events_payload_size": "Запис події прохідної завеликий — до 4 КБ",
+    "uq_door_events_source_external": "Ця подія прохідної вже збережена",
+    "fk_door_events_worker": (
+        "Людина має події прохідної — людей не видаляють, архівуйте з причиною"
+    ),
+    "uq_presence_days_worker_day": "День присутності цієї людини вже пораховано",
+    "ck_presence_days_status": "Стан дня присутності — на заводі, закрито або без виходу",
+    "fk_presence_days_worker": (
+        "Людина має дні присутності — людей не видаляють, архівуйте з причиною"
+    ),
+    "ck_work_breaks_span": "Кінець перерви має бути пізніше за початок",
+    "ck_work_breaks_days": "Оберіть хоча б один день тижня",
+    "ck_work_breaks_retired": "Перерву не можна зняти раніше, ніж вона почала діяти",
 }
 
 
@@ -852,6 +870,10 @@ app.include_router(changes.router)
 # «ХК-3»: the «Hik-Connect» card in «Система». Its own router under
 # /api/v1/director/hik, see api/routers/hik.py.
 app.include_router(hik.router)
+# «ХК-6» / «ХК-7»: «Прохідна» under /api/v1/hik/events (the webhook is the one
+# unauthenticated POST) and the plant's breaks under /api/v1/director/work-breaks.
+app.include_router(door_events.router)
+app.include_router(door_events.breaks_router)
 
 
 @app.get("/")

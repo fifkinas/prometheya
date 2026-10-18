@@ -72,7 +72,8 @@ describe('PanelSectionsField', () => {
         renderField({ value: ['printers'] });
 
         expect(screen.getByRole('switch', { name: /^Огляд/ })).toBeDisabled();
-        expect(screen.getAllByText('Потрібне право «Бачить явку і виробіток усіх»').length).toBe(4);
+        // Five since «ХК-6»: «Прохідна» is opened by the same right.
+        expect(screen.getAllByText('Потрібне право «Бачить явку і виробіток усіх»').length).toBe(5);
         expect(screen.getByRole('switch', { name: /^Журнал/ })).toBeEnabled();
     });
 

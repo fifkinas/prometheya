@@ -5337,5 +5337,137 @@ class HikSettings(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # «ХК-6»: the door-event poll's watermark -- the newest event ingested minus
+    # ten minutes of overlap (the natural key makes the overlap free).
+    events_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_hik_settings_singleton"),)
+
+
+class DoorEvent(Base):
+    """One access event at the door, as the portal gave it to us («ХК-6», «Прохідна»).
+
+    The owner, 18.10.2026: the time a person scanned in and the time they left
+    must live on our server. Three doors fill this table -- the portal's webhook,
+    the poll and the import of a portal export (`source`) -- and nothing in the
+    application deletes a row: a door event is history («Ш»).
+
+    `(source, external_id)` is the natural key (the partial unique index
+    `uq_door_events_source_external`): every insert is ON CONFLICT DO NOTHING,
+    so the portal's retries and a file imported twice add nothing. `worker_id`
+    is NULL until the person is known; `door_ingest.relink_door_events` fills
+    it from `hik_persons`. `parsed` is false for a record the parser could not
+    read -- stored and counted, never part of a day's time. `payload` is the raw
+    record with every image field stripped (`core/door_events.strip_images`).
+    """
+
+    __tablename__ = "door_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    hik_person_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", name="fk_door_events_worker"), nullable=True
+    )
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    device_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False, server_default="unknown")
+    event_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    verify_mode: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    parsed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa_text("true"))
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "source IN ('webhook', 'poll', 'import', 'manual')", name="ck_door_events_source"
+        ),
+        CheckConstraint("direction IN ('in', 'out', 'unknown')", name="ck_door_events_direction"),
+        CheckConstraint(
+            "payload IS NULL OR octet_length(payload::text) <= 4096",
+            name="ck_door_events_payload_size",
+        ),
+        Index(
+            "uq_door_events_source_external",
+            "source",
+            "external_id",
+            unique=True,
+            postgresql_where=sa_text("external_id IS NOT NULL"),
+        ),
+        Index("ix_door_events_worker_occurred", "worker_id", "occurred_at"),
+        Index("ix_door_events_occurred", "occurred_at"),
+        Index(
+            "ix_door_events_unlinked",
+            "hik_person_id",
+            postgresql_where=sa_text("worker_id IS NULL"),
+        ),
+    )
+
+
+class PresenceDay(Base):
+    """One person's day at the plant, derived from the door's events («ХК-6»).
+
+    Recomputed as a target (`services/presence.recompute_days`), never
+    incremented: first in, last out, the span, the breaks in force that day that
+    fall inside it, the net time. It stands beside the foreman's mark and never
+    writes `attendances.hours` (decision D6).
+    """
+
+    __tablename__ = "presence_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workers.id", name="fk_presence_days_worker"), nullable=False
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    first_in: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_out: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    events_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    span_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    break_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    net_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("worker_id", "day", name="uq_presence_days_worker_day"),
+        CheckConstraint(
+            "status IN ('at_work', 'closed', 'no_exit')", name="ck_presence_days_status"
+        ),
+        Index("ix_presence_days_day", "day"),
+    )
+
+
+class WorkBreak(Base):
+    """One of the plant's breaks, in force from a date («ХК-7», «Перерви на заводі»).
+
+    Retired and added, never edited in place (decision D5): a past day's net time
+    keeps the breaks that were in force on it. `days_mask` is one bit per
+    weekday, Mon = 1 … Sun = 64; `deducted` says whether the break comes off the
+    working time. Seeded by f4b7d2e9a516 with the six announced breaks.
+    """
+
+    __tablename__ = "work_breaks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    starts: Mapped[time] = mapped_column(Time, nullable=False)
+    ends: Mapped[time] = mapped_column(Time, nullable=False)
+    days_mask: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="127")
+    deducted: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=sa_text("true"))
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
+    retired_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("ends > starts", name="ck_work_breaks_span"),
+        CheckConstraint("days_mask BETWEEN 1 AND 127", name="ck_work_breaks_days"),
+        CheckConstraint(
+            "retired_on IS NULL OR retired_on >= valid_from", name="ck_work_breaks_retired"
+        ),
+    )

@@ -14,6 +14,7 @@ import {
 } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
+import DossierDoorLine from '@/features/control-panel/sections/dossier/DossierDoorLine';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
@@ -347,6 +348,7 @@ export default function WorkerDossierModal({
                     onSubmitOverride={d.handleOverrideSubmit}
                     onPickVariant={d.handlePickVariant}
                     isSubmitting={d.isOverriding}
+                    door={<DossierDoorLine workerId={d.worker.id} day={attDate} />}
                 />
             </TabPanel>
 

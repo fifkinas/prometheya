@@ -285,13 +285,19 @@ From the pilot on, a pack's welding, soldering and testing are recorded twice: b
 
 ## Background jobs
 
-APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), unexported-shift reminder 03:00 (deletes nothing since «Ш-1»), stealth expiry 03:05, session and absent-device purge 03:10, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, release of every bound production table 23:50 (`close_open_bindings`, `docs/stations.md`). Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
+APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft reminder 17:30, conflict detector every 10 min, daily export 17:40, `pg_dump` backup to Drive 04:00 (see `docs/backups.md`), unexported-shift reminder 03:00 (deletes nothing since «Ш-1»), stealth expiry 03:05, session and absent-device purge 03:10, permission-bundle refresh every 60 s, stock depletion forecast 08:45, weekly defect report Friday 18:30, release of today's starters 00:05, «Працює з» stamping 00:10, end of trial periods 00:15, release of every bound production table 23:50 (`close_open_bindings`, `docs/stations.md`), the door's events poll every 5 min and the door's days recompute 00:25 (`docs/hik-connect.md`, «Прохідна»). Every one of them reports out through Telegram to `super_admin`/`sub_admin` chat IDs.
 
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
 Sentry (`core/observability.py`, and `Sentry.init` in `main.tsx`) is a no-op unless `SENTRY_DSN` / `VITE_SENTRY_DSN` is set; both scrub cookies and headers so the `worker_code` session token never leaves the plant.
 
 Structural check: `scheduler_service` must not contain a Telegram URL — that would mean it had gone back to sending notifications without retries. Everything goes through `telegram_service.send_message`.
+
+## The door's time beside the mark («ХК-6», 18.10.2026)
+
+The terminal's net time (`presence_days.net_minutes`: first pass to last, less the deducted breaks in force that day) is shown beside the foreman's settled mark and **never written into it** (decision D6). No shift, timesheet, export or payment reads `presence_days`: the merge rule in `core/timesheet.py` is still the only thing that decides a paid day. The mark beside the door is read through `consolidate_attendance` with the director's merge rule, from closed and exported shifts only, so a draft never shows as «відм.».
+
+«Прохідна» → «Завантажити Excel» (`GET /api/v1/hik/events/export.xlsx`, `VIEW_ALL_LOGS`, at most 92 days, built in `asyncio.to_thread`) writes one row per person per day that has a pass or a settled mark, eleven columns: «Дата», «День», «ПІБ», «Посада», «Прийшов», «Пішов», «На заводі», «Перерви», «Чисто», «Відмічено» (absence reasons by their labels), «Подій». The file is «Прохідна_{від}_{до}.xlsx» through `content_disposition()`. `tests/test_presence.py`.
 
 ## Nothing business is deleted («Ш-1», 16.10.2026)
 

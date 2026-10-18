@@ -177,9 +177,13 @@ def no_outbound_hik(request, monkeypatch):
 
     from hik_fake import FakeHikGateway
 
-    from services import hik_sync
+    from services import door_event_source, hik_sync
 
     monkeypatch.setattr(hik_sync, "gateway_factory", lambda: FakeHikGateway())
+    # «ХК-6»: the door's events by the poll go to an in-memory portal too.
+    monkeypatch.setattr(
+        door_event_source, "source_factory", lambda: door_event_source.FakeDoorEventSource()
+    )
 
 
 @pytest.fixture(autouse=True)

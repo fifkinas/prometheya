@@ -25,6 +25,7 @@ import {
 import type { StaffMember } from '@/api/admin.api';
 import { ApiError } from '@/api/client';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
+import { doorApi } from '@/api/door.api';
 import {
     personnelApi,
     type BoardTable,
@@ -39,13 +40,14 @@ import {
     type HallItemKind,
 } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
-import { personnelKeys } from '@/api/queryKeys';
+import { doorKeys, personnelKeys } from '@/api/queryKeys';
 import { Button, FullScreenLoader, Skeleton, useConfirm } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import {
     resolveAttendanceStatus,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
+import { doorLine } from '@/features/control-panel/sections/door/doorLine';
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
 import HallCanvas, { SCALE_NOTE, type TableChip } from '@/features/hall/HallCanvas';
 import {
@@ -383,6 +385,21 @@ function BoardScreen({
         enabled: seesAttendance && (day === null || day === today),
         refetchInterval: ATTENDANCE_POLL_MS,
     });
+    // «ХК-6»: the door's day beside the mark, for the day the plan is about
+    // (the default runs today). Same right as the marks; a refusal or a
+    // failed read leaves the cards without the line, never with a wrong one.
+    const doorDay = day ?? today;
+    const door = useQuery({
+        queryKey: doorKeys.day(doorDay),
+        queryFn: () => doorApi.getDay(doorDay),
+        enabled: seesAttendance,
+        refetchInterval: doorDay === today ? 60_000 : false,
+        retry: false,
+    });
+    const doorById = useMemo(
+        () => new Map((door.data?.rows ?? []).map((row) => [row.worker_id, row.presence])),
+        [door.data],
+    );
     /** What «Скинути день», «Зберегти як типовий» and «Очистити план» did, in words. */
     const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
 
@@ -1100,6 +1117,11 @@ function BoardScreen({
                 tint={isCard ? zoneColorAt(savedHall, item) : undefined}
                 seated={isCard ? chipsOf(item) : undefined}
                 live={isCard ? liveAt(item.payload.workplace_id)?.full_name : undefined}
+                door={
+                    item.kind === 'person' && member && door.isSuccess
+                        ? `Прохідна: ${doorLine(doorById.get(member.id))}`
+                        : undefined
+                }
             />
         );
     };

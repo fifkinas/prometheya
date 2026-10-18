@@ -14,6 +14,7 @@ import {
     type TabItem,
 } from '@/components/ui';
 import DossierAttendance from '@/features/control-panel/sections/dossier/DossierAttendance';
+import DossierDoorLine from '@/features/control-panel/sections/dossier/DossierDoorLine';
 import DossierContacts from '@/features/control-panel/sections/dossier/DossierContacts';
 import DossierPhoto from '@/features/control-panel/sections/dossier/DossierPhoto';
 import DossierPasswordForm from '@/features/control-panel/sections/dossier/DossierPasswordForm';
@@ -434,6 +435,7 @@ export default function PersonCard({
                     onSubmitOverride={d.handleOverrideSubmit}
                     onPickVariant={d.handlePickVariant}
                     isSubmitting={d.isOverriding}
+                    door={<DossierDoorLine workerId={d.worker.id} day={attDate} />}
                 />
             </TabPanel>
 

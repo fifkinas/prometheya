@@ -130,6 +130,9 @@ jobs:
           echo "HIK_APP_KEY=${{ secrets.HIK_APP_KEY }}" >> ./Backend/.env
           echo "HIK_SECRET_KEY=${{ secrets.HIK_SECRET_KEY }}" >> ./Backend/.env
           echo "HIK_API_BASE=${{ vars.HIK_API_BASE || '' }}" >> ./Backend/.env
+          # «ХК-6»: the secret the portal signs its event webhook with. Unset,
+          # the webhook answers 503 and the import stays the only door.
+          echo "HIK_WEBHOOK_SECRET=${{ secrets.HIK_WEBHOOK_SECRET }}" >> ./Backend/.env
 
           # Session lifetime in minutes. Not a secret; if unset, the code's own
           # default applies (720 = 12 hours).

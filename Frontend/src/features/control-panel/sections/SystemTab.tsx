@@ -3,6 +3,7 @@ import HikConnectPanel from '@/features/control-panel/sections/system/HikConnect
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
 import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
+import WorkBreaksCard from '@/features/control-panel/sections/system/WorkBreaksCard';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 
 /**
@@ -18,6 +19,10 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * Below it the card is not drawn — a card that answers 403 is worse than none
  * (the «Л-2d» rule) — and one line in its place says who changes the windows.
  * Under view-as the rank is the viewed person's, as every door reads it.
+ *
+ * «Перерви на заводі» («ХК-7», 18.10.2026): the breaks the door's net time
+ * subtracts, as dated rows. The section is `manage_system`, the right its
+ * writes check, so the card is always drawn here.
  *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
@@ -57,6 +62,9 @@ export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
             </CardBoundary>
             <CardBoundary name="Правила злиття явки">
                 <MergeRulesPanel />
+            </CardBoundary>
+            <CardBoundary name="Перерви на заводі">
+                <WorkBreaksCard />
             </CardBoundary>
         </div>
     );

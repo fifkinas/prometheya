@@ -767,6 +767,33 @@ office Windows box: inbound, unauthenticated, plain http, one address in an env
 var. It is untouched by this batch and named here so that nobody reads it as
 the house pattern — the print agent inverts every one of those four decisions.
 
+## The door's webhook — a signature, not a cookie («ХК-6», 18.10.2026)
+
+`POST /api/v1/hik/events/webhook` is pushed by the Hik-Connect cloud. No cookie can come from
+there, so it is on the public list (`tests/test_route_gates.py`, `docs/security-checklist.md`) and
+gated instead by `HIK_WEBHOOK_SECRET`, the one variable the batch added to `.env` and `deploy.yml`.
+
+- **No secret.** 503 «Вебхук не налаштовано: на сервері не задано секрет HIK_WEBHOOK_SECRET». An
+  empty secret never verifies anything.
+- **The signature.** `X-Hook-Signature` must carry HMAC-SHA256 of the **raw** body under the
+  secret, with or without `sha256=`. It is compared with `hmac.compare_digest`. Otherwise 401.
+- **The body.** Read only up to 64 KB, else 413. A stored payload is bounded to 4 KB with its
+  images stripped.
+- **Rate.** `RateLimit("hik_webhook", 600, 60)` per address.
+- **What it can do.** Insert rows into `door_events` and recompute those people's days, nothing
+  else. It cannot change a mark, a person or a right.
+- **Verification.** `GET` on the same path answers the portal's verification by signing
+  `timestamp.batch_id` with the same secret, so the secret never travels.
+
+The other door routes take the cookie as usual:
+
+| Route | Right |
+|---|---|
+| the day, a person's days, the Excel | `VIEW_ALL_LOGS` |
+| the import, the summary on «Система» | `MANAGE_SYSTEM` |
+| reading the breaks | `ACCESS_CONTROL_PANEL` |
+| changing the breaks | `MANAGE_SYSTEM` |
+
 ## Authorization
 
 The `Permission` enum in `core/permissions.py`, enforced with `Depends(RequirePermission(Permission.X))`. Warehouse **writes** require `MANAGE_WAREHOUSE`, not the read permission.

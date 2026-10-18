@@ -51,6 +51,9 @@ PUBLIC = {
     ("GET", "/api/v1/public/shifts/live"),
     ("GET", "/api/v1/public/quality/today"),
     ("GET", "/api/v1/public/production-today"),
+    # «ХК-6»: the portal cannot carry a cookie -- the HMAC of the body is the door.
+    ("GET", "/api/v1/hik/events/webhook"),
+    ("POST", "/api/v1/hik/events/webhook"),
     ("GET", "/"),
     ("GET", "/health"),
 }

@@ -38,6 +38,11 @@ interface BoardItemViewProps {
     seated?: readonly TableChip[] | undefined;
     /** «Я-3»: who sits there now (today's plan only). */
     live?: string | null | undefined;
+    /**
+     * «ХК-6»: the door's day on a person card, as `doorLine` words with the
+     * prefix «Прохідна: »; absent when the viewer may not read the door.
+     */
+    door?: string | undefined;
 }
 
 /** Below this a table card is a table on the scheme, not a card: code and one line. */
@@ -72,6 +77,7 @@ export default function BoardItemView({
     tint,
     seated,
     live,
+    door,
 }: BoardItemViewProps) {
     const p = item.payload;
     switch (item.kind) {
@@ -87,6 +93,7 @@ export default function BoardItemView({
                     : undefined;
                 return (
                     <div
+                        title={!gone ? door : undefined}
                         className={`flex h-full w-full items-center gap-1 overflow-hidden rounded-[4px] border px-1 leading-none ${
                             gone
                                 ? 'border-dashed border-line bg-canvas text-ink-subtle'
@@ -160,6 +167,11 @@ export default function BoardItemView({
                                 {attendance.preliminary && (
                                     <span className="font-normal text-accent-text">попередньо</span>
                                 )}
+                            </p>
+                        )}
+                        {!gone && door && (
+                            <p className="m-0 truncate text-xs text-ink-muted tabular-nums">
+                                {door}
                             </p>
                         )}
                     </div>

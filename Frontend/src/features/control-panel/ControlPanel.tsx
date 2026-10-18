@@ -42,6 +42,7 @@ import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 import SystemTab from '@/features/control-panel/sections/SystemTab';
 import DevicesTab from '@/features/control-panel/sections/DevicesTab';
 import ChangesTab from '@/features/control-panel/sections/ChangesTab';
+import DoorTab from '@/features/control-panel/sections/door/DoorTab';
 // Lazy, as on its own route: the canvas is the heaviest screen of the panel and
 // only rank 5 and up ever open it.
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard'));
@@ -431,6 +432,10 @@ export default function ControlPanel() {
                         {...(boardAsk && { initialMode: boardAsk })}
                     />
                 </Suspense>
+            </TabPanel>
+            {/* «Прохідна» («ХК-6»): the door's day beside the foreman's mark. */}
+            <TabPanel nested id="door" active={activeTab}>
+                <DoorTab canImport={permissions.includes('manage_system')} />
             </TabPanel>
             <TabPanel nested id="payments" active={activeTab}>
                 <PaymentsTab

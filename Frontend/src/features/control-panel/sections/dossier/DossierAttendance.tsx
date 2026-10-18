@@ -1,3 +1,4 @@
+import type React from 'react';
 import { AlertTriangle, Eraser, Lock, MessageSquare, RefreshCw } from 'lucide-react';
 
 import type { AttendanceHistoryEntry, LiveAttendanceRow } from '@/api/director.api';
@@ -34,6 +35,8 @@ interface DossierAttendanceProps {
     /** «Закріпити цей варіант»: the lock, written with that variant's values. */
     onPickVariant: (draft: OverrideDraft) => void;
     isSubmitting: boolean;
+    /** «ХК-6»: the door's line for the day (`DossierDoorLine`), drawn above the marks. */
+    door?: React.ReactNode;
 }
 
 /**
@@ -57,6 +60,7 @@ export default function DossierAttendance({
     onSubmitOverride,
     onPickVariant,
     isSubmitting,
+    door,
 }: DossierAttendanceProps) {
     const groups = groupMarks(record);
     const marked = groups.some((group) => group.wins);
@@ -78,6 +82,7 @@ export default function DossierAttendance({
                         Оновити
                     </Button>
                 </div>
+                {door}
                 {/* The merge settles a disputed day by the director's rule
                     («Р-22»: «Система» → «Правила злиття явки»), and the variant
                     it settles to is marked below. The export itself says

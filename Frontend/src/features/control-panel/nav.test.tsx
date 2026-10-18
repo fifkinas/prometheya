@@ -57,10 +57,19 @@ describe('sectionsFor', () => {
             'Батареї',
             'Люди',
             'Розподіл',
+            'Прохідна',
             // «Ю»: rank 6 opens «Нововведення» as well.
             'Нововведення',
         ]);
         expect(sectionsFor(rights, null, 5)).not.toContain('Нововведення');
+    });
+});
+
+describe('the «Прохідна» section («ХК-6»)', () => {
+    it('needs rank 5 and view_all_logs, both', () => {
+        expect(sectionsFor(['view_all_logs'], null, 4)).not.toContain('Прохідна');
+        expect(sectionsFor(['access_control_panel'], null, 6)).not.toContain('Прохідна');
+        expect(sectionsFor(['view_all_logs'], null, 5)).toContain('Прохідна');
     });
 });
 

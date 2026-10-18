@@ -635,3 +635,17 @@ export const changesKeys = {
     all: ['changes'] as const,
     list: () => ['changes', 'list'] as const,
 };
+
+/**
+ * «Прохідна» («ХК-6») and the plant's breaks («ХК-7»). The tab polls its day;
+ * an import or a breaks change invalidates `all`, because every day line, the
+ * dossier's days and the totals are recomputed by either.
+ */
+export const doorKeys = {
+    all: ['door'] as const,
+    day: (day: string) => ['door', 'day', day] as const,
+    workerDays: (workerId: number, from: string, to: string) =>
+        ['door', 'worker', workerId, from, to] as const,
+    summary: () => ['door', 'summary'] as const,
+    breaks: () => ['door', 'breaks'] as const,
+};

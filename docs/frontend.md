@@ -995,12 +995,63 @@ form's state, because the form is set and written in the same tap. A viewer
 without the right reads who may pick instead of a button that would 403, and a
 day already locked has no conflict, so it offers no pick.
 
+The fourth card is `WorkBreaksCard` («ХК-7», 18.10.2026), «Перерви на заводі», over
+`GET/POST /director/work-breaks` and `POST /director/work-breaks/{id}/retire`. It is the
+dictionary the door's net time subtracts.
+
+- **The list.** The current breaks are sorted by start, one line each: «10:20–10:25 · Перерва ·
+  щодня · віднімається». Under them is the server's total: «Перерв на день: 70 хв, з них
+  віднімається 70 хв».
+- **The add form.** A name, from and to (`type="time"`), seven weekday toggles (`aria-pressed`,
+  Mon = bit 0 of `days_mask`) and the switch «Віднімається з робочого часу».
+  - The button «Додати з {сьогодні}» is disabled with its reason printed beside it.
+  - A refusal keeps the form filled and says the server's sentence.
+- **«Зняти з {сьогодні}».** The button on each row asks nothing. It is undone by adding the break
+  again, and the closed row stays under the folded «Колишні перерви».
+- **The past.** No date in the past can be picked: the server refuses one, because a past day
+  keeps the breaks it was computed with.
+- **After a write.** It sets `doorKeys.breaks()` from the answer and invalidates `doorKeys.all`,
+  because today's door figures were recomputed.
+- The card ends with «Оголошення перерв — на вкладці «Звук»».
+
 `Meter` (`components/ui/Meter.tsx`) is the kit's primitive for a measured
 amount against a known range: label, printed value, a `success|warning|danger`
 fill, `role="meter"` with `aria-valuenow/min/max/valuetext`. It is not a
 progress bar — nothing on it is on its way to finishing. The map from a
 server-judged `ok|warning|critical` to a tone is `lib/levelTone.ts`, shared by
 the server load and the ElevenLabs quota.
+
+## «Прохідна» — the door's time beside the mark («ХК-6», 18.10.2026)
+
+The terminal's day is said in one module, `sections/door/doorLine.ts`, because four places say it.
+
+| Day | The line |
+|---|---|
+| a closed day | «07:52 → 17:48 · 9 г 56 хв · перерви 1 г 10 хв · чисто 8 г 46 хв» |
+| still inside | «прийшов 07:52, ще на заводі» |
+| a past day with one pass | «07:52, виходу немає» |
+| no passes | «подій немає» |
+
+The clock is read in `Europe/Kyiv` whatever the browser's zone. `markWords` says the foreman's mark
+beside it: «відм. 9 г», the absence's label, or «—».
+
+- **The tab.** «Прохідна» (`door`, after «Розподіл персоналу», `view_all_logs` and rank 5,
+  `PANEL_SECTIONS` mirrored).
+  - **The table.** A date, then one row per person sorted by `compareWorkers`: the times, the net
+    in bold, the passes folded in a `<details>`, and «Відмічено».
+  - **The state.** A badge for «на заводі» and «без виходу», and a warning «подій немає» when the
+    person is marked present but never passed the door.
+  - **Around it.** «Невідомі особи» lists the portal ids nobody matched. «Excel за період» is
+    refused past 92 days in words. Today refetches every 60 s.
+  - **The import.** «Імпортувати вивантаження порталу» (`manage_system`) is a dry run first. Its
+    line has «Записати нових подій: N» and «Не записувати». The result stays on the tab as
+    «Останній імпорт: …», not only in a toast.
+- **The board.** `PersonnelBoard` reads `doorApi.getDay` for the plan's day under the same right
+  as the marks. `BoardItemView` takes `door`: a line under the mark on the full card, the `title`
+  on the small 2 × 1 card. A refused or failed read draws no line rather than a wrong «подій
+  немає».
+- **The dossier.** `dossier/DossierDoorLine` is passed into `DossierAttendance` as its `door`
+  slot, above the marks. It is drawn the same way, by both `WorkerDossierModal` and `PersonCard`.
 
 ## «Пристрої» in the control panel
 

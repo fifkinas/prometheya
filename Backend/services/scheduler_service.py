@@ -25,6 +25,7 @@ from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from services.announce_service import announce_due_slots
 from services.backup_job import auto_backup_database
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
+from services.door_ingest import run_poll as run_door_events_poll
 from services.employment_dates import stamp_employed_since, unarchive_started
 from services.export_job import (
     catch_up_missed_exports,
@@ -34,6 +35,7 @@ from services.export_job import (
 from services.heartbeat import pulse
 from services.hik_sync import run_scheduled as run_hik_reconcile
 from services.idle_watch import notify_idle_workers
+from services.presence import nightly_recompute as run_presence_recompute
 from services.production_service import close_open_bindings
 from services.retention_job import apply_retention_windows
 from services.role_service import reload_role_registry
@@ -117,6 +119,17 @@ def start_scheduler():
     # portal failure is the run's report; a database error re-raises to here.
     scheduler.add_job(
         job_guard("Hik-Connect: звірка")(run_hik_reconcile), CronTrigger(minute="*/10")
+    )
+    # «ХК-6»: the door's events by the poll (pending until the guide is read --
+    # one line a day, no alert) and the nightly recompute of the last three days
+    # (late events, yesterday's open days become «без виходу»).
+    scheduler.add_job(
+        job_guard("Hik-Connect: події прохідної")(run_door_events_poll),
+        CronTrigger(minute="*/5"),
+    )
+    scheduler.add_job(
+        job_guard("Прохідна: перерахунок днів")(run_presence_recompute),
+        CronTrigger(hour=0, minute=25),
     )
     scheduler.add_job(
         job_guard("Щоденний експорт 17:40")(scheduled_daily_export), CronTrigger(hour=17, minute=40)

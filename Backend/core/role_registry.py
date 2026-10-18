@@ -823,6 +823,8 @@ PANEL_SECTIONS: dict[str, str] = {
     # «И-6e»: opened by rank 5, not by a right, so no list (rank < 5) ever
     # opens it; here because the two copies must agree.
     "personnel": "Розподіл",
+    # «ХК-6»: rank 5 and `view_all_logs`, as its route checks.
+    "door": "Прохідна",
     "payments": "Оплати",
     "print": "Друк",
     "instructions": "Інструкції",

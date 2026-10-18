@@ -24,6 +24,9 @@ vi.mock('@/features/control-panel/sections/system/MergeRulesPanel', () => ({
 vi.mock('@/features/control-panel/sections/system/HikConnectPanel', () => ({
     default: () => <p>картка Hik-Connect</p>,
 }));
+vi.mock('@/features/control-panel/sections/system/WorkBreaksCard', () => ({
+    default: () => <p>картка перерв</p>,
+}));
 
 const DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
 
@@ -41,6 +44,7 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
         expect(screen.getByText('картка злиття')).toBeInTheDocument();
         // «ХК-3»: the section's own MANAGE_SYSTEM is the card's door.
         expect(screen.getByText('картка Hik-Connect')).toBeInTheDocument();
+        expect(screen.getByText('картка перерв')).toBeInTheDocument();
     });
 
     it.each([
@@ -77,6 +81,7 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
         ).toBeInTheDocument();
         expect(screen.getByText('картка зберігання')).toBeInTheDocument();
         expect(screen.getByText('картка злиття')).toBeInTheDocument();
+        expect(screen.getByText('картка перерв')).toBeInTheDocument();
         quiet.mockRestore();
     });
 });

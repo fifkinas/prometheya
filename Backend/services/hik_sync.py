@@ -105,6 +105,7 @@ from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, HikPerson, Worker
 from services import hik_api, hik_settings, photo_service, worker_journal
+from services.door_ingest import relink_door_events
 from services.employment_dates import hik_desired, on_the_staff
 from services.hik_gateway import (
     HikAuthError,
@@ -1593,6 +1594,7 @@ async def reconcile(db: AsyncSession, gateway: HikGateway | None) -> SyncReport:
     `job_guard`, the hook logs it. Every portal failure is a state of the report.
     """
     report, _ = await _reconcile(db, gateway, dry_run=False)
+    await relink_door_events(db)
     return report
 
 
