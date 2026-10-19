@@ -298,8 +298,10 @@ async def list_devices(db: AsyncSession) -> dict:
     def pc_table(pc: dict) -> str | None:
         if pc["page"]:
             return str(pc["page"]["code"])
-        units = pc["kiosk_units"]
-        return str(units[0]["code"]) if units else None
+        # Since «О-4» a sticker-homed PC reports the code-less kiosk unit "";
+        # it names no table, so it counts nothing and draws no line.
+        named = [str(u["code"]) for u in pc["kiosk_units"] if u["code"]]
+        return named[0] if named else None
 
     pc_codes = {pc["agent_id"]: pc_table(pc) for pc in pcs}
     tablet_codes = [t["workplace"]["code"] if t["workplace"] else None for t in tablets]
@@ -335,11 +337,12 @@ async def list_devices(db: AsyncSession) -> dict:
 async def touch_days(db: AsyncSession, days: int) -> list[dict]:
     """«Дотики за 14 днів» («Т-6a»): the pilot's two numbers per day, per table.
 
-    The tables are the ones a device stands at -- a tablet's, a PC's kiosk
-    screens, a PC page's -- by label. The comparison the pilot reads at two
-    weeks: where the screen was touched, and where the phone did the work.
+    The columns are every active table that counted anything in the span, and
+    every table a device stands at now even at zero -- a zero under a screen is
+    the pilot's answer. Not only today's devices: a page that moved, a PC that
+    is off, and above all a headless table (whose number is the phone's) keep
+    the days they counted. One MGET over the active tables, by label.
     """
-
     tablet_tables = set(
         (
             await db.execute(
@@ -350,20 +353,32 @@ async def touch_days(db: AsyncSession, days: int) -> list[dict]:
     codes: set[str] = set()
     for report in (await db.execute(select(PrintAgent.last_report))).scalars():
         if isinstance(report, dict):
-            codes.update(u for u in report.get("kiosk_units") or [] if isinstance(u, str))
+            codes.update(u for u in report.get("kiosk_units") or [] if isinstance(u, str) and u)
     pages = await station_pages.read_pages()
     codes.update(page.code for page in pages.by_id.values())
 
     tables = list(
         (
             await db.execute(
-                select(Workplace).where(Workplace.id.in_(tablet_tables) | Workplace.code.in_(codes))
+                select(Workplace).where(
+                    Workplace.is_active.is_(True)
+                    | Workplace.id.in_(tablet_tables)
+                    | Workplace.code.in_(codes)
+                )
             )
         ).scalars()
     )
-    tables.sort(key=lambda t: (t.label_uk, t.code))
     counted = await station_touches.read_days([t.code for t in tables], days)
-    return [{"code": t.code, "label": t.label_uk, "days": counted[t.code]} for t in tables]
+
+    def shown(table: Workplace) -> bool:
+        if table.id in tablet_tables or table.code in codes:
+            return True
+        return table.is_active and any(
+            d["touches"] or d["phone_opens"] for d in counted.get(table.code, [])
+        )
+
+    kept = sorted((t for t in tables if shown(t)), key=lambda t: (t.label_uk, t.code))
+    return [{"code": t.code, "label": t.label_uk, "days": counted[t.code]} for t in kept]
 
 
 async def list_station_pcs(db: AsyncSession) -> dict:
@@ -548,9 +563,7 @@ async def _move(
     _log(db, actor, f"Переніс ПК «{label}» зі столу «{was}» на стіл «{target.label_uk}»")
     await db.commit()
     await _repaint()
-    logger.info(
-        f"[ПРИСТРОЇ] {actor.full_name} переносить ПК «{label}»: {page.code} → {target.code}"
-    )
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name} moves PC {label}: {page.code} -> {target.code}")
     return {"device_id": page.device_id, "move_to": target.code}
 
 

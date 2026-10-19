@@ -535,7 +535,7 @@ async def get_workplace_for_phone(
 ) -> dict:
     view = await production.phone_workplace(db, user, code)
     # «Т-6a»: the headless table's number -- how often a phone opens it.
-    await station_touches.add_phone_open(view["workplace"]["code"])
+    await station_touches.add_phone_open(user.id, view["workplace"]["code"])
     return _ok(view)
 
 

@@ -444,6 +444,9 @@ export function tablesLine(workplaces: readonly { label_uk: string }[]): string 
 export const PAGES_UNAVAILABLE = 'Стіл сторінки невідомий — Redis недоступний';
 /** The server's `station_pages.PAGE_NOT_SEEN`: the page's line expired after three minutes. */
 export const PAGE_NOT_SEEN = 'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі';
+/** «О-4b»: no page at this PC's address, while pages beat that matched no PC row. */
+export const PAGE_NOT_MATCHED =
+    'Сторінку цього ПК не впізнано за адресою — шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.';
 export const MOVE_SENT = 'Перенесення надіслано — сторінка перейде за хвилину';
 
 /** The table a PC's page shows now, and how long ago its last beat came. */

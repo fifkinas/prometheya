@@ -80,7 +80,7 @@ export function TouchesGrid({ tables }: { tables: TableTouches[] }) {
                         <tr key={day} className="border-b border-line">
                             <th
                                 scope="row"
-                                className="py-1.5 pr-4 text-left font-normal text-ink-muted"
+                                className="whitespace-nowrap py-1.5 pr-4 text-left font-normal text-ink-muted"
                             >
                                 {dayLabel(day)}
                             </th>
@@ -89,7 +89,7 @@ export function TouchesGrid({ tables }: { tables: TableTouches[] }) {
                                 return (
                                     <td
                                         key={table.code}
-                                        className="px-2 py-1.5 text-right text-ink"
+                                        className="whitespace-nowrap px-2 py-1.5 text-right text-ink"
                                     >
                                         {cell ? `${cell.touches} / ${cell.phone_opens}` : '—'}
                                     </td>

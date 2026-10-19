@@ -152,7 +152,7 @@ async def record_beat(device_id: str, code: str, address: str | None) -> dict:
         before = _page(device_id, before_raw)
     except Exception as exc:
         # The page keeps working without its line; the panel says why.
-        logger.warning(f"[ПРИСТРОЇ] Сторінку стола «{code}» не записано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] page beat of table {code} not read: {exc}")
         return {"command": None}
     raw_target = taken.get("move_to") if taken else None
     move_to = raw_target if isinstance(raw_target, str) and raw_target != code else None
@@ -168,7 +168,7 @@ async def record_beat(device_id: str, code: str, address: str | None) -> dict:
     except Exception as exc:
         # The move was taken, so it is delivered all the same: the page moves,
         # and only the panel's line waits for the next beat.
-        logger.warning(f"[ПРИСТРОЇ] Сторінку стола «{code}» не записано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] page line of table {code} not written: {exc}")
     # The panel polls; a push is for what changes its line -- a new page, a
     # page at another table, a move just taken.
     if before is None or before.code != code or move_to or before.moving_to:
@@ -232,7 +232,7 @@ async def read_pages() -> Pages:
         names = [_text(k) or "" for k in keys]
         values = await redis_client.mget(names) if names else []
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Сторінки столів не прочитано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] station pages not read: {exc}")
         return Pages(available=False)
 
     pages = Pages(available=True)
@@ -277,7 +277,7 @@ async def load_page(device_id: str) -> Page | None:
     try:
         raw = await redis_client.get(page_key(device_id))
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Сторінку не прочитано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] page not read: {exc}")
         raise ConflictError(PAGES_UNAVAILABLE) from exc
     return _page(device_id, raw)
 
@@ -289,7 +289,7 @@ async def page_at(address: str | None) -> Page | None:
     try:
         device_id = _text(await redis_client.get(addr_key(address)))
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Сторінку за адресою не прочитано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] page by address not read: {exc}")
         raise ConflictError(PAGES_UNAVAILABLE) from exc
     if not device_id:
         return None
@@ -304,7 +304,7 @@ async def send_move(device_id: str, to_code: str) -> None:
             command_key(device_id), json.dumps({"move_to": to_code}), ex=COMMAND_TTL_SECONDS
         )
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Перенесення не записано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] move command not written: {exc}")
         raise ConflictError(PAGES_UNAVAILABLE) from exc
 
 

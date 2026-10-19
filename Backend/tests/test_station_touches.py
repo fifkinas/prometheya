@@ -55,6 +55,7 @@ async def nothing_is_carried_between_tests():
         for pattern in (
             "station:touches:*",
             "station:phone_opens:*",
+            "station:phone_seen:*",
             "pc:*",
             "rl:tablet_*",
             "rl:pc_beat*",
@@ -182,18 +183,33 @@ async def test_a_strange_count_is_clamped_never_refused(db, client, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_the_phones_view_of_a_table_counts_one_open(
+async def test_the_phones_view_counts_one_open_per_person_and_table_in_five_minutes(
     db, client, make_worker, auth_cookie, monkeypatch
 ):
     table = await a_table(db, "tt_2", "Пайка 2")
-    worker = await make_worker("worker")
+    welder = await make_worker("worker")
+    other = await make_worker("worker")
     day = date(2026, 10, 19)
     fixed_day(monkeypatch, day)
 
-    for _ in range(2):
+    async def look(worker) -> None:
         resp = await client.get(PHONE.format(code="TT_2"), headers=auth_cookie(worker))
         assert resp.status_code == 200, resp.text
-    assert await counted(station_touches.PHONE_OPENS, table.code, day) == 2
+
+    # The screen's 30-second refetch and a return to focus are the same look.
+    await look(welder)
+    await look(welder)
+    assert await counted(station_touches.PHONE_OPENS, table.code, day) == 1
+    guard = station_touches.seen_key(welder.id, table.code)
+    window = station_touches.PHONE_OPEN_WINDOW_SECONDS
+    assert window - 5 <= await redis_client.ttl(guard) <= window
+
+    await look(other)
+    assert await counted(station_touches.PHONE_OPENS, table.code, day) == 2, "another person"
+
+    await redis_client.delete(guard)  # the five minutes have passed
+    await look(welder)
+    assert await counted(station_touches.PHONE_OPENS, table.code, day) == 3
     assert await counted(station_touches.TOUCHES, table.code, day) == 0
     monkeypatch.undo()
 
@@ -245,7 +261,7 @@ async def test_the_tablet_and_the_pc_rows_carry_their_tables_numbers_today(
     await db.flush()
 
     await tablet_beat(client, "tt_1", 7)
-    await station_touches.add_phone_open("tt_1")
+    await station_touches.add_phone_open(1, "tt_1")
     await station_touches.add_touches("tt_2", 3)
 
     resp = await client.get(DEVICES, headers=await keeper(make_worker, auth_cookie, "7701"))
@@ -255,6 +271,32 @@ async def test_the_tablet_and_the_pc_rows_carry_their_tables_numbers_today(
     assert tablet["touches_today"] == {"available": True, "touches": 7, "phone_opens": 1}
     (pc,) = [p for p in data["pcs"] if p["agent_id"] == agent.id]
     assert pc["touches_today"] == {"available": True, "touches": 3, "phone_opens": 0}
+
+
+@pytest.mark.asyncio
+async def test_a_sticker_homed_pc_whose_kiosk_unit_names_no_table_draws_no_touches(
+    db, client, make_worker, auth_cookie
+):
+    now = datetime.now(UTC)
+    agent = PrintAgent(
+        label_uk="",
+        hostname="station-8",
+        registered_at=now,
+        registered_by_name="Тест Директор",
+        key_hash=agents._hash_key(agents.new_key()),
+        enrolled_at=now,
+        last_seen_at=now,
+        agent_version="1.1",
+        address="192.0.2.8",
+        last_report={"present": True, "device": "", "kiosk_units": [""]},
+    )
+    db.add(agent)
+    await db.flush()
+
+    resp = await client.get(DEVICES, headers=await keeper(make_worker, auth_cookie, "7706"))
+    assert resp.status_code == 200, resp.text
+    (pc,) = [p for p in resp.json()["data"]["pcs"] if p["agent_id"] == agent.id]
+    assert pc["touches_today"] is None
 
 
 @pytest.mark.asyncio
@@ -277,11 +319,12 @@ async def test_redis_down_says_so_on_the_rows_instead_of_a_zero(
 
 
 @pytest.mark.asyncio
-async def test_fourteen_days_per_table_the_devices_stand_at(
+async def test_fourteen_days_per_table_that_counted_or_has_a_device(
     db, client, make_worker, auth_cookie, monkeypatch
 ):
     by_tablet = await a_table(db, "tt_1", "Збирання 1")
     await a_table(db, "tt_9", "Без пристрою")
+    await a_table(db, "tt_5", "Зварювання 5")
     db.add(
         StationTablet(
             device_id=TABLET,
@@ -294,9 +337,12 @@ async def test_fourteen_days_per_table_the_devices_stand_at(
     today = date(2026, 10, 19)
     fixed_day(monkeypatch, today)
     await station_touches.add_touches("tt_1", 11)
-    await station_touches.add_phone_open("tt_1")
+    await station_touches.add_phone_open(1, "tt_1")
     fixed_day(monkeypatch, date(2026, 10, 18))
     await station_touches.add_touches("tt_1", 4)
+    # A headless table: no device stands at it now, only phones opened it.
+    await station_touches.add_phone_open(1, "tt_5")
+    await station_touches.add_phone_open(2, "tt_5")
     fixed_day(monkeypatch, today)
 
     resp = await client.get(
@@ -304,9 +350,12 @@ async def test_fourteen_days_per_table_the_devices_stand_at(
     )
     assert resp.status_code == 200, resp.text
     rows = resp.json()["data"]
-    assert [row["code"] for row in rows] == ["tt_1"], "a table with no device is not a column"
-    (row,) = rows
+    assert [row["code"] for row in rows] == ["tt_1", "tt_5"], (
+        "a table that counted is a column with or without a device; a silent one is not"
+    )
+    row, headless = rows
     assert row["label"] == "Збирання 1"
+    assert headless["days"][1] == {"day": "2026-10-18", "touches": 0, "phone_opens": 2}
     assert len(row["days"]) == 14
     assert row["days"][0] == {"day": "2026-10-19", "touches": 11, "phone_opens": 1}
     assert row["days"][1] == {"day": "2026-10-18", "touches": 4, "phone_opens": 0}

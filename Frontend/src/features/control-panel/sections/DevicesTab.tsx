@@ -222,6 +222,7 @@ export default function DevicesTab() {
                                 onAttach={(device, pcName) => setAttaching({ device, pc: pcName })}
                                 pagesAvailable={data.pages?.available ?? null}
                                 tables={data.tables ?? []}
+                                unmatchedPages={(data.pages?.without_pc.length ?? 0) > 0}
                             />
                         ))
                     )}

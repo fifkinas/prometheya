@@ -6,7 +6,7 @@ import { staffKeys } from '@/api/queryKeys';
 import { Button, Select, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { PAGES_UNAVAILABLE, PAGE_NOT_SEEN, MOVE_SENT, pageLine } from './words';
+import { PAGES_UNAVAILABLE, PAGE_NOT_MATCHED, PAGE_NOT_SEEN, MOVE_SENT, pageLine } from './words';
 
 /**
  * The table a PC's page shows, and «Перенести на стіл…» («О-4b» door 2).
@@ -19,7 +19,9 @@ import { PAGES_UNAVAILABLE, PAGE_NOT_SEEN, MOVE_SENT, pageLine } from './words';
  *
  * Disabled with its reason when there is nothing to move: Redis cannot say
  * where the page is, the page has not beaten for three minutes, or a move is
- * already on its way.
+ * already on its way. While pages beat that no PC row matched by address
+ * (every page, through the NAT hairpin, until split DNS), «not seen» would be
+ * false: the row then sends the reader to «Сторінки без ПК у списку».
  */
 export default function PageMove({
     subject,
@@ -27,6 +29,7 @@ export default function PageMove({
     available,
     tables,
     move,
+    unmatchedPages = false,
 }: {
     /** What the field is about, for its accessible name: the PC's name or the page's address. */
     subject: string;
@@ -34,6 +37,8 @@ export default function PageMove({
     available: boolean;
     tables: readonly TableRef[];
     move: (toCode: string) => Promise<unknown>;
+    /** Pages beat that no PC row matched by address — «Сторінки без ПК у списку». */
+    unmatchedPages?: boolean;
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
@@ -49,7 +54,13 @@ export default function PageMove({
     });
 
     const pending = Boolean(page?.move_to);
-    const reason = !available ? PAGES_UNAVAILABLE : page === null ? PAGE_NOT_SEEN : null;
+    const reason = !available
+        ? PAGES_UNAVAILABLE
+        : page === null
+          ? unmatchedPages
+              ? PAGE_NOT_MATCHED
+              : PAGE_NOT_SEEN
+          : null;
     const options = tables
         .filter((table) => table.code !== page?.code)
         .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));

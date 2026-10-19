@@ -274,8 +274,10 @@ a touch monitor, or nothing but the worker's own phone. Two numbers answer it at
   one for its count.
 - **Phone opens.** `GET /production/workplace/{code}` — the phone's view of its table after
   the QR — counts one open: «how often the welder takes his phone out», the number a
-  headless table has instead of touches. Every load of that screen counts, a refetch
-  included.
+  headless table has instead of touches. The screen refetches every 30 s and on focus, so
+  one person counts once per table in five minutes (`station:phone_seen:<worker>:<code>`,
+  `SET NX EX 300`, before the `INCRBY`); without that guard the number was how long the
+  screen stayed open (the Opus review of 19.10.2026).
 - **Where.** Redis, `INCRBY station:touches:<code>:<YYYY-MM-DD>` and
   `station:phone_opens:<code>:<YYYY-MM-DD>` (`services/station_touches.py`), the day the
   plant's (`today_kyiv`, invariant 2), `EXPIRE` 35 days set by the increment that made the
@@ -284,12 +286,14 @@ a touch monitor, or nothing but the worker's own phone. Two numbers answer it at
   count is skipped.
 - **Where it is read.** «Пристрої»: the tablet row and the PC row say «Дотиків за зміну: N ·
   з телефона: M» for the device's table today — the tablet's own table; the PC's is the
-  one its page shows, else its first kiosk screen's — and «— (Redis недоступний)» when
+  one its page shows, else its first kiosk screen that names a table (a sticker-homed PC
+  reports the code-less unit `""` and draws no line) — and «— (Redis недоступний)» when
   Redis cannot say. Below, «Дотики за 14 днів» (`GET /admin/devices/touches?days=14`,
   `MANAGE_DEVICES`, the `devices_read` rate; `days` 1–35) gives
-  `[{code, label, days: [{day, touches, phone_opens}]}]`, newest day first, for every
-  table a tablet, a PC's kiosk screen or a PC page stands at — a row per day, a column per
-  table.
+  `[{code, label, days: [{day, touches, phone_opens}]}]`, newest day first — a row per day,
+  a column per table. The columns are every active table that counted anything in the span
+  (one `MGET` over the active tables), so a table whose page moved, whose PC is off, or that
+  has no screen at all keeps its days; and every table a device stands at now, even at zero.
 
 ## Every device on the site («С»)
 

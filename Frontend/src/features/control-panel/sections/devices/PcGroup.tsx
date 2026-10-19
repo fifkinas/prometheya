@@ -190,6 +190,7 @@ export default function PcGroup({
     onAttach,
     pagesAvailable = null,
     tables = [],
+    unmatchedPages = false,
 }: {
     pc: StationPc;
     actions: PcActions;
@@ -198,6 +199,8 @@ export default function PcGroup({
     pagesAvailable?: boolean | null;
     /** The active tables the PC's page may be moved to. */
     tables?: readonly TableRef[];
+    /** Pages beat that matched no PC row («Сторінки без ПК у списку»). */
+    unmatchedPages?: boolean;
 }) {
     const queryClient = useQueryClient();
     const toast = useToast();
@@ -297,6 +300,7 @@ export default function PcGroup({
                                 available={pagesAvailable}
                                 tables={tables}
                                 move={(toCode) => devicesApi.movePc(pc.agent_id, toCode)}
+                                unmatchedPages={unmatchedPages}
                             />
                         )}
                     {pc.touches_today && (

@@ -1084,7 +1084,9 @@ answer, which stays until the next command.
 
 An enrolled PC's row also names the table its station page shows («О-4b» door 2,
 `devices/PageMove`): «Сторінка: стіл «…», бачили N с тому», or that the page has
-not been seen for three minutes, then «Перенести на стіл…» — a `Select` of the
+not been seen for three minutes — or, while «Сторінки без ПК у списку» holds pages no
+address matched, that this PC's page was not recognised and is to be moved from that card —
+then «Перенести на стіл…» — a `Select` of the
 active tables from the same answer (`tables`; the current one left out) and
 «Перенести». Two fields, so no modal. The press only sends: the line turns to
 «Перенесення надіслано — сторінка перейде за хвилину» (`role="status"`) and the

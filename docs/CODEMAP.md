@@ -270,7 +270,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/printer_registry.py` — the printers and label kinds as data, with the image's floor under them — `refresh_printers`, `printer_for_kind`
 - `Backend/core/quarantine.py` — «И-2a»: `QUARANTINE=1`, a backend that reads and answers and sends nothing (the standby, a laptop with the plant's `.env`) — `is_quarantined`, `refuse_in_quarantine`, `QuarantineRefusalError`, `QUARANTINE_BANNER`
 - `Backend/core/ratelimit.py` — the rate buckets, keyed by address or by whatever a route names — `RateLimit`, `client_ip`
-- `Backend/core/redis_client.py` — the shared Redis client
+- `Backend/core/redis_client.py` — the shared Redis client, its connect bounded to 2 s so a Redis that is down fails fast
 - `Backend/core/role_registry.py` — the permission bundles as data, with the builtin set as the floor — `refresh_roles`, `BUILTIN_ROLES`
 - `Backend/core/schemas.py` — the request and response models, and the post label formatter — `post_label`
 - `Backend/core/security.py` — the cookie, the token, the kiosk, and the permission dependency — `get_current_user`, `create_session_token`, `RequirePermission`

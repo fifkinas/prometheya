@@ -925,6 +925,62 @@ describe('DevicesTab — the two acts from the site', () => {
         });
     });
 
+    describe('pages no PC row matched («О-4b»)', () => {
+        it('the PC row points to «Сторінки без ПК у списку» instead of saying the page is gone', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    pcs: [{ ...STATION_1, page: null }],
+                    pages: {
+                        available: true,
+                        without_pc: [
+                            {
+                                device_id: '0a1b2c3d4e5f6a7b',
+                                code: '1_2',
+                                label_uk: 'Складання 1',
+                                address: '172.18.0.1',
+                                seen_at: '2026-10-19T09:00:00+03:00',
+                                seconds_ago: 20,
+                                move_to: null,
+                                move_to_label: null,
+                            },
+                        ],
+                    },
+                    tables: [{ code: '1_2', label_uk: 'Складання 1' }],
+                }),
+            );
+            renderTab();
+
+            expect(
+                await screen.findByText(
+                    'Сторінку цього ПК не впізнано за адресою — шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.',
+                ),
+            ).toBeInTheDocument();
+            expect(
+                screen.queryByText(
+                    'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі',
+                ),
+            ).not.toBeInTheDocument();
+            expect(screen.getByText('Сторінки без ПК у списку')).toBeInTheDocument();
+        });
+
+        it('still says the page was not seen when every page is matched', async () => {
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    pcs: [{ ...STATION_1, page: null }],
+                    pages: { available: true, without_pc: [] },
+                    tables: [{ code: '1_2', label_uk: 'Складання 1' }],
+                }),
+            );
+            renderTab();
+
+            expect(
+                await screen.findByText(
+                    'Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі',
+                ),
+            ).toBeInTheDocument();
+        });
+    });
+
     describe('the pilot touches («Т-6a»)', () => {
         it('the tablet row and the PC row say their table touches and phone opens today', async () => {
             vi.mocked(devicesApi.getDevices).mockResolvedValue(

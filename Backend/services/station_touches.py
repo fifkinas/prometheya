@@ -10,7 +10,10 @@ numbers answer it at two weeks, and both are counted here:
   page's alike. A beat that failed loses its delta: a measurement, not money;
 - **phone opens** -- `GET /production/workplace/{code}`, the phone's view of
   its table: «how often the welder takes his phone out» -- the number a
-  headless table has instead of touches.
+  headless table has instead of touches. The screen refetches every 30 s and
+  on focus, so one (person, table) counts once per five minutes
+  (`station:phone_seen:<worker>:<code>`, `SET NX EX 300`); without the guard
+  the number would be how long the screen stays open.
 
 **Where.** Redis, one counter per (table, Kyiv day):
 `station:touches:<code>:<YYYY-MM-DD>` and `station:phone_opens:<code>:<YYYY-MM-DD>`,
@@ -38,6 +41,10 @@ KEEP_SECONDS = 35 * 86_400
 TOUCHES_PER_BEAT_MAX = 2_000
 DAYS_MAX = 35
 
+# One phone open per (person, table) in this window: the screen's refetches
+# and focus returns inside it are the same look at the phone.
+PHONE_OPEN_WINDOW_SECONDS = 300
+
 TOUCHES = "touches"
 PHONE_OPENS = "phone_opens"
 
@@ -59,7 +66,7 @@ async def _add(kind: str, code: str, n: int) -> None:
         if total == n:
             await redis_client.expire(name, KEEP_SECONDS)
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Лічильник «{kind}» стола «{code}» не записано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] counter {kind} of table {code} not written: {exc}")
 
 
 async def add_touches(code: str, touches: int) -> None:
@@ -67,9 +74,23 @@ async def add_touches(code: str, touches: int) -> None:
     await _add(TOUCHES, code, min(max(int(touches or 0), 0), TOUCHES_PER_BEAT_MAX))
 
 
-async def add_phone_open(code: str) -> None:
-    """One phone opened this table's page."""
-    await _add(PHONE_OPENS, code, 1)
+def seen_key(worker_id: int, code: str) -> str:
+    return f"station:phone_seen:{worker_id}:{code}"
+
+
+async def add_phone_open(worker_id: int, code: str) -> None:
+    """One phone opened this table's page -- once per person and table in five minutes."""
+    if not code:
+        return
+    try:
+        first = await redis_client.set(
+            seen_key(worker_id, code), "1", nx=True, ex=PHONE_OPEN_WINDOW_SECONDS
+        )
+    except Exception as exc:
+        logger.warning(f"[ПРИСТРОЇ] phone open of table {code} not counted: {exc}")
+        return
+    if first:
+        await _add(PHONE_OPENS, code, 1)
 
 
 def _int(raw: str | bytes | int | None) -> int:
@@ -92,7 +113,7 @@ async def read_today(codes: list[str]) -> dict[str, dict] | None:
     try:
         values = await redis_client.mget(names)
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Дотики не прочитано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] touches not read: {exc}")
         return None
     return {
         code: {"touches": _int(values[2 * i]), "phone_opens": _int(values[2 * i + 1])}
@@ -114,7 +135,7 @@ async def read_days(codes: list[str], days: int) -> dict[str, list[dict]]:
     try:
         values = await redis_client.mget(names)
     except Exception as exc:
-        logger.warning(f"[ПРИСТРОЇ] Дотики за дні не прочитано: {exc}")
+        logger.warning(f"[ПРИСТРОЇ] touches by day not read: {exc}")
         raise ConflictError(UNAVAILABLE) from exc
     out: dict[str, list[dict]] = {}
     at = 0
