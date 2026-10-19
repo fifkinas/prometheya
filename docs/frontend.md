@@ -863,10 +863,10 @@ either. Because those two are set by hand in two different files, the disk is
 read on its own: a path that is not there leaves the CPU and memory meters
 standing, replaces the third with the path that was tried and the mount to
 repair, and the verdict is the worst of what was measured. Since «И-1»
-(18.10.2026) the order is the order somebody works in: the server's load, the
-copies (the programmer only), the retention windows, the merge rules, and the
-tablet password last — the ordinals below count the cards everybody with the
-section sees.
+(18.10.2026) the order is: the server's load, the copies (the programmer
+only), the retention windows, «Hik-Connect», the merge rules, the breaks, and
+the tablet password last — the ordinals below count the cards everybody with
+the section sees.
 
 The second card is `RetentionPanel` («К-N5», 12.09.2026; a window per kind since «Ш-5»,
 16.10.2026), over `GET/PUT /director/retention-windows`, and **only at rank 5 and up**:
