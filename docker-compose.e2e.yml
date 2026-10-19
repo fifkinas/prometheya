@@ -36,7 +36,10 @@ x-backend-env: &backend-env
   # means somebody ran `up` by hand, and the backend refuses to boot saying so.
   JWT_SECRET_KEY: ${E2E_JWT_SECRET:-}
   COOKIE_SECURE: "false"
-  FRONTEND_URL: http://localhost:3099
+  # The port, like the two below and the image tags, comes from
+  # Frontend/e2e/stack.ts (E2E_FRONTEND_PORT / E2E_BACKEND_PORT / E2E_PROJECT);
+  # the defaults are the documented stack.
+  FRONTEND_URL: http://localhost:${E2E_FRONTEND_PORT:-3099}
   # A browser on the host reaches the published port through the gateway of
   # the network below, so the backend sees 172.29.77.1 and not a 192.168.0.x
   # address. Without this line the STATION and BIND gates refuse every station
@@ -99,7 +102,7 @@ services:
   # station open.
   seed:
     profiles: ["seed"]
-    image: prometheya-e2e-backend:local
+    image: ${E2E_PROJECT:-prometheya-e2e}-backend:local
     pull_policy: never
     command: ["python", "/app/e2e_seed.py"]
     environment:
@@ -119,7 +122,7 @@ services:
     build:
       context: ./Backend
       dockerfile: Dockerfile
-    image: prometheya-e2e-backend:local
+    image: ${E2E_PROJECT:-prometheya-e2e}-backend:local
     # The image's own ENTRYPOINT and CMD: prestart.sh, then one uvicorn with
     # no --workers, exactly as the plant runs it.
     environment: *backend-env
@@ -132,7 +135,7 @@ services:
     # the flow's agent double reaches the backend here. Nothing else may:
     # a browser in Frontend/e2e/ goes through 3099, as a phone does.
     ports:
-      - "127.0.0.1:8099:8000"
+      - "127.0.0.1:${E2E_BACKEND_PORT:-8099}:8000"
     healthcheck:
       # /health is 200 only when the database, Redis and the scheduler are up.
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
@@ -152,12 +155,12 @@ services:
     build:
       context: ./Frontend
       dockerfile: Dockerfile
-    image: prometheya-e2e-frontend:local
+    image: ${E2E_PROJECT:-prometheya-e2e}-frontend:local
     # Loopback only, and not 80/443/3000, which the local app holds. No
     # certificate volume: start-nginx.sh then serves plain http, which is the
     # LAN path the stations use.
     ports:
-      - "127.0.0.1:3099:80"
+      - "127.0.0.1:${E2E_FRONTEND_PORT:-3099}:80"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 3s

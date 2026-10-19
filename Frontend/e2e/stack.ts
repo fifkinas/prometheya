@@ -13,15 +13,31 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '..', '..');
 export const COMPOSE_FILE = path.join(REPO_ROOT, 'docker-compose.e2e.yml');
 /**
- * The stack's compose project, the same as the file's `name:` line. Passed as
+ * The three things a machine may need to move, read here and nowhere else
+ * («CI-2»): `E2E_PROJECT`, `E2E_FRONTEND_PORT`, `E2E_BACKEND_PORT`. The
+ * defaults are the stack as documented; a machine where 3099/8099 are taken
+ * (Hyper-V reserves both on some Windows hosts) sets all three, and compose()
+ * hands them to docker-compose.e2e.yml, which interpolates the ports, the
+ * image tags and FRONTEND_URL from them.
+ */
+const env = (name: string, fallback: string): string => process.env[name]?.trim() || fallback;
+
+/**
+ * The stack's compose project, by default the file's `name:` line. Passed as
  * `-p` on every call because compose ranks COMPOSE_PROJECT_NAME above `name:`,
  * and this file's services are called db, redis, backend and frontend, as in
  * docker-compose.yml: with that variable set to the dev project, the first
  * `down -v --remove-orphans` would take the local app down with its volumes.
+ * For the same reason an override must say «e2e» in its name.
  */
-export const PROJECT = 'prometheya-e2e';
+export const PROJECT = env('E2E_PROJECT', 'prometheya-e2e');
+if (!PROJECT.includes('e2e')) {
+    throw new Error(`E2E_PROJECT=${PROJECT} does not name an e2e stack; down -v would reach it.`);
+}
+export const FRONTEND_PORT = env('E2E_FRONTEND_PORT', '3099');
+export const BACKEND_PORT = env('E2E_BACKEND_PORT', '8099');
 /** Loopback only, and clear of 80/443/3000, which the local app holds. */
-export const BASE_URL = 'http://localhost:3099';
+export const BASE_URL = `http://localhost:${FRONTEND_PORT}`;
 /**
  * The backend without nginx in front, published by the stack for one caller:
  * the print agent double of «М». The agent routes refuse a request nginx has
@@ -29,7 +45,7 @@ export const BASE_URL = 'http://localhost:3099';
  * the double dials the backend the way a developer's own uvicorn is dialled.
  * No browser may point here -- a phone and a station go through BASE_URL.
  */
-export const BACKEND_URL = 'http://localhost:8099';
+export const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
 /** Written by global-setup, read by the specs, deleted by global-teardown. */
 export const STATE_FILE = path.join(HERE, '.output', 'seed.json');
 
@@ -79,10 +95,20 @@ export interface SeedState {
  * Throws on a non-zero exit; with `capture` the command's stdout is returned
  * instead of shown.
  */
-export function compose(args: string[], env: Record<string, string> = {}, capture = false): string {
+export function compose(
+    args: string[],
+    extra: Record<string, string> = {},
+    capture = false,
+): string {
     const result = spawnSync('docker', ['compose', '-p', PROJECT, '-f', COMPOSE_FILE, ...args], {
         cwd: REPO_ROOT,
-        env: { ...process.env, ...env },
+        env: {
+            ...process.env,
+            E2E_PROJECT: PROJECT,
+            E2E_FRONTEND_PORT: FRONTEND_PORT,
+            E2E_BACKEND_PORT: BACKEND_PORT,
+            ...extra,
+        },
         encoding: 'utf8',
         stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
         maxBuffer: 64 * 1024 * 1024,

@@ -15,18 +15,27 @@ the login still holds the poll token alone and still cannot confirm itself --
 reading the log takes `docker compose logs`, the stack's equivalent of holding
 the phone.
 
-Two refusals make it impossible on the plant, and both are true there:
+Four refusals make it impossible anywhere but a throwaway stack:
 
   * `COOKIE_SECURE=true` -- the plant serves https and sets it since 18.09.2026;
   * a bot token (`AUTH_BOT_TOKEN`) -- the plant has one, and with a token the
-    real delivery exists, so a second one would only be a leak.
+    real delivery exists, so a second one would only be a leak;
+  * `APP_ENV=production` -- deploy.yml writes it on every deploy, whatever the
+    other two variables say;
+  * `QUARANTINE` (core/quarantine.py) -- the standby server: its compose file
+    blanks the bot token and its COOKIE_SECURE falls back to `false`, so the
+    first two alone would leave a box that holds the plant's real accounts.
 
-The backend refuses to start when the switch is on under either
-(`check_at_startup`, from main.py's lifespan), and `enabled()` re-checks both
-on every call, so a process that skipped the lifespan (the bot, a script, a
-test) cannot deliver to the log either. Only docker-compose.e2e.yml sets the
-variable; docker-compose.yml and deploy.yml never name it
+The backend refuses to start when the switch is on under any of them
+(`check_at_startup`, from main.py's lifespan), and `enabled()` re-checks all
+four on every call, so a process that skipped the lifespan (the bot, a script,
+a test) cannot deliver to the log either. Only docker-compose.e2e.yml sets the
+variable; no other compose file, `.env.example`, nor either workflow names it
 (tests/test_e2e_two_factor.py holds that).
+
+The COOKIE_SECURE reading here is deliberately wider than core/security.py's:
+it strips and also takes `on`, so anything security.py treats as https is
+refused here too, and a value security.py would read as off may still refuse.
 
 Read at every call, never cached at import, for the reason core/quarantine.py
 gives.
@@ -35,11 +44,12 @@ gives.
 import os
 
 from core.logger import logger
+from core.quarantine import is_quarantined
 
 SWITCH_ENV = "E2E_2FA_TO_LOG"
 
 # The marker a spec searches the log for (Frontend/e2e/fixtures.ts,
-# `readConfirmToken`). Changing it is changing that helper.
+# `confirmTokens`). Changing it is changing that helper.
 LOG_MARKER = "[E2E 2FA]"
 
 _ON_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -60,6 +70,10 @@ def refusal() -> str | None:
         return "COOKIE_SECURE is on, which means a plant behind https"
     if os.getenv("AUTH_BOT_TOKEN", "").strip():
         return "a Telegram bot token is configured, so the real delivery exists"
+    if os.getenv("APP_ENV", "").strip().lower() == "production":
+        return "APP_ENV is production, which every deploy writes"
+    if is_quarantined():
+        return "QUARANTINE is on, which means the standby server with the plant's data"
     return None
 
 

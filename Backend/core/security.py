@@ -82,9 +82,16 @@ MANAGEMENT_SESSION_EXPIRE_MINUTES = int(os.getenv("MANAGEMENT_SESSION_EXPIRE_MIN
 # at most once per half-window instead of on every request.
 SESSION_RENEW_BELOW_FRACTION = 0.5
 
+
+def parse_cookie_secure(raw: str) -> bool:
+    """The one reading of the COOKIE_SECURE variable (core/e2e_two_factor.py
+    refuses on a superset of it; tests/test_e2e_two_factor.py pins that)."""
+    return raw.lower() in ("1", "true", "yes")
+
+
 # Cookie flags. secure=True is switched on with a single variable once the plant
 # has HTTPS; for now it stays off deliberately.
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+COOKIE_SECURE = parse_cookie_secure(os.getenv("COOKIE_SECURE", "false"))
 # cast, not validation: whatever is configured goes to Starlette exactly as it
 # does today. The annotation exists so `**COOKIE_PARAMS` type-checks against
 # set_cookie — a plain dict of mixed values unpacks as `object` into every
