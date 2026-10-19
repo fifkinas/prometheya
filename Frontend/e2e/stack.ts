@@ -13,12 +13,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '..', '..');
 export const COMPOSE_FILE = path.join(REPO_ROOT, 'docker-compose.e2e.yml');
 /**
- * The three things a machine may need to move, read here and nowhere else
- * («CI-2»): `E2E_PROJECT`, `E2E_FRONTEND_PORT`, `E2E_BACKEND_PORT`. The
- * defaults are the stack as documented; a machine where 3099/8099 are taken
- * (Hyper-V reserves both on some Windows hosts) sets all three, and compose()
+ * The four things a machine may need to move, read here and nowhere else
+ * («CI-2»): `E2E_PROJECT`, `E2E_FRONTEND_PORT`, `E2E_BACKEND_PORT` and
+ * `E2E_SUBNET_OCTET`. The defaults are the stack as documented; a machine
+ * where 3099/8099 are taken (Hyper-V reserves both on some Windows hosts), or
+ * where another stack already holds 172.29.77.0/24, sets them, and compose()
  * hands them to docker-compose.e2e.yml, which interpolates the ports, the
- * image tags and FRONTEND_URL from them.
+ * image tags, FRONTEND_URL, the subnet and FACTORY_LAN_CIDRS from them.
  */
 const env = (name: string, fallback: string): string => process.env[name]?.trim() || fallback;
 
@@ -36,6 +37,8 @@ if (!PROJECT.includes('e2e')) {
 }
 export const FRONTEND_PORT = env('E2E_FRONTEND_PORT', '3099');
 export const BACKEND_PORT = env('E2E_BACKEND_PORT', '8099');
+/** 172.29.{octet}.0/24, the network FACTORY_LAN_CIDRS has to name. */
+export const SUBNET_OCTET = env('E2E_SUBNET_OCTET', '77');
 /** Loopback only, and clear of 80/443/3000, which the local app holds. */
 export const BASE_URL = `http://localhost:${FRONTEND_PORT}`;
 /**
@@ -107,6 +110,7 @@ export function compose(
             E2E_PROJECT: PROJECT,
             E2E_FRONTEND_PORT: FRONTEND_PORT,
             E2E_BACKEND_PORT: BACKEND_PORT,
+            E2E_SUBNET_OCTET: SUBNET_OCTET,
             ...extra,
         },
         encoding: 'utf8',
