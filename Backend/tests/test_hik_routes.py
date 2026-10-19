@@ -1000,6 +1000,28 @@ async def test_retry_all_with_nothing_retried_starts_no_run(
     assert runs == []
 
 
+async def test_retry_all_costs_one_hit_of_the_shared_bucket(
+    db, client, auth_cookie, director, make_worker
+):
+    rows = [await _capped(db, make_worker, f"Особа {n} Тестова") for n in range(3)]
+
+    async def hits() -> int:
+        total = 0
+        async for key in redis_client.scan_iter("rl:hik_person_act:*"):
+            total += int(await redis_client.get(key) or 0)
+        return total
+
+    response = await client.post(
+        f"{BASE}/retry-all", headers=auth_cookie(director), json={"ids": [r.id for r in rows]}
+    )
+    assert response.status_code == 200, response.text
+    assert await hits() == 1, "three ids, one request, one hit"
+
+    # The bucket is the one the single-row acts spend from.
+    await client.post(f"{BASE}/persons/{rows[0].id}/retry", headers=auth_cookie(director))
+    assert await hits() == 2
+
+
 async def test_retry_all_refuses_an_empty_list(client, auth_cookie, director):
     response = await client.post(
         f"{BASE}/retry-all", headers=auth_cookie(director), json={"ids": []}

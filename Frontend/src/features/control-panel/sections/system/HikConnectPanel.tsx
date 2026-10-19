@@ -10,6 +10,7 @@ import {
     type HikFailed,
     type HikPreview,
     type HikReport,
+    type HikRetryAll,
     type HikSettingsChange,
     type HikState,
     type HikStranger,
@@ -68,6 +69,8 @@ const WATCH_EVERY_MS = 2_000;
 // The report states that are a fault to repair, not a state to read.
 const FAULT_STATES = new Set(['auth_error', 'outage', 'refused', 'no_keys']);
 const OK_STATE = 'ok';
+// The server's `RETRY_ALL_MAX`: «Повторити всіх» sends a longer list in chunks.
+const RETRY_ALL_CHUNK = 500;
 
 // The dry run's acts, grouped by what would happen, in the order a person
 // reads the consequences: who gets in, who is renamed, who is shut out, and
@@ -800,10 +803,28 @@ export default function HikConnectPanel() {
             toast.error(failure.message || 'Не вдалося повторити спробу', 6000),
     });
 
-    // «Повторити всіх» under the cap: one request for the whole list, one run
-    // woken; a refused row is named, never reported as done (invariant 29).
+    // «Повторити всіх» under the cap: one request per chunk of the server's
+    // limit (one in practice), one run woken each; the counts are summed. A
+    // refused row — or every row of a chunk the server did not take — is named,
+    // never reported as done (invariant 29).
     const retryAll = useMutation({
-        mutationFn: (rows: HikFailed[]) => directorApi.retryAllHikPersons(rows.map((r) => r.id)),
+        mutationFn: async (rows: HikFailed[]): Promise<HikRetryAll> => {
+            const total: HikRetryAll = { retried: 0, refused: [] };
+            for (let start = 0; start < rows.length; start += RETRY_ALL_CHUNK) {
+                const chunk = rows.slice(start, start + RETRY_ALL_CHUNK);
+                try {
+                    const answer = await directorApi.retryAllHikPersons(chunk.map((r) => r.id));
+                    total.retried += answer.retried;
+                    total.refused.push(...answer.refused);
+                } catch (failure) {
+                    const reason = (failure as Error).message || 'Не вдалося повторити спробу';
+                    total.refused.push(
+                        ...chunk.map((r) => ({ id: r.id, name: r.full_name, reason })),
+                    );
+                }
+            }
+            return total;
+        },
         onSuccess: ({ retried: done, refused }) => {
             if (done > 0) {
                 if (!blocked) startWatching(data);

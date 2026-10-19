@@ -224,6 +224,9 @@ export default function ArchivedWorkersPanel({
                             {doorLine(person.door) && (
                                 <span
                                     className={`block text-xs ${
+                                        // An open door on somebody who left is the
+                                        // alarming case, not a footnote.
+                                        person.door?.status === 'active' ||
                                         person.door?.status === 'failed' ||
                                         person.door?.status === 'revoke_waiting'
                                             ? 'text-danger'

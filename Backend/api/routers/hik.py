@@ -68,7 +68,9 @@ class LinkBody(BaseModel):
     worker_id: int
 
 
-# More than the plan's cap of 100 persons can ever refuse at once.
+# The cap refuses every staff member above the plan's 100 persons, so the
+# refused list has no upper bound. 500 bounds one request's work (a retry
+# write per id); the card sends a longer list in chunks of this size.
 RETRY_ALL_MAX = 500
 NOT_FOUND = "Запис Hik-Connect не знайдено"
 

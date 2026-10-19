@@ -153,7 +153,9 @@ async def _counts(db: AsyncSession) -> dict[str, int]:
         # from the portal. Folded here once; the card shows it as it comes.
         "pending": int(by_status.get(hik_sync.PENDING, 0)) + int(owed_absent),
         "failed": int(by_status.get(hik_sync.FAILED, 0)),
-        "absent": int(by_status.get(hik_sync.ABSENT, 0)),
+        # The staff the portal lost, the same people folded into «очікують»:
+        # a leaver or a stranger gone from the portal owes nothing.
+        "absent": int(owed_absent),
     }
 
 

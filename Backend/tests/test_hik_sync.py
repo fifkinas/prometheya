@@ -1356,6 +1356,10 @@ async def test_until_the_way_is_known_a_leaver_waits_pending_never_revoked(db, h
         f"− Коваленко Олена Петрівна ({olena.code}) → зняти доступ (архів; спосіб визначить проба)"
         in [act.line for act in result.acts]
     )
+    # Its own group on the card, never under «Зняти доступ» («ХК-3b»).
+    assert [act.op for act in result.acts if act.worker_id == olena.id] == [
+        hik_sync.OP_REVOKE_WAITING
+    ]
     assert (report.state, report.revoked, report.failed) == (hik_sync.OK, 0, 0)
     assert report.message == "змін немає; доступ не знято — 1 особа: спосіб визначить проба"
     assert again.message == report.message

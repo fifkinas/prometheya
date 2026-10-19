@@ -465,6 +465,35 @@ describe('HikConnectPanel («ХК-3»)', () => {
         ).toBeInTheDocument();
     });
 
+    it('sends a list longer than the server takes in chunks and sums the answers', async () => {
+        const capped = Array.from({ length: 501 }, (_, i) => ({
+            ...FIRST_RUN.failed[0]!,
+            id: 1000 + i,
+            worker_id: 1000 + i,
+            full_name: `Особа ${i}`,
+        }));
+        vi.mocked(directorApi.getHikState).mockResolvedValue(
+            state({ failed: capped, cap: { count: 501, sentence: CAP, pointer: POINTER } }),
+        );
+        vi.mocked(directorApi.retryAllHikPersons)
+            .mockResolvedValueOnce({ retried: 500, refused: [] })
+            .mockRejectedValueOnce(new Error('Забагато спроб. Спробуйте пізніше.'));
+        renderPanel();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Повторити всіх' }));
+
+        await waitFor(() => expect(directorApi.retryAllHikPersons).toHaveBeenCalledTimes(2));
+        const calls = vi.mocked(directorApi.retryAllHikPersons).mock.calls;
+        expect(calls.map(([ids]) => ids.length)).toEqual([500, 1]);
+        expect(
+            await screen.findByText('500 осіб: повторна спроба — звірку запущено'),
+        ).toBeInTheDocument();
+        // The chunk the server did not take is named, never counted as done.
+        expect(
+            await screen.findByText('Не повторено: Особа 500: Забагато спроб. Спробуйте пізніше.'),
+        ).toBeInTheDocument();
+    });
+
     it('shows «очікують» as the server counted it, a lost person once', async () => {
         // The server folds a staff worker the portal lost into `pending`;
         // `absent` is the same person and must not be added again.

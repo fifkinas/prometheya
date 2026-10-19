@@ -929,8 +929,9 @@ come down with `GET /state`, which says whether the two keys are present and nev
   «Помилки» lists, without the cap's («ХК-3b»). The cap's block («Не синхронізовано через ліміт плану: N», the portal's
   sentence verbatim, the pointer to `docs/hik-connect.md`) appears when refused rows carry the cap
   sentence (`hik_card.CAP_PHRASES`, each failed row's `cap`). The capped people are names inside
-  that block with one «Повторити всіх» (`POST /retry-all` with the block's ids: one request, one rate-limit
-  hit, one run woken; the answer `{retried, refused: [{id, name, reason}]}` — the success toast
+  that block with one «Повторити всіх» (`POST /retry-all` with the block's ids: one request per 500 ids —
+  the cap has no upper bound, the server takes 500 at most — each one rate-limit hit and one run
+  woken, the counts summed; a chunk the server did not take names its rows as refused; the answer `{retried, refused: [{id, name, reason}]}` — the success toast
   counts the retried, the error toast names each refused with its reason), not a row each —
   eleven identical rows were a screen and a half at 375 px. Laid out for the first run on the plant,
   not for zeros: 94 adopted, the `Prs…` strangers, 11 capped.

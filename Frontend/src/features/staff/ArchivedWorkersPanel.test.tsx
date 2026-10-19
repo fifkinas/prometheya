@@ -127,6 +127,35 @@ describe('ArchivedWorkersPanel', () => {
         expect(screen.getAllByText(/^Прохід:/)).toHaveLength(2);
     });
 
+    it('draws an open door on somebody who left in the alarming colour', async () => {
+        vi.mocked(adminApi.getArchivedWorkers).mockResolvedValue([
+            person({
+                door: {
+                    status: 'active',
+                    since: '2026-10-16T10:00:00+03:00',
+                    face: true,
+                    error: null,
+                },
+            }),
+            person({
+                id: 13,
+                unique_code: '102',
+                full_name: 'Вийшла Оксана',
+                door: {
+                    status: 'revoked',
+                    since: '2026-10-16T10:00:00+03:00',
+                    face: null,
+                    error: null,
+                },
+            }),
+        ]);
+        renderPanel();
+
+        const open = await screen.findByText('Прохід: активний з 16.10.2026 · обличчя є');
+        expect(open).toHaveClass('text-danger');
+        expect(screen.getByText('Прохід: доступ знято 16.10.2026')).toHaveClass('text-ink-muted');
+    });
+
     it('names the person and the number still held by them', async () => {
         renderPanel();
 
