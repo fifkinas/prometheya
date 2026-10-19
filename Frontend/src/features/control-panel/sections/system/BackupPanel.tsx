@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { DatabaseBackup } from 'lucide-react';
 
 import { directorApi, type BackupRun } from '@/api/director.api';
@@ -15,16 +16,38 @@ import { plural } from '@/lib/plural';
  * things somebody does about it: the night's whole chain now, or the sealed
  * file to this computer without Google in the chain.
  *
- * Four states and no spinner: nothing remembered (Redis restarted — the card
- * says so instead of guessing), the last copy good, the last copy failed in
- * the job's own words, and a copy being made, polled every 5 s while it lasts.
- * What the job remembers is `backup:last` in Redis (`services/backup_job.py`).
+ * Four states and no spinner: nothing remembered (Redis holds no record — the
+ * card says so instead of guessing), the last copy good, the last copy failed
+ * in the job's own words, and a copy being made, polled every 5 s while it
+ * lasts. What the job remembers is `backup:last` in Redis
+ * (`services/backup_job.py`).
+ *
+ * Without BACKUP_ENCRYPTION_KEY (`key_set` false) both buttons are off and the
+ * job's own refusal stands under them, before anyone presses. The download is
+ * two steps (the review of 19.10.2026): a POST that seals and answers JSON, so
+ * any refusal — the door, the bucket, a failed pg_dump — is a sentence on the
+ * card; then the browser's own download of the sealed file by its token.
  *
  * Drawn for the «Програміст» card only (`SystemTab`): the three routes are
  * behind `RequireProgrammer`, and a card that answers 403 is worse than none.
  */
 
 const POLL_RUNNING_MS = 5_000;
+
+/** The job's refusal without a key, word for word (`backup_job.NO_KEY_REFUSAL`; a backend test pins it). */
+const NO_KEY_REFUSAL =
+    'BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive у відкритому вигляді.';
+
+/** Hands the sealed file to the browser's own download — no blob in this page. */
+function startBrowserDownload(url: string, fileName: string): void {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+}
 
 const KYIV_STAMP = new Intl.DateTimeFormat('uk-UA', {
     timeZone: 'Europe/Kyiv',
@@ -106,6 +129,19 @@ export default function BackupPanel() {
         refetchInterval: (query) => (query.state.data?.running ? POLL_RUNNING_MS : false),
     });
 
+    // The download's refusal stays on the card until the next press: a toast
+    // that fades would leave the button looking as if nothing happened.
+    const [downloadError, setDownloadError] = useState<string | null>(null);
+
+    const downloadMutation = useMutation({
+        mutationFn: directorApi.sealBackupCopy,
+        onMutate: () => setDownloadError(null),
+        onSuccess: ({ token, file_name }) => {
+            startBrowserDownload(directorApi.sealedBackupUrl(token), file_name);
+        },
+        onError: (err: Error) => setDownloadError(err.message || 'Копію не створено'),
+    });
+
     const runMutation = useMutation({
         mutationFn: directorApi.runBackupNow,
         // Invariant 29: the card changes because the server said yes — the
@@ -121,6 +157,7 @@ export default function BackupPanel() {
     });
 
     const running = data?.running ?? null;
+    const keySet = data?.key_set ?? true;
     const runningLine = running
         ? running.by
             ? `Створюється… почав ${running.by} о ${time(running.since)}`
@@ -159,7 +196,8 @@ export default function BackupPanel() {
                         <LastRun last={data.last} />
                     ) : (
                         <p className="text-sm text-ink-muted">
-                            Остання копія невідома: сервер перезапускався. Звіт про кожну копію за
+                            Остання копія невідома: у Redis немає запису про жодну копію — так буває
+                            після перезапуску сервера і до першої копії. Звіт про кожну копію за
                             розкладом ({timesText(data.schedule)}) приходить у Telegram.
                         </p>
                     )}
@@ -169,34 +207,47 @@ export default function BackupPanel() {
                             <Button
                                 onClick={() => runMutation.mutate()}
                                 isLoading={runMutation.isPending}
-                                disabled={running !== null}
+                                disabled={!keySet || running !== null}
                             >
                                 Зробити копію зараз
                             </Button>
-                            <span className="text-xs text-ink-muted">
-                                {running
-                                    ? 'Недоступно, поки створюється попередня копія'
-                                    : 'Як уночі: Диск, перевірка відновлення, звіт у Telegram'}
-                            </span>
+                            {keySet && (
+                                <span className="text-xs text-ink-muted">
+                                    {running
+                                        ? 'Недоступно, поки створюється попередня копія'
+                                        : 'Як уночі: Диск, перевірка відновлення, звіт у Telegram'}
+                                </span>
+                            )}
                         </div>
                         <div className="flex flex-col gap-1">
                             <Button
                                 variant="outline"
-                                onClick={() =>
-                                    window.open(
-                                        directorApi.backupDownloadUrl(),
-                                        '_blank',
-                                        'noopener',
-                                    )
-                                }
+                                onClick={() => downloadMutation.mutate()}
+                                isLoading={downloadMutation.isPending}
+                                disabled={!keySet}
                             >
                                 Завантажити копію (.sql.enc)
                             </Button>
-                            <span className="text-xs text-ink-muted">
-                                Зашифрований файл на цей комп&apos;ютер, Диск не потрібен
-                            </span>
+                            {keySet && (
+                                <span className="text-xs text-ink-muted">
+                                    {downloadMutation.isPending
+                                        ? 'Створюється дамп і шифрується — файл почне завантажуватися сам'
+                                        : 'Зашифрований файл на цей комп’ютер, Диск не потрібен'}
+                                </span>
+                            )}
+                            {downloadError && (
+                                <p role="alert" className="text-sm text-danger">
+                                    {downloadError}
+                                </p>
+                            )}
                         </div>
                     </div>
+
+                    {!keySet && (
+                        <p className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-ink">
+                            {NO_KEY_REFUSAL}
+                        </p>
+                    )}
 
                     <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-ink-muted">
                         <li>За розкладом — щодня о {timesText(data.schedule)}.</li>

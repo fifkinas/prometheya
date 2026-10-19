@@ -5,7 +5,16 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic import ValidationError as PayloadInvalid
@@ -18,7 +27,13 @@ from core.logger import logger
 from core.quarantine import is_quarantined
 from core.ratelimit import RateLimit
 from core.role_registry import SUPERVISOR_RANK
-from core.security import Permission, RequirePermission, RequireProgrammer, RequireRank
+from core.security import (
+    Permission,
+    RequirePermission,
+    RequireProgrammer,
+    RequireRank,
+    viewing_as_of,
+)
 from core.timeutils import content_disposition, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Shift, Worker
@@ -453,17 +468,36 @@ _programmer = RequireProgrammer(BACKUP_REFUSAL)
 
 BACKUP_QUARANTINE_REFUSAL = "На резервній машині копій не створюють"
 
+# The fetch is a GET, and the view-as mode lets every GET through as the viewed
+# person: a programmer wearing another programmer's screen would otherwise
+# carry the plant's database home under that person's name in the journal.
+BACKUP_VIEW_AS_REFUSAL = (
+    "Копію бази не завантажують у режимі перегляду очима іншого. "
+    "Вийдіть із режиму і натисніть «Завантажити копію» ще раз."
+)
+BACKUP_GONE_REFUSAL = (
+    "Цю копію вже завантажено або вона застаріла. Натисніть «Завантажити копію» ще раз."
+)
+
+# The buckets are spent only by the programmer: each is a dependency of the
+# route AFTER `_programmer`, which FastAPI resolves in order, so somebody
+# else's refused calls from the plant's one address cannot use up the
+# programmer's three an hour.
+_backup_status_limit = RateLimit("backup_status", limit=120, window=60)
+_backup_run_limit = RateLimit("backup_run", limit=3, window=3600)
+_backup_download_limit = RateLimit("backup_download", limit=3, window=3600)
+
 
 def _hh_mm(stamp: str | None) -> str:
     """«23:41» out of an ISO stamp the job wrote in Kyiv time."""
     return stamp[11:16] if stamp and len(stamp) >= 16 else "?"
 
 
-@router.get(
-    "/backup",
-    dependencies=[Depends(RateLimit("backup_status", limit=120, window=60))],
-)
-async def get_backup_state(current_user: Worker = Depends(_programmer)) -> dict:
+@router.get("/backup")
+async def get_backup_state(
+    current_user: Worker = Depends(_programmer),
+    _limit: None = Depends(_backup_status_limit),
+) -> dict:
     """The «Резервна копія» card: the last run, the one in progress, the rules.
 
     `running` and `last` are null when Redis holds nothing -- a restart, or no
@@ -471,6 +505,8 @@ async def get_backup_state(current_user: Worker = Depends(_programmer)) -> dict:
     schedule and the keep numbers are the job's own constants, never retyped.
     Polled every 5 s by the card while a copy is being made; 120 a minute per
     address leaves room for a few open panels behind the plant's one NAT address.
+    `key_set` is whether BACKUP_ENCRYPTION_KEY is there at all -- never the key:
+    without it both buttons are off and the card says why before anyone presses.
     """
     running, last = await backup_job.read_backup_state()
     return {
@@ -478,6 +514,7 @@ async def get_backup_state(current_user: Worker = Depends(_programmer)) -> dict:
         "data": {
             "running": running,
             "last": last,
+            "key_set": bool(backup_job.BACKUP_ENCRYPTION_KEY),
             "schedule": [f"{hour:02d}:{minute:02d}" for hour, minute in backup_job.BACKUP_SCHEDULE],
             "keep_days": backup_job.BACKUP_KEEP_DAYS,
             "keep_minimum": backup_job.BACKUP_KEEP_MINIMUM,
@@ -485,15 +522,12 @@ async def get_backup_state(current_user: Worker = Depends(_programmer)) -> dict:
     }
 
 
-@router.post(
-    "/backup/run",
-    status_code=202,
-    dependencies=[Depends(RateLimit("backup_run", limit=3, window=3600))],
-)
+@router.post("/backup/run", status_code=202)
 async def run_backup_now(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_programmer),
+    _limit: None = Depends(_backup_run_limit),
 ) -> dict:
     """«Зробити копію зараз»: the night's whole chain -- dump, seal, Drive, the
     restore check, prune, Telegram -- started now and answered at once.
@@ -522,14 +556,19 @@ async def run_backup_now(
 
     # Not one of the journal's cosmetic types (`core/journal_policy.py`): a copy
     # of the whole personnel file is something an audit asks about.
-    db.add(
-        AdminActionLog(
-            admin_name=current_user.full_name,
-            action_type="Резервна копія",
-            description="Створив копію вручну",
+    try:
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Резервна копія",
+                description="Створив копію вручну",
+            )
         )
-    )
-    await db.commit()
+        await db.commit()
+    except BaseException:
+        # Nothing will run: the lock must not tell the card otherwise.
+        await backup_job.release_backup_lock()
+        raise
 
     background_tasks.add_task(
         job_guard("Резервна копія вручну")(backup_job.auto_backup_database),
@@ -539,23 +578,23 @@ async def run_backup_now(
     return {"status": "success", "started": True}
 
 
-@router.get(
-    "/backup/download",
-    dependencies=[Depends(RateLimit("backup_download", limit=3, window=3600))],
-)
-async def download_backup(
+@router.post("/backup/download")
+async def seal_backup_for_download(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(_programmer),
-) -> FileResponse:
-    """«Завантажити копію (.sql.enc)»: a sealed dump straight to this computer.
+    _limit: None = Depends(_backup_download_limit),
+) -> dict:
+    """«Завантажити копію (.sql.enc)», step one: dump and seal, answer a token.
 
     No Drive and no restore check -- the one path that works when Google does
-    not. The file opens only with BACKUP_ENCRYPTION_KEY, exactly as a Drive
-    copy does («Restore» in docs/backups.md). It is deleted by the response's
-    background task once sent; the plaintext was gone before the response began.
+    not. JSON on purpose: every refusal (the door, the bucket, no key, a failed
+    pg_dump) reaches the card as a sentence, and only a sealed file gets a
+    token for the browser to fetch. A POST, so the view-as mode refuses it
+    before this runs. The file opens only with BACKUP_ENCRYPTION_KEY, exactly
+    as a Drive copy does («Restore» in docs/backups.md).
     """
     try:
-        enc_path, file_name = await backup_job.seal_manual_copy()
+        token, file_name = await backup_job.seal_manual_copy()
     except RuntimeError as exc:
         logger.error(f"[BACKUP] The panel's download failed: {exc}")
         raise HTTPException(status_code=409, detail=str(exc))
@@ -571,9 +610,33 @@ async def download_backup(
         await db.commit()
     except BaseException:
         # No journal line, no file: the sealed copy does not outlive a refusal.
-        enc_path.unlink(missing_ok=True)
+        taken = backup_job.take_sealed_copy(token)
+        if taken:
+            taken[0].unlink(missing_ok=True)
         raise
 
+    return {"status": "success", "data": {"token": token, "file_name": file_name}}
+
+
+@router.get("/backup/download/{token}")
+async def download_backup(
+    token: str,
+    request: Request,
+    current_user: Worker = Depends(_programmer),
+) -> FileResponse:
+    """«Завантажити копію (.sql.enc)», step two: the browser's own download.
+
+    Answers the file the token names once and deletes it once sent. The token
+    is 128 random bits handed only to the programmer who sealed the copy, so
+    this route carries no bucket of its own; it refuses under view-as, since
+    the mode lets a GET through as the viewed person.
+    """
+    if viewing_as_of(request) is not None:
+        raise HTTPException(status_code=403, detail=BACKUP_VIEW_AS_REFUSAL)
+    taken = backup_job.take_sealed_copy(token)
+    if taken is None:
+        raise HTTPException(status_code=404, detail=BACKUP_GONE_REFUSAL)
+    enc_path, file_name = taken
     return FileResponse(
         enc_path,
         media_type="application/octet-stream",

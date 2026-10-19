@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,8 @@ vi.mock('@/api/director.api', async (importOriginal) => {
         directorApi: {
             getBackupState: vi.fn(),
             runBackupNow: vi.fn(),
-            backupDownloadUrl: original.directorApi.backupDownloadUrl,
+            sealBackupCopy: vi.fn(),
+            sealedBackupUrl: original.directorApi.sealedBackupUrl,
         },
     };
 });
@@ -25,7 +26,11 @@ const RULES = {
     schedule: ['04:00', '18:10'],
     keep_days: 30,
     keep_minimum: 7,
+    key_set: true,
 };
+
+const NO_KEY =
+    'BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive у відкритому вигляді.';
 
 const state = (over: Partial<BackupState>): BackupState => ({
     running: null,
@@ -52,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
 });
 
@@ -62,7 +68,7 @@ describe('BackupPanel («И-1»: four states, no spinner)', () => {
 
         expect(
             await screen.findByText(
-                'Остання копія невідома: сервер перезапускався. Звіт про кожну копію за розкладом (04:00 і 18:10) приходить у Telegram.',
+                'Остання копія невідома: у Redis немає запису про жодну копію — так буває після перезапуску сервера і до першої копії. Звіт про кожну копію за розкладом (04:00 і 18:10) приходить у Telegram.',
             ),
         ).toBeInTheDocument();
         // The rules in words, from the server's own numbers.
@@ -194,8 +200,18 @@ describe('the two buttons', () => {
         expect(screen.queryByText(/Копію запущено/)).not.toBeInTheDocument();
     });
 
-    it('«Завантажити копію (.sql.enc)» opens the route in a new tab — the browser downloads it', async () => {
+    it('«Завантажити копію (.sql.enc)» seals first, then the browser downloads the file by its token', async () => {
         vi.mocked(directorApi.getBackupState).mockResolvedValue(state({}));
+        vi.mocked(directorApi.sealBackupCopy).mockResolvedValue({
+            token: 'a'.repeat(32),
+            file_name: 'prometheya_db_backup_2026-10-19_09-12_manual.sql.enc',
+        });
+        const clicked: HTMLAnchorElement[] = [];
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+            this: HTMLAnchorElement,
+        ) {
+            clicked.push(this);
+        });
         const open = vi.spyOn(window, 'open').mockImplementation(() => null);
         renderPanel();
         const user = userEvent.setup();
@@ -204,10 +220,92 @@ describe('the two buttons', () => {
             await screen.findByRole('button', { name: 'Завантажити копію (.sql.enc)' }),
         );
 
-        expect(open).toHaveBeenCalledWith(
-            expect.stringMatching(/\/api\/v1\/director\/backup\/download$/),
-            '_blank',
-            'noopener',
-        );
+        await waitFor(() => {
+            expect(clicked).toHaveLength(1);
+        });
+        expect(directorApi.sealBackupCopy).toHaveBeenCalledTimes(1);
+        expect(clicked[0]!.href).toMatch(/\/api\/v1\/director\/backup\/download\/a{32}$/);
+        expect(clicked[0]!.download).toBe('prometheya_db_backup_2026-10-19_09-12_manual.sql.enc');
+        // No new tab: a tab is where raw JSON used to land.
+        expect(open).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [403, 'Резервні копії бази робить і завантажує лише програміст'],
+        [429, 'Забагато спроб. Спробуйте пізніше.'],
+        [409, 'pg_dump завершився з кодом 1: connection refused'],
+    ])(
+        'a refused download (%i) is the server’s sentence on the card, and nothing is downloaded',
+        async (status, detail) => {
+            vi.mocked(directorApi.getBackupState).mockResolvedValue(state({}));
+            vi.mocked(directorApi.sealBackupCopy).mockRejectedValue(
+                new ApiError(status, { detail }),
+            );
+            const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+            const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+            renderPanel();
+            const user = userEvent.setup();
+
+            await user.click(
+                await screen.findByRole('button', { name: 'Завантажити копію (.sql.enc)' }),
+            );
+
+            expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+            expect(click).not.toHaveBeenCalled();
+            expect(open).not.toHaveBeenCalled();
+        },
+    );
+});
+
+describe('without the key', () => {
+    it('both buttons are off and the job’s own sentence stands under them', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(state({ key_set: false }));
+        renderPanel();
+
+        expect(await screen.findByText(NO_KEY)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зробити копію зараз' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Завантажити копію (.sql.enc)' })).toBeDisabled();
+        expect(directorApi.runBackupNow).not.toHaveBeenCalled();
+        expect(directorApi.sealBackupCopy).not.toHaveBeenCalled();
+    });
+});
+
+describe('polling', () => {
+    it('re-reads every 5 s while a copy is being made, and stops once it ends', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        vi.mocked(directorApi.getBackupState)
+            .mockResolvedValueOnce(
+                state({ running: { since: '2026-10-09T23:41:05+03:00', by: 'Програміст' } }),
+            )
+            .mockResolvedValue(
+                state({
+                    last: {
+                        at: '2026-10-09T23:42:10+03:00',
+                        ok: true,
+                        size_bytes: 1024 ** 2,
+                        verify_note: null,
+                        link: null,
+                        started_by: 'Програміст',
+                        error: null,
+                    },
+                }),
+            );
+        renderPanel();
+
+        expect(
+            await screen.findByText('Створюється… почав Програміст о 23:41'),
+        ).toBeInTheDocument();
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5_000);
+        });
+        expect(
+            await screen.findByText('Остання копія: 09.10.2026 23:42, 1 МБ. Почав Програміст.'),
+        ).toBeInTheDocument();
+        const reads = vi.mocked(directorApi.getBackupState).mock.calls.length;
+
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(20_000);
+        });
+        expect(vi.mocked(directorApi.getBackupState).mock.calls.length).toBe(reads);
     });
 });

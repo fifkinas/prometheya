@@ -7,6 +7,12 @@ runs the night's job once, under the lock, and leaves `backup:last` behind; a
 second press, a quarantined server and a missing key are refused in words; the
 download is the night's sealing and nothing else, and leaves no file behind.
 
+The review fixes of 19.10.2026: the download is a POST that seals and answers
+a token, then a GET by it (every refusal reaches the card as a sentence, never
+as a tab of JSON); the lock is let go when the journal write fails; somebody
+else's refused calls spend none of the programmer's buckets; the fetch refuses
+under view-as.
+
 Every outbound arm is stubbed exactly as in test_backup_job.py: pg_dump, Drive,
 the restore check, Telegram. The download keeps the real crypto, because «it
 decrypts back to the dump» is the claim.
@@ -20,9 +26,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from api.routers.director import BACKUP_GONE_REFUSAL, BACKUP_VIEW_AS_REFUSAL
 from core.backup_crypto import decrypt_file
+from core.security import VIEW_AS_WRITE_REFUSAL
 from database.models import AdminActionLog
-from services import backup_job
+from services import backup_job, scheduler_service
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -31,6 +39,11 @@ RUN = "/api/v1/director/backup/run"
 DOWNLOAD = "/api/v1/director/backup/download"
 
 DUMP = b"-- dump --\n" * 200
+NO_SUCH_TOKEN = "0" * 32
+
+
+def _leftovers() -> list[Path]:
+    return list(Path("/tmp").glob("prometheya_db_backup_*_manual_*"))
 
 
 class _Handle:
@@ -126,7 +139,12 @@ async def test_the_director_and_the_shift_lead_meet_the_programmers_door(
     person = await make_worker(role=role)
     headers = auth_cookie(person)
 
-    for method, url in (("GET", STATE), ("POST", RUN), ("GET", DOWNLOAD)):
+    for method, url in (
+        ("GET", STATE),
+        ("POST", RUN),
+        ("POST", DOWNLOAD),
+        ("GET", f"{DOWNLOAD}/{NO_SUCH_TOKEN}"),
+    ):
         res = await client.request(method, url, headers=headers)
         assert res.status_code == 403, (method, url)
         assert res.json()["detail"] == "Резервні копії бази робить і завантажує лише програміст"
@@ -150,6 +168,32 @@ async def test_the_programmer_reads_the_card_and_an_empty_redis_is_two_nulls(
     assert data["schedule"] == ["04:00", "18:10"]
     assert data["keep_days"] == backup_job.BACKUP_KEEP_DAYS
     assert data["keep_minimum"] == backup_job.BACKUP_KEEP_MINIMUM
+    assert data["key_set"] is bool(backup_job.BACKUP_ENCRYPTION_KEY)
+
+
+async def test_the_card_learns_whether_the_key_is_there_and_never_the_key(
+    client, make_worker, auth_cookie, job, monkeypatch
+):
+    programmer = await make_worker(role="programmer")
+
+    with_key = await client.get(STATE, headers=auth_cookie(programmer))
+    monkeypatch.setattr(backup_job, "BACKUP_ENCRYPTION_KEY", None)
+    without = await client.get(STATE, headers=auth_cookie(programmer))
+
+    assert with_key.json()["data"]["key_set"] is True
+    assert job["key"] not in with_key.text
+    assert without.json()["data"]["key_set"] is False
+
+
+async def test_the_card_says_the_jobs_own_no_key_sentence():
+    """With `key_set` false the card prints the job's refusal word for word."""
+    for candidate in Path(__file__).resolve().parents:
+        panel = candidate / "Frontend/src/features/control-panel/sections/system/BackupPanel.tsx"
+        if panel.is_file():
+            break
+    else:
+        pytest.skip("the frontend is not in the backend image -- run pytest from a checkout")
+    assert backup_job.NO_KEY_REFUSAL in panel.read_text(encoding="utf-8")
 
 
 async def test_a_press_runs_the_job_once_and_leaves_its_outcome(
@@ -242,7 +286,7 @@ async def test_no_key_is_refused_in_the_jobs_own_words(
     programmer = await make_worker(role="programmer")
 
     run = await client.post(RUN, headers=auth_cookie(programmer))
-    download = await client.get(DOWNLOAD, headers=auth_cookie(programmer))
+    download = await client.post(DOWNLOAD, headers=auth_cookie(programmer))
 
     assert run.status_code == 409
     assert run.json()["detail"] == backup_job.NO_KEY_REFUSAL
@@ -257,7 +301,16 @@ async def test_the_download_is_the_sealed_dump_and_leaves_nothing_behind(
 ):
     programmer = await make_worker(role="programmer")
 
-    res = await client.get(DOWNLOAD, headers=auth_cookie(programmer))
+    sealed_res = await client.post(DOWNLOAD, headers=auth_cookie(programmer))
+
+    assert sealed_res.status_code == 200, sealed_res.text
+    token = sealed_res.json()["data"]["token"]
+    assert sealed_res.json()["data"]["file_name"].endswith("_manual.sql.enc")
+    # Sealed and waiting under its token; the plaintext is already gone.
+    [waiting] = _leftovers()
+    assert waiting.name.endswith(f"_manual_{token}.sql.enc")
+
+    res = await client.get(f"{DOWNLOAD}/{token}", headers=auth_cookie(programmer))
 
     assert res.status_code == 200
     disposition = res.headers["content-disposition"]
@@ -274,8 +327,37 @@ async def test_the_download_is_the_sealed_dump_and_leaves_nothing_behind(
     # No Drive, no restore check: pg_dump and nothing else.
     assert job["calls"] == ["pg_dump"]
     # Both temporary files are gone once the response is sent.
-    assert list(Path("/tmp").glob("prometheya_db_backup_*_manual_*")) == []
+    assert _leftovers() == []
     assert await _journal(db) == ["Завантажив копію (.sql.enc)"]
+
+    # A token is good for one fetch.
+    again = await client.get(f"{DOWNLOAD}/{token}", headers=auth_cookie(programmer))
+    assert again.status_code == 404
+    assert again.json()["detail"] == BACKUP_GONE_REFUSAL
+
+
+async def test_a_copy_nobody_fetched_is_swept_after_its_time(
+    client, make_worker, auth_cookie, job, monkeypatch
+):
+    programmer = await make_worker(role="programmer")
+    token = (await client.post(DOWNLOAD, headers=auth_cookie(programmer))).json()["data"]["token"]
+    [waiting] = _leftovers()
+    old = waiting.stat().st_mtime - backup_job.SEALED_COPY_TTL_SECONDS - 5
+    os.utime(waiting, (old, old))
+
+    res = await client.get(f"{DOWNLOAD}/{token}", headers=auth_cookie(programmer))
+
+    assert res.status_code == 404
+    assert res.json()["detail"] == BACKUP_GONE_REFUSAL
+    assert _leftovers() == []
+
+
+async def test_a_malformed_token_names_no_file(client, make_worker, auth_cookie, job):
+    programmer = await make_worker(role="programmer")
+
+    res = await client.get(f"{DOWNLOAD}/..%2F..%2Fetc%2Fpasswd", headers=auth_cookie(programmer))
+
+    assert res.status_code == 404
 
 
 async def test_a_failed_dump_leaves_no_file_and_no_journal_line(
@@ -287,12 +369,104 @@ async def test_a_failed_dump_leaves_no_file_and_no_journal_line(
     monkeypatch.setattr(backup_job, "_run", failing_run)
     programmer = await make_worker(role="programmer")
 
-    res = await client.get(DOWNLOAD, headers=auth_cookie(programmer))
+    res = await client.post(DOWNLOAD, headers=auth_cookie(programmer))
 
+    # A sentence for the card, not a file and not a tab of JSON.
     assert res.status_code == 409
     assert "pg_dump" in res.json()["detail"]
-    assert list(Path("/tmp").glob("prometheya_db_backup_*_manual_*")) == []
+    assert "token" not in res.text
+    assert _leftovers() == []
     assert await _journal(db) == []
+
+
+async def test_the_lock_is_let_go_when_the_journal_write_fails(
+    client, db, make_worker, auth_cookie, job, backup_redis, monkeypatch
+):
+    programmer = await make_worker(role="programmer")
+    headers = auth_cookie(programmer)
+
+    async def failing_commit():
+        raise RuntimeError("the journal could not be written")
+
+    monkeypatch.setattr(db, "commit", failing_commit)
+    try:
+        res = await client.post(RUN, headers=headers)
+    except RuntimeError:
+        pass
+    else:
+        assert res.status_code == 500
+
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None, "no run, no lock"
+    assert job["started_by"] == []
+
+
+async def test_a_pressed_run_that_fails_is_remembered_and_told_once(
+    client, make_worker, auth_cookie, job, backup_redis, monkeypatch
+):
+    programmer = await make_worker(role="programmer", full_name="Програміст Тест")
+    alerts = []
+
+    async def failing_run(args, env):
+        job["calls"].append(args[0])
+        return 1, "", "connection refused"
+
+    async def record_alert(job_name, exc):
+        alerts.append((job_name, str(exc)))
+
+    monkeypatch.setattr(backup_job, "_run", failing_run)
+    monkeypatch.setattr(scheduler_service, "_alert_admins_job_failed", record_alert)
+
+    res = await client.post(RUN, headers=auth_cookie(programmer))
+
+    assert res.status_code == 202
+    last = json.loads(backup_redis.get(backup_job.BACKUP_LAST_KEY))
+    assert last["ok"] is False
+    assert last["started_by"] == "Програміст Тест"
+    assert "pg_dump" in last["error"]
+    assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None
+    assert [name for name, _ in alerts] == ["Резервна копія вручну"]
+
+
+async def test_somebody_elses_refused_calls_spend_none_of_the_programmers_buckets(
+    client, make_worker, auth_cookie, job, backup_redis
+):
+    director = await make_worker(role="super_admin")
+    for _ in range(5):
+        assert (await client.post(RUN, headers=auth_cookie(director))).status_code == 403
+        assert (await client.post(DOWNLOAD, headers=auth_cookie(director))).status_code == 403
+        assert (await client.get(STATE, headers=auth_cookie(director))).status_code == 403
+
+    assert list(backup_redis.scan_iter("rl:backup_*")) == []
+
+    programmer = await make_worker(role="programmer")
+    assert (await client.post(RUN, headers=auth_cookie(programmer))).status_code == 202
+
+
+async def test_the_door_refuses_under_view_as(client, make_worker, device_cookie, job):
+    """A programmer wearing another programmer's screen passes `RequireProgrammer`
+    as that person; the writes are the mode's own refusal, the fetch is ours."""
+    actor = await make_worker(role="programmer")
+    target = await make_worker(role="programmer")
+    headers = await device_cookie(actor)
+    sealed = await client.post(DOWNLOAD, headers=headers)
+    token = sealed.json()["data"]["token"]
+
+    entered = await client.post(f"/api/v1/admin/view-as/{target.id}", headers=headers)
+    assert entered.status_code == 200, entered.text
+    worn = {"Cookie": f"{headers['Cookie']}; view_as={entered.cookies.get('view_as')}"}
+
+    for url in (RUN, DOWNLOAD):
+        res = await client.post(url, headers=worn)
+        assert res.status_code == 403
+        assert res.json()["detail"] == VIEW_AS_WRITE_REFUSAL
+
+    fetch = await client.get(f"{DOWNLOAD}/{token}", headers=worn)
+    assert fetch.status_code == 403
+    assert fetch.json()["detail"] == BACKUP_VIEW_AS_REFUSAL
+    # Refused, not spent: the actor still fetches it outside the mode.
+    own = await client.get(f"{DOWNLOAD}/{token}", headers=headers)
+    assert own.status_code == 200
+    assert _leftovers() == []
 
 
 async def test_the_scheduled_job_skips_under_the_lock(job, backup_redis):

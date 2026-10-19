@@ -992,18 +992,24 @@ words (`services/merge_settings.py` keeps copies of them, pinned equal to
 windows: its three routes are behind `RequireProgrammer`, and nobody else is
 told the card exists, since there is nothing they could do with it. Four states
 and no spinner, from `GET /director/backup` (`directorKeys.backup()`,
-`validateStrict`): nothing remembered («Остання копія невідома: сервер
-перезапускався…», the times from the server's `schedule`), the last copy good
+`validateStrict`): nothing remembered («Остання копія невідома: у Redis немає
+запису про жодну копію…», the times from the server's `schedule`), the last copy good
 (stamp in Kyiv time, megabytes, the restore-verification sentence, «Почав …»
 when pressed, «Відкрити на Диску»), the last copy failed in the job's own words,
 and a copy being made — a `role="status"` line, polled every 5 s while it lasts
 and not at all between runs. «Зробити копію зараз» is disabled with the reason
 under it while a copy is being made; a 409 reaches the toast in the server's
-sentence (invariant 29). «Завантажити копію (.sql.enc)» opens
-`directorApi.backupDownloadUrl()` in a new tab — the browser downloads it with
-the cookie, and a file of the whole plant is never held in the page as a blob.
-The rules in words under the buttons come from the GET too (`keep_days`,
-`keep_minimum`). The backend half: `docs/backups.md`, «From the panel (И-1)».
+sentence (invariant 29). «Завантажити копію (.sql.enc)» is two steps:
+`directorApi.sealBackupCopy()` (a POST that dumps and seals and answers a
+token), then an `<a download>` click on `directorApi.sealedBackupUrl(token)` —
+the browser's own download, with the cookie, no new tab and no blob of the
+whole plant in the page. A refusal of the POST (the door, the bucket, a failed
+pg_dump) stays on the card as a `role="alert"` line in the server's sentence
+until the next press; a new tab used to show raw JSON instead (the review of
+19.10.2026). With `key_set` false both buttons are off and the job's own
+no-key sentence stands under them (a backend test pins the copy). The rules in
+words under the buttons come from the GET too (`keep_days`, `keep_minimum`).
+The backend half: `docs/backups.md`, «From the panel (И-1)».
 
 **«Пароль планшетів»** (`system/KioskPasswordCard.tsx`) moved here from
 «Принтери та формати» with «И-1», word for word and with its gates unchanged:

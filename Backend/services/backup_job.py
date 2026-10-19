@@ -10,7 +10,9 @@ never touches Drive (`seal_manual_copy`).
 import asyncio
 import json
 import os
+import re
 import secrets
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -435,6 +437,19 @@ async def claim_backup_lock(by: str | None) -> tuple[bool, dict | None]:
         return True, None
 
 
+async def release_backup_lock() -> None:
+    """Let go of `backup:running` when the run it was taken for never starts.
+
+    The route takes the lock before it writes its journal line; a commit that
+    fails there must not leave the card saying «Створюється…» for half an hour
+    over a run nobody started.
+    """
+    try:
+        await redis_client.delete(BACKUP_RUNNING_KEY)
+    except Exception as exc:
+        logger.warning(f"[BACKUP] Redis did not let go of the lock: {exc}")
+
+
 async def read_backup_state() -> tuple[dict | None, dict | None]:
     """(running, last) for the card; either is None when Redis holds nothing or is down."""
     try:
@@ -581,18 +596,63 @@ DOWNLOAD_NO_KEY_REFUSAL = (
 )
 
 
-async def seal_manual_copy() -> tuple[Path, str]:
+# The panel's download is two requests (the «И-1» review, 19.10.2026): a POST
+# that dumps and seals and answers JSON -- so every refusal, a failed pg_dump
+# included, reaches the card as a sentence -- and a GET by the token it
+# returned, which the browser downloads itself. Between the two the sealed
+# file waits in /tmp under that token for at most this long; a copy nobody
+# fetched is deleted by the next seal or the next fetch.
+SEALED_COPY_DIR = Path("/tmp")
+SEALED_COPY_TTL_SECONDS = 600
+_SEALED_TOKEN = re.compile(r"^[0-9a-f]{32}$")
+_SEALED_GLOB = "prometheya_db_backup_*_manual_*.sql.enc"
+
+
+def _sweep_sealed_copies() -> None:
+    """Delete every sealed copy older than the TTL -- the ones nobody fetched."""
+    cutoff = time.time() - SEALED_COPY_TTL_SECONDS
+    for path in SEALED_COPY_DIR.glob(_SEALED_GLOB):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
+def take_sealed_copy(token: str) -> tuple[Path, str] | None:
+    """The sealed copy a token names, claimed for one send: (path, download name).
+
+    None for a token that is malformed, already fetched, or older than the
+    TTL. The claim is a rename, so two fetches of one token cannot both get
+    the file; the caller deletes the claimed path once it is sent.
+    """
+    if not _SEALED_TOKEN.match(token):
+        return None
+    _sweep_sealed_copies()
+    for path in SEALED_COPY_DIR.glob(f"prometheya_db_backup_*_manual_{token}.sql.enc"):
+        claimed = path.with_name(f"{path.name}.sending")
+        try:
+            path.rename(claimed)
+        except OSError:
+            return None
+        download_name = path.name.replace(f"_{token}", "")
+        return claimed, download_name
+    return None
+
+
+async def seal_manual_copy() -> tuple[str, str]:
     """A sealed copy for the panel's «Завантажити копію (.sql.enc)» («И-1»).
 
     The night's dump and the night's sealing, and nothing after them: no
     Drive, no restore check -- the one path that still works when Google does
-    not, which is what an export button is for. Returns the ciphertext's path
-    and the name the browser saves it under; the caller deletes the file once
-    it is sent. The plaintext dies the moment the ciphertext exists, as in the
-    job; on any failure both files do.
+    not, which is what an export button is for. Returns the token the file
+    waits under and the name the browser saves it under; `take_sealed_copy`
+    hands it to the fetch. The plaintext dies the moment the ciphertext
+    exists, as in the job; on any failure both files do.
 
-    The temporary names carry a random part: two downloads in the same minute,
-    or one beside the 04:00 job, must not write into each other's file.
+    The token is the random part of the name: two downloads in the same
+    minute, or one beside the 04:00 job, must not write into each other's
+    file, and nobody can fetch a copy whose name they were not given.
     """
     from core.backup_crypto import encrypt_file
 
@@ -602,9 +662,11 @@ async def seal_manual_copy() -> tuple[Path, str]:
     if not BACKUP_ENCRYPTION_KEY:
         raise RuntimeError(DOWNLOAD_NO_KEY_REFUSAL)
 
+    await asyncio.to_thread(_sweep_sealed_copies)
     stamp = now_kyiv().strftime("%Y-%m-%d_%H-%M")
+    token = secrets.token_hex(16)
     file_name = f"prometheya_db_backup_{stamp}_manual.sql.enc"
-    dump_path = f"/tmp/prometheya_db_backup_{stamp}_manual_{secrets.token_hex(4)}.sql"
+    dump_path = str(SEALED_COPY_DIR / f"prometheya_db_backup_{stamp}_manual_{token}.sql")
     enc_path = f"{dump_path}.enc"
 
     parsed, dump_env = _dump_target(db_url)
@@ -616,4 +678,4 @@ async def seal_manual_copy() -> tuple[Path, str]:
         for path in (dump_path, enc_path):
             Path(path).unlink(missing_ok=True)
         raise
-    return Path(enc_path), file_name
+    return token, file_name

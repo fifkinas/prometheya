@@ -1197,6 +1197,7 @@ export interface HikSettingsChange {
  * `running` the run that holds the lock now. Both null when Redis holds
  * nothing — a restart, or no run since the deploy. `schedule` and the two
  * keep numbers are the job's own constants (`services/backup_job.py`).
+ * `key_set` says whether BACKUP_ENCRYPTION_KEY is there — never the key.
  */
 export const BackupRunSchema = z.object({
     at: z.string(),
@@ -1215,8 +1216,19 @@ export const BackupStateSchema = z.object({
     schedule: z.array(z.string()),
     keep_days: z.number(),
     keep_minimum: z.number(),
+    key_set: z.boolean(),
 });
 export type BackupState = z.infer<typeof BackupStateSchema>;
+
+/** POST /director/backup/download: the sealed copy waits under this token. */
+export const SealedBackupSchema = z.object({
+    token: z.string(),
+    file_name: z.string(),
+});
+export type SealedBackup = z.infer<typeof SealedBackupSchema>;
+
+// The nginx /api/ block allows 300 s; the dump of the whole plant runs inside it.
+const BACKUP_SEAL_TIMEOUT_MS = 300_000;
 
 export const directorApi = {
     /** The last copy, the one being made, the schedule — for the programmer's card. */
@@ -1231,13 +1243,30 @@ export const directorApi = {
     },
 
     /**
-     * «Завантажити копію (.sql.enc)»: the sealed copy's address. Opened in a
-     * new tab rather than fetched: the browser does the download itself, the
-     * cookie travels with it, and a file of the whole plant is never held in
-     * this page's memory as a blob. A function, as `personnelApi.exportUrl`,
-     * so nothing is read from the client module at import.
+     * «Завантажити копію (.sql.enc)», step one: the server dumps and seals and
+     * answers JSON, so every refusal (no key, the door, the bucket, a failed
+     * pg_dump) is an `ApiError` with the server's sentence — never a tab of
+     * raw JSON. Slow on purpose: the transfer budget, since a dump of the
+     * whole plant takes as long as it takes.
      */
-    backupDownloadUrl: (): string => `${API_BASE_URL}/api/v1/director/backup/download`,
+    sealBackupCopy: async (): Promise<SealedBackup> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            '/api/v1/director/backup/download',
+            {},
+            { timeoutMs: BACKUP_SEAL_TIMEOUT_MS },
+        );
+        return validateStrict(SealedBackupSchema, res.data, 'director/backup/download');
+    },
+
+    /**
+     * Step two: the address of the copy sealed in step one. The browser
+     * downloads it itself — the cookie travels with it, and a file of the
+     * whole plant is never held in this page's memory as a blob. A function,
+     * as `personnelApi.exportUrl`, so nothing is read from the client module
+     * at import.
+     */
+    sealedBackupUrl: (token: string): string =>
+        `${API_BASE_URL}/api/v1/director/backup/download/${encodeURIComponent(token)}`,
 
     /** CPU, memory and disk for the «Система» card, polled every 10 s. */
     getHostLoad: async (): Promise<HostLoad> => {
