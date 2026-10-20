@@ -600,23 +600,51 @@ DOWNLOAD_NO_KEY_REFUSAL = (
 # that dumps and seals and answers JSON -- so every refusal, a failed pg_dump
 # included, reaches the card as a sentence -- and a GET by the token it
 # returned, which the browser downloads itself. Between the two the sealed
-# file waits in /tmp under that token for at most this long; a copy nobody
-# fetched is deleted by the next seal or the next fetch.
+# file waits in /tmp under that token for at most this long. A copy nobody
+# fetched -- the tab was closed, or nginx's 300 s ended a long dump before the
+# POST's answer arrived -- is deleted by the next seal, the next fetch, or the
+# five-minute sweep job in `start_scheduler()`, whichever comes first.
 SEALED_COPY_DIR = Path("/tmp")
 SEALED_COPY_TTL_SECONDS = 600
 _SEALED_TOKEN = re.compile(r"^[0-9a-f]{32}$")
-_SEALED_GLOB = "prometheya_db_backup_*_manual_*.sql.enc"
+# `.sending` is a claimed copy (`take_sealed_copy`). The response's background
+# task deletes it once sent, but FileResponse skips that task when it answers a
+# malformed Range with 400/416, so a claimed copy needs the same TTL.
+_SEALED_GLOBS = (
+    "prometheya_db_backup_*_manual_*.sql.enc",
+    "prometheya_db_backup_*_manual_*.sql.enc.sending",
+)
 
 
-def _sweep_sealed_copies() -> None:
-    """Delete every sealed copy older than the TTL -- the ones nobody fetched."""
+def _sweep_sealed_copies() -> int:
+    """Delete every sealed or claimed copy older than the TTL; how many went."""
     cutoff = time.time() - SEALED_COPY_TTL_SECONDS
-    for path in SEALED_COPY_DIR.glob(_SEALED_GLOB):
-        try:
-            if path.stat().st_mtime < cutoff:
-                path.unlink(missing_ok=True)
-        except OSError:
-            continue
+    removed = 0
+    for pattern in _SEALED_GLOBS:
+        for path in SEALED_COPY_DIR.glob(pattern):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+                    removed += 1
+            except OSError:
+                continue
+    return removed
+
+
+async def sweep_sealed_copies_job() -> None:
+    """The five-minute scheduler job: the same sweep the seal and the fetch run.
+
+    Without it a copy nobody fetched lies in the container's /tmp until the
+    next press or the next deploy -- a sealed file, but a whole plant's worth
+    of one. Re-raises after logging (invariant 22) so `job_guard` reports it.
+    """
+    try:
+        removed = await asyncio.to_thread(_sweep_sealed_copies)
+    except Exception as exc:
+        logger.error(f"[BACKUP] The sweep of sealed copies failed: {exc}")
+        raise
+    if removed:
+        logger.info(f"[BACKUP] Swept {removed} sealed copies nobody fetched")
 
 
 def take_sealed_copy(token: str) -> tuple[Path, str] | None:
@@ -633,6 +661,9 @@ def take_sealed_copy(token: str) -> tuple[Path, str] | None:
         claimed = path.with_name(f"{path.name}.sending")
         try:
             path.rename(claimed)
+            # The claimed copy's TTL counts from the claim, not the seal: a
+            # fetch at minute nine must not be swept while it is being sent.
+            os.utime(claimed)
         except OSError:
             return None
         download_name = path.name.replace(f"_{token}", "")

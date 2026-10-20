@@ -23,7 +23,11 @@ from core.logger import logger
 from core.observability import report
 from core.role_registry import ROLE_CACHE_TTL_SECONDS
 from services.announce_service import announce_due_slots
-from services.backup_job import BACKUP_SCHEDULE, auto_backup_database
+from services.backup_job import (
+    BACKUP_SCHEDULE,
+    auto_backup_database,
+    sweep_sealed_copies_job,
+)
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
 from services.door_ingest import run_poll as run_door_events_poll
 from services.employment_dates import stamp_employed_since, unarchive_started
@@ -226,6 +230,13 @@ def start_scheduler():
     scheduler.add_job(
         job_guard("Резервна копія БД після зміни")(auto_backup_database),
         CronTrigger(hour=evening_hour, minute=evening_minute),
+    )
+    # The panel's sealed copies nobody fetched («И-1»): ten minutes after the
+    # seal they are swept, and this keeps «after» within five more minutes
+    # instead of «at the next press or the next deploy».
+    scheduler.add_job(
+        job_guard("Прибирання незавантажених копій бази")(sweep_sealed_copies_job),
+        IntervalTrigger(minutes=5),
     )
     scheduler.add_job(
         job_guard("Щотижневий звіт по браку")(weekly_defect_report),

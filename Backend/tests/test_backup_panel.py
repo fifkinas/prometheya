@@ -18,6 +18,7 @@ the restore check, Telegram. The download keeps the real crypto, because «it
 decrypts back to the dump» is the claim.
 """
 
+import asyncio
 import json
 import os
 import secrets
@@ -478,3 +479,158 @@ async def test_the_scheduled_job_skips_under_the_lock(job, backup_redis):
     assert job["calls"] == [], "the pressed copy is already making what this run would make"
     assert backup_redis.get(backup_job.BACKUP_LAST_KEY) is None
     assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) == held, "and its lock is not ours"
+
+
+def _age(path: Path, seconds: float) -> None:
+    """Pretend `path` was written `seconds` ago."""
+    then = path.stat().st_mtime - seconds
+    os.utime(path, (then, then))
+
+
+async def _seal(client, headers) -> tuple[str, Path]:
+    res = await client.post(DOWNLOAD, headers=headers)
+    assert res.status_code == 200, res.text
+    token = res.json()["data"]["token"]
+    [sealed] = [p for p in _leftovers() if p.name.endswith(f"_{token}.sql.enc")]
+    return token, sealed
+
+
+async def test_the_sweep_job_takes_expired_sealed_and_claimed_copies_and_leaves_fresh_ones():
+    """The five-minute job: a copy nobody fetched, and a claimed one whose send
+    never finished, go once the TTL has passed; a fresh copy stays."""
+    stale_sealed = Path(
+        "/tmp/prometheya_db_backup_2026-10-19_09-00_manual_" + "a" * 32 + ".sql.enc"
+    )
+    stale_claimed = Path(
+        "/tmp/prometheya_db_backup_2026-10-19_09-00_manual_" + "b" * 32 + ".sql.enc.sending"
+    )
+    fresh = Path("/tmp/prometheya_db_backup_2026-10-19_09-00_manual_" + "c" * 32 + ".sql.enc")
+    try:
+        for path in (stale_sealed, stale_claimed, fresh):
+            path.write_bytes(b"sealed")
+        _age(stale_sealed, backup_job.SEALED_COPY_TTL_SECONDS + 5)
+        _age(stale_claimed, backup_job.SEALED_COPY_TTL_SECONDS + 5)
+
+        await backup_job.sweep_sealed_copies_job()
+
+        assert not stale_sealed.exists()
+        assert not stale_claimed.exists()
+        assert fresh.exists(), "a copy inside its ten minutes is somebody's download"
+    finally:
+        for path in (stale_sealed, stale_claimed, fresh):
+            path.unlink(missing_ok=True)
+
+
+async def test_the_sweep_job_reraises_so_job_guard_can_report_it(monkeypatch):
+    def broken():
+        raise PermissionError("/tmp is not readable")
+
+    monkeypatch.setattr(backup_job, "_sweep_sealed_copies", broken)
+
+    with pytest.raises(PermissionError):
+        await backup_job.sweep_sealed_copies_job()
+
+
+async def test_a_directors_cookie_with_a_real_token_is_refused_and_claims_nothing(
+    client, make_worker, auth_cookie, job
+):
+    programmer = await make_worker(role="programmer")
+    director = await make_worker(role="super_admin")
+    token, sealed = await _seal(client, auth_cookie(programmer))
+
+    refused = await client.get(f"{DOWNLOAD}/{token}", headers=auth_cookie(director))
+
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "Резервні копії бази робить і завантажує лише програміст"
+    # The door answered before the file was touched: still sealed, not claimed.
+    assert sealed.exists()
+    assert not sealed.with_name(f"{sealed.name}.sending").exists()
+
+    own = await client.get(f"{DOWNLOAD}/{token}", headers=auth_cookie(programmer))
+    assert own.status_code == 200
+    assert _leftovers() == []
+
+
+async def test_two_fetches_racing_for_one_token_get_one_file(client, make_worker, auth_cookie, job):
+    """Both fetches in flight at once: one file, one refusal, nothing left.
+
+    The door is stood in for during the race only: the test client's one
+    database session cannot serve two requests at the same moment (SQLAlchemy
+    refuses concurrent use), and the door has its own tests above.
+    """
+    from api.routers.director import _programmer
+    from main import app
+
+    programmer = await make_worker(role="programmer")
+    headers = auth_cookie(programmer)
+    token, _ = await _seal(client, headers)
+
+    app.dependency_overrides[_programmer] = lambda: programmer
+    try:
+        first, second = await asyncio.gather(
+            client.get(f"{DOWNLOAD}/{token}", headers=headers),
+            client.get(f"{DOWNLOAD}/{token}", headers=headers),
+        )
+    finally:
+        app.dependency_overrides.pop(_programmer, None)
+
+    assert sorted((first.status_code, second.status_code)) == [200, 404]
+    winner, loser = (first, second) if first.status_code == 200 else (second, first)
+    assert winner.content and winner.content != DUMP, "the sealed file, not the dump"
+    assert loser.json()["detail"] == BACKUP_GONE_REFUSAL
+    assert _leftovers() == []
+
+
+async def test_two_threads_claiming_one_token_at_once_get_one_claim(
+    client, make_worker, auth_cookie, job
+):
+    """The claim itself, raced on two OS threads released together: the
+    rename lets exactly one of them have the file -- what keeps two workers
+    of one server from sending it twice."""
+    import threading
+
+    programmer = await make_worker(role="programmer")
+    token, _ = await _seal(client, auth_cookie(programmer))
+    start = threading.Barrier(2)
+
+    def claim():
+        start.wait()
+        return backup_job.take_sealed_copy(token)
+
+    first, second = await asyncio.gather(asyncio.to_thread(claim), asyncio.to_thread(claim))
+    claims = [taken for taken in (first, second) if taken is not None]
+    try:
+        assert len(claims) == 1
+        [(claimed, _name)] = claims
+        assert claimed.name.endswith(".sql.enc.sending")
+    finally:
+        for claimed, _name in claims:
+            claimed.unlink(missing_ok=True)
+    assert _leftovers() == []
+
+
+async def test_a_malformed_range_leaves_the_claimed_copy_for_the_sweep(
+    client, make_worker, auth_cookie, job
+):
+    """FileResponse answers an unsatisfiable Range without running its
+    background task, so the claimed file outlives the response: the job's TTL
+    is what takes it."""
+    programmer = await make_worker(role="programmer")
+    headers = auth_cookie(programmer)
+    token, sealed = await _seal(client, headers)
+
+    res = await client.get(f"{DOWNLOAD}/{token}", headers={**headers, "Range": "bytes=999999999-"})
+
+    assert res.status_code in (400, 416), res.status_code
+    claimed = sealed.with_name(f"{sealed.name}.sending")
+    assert claimed.exists()
+    try:
+        await backup_job.sweep_sealed_copies_job()
+        assert claimed.exists(), "inside its TTL the claim is a send in progress"
+
+        _age(claimed, backup_job.SEALED_COPY_TTL_SECONDS + 5)
+        await backup_job.sweep_sealed_copies_job()
+
+        assert _leftovers() == []
+    finally:
+        claimed.unlink(missing_ok=True)

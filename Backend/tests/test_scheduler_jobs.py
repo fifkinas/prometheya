@@ -101,3 +101,15 @@ def test_the_retention_windows_run_at_ten_past_three(registered):
 def test_every_job_is_registered_under_a_label(registered):
     """The mapping above is only as good as the guard: nothing slips past it."""
     assert "?" not in registered
+
+
+def test_the_panels_sealed_copies_are_swept_every_five_minutes(registered):
+    """«И-1»: a sealed copy nobody fetched leaves /tmp within the TTL plus five
+    minutes, not at the next press or the next deploy."""
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    jobs = registered.get("Прибирання незавантажених копій бази", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "sweep_sealed_copies_job"
+    assert isinstance(jobs[0].trigger, IntervalTrigger)
+    assert jobs[0].trigger.interval.total_seconds() == 300

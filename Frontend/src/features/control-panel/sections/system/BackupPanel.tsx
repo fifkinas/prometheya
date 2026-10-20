@@ -38,7 +38,14 @@ const POLL_RUNNING_MS = 5_000;
 const NO_KEY_REFUSAL =
     'BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive у відкритому вигляді.';
 
-/** Hands the sealed file to the browser's own download — no blob in this page. */
+/**
+ * Hands the sealed file to the browser's own download — no blob in this page.
+ *
+ * The GET's own refusals (404 «вже завантажено», 403 under view-as) would land
+ * in the browser's download bar, not on this card; right after a successful
+ * POST neither can happen: the token is fresh, unused, and the POST itself
+ * is refused under view-as, so no token exists there to fetch.
+ */
 function startBrowserDownload(url: string, fileName: string): void {
     const link = document.createElement('a');
     link.href = url;
