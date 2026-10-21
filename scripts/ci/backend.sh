@@ -92,14 +92,36 @@ python scripts/check_db_roles.py
 # here imports click; it arrives under uvicorn's and gTTS's CLIs, neither calls
 # edit(), and gTTS 2.5.4 pins click<8.2 while the fix is 8.3.3. Remove the flag
 # the day gTTS relaxes that pin (the full note was in pr.yml until 17.10.2026).
+#
+# The eight pillow 12.3.0 advisories (21.10.2026; CVE-2026-112395, -112397,
+# -112400, -112404, -112895, -112896, -112897, -112899: three TIFF decoder
+# out-of-bounds reads, uninitialised memory on short JPEG strips in a TIFF, a
+# GIF seek after DecompressionBombError, PDF page-tree recursion, the TIFF
+# encoder's ColorMap, `_imagingmorph`, EPS through Ghostscript). The only fix
+# is pillow 13.0.0, and rembg 2.0.81–2.0.85 (`services/photo_service.py`, the
+# background removal) pins pillow < 13, so the resolver refuses it. Every
+# `Image.open` on client bytes passes `formats=` with JPEG, PNG and WebP only
+# (`core/image_formats.py`), so none of the listed decoders runs on an upload,
+# and Ghostscript is not in the image. Drop the eight the day rembg allows
+# pillow 13 — the roadmap row «M2-26».
 pip install -q --root-user-action=ignore pip-audit
+AUDIT_IGNORES=(
+    --ignore-vuln PYSEC-2026-2132
+    --ignore-vuln CVE-2026-112395
+    --ignore-vuln CVE-2026-112397
+    --ignore-vuln CVE-2026-112400
+    --ignore-vuln CVE-2026-112404
+    --ignore-vuln CVE-2026-112895
+    --ignore-vuln CVE-2026-112896
+    --ignore-vuln CVE-2026-112897
+    --ignore-vuln CVE-2026-112899
+)
 if [ "${CI_STRICT:-1}" = "1" ]; then
     step "pip-audit (blocking)"
-    pip-audit -r Backend/requirements.txt --ignore-vuln PYSEC-2026-2132
+    pip-audit -r Backend/requirements.txt "${AUDIT_IGNORES[@]}"
 else
     step "pip-audit (advisory)"
-    pip-audit -r Backend/requirements.txt --ignore-vuln PYSEC-2026-2132 \
-        || echo "pip-audit reported findings (advisory on main)"
+    pip-audit -r Backend/requirements.txt "${AUDIT_IGNORES[@]}" || echo "pip-audit reported findings (advisory on main)"
 fi
 
 step "backend gate passed"
