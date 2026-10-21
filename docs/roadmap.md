@@ -14,7 +14,7 @@ Global rule for the whole program: roles/specializations and every enum-like val
 the database are English codes only; Ukrainian stays in the UI layer (see
 docs/language-policy.md).
 
-## Where we are — 18.10.2026
+## Where we are — 21.10.2026
 
 Rewritten in the same turn as any row below changes (owner rule of 06.10.2026, `CLAUDE.md`).
 
