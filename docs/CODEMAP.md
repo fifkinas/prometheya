@@ -247,6 +247,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/glb.py` — pure: reading and writing binary glTF with the standard library, and the JSON chunk alone off a file on disk — `read_glb`, `read_glb_json`, `write_glb`
 - `Backend/core/hik_codes.py` — pure: «ХК-1», the portal identifier, E + the worker's id, and reading it back, the name as the portal's two fields (surname, given name; the patronymic dropped), the seven mirror states — `code_for`, `worker_id_of`, `split_name`, `joined`, `STATUSES`
 - `Backend/core/http.py` — the one outbound HTTP client the whole backend shares
+- `Backend/core/image_formats.py` — pure: «M2-25», the three formats Pillow may decode when the bytes came from a client (JPEG, PNG, WebP), passed as `formats=` by the photo validator and the GLB texture reader, with the docstring that says why (pillow 12.3.0's eight advisories, rembg's `pillow<13` pin) — `CLIENT_IMAGE_FORMATS`
 - `Backend/core/journal_policy.py` — pure: which journal entries are cosmetic — a class behind the generated column on the action journal, no longer a purge («Ш-1») — `COSMETIC_ACTIONS`, `KEEP_FOREVER_SQL`
 - `Backend/core/log_context.py` — pure: the correlation tag carried through one request or job
 - `Backend/core/logger.py` — the shared rotating-file and console logger
