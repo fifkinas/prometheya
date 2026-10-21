@@ -473,6 +473,9 @@ from the language gate (`scripts/check_changes_entry.py`), never a failure.
 
 «Прочитано» sends the newest entry shown, not the time of the press — the
 reason is in `docs/auth.md` («Нововведення» — what this person has already read).
+Its pre-«Ю» path `PUT /auth/changes-seen` was removed on 21.10.2026 (Ю-6):
+the deploy of 07:41 that day shipped the «Ю» bundle, which posts only to
+`POST /changes/seen`, and nothing else called the old one.
 
 ## A measured indicator needs re-measuring for reasons React cannot see
 

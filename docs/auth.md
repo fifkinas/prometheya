@@ -1743,9 +1743,7 @@ more entry in `DEFAULTS`; there is no JSON blob, and `docs/database.md` has why.
 `services/ui_settings.mark_changes_seen`) writes
 `worker_ui_settings.seen_changes_at`; `GET /api/v1/changes` carries it back as
 `seen_at` beside the list, and check-session still carries it as
-`seen_changes_at` (null = never read). The old path `PUT /auth/changes-seen`
-answers the same for one release, for a tab still running a bundle from before
-«Ю»; remove it after the first deploy that carries «Ю». The entries live in
+`seen_changes_at` (null = never read). The entries live in
 `Backend/data/changes.json` (`docs/frontend.md`, «Нововведення»); the server
 keeps one timestamp per account and nothing else. Self-scoped like the
 switches above: no `Permission`, `RateLimit("changes_seen", 60, 600)`, no

@@ -14,8 +14,7 @@ import pytest_asyncio
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
-# The pre-«Ю» path, kept one release; tests/test_changes.py covers the new one.
-SEEN = "/api/v1/auth/changes-seen"
+SEEN = "/api/v1/changes/seen"
 SESSION = "/api/v1/foreman/check-session"
 
 
@@ -46,7 +45,7 @@ async def test_read_hides_every_entry_up_to_the_newest_one_shown(client, make_wo
     boss = await make_worker("super_admin", tg_chat_id="6300002")
     newest_shown = datetime(2026, 9, 20, 14, 0, tzinfo=UTC)
 
-    saved = await client.put(
+    saved = await client.post(
         SEEN, json={"up_to": newest_shown.isoformat()}, headers=auth_cookie(boss)
     )
 
@@ -61,8 +60,8 @@ async def test_an_older_bundle_cannot_bring_back_what_was_read(client, make_work
     newest = datetime(2026, 9, 20, 14, 0, tzinfo=UTC)
     headers = auth_cookie(boss)
 
-    await client.put(SEEN, json={"up_to": newest.isoformat()}, headers=headers)
-    older = await client.put(
+    await client.post(SEEN, json={"up_to": newest.isoformat()}, headers=headers)
+    older = await client.post(
         SEEN, json={"up_to": (newest - timedelta(days=4)).isoformat()}, headers=headers
     )
 
@@ -75,7 +74,7 @@ async def test_a_stamp_from_the_future_stops_at_the_servers_clock(client, make_w
     boss = await make_worker("super_admin", tg_chat_id="6300004")
     before = datetime.now(UTC)
 
-    await client.put(
+    await client.post(
         SEEN, json={"up_to": (before + timedelta(days=365)).isoformat()}, headers=auth_cookie(boss)
     )
 
@@ -88,7 +87,7 @@ async def test_one_persons_read_is_not_everybodys(client, make_worker, auth_cook
     boss = await make_worker("super_admin", tg_chat_id="6300005")
     kadry = await make_worker("hr", tg_chat_id="6300006")
 
-    await client.put(
+    await client.post(
         SEEN,
         json={"up_to": datetime(2026, 9, 24, tzinfo=UTC).isoformat()},
         headers=auth_cookie(boss),
@@ -101,7 +100,7 @@ async def test_a_time_without_a_zone_is_refused(client, make_worker, auth_cookie
     """«21:00» alone is a different moment in Kyiv and on the server's UTC clock."""
     boss = await make_worker("super_admin", tg_chat_id="6300007")
 
-    refused = await client.put(
+    refused = await client.post(
         SEEN, json={"up_to": "2026-09-24T21:00:00"}, headers=auth_cookie(boss)
     )
 
@@ -109,6 +108,6 @@ async def test_a_time_without_a_zone_is_refused(client, make_worker, auth_cookie
 
 
 async def test_nobody_signed_out_may_mark_anything(client):
-    refused = await client.put(SEEN, json={"up_to": "2026-09-24T21:00:00+00:00"})
+    refused = await client.post(SEEN, json={"up_to": "2026-09-24T21:00:00+00:00"})
 
     assert refused.status_code == 401, refused.text

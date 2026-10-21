@@ -8,7 +8,7 @@ What is pinned here:
   newest; the backfill of «Р-24»'s list is all there;
 * `GET /api/v1/changes` -- the version, the list newest first, the vocabulary
   and the person's own «Прочитано»; the panel's door, not a rank;
-* «Прочитано» at its new path and at the old one a bundle from before «Ю» calls;
+* «Прочитано» lands on the list (`tests/test_changes_seen.py` pins its rules);
 * the workbook -- the title rows, the sheet, the columns, the filters, the
   rank-6 door, the refusals, and a sentence beginning with `=` kept as text;
 * the release line in the journal, once per version, never on a local build,
@@ -40,7 +40,6 @@ from services import changes, changes_export
 
 LIST = "/api/v1/changes"
 SEEN = "/api/v1/changes/seen"
-LEGACY_SEEN = "/api/v1/auth/changes-seen"
 EXPORT = "/api/v1/director/changes/export.xlsx"
 SESSION = "/api/v1/foreman/check-session"
 
@@ -260,24 +259,16 @@ async def test_the_list_is_behind_the_panels_door(client, make_worker, auth_cook
 
 
 @pytest.mark.db
-async def test_read_at_the_new_path_and_at_the_old_one_both_land_on_the_list(
-    client, make_worker, auth_cookie
-):
+async def test_read_lands_on_the_list(client, make_worker, auth_cookie):
     boss = await make_worker("super_admin", tg_chat_id="6400004")
     headers = auth_cookie(boss)
     first = datetime.fromisoformat("2026-10-01T10:00:00+03:00")
-    later = datetime.fromisoformat("2026-10-05T10:00:00+03:00")
 
     saved = await client.post(SEEN, json={"up_to": first.isoformat()}, headers=headers)
     assert saved.status_code == 200, saved.text
     assert datetime.fromisoformat(saved.json()["seen_changes_at"]) == first
     listed = (await client.get(LIST, headers=headers)).json()
     assert datetime.fromisoformat(listed["seen_at"]) == first
-
-    legacy = await client.put(LEGACY_SEEN, json={"up_to": later.isoformat()}, headers=headers)
-    assert legacy.status_code == 200, legacy.text
-    listed = (await client.get(LIST, headers=headers)).json()
-    assert datetime.fromisoformat(listed["seen_at"]) == later
 
 
 @pytest.mark.db

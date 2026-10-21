@@ -8,8 +8,6 @@ One file for every route about the list, so it is found in one place:
   every panel user's «нове» dots are computed from it.
 * `POST /api/v1/changes/seen {up_to}` -- «Прочитано», self-scoped («Р-24»):
   no right, the runaway ceiling, no journal line.
-* `PUT /api/v1/auth/changes-seen` -- the same, at the path a bundle built
-  before «Ю» still calls. Kept for one release, then it goes.
 * `GET /api/v1/director/changes/export.xlsx` -- the director and the
   programmer (rank 6): the workbook for the tab's filter.
 """
@@ -55,12 +53,6 @@ async def list_changes(
     return changes.payload(await ui_settings.seen_changes_at(db, user.id))
 
 
-async def _mark_seen(payload: ChangesSeen, user: Worker, db: AsyncSession) -> dict:
-    stamp = await ui_settings.mark_changes_seen(db, user.id, payload.up_to)
-    await db.commit()
-    return {"status": "success", "seen_changes_at": stamp.isoformat()}
-
-
 @router.post("/api/v1/changes/seen", dependencies=[_seen_rate])
 async def mark_changes_seen(
     payload: ChangesSeen,
@@ -72,17 +64,9 @@ async def mark_changes_seen(
     No journal line: whether somebody has read the release notes is nothing
     anybody opens the journal to find.
     """
-    return await _mark_seen(payload, current_user, db)
-
-
-@router.put("/api/v1/auth/changes-seen", dependencies=[_seen_rate])
-async def mark_changes_seen_legacy(
-    payload: ChangesSeen,
-    current_user: Worker = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    """The pre-«Ю» path, for a tab still running yesterday's bundle (one release)."""
-    return await _mark_seen(payload, current_user, db)
+    stamp = await ui_settings.mark_changes_seen(db, current_user.id, payload.up_to)
+    await db.commit()
+    return {"status": "success", "seen_changes_at": stamp.isoformat()}
 
 
 def _parse_day(value: str | None) -> date | None:
