@@ -37,6 +37,13 @@ def a_photograph(colour: str = "red", size: tuple[int, int] = (64, 48)) -> bytes
     return buffer.getvalue()
 
 
+def an_image(pillow_format: str) -> bytes:
+    """A small, valid file in the given Pillow format."""
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 48), "blue").save(buffer, format=pillow_format)
+    return buffer.getvalue()
+
+
 def a_png_declaring(width: int, height: int) -> bytes:
     """A valid PNG header claiming a canvas of this size, and nothing behind it.
 
@@ -195,6 +202,50 @@ class TestWhenTheModelCannotReadThePhotograph:
         # The formats are named, because the commonest cause is an iPhone HEIC
         # and «файл не підійшов» leaves the person with nothing to try.
         assert "HEIC" in res.json()["detail"]
+
+    @pytest.mark.parametrize("pillow_format", ["TIFF", "GIF"])
+    async def test_a_real_image_in_a_refused_format_is_refused_by_name(
+        self, client, make_worker, auth_cookie, pillow_format
+    ):
+        """A syntactically valid TIFF or GIF is refused before its decoder runs.
+
+        Pillow 12.3.0's TIFF and GIF code carries open advisories and rembg
+        keeps the plant on it (core/image_formats.py), so these files must stop
+        at `Image.open(formats=...)` rather than decode and be accepted.
+        """
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker")
+
+        res = await upload(client, person.id, auth_cookie(hr), an_image(pillow_format))
+
+        assert res.status_code == 422, res.text
+        assert "Файл не є зображенням" in res.json()["detail"]
+
+    @pytest.mark.parametrize("pillow_format", ["PNG", "WEBP", "JPEG"])
+    async def test_the_three_named_formats_are_accepted(
+        self, client, make_worker, auth_cookie, pillow_format
+    ):
+        hr = await make_worker(role="hr")
+        person = await make_worker(role="worker")
+
+        res = await upload(client, person.id, auth_cookie(hr), an_image(pillow_format))
+
+        assert res.status_code == 200, res.text
+
+    def test_an_iphone_jpeg_with_a_second_frame_still_opens(self):
+        """MP-extension JPEGs open through the JPEG plugin's own factory.
+
+        Pillow hands such a file back as an `MpoImageFile`, so "MPO" does not
+        have to be on the list for a phone's photograph to be accepted.
+        """
+        buffer = io.BytesIO()
+        Image.new("RGB", (16, 16), "red").save(
+            buffer, format="MPO", save_all=True, append_images=[Image.new("RGB", (16, 16))]
+        )
+
+        image = photo_service._decode(buffer.getvalue())
+
+        assert image.size == (16, 16) and image.mode == "RGB"
 
     async def test_a_photograph_over_the_limit_is_refused_before_it_is_decoded(
         self, client, make_worker, auth_cookie

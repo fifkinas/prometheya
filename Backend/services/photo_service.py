@@ -38,6 +38,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import NotFoundError, ValidationError
+from core.image_formats import CLIENT_IMAGE_FORMATS
 from core.logger import logger
 from database.models import AdminActionLog, HikPerson, Worker, WorkerPhoto
 from services.admin_authority import assert_can_manage
@@ -373,8 +374,11 @@ def _decode(raw: bytes) -> Image.Image:
     to be told which file and what to do about it.
     """
     try:
-        Image.open(io.BytesIO(raw)).verify()
-        image = Image.open(io.BytesIO(raw))
+        # Only the JPEG, PNG and WebP plugins ever see these bytes: a TIFF or a
+        # GIF is refused by `Image.open` itself, before its decoder runs
+        # (core/image_formats.py says why).
+        Image.open(io.BytesIO(raw), formats=CLIENT_IMAGE_FORMATS).verify()
+        image = Image.open(io.BytesIO(raw), formats=CLIENT_IMAGE_FORMATS)
         image.load()
     except Image.DecompressionBombError as exc:
         # Its own clause: DecompressionBombError descends straight from
@@ -486,7 +490,10 @@ def recrop_photo(original: bytes, box: CropBox) -> tuple[bytes, bytes, CropBox]:
     crop, and it does not: `clamp_box` slides the window, and only shrinks it
     when the caller asked for one larger than the picture.
     """
-    image = Image.open(io.BytesIO(original))
+    # `original` is only ever written by `process_photo` above, as JPEG — the
+    # column was added empty and never back-filled — so the JPEG plugin alone
+    # is what this frame needs, and no other decoder is offered stored bytes.
+    image = Image.open(io.BytesIO(original), formats=("JPEG",))
     image.load()
     clamped = clamp_box(box, *image.size)
     return _crop_to(image, clamped, FULL_PX), _crop_to(image, clamped, THUMB_PX), clamped

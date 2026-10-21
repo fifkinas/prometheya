@@ -17,15 +17,18 @@ Boxes are built here in-test rather than loaded from a .glb, so the numbers a
 failure prints are the numbers the test wrote.
 """
 
+import io
 import json
 import struct
 
 import pytest
+from PIL import Image
 
 from core.glb import (
     Glb,
     GlbError,
     box_union,
+    image_sizes,
     mesh_node_box,
     node_world_matrices,
     read_glb,
@@ -332,3 +335,52 @@ class TestTheContainer:
         chunk = raw[20 : 20 + length]
         assert length % 4 == 0
         assert json.loads(chunk.decode("utf-8")) == glb.gltf
+
+
+def _textured(texture: bytes, mime: str | None) -> Glb:
+    """A container whose only content is one texture embedded in its BIN chunk.
+
+    The same three entries the catalog-media tests write for a PNG texture:
+    an image pointing at a bufferView that spans the whole blob.
+    """
+    image: dict = {"bufferView": 0}
+    if mime is not None:
+        image["mimeType"] = mime
+    gltf = {
+        "asset": {"version": "2.0"},
+        "images": [image],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(texture)}],
+        "buffers": [{"byteLength": len(texture)}],
+    }
+    return Glb(gltf=gltf, bin=texture)
+
+
+def _encoded(pillow_format: str, side: int = 8) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (side, side), (128, 128, 128)).save(buffer, format=pillow_format)
+    return buffer.getvalue()
+
+
+class TestTextureHeaders:
+    """Only the formats glTF allows are measured; every other decoder is refused.
+
+    A TIFF or GIF texture is valid bytes to Pillow, but its decoders carry
+    open advisories on the pinned Pillow (core/image_formats.py), so it must be
+    refused as "not an image" before they run.
+    """
+
+    @pytest.mark.parametrize(
+        ("pillow_format", "mime"),
+        [("PNG", "image/png"), ("JPEG", "image/jpeg"), ("WEBP", "image/webp")],
+    )
+    def test_the_three_gltf_formats_are_measured(self, pillow_format, mime):
+        assert image_sizes(_textured(_encoded(pillow_format, 16), mime)) == [(mime, 16, 16)]
+
+    def test_an_undeclared_mime_falls_back_to_pillows_verdict(self):
+        assert image_sizes(_textured(_encoded("WEBP"), None)) == [("image/webp", 8, 8)]
+
+    @pytest.mark.parametrize("pillow_format", ["TIFF", "GIF"])
+    def test_a_texture_in_another_format_is_not_an_image(self, pillow_format):
+        texture = _encoded(pillow_format)
+        with pytest.raises(GlbError, match=r"image 0 is \d+ bytes that are not an image"):
+            image_sizes(_textured(texture, "image/png"))

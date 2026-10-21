@@ -51,6 +51,8 @@ from typing import Any, BinaryIO
 
 from PIL import Image, UnidentifiedImageError
 
+from core.image_formats import CLIENT_IMAGE_FORMATS
+
 # The three magic numbers of the container, little-endian, as they appear in
 # the file: "glTF", "JSON", "BIN\0".
 GLB_MAGIC = 0x46546C67
@@ -726,7 +728,11 @@ def _transformed_box(
 def _measure_image(payload: bytes, image: dict[str, Any], index: int) -> tuple[str, int, int]:
     """One embedded texture's (mime, width, height), read from its header only."""
     try:
-        opened = Image.open(io.BytesIO(payload))
+        # JPEG, PNG and WebP only — what glTF allows (WebP through
+        # EXT_texture_webp) and the only decoders that may see uploaded bytes
+        # (core/image_formats.py). A TIFF texture is refused below as "not an
+        # image" without its decoder ever running.
+        opened = Image.open(io.BytesIO(payload), formats=CLIENT_IMAGE_FORMATS)
         width, height = opened.size
         detected = opened.format
     except Image.DecompressionBombError as exc:
