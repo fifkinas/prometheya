@@ -208,6 +208,45 @@ async def test_the_notice_says_skipped_and_never_says_error(db, make_worker, mak
     assert export_settings.DAY_LABELS[target.weekday()] in text, "which rule stopped it"
 
 
+@pytest.mark.parametrize(
+    ("reason", "shown"),
+    [
+        (
+            "сервісний акаунт не є учасником спільного диска (потрібна роль Content manager)",
+            "сервісний акаунт не є учасником спільного диска (потрібна роль Content manager)",
+        ),
+        (
+            "Google Диск відхилив запит (HTTP 400): <bad> & worse",
+            "Google Диск відхилив запит (HTTP 400): &lt;bad&gt; &amp; worse",
+        ),
+    ],
+    ids=["named-repair", "escaped-for-telegram"],
+)
+async def test_a_refused_upload_names_its_reason_under_the_alarm(
+    db, make_worker, make_shift, drive, monkeypatch, reason, shown
+):
+    """«И-7a»: the cause used to stay in the log; now it is in the message with the file.
+
+    Escaped, because the message is Telegram HTML and Google's own text is
+    quoted into the reason as it came.
+    """
+
+    def refused(buffer, file_name, folder_id, max_retries=3):
+        drive["uploads"].append(file_name)
+        return DriveUpload(None, None, reason)
+
+    monkeypatch.setattr(export_job, "upload_excel_to_drive", refused)
+    foreman = await make_worker(role="sub_admin")
+    target = today_kyiv() - timedelta(days=3)
+    await make_shift(foreman, status="closed", date=target)
+
+    await export_job.execute_export_for_date(target, force_upload=True)
+
+    text = "\n".join(drive["messages"])
+    assert "Помилка Google Drive" in text
+    assert f"не вдалося завантажити на диск.\nПричина: {shown}\nТримай файл" in text
+
+
 async def test_the_schedule_names_what_moved_in_the_journal(db, make_worker):
     boss = await make_worker(role="super_admin")
 

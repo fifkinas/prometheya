@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from services import backup_job
+from services.gdrive_service import DriveUpload
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -75,7 +76,7 @@ def pipeline(db, monkeypatch):
         state["plaintext_gone_at_upload"] = not any(
             p.name.endswith(".sql") for p in Path("/tmp").glob("prometheya_db_backup_*")
         )
-        return "https://drive.example/backup"
+        return DriveUpload("https://drive.example/backup", "file-1")
 
     def fake_prune(folder, keep_days, keep_minimum):
         state["calls"].append(("prune", keep_days))
@@ -141,19 +142,45 @@ async def test_a_suspiciously_small_dump_is_treated_as_broken(pipeline, monkeypa
     assert all(step != "upload" for step, _ in pipeline["calls"])
 
 
-async def test_upload_failure_raises_and_never_prunes(pipeline, monkeypatch):
+DEAD_KEY = (
+    "ключ сервісного акаунта відхилено Google (invalid_grant) — створіть новий ключ "
+    "в IAM і оновіть секрет"
+)
+
+
+async def test_upload_failure_raises_with_its_reason_and_never_prunes(
+    pipeline, monkeypatch, backup_redis
+):
+    """«И-7a»: the upload's own reason follows the job's sentence, everywhere it is read."""
     import services.gdrive_service as gdrive
 
     def no_link(fileobj, name, folder):
-        return None
+        return DriveUpload(None, None, DEAD_KEY)
 
     monkeypatch.setattr(gdrive, "upload_backup_to_drive", no_link)
 
-    with pytest.raises(RuntimeError, match="Google"):
+    expected = f"Дамп створено, але завантажити його на Google Диск не вдалося: {DEAD_KEY}"
+    with pytest.raises(RuntimeError) as raised:
         await backup_job.auto_backup_database()
 
+    # The text job_guard puts in Telegram, and the card's «Остання копія».
+    assert str(raised.value) == expected
+    last = json.loads(backup_redis.get(backup_job.BACKUP_LAST_KEY))
+    assert last["ok"] is False
+    assert last["error"] == expected
     # Pruning old copies with no new copy on Drive would eat the safety margin.
     assert all(step != "prune" for step, _ in pipeline["calls"])
+
+
+async def test_an_upload_failure_without_a_reason_keeps_the_old_sentence(pipeline, monkeypatch):
+    import services.gdrive_service as gdrive
+
+    monkeypatch.setattr(gdrive, "upload_backup_to_drive", lambda f, n, d: gdrive.NO_UPLOAD)
+
+    with pytest.raises(RuntimeError) as raised:
+        await backup_job.auto_backup_database()
+
+    assert str(raised.value) == "Дамп створено, але завантажити його на Google Диск не вдалося."
 
 
 async def test_happy_path_orders_the_steps_and_tells_the_admins(pipeline, db, make_worker):
@@ -174,7 +201,8 @@ async def test_happy_path_orders_the_steps_and_tells_the_admins(pipeline, db, ma
     assert chat_ids == {"777"}
     assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
     assert "Копію перевірено відновленням" in text, "the message must carry the restore proof"
-    assert "Прибрано застарілих копій: 3" in text
+    # The trash, not a deletion («И-7a»): the sentence says where the copies went.
+    assert "Прибрано в кошик застарілих копій: 3" in text
 
     # Nothing of the backup may linger in /tmp after the job.
     leftovers = list(Path("/tmp").glob("prometheya_db_backup_*"))

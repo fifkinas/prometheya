@@ -1227,6 +1227,20 @@ export const BackupRunSchema = z.object({
 });
 export type BackupRun = z.infer<typeof BackupRunSchema>;
 
+/**
+ * Which Google identity the uploads use («И-7a», `gdrive_service.identity`):
+ * the service account with its address and the first eight characters of its
+ * key id, the legacy personal token, or nothing. Read from the mounted file,
+ * never from Google. A service-account file that does not parse comes back
+ * with both fields null.
+ */
+export const DriveIdentitySchema = z.object({
+    kind: z.enum(['service_account', 'oauth_token', 'none']),
+    email: z.string().nullable(),
+    key_id: z.string().nullable(),
+});
+export type DriveIdentity = z.infer<typeof DriveIdentitySchema>;
+
 export const BackupStateSchema = z.object({
     running: z.object({ since: z.string(), by: z.string().nullable() }).nullable(),
     last: BackupRunSchema.nullable(),
@@ -1234,6 +1248,7 @@ export const BackupStateSchema = z.object({
     keep_days: z.number(),
     keep_minimum: z.number(),
     key_set: z.boolean(),
+    drive: DriveIdentitySchema,
 });
 export type BackupState = z.infer<typeof BackupStateSchema>;
 

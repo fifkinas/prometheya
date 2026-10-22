@@ -49,6 +49,7 @@ from services import (
     director_service,
     export_job,
     export_settings,
+    gdrive_service,
     host_metrics,
     journal_export,
     merge_settings,
@@ -512,8 +513,13 @@ async def get_backup_state(
     address leaves room for a few open panels behind the plant's one NAT address.
     `key_set` is whether BACKUP_ENCRYPTION_KEY is there at all -- never the key:
     without it both buttons are off and the card says why before anyone presses.
+    `drive` is which Google identity the uploads use («И-7a»): the service
+    account's address and the first eight characters of its key id, the legacy
+    token by kind, or none -- read from the mounted file at request time, no
+    call to Google, so the owner sees the switch take on the first poll.
     """
     running, last = await backup_job.read_backup_state()
+    drive = await asyncio.to_thread(gdrive_service.identity)
     return {
         "status": "success",
         "data": {
@@ -523,6 +529,7 @@ async def get_backup_state(
             "schedule": [f"{hour:02d}:{minute:02d}" for hour, minute in backup_job.BACKUP_SCHEDULE],
             "keep_days": backup_job.BACKUP_KEEP_DAYS,
             "keep_minimum": backup_job.BACKUP_KEEP_MINIMUM,
+            "drive": drive,
         },
     }
 

@@ -152,7 +152,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/export_job.py` — the evening export: consolidate the day, write the books, upload, report — `execute_export_for_date`
 - `Backend/services/export_settings.py` — when the export may upload to Drive, and when it may not — `upload_blocked_reason`
 - `Backend/services/foreman_service.py` — the shop floor's main write path: shifts, attendance, output, reach — `reach_of`, `get_allowed_workers`, `close_shift_and_notify`
-- `Backend/services/gdrive_service.py` — uploading books and backups to Drive, and pruning old ones — `upload_excel_to_drive`
+- `Backend/services/gdrive_service.py` — uploading books and backups to Drive, and moving stale copies to the trash; since «И-7a» one credential chooser (the service account's key wins over the personal token), every failure named in one Ukrainian sentence, the card's identity read without the network — `upload_excel_to_drive`, `upload_backup_to_drive`, `prune_old_backups`, `identity`, `DriveUpload`
 - `Backend/services/health_service.py` — whether the database, Redis and the scheduler are alive
 - `Backend/services/heartbeat.py` — the outward pulse that lets an outage be noticed from outside
 - `Backend/services/hik_api.py` — «ХК-1»: the only file that knows a path or a field of the Hik-Connect API; the token call real and marked [secondary]; «ХК-2a»: the three lists on the third-party sketch's paths, read defensively and unverified until the probe; every write the pending refusal until «ХК-2b» — `token_call`, `parse_token`, `token_ttl`, `parse_departments`, `parse_persons`, `next_page`, `PENDING_OPERATIONS`

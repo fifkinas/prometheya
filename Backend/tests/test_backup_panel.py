@@ -32,6 +32,7 @@ from core.backup_crypto import decrypt_file
 from core.security import VIEW_AS_WRITE_REFUSAL
 from database.models import AdminActionLog
 from services import backup_job, scheduler_service
+from services.gdrive_service import DriveUpload
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -96,7 +97,7 @@ def job(db, monkeypatch):
 
     def fake_upload(fileobj, name, folder):
         state["calls"].append("upload")
-        return "https://drive.example/backup"
+        return DriveUpload("https://drive.example/backup", "file-1")
 
     async def fake_verify(parsed, env, enc_path, passphrase):
         return "✅ Копію перевірено відновленням: 20 таблиць, 999 рядків."
@@ -170,6 +171,46 @@ async def test_the_programmer_reads_the_card_and_an_empty_redis_is_two_nulls(
     assert data["keep_days"] == backup_job.BACKUP_KEEP_DAYS
     assert data["keep_minimum"] == backup_job.BACKUP_KEEP_MINIMUM
     assert data["key_set"] is bool(backup_job.BACKUP_ENCRYPTION_KEY)
+    # conftest points both credential paths at nothing («И-7a»).
+    assert data["drive"] == {"kind": "none", "email": None, "key_id": None}
+
+
+async def test_the_card_names_the_drive_identity_and_never_the_key(
+    client, make_worker, auth_cookie, monkeypatch, tmp_path
+):
+    """«И-7a»: which identity the uploads go out under, read from the file alone."""
+    import services.gdrive_service as gdrive
+
+    programmer = await make_worker(role="programmer")
+    account = tmp_path / "service-account.json"
+    token = tmp_path / "token.json"
+    monkeypatch.setattr(gdrive, "SA_FILE", account)
+    monkeypatch.setattr(gdrive, "TOKEN_FILE", token)
+
+    token.write_text("{}", encoding="utf-8")
+    legacy = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    material = "not-a-real-private-key"
+    account.write_text(
+        json.dumps(
+            {
+                "client_email": "prometheya-backup@plant-project.iam.gserviceaccount.com",
+                "private_key_id": "3f9a1c2e7b6d5a4c",
+                "private_key": material,
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = await client.get(STATE, headers=auth_cookie(programmer))
+
+    assert legacy["drive"] == {"kind": "oauth_token", "email": None, "key_id": None}
+    assert res.json()["data"]["drive"] == {
+        "kind": "service_account",
+        "email": "prometheya-backup@plant-project.iam.gserviceaccount.com",
+        "key_id": "3f9a1c2e",
+    }
+    # The start of the key id, enough to find it in IAM; never the key, never all of the id.
+    assert material not in res.text
+    assert "3f9a1c2e7b6d5a4c" not in res.text
 
 
 async def test_the_card_learns_whether_the_key_is_there_and_never_the_key(

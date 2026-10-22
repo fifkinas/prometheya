@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { DatabaseBackup } from 'lucide-react';
 
-import { directorApi, type BackupRun } from '@/api/director.api';
+import { directorApi, type BackupRun, type DriveIdentity } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
 import { plural } from '@/lib/plural';
@@ -30,6 +30,11 @@ import { plural } from '@/lib/plural';
  *
  * Drawn for the «Програміст» card only (`SystemTab`): the three routes are
  * behind `RequireProgrammer`, and a card that answers 403 is worse than none.
+ *
+ * One line names the Google identity the uploads go out under («И-7a»): the
+ * service account with its address and key, the legacy personal token, or
+ * nothing. It is how the owner sees the switch to the service account take,
+ * without waiting for the next copy.
  */
 
 const POLL_RUNNING_MS = 5_000;
@@ -124,6 +129,48 @@ function LastRun({ last }: { last: BackupRun }) {
     );
 }
 
+const WARNING_BOX = 'rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink';
+
+/**
+ * «Google Диск: …» — whose credential the next upload uses (`gdrive_service.identity`).
+ *
+ * The two states in which no upload can succeed — no file at all, or the
+ * account's file that does not parse — are drawn in the warning tone with
+ * their repair; the two working ones are a plain muted line.
+ */
+function DriveLine({ drive }: { drive: DriveIdentity }) {
+    if (drive.kind === 'oauth_token') {
+        return (
+            <p className="text-sm text-ink-muted">
+                Google Диск: особистий токен (застарілий спосіб — див. И-7)
+            </p>
+        );
+    }
+    if (drive.kind === 'none') {
+        return (
+            <p className={WARNING_BOX}>
+                Google Диск: облікових даних немає — копії на Диск не завантажаться, доки ключ не
+                вставлено в секрет GDRIVE_SERVICE_ACCOUNT_JSON і не зроблено деплой.
+            </p>
+        );
+    }
+    if (!drive.email) {
+        return (
+            <p className={WARNING_BOX}>
+                Google Диск: файл ключа сервісного акаунта не читається — вставте ключ у секрет
+                GDRIVE_SERVICE_ACCOUNT_JSON заново і зробіть деплой.
+            </p>
+        );
+    }
+    const key = drive.key_id ? `, ключ …${drive.key_id}` : '';
+    return (
+        <p className="text-sm text-ink-muted">
+            Google Диск: сервісний акаунт {drive.email}
+            {key}
+        </p>
+    );
+}
+
 export default function BackupPanel() {
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -209,6 +256,8 @@ export default function BackupPanel() {
                         </p>
                     )}
 
+                    <DriveLine drive={data.drive} />
+
                     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
                         <div className="flex flex-col gap-1">
                             <Button
@@ -263,6 +312,10 @@ export default function BackupPanel() {
                             {plural(data.keep_days, 'день', 'дні', 'днів')}, не менше{' '}
                             {data.keep_minimum}{' '}
                             {plural(data.keep_minimum, 'копії', 'копій', 'копій')}.
+                        </li>
+                        <li>
+                            Старіші копії переносяться в кошик Диску — Google видаляє їх звідти
+                            через 30 днів.
                         </li>
                         <li>
                             Файл відкриває лише ключ резервних копій — він зберігається окремо від

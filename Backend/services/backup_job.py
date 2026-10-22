@@ -15,7 +15,7 @@ import secrets
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
@@ -27,6 +27,11 @@ from database.config import AsyncSessionLocal
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import notify_chats
+
+if TYPE_CHECKING:
+    # For the annotation only: the Drive helpers are imported inside the
+    # functions that call them, as they always were here.
+    from services.gdrive_service import DriveUpload
 
 # When the job runs, as (hour, minute) in Kyiv time. scheduler_service builds
 # its two CronTriggers from this, and the «Система» card reads it, so the panel
@@ -51,6 +56,18 @@ NO_KEY_REFUSAL = (
     "з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive "
     "у відкритому вигляді."
 )
+
+# The job's sentence when the dump could not reach Drive. Until «И-7a» it was
+# all anybody saw -- the cause (a revoked token, a folder nobody could find)
+# stayed in the log. Now the upload's own reason follows the colon, and
+# job_guard's Telegram alert and the card's `backup:last.error` carry it.
+UPLOAD_FAILED = "Дамп створено, але завантажити його на Google Диск не вдалося"
+
+
+def upload_failure(reason: str | None) -> str:
+    """«Дамп створено, але … не вдалося: <the reason>», or the bare sentence without one."""
+    return f"{UPLOAD_FAILED}: {reason}" if reason else f"{UPLOAD_FAILED}."
+
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 
@@ -296,8 +313,12 @@ async def _dump_database(parsed, dump_env: dict, dump_path: str) -> int:
 
 async def _encrypt_and_upload(
     dump_path: str, enc_path: str, file_name: str, dump_size: int, key: str
-):
-    """Seals the dump, destroys the plaintext, and streams the ciphertext to Drive."""
+) -> "DriveUpload":
+    """Seals the dump, destroys the plaintext, and streams the ciphertext to Drive.
+
+    Returns the upload's outcome: the link, or the reason there is none
+    («И-7a») -- the sentence `_backup_once` raises with.
+    """
     from core.backup_crypto import encrypt_file
     from services.gdrive_service import upload_backup_to_drive
 
@@ -364,7 +385,8 @@ async def _notify_backup_success(dump_size: int, link: str, verify_note: str, re
             msg += f"⚠️ {warning}\n"
         msg += f"{verify_note}\n🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
         if removed:
-            msg += f"\n\n🧹 Прибрано застарілих копій: {removed}"
+            # The trash, not a deletion («И-7a»): Google empties it after 30 days.
+            msg += f"\n\n🧹 Прибрано в кошик застарілих копій: {removed}"
 
         await notify_chats(chat_ids, msg)
 
@@ -551,9 +573,10 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
     try:
         # The key is passed down after the guard above, so the helper never
         # has to re-decide what a missing key means.
-        link = await _encrypt_and_upload(
+        upload = await _encrypt_and_upload(
             dump_path, enc_path, file_name, dump_size, BACKUP_ENCRYPTION_KEY
         )
+        link = upload.link
         outcome["link"] = link
 
         # Verified after the upload, deliberately. If the copy turns out not
@@ -577,7 +600,7 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
             Path(path).unlink(missing_ok=True)
 
     if not link:
-        raise RuntimeError("Дамп створено, але завантажити його на Google Диск не вдалося.")
+        raise RuntimeError(upload_failure(upload.reason))
 
     # Old copies are pruned only after the new one has uploaded successfully.
     removed = await asyncio.to_thread(

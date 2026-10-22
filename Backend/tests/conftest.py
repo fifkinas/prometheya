@@ -16,6 +16,7 @@ committing the outer transaction.
 import os
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -197,6 +198,31 @@ def no_ambient_quarantine(monkeypatch):
     that has nothing to do with the code. test_quarantine.py sets it per test.
     """
     monkeypatch.delenv("QUARANTINE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_outbound_drive(monkeypatch):
+    """Nothing reaches Google Drive during a test run («И-7a»).
+
+    The container mounts `Backend/secrets/` read-only at /app/secrets, and on
+    a developer's machine that folder holds real Drive credentials. Every test
+    therefore starts with both credential paths pointing at a folder that does
+    not exist, so the chooser answers «none» -- and `build` itself refuses, so a
+    test that planted a key and forgot to fake the client still gets no client
+    (the upload ends with «клієнт Google Диску не створено»), never Google. The
+    tests that need a credential plant their own under `tmp_path` and patch
+    `build` with a recorder (tests/test_gdrive_service.py).
+    """
+    from services import gdrive_service
+
+    nowhere = Path(__file__).resolve().parent / "no-such-drive-secrets"
+    monkeypatch.setattr(gdrive_service, "SA_FILE", nowhere / "service-account.json")
+    monkeypatch.setattr(gdrive_service, "TOKEN_FILE", nowhere / "token.json")
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test reached gdrive_service.build -- fake the Drive client")
+
+    monkeypatch.setattr(gdrive_service, "build", refuse)
 
 
 @pytest.fixture(autouse=True)

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
-import { directorApi, type BackupState } from '@/api/director.api';
+import { BackupStateSchema, directorApi, type BackupState } from '@/api/director.api';
 import { ToastProvider } from '@/components/ui';
 import BackupPanel from './BackupPanel';
 
@@ -27,6 +27,7 @@ const RULES = {
     keep_days: 30,
     keep_minimum: 7,
     key_set: true,
+    drive: { kind: 'oauth_token' as const, email: null, key_id: null },
 };
 
 const NO_KEY =
@@ -75,6 +76,11 @@ describe('BackupPanel («И-1»: four states, no spinner)', () => {
         expect(screen.getByText('За розкладом — щодня о 04:00 і 18:10.')).toBeInTheDocument();
         expect(
             screen.getByText('На Диску зберігається 30 днів, не менше 7 копій.'),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Старіші копії переносяться в кошик Диску — Google видаляє їх звідти через 30 днів.',
+            ),
         ).toBeInTheDocument();
     });
 
@@ -159,6 +165,72 @@ describe('BackupPanel («И-1»: four states, no spinner)', () => {
         expect(
             await screen.findByText('Створюється… за розкладом, почалося о 04:00'),
         ).toBeInTheDocument();
+    });
+});
+
+describe('the Drive identity («И-7a»): which credential the uploads use', () => {
+    it('the service account: its address and the first eight characters of its key', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(
+            state({
+                drive: {
+                    kind: 'service_account',
+                    email: 'prometheya-erp@plant-project.iam.gserviceaccount.com',
+                    key_id: '3f9a1c2e',
+                },
+            }),
+        );
+        renderPanel();
+
+        expect(
+            await screen.findByText(
+                'Google Диск: сервісний акаунт prometheya-erp@plant-project.iam.gserviceaccount.com, ключ …3f9a1c2e',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('the personal token: named as the legacy way', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(state({}));
+        renderPanel();
+
+        expect(
+            await screen.findByText('Google Диск: особистий токен (застарілий спосіб — див. И-7)'),
+        ).toBeInTheDocument();
+    });
+
+    it('no credential: said with what brings the uploads back', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(
+            state({ drive: { kind: 'none', email: null, key_id: null } }),
+        );
+        renderPanel();
+
+        expect(
+            await screen.findByText(
+                'Google Диск: облікових даних немає — копії на Диск не завантажаться, доки ключ не вставлено в секрет GDRIVE_SERVICE_ACCOUNT_JSON і не зроблено деплой.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('an account file that does not parse: no address is invented', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(
+            state({ drive: { kind: 'service_account', email: null, key_id: null } }),
+        );
+        renderPanel();
+
+        expect(
+            await screen.findByText(
+                'Google Диск: файл ключа сервісного акаунта не читається — вставте ключ у секрет GDRIVE_SERVICE_ACCOUNT_JSON заново і зробіть деплой.',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/сервісний акаунт null/)).not.toBeInTheDocument();
+    });
+
+    it('the schema refuses a kind the server does not send', () => {
+        const parsed = BackupStateSchema.safeParse({
+            ...state({}),
+            drive: { kind: 'oauth', email: null, key_id: null },
+        });
+        expect(parsed.success).toBe(false);
+        expect(BackupStateSchema.safeParse(state({})).success).toBe(true);
     });
 });
 

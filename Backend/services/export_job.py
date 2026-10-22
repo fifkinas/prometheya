@@ -473,8 +473,13 @@ async def _notify_export_result(
     superseded=False,
     skipped_reason=None,
     triggered_by=None,
+    drive_reason=None,
 ):
     """Tell management how the export went; attach the file if Drive failed.
+
+    `drive_reason` is the upload's own sentence when Drive refused («И-7a»):
+    a dead key or a folder nobody can find, named with its repair, on its own
+    line under «Помилка Google Drive!» -- before it, the cause was in the log.
 
     `chat_ids` gets «вивантажено»; `alarm_chat_ids` gets the two branches that
     could not put the file on Drive and therefore carry it themselves. They are
@@ -550,9 +555,14 @@ async def _notify_export_result(
         )
     else:
         output_buffer.seek(0)
+        keep_file = (
+            f"\nПричина: {escape_html(drive_reason)}\nТримай файл ⬇️"
+            if drive_reason
+            else " Тримай файл ⬇️"
+        )
         await notify_chats(
             alarm_chat_ids,
-            f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск. Тримай файл ⬇️{conflict_warn}\n{actor_line}",
+            f"{catchup_warn}⚠️ <b>Помилка Google Drive!</b>\n\nЗвіт за {target_date} сформовано, але не вдалося завантажити на диск.{keep_file}{conflict_warn}\n{actor_line}",
             document=(
                 file_name,
                 output_buffer.getvalue(),
@@ -723,6 +733,7 @@ async def execute_export_for_date(
                 superseded,
                 skipped_reason,
                 triggered_by,
+                drive_reason=report_upload.reason or worklog_upload.reason,
             )
             return True
 

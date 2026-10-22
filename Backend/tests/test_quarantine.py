@@ -147,44 +147,79 @@ async def test_telegram_sends_as_today_without_the_flag(not_quarantined, outboun
 # --- Google Drive --------------------------------------------------------------
 
 
+# A real-shaped folder id: the prune checks the id before anything else it does.
+DRIVE_FOLDER = "1AbCdEfGhIjKlMnOpQrStUv"
+
+
 @pytest.fixture
 def drive_never_built(monkeypatch):
-    """A refusal that came after `build` would already have read the token."""
+    """A refusal that came after `build` would already have read the key or the token."""
 
     def refuse(*_args, **_kwargs):
         raise AssertionError("the Drive client was built under QUARANTINE")
 
     monkeypatch.setattr(gdrive_service, "build", refuse)
     monkeypatch.setattr(gdrive_service.Credentials, "from_authorized_user_file", refuse)
+    monkeypatch.setattr(
+        gdrive_service.service_account.Credentials, "from_service_account_file", refuse
+    )
 
 
-@pytest.mark.parametrize(
+DRIVE_CALLS = pytest.mark.parametrize(
     "call",
     [
-        lambda: gdrive_service.upload_excel_to_drive(io.BytesIO(b"PK"), "zvit.xlsx", "folder"),
+        lambda: gdrive_service.upload_excel_to_drive(io.BytesIO(b"PK"), "zvit.xlsx", DRIVE_FOLDER),
         lambda: gdrive_service.mark_file_superseded("file-id", "zvit.xlsx"),
-        lambda: gdrive_service.upload_backup_to_drive(io.BytesIO(b"x"), "b.sql.enc", "folder"),
+        lambda: gdrive_service.upload_backup_to_drive(io.BytesIO(b"x"), "b.sql.enc", DRIVE_FOLDER),
         # Before its `try` on purpose: inside it the broad `except` would turn
-        # the refusal into «0 deleted» and the caller would log a success.
-        lambda: gdrive_service.prune_old_backups("folder"),
+        # the refusal into «0 removed» and the caller would log a success.
+        lambda: gdrive_service.prune_old_backups(DRIVE_FOLDER),
     ],
     ids=["upload_excel", "mark_superseded", "upload_backup", "prune"],
 )
+
+
+@DRIVE_CALLS
 def test_every_drive_call_is_refused_before_a_byte_leaves(quarantined, drive_never_built, call):
     with pytest.raises(QuarantineRefusalError, match="QUARANTINE"):
         call()
 
 
+@DRIVE_CALLS
+def test_a_planted_key_is_never_read_under_quarantine(
+    quarantined, drive_never_built, monkeypatch, tmp_path, call
+):
+    """«И-7a»: with the account's key in place the refusal still comes first."""
+    key = tmp_path / "service-account.json"
+    key.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(gdrive_service, "SA_FILE", key)
+
+    with pytest.raises(QuarantineRefusalError, match="QUARANTINE"):
+        call()
+
+
+def test_the_cards_drive_identity_answers_under_quarantine(
+    quarantined, drive_never_built, monkeypatch, tmp_path
+):
+    """identity() reads a file and reaches nothing, so the standby's card says what it holds."""
+    key = tmp_path / "service-account.json"
+    key.write_text('{"client_email": "backup@plant.iam.gserviceaccount.com"}', encoding="utf-8")
+    monkeypatch.setattr(gdrive_service, "SA_FILE", key)
+
+    assert gdrive_service.identity()["email"] == "backup@plant.iam.gserviceaccount.com"
+
+
 def test_the_refusal_is_a_runtime_error(quarantined, drive_never_built):
     """The design's word: callers that catch RuntimeError still stop."""
     with pytest.raises(RuntimeError):
-        gdrive_service.prune_old_backups("folder")
+        gdrive_service.prune_old_backups(DRIVE_FOLDER)
 
 
 def test_drive_is_reached_as_today_without_the_flag(not_quarantined, monkeypatch, tmp_path):
-    """No token on a test machine: the old early return, not the refusal."""
+    """No credential on a test machine: the old early return, not the refusal."""
+    monkeypatch.setattr(gdrive_service, "SA_FILE", tmp_path / "absent-key.json")
     monkeypatch.setattr(gdrive_service, "TOKEN_FILE", tmp_path / "absent.json")
-    assert gdrive_service.prune_old_backups("folder") == 0
+    assert gdrive_service.prune_old_backups(DRIVE_FOLDER) == 0
 
 
 # --- the watchdog ----------------------------------------------------------------
