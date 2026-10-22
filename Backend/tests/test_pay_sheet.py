@@ -20,8 +20,10 @@ from urllib.parse import unquote
 
 import openpyxl
 import pytest
+import pytest_asyncio
 from sqlalchemy import delete, select
 
+from api.routers.director import PAY_SHEET_VIEW_AS_REFUSAL
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -331,6 +333,48 @@ async def test_every_sheet_leaves_a_run_and_a_journal_line_but_not_on_the_run_li
     ).scalar_one()
     assert journal.action_type == "Оплати" and journal.admin_name == "Кадри Тест"
     assert all(listed["id"] != run.id for listed in await list_salary_runs(db))
+
+
+@pytest_asyncio.fixture
+async def fresh_redis_connections():
+    """The medicine `test_view_as.py` takes: the session and the mode live in
+    Redis, and a pooled connection must not outlive this test's event loop."""
+    from core.redis_client import redis_client
+
+    await redis_client.connection_pool.disconnect()
+    yield
+    await redis_client.connection_pool.disconnect()
+
+
+async def test_the_sheet_is_refused_under_view_as_and_leaves_no_trace(
+    client, db, make_worker, device_cookie, fresh_redis_connections
+):
+    """A programmer wearing HR's screen passes `EXPORT_SALARY` as HR; the run
+    row and the journal line would then name HR. The route refuses instead."""
+    actor = await make_worker("programmer", full_name="Петренко Петро")
+    hr = await make_worker("hr", full_name="Кадри Чужі")
+    foreman = await make_worker("sub_admin")
+    worker = await make_worker("worker", full_name="Під Наглядом")
+    await worked(db, foreman, worker, date(2019, 10, 1), 8)
+    headers = await device_cookie(actor)
+    entered = await client.post(f"/api/v1/admin/view-as/{hr.id}", headers=headers)
+    assert entered.status_code == 200, entered.text
+    worn = {"Cookie": f"{headers['Cookie']}; view_as={entered.cookies.get('view_as')}"}
+
+    res = await client.get(
+        SHEET_URL.format(worker.id),
+        params={"start_date": "2019-10-01", "end_date": "2019-10-31"},
+        headers=worn,
+    )
+
+    assert res.status_code == 403
+    assert res.json()["detail"] == PAY_SHEET_VIEW_AS_REFUSAL
+    runs = await db.execute(select(SalaryReportRun).where(SalaryReportRun.worker_id == worker.id))
+    assert runs.scalars().all() == []
+    journal = await db.execute(
+        select(AdminActionLog).where(AdminActionLog.description.like("Відомість за період для%"))
+    )
+    assert journal.scalars().all() == []
 
 
 async def test_a_deleted_person_has_no_sheet_and_his_day_stays_in_the_day_book(

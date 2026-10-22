@@ -812,6 +812,15 @@ PERIOD_TOO_LONG = (
     "або вивантажте кілька файлів"
 )
 
+# The sheet is a GET, and the view-as mode lets every GET through as the
+# viewed person: without this, the run row and the «Оплати» journal line would
+# name that person as the one who took somebody's pay home. Refused exactly as
+# `download_backup` refuses, in the same words shaped for this button.
+PAY_SHEET_VIEW_AS_REFUSAL = (
+    "Відомість не завантажують у режимі перегляду очима іншого. "
+    "Вийдіть із режиму і натисніть «Відомість за період» ще раз."
+)
+
 
 def _bounded_period(start_date: date, end_date: date) -> None:
     """Refuse a reversed period (422) and one past the cap (413, invariant 20)."""
@@ -826,6 +835,7 @@ async def export_worker_pay_sheet(
     worker_id: int,
     start_date: date,
     end_date: date,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     # The workbook's own door (decision 4): whoever may read what everybody
     # earns may read it day by day for one person, and a foreman may do neither.
@@ -836,8 +846,11 @@ async def export_worker_pay_sheet(
     Priced live by `Pricing.rate_for`, as the workbook prices it, rounded per
     day; a receipt that froze another rate is shown beside the live one. Every
     sheet leaves a `salary_report_runs` row with the person on it and a line in
-    «Оплати» of the journal — after the workbook is built.
+    «Оплати» of the journal — after the workbook is built. Refused under
+    view-as, where both would name the viewed person instead of the actor.
     """
+    if viewing_as_of(request) is not None:
+        raise HTTPException(status_code=403, detail=PAY_SHEET_VIEW_AS_REFUSAL)
     _bounded_period(start_date, end_date)
     worker = await db.get(Worker, worker_id)
     if worker is None:

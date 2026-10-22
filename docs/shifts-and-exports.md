@@ -305,6 +305,15 @@ hand. Both are bounded at **92 days**: past that the server answers 413
   період для {ПІБ}: {a}–{b}» under «Оплати». The run list in «Оплати»
   (`list_salary_runs`) reads only `worker_id IS NULL` — the plant's workbook
   runs — so a hundred person sheets never push the last payroll off the list.
+- **Not under view-as.** The sheet is a GET, and the view-as mode lets every GET
+  through as the viewed person, so the run row and the journal line would name
+  that person instead of the one looking. The route refuses first, as
+  `download_backup` does: 403 `PAY_SHEET_VIEW_AS_REFUSAL`,
+  «Відомість не завантажують у режимі перегляду очима іншого…»,
+  no run, no journal line. The
+  day-book writes neither and is left as the one-day exports behave (no
+  refusal). The all-people workbook still records its run under the viewed
+  person in that mode — a gap older than «Ж-6», not closed here.
 - **«Явка і виробіток» for a period** — `GET /director/export/day-book?start_date&end_date`
   (`DOWNLOAD_EXCEL`, the right of the one-day downloads it concatenates). Two
   sheets, «Явка» and «Виробіток», with «Дата» in front; each day goes through
