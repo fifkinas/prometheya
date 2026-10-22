@@ -1,7 +1,7 @@
 # Direct dependencies only — the human-edited file.
 #
 # requirements.txt is GENERATED from this one and must not be hand-edited:
-#   uv pip compile requirements.in -o requirements.txt --universal --python-version 3.11 --override overrides.txt
+#   uv pip compile requirements.in -o requirements.txt --universal --python-version 3.11
 # (constrain with the production freeze when the goal is "pin, don't upgrade").
 # The Dockerfile and CI keep consuming requirements.txt with plain pip — the
 # deploy host never needs uv.
@@ -83,4 +83,4 @@ openpyxl>=3.1.0
 # It is the expensive line in this file — onnxruntime and its friends add
 # ~400 MB to the backend image — and it buys the one thing the owner asked for
 # that nothing else in the stack can do (25.08.2026).
-rembg[cpu]>=2.0.57
+rembg[cpu]>=2.0.86

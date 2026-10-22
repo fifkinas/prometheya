@@ -81,12 +81,8 @@ ENV PYTHONPATH=/app
 
 # Dependencies first, so a code change does not rebuild this layer
 COPY requirements.txt .
-# --no-deps: requirements.txt is a complete universal freeze (uv resolved it,
-# markers included), but rembg's metadata still says `pillow<13` while the
-# freeze carries pillow 13.0.0 through Backend/overrides.txt, so pip's own
-# resolver would refuse the set. --no-deps installs exactly the freeze. Revert
-# the day rembg allows pillow 13 — overrides.txt says when.
-RUN pip install --no-cache-dir --no-deps -r requirements.txt
+# rembg 2.0.86 (21.10.2026) declares pillow<14; the override and --no-deps of 22.10.2026 are gone.
+RUN pip install --no-cache-dir -r requirements.txt
 
 # The background-removal weights, downloaded ONCE, here, into the image.
 #

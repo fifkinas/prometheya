@@ -6,12 +6,12 @@ texture embedded in an uploaded GLB — passes this tuple as `formats=`, and
 Pillow then tries only those plugins and raises `UnidentifiedImageError` for
 anything else, before any other decoder sees a byte.
 
-Why a whitelist rather than "whatever Pillow can read": Pillow 12.3.0 carries
-eight open advisories in its TIFF, GIF, PDF and morphology code, and the only
-release that fixes them (13.0.0) is refused by the resolver because `rembg`
-(the background cut-out in `services/photo_service.py`) pins `pillow<13`. CI's
-pip-audit ignores those ids, and this tuple is what makes ignoring them honest:
-the vulnerable decoders are never reached from a request. It is also simply
+Why a whitelist rather than "whatever Pillow can read": Pillow 12.3.0 carried
+eight open advisories in its TIFF, GIF, PDF and morphology code, fixed only in
+13.0.0, which `rembg` (the background cut-out in `services/photo_service.py`)
+refused until 2.0.86 (pillow is on 13.0.0 since 22.10.2026). While CI's
+pip-audit ignored those ids, this tuple is what made ignoring them honest, and
+it stays: the decoders a request never needs are never reached from one. It is also simply
 what the plant accepts — the photo refusal has always named these three:
 «Підійде JPEG, PNG або WebP»
 — and glTF allows image/png, image/jpeg and (via EXT_texture_webp) image/webp.

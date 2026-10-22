@@ -37,9 +37,8 @@ pg_dump --version
 ls /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 
 step "Install dependencies"
-# --no-deps: the freeze is complete, and rembg's metadata still says pillow<13
-# against the 13.0.0 Backend/overrides.txt puts in it (the file says when it goes).
-pip install -q --root-user-action=ignore --no-deps -r Backend/requirements-dev.txt
+# rembg 2.0.86 (21.10.2026) declares pillow<14; the override and --no-deps of 22.10.2026 are gone.
+pip install -q --root-user-action=ignore -r Backend/requirements-dev.txt
 
 step "Wait for postgres and redis"
 python - <<'PY'
@@ -95,20 +94,17 @@ python scripts/check_db_roles.py
 # edit(), and gTTS 2.5.4 pins click<8.2 while the fix is 8.3.3. Remove the flag
 # the day gTTS relaxes that pin (the full note was in pr.yml until 17.10.2026).
 #
-# pillow is on 13.0.0 through Backend/overrides.txt (rembg still declares
-# pillow<13), so the fifteen pillow 12.3.0 ids that were ignored here on
-# 21–22.10.2026 are gone with it. --no-deps --disable-pip because the freeze is
-# complete: --no-deps alone still dry-runs `pip install -r` and dies on rembg's `<13`.
+# rembg 2.0.86 (21.10.2026) declares pillow<14; the override and --no-deps --disable-pip of 22.10.2026 are gone.
 pip install -q --root-user-action=ignore pip-audit
 AUDIT_IGNORES=(
     --ignore-vuln PYSEC-2026-2132
 )
 if [ "${CI_STRICT:-1}" = "1" ]; then
     step "pip-audit (blocking)"
-    pip-audit -r Backend/requirements.txt --no-deps --disable-pip "${AUDIT_IGNORES[@]}"
+    pip-audit -r Backend/requirements.txt "${AUDIT_IGNORES[@]}"
 else
     step "pip-audit (advisory)"
-    pip-audit -r Backend/requirements.txt --no-deps --disable-pip "${AUDIT_IGNORES[@]}" || echo "pip-audit reported findings (advisory on main)"
+    pip-audit -r Backend/requirements.txt "${AUDIT_IGNORES[@]}" || echo "pip-audit reported findings (advisory on main)"
 fi
 
 step "backend gate passed"

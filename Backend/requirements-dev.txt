@@ -1,5 +1,5 @@
 # GENERATED from requirements-dev.in — do not hand-edit.
-# Regenerate: uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.11 --no-header --no-annotate -c requirements.txt --override overrides.txt
+# Regenerate: uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.11 --no-header --no-annotate -c requirements.txt
 # Test-only dependencies never reach the production image: the Dockerfile
 # installs requirements.txt and nothing else.
 # What DOES have to reach here is everything requirements.txt carries: CI installs
@@ -92,7 +92,7 @@ python-multipart==0.0.32
 qrcode==8.2
 redis==8.1.0
 referencing==0.37.0
-rembg==2.0.81
+rembg==2.0.86
 requests==2.34.2
 requests-oauthlib==2.0.0
 rpds-py==2026.6.3
