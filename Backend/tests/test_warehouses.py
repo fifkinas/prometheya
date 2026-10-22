@@ -918,6 +918,174 @@ class TestTheFile:
         assert "забагато для одного файлу" in res.json()["detail"]
 
 
+# --- hidden people and the stealth gate ------------------------------------------
+
+
+@pytest.fixture
+async def below_the_gate(make_worker):
+    """A foreman handed MANAGE_WAREHOUSE personally: he moves stock, but his
+    rank is below the stealth switches, so hidden people stay hidden from him."""
+    return await make_worker(
+        "sub_admin",
+        full_name=f"Бригадир {uuid.uuid4().hex[:4]}",
+        granted_permissions=["manage_warehouse"],
+    )
+
+
+async def a_hidden_row(db, make_worker) -> tuple[Material, str, str]:
+    """A movement a hidden person recorded and another hidden person received."""
+    material = await a_material(db)
+    recorder = await make_worker(
+        "shift_lead", full_name=f"Тінь {uuid.uuid4().hex[:6]}", is_hidden=True
+    )
+    taker = await make_worker(
+        "worker", full_name=f"Невидимий {uuid.uuid4().hex[:6]}", is_hidden=True
+    )
+    db.add(
+        MaterialTransaction(
+            material_id=material.id,
+            warehouse_id=await default_warehouse_id(db),
+            amount=Decimal("-1"),
+            tx_type="OUT",
+            actor_id=recorder.id,
+            actor_name=recorder.full_name,
+            counterparty_id=taker.id,
+            counterparty_name=taker.full_name,
+            comment=f"Видано: {taker.full_name}",
+        )
+    )
+    await db.flush()
+    return material, recorder.full_name, taker.full_name
+
+
+class TestHiddenPeople:
+    """Security finding on «Ж-4a»: the ledger named hidden people to every reader.
+
+    Below the stealth gate (`has_supervisor_authority`) a hidden person is
+    «приховано» without an id on «Рухи», in the file and as a keeper, and
+    naming one on a movement is the 404 a missing id is.
+    """
+
+    async def test_a_hidden_counterparty_is_a_missing_one_below_the_gate(
+        self, client, db, auth_cookie, make_worker, keeper, below_the_gate
+    ):
+        material = await a_material(db, "5")
+        hidden = await make_worker("worker", is_hidden=True)
+
+        def issue(person_id: int) -> dict:
+            return {
+                "material_id": material.id,
+                "amount": 1,
+                "tx_type": "OUT",
+                "counterparty_id": person_id,
+            }
+
+        refused = await client.post(TX, json=issue(hidden.id), headers=auth_cookie(below_the_gate))
+        missing = await client.post(TX, json=issue(987654321), headers=auth_cookie(below_the_gate))
+        allowed = await client.post(TX, json=issue(hidden.id), headers=auth_cookie(keeper))
+
+        assert refused.status_code == 404
+        assert refused.json() == missing.json()
+        assert refused.json()["detail"] == warehouse_service.NO_PERSON
+        assert allowed.status_code == 200, allowed.text
+        assert await total(db, material.id) == Decimal("4")
+
+    async def test_the_history_masks_hidden_names_below_the_gate(
+        self, client, db, auth_cookie, make_worker, keeper
+    ):
+        material, recorder, taker = await a_hidden_row(db, make_worker)
+        foreman = await make_worker("sub_admin")
+
+        def the_row(res) -> dict:
+            assert res.status_code == 200, res.text
+            [row] = [r for r in res.json()["rows"] if r["material"]["id"] == material.id]
+            return row
+
+        masked = the_row(
+            await client.get(
+                HISTORY, params={"material_id": material.id}, headers=auth_cookie(foreman)
+            )
+        )
+        shown = the_row(
+            await client.get(
+                HISTORY, params={"material_id": material.id}, headers=auth_cookie(keeper)
+            )
+        )
+
+        assert masked["actor"] == {"id": None, "name": "приховано"}
+        assert masked["counterparty"] == {"id": None, "name": "приховано"}
+        assert masked["comment"] == "Видано: приховано"
+        assert recorder not in str(masked) and taker not in str(masked)
+        assert shown["actor"]["name"] == recorder
+        assert shown["counterparty"]["name"] == taker
+        assert shown["comment"] == f"Видано: {taker}"
+
+    async def test_the_file_masks_hidden_names_below_the_gate(
+        self, client, db, auth_cookie, make_worker, keeper
+    ):
+        material, recorder, taker = await a_hidden_row(db, make_worker)
+        foreman = await make_worker("sub_admin")
+        day = today_kyiv().isoformat()
+
+        def the_line(res) -> tuple:
+            assert res.status_code == 200, res.text
+            [line] = [r for r in sheets(res.content)["Рухи"][3:] if r[3] == material.name]
+            return line
+
+        params = {"date_from": day, "date_to": day}
+        masked = the_line(await client.get(EXPORT, params=params, headers=auth_cookie(foreman)))
+        shown = the_line(await client.get(EXPORT, params=params, headers=auth_cookie(keeper)))
+
+        assert masked[8:11] == ("приховано", "приховано", "Видано: приховано")
+        assert shown[8:11] == (recorder, taker, f"Видано: {taker}")
+
+    async def test_a_hidden_keeper_is_masked_and_cannot_be_named_below_the_gate(
+        self, client, db, auth_cookie, make_worker, keeper, below_the_gate
+    ):
+        hidden = await make_worker(
+            "worker", full_name=f"Комірник-тінь {uuid.uuid4().hex[:6]}", is_hidden=True
+        )
+        row = await a_warehouse(db)
+        foreman = await make_worker("sub_admin")
+
+        refused = await client.put(
+            f"{WAREHOUSES}/{row.id}",
+            json={"keeper_worker_id": hidden.id},
+            headers=auth_cookie(below_the_gate),
+        )
+        named = await client.put(
+            f"{WAREHOUSES}/{row.id}",
+            json={"keeper_worker_id": hidden.id},
+            headers=auth_cookie(keeper),
+        )
+
+        def the_warehouse(res) -> dict:
+            assert res.status_code == 200, res.text
+            [view] = [w for w in res.json()["data"] if w["id"] == row.id]
+            return view
+
+        masked = the_warehouse(await client.get(WAREHOUSES, headers=auth_cookie(foreman)))
+        shown = the_warehouse(await client.get(WAREHOUSES, headers=auth_cookie(keeper)))
+
+        assert refused.status_code == 404
+        assert refused.json()["detail"] == warehouse_service.NO_PERSON
+        assert named.status_code == 200, named.text
+        assert named.json()["data"]["keeper_name"] == hidden.full_name
+        assert (masked["keeper_worker_id"], masked["keeper_name"]) == (None, "приховано")
+        assert (shown["keeper_worker_id"], shown["keeper_name"]) == (hidden.id, hidden.full_name)
+
+    async def test_the_picker_lists_nobody_hidden(
+        self, client, db, auth_cookie, make_worker, keeper
+    ):
+        hidden = await make_worker("worker", is_hidden=True)
+        seen = await make_worker("worker")
+
+        res = await client.get(PEOPLE, headers=auth_cookie(keeper))
+
+        ids = {p["id"] for p in res.json()["data"]}
+        assert seen.id in ids and hidden.id not in ids
+
+
 # --- the gate ---------------------------------------------------------------------
 
 

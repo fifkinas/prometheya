@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import NotFoundError, ValidationError
 from core.timeutils import now_kyiv, to_kyiv
-from database.models import Material, MaterialStock, Warehouse
+from database.models import Material, MaterialStock, Warehouse, Worker
 from services import warehouse_service
 from services.admin_reports import MAX_EXPORT_ROWS
 from services.excel_service import SAFE_STRINGS
@@ -100,9 +100,18 @@ def file_name(export: Export) -> str:
 
 
 async def collect(
-    db: AsyncSession, date_from: str | None, date_to: str | None, warehouse_id: int | None
+    db: AsyncSession,
+    date_from: str | None,
+    date_to: str | None,
+    warehouse_id: int | None,
+    *,
+    viewer: Worker,
 ) -> Export:
-    """Refuse first (422 / 413), then read the shelves and the period's rows."""
+    """Refuse first (422 / 413), then read the shelves and the period's rows.
+
+    «Рухи» masks hidden people for a viewer below the stealth gate exactly as
+    the screen does — the file is the same read in another shape.
+    """
     start, end = warehouse_service.parse_day(date_from), warehouse_service.parse_day(date_to)
     if start is None or end is None:
         raise ValidationError(NEED_BOTH_DAYS)
@@ -154,7 +163,12 @@ async def collect(
         for material in (await db.execute(select(Material).order_by(Material.name))).scalars()
     ]
     moves = await warehouse_service.ledger_rows(
-        db, where, MAX_EXPORT_ROWS, newest_first=False, with_media=False
+        db,
+        where,
+        MAX_EXPORT_ROWS,
+        newest_first=False,
+        with_media=False,
+        sees_hidden=warehouse_service.sees_hidden(viewer),
     )
     return Export(start, end, now_kyiv(), scope, warehouses, stock, moves)
 
@@ -257,7 +271,12 @@ def build(export: Export) -> io.BytesIO:
 
 
 async def workbook(
-    db: AsyncSession, date_from: str | None, date_to: str | None, warehouse_id: int | None
+    db: AsyncSession,
+    date_from: str | None,
+    date_to: str | None,
+    warehouse_id: int | None,
+    *,
+    viewer: Worker,
 ) -> tuple[io.BytesIO, str]:
-    export = await collect(db, date_from, date_to, warehouse_id)
+    export = await collect(db, date_from, date_to, warehouse_id, viewer=viewer)
     return await asyncio.to_thread(build, export), file_name(export)

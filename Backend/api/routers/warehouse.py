@@ -117,7 +117,10 @@ async def get_warehouses(
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
 ):
     """Every warehouse, switched-off ones too — the columns of «Залишки»."""
-    return {"status": "success", "data": await warehouse_service.list_warehouses(db)}
+    return {
+        "status": "success",
+        "data": await warehouse_service.list_warehouses(db, current_user),
+    }
 
 
 @router.post("/warehouses")
@@ -177,6 +180,7 @@ async def get_warehouse_transactions(
         date_from=date_from,
         date_to=date_to,
         limit=limit,
+        viewer=current_user,
     )
 
 
@@ -189,7 +193,9 @@ async def export_warehouse(
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
 ) -> StreamingResponse:
     """«Excel за період»: «Залишки» and «Рухи» in one file."""
-    output, name = await warehouse_export.workbook(db, date_from, date_to, warehouse_id)
+    output, name = await warehouse_export.workbook(
+        db, date_from, date_to, warehouse_id, viewer=current_user
+    )
     return StreamingResponse(
         output,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

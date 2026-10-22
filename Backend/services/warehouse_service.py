@@ -40,6 +40,7 @@ from database.models import (
     Worker,
 )
 from services import catalog_media_service, warehouse_ledger
+from services.admin_authority import has_supervisor_authority
 from services.notification_prefs import filter_chat_ids
 from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 from services.telegram_service import send_warehouse_confirmation
@@ -56,6 +57,10 @@ JOURNAL_ACTION = "Склад"
 RETURN_NEEDS_PERSON = "Вкажіть, хто повертає"
 NO_PERSON = "Людину не знайдено — оновіть список і оберіть її ще раз"
 PERSON_ARCHIVED = "{name} в архіві — оберіть того, хто працює зараз"
+# What stands in for a hidden person's name for a viewer below the stealth
+# gate. The repo has no mask for a hidden NAME (lists simply omit hidden
+# people), and a ledger cannot omit the row, so the word says what happened.
+HIDDEN_NAME = "приховано"
 BAD_DAY = "Дата «{value}» не розпізнана — оберіть її в календарі"
 BAD_PERIOD = "Початок періоду пізніше за його кінець"
 TOO_LONG = "Період не більше 92 днів"
@@ -187,12 +192,28 @@ def _constraint_of(error: IntegrityError) -> str:
     return getattr(getattr(error.orig, "diag", None), "constraint_name", None) or ""
 
 
-async def _person(db: AsyncSession, worker_id: int | None) -> Worker | None:
-    """The counterparty a storekeeper picked: somebody who exists and works here."""
+def sees_hidden(viewer: Worker | None) -> bool:
+    """The stealth gate: whether this viewer may see who is hidden.
+
+    The rank the stealth switches open at (`has_supervisor_authority`,
+    «Керівник зміни» and up) — «the papers follow the switches», as the
+    leaderboard puts it. Anybody below reads a hidden person's name as
+    «приховано» and cannot name them on a movement.
+    """
+    return viewer is not None and has_supervisor_authority(viewer)
+
+
+async def _person(db: AsyncSession, worker_id: int | None, *, viewer: Worker) -> Worker | None:
+    """The counterparty or keeper a storekeeper picked: somebody who exists and works here.
+
+    A hidden person is answered to a viewer below the stealth gate exactly as
+    a missing id is — the same 404 and sentence — so the refusal never
+    confirms that the id belongs to somebody.
+    """
     if worker_id is None:
         return None
     person = await db.get(Worker, worker_id)
-    if person is None:
+    if person is None or (person.is_hidden is True and not sees_hidden(viewer)):
         raise NotFoundError(NO_PERSON)
     if person.archived_at is not None:
         raise ValidationError(PERSON_ARCHIVED.format(name=person.full_name))
@@ -251,7 +272,7 @@ async def process_transaction(
         counterparty_id = data.target_foreman_id
     if data.tx_type == "RETURN" and counterparty_id is None:
         raise ValidationError(RETURN_NEEDS_PERSON)
-    counterparty = await _person(db, counterparty_id)
+    counterparty = await _person(db, counterparty_id, viewer=actor)
     warehouse = await warehouse_ledger.usable_warehouse(db, data.warehouse_id)
 
     # The sign is decided by the server from the operation type, not by the client.
@@ -349,25 +370,47 @@ async def record_transfer(db: AsyncSession, data: TransferCreate, actor: Worker)
 # --------------------------------------------------------------------------
 
 
-def warehouse_view(row: Warehouse) -> dict[str, Any]:
+def warehouse_view(row: Warehouse, *, keeper_hidden: bool, sees_hidden: bool) -> dict[str, Any]:
+    """One warehouse for the screen; a hidden keeper is masked below the stealth gate.
+
+    `keeper_hidden` is the keeper's flag read now, by id — never inferred from
+    the denormalised name, which outlives the person.
+    """
+    masked = keeper_hidden and not sees_hidden
     return {
         "id": row.id,
         "name": row.name,
         "is_default": row.is_default,
         "is_active": row.is_active,
-        "keeper_worker_id": row.keeper_worker_id,
-        "keeper_name": row.keeper_name,
+        "keeper_worker_id": None if masked else row.keeper_worker_id,
+        "keeper_name": HIDDEN_NAME if masked else row.keeper_name,
         "created_at": row.created_at.isoformat() if row.created_at else None,
     }
 
 
-async def list_warehouses(db: AsyncSession) -> list[dict[str, Any]]:
+async def list_warehouses(db: AsyncSession, viewer: Worker) -> list[dict[str, Any]]:
     """Every warehouse, switched-off ones too, in the order they were added —
     the order of the columns on «Залишки»."""
     rows = await db.execute(
-        select(Warehouse).order_by(Warehouse.id).execution_options(populate_existing=True)
+        select(Warehouse, Worker.is_hidden)
+        .outerjoin(Worker, Worker.id == Warehouse.keeper_worker_id)
+        .order_by(Warehouse.id)
+        .execution_options(populate_existing=True)
     )
-    return [warehouse_view(row) for row in rows.scalars().all()]
+    sees = sees_hidden(viewer)
+    return [
+        warehouse_view(row, keeper_hidden=hidden is True, sees_hidden=sees)
+        for row, hidden in rows.all()
+    ]
+
+
+async def _keeper_view(db: AsyncSession, row: Warehouse, viewer: Worker) -> dict[str, Any]:
+    hidden = (
+        row.keeper_worker_id is not None
+        and await db.scalar(select(Worker.is_hidden).where(Worker.id == row.keeper_worker_id))
+        is True
+    )
+    return warehouse_view(row, keeper_hidden=hidden, sees_hidden=sees_hidden(viewer))
 
 
 def _journal(actor: Worker, text: str) -> AdminActionLog:
@@ -377,7 +420,7 @@ def _journal(actor: Worker, text: str) -> AdminActionLog:
 
 
 async def create_warehouse(db: AsyncSession, data: WarehouseCreate, actor: Worker) -> dict:
-    keeper = await _person(db, data.keeper_worker_id)
+    keeper = await _person(db, data.keeper_worker_id, viewer=actor)
     row = Warehouse(
         name=data.name,
         is_default=False,
@@ -394,7 +437,7 @@ async def create_warehouse(db: AsyncSession, data: WarehouseCreate, actor: Worke
     db.add(_journal(actor, text))
     await db.commit()
     await db.refresh(row)
-    return warehouse_view(row)
+    return await _keeper_view(db, row, actor)
 
 
 async def update_warehouse(
@@ -421,7 +464,7 @@ async def update_warehouse(
         lines.append(f"Склад «{old_name}» перейменовано на «{data.name}»")
 
     if "keeper_worker_id" in sent and data.keeper_worker_id != row.keeper_worker_id:
-        keeper = await _person(db, data.keeper_worker_id)
+        keeper = await _person(db, data.keeper_worker_id, viewer=actor)
         row.keeper_worker_id = keeper.id if keeper else None
         row.keeper_name = keeper.full_name if keeper else None
         lines.append(
@@ -478,7 +521,7 @@ async def update_warehouse(
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
-    return warehouse_view(fresh)
+    return await _keeper_view(db, fresh, actor)
 
 
 async def warehouse_people(db: AsyncSession) -> list[dict[str, Any]]:
@@ -569,13 +612,23 @@ async def ledger_rows(
     *,
     newest_first: bool = True,
     with_media: bool = True,
+    sees_hidden: bool = False,
 ) -> list[dict[str, Any]]:
     """The rows (newest first for the screen), each with what a person needs to read it.
 
     A transfer leg names both warehouses: its own (where the shelf moved) and
     the other leg's, read by `transfer_group` in one more query. The file
     reads them oldest first and without the pictures' cache keys.
+
+    Below the stealth gate (`sees_hidden` False — the default, so a caller
+    that forgets it leaks nothing) a hidden recorder or counterparty is
+    «приховано» without an id, and their name is cut out of the comment too
+    (the foreman book writes «бригадир: {name}» there). Hidden is read now,
+    by `outerjoin(Worker)` on the ids (invariant 3): a deleted person keeps
+    the name the row stored.
     """
+    actor_w = aliased(Worker)
+    party_w = aliased(Worker)
     order = (
         (MaterialTransaction.timestamp.desc(), MaterialTransaction.id.desc())
         if newest_first
@@ -583,16 +636,25 @@ async def ledger_rows(
     )
     rows = (
         await db.execute(
-            select(MaterialTransaction, Material, Warehouse, BatteryUnit.serial)
+            select(
+                MaterialTransaction,
+                Material,
+                Warehouse,
+                BatteryUnit.serial,
+                actor_w.is_hidden,
+                party_w.is_hidden,
+            )
             .outerjoin(Material, Material.id == MaterialTransaction.material_id)
             .join(Warehouse, Warehouse.id == MaterialTransaction.warehouse_id)
             .outerjoin(BatteryUnit, BatteryUnit.id == MaterialTransaction.unit_id)
+            .outerjoin(actor_w, actor_w.id == MaterialTransaction.actor_id)
+            .outerjoin(party_w, party_w.id == MaterialTransaction.counterparty_id)
             .where(*where)
             .order_by(*order)
             .limit(limit)
         )
     ).all()
-    groups = {tx.transfer_group for tx, _, _, _ in rows if tx.transfer_group is not None}
+    groups = {row[0].transfer_group for row in rows if row[0].transfer_group is not None}
     partner: dict[tuple[Any, int], tuple[int, str]] = {}
     if groups:
         other = aliased(Warehouse)
@@ -611,7 +673,7 @@ async def ledger_rows(
             partner[(group, tx_id)] = (w_id, w_name)
     versions = (
         await catalog_media_service.versions_for(
-            db, "material", sorted({m.id for _, m, _, _ in rows if m is not None})
+            db, "material", sorted({row[1].id for row in rows if row[1] is not None})
         )
         if with_media
         else {}
@@ -620,7 +682,13 @@ async def ledger_rows(
     for (group, tx_id), (w_id, w_name) in partner.items():
         legs.setdefault(group, []).append((tx_id, w_id, w_name))
     out: list[dict[str, Any]] = []
-    for tx, material, warehouse, serial in rows:
+    for tx, material, warehouse, serial, actor_hidden, party_hidden in rows:
+        hide_actor = actor_hidden is True and not sees_hidden
+        hide_party = party_hidden is True and not sees_hidden
+        comment = tx.comment
+        for hidden, name in ((hide_actor, tx.actor_name), (hide_party, tx.counterparty_name)):
+            if hidden and comment and name:
+                comment = comment.replace(name, HIDDEN_NAME)
         other_leg = next(
             (
                 (w_id, w_name)
@@ -651,13 +719,19 @@ async def ledger_rows(
                 "amount": _number(tx.amount),
                 "warehouse": {"id": warehouse.id, "name": warehouse.name},
                 "transfer": transfer,
-                "actor": {"id": tx.actor_id, "name": tx.actor_name},
-                "counterparty": (
-                    {"id": tx.counterparty_id, "name": tx.counterparty_name}
-                    if tx.counterparty_name
-                    else None
+                "actor": (
+                    {"id": None, "name": HIDDEN_NAME}
+                    if hide_actor
+                    else {"id": tx.actor_id, "name": tx.actor_name}
                 ),
-                "comment": tx.comment,
+                "counterparty": (
+                    None
+                    if not tx.counterparty_name
+                    else {"id": None, "name": HIDDEN_NAME}
+                    if hide_party
+                    else {"id": tx.counterparty_id, "name": tx.counterparty_name}
+                ),
+                "comment": comment,
                 "order_id": tx.order_id,
                 "unit_serial": serial,
             }
@@ -674,6 +748,7 @@ async def history(
     date_from: str | None,
     date_to: str | None,
     limit: int | None,
+    viewer: Worker,
 ) -> dict[str, Any]:
     """`GET /director/warehouse/transactions` — the page and the count behind it."""
     if tx_type is not None and tx_type not in warehouse_ledger.TX_TYPES:
@@ -686,7 +761,7 @@ async def history(
         "date_to": end.isoformat(),
         "total": await count_ledger(db, where),
         "limit": size,
-        "rows": await ledger_rows(db, where, size),
+        "rows": await ledger_rows(db, where, size, sees_hidden=sees_hidden(viewer)),
     }
 
 
