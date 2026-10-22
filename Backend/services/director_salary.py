@@ -403,9 +403,16 @@ async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
 
     A run made since «Щ» carries `pricing_note` (the stamp's sentence) and no
     pair; an older one carries its pair and the high-rate codes.
+
+    The plant's workbooks only: a per-person pay sheet («Ж-6») writes a run
+    with its person on it, and its totals beside the plant's would read as a
+    payroll that cost one person's month.
     """
     res = await db.execute(
-        select(SalaryReportRun).order_by(desc(SalaryReportRun.generated_at)).limit(limit)
+        select(SalaryReportRun)
+        .where(SalaryReportRun.worker_id.is_(None))
+        .order_by(desc(SalaryReportRun.generated_at))
+        .limit(limit)
     )
     return [
         {

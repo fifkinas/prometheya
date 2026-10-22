@@ -3040,6 +3040,16 @@ class SalaryReportRun(Base):
     )
     generated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
+    # «Ж-6» (`b3e8d1f4a627`): the person a per-person pay sheet was made for.
+    # NULL on every plant workbook run — the run list in «Оплати» reads only
+    # those. SET NULL for the reason `generated_by_id` gives above.
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_salary_report_runs_worker_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     # Numeric, like every other money column here: these two multiply into
     # wages, and a float that arrived as 150.10 does not stay 150.10. NULL on a
     # run made since «Щ»: the rates are a list, and `pricing_note` says what

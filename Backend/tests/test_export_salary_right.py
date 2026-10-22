@@ -67,6 +67,23 @@ async def test_the_run_history_sits_behind_the_same_right(client, make_worker, a
     assert allowed.json()["data"] == []
 
 
+async def test_one_persons_pay_sheet_sits_behind_the_same_right(client, make_worker, auth_cookie):
+    """«Ж-6», decision 4: one person's days and rates are the workbook's row
+    taken apart — the same door, never one gate looser. Past the gate an empty
+    period answers 404, never 403."""
+    foreman = await make_worker(role="sub_admin")
+    hr = await make_worker(role="hr")
+    worker = await make_worker(role="worker")
+    url = f"/api/v1/director/export/salary/worker/{worker.id}"
+    params = {"start_date": "2019-08-01", "end_date": "2019-08-31"}
+
+    refused = await client.get(url, params=params, headers=auth_cookie(foreman))
+    allowed = await client.get(url, params=params, headers=auth_cookie(hr))
+
+    assert refused.status_code == 403, refused.text
+    assert allowed.status_code != 403, allowed.text
+
+
 # --- the action journal (L-1) ------------------------------------------------
 
 

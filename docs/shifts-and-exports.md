@@ -271,6 +271,56 @@ The consequences worth knowing:
 
 `tests/test_payments.py`, `tests/test_salary_report.py`, `tests/test_pay_rates.py`.
 
+## Period exports: one person's sheet and the day-book («Ж-6», 22.10.2026)
+
+Two downloads cover a period where the office used to glue days together by
+hand. Both are bounded at **92 days**: past that the server answers 413
+«Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька
+файлів», and a start after the end is a 422 (`_bounded_period` in
+`api/routers/director.py`, invariant 20).
+
+- **One person's pay sheet** — `GET /director/export/salary/worker/{id}?start_date&end_date`
+  (`EXPORT_SALARY`, the payroll workbook's right; a foreman gets 403). The file
+  is «Зарплата_{Прізвище}_{start}_{end}.xlsx» through `content_disposition()`,
+  one sheet «Працівник»: a title block (the name, the post today with «в
+  архіві» when archived, the period, who made it and when), then one line per
+  worked day — «Дата», «Посада», «Год», «Ставка, ₴/год», «Зароблено, ₴»,
+  «Виплачено» (the receipt's date or «—»), «Примітка» (the personal rate's
+  note) — then «ВСЬОГО», then one line about rounding. Days with zero hours and
+  absences are not lines. `services/pay_sheet.py` reads the days through
+  `load_worked_days` and prices them with `Pricing.rate_for` — the very path of
+  the workbook and of «Оплати», so no third pricing exists. A day already paid
+  at a rate other than today's list shows both, «180 (виплачено за 150)»: the
+  amount is the list's, the receipt is what was handed over.
+- **The rounding note is the one difference from the workbook, and it is
+  printed.** The sheet rounds per day (`hours_amount`, ROUND_HALF_UP to the
+  kopiyka), because each day is a line a person reads; the workbook quantizes
+  once per person per period. The sheet says it in its last line — «Підсумок
+  округлено по днях; у загальній відомості — за період; різниця ≤ 1 коп на
+  день» — and `tests/test_pay_sheet.py` holds the two totals within a kopiyka
+  per line.
+- **Every person sheet is a run.** One person's pay is the most sensitive read
+  here, so each download writes a `salary_report_runs` row with `worker_id` set
+  (`b3e8d1f4a627`, `docs/database.md`) and the journal line «Відомість за
+  період для {ПІБ}: {a}–{b}» under «Оплати». The run list in «Оплати»
+  (`list_salary_runs`) reads only `worker_id IS NULL` — the plant's workbook
+  runs — so a hundred person sheets never push the last payroll off the list.
+- **«Явка і виробіток» for a period** — `GET /director/export/day-book?start_date&end_date`
+  (`DOWNLOAD_EXCEL`, the right of the one-day downloads it concatenates). Two
+  sheets, «Явка» and «Виробіток», with «Дата» in front; each day goes through
+  `admin_reports.get_daily_shift_data`, the one-day workbook's own function, so
+  the merge rule of `core/timesheet.py` stays the only one. Only handed-in
+  statements count (`closed`, `exported`); the days with none are listed under
+  the attendance sheet. It writes no run row: it is not money. Built in
+  `asyncio.to_thread` (invariant 21).
+- **People are in one order on both.** The one-day attendance sheet and the
+  period book share `excel_service.attendance_sort_key`: the post's rank, then
+  the name through `name_sort_key` (invariant 28), so the period file is the
+  days' files concatenated, line for line.
+
+Neither filters `is_hidden`: payroll does not, and a sheet that dropped a
+hidden person would disagree with the workbook about the same days.
+
 ## Two books during the pilot (batch «З»)
 
 From the pilot on, a pack's welding, soldering and testing are recorded twice: by the scan at the table (`stage_events`, `docs/stations.md`) and by the foreman, who keeps entering `work_logs` exactly as before. **The foreman's book is the one that pays until the exit criterion below is met.**

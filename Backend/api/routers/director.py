@@ -34,7 +34,7 @@ from core.security import (
     RequireRank,
     viewing_as_of,
 )
-from core.timeutils import content_disposition, today_kyiv
+from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Shift, Worker
 from services import (
@@ -50,7 +50,9 @@ from services import (
     host_metrics,
     merge_settings,
     pay_rates,
+    pay_sheet,
     payments,
+    period_daybook,
     retention_windows,
     worker_requests,
 )
@@ -798,6 +800,91 @@ async def export_salary_report(
         # Two cases reach here, each with its own sentence: no closed shifts in
         # the period, and closed shifts in which nobody was marked present.
         raise HTTPException(status_code=404, detail=str(e))
+
+
+# «Ж-6»: the longest period the per-person pay sheet and the period day-book
+# accept — a quarter, the cap «Оплати» and «Прохідна» already draw at. The
+# all-people workbook above stays uncapped: it is bounded by the number of
+# people, not of days.
+PERIOD_EXPORT_MAX_DAYS = 92
+PERIOD_TOO_LONG = (
+    f"Період не більше {PERIOD_EXPORT_MAX_DAYS} днів — оберіть коротший проміжок "
+    "або вивантажте кілька файлів"
+)
+
+
+def _bounded_period(start_date: date, end_date: date) -> None:
+    """Refuse a reversed period (422) and one past the cap (413, invariant 20)."""
+    if start_date > end_date:
+        raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
+    if (end_date - start_date).days + 1 > PERIOD_EXPORT_MAX_DAYS:
+        raise HTTPException(status_code=413, detail=PERIOD_TOO_LONG)
+
+
+@router.get("/export/salary/worker/{worker_id}")
+async def export_worker_pay_sheet(
+    worker_id: int,
+    start_date: date,
+    end_date: date,
+    db: AsyncSession = Depends(get_db),
+    # The workbook's own door (decision 4): whoever may read what everybody
+    # earns may read it day by day for one person, and a foreman may do neither.
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """One person's pay over a period, a line per worked day («Ж-6»).
+
+    Priced live by `Pricing.rate_for`, as the workbook prices it, rounded per
+    day; a receipt that froze another rate is shown beside the live one. Every
+    sheet leaves a `salary_report_runs` row with the person on it and a line in
+    «Оплати» of the journal — after the workbook is built.
+    """
+    _bounded_period(start_date, end_date)
+    worker = await db.get(Worker, worker_id)
+    if worker is None:
+        raise HTTPException(status_code=404, detail="Працівника не знайдено")
+    sheet = await pay_sheet.collect(db, worker, start_date, end_date)
+    if not sheet.lines:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"{worker.full_name}: за цей період немає відпрацьованих днів у зданих "
+                "змінах — оберіть інші дати"
+            ),
+        )
+    buffer = await asyncio.to_thread(pay_sheet.build, sheet, current_user.full_name, now_kyiv())
+    await pay_sheet.record(db, sheet, current_user)
+    return StreamingResponse(
+        buffer, media_type=_XLSX_MIME, headers=content_disposition(pay_sheet.file_name(sheet))
+    )
+
+
+@router.get("/export/day-book")
+async def export_period_day_book(
+    start_date: date,
+    end_date: date,
+    db: AsyncSession = Depends(get_db),
+    # The door of the one-day «Явка» and «Виробіток» it lays end to end: a
+    # holder can already download every one of these days, one at a time.
+    current_user: Worker = Depends(RequirePermission(Permission.DOWNLOAD_EXCEL)),
+):
+    """«Явка і виробіток» for up to 92 days: the one-day merge, day by day («Ж-6»).
+
+    Handed-in statements only, like the one-day download's `final` mode; a
+    day with none is listed under the attendance sheet. No run row: not money.
+    """
+    _bounded_period(start_date, end_date)
+    book = await period_daybook.collect(db, start_date, end_date)
+    if len(book.empty_days) == (end_date - start_date).days + 1:
+        raise HTTPException(
+            status_code=404,
+            detail="Закритих змін за цей період не знайдено — оберіть інші дати",
+        )
+    buffer = await asyncio.to_thread(period_daybook.build, book)
+    return StreamingResponse(
+        buffer,
+        media_type=_XLSX_MIME,
+        headers=content_disposition(period_daybook.file_name(start_date, end_date)),
+    )
 
 
 @router.get("/salary/runs")

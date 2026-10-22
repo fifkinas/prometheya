@@ -11,6 +11,7 @@ from xlsxwriter.utility import xl_col_to_name
 
 from core.output import defect_rate
 from core.timeutils import content_disposition, today_kyiv
+from services.spec_order import name_sort_key
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -143,6 +144,30 @@ _ROLE_PRIORITY_FALLBACK = {
 }
 
 
+def attendance_sort_key(role_priority: dict | None = None):
+    """The «Явка» rows' order: «посада → прізвище» (invariant 28).
+
+    One key for the one-day sheet and the period book («Ж-6»), so a period is
+    the days laid end to end and not a second order. The surname collates
+    through `name_sort_key`, never code points: by code point «Іваненко» sorts
+    before «Андрієнко», because U+0406 («І») precedes U+0410 («А»).
+    """
+    ranks = role_priority if role_priority is not None else _ROLE_PRIORITY_FALLBACK
+
+    def key(row: dict) -> tuple[int, str]:
+        return (
+            ranks.get(row.get("Спеціалізація", ""), 99),
+            name_sort_key(str(row.get("Працівник", ""))),
+        )
+
+    return key
+
+
+def attendance_order(rows: list[dict], role_priority: dict | None = None) -> list[dict]:
+    """The rows sorted by `attendance_sort_key`, as a new list."""
+    return sorted(rows, key=attendance_sort_key(role_priority))
+
+
 def generate_shift_report_buffer(
     att_data, log_data, target_date=None, role_priority=None, revision: int = 1
 ):
@@ -162,10 +187,8 @@ def generate_shift_report_buffer(
     if role_priority is None:
         role_priority = _ROLE_PRIORITY_FALLBACK
 
-    # Attendance sorting
-    att_data.sort(
-        key=lambda x: (role_priority.get(x.get("Спеціалізація", ""), 99), x.get("Працівник", ""))
-    )
+    # Attendance sorting — the shared key, which the period book uses too.
+    att_data.sort(key=attendance_sort_key(role_priority))
 
     df_att = pd.DataFrame(att_data)
     df_log = pd.DataFrame(log_data)

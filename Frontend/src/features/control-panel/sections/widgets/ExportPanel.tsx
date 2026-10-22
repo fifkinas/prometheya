@@ -98,6 +98,11 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
     const [unlockModalOpen, setUnlockModalOpen] = useState(false);
     const [typedUnlockDate, setTypedUnlockDate] = useState('');
     const [unlockReason, setUnlockReason] = useState('');
+    // «Ж-6»: the same merge over a period. Opens on «this month so far», the
+    // span the office used to glue together by hand.
+    const [bookStart, setBookStart] = useState<string>(`${todayLocalISO().slice(0, 8)}01`);
+    const [bookEnd, setBookEnd] = useState<string>(todayLocalISO());
+    const [bookError, setBookError] = useState<string | null>(null);
 
     const draftForemen = liveShifts
         .filter((s) => s.status === 'draft')
@@ -125,6 +130,15 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                 ? directorApi.downloadAttendanceMerge(exportDate, mode)
                 : directorApi.downloadOutputMerge(exportDate, mode),
         onError: (error: Error) => toast.error(error.message || 'Помилка вивантаження', 6000),
+    });
+
+    // A read: nothing to undo. A refusal — past 92 days, or a period with no
+    // handed-in statement — is said under the button, in the server's words.
+    const dayBookMutation = useMutation({
+        mutationFn: () => directorApi.downloadDayBook(bookStart, bookEnd),
+        onMutate: () => setBookError(null),
+        onError: (error: Error) =>
+            setBookError(error.message || 'Не вдалося вивантажити явку і виробіток.'),
     });
 
     const finalMergeMutation = useMutation({
@@ -304,6 +318,44 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                         ? 'Проміжний файл: у нього потраплять і незакриті зміни бригадирів.'
                         : 'У зведення потраплять лише здані зміни — незакриті ні.'}
                 </p>
+
+                <div className="flex flex-col gap-2 border-t border-line pt-4">
+                    <div className="flex flex-wrap items-end gap-3">
+                        <div className="w-full max-w-[170px]">
+                            <Input
+                                label="Від"
+                                type="date"
+                                value={bookStart}
+                                onChange={(e) => setBookStart(e.target.value)}
+                            />
+                        </div>
+                        <div className="w-full max-w-[170px]">
+                            <Input
+                                label="До"
+                                type="date"
+                                value={bookEnd}
+                                onChange={(e) => setBookEnd(e.target.value)}
+                            />
+                        </div>
+                        <Button
+                            variant="secondary"
+                            disabled={dayBookMutation.isPending || !bookStart || !bookEnd}
+                            isLoading={dayBookMutation.isPending}
+                            onClick={() => dayBookMutation.mutate()}
+                        >
+                            <Download size={16} aria-hidden="true" />
+                            Явка і виробіток за період
+                        </Button>
+                    </div>
+                    <p className="text-xs text-ink-muted">
+                        До 92 днів, лише здані зміни: два аркуші, кожен день — під своєю датою.
+                    </p>
+                    {bookError && (
+                        <p role="alert" className="text-sm font-semibold text-danger">
+                            {bookError}
+                        </p>
+                    )}
+                </div>
 
                 {/* A status, not an action, so it stays outside the fold: a day
                     reopened for a correction moves on its own for nobody, and

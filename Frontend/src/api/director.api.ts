@@ -1230,6 +1230,19 @@ export type SealedBackup = z.infer<typeof SealedBackupSchema>;
 // The nginx /api/ block allows 300 s; the dump of the whole plant runs inside it.
 const BACKUP_SEAL_TIMEOUT_MS = 300_000;
 
+/** Characters a file name may not carry on the office's Windows machines. */
+const NOT_IN_A_FILE_NAME = /[\\/:*?"<>|]/g;
+
+/**
+ * The surname a pay sheet's file is named by — the first word of the full name
+ * («Прізвище Ім'я»), as `services/pay_sheet.surname` writes it into the header.
+ * `api.download` names the saved file itself, so the two must agree.
+ */
+export function payFileSurname(fullName: string): string {
+    const first = fullName.trim().split(/\s+/)[0] ?? '';
+    return first.replace(NOT_IN_A_FILE_NAME, '') || 'Працівник';
+}
+
 export const directorApi = {
     /** The last copy, the one being made, the schedule — for the programmer's card. */
     getBackupState: async (): Promise<BackupState> => {
@@ -1600,6 +1613,18 @@ export const directorApi = {
             params: { start_date: startDate, end_date: endDate },
         }),
 
+    /**
+     * «Ж-6»: one person's pay over a period, a line per worked day — the
+     * workbook's own door (`export_salary`), at most 92 days (413 past that,
+     * its sentence in `error.message`).
+     */
+    exportWorkerSalary: (workerId: number, fullName: string, startDate: string, endDate: string) =>
+        api.download(
+            `/api/v1/director/export/salary/worker/${String(workerId)}`,
+            `Зарплата_${payFileSurname(fullName)}_${startDate}_${endDate}.xlsx`,
+            { params: { start_date: startDate, end_date: endDate } },
+        ),
+
     /** The card «Ставки зарплати» («Щ»): every rate and the personal ones in force. */
     getPayRates: async (): Promise<PayRatesList> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/pay-rates');
@@ -1678,6 +1703,17 @@ export const directorApi = {
             '/api/v1/director/export/output',
             `${mode === 'preview' ? 'Виробіток_проміжний' : 'Виробіток'}_${dateStr}.xlsx`,
             { params: { date: dateStr, mode } },
+        ),
+
+    /**
+     * «Ж-6»: «Явка» and «Виробіток» for a period — the one-day merge of handed-in
+     * statements, looped over the days, at most 92 (413 past that).
+     */
+    downloadDayBook: (startDate: string, endDate: string) =>
+        api.download(
+            '/api/v1/director/export/day-book',
+            `Явка_і_виробіток_${startDate}_${endDate}.xlsx`,
+            { params: { start_date: startDate, end_date: endDate } },
         ),
 
     /**

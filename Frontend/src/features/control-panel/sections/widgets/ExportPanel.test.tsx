@@ -12,13 +12,14 @@
  * three blocks of month-closing machinery.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import ExportPanel from './ExportPanel';
+import { ApiError } from '@/api/client';
 import { directorApi, type DayExportState } from '@/api/director.api';
 
 vi.mock('@/api/director.api', () => ({
@@ -29,6 +30,7 @@ vi.mock('@/api/director.api', () => ({
         resetDayAttendance: vi.fn(),
         downloadAttendanceMerge: vi.fn(),
         downloadOutputMerge: vi.fn(),
+        downloadDayBook: vi.fn(),
         getExportSettings: vi.fn(),
         saveExportSettings: vi.fn(),
     },
@@ -524,5 +526,44 @@ describe('ExportPanel download', () => {
         await user.click(screen.getByRole('button', { name: /Завантажити/ }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Немає даних за цю дату');
+    });
+});
+
+/**
+ * «Ж-6»: «Явка і виробіток» over a period — the one-day merge of handed-in
+ * statements looped over the days, at most 92 of them. A read, so there is
+ * nothing to confirm; a refusal is said under the button in the server's words.
+ */
+describe('ExportPanel period day-book', () => {
+    it('downloads the two sheets for the dates typed', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.downloadDayBook).mockResolvedValue(undefined);
+        renderPanel();
+
+        fireEvent.change(screen.getByLabelText('Від'), { target: { value: '2026-07-01' } });
+        fireEvent.change(screen.getByLabelText('До'), { target: { value: '2026-09-30' } });
+        await user.click(screen.getByRole('button', { name: 'Явка і виробіток за період' }));
+
+        await waitFor(() =>
+            expect(directorApi.downloadDayBook).toHaveBeenCalledWith('2026-07-01', '2026-09-30'),
+        );
+        expect(screen.getByText(/^До 92 днів/)).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('says a period past 92 days under the button, in the server\u2019s words', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.downloadDayBook).mockRejectedValue(
+            new ApiError(413, {
+                detail: 'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+            }),
+        );
+        renderPanel();
+
+        await user.click(screen.getByRole('button', { name: 'Явка і виробіток за період' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+        );
     });
 });

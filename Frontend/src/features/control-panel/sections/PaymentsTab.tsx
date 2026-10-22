@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Banknote, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Banknote, ChevronLeft, ChevronRight, FileDown, Loader2 } from 'lucide-react';
 
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -114,6 +114,23 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
         onError: (error: Error) => setSalaryError(error.message || 'Немає закритих змін.'),
     });
 
+    // «Ж-6»: one person's days over the span the grid shows — the month, or
+    // the two dates of the period. A read, so nothing to undo; a refusal is
+    // said under that person's name, where the button was pressed.
+    const [sheetError, setSheetError] = useState<{ workerId: number; message: string } | null>(
+        null,
+    );
+    const sheetExport = useMutation({
+        mutationFn: (row: { workerId: number; fullName: string; start: string; end: string }) =>
+            directorApi.exportWorkerSalary(row.workerId, row.fullName, row.start, row.end),
+        onMutate: () => setSheetError(null),
+        onError: (error: Error, row) =>
+            setSheetError({
+                workerId: row.workerId,
+                message: error.message || 'Не вдалося завантажити відомість.',
+            }),
+    });
+
     const downloadSalaryReport = () => {
         setSalaryError(null);
         if (!salaryStart || !salaryEnd) {
@@ -161,6 +178,38 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
     ];
 
     const days = data?.days ?? [];
+
+    /** The per-person sheet's button: only for `export_salary`, over the grid's own span. */
+    const sheetButton = (workerId: number, fullName: string, className: string) => {
+        if (!canPay || !data) return null;
+        const busy = sheetExport.isPending && sheetExport.variables?.workerId === workerId;
+        return (
+            <button
+                type="button"
+                title="Відомість за період"
+                aria-label={`Відомість за період: ${shortenName(fullName)}`}
+                aria-busy={busy || undefined}
+                disabled={busy}
+                onClick={() =>
+                    sheetExport.mutate({ workerId, fullName, start: data.start, end: data.end })
+                }
+                className={`inline-flex shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-surface-hover hover:text-ink disabled:opacity-60 ${className}`}
+            >
+                {busy ? (
+                    <Loader2 size={16} aria-hidden="true" className="animate-spin" />
+                ) : (
+                    <FileDown size={16} aria-hidden="true" />
+                )}
+            </button>
+        );
+    };
+    const sheetRefusal = (workerId: number, className: string) =>
+        sheetError?.workerId === workerId ? (
+            <p role="alert" className={`text-xs text-danger ${className}`}>
+                {sheetError.message}
+            </p>
+        ) : null;
+
     const spanWord = mode === 'month' ? 'місяць' : 'період';
     const spanTitle =
         mode === 'month' ? monthLabel(data?.month ?? month) : periodLabel(periodStart, periodEnd);
@@ -399,61 +448,70 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                         <ul className="divide-y divide-line">
                             {visible.map((row) => (
                                 <li key={row.worker_id}>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setOpenWorker({
-                                                id: row.worker_id,
-                                                name: row.full_name,
-                                            })
-                                        }
-                                        // The whole row, not only the name: what
-                                        // the figures say is the reason to open it.
-                                        aria-label={`Відкрити календар оплат: ${shortenName(
-                                            row.full_name,
-                                        )}, за ${spanWord} ${money(row.period_amount)}${
-                                            row.debt_days > 0
-                                                ? `, борг ${money(row.debt_amount)} за ${
-                                                      row.debt_days
-                                                  } дн.`
-                                                : ''
-                                        }`}
-                                        className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-surface-hover"
-                                    >
-                                        <span className="flex min-w-0 flex-wrap items-center gap-2">
-                                            <span className="font-semibold">
-                                                {shortenName(row.full_name)}
+                                    <div className="flex items-center">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setOpenWorker({
+                                                    id: row.worker_id,
+                                                    name: row.full_name,
+                                                })
+                                            }
+                                            // The whole row, not only the name: what
+                                            // the figures say is the reason to open it.
+                                            aria-label={`Відкрити календар оплат: ${shortenName(
+                                                row.full_name,
+                                            )}, за ${spanWord} ${money(row.period_amount)}${
+                                                row.debt_days > 0
+                                                    ? `, борг ${money(row.debt_amount)} за ${
+                                                          row.debt_days
+                                                      } дн.`
+                                                    : ''
+                                            }`}
+                                            className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-surface-hover"
+                                        >
+                                            <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                                <span className="font-semibold">
+                                                    {shortenName(row.full_name)}
+                                                </span>
+                                                {row.is_archived && (
+                                                    <Badge
+                                                        tone={
+                                                            row.archive_reason ===
+                                                            'internship_failed'
+                                                                ? WORKER_STATUS_TONE.internship_failed
+                                                                : 'neutral'
+                                                        }
+                                                        size="sm"
+                                                    >
+                                                        {row.archive_reason === 'internship_failed'
+                                                            ? WORKER_STATUS_LABELS.internship_failed
+                                                            : 'Архів'}
+                                                    </Badge>
+                                                )}
                                             </span>
-                                            {row.is_archived && (
-                                                <Badge
-                                                    tone={
-                                                        row.archive_reason === 'internship_failed'
-                                                            ? WORKER_STATUS_TONE.internship_failed
-                                                            : 'neutral'
-                                                    }
-                                                    size="sm"
-                                                >
-                                                    {row.archive_reason === 'internship_failed'
-                                                        ? WORKER_STATUS_LABELS.internship_failed
-                                                        : 'Архів'}
-                                                </Badge>
-                                            )}
-                                        </span>
-                                        {/* Both figures captioned: «12 400 ₴» over
+                                            {/* Both figures captioned: «12 400 ₴» over
                                             «3 200 ₴» with nothing said is one
                                             number read twice (docs/frontend.md). */}
-                                        <span className="tnum flex shrink-0 flex-col items-end text-xs">
-                                            <span className="text-ink-muted">
-                                                За {spanWord} {money(row.period_amount)}
-                                            </span>
-                                            {row.debt_days > 0 && (
-                                                <span className="font-semibold text-warning">
-                                                    Борг {money(row.debt_amount)} за {row.debt_days}{' '}
-                                                    дн.
+                                            <span className="tnum flex shrink-0 flex-col items-end text-xs">
+                                                <span className="text-ink-muted">
+                                                    За {spanWord} {money(row.period_amount)}
                                                 </span>
-                                            )}
-                                        </span>
-                                    </button>
+                                                {row.debt_days > 0 && (
+                                                    <span className="font-semibold text-warning">
+                                                        Борг {money(row.debt_amount)} за{' '}
+                                                        {row.debt_days} дн.
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </button>
+                                        {sheetButton(
+                                            row.worker_id,
+                                            row.full_name,
+                                            'mr-2 h-11 w-11',
+                                        )}
+                                    </div>
+                                    {sheetRefusal(row.worker_id, 'px-4 pb-2')}
                                 </li>
                             ))}
                         </ul>
@@ -539,6 +597,15 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                                                         ? WORKER_STATUS_LABELS.internship_failed
                                                         : 'Архів'}
                                                 </Badge>
+                                            )}
+                                            {sheetButton(
+                                                row.worker_id,
+                                                row.full_name,
+                                                'ml-1 h-8 w-8 align-middle',
+                                            )}
+                                            {sheetRefusal(
+                                                row.worker_id,
+                                                'mt-1 max-w-64 whitespace-normal',
                                             )}
                                         </td>
                                         {days.map((iso) => {

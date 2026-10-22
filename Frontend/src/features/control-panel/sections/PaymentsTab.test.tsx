@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { ApiError } from '@/api/client';
 import { directorApi, type PaymentsRow } from '@/api/director.api';
 import { monthStart } from '@/features/control-panel/sections/payments/payments.utils';
 import { money } from '@/lib/money';
@@ -16,6 +17,7 @@ vi.mock('@/api/director.api', () => ({
         getPaymentsMonth: vi.fn(),
         getPaymentsPeriod: vi.fn(),
         exportSalary: vi.fn(),
+        exportWorkerSalary: vi.fn(),
         getSalaryRuns: vi.fn(),
     },
 }));
@@ -121,6 +123,77 @@ describe('the payroll workbook', () => {
 
         await screen.findByText('Ставки зарплати');
         expect(screen.queryByRole('button', { name: /Розрахунок ЗП/ })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-6»: one person's pay over the span the grid shows, a line per worked
+ * day. The button is on the person's row and names what it does; a refusal —
+ * the 413 past 92 days — is said under that row in the server's words.
+ */
+describe('one person\u2019s pay sheet', () => {
+    const person = {
+        worker_id: 31,
+        full_name: 'Коваль Олег',
+        specialization: 'solderer',
+        is_archived: false,
+        archive_reason: null,
+        cells: {},
+        period_hours: 8,
+        period_amount: 1440,
+        debt_days: 0,
+        debt_amount: 0,
+    };
+
+    beforeEach(() => {
+        vi.mocked(directorApi.getPaymentsMonth).mockResolvedValue({ ...MONTH, people: [person] });
+    });
+
+    it('downloads the person\u2019s sheet over the month the grid shows', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.exportWorkerSalary).mockResolvedValue(undefined);
+        renderTab();
+
+        const grid = within(await screen.findByRole('table'));
+        const button = grid.getByRole('button', { name: /^Відомість за період: / });
+        expect(button).toHaveAttribute('title', 'Відомість за період');
+        await user.click(button);
+
+        await waitFor(() =>
+            expect(directorApi.exportWorkerSalary).toHaveBeenCalledWith(
+                31,
+                'Коваль Олег',
+                '2026-08-01',
+                '2026-08-31',
+            ),
+        );
+        expect(grid.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('says a refused period under that person, in the server\u2019s words', async () => {
+        const user = userEvent.setup();
+        vi.mocked(directorApi.exportWorkerSalary).mockRejectedValue(
+            new ApiError(413, {
+                detail: 'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+            }),
+        );
+        renderTab();
+
+        const grid = within(await screen.findByRole('table'));
+        await user.click(grid.getByRole('button', { name: /^Відомість за період: / }));
+
+        expect(await grid.findByRole('alert')).toHaveTextContent(
+            'Період не більше 92 днів — оберіть коротший проміжок або вивантажте кілька файлів',
+        );
+    });
+
+    it('is not offered to somebody who may not see what people earn', async () => {
+        renderTab(false);
+
+        await screen.findByRole('table');
+        expect(
+            screen.queryByRole('button', { name: /Відомість за період/ }),
+        ).not.toBeInTheDocument();
     });
 });
 
