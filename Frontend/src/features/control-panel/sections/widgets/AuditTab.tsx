@@ -143,17 +143,24 @@ export default function AuditTab() {
     // A read, not a write: nothing is queued for replay and nothing says
     // «готово» — the browser's own download is the result, and a refusal
     // (413 past the row cap, 403 under view-as) is said under the button.
+    // The file is the APPLIED period, the one the list shows — never the two
+    // fields, which are a draft until «Застосувати».
     const download = useMutation({
-        mutationFn: () => directorApi.downloadActionLogs(dateFrom, dateTo),
+        mutationFn: (shown: Period) => directorApi.downloadActionLogs(shown.from, shown.to),
     });
 
     const badPeriod = dateFrom !== '' && dateTo !== '' && dateFrom > dateTo;
+    const applied = period ?? { from: '', to: '' };
+    const drafted = dateFrom !== applied.from || dateTo !== applied.to;
+    // A file needs both days; then the fields must be what the list shows.
     const excelReason =
         dateFrom === '' || dateTo === ''
             ? 'Оберіть період'
             : badPeriod
               ? 'Початок періоду пізніше за кінець — виправте одну з дат.'
-              : null;
+              : drafted
+                ? 'Натисніть «Застосувати»'
+                : null;
 
     const editFrom = (value: string) => {
         setDateFrom(value);
@@ -168,10 +175,12 @@ export default function AuditTab() {
         setPage(1);
     };
     // «Весь час»: to today, from the journal's first line. The first line is
-    // not in a page of the newest 500, so the server says it (`first_at`) and
-    // «від» is filled once the answer is in.
+    // not in a page of the newest 500, so the server says it (`first_at`);
+    // once it is in, the period closes on that day, so «Excel за період»
+    // takes exactly what the list shows.
     const showAllTime = async () => {
         const all = { from: '', to: today };
+        editFrom('');
         editTo(today);
         setPeriod(all);
         setPage(1);
@@ -180,7 +189,11 @@ export default function AuditTab() {
                 queryKey: directorKeys.actionLogs(all.from, all.to),
                 queryFn: () => directorApi.getActionLogsForPeriod(all.from, all.to),
             });
-            editFrom(answer.firstAt ? answer.firstAt.slice(0, 10) : today);
+            const first = answer.firstAt ? answer.firstAt.slice(0, 10) : today;
+            // The same lines: nothing in the journal is older than its first.
+            queryClient.setQueryData(directorKeys.actionLogs(first, today), answer);
+            editFrom(first);
+            setPeriod({ from: first, to: today });
         } catch {
             // The list's own query failed the same way and says why below.
         }
@@ -277,7 +290,7 @@ export default function AuditTab() {
                         isLoading={download.isPending}
                         disabled={excelReason !== null}
                         aria-describedby={excelReason ? 'audit-excel-reason' : undefined}
-                        onClick={() => download.mutate()}
+                        onClick={() => period && download.mutate(period)}
                     >
                         <FileSpreadsheet size={16} aria-hidden="true" />
                         Excel за період
@@ -298,10 +311,10 @@ export default function AuditTab() {
                         {journal.error.message}
                     </p>
                 )}
-                {total !== null && total > logs.length && (
+                {total !== null && (
                     <p className="m-0 text-sm text-ink-muted">
-                        Показано {whole(logs.length)} з {whole(total)} за період — звузьте період
-                        або завантажте Excel
+                        Показано {whole(logs.length)} з {whole(total)} за період
+                        {total > logs.length && ' — звузьте період або завантажте Excel'}
                     </p>
                 )}
             </fieldset>

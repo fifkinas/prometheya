@@ -1040,10 +1040,11 @@ editor already decided who is paid as a solderer. No new gate class:
 `test_route_gates` is unchanged.
 
 **`MANAGE_SYSTEM` — the action journal** (finding L-1). `GET
-/director/action-logs` was on `VIEW_ALL_LOGS` as well, and it carries temporary
-passwords, role changes, archive and deletion events, stealth reasons and — as
-of 25.08.2026 — the old and new value of every edited phone number and email in
-plain text. This is not a new rule so much as the one the screens already
+/director/action-logs` was on `VIEW_ALL_LOGS` as well, and it carries role
+changes, archive and deletion events, stealth reasons and — as of 25.08.2026 —
+the old and new value of every edited phone number and email in plain text (never
+a password value: its «Паролі» lines say a password was issued or reset, not what
+it was — the Ж-7 review, 23.10.2026). This is not a new rule so much as the one the screens already
 assumed: «Журнал» has always been a `manage_system` section in the panel's nav.
 The two other readers now hide behind the same flag — the overview's «Останні
 зміни» and a person's «Журнал» tab — so the plant's one elite foreman is not
@@ -1082,13 +1083,18 @@ the period with them — and needs both days (422 «Оберіть період:
 the print-log export's cap): bounded by rows, not days, because «Ш-1» keeps the
 whole journal reachable. One sheet «Журнал дій», newest first, the rows the
 screen lists for the same period, `SAFE_STRINGS`, built in `asyncio.to_thread`.
-**Every line of the «Паролі» family leaves without its text** — «Опис» reads
-«(текст приховано — дивіться на сайті)», one constant `MASKED_ACTIONS` in that
-module: a screen stays in the building, a file is mailed and copied to a stick.
-Those lines never held a password since 28.08.2026, but the plant's database still
-holds the older «Видано тимчасовий пароль для …» lines of the same type;
-«Планшет» is not masked (its lines name a tablet password changed or refused,
-never one). The screen is unchanged. **Every download is a line of its own** —
+**Contact values and stealth reasons leave the file; the fact of the change
+stays.** In a «Профіль» line (`MASKED_ACTIONS`, one constant in that module —
+the card's save in `services/admin_people.py` and «Мій профіль» in
+`services/self_profile.py`) «телефон: '…' на '…'» and «пошту: '…' на '…'» read
+«телефон: (контакти приховано — дивіться на сайті)», and «причина стелсу: «…»»
+reads «(причину приховано — дивіться на сайті)»: a screen stays in the building,
+a file is mailed and copied to a stick. The summary adds «Контакти та причини
+приховування у файлі приховано.» only when at least one line lost a value. **The
+journal never held a password value** — the Ж-7 review (23.10.2026) read every
+«Паролі» writer, the pre-28.08 «Видано тимчасовий пароль для '…' (№…)» included,
+and each says that a password was set, reset or refused, never what it was — so
+those lines leave whole. The screen is unchanged. **Every download is a line of its own** —
 «Вивантаження журналу», «{ПІБ} вивантажив журнал дій за {a}–{b}: N рядків»,
 written after the file is built — so the route refuses under view-as before it
 counts anything, as `download_backup` does (`viewing_as_of`, 403 «Журнал не

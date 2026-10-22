@@ -344,7 +344,13 @@ describe('AuditTab — a period and its workbook', () => {
         fireEvent.change(screen.getByLabelText('Період до'), { target: { value: to } });
     };
 
-    it('keeps «Excel за період» disabled and says why until both days are set', async () => {
+    it('keeps «Excel за період» disabled and says why until a period is applied', async () => {
+        vi.mocked(directorApi.getActionLogsForPeriod).mockResolvedValue({
+            rows: [log({ desc: 'Дія періоду' })],
+            total: 1,
+            firstAt: '2026-08-01T09:00:00+03:00',
+        });
+        const user = userEvent.setup();
         renderTab();
         await waitFor(() => expect(screen.getByText('Найновіша дія')).toBeInTheDocument());
 
@@ -354,10 +360,22 @@ describe('AuditTab — a period and its workbook', () => {
 
         fireEvent.change(screen.getByLabelText('Період від'), { target: { value: '2026-10-01' } });
         expect(excel).toBeDisabled();
+        expect(screen.getByText('Оберіть період')).toBeInTheDocument();
 
+        // Both days typed but not applied: the list still shows the newest
+        // lines, so the file would not be what the screen shows.
         fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-20' } });
-        expect(excel).toBeEnabled();
+        expect(excel).toBeDisabled();
+        expect(screen.getByText('Натисніть «Застосувати»')).toBeInTheDocument();
         expect(screen.queryByText('Оберіть період')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Застосувати' }));
+        await waitFor(() => expect(excel).toBeEnabled());
+        expect(screen.queryByText('Натисніть «Застосувати»')).not.toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-21' } });
+        expect(excel).toBeDisabled();
+        expect(screen.getByText('Натисніть «Застосувати»')).toBeInTheDocument();
     });
 
     it('applies the period and says how much of it the page shows', async () => {
@@ -376,10 +394,31 @@ describe('AuditTab — a period and its workbook', () => {
         await waitFor(() => expect(screen.getByText('Дія періоду 1')).toBeInTheDocument());
         expect(directorApi.getActionLogsForPeriod).toHaveBeenCalledWith('2026-10-01', '2026-10-20');
         expect(screen.queryByText('Найновіша дія')).not.toBeInTheDocument();
-        expect(screen.getByText(/Показано 2 з 3 за період/)).toBeInTheDocument();
+        expect(
+            screen.getByText('Показано 2 з 3 за період — звузьте період або завантажте Excel'),
+        ).toBeInTheDocument();
+
+        // A page that holds the whole period still says the count, without
+        // sending anybody to narrow it.
+        vi.mocked(directorApi.getActionLogsForPeriod).mockResolvedValue({
+            rows: [log({ desc: 'Дія періоду 3' }), log({ desc: 'Дія періоду 4' })],
+            total: 2,
+            firstAt: '2026-08-01T09:00:00+03:00',
+        });
+        setDates('2026-10-02', '2026-10-20');
+        await user.click(screen.getByRole('button', { name: 'Застосувати' }));
+
+        await waitFor(() => expect(screen.getByText('Дія періоду 3')).toBeInTheDocument());
+        expect(screen.getByText('Показано 2 з 2 за період')).toBeInTheDocument();
+        expect(screen.queryByText(/звузьте період або завантажте Excel/)).not.toBeInTheDocument();
     });
 
-    it('downloads the days in the fields, and says a refusal under the button', async () => {
+    it('downloads the applied period, never the draft, and says a refusal under the button', async () => {
+        vi.mocked(directorApi.getActionLogsForPeriod).mockResolvedValue({
+            rows: [log({ desc: 'Дія періоду' })],
+            total: 1,
+            firstAt: '2026-08-01T09:00:00+03:00',
+        });
         vi.mocked(directorApi.downloadActionLogs)
             .mockResolvedValueOnce(undefined)
             .mockRejectedValueOnce(
@@ -392,13 +431,28 @@ describe('AuditTab — a period and its workbook', () => {
         await waitFor(() => expect(screen.getByText('Найновіша дія')).toBeInTheDocument());
 
         setDates('2026-10-01', '2026-10-20');
-        await user.click(screen.getByRole('button', { name: /Excel за період/ }));
+        await user.click(screen.getByRole('button', { name: 'Застосувати' }));
+        const excel = screen.getByRole('button', { name: /Excel за період/ });
+        await waitFor(() => expect(excel).toBeEnabled());
+        await user.click(excel);
         await waitFor(() =>
             expect(directorApi.downloadActionLogs).toHaveBeenCalledWith('2026-10-01', '2026-10-20'),
         );
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
-        await user.click(screen.getByRole('button', { name: /Excel за період/ }));
+        // A new «до» typed but not applied: the file waits for «Застосувати».
+        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-25' } });
+        expect(excel).toBeDisabled();
+        await user.click(screen.getByRole('button', { name: 'Застосувати' }));
+        await waitFor(() => expect(excel).toBeEnabled());
+        await user.click(excel);
+
+        await waitFor(() =>
+            expect(directorApi.downloadActionLogs).toHaveBeenLastCalledWith(
+                '2026-10-01',
+                '2026-10-25',
+            ),
+        );
 
         expect(await screen.findByRole('alert')).toHaveTextContent(/Звузьте період/);
         expect(screen.queryByText(/Успішно/)).not.toBeInTheDocument();
@@ -420,6 +474,15 @@ describe('AuditTab — a period and its workbook', () => {
         expect(screen.getByLabelText('Період до')).toHaveValue(todayKyivISO());
         expect(directorApi.getActionLogsForPeriod).toHaveBeenCalledWith('', todayKyivISO());
         expect(await screen.findByText('Дія за весь час')).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: /Excel за період/ })).toBeEnabled();
+        // The period closed on the first line's day, so the file is the list.
+        const excel = screen.getByRole('button', { name: /Excel за період/ });
+        expect(excel).toBeEnabled();
+        await user.click(excel);
+        await waitFor(() =>
+            expect(directorApi.downloadActionLogs).toHaveBeenCalledWith(
+                '2026-08-01',
+                todayKyivISO(),
+            ),
+        );
     });
 });

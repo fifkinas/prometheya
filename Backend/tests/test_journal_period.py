@@ -3,9 +3,9 @@
 The owner asked to pick the first and the last day the journal shows and to
 take that period away as a styled Excel file. A period is inclusive Kyiv days;
 the screen gets the newest 500 lines of it plus how many it holds; the file
-gets every line of it, newest first, with the text of every password line
-hidden, and its download is itself a line in the journal -- so it is refused
-under view-as.
+gets every line of it, newest first, with telephone numbers, e-mails and
+stealth reasons taken out (the fact of the change stays), and its download is
+itself a line in the journal -- so it is refused under view-as.
 
 Every stamp here is in March 2009: nothing on the dev database lives there,
 so a period read finds the lines this test planted and nothing else.
@@ -31,7 +31,7 @@ from services.director_journal import (
     get_action_logs_for_period,
     rows_in_period,
 )
-from services.journal_export import JOURNAL_ACTION, MASKED_TEXT
+from services.journal_export import CONTACTS_HIDDEN, JOURNAL_ACTION, REASON_HIDDEN
 
 pytestmark = pytest.mark.db
 
@@ -59,9 +59,22 @@ async def four_lines(db) -> None:
     await line(db, kyiv(2009, 3, 14, 23, 59), "Остання хвилина періоду")
 
 
+def sheet(content: bytes):
+    return openpyxl.load_workbook(io.BytesIO(content)).active
+
+
 def sheet_lines(content: bytes) -> list[tuple]:
-    ws = openpyxl.load_workbook(io.BytesIO(content)).active
-    return list(ws.iter_rows(min_row=4, values_only=True))
+    return list(sheet(content).iter_rows(min_row=4, values_only=True))
+
+
+# One card save in the shape `services/admin_people.py` writes it, and one
+# «Мій профіль» save in the shape `services/self_profile.py` writes it.
+CARD = (
+    "Змінено профіль 'Тест Журналу': посаду з 'Пакувальник' на 'Збиральник', "
+    "телефон: '+380501112233' на '+380667778899', пошту: '—' на 'test@example.com', "
+    "причина стелсу: «лікарняний», термін стелсу: до 2009-04-01"
+)
+OWN = "Змінив(ла) власні контакти (№1): телефон: '+380501112233' на '+380667778899'"
 
 
 # --- the period on screen ------------------------------------------------------
@@ -151,7 +164,7 @@ async def test_a_reversed_period_and_a_bad_day_are_refused_in_ukrainian(
 # --- the workbook --------------------------------------------------------------
 
 
-async def test_the_file_is_the_period_row_for_row_with_passwords_hidden(
+async def test_the_file_is_the_period_row_for_row_and_keeps_the_password_line(
     client, db, make_worker, auth_cookie
 ):
     boss = await make_worker("super_admin")
@@ -164,35 +177,71 @@ async def test_the_file_is_the_period_row_for_row_with_passwords_hidden(
     assert res.headers["content-type"].startswith(
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
+    ws = sheet(res.content)
+    assert (ws.title, ws.freeze_panes, ws.auto_filter.ref, ws.page_setup.orientation) == (
+        "Журнал дій",
+        "A4",
+        "A3:D7",
+        "landscape",
+    )
+    # Nothing here holds a contact or a stealth reason, so the summary sends
+    # nobody to the site.
+    assert ws["A2"].value == "Записів: 4."
     lines = sheet_lines(res.content)
     assert lines == [
         (
             to_kyiv(log.timestamp).replace(tzinfo=None),
             log.admin_name,
             log.action_type,
-            MASKED_TEXT if log.action_type == "Паролі" else log.description,
+            log.description,
         )
         for log in expected
     ]
-    texts = [row[3] for row in lines]
-    assert texts == [
+    # No «Паролі» line ever held a password value (the «Ж-7» review), so the
+    # file keeps it whole.
+    assert [row[3] for row in lines] == [
         "Остання хвилина періоду",
         "Середина періоду",
-        MASKED_TEXT,
+        "Скинув пароль 'Тест' (№1)",
         "Перша хвилина періоду",
     ]
-    assert not any("Скинув пароль" in str(cell) for row in lines for cell in row)
 
 
-async def test_the_screen_keeps_the_password_line_the_file_hides(
+async def test_contacts_and_a_stealth_reason_leave_the_file_and_the_summary_says_so(
     client, db, make_worker, auth_cookie
 ):
     boss = await make_worker("super_admin")
-    await four_lines(db)
+    plain = "Змінено профіль 'Тест Журналу': може відмічати себе: Так"
+    await line(db, kyiv(2009, 3, 11, 10, 0), CARD, action="Профіль")
+    await line(db, kyiv(2009, 3, 12, 10, 0), OWN, action="Профіль")
+    await line(db, kyiv(2009, 3, 13, 10, 0), plain, action="Профіль")
+
+    res = await client.get(EXPORT, params=PERIOD, headers=auth_cookie(boss))
+
+    assert res.status_code == 200, res.text
+    assert sheet(res.content)["A2"].value == (
+        "Записів: 3. Контакти та причини приховування у файлі приховано."
+    )
+    lines = sheet_lines(res.content)
+    assert [row[3] for row in lines] == [
+        plain,
+        f"Змінив(ла) власні контакти (№1): телефон: {CONTACTS_HIDDEN}",
+        "Змінено профіль 'Тест Журналу': посаду з 'Пакувальник' на 'Збиральник', "
+        f"телефон: {CONTACTS_HIDDEN}, пошту: {CONTACTS_HIDDEN}, "
+        f"причина стелсу: {REASON_HIDDEN}, термін стелсу: до 2009-04-01",
+    ]
+    cells = [str(cell) for row in lines for cell in row]
+    for value in ("380501112233", "380667778899", "test@example.com", "лікарняний"):
+        assert not any(value in cell for cell in cells), value
+
+
+async def test_the_screen_keeps_the_contacts_the_file_hides(client, db, make_worker, auth_cookie):
+    boss = await make_worker("super_admin")
+    await line(db, kyiv(2009, 3, 12, 10, 0), OWN, action="Профіль")
 
     res = await client.get(ROUTE, params=PERIOD, headers=auth_cookie(boss))
 
-    assert "Скинув пароль 'Тест' (№1)" in [row["desc"] for row in res.json()["data"]]
+    assert OWN in [row["desc"] for row in res.json()["data"]]
 
 
 async def test_the_file_is_named_by_the_period(client, db, make_worker, auth_cookie):

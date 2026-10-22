@@ -2049,9 +2049,11 @@ async def get_action_logs(
     date_to: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     # VIEW_ACTION_LOGS — its own right since 24.09.2026 («Р-16») — and never
-    # VIEW_ALL_LOGS (audit 26.08.2026, L-1). The journal carries temporary
-    # passwords, role changes, stealth reasons and — since 25.08.2026 — the
-    # old and new value of every edited phone number and email in plain text.
+    # VIEW_ALL_LOGS (audit 26.08.2026, L-1). The journal carries role changes,
+    # stealth reasons and — since 25.08.2026 — the old and new value of every
+    # edited phone number and email in plain text. It never held a password
+    # value: the «Паролі» lines say that a password was set, reset or refused,
+    # never what it was (read across every writer by the «Ж-7» review, 23.10.2026).
     # VIEW_ALL_LOGS is held by «Бригадир» and by the HR manager, so on that key
     # the plant's security journal would be readable by every foreman. Until
     # 24.09.2026 the gate was MANAGE_SYSTEM; the split lets the group leader
@@ -2097,7 +2099,8 @@ async def export_action_logs(
     date_to: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     # The journal's own door (decision 2): whoever may read it may take the
-    # period with them; the password lines leave without their text.
+    # period with them; contact values and stealth reasons leave the file
+    # (`journal_export.MASKED_ACTIONS`), the fact of each change stays.
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ACTION_LOGS)),
 ):
     """«Excel за період» on «Журнал» («Ж-7»): the period's lines, newest first.
