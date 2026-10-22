@@ -93,16 +93,23 @@ python scripts/check_db_roles.py
 # edit(), and gTTS 2.5.4 pins click<8.2 while the fix is 8.3.3. Remove the flag
 # the day gTTS relaxes that pin (the full note was in pr.yml until 17.10.2026).
 #
-# The eight pillow 12.3.0 advisories (21.10.2026; CVE-2026-112395, -112397,
-# -112400, -112404, -112895, -112896, -112897, -112899: three TIFF decoder
-# out-of-bounds reads, uninitialised memory on short JPEG strips in a TIFF, a
-# GIF seek after DecompressionBombError, PDF page-tree recursion, the TIFF
-# encoder's ColorMap, `_imagingmorph`, EPS through Ghostscript). The only fix
-# is pillow 13.0.0, and rembg 2.0.81–2.0.85 (`services/photo_service.py`, the
-# background removal) pins pillow < 13, so the resolver refuses it. Every
-# `Image.open` on client bytes passes `formats=` with JPEG, PNG and WebP only
-# (`core/image_formats.py`), so none of the listed decoders runs on an upload,
-# and Ghostscript is not in the image. Drop the eight the day rembg allows
+# The pillow 12.3.0 advisories, fifteen by 21.10.2026 23:46 and still arriving
+# (eight at 20:40: CVE-2026-112395, -112397, -112400, -112404, -112895,
+# -112896, -112897, -112899 — three TIFF decoder out-of-bounds reads,
+# uninitialised memory on short JPEG strips in a TIFF, a GIF seek after
+# DecompressionBombError, PDF page-tree recursion, the TIFF encoder's ColorMap,
+# `_imagingmorph`, EPS through Ghostscript; seven more by 23:46:
+# CVE-2026-112390, -112392, -112402, -112405, -112891, -112893, -112900 — a MIC
+# n_frames loop, rank filters on a zero-size image, `Image.transform` on calloc
+# failure, `Image.merge` band 0, GIF comments on save, FreeType with a stroker,
+# argument injection in the Ghostscript call). The only fix is pillow 13.0.0,
+# and rembg 2.0.81–2.0.85 (`services/photo_service.py`, the background removal)
+# pins pillow < 13, so the resolver refuses it. None of these paths is reachable
+# from a request: every `Image.open` on client bytes passes `formats=` with
+# JPEG, PNG and WebP only (`core/image_formats.py`), the backend calls none of
+# transform / merge / ImageFilter / stroke_width, and Ghostscript is not in the
+# image. A new pillow id is READ before it is added here — one in the JPEG,
+# PNG or WebP decoder changes the answer. Drop them all the day rembg allows
 # pillow 13 — the roadmap row «M2-26».
 pip install -q --root-user-action=ignore pip-audit
 AUDIT_IGNORES=(
@@ -115,6 +122,13 @@ AUDIT_IGNORES=(
     --ignore-vuln CVE-2026-112896
     --ignore-vuln CVE-2026-112897
     --ignore-vuln CVE-2026-112899
+    --ignore-vuln CVE-2026-112390
+    --ignore-vuln CVE-2026-112392
+    --ignore-vuln CVE-2026-112402
+    --ignore-vuln CVE-2026-112405
+    --ignore-vuln CVE-2026-112891
+    --ignore-vuln CVE-2026-112893
+    --ignore-vuln CVE-2026-112900
 )
 if [ "${CI_STRICT:-1}" = "1" ]; then
     step "pip-audit (blocking)"
