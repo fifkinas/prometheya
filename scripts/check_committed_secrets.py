@@ -60,6 +60,10 @@ SELF = "scripts/check_committed_secrets.py"
 FORBIDDEN_NAMES: tuple[tuple[str, str], ...] = (
     ("**/token.json", "the Google Drive refresh token — deploy.yml restores it"),
     ("**/credentials.json", "the Google OAuth client secret — deploy.yml restores it"),
+    (
+        "**/service-account.json",
+        "the Drive service account's private key — deploy.yml restores it («И-7a»)",
+    ),
     ("**/*service-account*.json", "a Google service-account key"),
     ("**/*service_account*.json", "a Google service-account key"),
     ("**/*.pem", "a certificate or private key"),

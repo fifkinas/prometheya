@@ -617,6 +617,22 @@ def test_a_full_pull_writes_three_files_of_one_stamp(box: Box, tmp_path: Path):
 
 
 @needs_bash
+def test_a_pull_carries_the_service_accounts_key_beside_the_token(box: Box, tmp_path: Path):
+    """«И-7a»: the key deploy.yml writes rides in the bundle as the token always has."""
+    done = box.run(
+        "pull.sh",
+        FAKE_PROJECT_DIR=_primary(tmp_path, "service-account.json"),
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    assert done.returncode == 0, done.out + done.err
+    (bundle,) = (p for p in box.pulls.iterdir() if p.name.endswith(".bundle.tar"))
+    with tarfile.open(bundle) as archive:
+        members = archive.getnames()
+    assert "./Backend/secrets/service-account.json" in members
+    assert "./Backend/secrets/token.json" in members
+
+
+@needs_bash
 def test_a_pull_refuses_a_bundle_member_off_the_list_before_the_dump(box: Box, tmp_path: Path):
     done = box.run(
         "pull.sh",
@@ -862,7 +878,7 @@ def test_a_failover_starts_nothing_of_a_compose_the_check_refuses(box: Box, tmp_
 @needs_bash
 def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path: Path):
     env = BUNDLE_ENV + f"JWT_SECRET_KEY={OLD_SECRET}\n" + BOT_TOKEN_LINE
-    _copy(box.pulls, STAMP, env=env, secrets=("token.json",))
+    _copy(box.pulls, STAMP, env=env, secrets=("token.json", "service-account.json"))
     box.set("STANDBY_CHAT_IDS", "111 222")
     done = _failover(box, tmp_path, "--break-in")
     log = box.log("failover")
@@ -875,6 +891,7 @@ def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path
     assert re.fullmatch(r"[0-9a-f]{64}", secret)
     assert values["AUTH_BOT_TOKEN"] == ""
     assert values["BACKUP_ENCRYPTION_KEY"] == "test-key"
+    # Neither Drive credential survives a break-in: the token nor the account's key.
     assert list((backend / "secrets").iterdir()) == []
     # No bot, and nothing through the pulled token even with chat ids set.
     assert _ups(box)[-1].endswith("up -d --no-build model_worker certbot")

@@ -13,6 +13,9 @@
 !.env.example
 credentials.json
 token.json
+# The service account's key («И-7a»): `secrets/` below already covers it; named
+# beside the token so a copy outside that folder is kept out by name too.
+service-account.json
 secrets/
 
 # --- Virtual environments ---

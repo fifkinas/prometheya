@@ -147,7 +147,7 @@ do_bundle() {
     chmod 700 "$work"
     mkdir -p "$work/Backend" "$work/scripts"
 
-    # -p keeps each file's mode: Backend/.env and the Drive token stay as
+    # -p keeps each file's mode: Backend/.env and the Drive keys stay as
     # closed on the standby as they are here.
     cp -p "$dir/docker-compose.yml" "$work/"
     # The repo-root .env: the audio socket's paths for compose, nothing secret.

@@ -27,7 +27,7 @@
 # --break-in («И-2d»): the pulled .env is the attacker's too. Before anything
 # starts, the stack's JWT_SECRET_KEY is replaced by a new one (every session
 # and every kiosk screen signs in again), AUTH_BOT_TOKEN is blanked and
-# Backend/secrets/ (the Drive token) is emptied; the bot is not started and
+# Backend/secrets/ (the Drive token and key) is emptied; the bot is not started and
 # Telegram is off for this run. The summary names what is off and the order
 # that brings it back -- the first deploy to this box replaces all of it.
 #

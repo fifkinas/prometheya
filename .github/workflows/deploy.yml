@@ -205,12 +205,29 @@ jobs:
           EOF
           chmod 600 ./Backend/secrets/token.json
 
+          # The service account's JSON key («И-7a»), the same shape as the token.
+          # When the file is there the backend uploads as the account and never
+          # touches token.json (`gdrive_service._credentials`). Until the owner
+          # pastes GDRIVE_SERVICE_ACCOUNT_JSON the secret is empty, the heredoc
+          # leaves one blank line, and the file is removed so the token goes on
+          # working. Removed, not left: `clean: false` keeps whatever a previous
+          # deploy wrote, and deleting the secret must be a rollback.
+          cat << 'EOF' > ./Backend/secrets/service-account.json
+          ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          EOF
+          chmod 600 ./Backend/secrets/service-account.json
+          if ! grep -q '[^[:space:]]' ./Backend/secrets/service-account.json; then
+            rm -f ./Backend/secrets/service-account.json
+            echo "GDRIVE_SERVICE_ACCOUNT_JSON порожній — Google Диск працює через token.json"
+          fi
+
           # credentials.json is NOT written here any more (05.09.2026). Nothing
-          # on the plant reads it: `services/gdrive_service.py` opens exactly one
-          # file, secrets/token.json, and the OAuth *client* secret is needed
-          # only when a new token is minted -- which happens on a workstation
-          # with a browser, never on the server. A secret no runtime consumes
-          # does not travel to a production machine. The rotation procedure that
+          # on the plant reads it: `services/gdrive_service.py` opens the
+          # service-account key or secrets/token.json, never this file. The
+          # OAuth *client* secret is needed only when a new token is minted --
+          # which happens on a workstation with a browser, never on the server.
+          # A secret no runtime consumes does not travel to a production
+          # machine. The rotation procedure that
           # does need it is «Rotating the Google Drive credentials» in
           # docs/backups.md, and it says to keep the file in a password manager
           # rather than in GitHub Secrets, which cannot be read back out.
@@ -311,7 +328,8 @@ jobs:
           # it was blind to the one path that matters. The root paths stay:
           # a stale token.json from an old deploy is still a leak.
           for f in /app/.env /app/token.json /app/credentials.json \
-                   /app/secrets/token.json /app/secrets/credentials.json; do
+                   /app/secrets/token.json /app/secrets/credentials.json \
+                   /app/secrets/service-account.json; do
             if docker run --rm --entrypoint sh "$image" -c "[ -e $f ]" 2>/dev/null; then
               leaked="$leaked $f"
             fi

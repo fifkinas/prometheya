@@ -45,8 +45,11 @@ frontend/dist/
 # (GDRIVE_CREDENTIALS_JSON / GDRIVE_TOKEN_JSON) in .github/workflows/deploy.yml.
 # They have no place in the repository: credentials.json holds the client_secret
 # and token.json a non-expiring refresh_token for the whole of Google Drive.
+# service-account.json («И-7a») is the service account's private key, written
+# by the deploy from GDRIVE_SERVICE_ACCOUNT_JSON.
 credentials.json
 token.json
+service-account.json
 
 # ==========================================
 # Database

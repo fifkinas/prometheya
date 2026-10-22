@@ -98,7 +98,7 @@ BUNDLE_MAX_MB=64
 TELL_OFF=""
 
 mkdir -p "$PULLS" "$STATE" "$LOGS" "$RUN" "$STACKS"
-# The copies, the bundles (.env, the Drive token, the TLS key), the stack that
+# The copies, the bundles (.env, the Drive keys, the TLS key), the stack that
 # unpacks them and the run directory the judges unpack into are the plant's
 # secrets: nobody else on the box reads them.
 chmod 700 "$PULLS" "$STATE" "$STACKS" "$RUN" 2>/dev/null || true

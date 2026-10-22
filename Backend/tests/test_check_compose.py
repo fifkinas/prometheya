@@ -689,6 +689,8 @@ GOOD: list[Member] = [
     ("./Backend/secrets", DIR, b"", 0o700),
     ("./Backend/secrets/token.json", FILE, b"{}", 0o600),
     ("./Backend/secrets/credentials.json", FILE, b"{}", 0o600),
+    # The Drive service account's key («И-7a»), restored by deploy.yml beside the token.
+    ("./Backend/secrets/service-account.json", FILE, b"{}", 0o600),
     ("./certbot-etc.tar", FILE, b"", 0o644),
     ("./docker-compose.yml", FILE, b"services: {}\n", 0o644),
     ("./scripts", DIR, b"", 0o755),
