@@ -25,7 +25,7 @@ python -m pytest -k "ownership"           # by name
 docker compose cp Backend/tests backend:/app/
 docker compose cp Backend/pytest.ini backend:/app/
 docker compose cp Backend/requirements-dev.txt backend:/app/
-docker compose exec -T -u 0 backend pip install -q -r /app/requirements-dev.txt
+docker compose exec -T -u 0 backend pip install -q --no-deps -r /app/requirements-dev.txt
 docker compose exec -T -u 0 backend python -m pytest -q
 ```
 
