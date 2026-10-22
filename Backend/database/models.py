@@ -3040,9 +3040,15 @@ class SalaryReportRun(Base):
     )
     generated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
-    # «Ж-6» (`b3e8d1f4a627`): the person a per-person pay sheet was made for.
-    # NULL on every plant workbook run — the run list in «Оплати» reads only
-    # those. SET NULL for the reason `generated_by_id` gives above.
+    # «Ж-6» (`b3e8d1f4a627`): what the run was — the plant's workbook or one
+    # person's sheet. The run list in «Оплати» reads 'workbook' only; never
+    # `worker_id IS NULL`, which a deleted person's sheets also are.
+    kind: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default="workbook", default="workbook"
+    )
+
+    # «Ж-6»: the person a per-person pay sheet was made for, NULL on a
+    # workbook run. SET NULL for the reason `generated_by_id` gives above.
     worker_id: Mapped[int | None] = mapped_column(
         Integer,
         ForeignKey("workers.id", name="fk_salary_report_runs_worker_id", ondelete="SET NULL"),
@@ -3069,6 +3075,10 @@ class SalaryReportRun(Base):
     row_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     total_hours: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     total_salary: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('workbook', 'person')", name="ck_salary_report_runs_kind"),
+    )
 
 
 class Printer(Base):

@@ -156,7 +156,8 @@ describe('one person\u2019s pay sheet', () => {
 
         const grid = within(await screen.findByRole('table'));
         const button = grid.getByRole('button', { name: /^Відомість за період: / });
-        expect(button).toHaveAttribute('title', 'Відомість за період');
+        // The words are on the button, not only in a tooltip.
+        expect(button).toHaveTextContent('Відомість за період');
         await user.click(button);
 
         await waitFor(() =>

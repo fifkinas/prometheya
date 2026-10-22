@@ -405,12 +405,13 @@ async def list_salary_runs(db: AsyncSession, limit: int = 10) -> list[dict]:
     pair; an older one carries its pair and the high-rate codes.
 
     The plant's workbooks only: a per-person pay sheet («Ж-6») writes a run
-    with its person on it, and its totals beside the plant's would read as a
-    payroll that cost one person's month.
+    of its own kind, and its totals beside the plant's would read as a
+    payroll that cost one person's month. By `kind`, never by an empty
+    `worker_id`: the key is SET NULL, so a deleted person's sheets have none.
     """
     res = await db.execute(
         select(SalaryReportRun)
-        .where(SalaryReportRun.worker_id.is_(None))
+        .where(SalaryReportRun.kind == "workbook")
         .order_by(desc(SalaryReportRun.generated_at))
         .limit(limit)
     )

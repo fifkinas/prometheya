@@ -297,35 +297,43 @@ hand. Both are bounded at **92 days**: past that the server answers 413
   kopiyka), because each day is a line a person reads; the workbook quantizes
   once per person per period. The sheet says it in its last line — «Підсумок
   округлено по днях; у загальній відомості — за період; різниця ≤ 1 коп на
-  день» — and `tests/test_pay_sheet.py` holds the two totals within a kopiyka
-  per line.
+  день» — and `tests/test_pay_sheet.py` holds the two totals within half a
+  kopiyka per line (hours and the run's total hours round `ROUND_HALF_UP`, as
+  the workbook's do).
 - **Every person sheet is a run.** One person's pay is the most sensitive read
-  here, so each download writes a `salary_report_runs` row with `worker_id` set
-  (`b3e8d1f4a627`, `docs/database.md`) and the journal line «Відомість за
-  період для {ПІБ}: {a}–{b}» under «Оплати». The run list in «Оплати»
-  (`list_salary_runs`) reads only `worker_id IS NULL` — the plant's workbook
-  runs — so a hundred person sheets never push the last payroll off the list.
-- **Not under view-as.** The sheet is a GET, and the view-as mode lets every GET
-  through as the viewed person, so the run row and the journal line would name
-  that person instead of the one looking. The route refuses first, as
-  `download_backup` does: 403 `PAY_SHEET_VIEW_AS_REFUSAL`,
+  here, so each download writes a `salary_report_runs` row of `kind` 'person'
+  with `worker_id` set (`b3e8d1f4a627`, `docs/database.md`) and the journal
+  line «Відомість за період для {ПІБ}: {a}–{b}» under «Оплати». The run list
+  in «Оплати» (`list_salary_runs`) reads only `kind = 'workbook'` — the plant's
+  workbook runs — so a hundred person sheets never push the last payroll off
+  the list. Never `worker_id IS NULL`: the key is SET NULL, and a deleted
+  person's sheets would read as payrolls.
+- **Not under view-as.** Both payroll downloads are GETs, and the view-as mode
+  lets every GET through as the viewed person, so the run row (and the sheet's
+  journal line) would name that person instead of the one looking. Both refuse
+  first, before any write, as `download_backup` does: the sheet with 403
+  `PAY_SHEET_VIEW_AS_REFUSAL`,
   «Відомість не завантажують у режимі перегляду очима іншого…»,
-  no run, no journal line. The
-  day-book writes neither and is left as the one-day exports behave (no
-  refusal). The all-people workbook still records its run under the viewed
-  person in that mode — a gap older than «Ж-6», not closed here.
+  the all-people workbook with 403 `SALARY_WORKBOOK_VIEW_AS_REFUSAL`,
+  «Відомість зарплати не завантажують у режимі перегляду очима іншого…».
+  The day-book writes neither and is left as the one-day exports behave (no
+  refusal).
 - **«Явка і виробіток» for a period** — `GET /director/export/day-book?start_date&end_date`
   (`DOWNLOAD_EXCEL`, the right of the one-day downloads it concatenates). Two
   sheets, «Явка» and «Виробіток», with «Дата» in front; each day goes through
   `admin_reports.get_daily_shift_data`, the one-day workbook's own function, so
-  the merge rule of `core/timesheet.py` stays the only one. Only handed-in
+  the merge rule of `core/timesheet.py` stays the only one; the director's
+  merge rule (`merge_settings.load_rule`) is read once for the period and
+  passed to every day. Only handed-in
   statements count (`closed`, `exported`); the days with none are listed under
   the attendance sheet. It writes no run row: it is not money. Built in
   `asyncio.to_thread` (invariant 21).
-- **People are in one order on both.** The one-day attendance sheet and the
-  period book share `excel_service.attendance_sort_key`: the post's rank, then
-  the name through `name_sort_key` (invariant 28), so the period file is the
-  days' files concatenated, line for line.
+- **People are in one order on all three.** The one-day attendance sheet, the
+  17:40 file and the period book share `excel_service.attendance_sort_key`:
+  the post's rank, then the name through `name_sort_key`, then the worker id
+  (invariant 28), so the period file is the days' files concatenated, line for
+  line. The id rides in each row under `ROW_WORKER_ID` and is left out of the
+  sheet. Before «Ж-6» the one-day files sorted names by code point.
 
 Neither filters `is_hidden`: payroll does not, and a sheet that dropped a
 hidden person would disagree with the workbook about the same days.

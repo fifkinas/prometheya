@@ -148,7 +148,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/director_salary.py` — the payroll workbook, built from merged hours — `generate_salary_report`
 - `Backend/services/director_service.py` — the facade that re-exports the split director modules
 - `Backend/services/employment_dates.py` — the daily passes that start and stamp employment by date; a reasoned archive is never released by its date («Ш-6»); who should hold the door («ХК-1»: not archived, started, on the staff, the hidden included) — `had_left_before`, `not_yet_started`, `unarchive_started`, `hik_desired`
-- `Backend/services/excel_service.py` — building the workbooks every export hands back; the «Явка» rows' one order, shared with the period book («Ж-6») — `create_excel_response`, `attendance_sort_key`
+- `Backend/services/excel_service.py` — building the workbooks every export hands back; the «Явка» rows' one order («посада → прізвище → id»), shared by the one-day sheet, the 17:40 file and the period book («Ж-6») — `create_excel_response`, `attendance_sort_key`, `ROW_WORKER_ID`
 - `Backend/services/export_job.py` — the evening export: consolidate the day, write the books, upload, report — `execute_export_for_date`
 - `Backend/services/export_settings.py` — when the export may upload to Drive, and when it may not — `upload_blocked_reason`
 - `Backend/services/foreman_service.py` — the shop floor's main write path: shifts, attendance, output, reach — `reach_of`, `get_allowed_workers`, `close_shift_and_notify`

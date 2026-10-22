@@ -35,7 +35,7 @@ import io
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import xlsxwriter
 from sqlalchemy import select
@@ -271,7 +271,9 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
     for line in sheet.lines:
         ws.write_datetime(row, 0, line.work_date, date_format)
         ws.write_string(row, 1, line.post, left)
-        ws.write_number(row, 2, float(line.hours.quantize(KOPIYKA)), hours_format)
+        ws.write_number(
+            row, 2, float(line.hours.quantize(KOPIYKA, rounding=ROUND_HALF_UP)), hours_format
+        )
         if line.paid_rate is None:
             ws.write_number(row, 3, float(line.rate), money_format)
         else:
@@ -285,7 +287,12 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
 
     ws.write_string(row, 0, "ВСЬОГО:", total_format)
     ws.write_string(row, 1, "-", total_format)
-    ws.write_number(row, 2, float(sheet.total_hours.quantize(KOPIYKA)), total_hours_format)
+    ws.write_number(
+        row,
+        2,
+        float(sheet.total_hours.quantize(KOPIYKA, rounding=ROUND_HALF_UP)),
+        total_hours_format,
+    )
     ws.write_string(row, 3, "-", total_format)
     ws.write_number(row, 4, float(sheet.total_amount), total_money_format)
     ws.write_string(row, 5, f"оплачено {sheet.paid_count} з {len(sheet.lines)} дн.", total_format)
@@ -323,13 +330,14 @@ async def record(db: AsyncSession, sheet: PaySheet, actor: Worker) -> None:
             period_end=sheet.end,
             generated_by_id=actor.id,
             generated_by_name=actor.full_name,
+            kind="person",
             worker_id=sheet.worker_id,
             rate_high=None,
             rate_low=None,
             pricing_note=f"{sentence}.",
             high_rate_codes="",
             row_count=len(sheet.lines),
-            total_hours=sheet.total_hours.quantize(KOPIYKA),
+            total_hours=sheet.total_hours.quantize(KOPIYKA, rounding=ROUND_HALF_UP),
             total_salary=sheet.total_amount,
         )
     )

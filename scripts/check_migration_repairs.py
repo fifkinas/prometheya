@@ -368,11 +368,14 @@ BEFORE_TRAINEE_STAGE = "d7c3a9e5f182"
 # and goes down and up over them. See DOOR_EVENTS_PLANTED.
 BEFORE_DOOR_EVENTS = "a4c7e2f9b318"
 
-# f4b7d2e9a516 is the last revision before b3e8d1f4a627 says which person a
-# payroll run was for («Ж-6»): `salary_report_runs.worker_id`, nullable, SET NULL,
-# with its index. Nothing to repair. The stage goes down over the plant's
-# workbook runs alone, up, plants two person runs, deletes one person (the run
-# stays, its person NULL), and goes down and up over them. See
+# f4b7d2e9a516 is the last revision before b3e8d1f4a627 says what kind of
+# payroll run a row is and which person it was for («Ж-6»):
+# `salary_report_runs.kind` ('workbook' | 'person', NOT NULL, CHECKed) and
+# `salary_report_runs.worker_id`, nullable, SET NULL, with its index. The repair
+# reads a person sheet's kind back from its note. The stage goes down over the
+# plant's workbook runs alone, up, plants two person runs, deletes one person
+# (the run stays a person's, its person NULL, off the workbook list), and goes
+# down and up over them -- the kind comes back from the note. See
 # SALARY_RUN_WORKER_PLANTED.
 BEFORE_SALARY_RUN_WORKER = "f4b7d2e9a516"
 
@@ -3033,16 +3036,17 @@ INSERT INTO work_breaks (name, starts, ends, valid_from) VALUES
 
 # Planted at head after b3e8d1f4a627 came back up («Ж-6»): two people, one
 # person sheet each, then the first person's card deleted -- so the downgrade
-# has one run still pointing at a person and one whose person is already gone.
+# has one run still pointing at a person and one whose person is already gone,
+# both of the kind 'person'.
 SALARY_RUN_WORKER_PLANTED = """
 INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
     (9931, 'Пішов Після Відомості', 'D931', 'worker', false),
     (9932, 'Лишився Після Відомості', 'D932', 'worker', false);
 INSERT INTO salary_report_runs (id, period_start, period_end, high_rate_codes, row_count,
-    total_hours, total_salary, worker_id, pricing_note) VALUES
-    (9933, DATE '2026-09-01', DATE '2026-09-30', '', 3, 24, 4320, 9931,
+    total_hours, total_salary, kind, worker_id, pricing_note) VALUES
+    (9933, DATE '2026-09-01', DATE '2026-09-30', '', 3, 24, 4320, 'person', 9931,
         'Відомість за період для Пішов Після Відомості: 01.09.2026–30.09.2026.'),
-    (9934, DATE '2026-09-01', DATE '2026-09-30', '', 2, 16, 2880, 9932,
+    (9934, DATE '2026-09-01', DATE '2026-09-30', '', 2, 16, 2880, 'person', 9932,
         'Відомість за період для Лишився Після Відомості: 01.09.2026–30.09.2026.');
 DELETE FROM workers WHERE id = 9931;
 """
@@ -5060,13 +5064,14 @@ def main() -> int:
                 "and back up the events start empty and the six breaks are seeded again",
             )
 
-        # «Ж-6»: which person a payroll run was for -- down over the plant's
-        # workbook runs alone, up, two person runs planted and one person
-        # deleted, down over them, up again.
+        # «Ж-6»: what kind of payroll run, and which person it was for -- down
+        # over the plant's workbook runs alone, up, two person runs planted and
+        # one person deleted, down over them, up again with the kind read back.
         print(
             f"[55/56] alembic downgrade {BEFORE_SALARY_RUN_WORKER} over the workbook runs, "
             "upgrade head, then two person sheets and one of the two people deleted -- "
-            "the run keeps, its person NULL, the downgrade counts them -- then upgrade head"
+            "the run keeps its kind, its person NULL, off the workbook list; the downgrade "
+            "counts them -- then upgrade head, the kind read back from the note"
         )
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_SALARY_RUN_WORKER],
@@ -5108,6 +5113,22 @@ def main() -> int:
                 == 9932,
                 "a deleted person leaves his run behind with no person; the other keeps his",
             )
+            check(
+                conn.execute(
+                    "SELECT count(*) FROM salary_report_runs "
+                    "WHERE id IN (9933, 9934) AND kind = 'person'"
+                ).fetchone()[0]
+                == 2,
+                "and both runs stay a person's -- the one with no person left included",
+            )
+            check(
+                conn.execute(
+                    "SELECT count(*) FROM salary_report_runs "
+                    "WHERE id IN (9933, 9934) AND kind = 'workbook'"
+                ).fetchone()[0]
+                == 0,
+                "so neither reads as the plant's workbook on the run list in «Оплати»",
+            )
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_SALARY_RUN_WORKER],
             cwd=backend,
@@ -5115,12 +5136,13 @@ def main() -> int:
             capture_output=True,
             text=True,
         )
+        print(result.stdout.rstrip())
         if result.returncode != 0:
             print(result.stderr.rstrip())
-            check(False, "b3e8d1f4a627 comes back down over a person run")
-        else:
-            with psycopg.connect(scratch_url, autocommit=True) as conn:
-                verify_salary_run_worker_downgrade(conn, result.stdout, planted=True)
+            print("\nFAIL: b3e8d1f4a627 could not be taken back down over the person runs.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_salary_run_worker_downgrade(conn, result.stdout, planted=True)
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -5139,6 +5161,22 @@ def main() -> int:
                 ).fetchone()[0]
                 == 0,
                 "and back up every run, the two person runs included, starts with no person",
+            )
+            check(
+                conn.execute(
+                    "SELECT count(*) FROM salary_report_runs "
+                    "WHERE id IN (9933, 9934) AND kind = 'person'"
+                ).fetchone()[0]
+                == 2
+                and conn.execute(
+                    "SELECT count(*) FROM salary_report_runs WHERE kind = 'person'"
+                ).fetchone()[0]
+                == 2,
+                "but the two person sheets are a person's again, read back from their notes",
+            )
+            check(
+                "відомостей однієї особи, упізнаних за приміткою: 2" in result.stdout,
+                "and the log counts the two it read back",
             )
             conn.execute("DELETE FROM salary_report_runs WHERE id IN (9933, 9934)")
             conn.execute("DELETE FROM workers WHERE id = 9932")
@@ -5547,10 +5585,30 @@ def verify_door_events_refusals(conn: psycopg.Connection) -> None:
 
 
 def verify_salary_run_worker(conn: psycopg.Connection, log: str) -> None:
-    """What b3e8d1f4a627 made: a nullable person on every run, SET NULL, indexed."""
+    """What b3e8d1f4a627 made: a kind on every run, CHECKed, and a nullable
+    person, SET NULL, indexed."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
-    print("\n the person a payroll run was for")
+    print("\n what kind of payroll run, and the person it was for")
+    check(
+        one(
+            "SELECT is_nullable || ' ' || column_default FROM information_schema.columns "
+            "WHERE table_name = 'salary_report_runs' AND column_name = 'kind'"
+        ).startswith("NO 'workbook'"),
+        "every run has a kind, never empty, 'workbook' unless said otherwise",
+    )
+    check(
+        one("SELECT count(*) FROM salary_report_runs WHERE kind <> 'workbook'") == 0,
+        "and every run already there is the plant's workbook: no note names a person",
+    )
+    check(
+        refused(
+            conn,
+            "INSERT INTO salary_report_runs (period_start, period_end, total_hours, "
+            "total_salary, kind) VALUES ('2026-09-01', '2026-09-30', 0, 0, 'other')",
+        ),
+        "a third kind is refused (ck_salary_report_runs_kind)",
+    )
     check(
         one(
             "SELECT is_nullable FROM information_schema.columns "
@@ -5583,42 +5641,50 @@ def verify_salary_run_worker(conn: psycopg.Connection, log: str) -> None:
         "ix_salary_report_runs_worker_id reads one person's runs",
     )
     check(
-        "Відомості за період: у журналі розрахунків з'явилась особа (порожня)" in log,
-        "and the log says the column arrived empty",
+        "у журналі розрахунків з'явились вид і особа; "
+        "відомостей однієї особи, упізнаних за приміткою: 0" in log,
+        "and the log says the two columns arrived, with no person sheet to read back",
     )
 
 
 def verify_salary_run_worker_downgrade(
     conn: psycopg.Connection, log: str | None = None, *, planted: bool = False
 ) -> None:
-    """b3e8d1f4a627 taken back down: the column and its index go, the runs stay, counted."""
+    """b3e8d1f4a627 taken back down: the two columns, the CHECK and the index go,
+    the runs stay, counted."""
     one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
 
     if one("SELECT to_regclass('public.salary_report_runs') IS NOT NULL"):
         check(
             one(
                 "SELECT count(*) FROM information_schema.columns "
-                "WHERE table_name = 'salary_report_runs' AND column_name = 'worker_id'"
+                "WHERE table_name = 'salary_report_runs' "
+                "AND column_name IN ('worker_id', 'kind')"
             )
             == 0
             and one(
                 "SELECT count(*) FROM pg_indexes "
                 "WHERE indexname = 'ix_salary_report_runs_worker_id'"
             )
+            == 0
+            and one(
+                "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_salary_report_runs_kind'"
+            )
             == 0,
-            "a payroll run has no person below b3e8d1f4a627, and the index is gone",
+            "a payroll run has no kind and no person below b3e8d1f4a627; the CHECK and "
+            "the index are gone",
         )
     if log is None:
         return
     if not planted:
         check(
-            "Розрахунків, що втратять особу: 0; самі рядки залишаються" in log,
-            "and over the workbook runs alone the log says no run loses a person",
+            "Відомостей однієї особи, що втратять вид і особу: 0; самі рядки залишаються" in log,
+            "and over the workbook runs alone the log says no person sheet loses them",
         )
         return
     check(
-        "Розрахунків, що втратять особу: 1; самі рядки залишаються" in log,
-        "and the one run still pointing at a person is counted before it loses him",
+        "Відомостей однієї особи, що втратять вид і особу: 2; самі рядки залишаються" in log,
+        "and both person sheets are counted, the one whose person is gone included",
     )
     check(
         one("SELECT count(*) FROM salary_report_runs WHERE id IN (9933, 9934)") == 2,

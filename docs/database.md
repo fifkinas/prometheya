@@ -1380,27 +1380,38 @@ from it, and the plant's breaks the day subtracts (`docs/hik-connect.md`, «Пр
     the breaks, and up again.
   - **The downgrade drops the three tables and the column.** The portal keeps its own events.
 
-## The person a payroll run was for (`salary_report_runs.worker_id`, `b3e8d1f4a627`)
+## What kind of payroll run, and for whom (`salary_report_runs.kind` / `worker_id`, `b3e8d1f4a627`)
 
-«Ж-6», 22.10.2026, chained after `f4b7d2e9a516` (the door's events). One person's pay sheet
+«Ж-6», 22.10.2026, chained after `f4b7d2e9a516` (the door's events); amended in place on
+23.10.2026 while unshipped (the «Р-23» precedent) after the review found the first version's
+discriminator was a SET NULL key. One person's pay sheet
 (`GET /director/export/salary/worker/{id}`, `docs/shifts-and-exports.md`) writes a
-`salary_report_runs` row like the workbook does, and this column says whose sheet it was.
+`salary_report_runs` row like the workbook does; these columns say which kind of run it was and
+whose sheet.
 
+- **`salary_report_runs.kind`** VARCHAR(16) NOT NULL DEFAULT 'workbook',
+  `ck_salary_report_runs_kind` IN ('workbook', 'person') with its line in `CONSTRAINT_MESSAGES`.
+  The pay sheet writes 'person'; the workbook takes the default. **`list_salary_runs` reads
+  `kind = 'workbook'` only**, so the run list in «Оплати» stays the payroll's — never
+  `worker_id IS NULL`, which a deleted person's sheets also are.
 - **`salary_report_runs.worker_id`** INTEGER NULL, `fk_salary_report_runs_worker_id` →
   `workers.id` ON DELETE SET NULL. The run happened and keeps having happened after the card is
   gone — the pattern of `generated_by_id` beside it. A SET NULL key refuses nothing, so it needs
   no `CONSTRAINT_MESSAGES` entry (`tests/test_schema_contract.py`).
 - **`ix_salary_report_runs_worker_id`**: one person's runs.
-- **NULL means the plant's workbook.** `list_salary_runs` reads `worker_id IS NULL` only, so the
-  run list in «Оплати» stays the payroll's.
-- **No repair.** The column is new and NULL on every existing row.
+- **Repair, then constrain.** `kind` arrives 'workbook' on every row, then a row whose
+  `pricing_note` starts with a person sheet's own sentence («Відомість за період для …») is
+  marked 'person' (`starts_with`, no pattern characters), then the CHECK. On the plant that is
+  none; after a downgrade it is every person sheet, so the round trip keeps the kind. The log
+  counts them.
   - **The harness stage.** `check_migration_repairs.py` stage `[55/56]` goes down over the
-    workbook runs alone (the log counts 0), up, plants two person runs and deletes one of the two
-    people (his run stays, its person NULL), goes down with the log counting the one run that
-    still had a person, and up again.
-  - **The downgrade drops the index, the key and the column**, and keeps the rows: a person
-    sheet's `pricing_note` reads «Відомість за період для {ПІБ}: …», so one release back
-    the run still says whose it was.
+    workbook runs alone (the log counts 0), up (a third kind refused, every run 'workbook'),
+    plants two person runs and deletes one of the two people (his run stays 'person', its person
+    NULL, off the workbook list), goes down with the log counting both person sheets, and up
+    again — both read back as 'person' from their notes, the log counting 2.
+  - **The downgrade drops the index, the key, the CHECK and both columns**, and keeps the rows: a
+    person sheet's `pricing_note` reads «Відомість за період для {ПІБ}: …», so one release back
+    the run still says whose it was, and the upgrade reads the kind back from it.
 
 ## Which roster lists a person sees (`worker_ui_settings.show_present` / `show_absent`, `b5d7f9a2c368`)
 

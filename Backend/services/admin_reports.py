@@ -20,7 +20,7 @@ from sqlalchemy.future import select
 
 from core.role_registry import role_label
 from core.schemas import post_label
-from core.timesheet import consolidate_attendance
+from core.timesheet import MergeRule, consolidate_attendance
 from core.timeutils import EPOCH, as_aware, start_of_day_kyiv, today_kyiv
 from database.models import (
     Attendance,
@@ -30,6 +30,7 @@ from database.models import (
 )
 from services import merge_settings
 from services.employment_dates import had_left_before, on_the_books, on_the_staff
+from services.excel_service import ROW_WORKER_ID
 
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
@@ -191,11 +192,15 @@ async def get_stats_dataframe(db: AsyncSession) -> pd.DataFrame:
     )
 
 
-async def _gather_consolidated_attendance(db: AsyncSession, shifts, work_date: date) -> dict:
+async def _gather_consolidated_attendance(
+    db: AsyncSession, shifts, work_date: date, rule: MergeRule | None = None
+) -> dict:
     """One merged attendance record per worker across the day's shifts.
 
     `work_date` decides nothing but `had_left_before`, and it is passed rather
-    than read off `shifts[0]` so an empty day still answers.
+    than read off `shifts[0]` so an empty day still answers. `rule` is the
+    director's merge rule when the caller already holds it (the period
+    day-book reads it once for all its days); otherwise it is read here.
     """
     shift_ids = [s.id for s in shifts]
     a_res = await db.execute(
@@ -266,7 +271,8 @@ async def _gather_consolidated_attendance(db: AsyncSession, shifts, work_date: d
     # implement the rule themselves.
     # And the director's rule («Р-22»), read once for the whole day, for the
     # same reason: two documents, one settlement.
-    rule = await merge_settings.load_rule(db)
+    if rule is None:
+        rule = await merge_settings.load_rule(db)
     consolidated_att = {}
     for wid, w_data in worker_attendances.items():
         paid = consolidate_attendance(w_data["records"], rule)
@@ -302,9 +308,11 @@ def _attendance_sheet_rows(consolidated_att: dict) -> list[dict]:
         "personal": "Відгул",
         "truancy": "Прогул",
     }
-    for data in consolidated_att.values():
+    for wid, data in consolidated_att.items():
         att_data.append(
             {
+                # Not printed: the last key of «посада → прізвище → id».
+                ROW_WORKER_ID: wid if isinstance(wid, int) else 0,
                 "Працівник": data["Працівник"],
                 "Спеціалізація": post_label(data["Спеціалізація"]),
                 "Явка": "Так"
@@ -364,9 +372,11 @@ async def get_output_rows(
     return await _consolidated_output_rows(db, [s.id for s in shifts])
 
 
-async def get_daily_shift_data(db: AsyncSession, target_date: date) -> tuple[list, list]:
+async def get_daily_shift_data(
+    db: AsyncSession, target_date: date, rule: MergeRule | None = None
+) -> tuple[list, list]:
     shifts = await _day_shifts(db, target_date, include_drafts=False)
 
-    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date)
+    consolidated_att = await _gather_consolidated_attendance(db, shifts, target_date, rule)
     output_rows = await _consolidated_output_rows(db, [s.id for s in shifts])
     return _attendance_sheet_rows(consolidated_att), output_rows

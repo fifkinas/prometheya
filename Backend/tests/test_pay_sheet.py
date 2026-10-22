@@ -23,7 +23,10 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select
 
-from api.routers.director import PAY_SHEET_VIEW_AS_REFUSAL
+from api.routers.director import (
+    PAY_SHEET_VIEW_AS_REFUSAL,
+    SALARY_WORKBOOK_VIEW_AS_REFUSAL,
+)
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -40,6 +43,7 @@ from database.models import (
 )
 from services import pay_sheet
 from services.director_service import generate_salary_report, list_salary_runs
+from services.excel_service import ROW_WORKER_ID, attendance_order
 
 pytestmark = pytest.mark.db
 
@@ -162,7 +166,10 @@ async def test_the_sheet_total_equals_the_workbook_row_up_to_per_day_rounding(db
         for line in sheet.lines:
             assert line.amount == (line.hours * line.rate).quantize(KOP, rounding=ROUND_HALF_UP)
         gap = abs(sheet.total_amount - workbook_amount(workbook, worker.full_name))
-        assert gap <= KOP * len(sheet.lines), (period, gap)
+        # Each line rounds by at most half a kopiyka and the workbook's one
+        # rounding of the sum by less than half; both totals are whole
+        # kopiykas, so the gap is at most half a kopiyka per line.
+        assert gap <= KOP / 2 * len(sheet.lines), (period, gap)
         gaps.append(gap)
 
         rows = sheet_rows(pay_sheet.build(sheet, "Тест", now_kyiv()).getvalue())
@@ -350,7 +357,8 @@ async def test_the_sheet_is_refused_under_view_as_and_leaves_no_trace(
     client, db, make_worker, device_cookie, fresh_redis_connections
 ):
     """A programmer wearing HR's screen passes `EXPORT_SALARY` as HR; the run
-    row and the journal line would then name HR. The route refuses instead."""
+    row and the journal line would then name HR. Both payroll downloads refuse
+    instead — the person's sheet and the all-people workbook."""
     actor = await make_worker("programmer", full_name="Петренко Петро")
     hr = await make_worker("hr", full_name="Кадри Чужі")
     foreman = await make_worker("sub_admin")
@@ -375,6 +383,59 @@ async def test_the_sheet_is_refused_under_view_as_and_leaves_no_trace(
         select(AdminActionLog).where(AdminActionLog.description.like("Відомість за період для%"))
     )
     assert journal.scalars().all() == []
+
+    workbook = await client.get(
+        "/api/v1/director/export/salary",
+        params={"start_date": "2019-10-01", "end_date": "2019-10-31"},
+        headers=worn,
+    )
+
+    assert workbook.status_code == 403
+    assert workbook.json()["detail"] == SALARY_WORKBOOK_VIEW_AS_REFUSAL
+    october = await db.execute(
+        select(SalaryReportRun).where(SalaryReportRun.period_start == date(2019, 10, 1))
+    )
+    assert october.scalars().all() == []
+
+
+async def test_a_deleted_persons_sheet_stays_a_persons_and_off_the_run_list(
+    client, db, make_worker, auth_cookie
+):
+    """The key is SET NULL, so after the card is gone the run has no person —
+    and must still not read as the plant's workbook on «Оплати»'s run list."""
+    foreman = await make_worker("sub_admin")
+    hr = await make_worker("hr")
+    worker = await make_worker("worker", full_name="Пішов Після Відомості")
+    await worked(db, foreman, worker, date(2019, 11, 4), 8)
+    res = await client.get(
+        SHEET_URL.format(worker.id),
+        params={"start_date": "2019-11-01", "end_date": "2019-11-30"},
+        headers=auth_cookie(hr),
+    )
+    assert res.status_code == 200, res.text
+    run = (
+        await db.execute(select(SalaryReportRun).where(SalaryReportRun.worker_id == worker.id))
+    ).scalar_one()
+
+    await db.execute(delete(Worker).where(Worker.id == worker.id))
+    db.expunge(worker)
+    await db.refresh(run)
+
+    assert (run.kind, run.worker_id) == ("person", None)
+    assert all(listed["id"] != run.id for listed in await list_salary_runs(db))
+
+
+async def test_two_namesakes_on_one_post_keep_their_order_by_id():
+    """Invariant 28 ends on the id: «посада → прізвище → id»."""
+    rows = [
+        {ROW_WORKER_ID: 7, "Працівник": "Іваненко Іван", "Спеціалізація": "Паяльщик"},
+        {ROW_WORKER_ID: 3, "Працівник": "Іваненко Іван", "Спеціалізація": "Паяльщик"},
+        {ROW_WORKER_ID: 1, "Працівник": "Андрієнко Анна", "Спеціалізація": "Паяльщик"},
+    ]
+
+    ordered = attendance_order(rows, {"Паяльщик": 1})
+
+    assert [row[ROW_WORKER_ID] for row in ordered] == [1, 3, 7]
 
 
 async def test_a_deleted_person_has_no_sheet_and_his_day_stays_in_the_day_book(

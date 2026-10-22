@@ -30,7 +30,11 @@ from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
 from services import export_settings, merge_settings
 from services.employment_dates import had_left_before
-from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
+from services.excel_service import (
+    ROW_WORKER_ID,
+    generate_corporate_worklog_buffer,
+    generate_shift_report_buffer,
+)
 from services.gdrive_service import NO_UPLOAD, mark_file_superseded, upload_excel_to_drive
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
@@ -291,8 +295,11 @@ def _attendance_rows(consolidated_att):
             db_reason = data.get("absence_reason")
             presence_status = reason_map.get(db_reason, "Прогул")
 
+        worker = data.get("worker_obj")
         att_data.append(
             {
+                # Not printed: the last key of «посада → прізвище → id».
+                ROW_WORKER_ID: worker.id if worker is not None else 0,
                 "Працівник": data["Працівник"],
                 "Спеціалізація": post_label(data["Спеціалізація"]),
                 "Явка": presence_status,

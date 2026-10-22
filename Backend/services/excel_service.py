@@ -144,20 +144,28 @@ _ROLE_PRIORITY_FALLBACK = {
 }
 
 
-def attendance_sort_key(role_priority: dict | None = None):
-    """The «Явка» rows' order: «посада → прізвище» (invariant 28).
+# The worker id a «Явка» row carries for the sort and nothing else: the row
+# builders put it in, `generate_shift_report_buffer` leaves it out of the sheet.
+ROW_WORKER_ID = "_worker_id"
 
-    One key for the one-day sheet and the period book («Ж-6»), so a period is
-    the days laid end to end and not a second order. The surname collates
-    through `name_sort_key`, never code points: by code point «Іваненко» sorts
-    before «Андрієнко», because U+0406 («І») precedes U+0410 («А»).
+
+def attendance_sort_key(role_priority: dict | None = None):
+    """The «Явка» rows' order: «посада → прізвище → id» (invariant 28).
+
+    One key for the one-day sheet, the 17:40 file and the period book («Ж-6»),
+    so a period is the days laid end to end and not a second order. The surname
+    collates through `name_sort_key`, never code points: by code point
+    «Іваненко» sorts before «Андрієнко», because U+0406 («І») precedes U+0410
+    («А»). The id settles two namesakes on one post, so they never swap places
+    between two downloads of the same day.
     """
     ranks = role_priority if role_priority is not None else _ROLE_PRIORITY_FALLBACK
 
-    def key(row: dict) -> tuple[int, str]:
+    def key(row: dict) -> tuple[int, str, int]:
         return (
             ranks.get(row.get("Спеціалізація", ""), 99),
             name_sort_key(str(row.get("Працівник", ""))),
+            int(row.get(ROW_WORKER_ID) or 0),
         )
 
     return key
@@ -190,7 +198,9 @@ def generate_shift_report_buffer(
     # Attendance sorting — the shared key, which the period book uses too.
     att_data.sort(key=attendance_sort_key(role_priority))
 
-    df_att = pd.DataFrame(att_data)
+    df_att = pd.DataFrame(
+        [{k: v for k, v in row.items() if k != ROW_WORKER_ID} for row in att_data]
+    )
     df_log = pd.DataFrame(log_data)
 
     output = io.BytesIO()

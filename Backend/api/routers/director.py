@@ -763,10 +763,20 @@ async def delete_defect_reason(
     return {"status": "success", "data": data}
 
 
+# The workbook is a GET too, and it writes a `salary_report_runs` row under
+# whoever the request is served as — in view-as, the viewed person. Refused
+# before any write, as the per-person sheet and `download_backup` are.
+SALARY_WORKBOOK_VIEW_AS_REFUSAL = (
+    "Відомість зарплати не завантажують у режимі перегляду очима іншого. "
+    "Вийдіть із режиму і натисніть «Завантажити Excel» ще раз."
+)
+
+
 @router.get("/export/salary")
 async def export_salary_report(
     start_date: date,
     end_date: date,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     # EXPORT_SALARY, not VIEW_ALL_LOGS: this was the least-gated export in the
     # file — the attendance sheet two routes down asks for more — and every
@@ -779,6 +789,8 @@ async def export_salary_report(
     # string used to travel into strptime inside the service, where a ValueError turned
     # into a 404 carrying the exception text -- so a bad format and missing data looked
     # identical to the client.
+    if viewing_as_of(request) is not None:
+        raise HTTPException(status_code=403, detail=SALARY_WORKBOOK_VIEW_AS_REFUSAL)
     if start_date > end_date:
         raise HTTPException(status_code=422, detail="Початкова дата пізніша за кінцеву")
 

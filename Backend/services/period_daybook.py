@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import Shift
+from services import merge_settings
 from services.admin_reports import get_daily_shift_data
 from services.excel_service import SAFE_STRINGS, attendance_order
 from services.spec_order import spec_priority_map
@@ -90,13 +91,16 @@ async def collect(db: AsyncSession, start: date, end: date) -> DayBook:
         .all()
     )
     ranks = await spec_priority_map(db)
+    # The director's merge rule, read once for the whole period: it is one row
+    # and nobody edits it mid-download.
+    rule = await merge_settings.load_rule(db)
     book = DayBook(start=start, end=end)
     day = start
     while day <= end:
         if day not in worked:
             book.empty_days.append(day)
         else:
-            attendance, output = await get_daily_shift_data(db, day)
+            attendance, output = await get_daily_shift_data(db, day, rule)
             book.attendance.extend((day, row) for row in attendance_order(attendance, ranks))
             book.output.extend((day, row) for row in output)
         day = date.fromordinal(day.toordinal() + 1)
