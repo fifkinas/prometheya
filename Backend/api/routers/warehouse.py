@@ -1,4 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,12 +12,14 @@ from core.schemas import (
     WarehouseUpdate,
 )
 from core.security import Permission, RequirePermission
+from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import Worker
 from services import (
     order_service,
     order_stock,
     scan_write_off,
+    warehouse_export,
     warehouse_ledger,
     warehouse_service,
 )
@@ -174,6 +177,23 @@ async def get_warehouse_transactions(
         date_from=date_from,
         date_to=date_to,
         limit=limit,
+    )
+
+
+@router.get("/export/warehouse.xlsx")
+async def export_warehouse(
+    date_from: str | None = None,
+    date_to: str | None = None,
+    warehouse_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
+) -> StreamingResponse:
+    """«Excel за період»: «Залишки» and «Рухи» in one file."""
+    output, name = await warehouse_export.workbook(db, date_from, date_to, warehouse_id)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=content_disposition(name),
     )
 
 

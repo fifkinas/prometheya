@@ -17,11 +17,14 @@ pin, in the order the design decided it:
 * Σ shelves = total after any sequence of movements (the property test).
 """
 
+import io
 import random
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
+from urllib.parse import unquote
 
+import openpyxl
 import pytest
 from fastapi import BackgroundTasks
 from sqlalchemy import func, select, update
@@ -37,7 +40,7 @@ from database.models import (
     MaterialTransaction,
     Warehouse,
 )
-from services import warehouse_ledger, warehouse_service
+from services import warehouse_export, warehouse_ledger, warehouse_service
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -48,6 +51,7 @@ WAREHOUSES = "/api/v1/director/warehouses"
 HISTORY = "/api/v1/director/warehouse/transactions"
 PEOPLE = "/api/v1/director/warehouse/people"
 MATERIALS = "/api/v1/director/materials"
+EXPORT = "/api/v1/director/export/warehouse.xlsx"
 
 
 async def a_material(db, stock: str = "0", unit: str = "шт") -> Material:
@@ -818,6 +822,103 @@ class TestHistory:
 
 
 # --- the file -----------------------------------------------------------------------
+
+
+def sheets(content: bytes) -> dict[str, list[tuple]]:
+    book = openpyxl.load_workbook(io.BytesIO(content))
+    return {ws.title: list(ws.iter_rows(values_only=True)) for ws in book.worksheets}
+
+
+class TestTheFile:
+    async def test_two_sheets_named_and_headed_in_ukrainian(self, client, db, auth_cookie, keeper):
+        other = await a_warehouse(db)
+        material = await a_material(db, "8")
+        await warehouse_service.record_transfer(
+            db,
+            TransferCreate(
+                material_id=material.id,
+                from_warehouse_id=await default_warehouse_id(db),
+                to_warehouse_id=other.id,
+                amount=Decimal("3"),
+            ),
+            keeper,
+        )
+        day = today_kyiv().isoformat()
+
+        res = await client.get(
+            EXPORT, params={"date_from": day, "date_to": day}, headers=auth_cookie(keeper)
+        )
+
+        assert res.status_code == 200, res.text
+        name = unquote(res.headers["content-disposition"].split("filename*=UTF-8''")[1])
+        assert name == f"Склад_{day}_{day}.xlsx"
+        book = sheets(res.content)
+        assert list(book) == ["Залишки", "Рухи"]
+        stock_header = book["Залишки"][2]
+        assert stock_header[:3] == ("Матеріал", "Вид", "Од.")
+        assert other.name in stock_header and stock_header[-1] == "Разом"
+        [line] = [r for r in book["Залишки"][3:] if r[0] == material.name]
+        assert line[-1] == 8
+        assert book["Рухи"][2] == tuple(warehouse_export.MOVES_HEADERS)
+        legs = [r for r in book["Рухи"][3:] if r[3] == material.name]
+        assert [leg[2] for leg in legs] == ["Переміщення", "Переміщення"]
+        assert {leg[7] for leg in legs} == {
+            f"{(await db.get(Warehouse, await default_warehouse_id(db))).name} → {other.name}"
+        }
+
+    async def test_one_warehouse_is_its_column_and_the_total(self, client, db, auth_cookie, keeper):
+        other = await a_warehouse(db)
+        day = today_kyiv().isoformat()
+
+        res = await client.get(
+            EXPORT,
+            params={"date_from": day, "date_to": day, "warehouse_id": other.id},
+            headers=auth_cookie(keeper),
+        )
+
+        assert res.status_code == 200, res.text
+        assert sheets(res.content)["Залишки"][2] == ("Матеріал", "Вид", "Од.", other.name, "Разом")
+
+    async def test_the_period_is_required_and_bounded(self, client, auth_cookie, keeper):
+        missing = await client.get(
+            EXPORT, params={"date_from": "2026-01-01"}, headers=auth_cookie(keeper)
+        )
+        long = await client.get(
+            EXPORT,
+            params={"date_from": "2026-01-01", "date_to": "2026-04-03"},
+            headers=auth_cookie(keeper),
+        )
+
+        assert missing.status_code == 422
+        assert missing.json()["detail"] == warehouse_export.NEED_BOTH_DAYS
+        assert long.status_code == 413
+
+    async def test_past_the_row_cap_it_is_refused_before_loading(
+        self, client, db, auth_cookie, keeper, monkeypatch
+    ):
+        material = await a_material(db)
+        here = await default_warehouse_id(db)
+        for _ in range(2):
+            await warehouse_ledger.apply(
+                db,
+                material_id=material.id,
+                warehouse_id=here,
+                delta=Decimal("1"),
+                tx_type="IN",
+                actor=keeper,
+            )
+        monkeypatch.setattr(warehouse_export, "MAX_EXPORT_ROWS", 1)
+        day = today_kyiv().isoformat()
+
+        res = await client.get(
+            EXPORT, params={"date_from": day, "date_to": day}, headers=auth_cookie(keeper)
+        )
+
+        assert res.status_code == 413
+        assert "забагато для одного файлу" in res.json()["detail"]
+
+
+# --- the gate ---------------------------------------------------------------------
 
 
 class TestTheGate:
