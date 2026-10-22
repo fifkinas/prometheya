@@ -58,7 +58,7 @@ docker compose exec -T -w /app backend python check_backup_restore.py
 
 | Route | What it does |
 |---|---|
-| `GET /director/backup` | `{running, last, schedule, keep_days, keep_minimum, key_set}`. `schedule` is `BACKUP_SCHEDULE` rendered as «04:00», «18:10» — the same constant `start_scheduler()` unpacks into the two cron triggers, so the card cannot name a time the scheduler does not run. `key_set` says whether `BACKUP_ENCRYPTION_KEY` is there, never the key; without it the card turns both buttons off and prints the job's own refusal under them. Bucket `backup_status`, 120 per 60 s. |
+| `GET /director/backup` | `{running, last, schedule, keep_days, keep_minimum, key_set, drive}`. `schedule` is `BACKUP_SCHEDULE` rendered as «04:00», «18:10» — the same constant `start_scheduler()` unpacks into the two cron triggers, so the card cannot name a time the scheduler does not run. `key_set` says whether `BACKUP_ENCRYPTION_KEY` is there, never the key; without it the card turns both buttons off and prints the job's own refusal under them. `drive` is `{kind, email, key_id}`, the Drive identity the uploads go out under, read from the key file without the network («The Drive credential» below). Bucket `backup_status`, 120 per 60 s. |
 | `POST /director/backup/run` | 202 and the night's whole chain in a background task: dump, encrypt, Drive, prune, restore-verification, the Telegram report. Bucket `backup_run`, 3 per hour. One journal line «Резервна копія» / «Створив копію вручну». |
 | `POST /director/backup/download` | Step one of the download: a fresh dump sealed with the same key, answered as JSON `{token, file_name}`. Google is not in the chain. Bucket `backup_download`, 3 per hour. One journal line «Завантажив копію (.sql.enc)». |
 | `GET /director/backup/download/{token}` | Step two: the sealed file, once, streamed as `prometheya_db_backup_<stamp>_manual.sql.enc` with `Content-Disposition`. 404 «Цю копію вже завантажено або вона застаріла…» for a token already fetched, older than `SEALED_COPY_TTL_SECONDS` (600) or not 32 hex characters. No bucket: the token is 128 random bits handed only to the programmer who sealed it. |
@@ -78,7 +78,7 @@ Without Redis the lock is skipped (`claim_backup_lock` answers yes): a backup th
 
 **The download leaves nothing behind.** `seal_manual_copy` dumps through the job's own `_dump_database`, encrypts in `asyncio.to_thread`, and deletes the plaintext at once; any failure deletes both files before the 409, and a journal write that fails deletes the sealed file too. Opening it is the same `python -m core.backup_crypto decrypt` as «Restore» above.
 
-Tests: `tests/test_backup_panel.py` (the door, the buckets left alone by a refused director, the lock and its release, the 409s, a pressed run that fails — `backup:last` with `ok: false` and one Telegram alert —, the download decrypting back to the dump with no file left in `/tmp`, one fetch per token, the sweep, view-as), `tests/test_backup_job.py` (`backup:last` after a good night and after a failed one that still raises).
+Tests: `tests/test_gdrive_service.py` (the credential, the request shapes, the named failures, the prune — «The Drive credential» below), `tests/test_backup_panel.py` (the door, the buckets left alone by a refused director, the lock and its release, the 409s, a pressed run that fails — `backup:last` with `ok: false` and one Telegram alert —, the download decrypting back to the dump with no file left in `/tmp`, one fetch per token, the sweep, view-as), `tests/test_backup_job.py` (`backup:last` after a good night and after a failed one that still raises; an upload failure carries the upload's reason into the raise and `backup:last.error`).
 
 ## Restoring days a purge removed (Ш-2)
 
@@ -140,7 +140,7 @@ The script drops the scratch database and the decrypted plaintext (`/tmp/prometh
 
 ## The second machine (И-2)
 
-**Three copies, three places.** The live database on the primary's disk; the standby's pulls on the second box in the server room (`scripts/standby/`); the nightly `.sql.enc` on Drive. The Drive chain above is untouched — it stays the off-site copy. The standby exists because the server keeps none of its own backups (`backup_job.py` deletes both files in its `finally`) and the Drive token that uploads them can also delete them: a threat that reaches the token reaches every copy. The standby holds no Drive token and pulls nothing from Drive.
+**Three copies, three places.** The live database on the primary's disk; the standby's pulls on the second box in the server room (`scripts/standby/`); the nightly `.sql.enc` on Drive. The Drive chain above is untouched — it stays the off-site copy. The standby exists because the server keeps none of its own backups (`backup_job.py` deletes both files in its `finally`) and the Drive token that uploads them can also delete them: a threat that reaches the token reaches every copy. The standby holds no Drive token and pulls nothing from Drive. (The bundle below does carry `Backend/secrets/` — the token and, since «И-7a», the service account's key — for a failover; under `QUARANTINE=1` every Drive call is refused before a credential is read, and `--break-in` empties the folder.)
 
 **The pull.** The standby pulls; the primary holds nothing that reaches the standby. One SSH key on the standby runs `serve.sh` on the primary and nothing else (`scripts/standby/install-primary.md`): `dump` is `pg_dump` over the db container's own socket with `PG_DUMP_FLAGS` — a test keeps the two equal — as `prometheya_backup` once И-8 has created it and as the superuser until then; `counts` is the job's per-table row count, read right after the dump. The dump crosses the wire inside SSH and is sealed on arrival with `core/backup_crypto` and the same `BACKUP_ENCRYPTION_KEY`, read from the pulled `Backend/.env`, so every copy at rest on either box is `.sql.enc` and opens exactly as a Drive copy does («Restore» above). Hourly at :30 from 06:30 to 20:30 and once at 04:30 (`--nightly`): the copy is at most an hour old in working hours and eight hours overnight, against fourteen for the Drive chain. A failed pull is one Telegram line to `STANDBY_CHAT_IDS`, once per outage, and one line when it recovers.
 
@@ -161,7 +161,48 @@ The model spool (`model_spool`) is not pulled, as it is not dumped.
 
 Failover from these copies is `docs/failover-runbook.md`; the box and its install are `scripts/standby/install.md`.
 
+## The Drive credential (И-7)
+
+**Since «И-7a» (23.10.2026) the uploads are built for a service account, not a person.** The account (`prometheya-erp@<project>.iam.gserviceaccount.com`, one per plant) owns nothing and has no storage of its own; it is a member of one dedicated shared drive with the role **Content manager**, and the three folders — reports, worklog, backups — live inside that drive. Its key is a JSON file rotated in IAM; nobody's password or 2FA can kill it. Until the owner's steps are done (Ш-11 on the questions page: the account, its key, the shared drive, the folders moved in, the secret) the plant runs on the personal token exactly as before — И-7a is inert without the key.
+
+- **The boundary is the membership, not the scope.** `SCOPES` stays the full `https://www.googleapis.com/auth/drive`: an account that owns nothing reaches exactly the shared drive it is a member of. `drive.file` is undocumented for a folder the account did not create, and it would blind the prune to every copy uploaded before the switch.
+- **The key arrives as a file, like the token.** The GitHub Secret `GDRIVE_SERVICE_ACCOUNT_JSON` (the whole JSON key) is written by `deploy.yml`'s inject step to `Backend/secrets/service-account.json`, mode 600, mounted read-only at `/app/secrets`; an empty secret leaves no file (`rm -f`), so the chooser falls to the token. There is no `.env` line for it, so no Postgres restart (`docs/secrets-rotation.md`). The image leak guard, `Backend/.gitignore`, `Backend/.dockerignore` and `scripts/check_committed_secrets.py` all name the file.
+- **One chooser** (`_credentials()` in `services/gdrive_service.py`): `service-account.json` there → the service account; else `token.json` → the personal token; else no credential and the sentence «облікових даних Google Диску немає…». The account wins when both are there. A key file that does not load ends exactly like a missing one — no credential and a sentence naming the file — and never falls back to the token: two live paths hide a dead one, and the rollback is «delete the secret, deploy». The client is built inside the try, so a broken file is a reason, never a raw exception out of an upload.
+- **Every failure is named with its repair.** The uploads return `DriveUpload(link, file_id, reason)`; `_failure()` turns the library's exceptions into one Ukrainian sentence each:
+
+  | What Google answered | The sentence (service account) | Tried again |
+  |---|---|---|
+  | `RefreshError` `invalid_grant` | «ключ сервісного акаунта відхилено Google (invalid_grant) — створіть новий ключ в IAM і оновіть секрет» | no |
+  | 403 `storageQuotaExceeded` | «файл не на спільному диску — папку перенесено або її id неправильний» | no |
+  | 403 `insufficientFilePermissions` / `cannotAddParent` | «сервісний акаунт не є учасником спільного диска (потрібна роль Content manager)» | no |
+  | 404 | «папку <id> не знайдено — перевірте GDRIVE_*_FOLDER_ID і чи сервісний акаунт — учасник спільного диска» | no |
+  | any other 4xx | «Google Диск відхилив запит (HTTP …): <Google's message>» | no |
+  | 5xx, a timeout, a dropped connection | «Google Диск не відповідає (…), спроб: N» | yes, three tries 3 s apart |
+
+  The 404 sentence names the membership because Drive answers 404, not 403, for a folder the caller cannot see. The personal token has its own sentences where the account's would name the wrong repair — «особистий токен Google Диску відхилено Google (invalid_grant) — випустіть новий токен…», «на Google Диску власника токена закінчилося місце» — so the plant's live token never sends anybody to IAM. The backup job raises «Дамп створено, але завантажити його на Google Диск не вдалося: <reason>», which `job_guard` puts in Telegram («ЗБІЙ ФОНОВОЇ ЗАДАЧІ», the first 300 characters) and `backup:last.error` keeps for the card; the export's «⚠️ Помилка Google Drive!» gains the line «Причина: <reason>» above the attached file.
+- **The upload is resumable in 8 MiB chunks** (a multiple of the 256 KB Google requires; the library's default was one 100 MiB request) with `execute(num_retries=3)`, so the library retries a chunk's 5xx, 429 or rate-limit 403 with backoff before our own three tries of the whole file begin.
+- **The prune moves stale copies to the trash and never deletes them.** A Content manager may trash and may not delete permanently, so a leaked key cannot erase the copies either. `files().update(trashed=True)` replaces `files().delete`; the shared drive empties its trash after 30 days, so a copy outlives `BACKUP_KEEP_DAYS` by 30 more — a safety net in the spirit of Ш — and the Telegram line reads «Прибрано в кошик застарілих копій: N». The listing follows `nextPageToken` (the discovery document: a page is at most 100), lists by `corpora="drive"` and the folder's `driveId` once the folder sits on a shared drive and in the old shape in My Drive, and refuses a folder id that is not `[A-Za-z0-9_-]{10,}` before it enters the query. A pass that fails half-way reports what it had already moved.
+- **The card names the identity.** `drive: {kind, email, key_id}` is read from the file and nothing else — no network, so the card's poll costs Google nothing, and it answers under `QUARANTINE=1` too. «Google Диск: сервісний акаунт <email>, ключ …<the first 8 of private_key_id>» is the switch done; «Google Диск: особистий токен (застарілий спосіб — див. И-7)» is the plant until then; «облікових даних немає…» and «файл ключа сервісного акаунта не читається…» are the two faults, in the warning box.
+
+**What proves the switch:** after the secret and a deploy, the card shows the account's address, and the next 18:10 run — or «Зробити копію зараз» — puts a copy into the shared drive's backup folder and a Telegram report with its link. Nothing in the suite reaches Google: `tests/test_gdrive_service.py` drives a recording fake in place of `build` and checks every parameter name against the Drive v3 discovery document shipped inside the client library, and the autouse `no_outbound_drive` fixture in `tests/conftest.py` points both credential paths at nothing for every other test (`docs/testing.md`).
+
+**И-7b, after the proof:** the token path, the inject of `token.json`, the secret `GDRIVE_TOKEN_JSON`, `google-auth-oauthlib`, `scripts/rotate_gdrive_token.py` and the token's runbook below go; the old OAuth client is revoked by the owner last.
+
+### Rotating the service-account key
+
+A key never expires unless the organisation sets `iam.serviceAccountKeyExpiryHours`; rotate on a leak, when somebody who saw it leaves, or on the owner's schedule. The order is the token's: the new key first, the old one deleted last, so there is never a window without a working key.
+
+1. **console.cloud.google.com → IAM & Admin → Service accounts → `prometheya-erp` → Keys → Add key → Create new key → JSON.** The file downloads once. If the console refuses with `constraints/iam.disableServiceAccountKeyCreation`, the Organization Policy Administrator lifts it for the project (Organization policies → that constraint → Manage policy → Override parent's policy → enforcement off), creates the key and may put the enforcement back — the key stays valid.
+2. **GitHub → Settings → Secrets and variables → Actions → `GDRIVE_SERVICE_ACCOUNT_JSON` → Update** with the file's whole text, then delete the downloaded file.
+3. **Deploy** — any push to `main`. No migration and no `.env` change: a container swap.
+4. **Prove it:** the card shows the new `key_id` (the first eight characters of the new key's id in IAM's list), and «Зробити копію зараз» ends with a Telegram report and a link.
+5. **Delete the old key** in the same Keys list.
+
+Rollback before step 5: the old key is still valid — put its JSON back into the secret and deploy. After step 5 there is no rollback; make another key.
+
 ## Rotating the Google Drive credentials
+
+This is the personal token's runbook, kept until И-7b removes the token; the service account's is «Rotating the service-account key» above.
 
 `Backend/token.json` and `Backend/credentials.json` were committed to this repository in five
 commits (the earliest is `a699fb8`). They are gitignored and out of `HEAD` now, and the remote is
@@ -173,7 +214,7 @@ plant. Anything that reached version control is rotated in full, not in half.
 tree, and changing it makes every dump already on Drive unopenable — there is no recovery path,
 by design (see the top of this document).
 
-Only `token.json` is read at runtime (`services/gdrive_service.py:41`). `credentials.json` is the
+While no `service-account.json` is there, `token.json` is the one file read at runtime (`_credentials()` in `services/gdrive_service.py`). `credentials.json` is the
 OAuth *client* secret: you need it to mint a token, and the plant never reads it, which is why
 deploy stopped shipping it there on 05.09.2026. Keep it in the same password manager that holds
 the backup passphrase — **not only in GitHub Secrets, which cannot be read back out.**
@@ -246,4 +287,4 @@ cannot be scoped below full `drive`, and dies silently if the account's password
 a failure that surfaces on the day a backup is needed. The professional shape is a service account
 with a key rotated in IAM, uploading into a Shared Drive that is shared with it, and it is
 recorded as **И-7** in `docs/roadmap.md`. Rotating buys time; it does not remove the class of
-problem.
+problem. «И-7a» (23.10.2026) is that fix on the code's side — «The Drive credential» above; the account, its key and the shared drive are the owner's steps.

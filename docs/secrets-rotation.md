@@ -11,7 +11,9 @@ The incident plan that calls these steps is `docs/incident-runbook.md`.
 Every server-side secret is a **GitHub Secret** of this repository (Settings → Secrets and
 variables → Actions). The deploy job (`.github/workflows/deploy.yml`, the `prod` self-hosted
 runner on the plant server) writes them into `Backend/.env` with mode 600 at every run, and
-`GDRIVE_TOKEN_JSON` into `Backend/secrets/token.json`. So a rotation is always three moves:
+`GDRIVE_TOKEN_JSON` into `Backend/secrets/token.json` — and, since «И-7a»,
+`GDRIVE_SERVICE_ACCOUNT_JSON` into `Backend/secrets/service-account.json`; neither file is an
+`.env` line, so neither recreates the database. So a rotation is always three moves:
 change the value at its source, paste it into the GitHub Secret, re-run the deploy («Actions →
 Deploy → Run workflow» — the workflow has `workflow_dispatch` — or any push to `main`).
 
@@ -111,11 +113,31 @@ ever opens the dump it has just made.
   the old key, encrypts it with the new one, uploads and verifies it, and only then deletes the
   old file — and the key changes after the last dump is re-sealed. Nothing of that is built.
 
-## `GDRIVE_TOKEN_JSON` — the Drive credential
+## `GDRIVE_TOKEN_JSON` — the Drive credential until И-7b
 
 The full procedure, with its order and its rollback, is `docs/backups.md`, «Rotating the Google
 Drive credentials»: mint the new token first, deploy, prove it with a real backup, revoke the old
-grant last. The open rotation of the token that reached git history is M2-17-2 (owner).
+grant last. The open rotation of the token that reached git history is M2-17-2 (owner). Once the
+service account's key below is in, the token is no longer read — the key wins — and И-7b removes
+the token, its secret and this section.
+
+## `GDRIVE_SERVICE_ACCOUNT_JSON` — the Drive service account's key («И-7a»)
+
+- **Where:** GitHub Secret → `Backend/secrets/service-account.json` (mode 600, mounted read-only
+  at `/app/secrets`), written by the same inject step as the token; an empty secret leaves no
+  file and the plant stays on the token. No copy is kept anywhere else: IAM makes a new key in a
+  minute, and the downloaded file is deleted once it is pasted.
+- **What breaks when it turns:** nothing, in the order below — the old key stays valid until it
+  is deleted in IAM. A key file that does not load stops the uploads with «файл
+  service-account.json не читається…» on the «Резервна копія» card and in Telegram; it never
+  falls back to the token.
+- **Order:** a new key in IAM → the secret → deploy → the card shows the new `key_id` and
+  «Зробити копію зараз» uploads → delete the old key in IAM. The clicks, the organisation-policy
+  refusal and the rollback: `docs/backups.md`, «Rotating the service-account key».
+- **If it leaked:** delete the key in IAM first (Service accounts → `prometheya-erp` → Keys) —
+  that kills it at once — then make a new one as above. It reaches the one shared drive the
+  account is a member of and nothing else, and as a Content manager it may trash files there but
+  may not delete them permanently or change the drive's members (`docs/incident-runbook.md`).
 
 ## The optional services
 

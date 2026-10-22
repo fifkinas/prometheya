@@ -16,6 +16,8 @@ Backend fixtures (`tests/conftest.py`) run each test inside a transaction that i
 
 An autouse fixture stubs `telegram_service.send_message`, the single point every outbound message goes through. `AUTH_BOT_TOKEN` in the container is the factory's *live* bot, and closing a shift, syncing one and requesting a login all notify admins in the background — the suite was posting to api.telegram.org on every run, and a fixture that happened to carry a real `tg_chat_id` would have messaged the plant's management. Tests marked `own_transport` are exempt because they replace httpx itself; `tests/test_notifications.py` is the only one.
 
+Google Drive has its own autouse guard, `no_outbound_drive` («И-7a»): the container mounts `Backend/secrets/` at `/app/secrets`, and on a developer's machine that folder holds real Drive credentials. Every test starts with `gdrive_service.SA_FILE` and `TOKEN_FILE` pointing at a folder that does not exist — so the chooser answers «none» — and with `gdrive_service.build` replaced by a function that raises, so even a planted key gets no client. A test that needs a credential plants its own under `tmp_path` and patches `build` with a recorder, as `tests/test_gdrive_service.py` does; never read or copy the files in `Backend/secrets/`.
+
 ## Structural checks
 
 Eleven checks are structural rather than behavioural, because the properties they defend cannot be expressed in a type:

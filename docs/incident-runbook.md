@@ -30,7 +30,7 @@ in the rows marked «—»; a credential with no named holder is the one nobody 
 | The plant server, user `svob` and its sudo password | everything on the plant | the owner |
 | SSH key `~/.ssh/id_ed25519_prometheya_srv` | the server and every station PC | the owner's workstation |
 | The Telegram account that owns the bot (`@BotFather`) | `AUTH_BOT_TOKEN` | — |
-| The Google account of the backup folder and its Cloud Console project | every dump of the plant, the Drive token | — |
+| The Google account of the backup folder and its Cloud Console project | every dump of the plant, the Drive token, the service account and its keys («И-7a») | — |
 | The password manager with `BACKUP_ENCRYPTION_KEY` and the Drive `credentials.json` | the only way to open a dump | — |
 | The router and the Deco mesh (admin, port forwards, DHCP reservations) | what the internet reaches | — |
 | The domain `svarog.net.ua` (registrar and DNS) | where the site's name points | — |
@@ -54,7 +54,8 @@ An intruder on the box, a «Нова влада» nobody made, files that change
    uploaded anywhere new).
 
 **Revoke** — from a clean machine, in this order (each step is a section of
-`docs/secrets-rotation.md`): the Drive token (closes the backups), `AUTH_BOT_TOKEN`,
+`docs/secrets-rotation.md`): the Drive credential (closes the backups — the token's grant, and
+once «И-7a»'s key is in, that key deleted in IAM), `AUTH_BOT_TOKEN`,
 `JWT_SECRET_KEY` (everybody signs in again, every tablet and station is unlocked again), the
 database password, the optional three, the kiosk password, every station agent's key, and the SSH
 `authorized_keys` on the server and the stations read line by line. The new values go only into
@@ -130,6 +131,13 @@ purpose: the night jobs run 02:50–03:45, nobody is in the hall, and the last c
    `prometheya_db_backup_<date>.sql.enc` files. A file deleted through the API can skip the trash.
    The standby's copies (`~/standby/pulls` on `prometheya-standby`) are out of that token's
    reach: the standby holds no Drive token, and the server holds nothing that reaches the standby.
+   **Once the service account's key is in («И-7a»), it is on that box too:**
+   console.cloud.google.com → IAM & Admin → Service accounts → `prometheya-erp` → Keys → delete
+   the key; that kills it at once, and a new key is made only when a clean machine is ready to
+   receive it (`docs/secrets-rotation.md`). The key reaches the one shared drive the account is a
+   member of and nothing else, and as a Content manager it may move files to the trash but may
+   not delete them permanently or change the drive's members — so what an attacker did with it is
+   in the shared drive's trash for 30 days: restore from there.
 3. **The standby's cron, paused** — on the standby: `crontab -l > ~/crontab.backup && crontab -r`.
    With the server unplugged its pulls only fail, and no new copy is wanted from a server that was
    taken. The copies already pulled stay; each carries the compose file, the `.env` and the
@@ -149,7 +157,7 @@ procedure in Ukrainian; the order and its reasons are here.
    passwords, takes `192.168.0.109`, starts split DNS and the stack. `--break-in` because the
    copy's `.env` is the attacker's too: before anything starts, `JWT_SECRET_KEY` is replaced by a
    new random one (written into the stack's `Backend/.env` only, never printed), `AUTH_BOT_TOKEN`
-   is blanked, `Backend/secrets/` (the Drive token) is emptied, the bot is not started and
+   is blanked, `Backend/secrets/` (the Drive token and the service account's key) is emptied, the bot is not started and
    nothing goes to Telegram — the summary is in `~/standby/log/failover-<date>.log` on the box.
    Every forged session and kiosk cookie dies at that minute. Until the deploy in step 4: the
    floor works (phones and the tablet QR sign workers in without the bot), **nobody at rank 5 or
@@ -161,7 +169,7 @@ procedure in Ukrainian; the order and its reasons are here.
    revoked first (the Drive copies); the old **`prod` runner** removed in GitHub before any deploy
    (A, isolate 2 — a deploy hands that machine every secret); **BotFather** `/revoke` (before or
    after the failover — the script no longer waits for the bot); the new values into GitHub
-   Secrets — `JWT_SECRET_KEY`, `AUTH_BOT_TOKEN`, the Drive token after a new grant, `HEARTBEAT_URL`
+   Secrets — `JWT_SECRET_KEY`, `AUTH_BOT_TOKEN`, the Drive token after a new grant (or the service account's new key), `HEARTBEAT_URL`
    after regenerating the check's ping key; the database passwords through `scripts/db_roles.sql`
    at leisure; **`BACKUP_ENCRYPTION_KEY` never** — every copy on the standby and on Drive is sealed
    with it.

@@ -97,7 +97,8 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 | M2-20m | `actions/*` stay on tags; any third-party action pinned by SHA (rule in `docs/testing.md`) — **on dev 03.10.2026** (`tests/test_workflow_actions.py`) | LOW | 0.1 | — |
 | M2-20n | Owner: a fine-grained PAT for this repository instead of the OAuth token | LOW | — | owner |
 | M2-17-2 | Owner: rotate the Drive refresh token and the service-account key (`docs/backups.md`) | MEDIUM | — | owner |
-| И-2, И-7 | The standby and the `drive.file` scope — existing rows | MEDIUM | — | И |
+| И-2 | The standby — existing row | MEDIUM | — | И |
+| И-7 | The `drive.file` scope — **closed by design 23.10.2026, «И-7a» on dev:** the scope stays `drive` and the boundary is the membership. A service account owns nothing, so `drive` reaches only the one shared drive it is a Content manager of; `drive.file` is undocumented for a folder the account did not create and would blind the prune to every copy made before the switch. Until the owner's key is in, the personal token still uploads (`docs/backups.md`, «The Drive credential») | MEDIUM | — | И-7a on dev; the key is the owner's |
 
 ## Not yet verified on the plant (read-only, one SSH session)
 
