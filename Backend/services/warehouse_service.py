@@ -208,7 +208,9 @@ async def _person(db: AsyncSession, worker_id: int | None, *, viewer: Worker) ->
 
     A hidden person is answered to a viewer below the stealth gate exactly as
     a missing id is — the same 404 and sentence — so the refusal never
-    confirms that the id belongs to somebody.
+    confirms that the id belongs to somebody. The module's rule: every person
+    id a client sends comes through here BEFORE it is compared with anything
+    stored, or the comparison answers what the 404 hides.
     """
     if worker_id is None:
         return None
@@ -463,8 +465,17 @@ async def update_warehouse(
         row.name = data.name
         lines.append(f"Склад «{old_name}» перейменовано на «{data.name}»")
 
+    # The id is resolved BEFORE it is compared with the stored keeper: compared
+    # first, the current hidden keeper's own id short-circuited to a no-op while
+    # any other hidden id answered 404 — an oracle for who keeps the warehouse
+    # (security review of «Ж-4a»). Every person id a client sends is resolved
+    # through `_person` first; None (no keeper) needs no resolving.
+    keeper = (
+        await _person(db, data.keeper_worker_id, viewer=actor)
+        if "keeper_worker_id" in sent
+        else None
+    )
     if "keeper_worker_id" in sent and data.keeper_worker_id != row.keeper_worker_id:
-        keeper = await _person(db, data.keeper_worker_id, viewer=actor)
         row.keeper_worker_id = keeper.id if keeper else None
         row.keeper_name = keeper.full_name if keeper else None
         lines.append(

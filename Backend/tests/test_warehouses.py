@@ -1074,6 +1074,37 @@ class TestHiddenPeople:
         assert (masked["keeper_worker_id"], masked["keeper_name"]) == (None, "приховано")
         assert (shown["keeper_worker_id"], shown["keeper_name"]) == (hidden.id, hidden.full_name)
 
+    async def test_the_hidden_keepers_own_id_is_no_oracle_below_the_gate(
+        self, client, db, auth_cookie, make_worker, keeper, below_the_gate
+    ):
+        # Compared before it was resolved, the current hidden keeper's own id
+        # was a silent no-op while any other hidden id answered 404.
+        current = await make_worker("worker", is_hidden=True)
+        other = await make_worker("worker", is_hidden=True)
+        row = Warehouse(
+            name=f"Склад {uuid.uuid4().hex[:6]}",
+            keeper_worker_id=current.id,
+            keeper_name=current.full_name,
+        )
+        db.add(row)
+        await db.flush()
+
+        async def name_keeper(person_id: int, who):
+            return await client.put(
+                f"{WAREHOUSES}/{row.id}",
+                json={"keeper_worker_id": person_id},
+                headers=auth_cookie(who),
+            )
+
+        own = await name_keeper(current.id, below_the_gate)
+        another = await name_keeper(other.id, below_the_gate)
+        allowed = await name_keeper(current.id, keeper)
+
+        assert (own.status_code, another.status_code) == (404, 404)
+        assert own.json() == another.json()
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["data"]["keeper_worker_id"] == current.id
+
     async def test_the_picker_lists_nobody_hidden(
         self, client, db, auth_cookie, make_worker, keeper
     ):
