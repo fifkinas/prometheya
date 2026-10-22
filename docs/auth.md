@@ -1065,6 +1065,37 @@ answers is already sanitised (stealth paperwork is never written there, money
 and contacts need `EXPORT_SALARY`), and the panel draws the tab on the journal's
 right. `tests/test_export_salary_right.py`, `tests/test_permissions.py`.
 
+**The journal by period, and as a workbook («Ж-7», 23.10.2026).** The owner asked
+to choose the first and the last day the journal shows and to take that period
+away as a styled Excel file. `GET /director/action-logs` takes `date_from` /
+`date_to` — inclusive Kyiv days, `[from 00:00, to + 1 day 00:00)` in
+Europe/Kyiv through `start_of_day_kyiv`, either end may be open — and then
+answers `total` (the lines the period holds) and `first_at` (the journal's
+first stamp, which «Весь час» fills into «від») beside the newest ≤ 500 lines;
+without either date the answer is `{status, data}` exactly as before, because
+the overview's «Останні зміни» shares it. A reversed period is a 422 «Початок
+періоду пізніше за кінець — виправте одну з дат.». `GET
+/director/action-logs/export.xlsx?date_from&date_to` (`services/journal_export.py`)
+sits behind the same `VIEW_ACTION_LOGS` — whoever may read the journal may take
+the period with them — and needs both days (422 «Оберіть період: дату «від» і
+дату «до».»). It counts first and answers 413 past `MAX_EXPORT_ROWS` (200 000,
+the print-log export's cap): bounded by rows, not days, because «Ш-1» keeps the
+whole journal reachable. One sheet «Журнал дій», newest first, the rows the
+screen lists for the same period, `SAFE_STRINGS`, built in `asyncio.to_thread`.
+**Every line of the «Паролі» family leaves without its text** — «Опис» reads
+«(текст приховано — дивіться на сайті)», one constant `MASKED_ACTIONS` in that
+module: a screen stays in the building, a file is mailed and copied to a stick.
+Those lines never held a password since 28.08.2026, but the plant's database still
+holds the older «Видано тимчасовий пароль для …» lines of the same type;
+«Планшет» is not masked (its lines name a tablet password changed or refused,
+never one). The screen is unchanged. **Every download is a line of its own** —
+«Вивантаження журналу», «{ПІБ} вивантажив журнал дій за {a}–{b}: N рядків»,
+written after the file is built — so the route refuses under view-as before it
+counts anything, as `download_backup` does (`viewing_as_of`, 403 «Журнал не
+вивантажують у режимі перегляду очима іншого. Вийдіть із режиму і натисніть «Excel
+за період» ще раз.»), while the on-screen read stays open in the mode.
+`tests/test_journal_period.py`.
+
 **`MANAGE_PRINTERS` — «Принтери» on its own right since 24.09.2026 («Р-16»).**
 The same split, the other half: every route under `/admin/printers` (the cards,
 «Знайти новий принтер», the table printers and their agents, «Тестовий друк»)

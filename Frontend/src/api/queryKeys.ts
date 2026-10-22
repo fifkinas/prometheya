@@ -292,7 +292,13 @@ export const directorKeys = {
      */
     dashboard: (attDate: string, showDrafts: boolean) =>
         ['director', 'dashboard', attDate, showDrafts] as const,
-    actionLogs: () => ['director', 'action-logs'] as const,
+    /**
+     * «Журнал»: the newest 500 lines, or those of a period («Ж-7»). No
+     * arguments is the no-period answer the overview's «Останні зміни» shares
+     * with the tab; every period is its own cache entry, an open end an empty
+     * string.
+     */
+    actionLogs: (from = '', to = '') => ['director', 'action-logs', from, to] as const,
     /** What the last payroll workbooks were priced with (H-2). */
     salaryRuns: () => ['director', 'salary-runs'] as const,
     /** «Щ»: the rates list and the personal rates in force. */

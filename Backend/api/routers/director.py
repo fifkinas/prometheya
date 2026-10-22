@@ -23,6 +23,7 @@ from sqlalchemy.future import select
 from starlette.background import BackgroundTask
 
 from core.battery_article import SPEC_TITLE_MAX, compose, resolve
+from core.errors import ValidationError
 from core.logger import logger
 from core.quarantine import is_quarantined
 from core.ratelimit import RateLimit
@@ -44,10 +45,12 @@ from services import (
     defect_service,
     director_batteries,
     director_cells,
+    director_journal,
     director_service,
     export_job,
     export_settings,
     host_metrics,
+    journal_export,
     merge_settings,
     pay_rates,
     pay_sheet,
@@ -2040,6 +2043,10 @@ async def create_material_kind(
 @router.get("/action-logs")
 async def get_action_logs(
     limit: int = Query(500, ge=1, le=500),
+    # «Ж-7»: inclusive Kyiv days, either end may be open. Without both the
+    # answer is today's, byte for byte -- the overview's feed reads it so.
+    date_from: str | None = Query(None),
+    date_to: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     # VIEW_ACTION_LOGS — its own right since 24.09.2026 («Р-16») — and never
     # VIEW_ALL_LOGS (audit 26.08.2026, L-1). The journal carries temporary
@@ -2058,9 +2065,55 @@ async def get_action_logs(
     # which is exactly what ACCESS_CONTROL_PANEL's own docstring promises.
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ACTION_LOGS)),
 ):
-    """The plant's action journal — management only."""
-    data = await director_service.get_action_logs(db, limit)
-    return {"status": "success", "data": data}
+    """The plant's action journal — management only.
+
+    With a period the answer also says how many lines the period holds
+    (`total`) and when the journal's first line was written (`first_at`).
+    """
+    first, last = director_journal.parse_day(date_from), director_journal.parse_day(date_to)
+    if first is None and last is None:
+        data = await director_service.get_action_logs(db, limit)
+        return {"status": "success", "data": data}
+    director_journal.check_period(first, last)
+    page = await director_journal.get_action_logs_for_period(db, first, last, limit)
+    return {"status": "success", **page}
+
+
+# The workbook is a GET, and the view-as mode lets every GET through as the
+# viewed person: its journal line would then name that person as the one who
+# carried the journal home. Refused exactly as `download_backup` refuses, in
+# the same words shaped for this button.
+JOURNAL_VIEW_AS_REFUSAL = (
+    "Журнал не вивантажують у режимі перегляду очима іншого. "
+    "Вийдіть із режиму і натисніть «Excel за період» ще раз."
+)
+JOURNAL_PERIOD_REQUIRED = "Оберіть період: дату «від» і дату «до»."
+
+
+@router.get("/action-logs/export.xlsx")
+async def export_action_logs(
+    request: Request,
+    date_from: str | None = Query(None),
+    date_to: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    # The journal's own door (decision 2): whoever may read it may take the
+    # period with them; the password lines leave without their text.
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ACTION_LOGS)),
+):
+    """«Excel за період» on «Журнал» («Ж-7»): the period's lines, newest first.
+
+    Both days are required -- a file is for a period. Counted first and refused
+    with 413 past `MAX_EXPORT_ROWS`; every download leaves a line of its own,
+    so the route refuses under view-as before it counts anything.
+    """
+    if viewing_as_of(request) is not None:
+        raise HTTPException(status_code=403, detail=JOURNAL_VIEW_AS_REFUSAL)
+    first, last = director_journal.parse_day(date_from), director_journal.parse_day(date_to)
+    if first is None or last is None:
+        raise ValidationError(JOURNAL_PERIOD_REQUIRED)
+    director_journal.check_period(first, last)
+    output, name = await journal_export.workbook(db, first, last, current_user)
+    return StreamingResponse(output, media_type=_XLSX_MIME, headers=content_disposition(name))
 
 
 class PayDaysRequest(BaseModel):

@@ -3,15 +3,79 @@
 Every service in the panel writes `AdminActionLog` rows; this is the one place
 that reads them. Both «Журнал» and the «Що змінилося» card on «Огляд» draw the
 same rows under the same query key.
+
+«Ж-7» (23.10.2026) adds a period: the owner asked to choose the first and the
+last day the journal shows and to take that period away as a workbook. A period
+is inclusive Kyiv days — `[from 00:00, to + 1 day 00:00)` in Europe/Kyiv, never
+UTC days and never naive datetimes — and either end may be left open on screen.
+The workbook itself is `services/journal_export.py`; it reads the same rows
+through `rows_in_period`, so the file and the screen cannot disagree.
 """
 
-from sqlalchemy import desc, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import date, timedelta
 
-from core.timeutils import to_kyiv
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from core.errors import ValidationError
+from core.timeutils import start_of_day_kyiv, to_kyiv
 from database.models import (
     AdminActionLog,
 )
+
+# The wording of `api/routers/changes.py`, the other period on the panel.
+BAD_DAY = "Дата має бути у форматі РРРР-ММ-ДД: «{value}»."
+BAD_PERIOD = "Початок періоду пізніше за кінець — виправте одну з дат."
+
+
+def parse_day(value: str | None) -> date | None:
+    """An ISO day from the query string, or None for an end left open (422 otherwise)."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError(BAD_DAY.format(value=value)) from None
+
+
+def check_period(first: date | None, last: date | None) -> None:
+    """Refuse a period whose start is after its end."""
+    if first and last and first > last:
+        raise ValidationError(BAD_PERIOD)
+
+
+def _in_period(first: date | None, last: date | None) -> list[ColumnElement[bool]]:
+    """The WHERE of a period, on `ix_admin_action_logs_timestamp` alone (invariant 20).
+
+    Aware Kyiv midnights on both ends, so a line written at 23:59 on the last
+    day is in and one written at 00:00 the day after is out, whatever the
+    server's or the session's timezone.
+    """
+    clauses: list[ColumnElement[bool]] = []
+    if first is not None:
+        clauses.append(AdminActionLog.timestamp >= start_of_day_kyiv(first))
+    if last is not None:
+        clauses.append(AdminActionLog.timestamp < start_of_day_kyiv(last + timedelta(days=1)))
+    return clauses
+
+
+def _row(log: AdminActionLog) -> dict:
+    return {
+        # Included so the audit list has a stable React key — it used to be
+        # keyed by array index, and the list is ordered newest-first, so
+        # every new entry shifted every key.
+        "id": log.id,
+        "admin": log.admin_name,
+        "action": log.action_type,
+        "desc": log.description,
+        "time": to_kyiv(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-",
+        # The same instant, machine-readable. «21.08 14:31» cannot be
+        # searched by year and cannot be regrouped by day; the search box
+        # the owner asked for needs both, and the screen keeps rendering
+        # the short form above.
+        "at": to_kyiv(log.timestamp).isoformat() if log.timestamp else None,
+    }
 
 
 async def get_action_logs(db: AsyncSession, limit: int = 500) -> list[dict]:
@@ -26,22 +90,51 @@ async def get_action_logs(db: AsyncSession, limit: int = 500) -> list[dict]:
     res = await db.execute(
         select(AdminActionLog).order_by(desc(AdminActionLog.timestamp)).limit(limit)
     )
-    logs = res.scalars().all()
-    return [
-        {
-            # Included so the audit list has a stable React key — it used to be
-            # keyed by array index, and the list is ordered newest-first, so
-            # every new entry shifted every key.
-            "id": log.id,
-            "admin": log.admin_name,
-            "action": log.action_type,
-            "desc": log.description,
-            "time": to_kyiv(log.timestamp).strftime("%d.%m %H:%M") if log.timestamp else "-",
-            # The same instant, machine-readable. «21.08 14:31» cannot be
-            # searched by year and cannot be regrouped by day; the search box
-            # the owner asked for needs both, and the screen keeps rendering
-            # the short form above.
-            "at": to_kyiv(log.timestamp).isoformat() if log.timestamp else None,
-        }
-        for log in logs
-    ]
+    return [_row(log) for log in res.scalars().all()]
+
+
+async def count_in_period(db: AsyncSession, first: date | None, last: date | None) -> int:
+    """How many lines the period holds — the «з N» on screen and the workbook's cap."""
+    return (
+        await db.execute(
+            select(func.count()).select_from(AdminActionLog).where(*_in_period(first, last))
+        )
+    ).scalar_one()
+
+
+async def rows_in_period(
+    db: AsyncSession, first: date | None, last: date | None, limit: int | None = None
+) -> list[AdminActionLog]:
+    """The period's lines, newest first.
+
+    `id` breaks a tie on the stamp: every line one transaction writes carries
+    the same `now()`, and the screen and the workbook must list them in the
+    same order. Unbounded only for the workbook, which counts first.
+    """
+    query = (
+        select(AdminActionLog)
+        .where(*_in_period(first, last))
+        .order_by(desc(AdminActionLog.timestamp), desc(AdminActionLog.id))
+    )
+    if limit is not None:
+        query = query.limit(limit)
+    return list((await db.execute(query)).scalars().all())
+
+
+async def get_action_logs_for_period(
+    db: AsyncSession, first: date | None, last: date | None, limit: int = 500
+) -> dict:
+    """«Ж-7»: the newest `limit` lines of a period, how many it holds, and the first line ever.
+
+    `total` lets the tab say «показано 500 з 1 240»; `first_at` is the day
+    «Весь час» fills into «від», which the tab cannot know from a page of the
+    newest rows.
+    """
+    rows = await rows_in_period(db, first, last, limit)
+    total = await count_in_period(db, first, last)
+    first_stamp = (await db.execute(select(func.min(AdminActionLog.timestamp)))).scalar_one()
+    return {
+        "data": [_row(log) for log in rows],
+        "total": total,
+        "first_at": to_kyiv(first_stamp).isoformat() if first_stamp else None,
+    }

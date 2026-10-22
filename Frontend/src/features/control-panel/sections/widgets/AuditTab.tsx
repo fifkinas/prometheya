@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ShieldCheck, User } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { FileSpreadsheet, ShieldCheck, User } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { directorApi, type ActionLog } from '@/api/director.api';
+import { directorApi, type ActionLog, type ActionLogPeriod } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Card, EmptyState, Input, Pagination, TabPanel, Tabs } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Pagination, TabPanel, Tabs } from '@/components/ui';
+import { todayKyivISO } from '@/lib/date';
 
 /**
  * «Журнал дій» — who did what, and when.
@@ -84,6 +85,24 @@ const haystack = (log: ActionLog) =>
 /** Cards per page. Twenty fills a laptop screen without a second scroll. */
 const PAGE_SIZE = 20;
 
+/** «1 240» — the way the period's count is read aloud. */
+const whole = (n: number): string => n.toLocaleString('uk-UA');
+
+/** A period the list is showing; an empty end is left open. */
+interface Period {
+    from: string;
+    to: string;
+}
+
+/** One shape for both answers: the no-period list has no count of its own. */
+interface JournalPage {
+    rows: ActionLog[];
+    total: number | null;
+}
+
+const asPage = (answer: ActionLog[] | ActionLogPeriod): JournalPage =>
+    Array.isArray(answer) ? { rows: answer, total: null } : answer;
+
 /**
  * Read-only, for everybody who reaches it («Р-9», owner 20.09.2026).
  *
@@ -98,11 +117,74 @@ export default function AuditTab() {
     const [tab, setTab] = useState<TabId>('all');
     const [query, setQuery] = useState('');
     const [page, setPage] = useState(1);
+    // «Ж-7» (23.10.2026): the owner asked to pick the days the journal shows
+    // and to take them away as Excel. The two fields are a draft until
+    // «Застосувати»; null is the journal as it always opened, the newest 500,
+    // which the overview's «Останні зміни» shares under the same key.
+    const [dateFrom, setDateFrom] = useState('');
+    const [dateTo, setDateTo] = useState('');
+    const [period, setPeriod] = useState<Period | null>(null);
+    const queryClient = useQueryClient();
+    const today = todayKyivISO();
 
-    const { data: logs = [] } = useQuery({
-        queryKey: directorKeys.actionLogs(),
-        queryFn: () => directorApi.getActionLogs(),
+    const journal = useQuery({
+        queryKey: period
+            ? directorKeys.actionLogs(period.from, period.to)
+            : directorKeys.actionLogs(),
+        queryFn: (): Promise<ActionLog[] | ActionLogPeriod> =>
+            period
+                ? directorApi.getActionLogsForPeriod(period.from, period.to)
+                : directorApi.getActionLogs(),
+        select: asPage,
     });
+    const logs = useMemo(() => journal.data?.rows ?? [], [journal.data]);
+    const total = journal.data?.total ?? null;
+
+    // A read, not a write: nothing is queued for replay and nothing says
+    // «готово» — the browser's own download is the result, and a refusal
+    // (413 past the row cap, 403 under view-as) is said under the button.
+    const download = useMutation({
+        mutationFn: () => directorApi.downloadActionLogs(dateFrom, dateTo),
+    });
+
+    const badPeriod = dateFrom !== '' && dateTo !== '' && dateFrom > dateTo;
+    const excelReason =
+        dateFrom === '' || dateTo === ''
+            ? 'Оберіть період'
+            : badPeriod
+              ? 'Початок періоду пізніше за кінець — виправте одну з дат.'
+              : null;
+
+    const editFrom = (value: string) => {
+        setDateFrom(value);
+        download.reset();
+    };
+    const editTo = (value: string) => {
+        setDateTo(value);
+        download.reset();
+    };
+    const apply = () => {
+        setPeriod(dateFrom === '' && dateTo === '' ? null : { from: dateFrom, to: dateTo });
+        setPage(1);
+    };
+    // «Весь час»: to today, from the journal's first line. The first line is
+    // not in a page of the newest 500, so the server says it (`first_at`) and
+    // «від» is filled once the answer is in.
+    const showAllTime = async () => {
+        const all = { from: '', to: today };
+        editTo(today);
+        setPeriod(all);
+        setPage(1);
+        try {
+            const answer = await queryClient.fetchQuery({
+                queryKey: directorKeys.actionLogs(all.from, all.to),
+                queryFn: () => directorApi.getActionLogsForPeriod(all.from, all.to),
+            });
+            editFrom(answer.firstAt ? answer.firstAt.slice(0, 10) : today);
+        } catch {
+            // The list's own query failed the same way and says why below.
+        }
+    };
 
     // Searched first, so the counts on the tabs describe what the search found
     // rather than what the journal holds. A badge reading 12 beside a tab
@@ -151,6 +233,78 @@ export default function AuditTab() {
                     {query.trim() ? `${found.length} з ${logs.length}` : logs.length}
                 </span>
             </h2>
+
+            <fieldset className="m-0 mb-4 flex min-w-0 flex-col gap-2 border-0 p-0">
+                <legend className="mb-2 overline">Період</legend>
+                <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-2 whitespace-nowrap">
+                        <span className="text-sm text-ink-muted">від</span>
+                        <div className="w-40">
+                            <Input
+                                type="date"
+                                inputSize="sm"
+                                aria-label="Період від"
+                                value={dateFrom}
+                                max={dateTo || today}
+                                onChange={(e) => editFrom(e.target.value)}
+                            />
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-2 whitespace-nowrap">
+                        <span className="text-sm text-ink-muted">до</span>
+                        <div className="w-40">
+                            <Input
+                                type="date"
+                                inputSize="sm"
+                                aria-label="Період до"
+                                value={dateTo}
+                                min={dateFrom || undefined}
+                                max={today}
+                                onChange={(e) => editTo(e.target.value)}
+                            />
+                        </div>
+                    </div>
+                    <Button variant="secondary" size="sm" disabled={badPeriod} onClick={apply}>
+                        Застосувати
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => void showAllTime()}>
+                        Весь час
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        className="sm:ml-auto"
+                        isLoading={download.isPending}
+                        disabled={excelReason !== null}
+                        aria-describedby={excelReason ? 'audit-excel-reason' : undefined}
+                        onClick={() => download.mutate()}
+                    >
+                        <FileSpreadsheet size={16} aria-hidden="true" />
+                        Excel за період
+                    </Button>
+                </div>
+                {excelReason && (
+                    <p id="audit-excel-reason" className="m-0 text-sm text-ink-muted">
+                        {excelReason}
+                    </p>
+                )}
+                {download.isError && (
+                    <p role="alert" className="m-0 text-sm text-danger">
+                        {download.error.message}
+                    </p>
+                )}
+                {journal.isError && (
+                    <p role="alert" className="m-0 text-sm text-danger">
+                        {journal.error.message}
+                    </p>
+                )}
+                {total !== null && total > logs.length && (
+                    <p className="m-0 text-sm text-ink-muted">
+                        Показано {whole(logs.length)} з {whole(total)} за період — звузьте період
+                        або завантажте Excel
+                    </p>
+                )}
+            </fieldset>
 
             <div className="mb-4 flex flex-col gap-3">
                 <Input

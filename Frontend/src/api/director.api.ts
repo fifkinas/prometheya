@@ -400,6 +400,23 @@ export const ActionLogSchema = z.object({
 export type ActionLog = z.infer<typeof ActionLogSchema>;
 
 /**
+ * The journal for a period («Ж-7»): the newest lines of it, how many the
+ * period holds, and when the journal's first line was written — the day
+ * «Весь час» fills into «від». Only a request with a date gets this shape;
+ * without one the route answers the plain list, as the overview reads it.
+ */
+const ActionLogPeriodSchema = z.object({
+    data: z.array(z.unknown()),
+    total: z.number(),
+    first_at: z.string().nullable(),
+});
+export interface ActionLogPeriod {
+    rows: ActionLog[];
+    total: number;
+    firstAt: string | null;
+}
+
+/**
  * One payroll workbook that was actually generated, and what it was priced with.
  *
  * Two copies of the same period used to differ with nothing saying why (audit
@@ -1594,6 +1611,29 @@ export const directorApi = {
         );
         return validateList(ActionLogSchema, res.data ?? [], 'director/action-logs');
     },
+
+    /** Inclusive Kyiv days; an empty end is left open. */
+    getActionLogsForPeriod: async (from: string, to: string): Promise<ActionLogPeriod> => {
+        const params: Record<string, string> = {};
+        if (from) params.date_from = from;
+        if (to) params.date_to = to;
+        const res = await api.get<unknown>('/api/v1/director/action-logs', { params });
+        const page = validate(ActionLogPeriodSchema, res, 'director/action-logs period');
+        return {
+            rows: validateList(ActionLogSchema, page.data ?? [], 'director/action-logs period'),
+            total: page.total,
+            firstAt: page.first_at ?? null,
+        };
+    },
+
+    /**
+     * «Excel за період»: both days required; the password lines leave without
+     * their text, and the download is a line in the journal itself.
+     */
+    downloadActionLogs: (from: string, to: string) =>
+        api.download('/api/v1/director/action-logs/export.xlsx', `Журнал_дій_${from}_${to}.xlsx`, {
+            params: { date_from: from, date_to: to },
+        }),
 
     /** The last payroll runs — «за якими ставками ми платили минулого разу». */
     getSalaryRuns: async (): Promise<SalaryRun[]> => {
