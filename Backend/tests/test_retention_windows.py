@@ -20,6 +20,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, func, select
+from stock_helpers import default_warehouse_id
 
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
@@ -557,7 +558,12 @@ async def test_a_window_on_exported_shifts_takes_the_day_with_it(
     recent = await a_day(db, make_worker, make_shift, "exported", days_old=10)
     db.add(
         MaterialTransaction(
-            material_id=material.id, amount=Decimal("-2"), tx_type="AUTO_SPEND", shift_id=gone.id
+            material_id=material.id,
+            warehouse_id=await default_warehouse_id(db),
+            amount=Decimal("-2"),
+            tx_type="AUTO_SPEND",
+            shift_id=gone.id,
+            actor_name="Бригадир",
         )
     )
     await db.flush()

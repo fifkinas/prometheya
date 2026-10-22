@@ -16,6 +16,7 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from sqlalchemy import select, text
+from stock_helpers import default_warehouse_id, shelve
 
 import services.telegram_service as tg
 from core.timeutils import now_kyiv, today_kyiv
@@ -76,6 +77,8 @@ async def a_material(db, name: str, unit: str, stock: str) -> Material:
     )
     db.add(material)
     await db.flush()
+    # «Ж-4a»: the stock lies on the default warehouse's shelf.
+    await shelve(db, material)
     return material
 
 
@@ -225,12 +228,15 @@ async def test_what_the_scans_wrote_off_for_an_order_is_no_longer_held(
     db.add(
         MaterialTransaction(
             material_id=balancer.id,
+            warehouse_id=await default_warehouse_id(db),
             amount=Decimal("-200"),
             tx_type="AUTO_SPEND",
             order_id=first["id"],
+            actor_name="Сканування на збиранні",
         )
     )
     balancer.current_stock = Decimal("800")
+    await shelve(db, balancer, Decimal("800"))
     await db.commit()
 
     data = (

@@ -40,6 +40,7 @@ from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
+from stock_helpers import default_warehouse_id
 
 from core.backup_crypto import encrypt_file
 from core.timeutils import today_kyiv
@@ -239,7 +240,12 @@ async def _the_plant(module, db, copy, make_worker, *, tweak_copy=None):
     db.add_all([h_edge, h_old, h_new, h_gone, j_edge, j_old, j_new, j_gone, material])
     await db.flush()
     spend = MaterialTransaction(
-        material_id=material.id, amount=Decimal("1"), tx_type="OUT", shift_id=purged.id
+        material_id=material.id,
+        warehouse_id=await default_warehouse_id(db),
+        amount=Decimal("1"),
+        tx_type="OUT",
+        shift_id=purged.id,
+        actor_name="Комірник",
     )
     db.add(spend)
     await db.flush()
@@ -248,6 +254,7 @@ async def _the_plant(module, db, copy, make_worker, *, tweak_copy=None):
         await tweak_copy(copy)
     for table, ids in (
         ("workers", [foreman.id, worker.id, gone.id]),
+        ("warehouses", [spend.warehouse_id]),
         ("materials", [material.id]),
         ("shifts", [purged.id, draft.id, kept.id]),
         ("attendances", [mark.id, mark_gone.id, mark_draft.id, mark_kept.id]),

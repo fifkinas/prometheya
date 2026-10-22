@@ -77,6 +77,11 @@ python -m pytest -q
 
 cd ..
 
+# «Ж-4a»: every material's shelves add up to its total, every transfer has
+# two legs — what the suite left behind, and what the migration produced.
+step "Stock adds up"
+python scripts/check_stock_totals.py
+
 # An empty database satisfies every constraint ever written; this one damages
 # a previous-revision database and migrates that (invariant 10).
 step "Migrations survive a damaged database"

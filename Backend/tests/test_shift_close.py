@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
+from stock_helpers import shelve
 
 from database.models import Attendance, Material, MaterialTransaction, Shift, WorkLog
 
@@ -156,6 +157,7 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
     material = Material(name=f"Свинець {shift.id}", unit="кг", current_stock=Decimal("1000"))
     db.add(material)
     await db.flush()
+    await shelve(db, material)
     db.add(
         BatterySpec(battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2"))
     )
@@ -221,6 +223,7 @@ async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
     material = Material(name=f"Свинець дефіцит {shift.id}", unit="кг", current_stock=Decimal("5"))
     db.add(material)
     await db.flush()
+    await shelve(db, material)
     db.add(
         BatterySpec(battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2"))
     )

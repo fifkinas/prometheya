@@ -1,4 +1,5 @@
 import enum
+import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
@@ -22,7 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy import text as sa_text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
@@ -1655,6 +1656,96 @@ class MaterialKind(Base):
     )
 
 
+class Warehouse(Base):
+    """One named room or corner the stock sits in («Ж-4a», c8f2a6d4e193).
+
+    The plant had two warehouses in one hall and the system knew of none. A
+    row here is a name a storekeeper picks from, a person who issues and
+    records there, and the shelves (`material_stocks`) that say what lies on
+    it. Never deleted (the shelves and the ledger RESTRICT it, «Ш»): switched
+    off instead, which hides it from the pickers while its history stays.
+
+    Exactly one row is the default — where the scan write-off and the
+    foreman's book take from, and what every picker opens on. At most one by
+    the partial unique index; at least one because the migration seeds it and
+    the service moves the flag rather than clearing it; never inactive by
+    `ck_warehouses_default_active`.
+    """
+
+    __tablename__ = "warehouses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(60), nullable=False)
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    # Who issues and records here. SET NULL so a person's card can go without
+    # taking the warehouse; the name stays, as on every row that names a person.
+    keeper_worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_warehouses_keeper", ondelete="SET NULL"),
+        nullable=True,
+    )
+    keeper_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_warehouses_name"),
+        CheckConstraint("btrim(name) <> ''", name="ck_warehouses_name_not_blank"),
+        CheckConstraint("NOT is_default OR is_active", name="ck_warehouses_default_active"),
+        Index(
+            "uq_warehouses_default",
+            "is_default",
+            unique=True,
+            postgresql_where=sa_text("is_default"),
+        ),
+    )
+
+
+class MaterialStock(Base):
+    """How much of one material lies in one warehouse — the shelf («Ж-4a»).
+
+    `materials.current_stock` stays the maintained total, because fifteen
+    readers (the order's stock answer, the forecast, every screen) read it;
+    every write moves the shelf AND the total in one transaction, through
+    `services/warehouse_ledger.apply` and nothing else, so Σ shelves = total
+    for every material. `scripts/check_stock_totals.py` is the gate that says
+    so. Rows are created lazily by `INSERT … ON CONFLICT DO NOTHING` against
+    the pair (invariant 8).
+    """
+
+    __tablename__ = "material_stocks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # CASCADE: a shelf is a fact about the material, not a record of its own;
+    # the ledger (RESTRICT) is what makes a material with history undeletable.
+    material_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("materials.id", name="fk_material_stocks_material", ondelete="CASCADE"),
+        nullable=False,
+    )
+    warehouse_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("warehouses.id", name="fk_material_stocks_warehouse", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    quantity: Mapped[Decimal] = mapped_column(
+        QUANTITY, default=0, server_default="0", nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("material_id", "warehouse_id", name="uq_material_stocks_pair"),
+        CheckConstraint("quantity >= 0", name="ck_material_stocks_non_negative"),
+        # One warehouse's shelves, in material order — the column of the table.
+        Index("ix_material_stocks_warehouse_material", "warehouse_id", "material_id"),
+    )
+
+
 # 🔥 ENTITY 2: movement history (receipts / issues)
 class MaterialTransaction(Base):
     __tablename__ = "material_transactions"
@@ -1667,9 +1758,11 @@ class MaterialTransaction(Base):
     amount: Mapped[Decimal] = mapped_column(
         QUANTITY, nullable=False
     )  # Can be + (receipt) or - (issue/write-off)
-    tx_type: Mapped[str] = mapped_column(
-        String, nullable=False
-    )  # 'IN' (receipt), 'OUT' (manual issue), 'AUTO_SPEND' (automatic write-off against output)
+    # 'IN' a receipt (+), 'OUT' issued to a person (−), 'RETURN' back from a
+    # person (+), 'TRANSFER' one leg of a move between warehouses (− at the
+    # source, + at the destination, the pair sharing `transfer_group`),
+    # 'AUTO_SPEND' written off by a scan or the foreman's book (−).
+    tx_type: Mapped[str] = mapped_column(String, nullable=False)
     comment: Mapped[str | None] = mapped_column(
         String, nullable=True
     )  # For example: "Written off for shift 2026-07-28" or "Delivered by supplier"
@@ -1705,6 +1798,33 @@ class MaterialTransaction(Base):
         ForeignKey("battery_units.id", name="fk_material_transactions_unit", ondelete="SET NULL"),
         nullable=True,
     )
+    # Which warehouse's shelf moved («Ж-4a»). RESTRICT: a warehouse with
+    # history is switched off, never deleted. Every row written before
+    # c8f2a6d4e193 carries the default one, «Склад 1».
+    warehouse_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("warehouses.id", name="fk_material_transactions_warehouse", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    # Who recorded the movement, and — for an issue or a return — who took or
+    # brought it. The name beside each id is what the row says after the card
+    # is gone (SET NULL), the way `admin_name` works in the journal. «—» on
+    # every row older than c8f2a6d4e193: nobody wrote it down then.
+    actor_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_material_transactions_actor", ondelete="SET NULL"),
+        nullable=True,
+    )
+    actor_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    counterparty_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_material_transactions_counterparty", ondelete="SET NULL"),
+        nullable=True,
+    )
+    counterparty_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # The two legs of one transfer share this; NULL on every other row
+    # (`ck_material_transactions_transfer_group`).
+    transfer_group: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     timestamp: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -1735,10 +1855,29 @@ class MaterialTransaction(Base):
         # the shift would look uncharged, and the material would be deducted a
         # second time -- the Phase 10 bug, reintroduced by a typo that nothing
         # would have rejected. Unlike task_type, every writer of this column is
-        # code in this repository, so the set is genuinely closed.
+        # code in this repository, so the set is genuinely closed. Widened by
+        # c8f2a6d4e193 («Ж-4a») in the deploy that ships the first writer of
+        # the two new kinds.
         CheckConstraint(
-            "tx_type IN ('IN', 'OUT', 'AUTO_SPEND')",
+            "tx_type IN ('IN', 'OUT', 'RETURN', 'TRANSFER', 'AUTO_SPEND')",
             name="ck_material_transactions_tx_type",
+        ),
+        # A return is from somebody; the name, because the id may be NULLed.
+        CheckConstraint(
+            "tx_type <> 'RETURN' OR counterparty_name IS NOT NULL",
+            name="ck_material_transactions_return_counterparty",
+        ),
+        # A transfer leg, and only a transfer leg, belongs to a pair.
+        CheckConstraint(
+            "(tx_type = 'TRANSFER') = (transfer_group IS NOT NULL)",
+            name="ck_material_transactions_transfer_group",
+        ),
+        # One warehouse's movements over a period — the history and the file.
+        Index("ix_material_transactions_warehouse_ts", "warehouse_id", "timestamp"),
+        Index(
+            "ix_material_transactions_transfer_group",
+            "transfer_group",
+            postgresql_where=sa_text("transfer_group IS NOT NULL"),
         ),
     )
 

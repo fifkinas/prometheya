@@ -29,6 +29,7 @@ import pytest_asyncio
 os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from stock_helpers import default_warehouse_id
 
 import auth_bot
 from core.permissions import Permission
@@ -581,7 +582,12 @@ async def test_confirm_tx_stamps_the_receipt_exactly_once(db, fake_bot):
     db.add(mat)
     await db.flush()
     tx = MaterialTransaction(
-        material_id=mat.id, amount=Decimal("-2"), tx_type="OUT", comment="Видано бригадиру"
+        material_id=mat.id,
+        warehouse_id=await default_warehouse_id(db),
+        amount=Decimal("-2"),
+        tx_type="OUT",
+        comment="Видано бригадиру",
+        actor_name="Комірник",
     )
     db.add(tx)
     await db.flush()

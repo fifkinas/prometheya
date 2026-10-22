@@ -17,7 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
-from core.errors import AttendanceLockedError, ShiftStateError
+from core.errors import (
+    AttendanceLockedError,
+    InsufficientStockError,
+    NotFoundError,
+    ShiftStateError,
+    ValidationError,
+)
 from core.logger import logger
 from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.permissions import Permission
@@ -39,7 +45,6 @@ from database.models import (
     Attendance,
     AttendanceReset,
     BatterySpec,
-    Material,
     MaterialTransaction,
     Shift,
     Specialization,
@@ -50,7 +55,7 @@ from database.models import (
 # The module, not `from ... import send_message`: the test suite's autouse
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
-from services import scan_write_off, telegram_service
+from services import scan_write_off, telegram_service, warehouse_ledger
 from services.auth_service import tell_the_keepers_of_a_password
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
@@ -1444,7 +1449,9 @@ async def _consumption_for_output(db: AsyncSession, logs) -> dict:
     return consumption
 
 
-async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman_name: str):
+async def _charge_shift_for_output(
+    db: AsyncSession, shift: Shift, logs, foreman_name: str, foreman: Worker | None = None
+):
     """
     Brings the warehouse in line with what this shift has produced.
 
@@ -1471,6 +1478,11 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     components at its `assembled` scan, and charging the report too would take
     them twice. The book then writes one journal line instead and nothing else;
     the path stays so the switch can go back.
+
+    **From the default warehouse, through the one writer** («Ж-4a»): the book
+    names no warehouse, so the default one's shelf is charged, by
+    `warehouse_ledger.apply` like every other movement, and the row names the
+    foreman as its author.
     """
     if await scan_write_off.auto_spend_on(db):
         if logs:
@@ -1501,6 +1513,16 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
     if not material_ids:
         return
 
+    try:
+        warehouse_id = await warehouse_ledger.default_warehouse_id(db)
+    except ValidationError:
+        # No default warehouse is a schema-level impossibility today
+        # (`uq_warehouses_default` plus a route that never unsets it), and
+        # still not a reason to lose the shift's attendance over it.
+        logger.warning("[СКЛАД] Зміна %s: основний склад не визначено — не списано", shift.id)
+        return
+    author = warehouse_ledger.Party(foreman.id if foreman is not None else None, foreman_name)
+
     for material_id in sorted(material_ids):
         delta = should_be_charged.get(material_id, Decimal(0)) - already_charged.get(
             material_id, Decimal(0)
@@ -1508,47 +1530,37 @@ async def _charge_shift_for_output(db: AsyncSession, shift: Shift, logs, foreman
         if delta == 0:
             continue
 
-        # The deduction happens in the database. Read-modify-write in Python
-        # loses one of two movements that commit at the same time, and the
-        # warehouse panel writes to the same rows while shifts are closing.
-        #
-        # The balance condition is here rather than left to the CHECK constraint
-        # for a reason: an IntegrityError would abort the whole transaction, and
-        # this transaction is carrying the shift's attendance. Payroll must not
-        # be lost over a warehouse record -- the same call the material-deleted
-        # branch below makes. A skipped write-off leaves the shift under-charged,
-        # so the next sync of the same report tries again, which is the correct
-        # outcome once the shelf has been restocked.
-        updated = await db.execute(
-            update(Material)
-            .where(Material.id == material_id, Material.current_stock - delta >= 0)
-            .values(current_stock=Material.current_stock - delta)
-            .returning(Material.id)
-            .execution_options(synchronize_session=False)
-        )
-        if updated.scalar_one_or_none() is None:
-            logger.warning(
-                "[СКЛАД] Зміна %s: матеріал %s не списано (%s) — "
-                "матеріал відсутній або залишку не вистачає",
-                shift.id,
-                material_id,
-                delta,
-            )
-            continue
-
         # A negative delta is a give-back: a corrected report claiming less output
         # than the previous one. Recorded as its own row rather than by editing the
         # original, because the ledger is an append-only financial record.
         note = "Авто-списання" if delta > 0 else "Коригування авто-списання"
-        db.add(
-            MaterialTransaction(
+        # The deduction happens in the database, in the writer: the balance
+        # test sits in the UPDATE's own WHERE, so a short shelf is a refusal
+        # this loop can catch rather than an IntegrityError that would abort
+        # the whole transaction — and this transaction is carrying the shift's
+        # attendance. Payroll must not be lost over a warehouse record. A
+        # skipped write-off leaves the shift under-charged, so the next sync of
+        # the same report tries again, which is the correct outcome once the
+        # shelf has been restocked.
+        try:
+            await warehouse_ledger.apply(
+                db,
                 material_id=material_id,
-                amount=-delta,
+                warehouse_id=warehouse_id,
+                delta=-delta,
                 tx_type="AUTO_SPEND",
+                actor=author,
                 shift_id=shift.id,
                 comment=f"{note}. Зміна №{shift.id}, бригадир: {foreman_name}",
             )
-        )
+        except (InsufficientStockError, NotFoundError) as refusal:
+            logger.warning(
+                "[СКЛАД] Зміна %s: матеріал %s не списано (%s) — %s",
+                shift.id,
+                material_id,
+                delta,
+                refusal,
+            )
 
 
 # «Ш-3» (the owner, 16.10.2026: «ничего не удаляется»): a shift its author has
@@ -1877,7 +1889,7 @@ async def _replace_shift_output(db: AsyncSession, shift: Shift, work_logs, forem
     )
     await db.flush()
 
-    await _charge_shift_for_output(db, shift, work_logs, foreman.full_name)
+    await _charge_shift_for_output(db, shift, work_logs, foreman.full_name, foreman)
 
 
 async def _notify_other_admins(db: AsyncSession, foreman: Worker, shift: Shift, background_tasks):

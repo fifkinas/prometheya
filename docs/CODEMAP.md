@@ -120,6 +120,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it; the run's record and lock in Redis and the sealed copy the panel downloads («И-1») — `auto_backup_database`, `claim_backup_lock`, `release_backup_lock`, `read_backup_state`, `seal_manual_copy`, `take_sealed_copy`, `sweep_sealed_copies_job`
 - `scripts/release_version.sh` — «Ю»: the release number `1.MM.NN` for a deploy run, from `VERSION.json` and the run number (`docs/ci.md`)
 - `scripts/check_changes_entry.py` — «Ю»: one warning line when a `main` push touches the product without a `changes.json` entry; never a failure — `is_product`, `missing_entry`
+- `scripts/check_stock_totals.py` — «Ж-4a»: the CI gate that every material's shelves add up to its total and every transfer has two legs that cancel; reads only, exit 1 with the list — `verdict`, `main`
 - `scripts/hik_probe.py` — «ХК-2a»: the read-only probe of the Hik-Connect portal the owner runs on the plant: the token line, the departments with their level, the levels, the persons and whether they carry period fields; «path unknown» per refused step, never a write (`docs/hik-connect.md`) — `probe`, `main`
 - `scripts/restore_purged_days.py` — «Ш-2»: the days the pre-Ш-1 purges deleted, copied back from one September copy restored into `prometheya_restore_check` with the job's own helpers; only what the purge took, dry run by default (`docs/backups.md`) — `scratch_copy`, `plan_restore`, `apply_plan`, `run`
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
@@ -213,7 +214,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/power_watch.py` — new power said out loud: the minute census of rank ≥ 4 and the watched keys, and the acts told by their writers — `census`, `gains`, `announce`, `audience`
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
-- `Backend/services/stock_prediction.py` — the nightly stock forecast
+- `Backend/services/stock_prediction.py` — the nightly stock forecast (a transfer leg is not consumption)
 - `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
 - `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion` (promote, fail, extend), `may_end_a_trial`, `may_extend_on_tablet`, `end_stage_now`
 - `Backend/services/trainee_stage.py` — the one count of a trial stage the night and three screens read («Э») — `finished_stages_query`, `progress_of`, `trial_progress`
@@ -221,9 +222,10 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/unexported_shifts.py` — the 03:00 reminder to the supervisors about old days that never reached a report; deletes nothing («Ш-1») — `remind_unexported_shifts`, `UNEXPORTED_REMINDER_DAYS`
 - `Backend/services/unit_labels.py` — queueing the unit QR label for each serial just minted — `queue_unit_labels`
 - `Backend/services/view_as_service.py` — entering and leaving the read-only view-as-another mode
-- `Backend/services/warehouse_service.py` — materials, their movements, and the bill of materials — `process_transaction`
+- `Backend/services/warehouse_service.py` — materials, their movements, the warehouses and «Рухи», and the bill of materials; every movement is handed to the writer below — `process_transaction` (IN/OUT/RETURN, who took it), `record_transfer`, `list_warehouses`, `create_warehouse`, `update_warehouse` (no delete), `warehouse_people`, `history`, `ledger_rows`
+- `Backend/services/warehouse_ledger.py` — «Ж-4a»: the one writer of the stock — the total and one shelf moved in SQL with the balance test, the material row locked first, the ledger row naming the warehouse, the author and the counterparty — `apply`, `transfer`, `usable_warehouse`, `default_warehouse_id`, `announce`, `totals_mismatch`
 - `Backend/services/work_breaks.py` — «ХК-7»: the plant's breaks as dated rows, added and retired from today on, never edited or deleted, each act journalled and today's days recomputed — `list_breaks`, `add_break`, `retire_break`, `days_label`
-- `Backend/services/scan_write_off.py` — «У-7»: the assembly scan writes its pack's components off the shelf behind the warehouse switch, and the days it did — `write_off_unit`, `auto_spend_on`, `set_auto_spend`, `write_off_days`
+- `Backend/services/scan_write_off.py` — «У-7»: the assembly scan writes its pack's components off the default warehouse's shelf, through the writer, behind the warehouse switch, and the days it did — `write_off_unit`, `auto_spend_on`, `set_auto_spend`, `write_off_days`
 - `Backend/services/worked_days.py` — which days a person worked, priced by the post they held that day — `days_from_marks`
 - `Backend/services/worker_journal.py` — the journal on a person's own dossier, kept for all time — `record`, `worker_journal`
 - `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`
@@ -300,7 +302,7 @@ One script per gate of `.github/workflows/pr.yml`, run from the repo root inside
 - `scripts/ci/secrets.sh` — `check_committed_secrets.py` on the depth-1 clone
 - `scripts/ci/language.sh` — `check_comment_language.py`; on a `main` push also `check_changes_entry.py` against the commit before it
 - `scripts/ci/frontend.sh` — npm ci, `tsc -b --force`, eslint, prettier, vitest (with the coverage floor when strict), the build, npm audit
-- `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
+- `scripts/ci/backend.sh` — requirements sync, the font and the Postgres 15 client, pip install, ruff, mypy, alembic, pytest, the stock-totals gate, the migration-repair, backup-restore and DB-roles checks, pip-audit; `DATABASE_URL` / `REDIS_URL` name the run's own containers
 
 ## The warm standby (`scripts/standby/`)
 

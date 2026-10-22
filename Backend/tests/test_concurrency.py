@@ -21,6 +21,10 @@ What each of these looked like in production:
   arithmetic happened in Python between a read and a write;
 * and the "is there enough" check tested a number that was already stale, so
   both of two issues could pass it and overdraw the shelf.
+
+Since «Ж-4a» the stock lies on shelves, one per warehouse, and the races are
+the same ones a shelf deeper: two issues from one shelf, a transfer whose
+second leg fails, a transfer racing its own reverse.
 """
 
 import asyncio
@@ -30,29 +34,33 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
 from core.errors import InsufficientStockError
-from core.schemas import MaterialTxCreate
+from core.schemas import MaterialTxCreate, TransferCreate
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
     Attendance,
     Material,
+    MaterialStock,
     MaterialTransaction,
     Shift,
+    Warehouse,
     Worker,
 )
+from services import warehouse_ledger
 from services.admin_service import create_worker_manually
 from services.auth_service import get_next_worker_code_async
 from services.foreman_service import get_or_insert_shift
-from services.warehouse_service import process_transaction
+from services.warehouse_service import process_transaction, record_transfer
 
 pytestmark = pytest.mark.asyncio
 
-# Children before parents.
-CLEANUP_ORDER = (MaterialTransaction, Attendance, Shift, Material, Worker)
+# Children before parents. A material's shelves go with it (CASCADE); a
+# warehouse goes after the materials whose shelves and rows pointed at it.
+CLEANUP_ORDER = (MaterialTransaction, Attendance, Shift, Material, Warehouse, Worker)
 
 # Long enough for a blocked statement to have reached the lock, short enough not
 # to slow the suite down noticeably.
@@ -133,7 +141,8 @@ async def committed_foreman(scratch):
 async def committed_material(scratch):
     import uuid
 
-    async def _make(stock: str) -> Material:
+    async def _make(stock: str, shelves: dict[int, str] | None = None) -> Material:
+        """A committed material; its stock on the default shelf unless `shelves` splits it."""
         async with AsyncSessionLocal() as session:
             material = Material(
                 name=f"Свинець {uuid.uuid4().hex[:6]}",
@@ -141,11 +150,48 @@ async def committed_material(scratch):
                 current_stock=Decimal(stock),
             )
             session.add(material)
+            await session.flush()
+            if shelves is None:
+                shelves = {await warehouse_ledger.default_warehouse_id(session): stock}
+            for warehouse_id, quantity in shelves.items():
+                session.add(
+                    MaterialStock(
+                        material_id=material.id,
+                        warehouse_id=warehouse_id,
+                        quantity=Decimal(quantity),
+                    )
+                )
             await session.commit()
             await session.refresh(material)
         return scratch.track(material)
 
     return _make
+
+
+@pytest_asyncio.fixture
+async def committed_warehouse(scratch):
+    import uuid
+
+    async def _make() -> Warehouse:
+        async with AsyncSessionLocal() as session:
+            row = Warehouse(name=f"Склад {uuid.uuid4().hex[:6]}")
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+        return scratch.track(row)
+
+    return _make
+
+
+async def _shelf(material_id: int, warehouse_id: int) -> Decimal:
+    async with AsyncSessionLocal() as session:
+        found = await session.scalar(
+            select(MaterialStock.quantity).where(
+                MaterialStock.material_id == material_id,
+                MaterialStock.warehouse_id == warehouse_id,
+            )
+        )
+    return Decimal(found if found is not None else 0)
 
 
 async def _stock(material_id: int) -> Decimal:
@@ -326,7 +372,7 @@ async def test_a_manual_number_waits_for_an_in_flight_auto_assignment(scratch, c
 # --------------------------------------------------------------------------
 
 
-async def test_a_concurrent_receipt_is_not_lost(scratch, committed_material):
+async def test_a_concurrent_receipt_is_not_lost(scratch, committed_material, committed_foreman):
     """
     Two deliveries of 50 into an empty store leave 100, not 50.
 
@@ -345,6 +391,7 @@ async def test_a_concurrent_receipt_is_not_lost(scratch, committed_material):
             racer_session,
             MaterialTxCreate(material_id=material.id, amount=Decimal("50"), tx_type="IN"),
             BackgroundTasks(),
+            committed_foreman,
         )
     )
     await asyncio.sleep(BLOCKED)
@@ -354,14 +401,20 @@ async def test_a_concurrent_receipt_is_not_lost(scratch, committed_material):
         holder,
         MaterialTxCreate(material_id=material.id, amount=Decimal("50"), tx_type="IN"),
         BackgroundTasks(),
+        committed_foreman,
     )
     await racer
 
     assert await _stock(material.id) == Decimal("100"), "one of the two deliveries was lost"
     assert sorted(await _ledger(material.id)) == [Decimal("50"), Decimal("50")]
+    async with AsyncSessionLocal() as session:
+        default = await warehouse_ledger.default_warehouse_id(session)
+    assert await _shelf(material.id, default) == Decimal("100"), "the shelf lost a delivery"
 
 
-async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committed_material):
+async def test_two_concurrent_issues_cannot_overdraw_the_shelf(
+    scratch, committed_material, committed_foreman
+):
     """
     100 in stock, two people each taking 60: one of them is told no.
 
@@ -379,6 +432,7 @@ async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committe
             racer_session,
             MaterialTxCreate(material_id=material.id, amount=Decimal("60"), tx_type="OUT"),
             BackgroundTasks(),
+            committed_foreman,
         )
     )
     await asyncio.sleep(BLOCKED)
@@ -388,6 +442,7 @@ async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committe
         holder,
         MaterialTxCreate(material_id=material.id, amount=Decimal("60"), tx_type="OUT"),
         BackgroundTasks(),
+        committed_foreman,
     )
 
     with pytest.raises(InsufficientStockError) as refused:
@@ -398,6 +453,149 @@ async def test_two_concurrent_issues_cannot_overdraw_the_shelf(scratch, committe
     assert await _ledger(material.id) == [Decimal("-60")], (
         "the refused issue still wrote to the ledger"
     )
+
+
+async def test_two_issues_from_one_shelf_cannot_overdraw_it_while_the_total_could_cover_both(
+    scratch, committed_material, committed_warehouse, committed_foreman
+):
+    """
+    60 on this shelf and 40 on another: two issues of 50 from this one, at once.
+
+    The total (100) covers both; the shelf does not. One of them is told no,
+    naming the shelf, and the other shelf is never touched — the test of the
+    total alone would have let both through and driven the shelf to −40.
+    """
+    other = await committed_warehouse()
+    async with AsyncSessionLocal() as session:
+        here = await warehouse_ledger.default_warehouse_id(session)
+    material = await committed_material("100", {here: "60", other.id: "40"})
+    holder, racer_session = scratch.session(), scratch.session()
+
+    await holder.execute(select(Material).where(Material.id == material.id).with_for_update())
+
+    def issue(session):
+        return process_transaction(
+            session,
+            MaterialTxCreate(
+                material_id=material.id, amount=Decimal("50"), tx_type="OUT", warehouse_id=here
+            ),
+            BackgroundTasks(),
+            committed_foreman,
+        )
+
+    racer = asyncio.create_task(issue(racer_session))
+    await asyncio.sleep(BLOCKED)
+    assert not racer.done(), "the second issue never had to wait"
+
+    await issue(holder)
+
+    with pytest.raises(InsufficientStockError) as refused:
+        await racer
+    assert refused.value.status_code == 409
+    assert "залишок 10" in refused.value.detail
+
+    assert await _shelf(material.id, here) == Decimal("10")
+    assert await _shelf(material.id, other.id) == Decimal("40")
+    assert await _stock(material.id) == Decimal("50"), "the refused issue moved the total"
+    assert await _ledger(material.id) == [Decimal("-50")]
+
+
+async def test_a_transfer_whose_second_leg_fails_leaves_the_source_untouched(
+    scratch, committed_material, committed_warehouse, committed_foreman, monkeypatch
+):
+    """
+    The destination's shelf cannot be written: the source gives nothing either.
+
+    The failure is a real one from the database (the destination's first
+    shelf row refused by `ck_material_stocks_non_negative`), raised inside the
+    transfer after its first leg has moved. Even a caller that commits after
+    the refusal finds both shelves, the total and the ledger as they were.
+    """
+    source, target = await committed_warehouse(), await committed_warehouse()
+    material = await committed_material("30", {source.id: "30"})
+    real_apply = warehouse_ledger.apply
+    calls = 0
+
+    async def second_leg_breaks(db, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await db.execute(
+                text(
+                    "INSERT INTO material_stocks (material_id, warehouse_id, quantity) "
+                    "VALUES (:m, :w, -1)"
+                ),
+                {"m": material.id, "w": target.id},
+            )
+        return await real_apply(db, **kwargs)
+
+    monkeypatch.setattr(warehouse_ledger, "apply", second_leg_breaks)
+    session = scratch.session()
+    with pytest.raises(IntegrityError):
+        await record_transfer(
+            session,
+            TransferCreate(
+                material_id=material.id,
+                from_warehouse_id=source.id,
+                to_warehouse_id=target.id,
+                amount=Decimal("12"),
+            ),
+            committed_foreman,
+        )
+    await session.commit()
+
+    assert calls == 2, "the failure did not come from the second leg"
+    assert await _shelf(material.id, source.id) == Decimal("30"), "the source gave its half"
+    assert await _shelf(material.id, target.id) == Decimal("0")
+    assert await _stock(material.id) == Decimal("30")
+    assert await _ledger(material.id) == [], "a leg of the failed transfer stayed in the ledger"
+
+
+async def test_a_transfer_and_its_reverse_at_once_neither_deadlock_nor_lose_anything(
+    scratch, committed_material, committed_warehouse, committed_foreman
+):
+    """
+    A→B and B→A of one material, started together behind a held lock.
+
+    Each would take its source shelf first and the other's second, which is
+    the textbook deadlock; the writer takes the material's row before either
+    shelf, so the two queue instead. Both land, and the shelves end where
+    they began.
+    """
+    a, b = await committed_warehouse(), await committed_warehouse()
+    material = await committed_material("50", {a.id: "25", b.id: "25"})
+    holder, first_session, second_session = scratch.session(), scratch.session(), scratch.session()
+    await holder.execute(select(Material).where(Material.id == material.id).with_for_update())
+
+    def move(session, source, target):
+        return record_transfer(
+            session,
+            TransferCreate(
+                material_id=material.id,
+                from_warehouse_id=source,
+                to_warehouse_id=target,
+                amount=Decimal("10"),
+            ),
+            committed_foreman,
+        )
+
+    forth = asyncio.create_task(move(first_session, a.id, b.id))
+    back = asyncio.create_task(move(second_session, b.id, a.id))
+    await asyncio.sleep(BLOCKED)
+    assert not forth.done() and not back.done(), "neither transfer had to wait"
+
+    await holder.commit()
+    await asyncio.wait_for(asyncio.gather(forth, back), timeout=10)
+
+    assert await _shelf(material.id, a.id) == Decimal("25")
+    assert await _shelf(material.id, b.id) == Decimal("25")
+    assert await _stock(material.id) == Decimal("50")
+    assert sorted(await _ledger(material.id)) == [
+        Decimal("-10"),
+        Decimal("-10"),
+        Decimal("10"),
+        Decimal("10"),
+    ]
 
 
 async def test_the_database_refuses_negative_stock_whoever_asks(scratch, committed_material):

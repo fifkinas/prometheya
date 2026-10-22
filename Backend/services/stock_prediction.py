@@ -45,6 +45,9 @@ async def analyze_stock_and_predict():
                 )
                 .where(
                     MaterialTransaction.amount < 0,
+                    # A transfer's source leg is negative too, and nothing was
+                    # used: the material only changed warehouse («Ж-4a»).
+                    MaterialTransaction.tx_type != "TRANSFER",
                     MaterialTransaction.timestamp >= seven_days_ago,
                 )
                 .group_by(MaterialTransaction.material_id)

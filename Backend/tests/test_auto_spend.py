@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
+from stock_helpers import shelve
 
 from core.timeutils import today_kyiv
 from database.models import (
@@ -60,6 +61,8 @@ async def a_material(db, name: str, unit: str, stock: str) -> Material:
     )
     db.add(material)
     await db.flush()
+    # «Ж-4a»: the stock lies on the default warehouse's shelf.
+    await shelve(db, material)
     return material
 
 

@@ -211,6 +211,9 @@ class MaterialCreate(BaseModel):
     # because only the database can answer the second question without a race.
     kind: str | None = Field(default=None, max_length=40)
     initial_stock: Decimal = Field(default=Decimal(0), ge=0, allow_inf_nan=False)
+    # Which shelf the opening stock lands on («Ж-4a»); None is the default
+    # warehouse, which is what every client written before it means.
+    warehouse_id: int | None = None
 
 
 class MaterialTxCreate(BaseModel):
@@ -219,12 +222,62 @@ class MaterialTxCreate(BaseModel):
     # Was a free string checked inside the service. As a Literal it is rejected
     # at the boundary with the field named, and the set cannot drift away from
     # the CHECK constraint on the column without this line changing too.
-    tx_type: Literal["IN", "OUT", "AUTO_SPEND"]
+    #
+    # Narrower than the column since «Ж-4a»: a person records a receipt, an
+    # issue or a return. AUTO_SPEND is written by the scan and the book only,
+    # and TRANSFER by `POST /director/transfer` as two legs — a client sending
+    # either here is answered 422 at the boundary.
+    tx_type: Literal["IN", "OUT", "RETURN"]
     comment: str | None = Field(default=None, max_length=500)
+    # The modal on the plant still sends this for an issue; the service reads
+    # it as the counterparty when `counterparty_id` is absent.
     target_foreman_id: int | None = None
+    # Who took it (OUT) or brought it back (RETURN — required there).
+    counterparty_id: int | None = None
+    # None is the default warehouse («Ж-4a»).
+    warehouse_id: int | None = None
     # «До замовлення» («У-6»): the order an arrival was brought for. Receipts
     # only -- the service refuses it on an issue.
     order_id: int | None = None
+
+
+class TransferCreate(BaseModel):
+    """«Перемістити» («Ж-4a»): one material, two shelves, both legs or neither."""
+
+    material_id: int
+    from_warehouse_id: int
+    to_warehouse_id: int
+    amount: Decimal = Field(gt=0, allow_inf_nan=False)
+    comment: str | None = Field(default=None, max_length=500)
+
+
+def _clean_name(value: str | None) -> str | None:
+    return None if value is None else value.strip()
+
+
+class WarehouseCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    keeper_worker_id: int | None = None
+
+    @model_validator(mode="after")
+    def _strip(self) -> "WarehouseCreate":
+        self.name = _clean_name(self.name) or ""
+        return self
+
+
+class WarehouseUpdate(BaseModel):
+    """Only the fields sent are changed (`model_fields_set`); there is no delete."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    keeper_worker_id: int | None = None
+    is_active: bool | None = None
+    is_default: bool | None = None
+
+    @model_validator(mode="after")
+    def _strip(self) -> "WarehouseUpdate":
+        if self.name is not None:
+            self.name = _clean_name(self.name)
+        return self
 
 
 class BatterySpecCreate(BaseModel):

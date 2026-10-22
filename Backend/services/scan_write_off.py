@@ -31,6 +31,11 @@ Four rules decide the shape:
 - **Each material row is locked in id order** (`FOR UPDATE`), the order the
   book's writer updates in, so a scan and a submit cannot deadlock over two
   reels.
+- **The default warehouse's shelf** («Ж-4a»). The scan names no warehouse, so
+  it takes from the default one, and «на складі» is that shelf, not the total.
+  The movement itself goes through `warehouse_ledger.apply` — the SQL form
+  with the balance test, never the read-modify-write this module did before;
+  the clamp above it is what keeps that test from ever refusing.
 
 The rows carry `unit_id` (which reel a defective pack's strip came from) and
 `order_id` from the pack (what the order's stock answer counts as already
@@ -58,6 +63,7 @@ from database.models import (
     WarehouseSettings,
     Worker,
 )
+from services import warehouse_ledger
 from services.order_stock import quantity_words
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -69,6 +75,10 @@ ZERO = Decimal(0)
 SUMMARY_DAYS_MAX = 31
 
 SKIP_JOURNAL = "Списання за сканами увімкнено — книга бригадира склад не списує (зміна #{shift})"
+
+# Who a scan write-off names when the scan carried nobody (a pack scanned
+# from a station with no worker signed in).
+SCAN_ACTOR = "Сканування на збиранні"
 
 
 async def _settings(db: AsyncSession) -> WarehouseSettings:
@@ -121,12 +131,15 @@ def skip_journal(shift_id: int, foreman_name: str) -> AdminActionLog:
     )
 
 
-async def write_off_unit(db: AsyncSession, unit: BatteryUnit) -> list[str]:
+async def write_off_unit(
+    db: AsyncSession, unit: BatteryUnit, actor: Worker | None = None
+) -> list[str]:
     """Take one pack's components off the shelf; the sentences for what was short.
 
     Runs inside the scan's transaction and commits nothing. Answers `[]` when
     the switch is off, when the pack has already been written off, and when
-    the article has no bill of material.
+    the article has no bill of material. `actor` is the person whose scan it
+    was, written on each row; without one the row says «Сканування на збиранні».
     """
     if not await auto_spend_on(db):
         return []
@@ -152,42 +165,47 @@ async def write_off_unit(db: AsyncSession, unit: BatteryUnit) -> list[str]:
         if quantity:
             need[material_id] += Decimal(quantity)
 
+    warehouse_id = await warehouse_ledger.default_warehouse_id(db)
+    who = warehouse_ledger.party(actor, SCAN_ACTOR)
     short: list[str] = []
     for material_id in sorted(need):
         wanted = need[material_id]
+        # The material row first, as the writer takes it: every writer of this
+        # material queues here, so the shelf read below cannot move before the
+        # write-off lands on it.
         material = (
             await db.execute(
-                select(Material)
+                select(Material.name, Material.unit)
                 .where(Material.id == material_id)
                 .with_for_update()
-                .execution_options(populate_existing=True)
             )
-        ).scalar_one_or_none()
+        ).one_or_none()
         if material is None:
             continue
-        on_shelf = max(Decimal(material.current_stock), ZERO)
+        name, unit_word = material
+        on_shelf = max(await warehouse_ledger.shelf_quantity(db, material_id, warehouse_id), ZERO)
         taken = min(wanted, on_shelf)
-        if taken:
-            material.current_stock = Decimal(material.current_stock) - taken
         comment = f"Списання за скануванням: виріб {unit.serial}"
         if taken < wanted:
             gap = (
-                f"списано {quantity_words(taken)} з {quantity_words(wanted)} {material.unit}"
+                f"списано {quantity_words(taken)} з {quantity_words(wanted)} {unit_word}"
                 f" — на складі {quantity_words(on_shelf)}"
             )
             comment = f"{comment}; {gap}"
-            short.append(f"{material.name}: {gap}")
-        db.add(
-            MaterialTransaction(
-                material_id=material_id,
-                amount=-taken if taken else ZERO,
-                tx_type="AUTO_SPEND",
-                order_id=unit.order_id,
-                unit_id=unit.id,
-                comment=comment,
-            )
+            short.append(f"{name}: {gap}")
+        # Zero is a real row: the pack was assembled and its components were
+        # not there — the history says so rather than staying silent.
+        await warehouse_ledger.apply(
+            db,
+            material_id=material_id,
+            warehouse_id=warehouse_id,
+            delta=-taken,
+            tx_type="AUTO_SPEND",
+            actor=who,
+            comment=comment,
+            order_id=unit.order_id,
+            unit_id=unit.id,
         )
-    await db.flush()
     if short:
         logger.warning("[СКЛАД] Виріб %s: не вистачило — %s", unit.serial, "; ".join(short))
     return short

@@ -14,6 +14,7 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
+from stock_helpers import shelve
 
 from api.routers.warehouse import MaterialUpdate
 from core.errors import InsufficientStockError
@@ -36,57 +37,70 @@ async def material(db):
     mat = Material(name=f"Нікель {uuid.uuid4().hex[:6]}", unit="м", current_stock=Decimal("100"))
     db.add(mat)
     await db.flush()
+    # «Ж-4a»: the stock lies on the default warehouse's shelf.
+    await shelve(db, mat)
     return mat
 
 
-async def test_incoming_increases_the_stock(db, material):
+@pytest.fixture
+async def keeper(make_worker):
+    # Every movement names who recorded it («Ж-4a»).
+    return await make_worker("shift_lead")
+
+
+async def test_incoming_increases_the_stock(db, material, keeper):
     await process_transaction(
         db,
         MaterialTxCreate(material_id=material.id, amount=25, tx_type="IN", comment="тест"),
         BackgroundTasks(),
+        keeper,
     )
     await db.refresh(material)
     assert material.current_stock == 125.0
 
 
-async def test_outgoing_decreases_the_stock(db, material):
+async def test_outgoing_decreases_the_stock(db, material, keeper):
     await process_transaction(
         db,
         MaterialTxCreate(material_id=material.id, amount=30, tx_type="OUT", comment="тест"),
         BackgroundTasks(),
+        keeper,
     )
     await db.refresh(material)
     assert material.current_stock == 70.0
 
 
-async def test_a_positive_amount_on_an_outgoing_transaction_still_subtracts(db, material):
+async def test_a_positive_amount_on_an_outgoing_transaction_still_subtracts(db, material, keeper):
     """The bug itself: a positive amount on 'OUT' once gave +30 instead of -30."""
     await process_transaction(
         db,
         MaterialTxCreate(material_id=material.id, amount=+30, tx_type="OUT", comment="тест"),
         BackgroundTasks(),
+        keeper,
     )
     await db.refresh(material)
     assert material.current_stock == 70.0, "видача зі складу поповнила склад"
 
 
-async def test_a_negative_amount_on_an_incoming_transaction_still_adds(db, material):
+async def test_a_negative_amount_on_an_incoming_transaction_still_adds(db, material, keeper):
     """The mirror case: the sign from the client must not matter at all."""
     await process_transaction(
         db,
         MaterialTxCreate(material_id=material.id, amount=-10, tx_type="IN", comment="тест"),
         BackgroundTasks(),
+        keeper,
     )
     await db.refresh(material)
     assert material.current_stock == 110.0
 
 
-async def test_stock_cannot_go_negative(db, material):
+async def test_stock_cannot_go_negative(db, material, keeper):
     with pytest.raises(InsufficientStockError) as exc:
         await process_transaction(
             db,
             MaterialTxCreate(material_id=material.id, amount=500, tx_type="OUT", comment="тест"),
             BackgroundTasks(),
+            keeper,
         )
     assert exc.value.status_code == 409
 
@@ -94,12 +108,13 @@ async def test_stock_cannot_go_negative(db, material):
     assert material.current_stock == 100.0, "відхилена операція все одно змінила залишок"
 
 
-async def test_zero_amount_is_rejected(db, material):
+async def test_zero_amount_is_rejected(db, material, keeper):
     with pytest.raises(DomainValidationError) as exc:
         await process_transaction(
             db,
             MaterialTxCreate(material_id=material.id, amount=0, tx_type="IN", comment="тест"),
             BackgroundTasks(),
+            keeper,
         )
     assert exc.value.status_code == 422
 
@@ -120,7 +135,7 @@ async def test_unknown_transaction_type_is_rejected(db, material):
         MaterialTxCreate(material_id=material.id, amount=5, tx_type="СПИСАТИ", comment="тест")
 
 
-async def test_the_ledger_is_exact(db, material):
+async def test_the_ledger_is_exact(db, material, keeper):
     """
     Quantities that binary floating point cannot represent still add up.
 
@@ -134,6 +149,7 @@ async def test_the_ledger_is_exact(db, material):
             db,
             MaterialTxCreate(material_id=material.id, amount=Decimal(amount), tx_type="OUT"),
             BackgroundTasks(),
+            keeper,
         )
 
     await db.refresh(material)
@@ -150,22 +166,23 @@ class TestTheKindOfMaterial:
     was stored — which is what these do.
     """
 
-    async def test_a_new_material_keeps_the_kind_it_was_given(self, db):
+    async def test_a_new_material_keeps_the_kind_it_was_given(self, db, keeper):
         made = await create_new_material(
             db,
             MaterialCreate(name=f"Конектор {uuid.uuid4().hex[:6]}", unit="шт", kind="connector"),
+            keeper,
         )
         assert made.kind == "connector"
 
-    async def test_a_new_material_without_one_is_stored_as_no_kind(self, db):
+    async def test_a_new_material_without_one_is_stored_as_no_kind(self, db, keeper):
         # NULL is a real answer here: every material the plant already holds
         # predates the dictionary.
         made = await create_new_material(
-            db, MaterialCreate(name=f"Нікель {uuid.uuid4().hex[:6]}", unit="м")
+            db, MaterialCreate(name=f"Нікель {uuid.uuid4().hex[:6]}", unit="м"), keeper
         )
         assert made.kind is None
 
-    async def test_a_kind_that_is_not_in_the_dictionary_is_refused_as_such(self, db):
+    async def test_a_kind_that_is_not_in_the_dictionary_is_refused_as_such(self, db, keeper):
         # And NOT as «такий матеріал вже існує», which is what the blanket
         # `except IntegrityError` used to answer: the operator would go looking
         # for a duplicate that does not exist.
@@ -173,12 +190,15 @@ class TestTheKindOfMaterial:
             await create_new_material(
                 db,
                 MaterialCreate(name=f"Дріт {uuid.uuid4().hex[:6]}", unit="м", kind="не_існує"),
+                keeper,
             )
         assert "fk_materials_kind" in str(excinfo.value)
 
-    async def test_a_duplicate_name_still_answers_that_it_is_a_duplicate(self, db, material):
+    async def test_a_duplicate_name_still_answers_that_it_is_a_duplicate(
+        self, db, material, keeper
+    ):
         with pytest.raises(HTTPException) as excinfo:
-            await create_new_material(db, MaterialCreate(name=material.name, unit="м"))
+            await create_new_material(db, MaterialCreate(name=material.name, unit="м"), keeper)
         assert excinfo.value.status_code == 400
         assert excinfo.value.detail == "Такий матеріал вже існує"
 

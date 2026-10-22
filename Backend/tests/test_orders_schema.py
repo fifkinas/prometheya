@@ -264,8 +264,10 @@ async def test_deleting_an_order_takes_its_rows_and_unlinks_the_warehouse(db):
     )
     arrival = await _one(
         db,
-        "INSERT INTO material_transactions (material_id, amount, tx_type, order_id) "
-        "VALUES (:m, 5, 'IN', :o) RETURNING id",
+        "INSERT INTO material_transactions "
+        "(material_id, warehouse_id, amount, tx_type, order_id, actor_name) "
+        "VALUES (:m, (SELECT id FROM warehouses WHERE is_default), 5, 'IN', :o, 'Комірник') "
+        "RETURNING id",
         {"m": material, "o": order},
     )
     await db.execute(text("DELETE FROM production_orders WHERE id = :o"), {"o": order})

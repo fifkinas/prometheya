@@ -61,6 +61,7 @@ from services import (
     trainee_promotions,
     trainee_stage,
     ui_settings,
+    warehouse_ledger,
 )
 from services.admin_authority import has_supervisor_authority
 from services.admin_people import STEALTH_REFUSAL
@@ -812,6 +813,8 @@ async def sync_offline_shift(
     # rewrite the timesheet, erase a shift's output and zero out the warehouse.
     await foreman_service.process_offline_sync(payload, db, background_tasks, current_user)
     await manager.notify_dashboard("shift_synced")
+    # «Ж-4a»: the book's write-off moved a shelf — an open «Склад» refetches.
+    await warehouse_ledger.announce(db)
     return {"status": "success"}
 
 

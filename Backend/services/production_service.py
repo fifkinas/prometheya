@@ -86,6 +86,7 @@ from services import (
     scan_write_off,
     station_tablets,
     unit_labels,
+    warehouse_ledger,
 )
 
 # One wording for «this post is out of use», shared with the post dictionary:
@@ -2480,12 +2481,16 @@ async def record_scan(
     # «У-7»: the pack exists now, and with the switch on it takes its own
     # components off the shelf in this same transaction. A short shelf is a
     # sentence on the result line, never a refused scan.
-    shortage = await scan_write_off.write_off_unit(db, unit) if target == "assembled" else []
+    shortage = (
+        await scan_write_off.write_off_unit(db, unit, worker) if target == "assembled" else []
+    )
     result = await _scan_result(db, unit, event, worker, workplace.code)
     result["stock_shortage"] = shortage
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "scan")
+    # «Ж-4a»: an open «Склад» refetches when the scan moved a shelf.
+    await warehouse_ledger.announce(db)
     return result
 
 

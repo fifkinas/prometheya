@@ -1,12 +1,25 @@
-from fastapi import APIRouter, BackgroundTasks, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
+from core.schemas import (
+    BatterySpecCreate,
+    MaterialCreate,
+    MaterialTxCreate,
+    TransferCreate,
+    WarehouseCreate,
+    WarehouseUpdate,
+)
 from core.security import Permission, RequirePermission
 from database.config import get_db
 from database.models import Worker
-from services import order_service, order_stock, scan_write_off, warehouse_service
+from services import (
+    order_service,
+    order_stock,
+    scan_write_off,
+    warehouse_ledger,
+    warehouse_service,
+)
 from services.ws_manager import manager
 
 router = APIRouter(tags=["Warehouse"])
@@ -49,7 +62,8 @@ async def create_material(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
 ):
-    new_mat = await warehouse_service.create_new_material(db, data)
+    new_mat = await warehouse_service.create_new_material(db, data, current_user)
+    await warehouse_ledger.announce(db)
     return {"status": "success", "data": new_mat}
 
 
@@ -60,16 +74,107 @@ async def add_transaction(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
 ):
-    new_stock = await warehouse_service.process_transaction(db, data, background_tasks)
+    """«Прихід», «Видати», «Повернення» on one warehouse («Ж-4a»).
+
+    The warehouse defaults to the default one; an issue names who took it, a
+    return must name who brought it back (422 «Вкажіть, хто повертає»).
+    """
+    moved = await warehouse_service.process_transaction(db, data, background_tasks, current_user)
     # Stock levels are visible on the director's dashboard -- let it refresh without waiting.
-    await manager.notify_dashboard("warehouse")
-    # An arrival may cover an order's shortage («У-6»): the orders stored short
-    # are read again, and one that turned green is said once.
-    if data.tx_type == "IN" and await order_service.recheck_short(
+    await warehouse_ledger.announce(db)
+    # An arrival (or a return) may cover an order's shortage («У-6»): the
+    # orders stored short are read again, and one that turned green is said once.
+    if data.tx_type in ("IN", "RETURN") and await order_service.recheck_short(
         db, current_user, background_tasks
     ):
         await manager.notify_dashboard("orders")
-    return {"status": "success", "new_stock": new_stock}
+    return {
+        "status": "success",
+        "new_stock": moved["new_stock"],
+        "shelf": moved["shelf"],
+        "warehouse_id": moved["warehouse_id"],
+    }
+
+
+@router.post("/transfer")
+async def add_transfer(
+    data: TransferCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
+    """«Перемістити»: two ledger rows with one group, both shelves or neither."""
+    result = await warehouse_service.record_transfer(db, data, current_user)
+    await warehouse_ledger.announce(db)
+    return {"status": "success", **result}
+
+
+@router.get("/warehouses")
+async def get_warehouses(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
+):
+    """Every warehouse, switched-off ones too — the columns of «Залишки»."""
+    return {"status": "success", "data": await warehouse_service.list_warehouses(db)}
+
+
+@router.post("/warehouses")
+async def add_warehouse(
+    data: WarehouseCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
+    row = await warehouse_service.create_warehouse(db, data, current_user)
+    await manager.notify_dashboard("warehouse")
+    return {"status": "success", "data": row}
+
+
+@router.put("/warehouses/{warehouse_id}")
+async def edit_warehouse(
+    warehouse_id: int,
+    data: WarehouseUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
+    """Rename, the keeper, on/off, «Зробити основним». There is no delete."""
+    row = await warehouse_service.update_warehouse(db, warehouse_id, data, current_user)
+    await manager.notify_dashboard("warehouse")
+    return {"status": "success", "data": row}
+
+
+@router.get("/warehouse/people")
+async def get_warehouse_people(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+):
+    """Who an issue or a return may name, and who may keep a warehouse.
+
+    Its own list behind MANAGE_WAREHOUSE: the roster routes are gated by
+    rights a storekeeper does not necessarily hold.
+    """
+    return {"status": "success", "data": await warehouse_service.warehouse_people(db)}
+
+
+@router.get("/warehouse/transactions")
+async def get_warehouse_transactions(
+    warehouse_id: int | None = None,
+    material_id: int | None = None,
+    tx_type: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    limit: int | None = Query(None, ge=1),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_WAREHOUSE)),
+):
+    """«Рухи»: the ledger newest first, two weeks unless asked, 92 days at most."""
+    return await warehouse_service.history(
+        db,
+        warehouse_id=warehouse_id,
+        material_id=material_id,
+        tx_type=tx_type,
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
+    )
 
 
 @router.get("/arrival-orders")

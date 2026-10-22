@@ -1,18 +1,77 @@
+"""Materials, their movements, the warehouses, and the bill of materials.
+
+Since «Ж-4a» (23.10.2026) every movement here goes through
+`services/warehouse_ledger.apply` — the one writer of the shelf and the total.
+This module decides what a person asked for (which warehouse, who took it,
+which order a receipt is for) and leaves the arithmetic to it.
+"""
+
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
+from sqlalchemy.orm import aliased
 
-from core.errors import InsufficientStockError, NotFoundError, ValidationError
-from core.schemas import BatterySpecCreate, MaterialCreate, MaterialTxCreate
-from database.models import BatterySpec, Material, MaterialTransaction, ProductionOrder, Worker
-from services import catalog_media_service
+from core.errors import NotFoundError, ValidationError
+from core.schemas import (
+    BatterySpecCreate,
+    MaterialCreate,
+    MaterialTxCreate,
+    TransferCreate,
+    WarehouseCreate,
+    WarehouseUpdate,
+)
+from core.timeutils import KYIV_TZ, today_kyiv
+from database.models import (
+    AdminActionLog,
+    BatterySpec,
+    BatteryUnit,
+    Material,
+    MaterialKind,
+    MaterialStock,
+    MaterialTransaction,
+    ProductionOrder,
+    Warehouse,
+    Worker,
+)
+from services import catalog_media_service, warehouse_ledger
 from services.notification_prefs import filter_chat_ids
+from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 from services.telegram_service import send_warehouse_confirmation
+
+# The history's window («Ж-4a», decision 6): two weeks unless asked, a quarter
+# at most, a thousand rows a page at most (invariant 20).
+HISTORY_DEFAULT_DAYS = 14
+HISTORY_MAX_DAYS = 92
+HISTORY_MAX_LIMIT = 1000
+HISTORY_DEFAULT_LIMIT = 200
+
+JOURNAL_ACTION = "Склад"
+
+RETURN_NEEDS_PERSON = "Вкажіть, хто повертає"
+NO_PERSON = "Людину не знайдено — оновіть список і оберіть її ще раз"
+PERSON_ARCHIVED = "{name} в архіві — оберіть того, хто працює зараз"
+BAD_DAY = "Дата «{value}» не розпізнана — оберіть її в календарі"
+BAD_PERIOD = "Початок періоду пізніше за його кінець"
+TOO_LONG = "Період не більше 92 днів"
+DEFAULT_CANNOT_UNSET = "Основний склад не можна зняти — зробіть основним інший склад"
+DEFAULT_CANNOT_SWITCH_OFF = "Основний склад не можна вимкнути — спершу зробіть основним інший"
+DEFAULT_MUST_BE_ON = "Вимкнений склад не може бути основним — спершу увімкніть його"
+STILL_STOCKED = (
+    "На «{name}» ще лежить матеріал ({count} поз.) — перемістіть його на інший склад, "
+    "перш ніж вимикати"
+)
+NO_WAREHOUSE_ROW = "Склад не знайдено — оновіть сторінку"
+
+
+def _number(value: Decimal | None) -> float:
+    """A stored quantity as a JSON number (invariant 5: never a string)."""
+    return float(Decimal(value or 0).quantize(Decimal("0.0001")))
 
 
 async def get_all_materials(db: AsyncSession):
@@ -25,17 +84,33 @@ async def get_all_materials(db: AsyncSession):
     still what happens — `float()` here is the same conversion the encoder was
     doing, made explicit). The sixth key is new.
 
-    Two queries and not one per material. `media` carries sixteen hex characters
-    per file and never a byte of one: this route is read by every warehouse
-    screen, and the whole reason `catalog_media` is a table of its own is that a
-    list like this one must not drag a connector's photograph across the wire
-    a hundred times.
+    `stocks` («Ж-4a») is the material on each warehouse's shelf, numbers too;
+    a warehouse with no shelf for it is simply absent and means zero.
+
+    Three queries and not one per material. `media` carries sixteen hex
+    characters per file and never a byte of one: this route is read by every
+    warehouse screen, and the whole reason `catalog_media` is a table of its
+    own is that a list like this one must not drag a connector's photograph
+    across the wire a hundred times.
     """
-    res = await db.execute(select(Material))
+    res = await db.execute(
+        select(Material).order_by(Material.id).execution_options(populate_existing=True)
+    )
     materials = list(res.scalars().all())
     versions = await catalog_media_service.versions_for(
         db, "material", [material.id for material in materials]
     )
+    shelves: dict[int, list[dict[str, Any]]] = {}
+    for material_id, warehouse_id, quantity in (
+        await db.execute(
+            select(
+                MaterialStock.material_id, MaterialStock.warehouse_id, MaterialStock.quantity
+            ).order_by(MaterialStock.material_id, MaterialStock.warehouse_id)
+        )
+    ).all():
+        shelves.setdefault(material_id, []).append(
+            {"warehouse_id": warehouse_id, "quantity": _number(quantity)}
+        )
     return [
         {
             "id": material.id,
@@ -43,17 +118,19 @@ async def get_all_materials(db: AsyncSession):
             "unit": material.unit,
             "kind": material.kind,
             "current_stock": float(material.current_stock),
+            "stocks": shelves.get(material.id, []),
             "media": catalog_media_service.media_block(versions, material.id),
         }
         for material in materials
     ]
 
 
-async def create_new_material(db: AsyncSession, data: MaterialCreate):
+async def create_new_material(db: AsyncSession, data: MaterialCreate, actor: Worker):
     res = await db.execute(select(Material).where(Material.name == data.name))
     if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
 
+    warehouse = await warehouse_ledger.usable_warehouse(db, data.warehouse_id)
     new_mat = Material(
         name=data.name,
         unit=data.unit,
@@ -64,11 +141,13 @@ async def create_new_material(db: AsyncSession, data: MaterialCreate):
         # it — the operator is told the material was saved and it still has no
         # kind at all on the next screen.
         kind=data.kind,
-        current_stock=data.initial_stock,
+        # Zero, and the opening stock arrives through the writer below: a
+        # total set here would be a total no shelf holds («Ж-4a»).
+        current_stock=Decimal(0),
     )
     db.add(new_mat)
     try:
-        await db.commit()
+        await db.flush()
     except IntegrityError as error:
         await db.rollback()
         # Two people adding the same material at once. The check above lost the
@@ -81,8 +160,19 @@ async def create_new_material(db: AsyncSession, data: MaterialCreate):
         # the name psycopg reports and answers with that constraint's own
         # sentence.
         if _constraint_of(error) == "ix_materials_name":
-            raise HTTPException(status_code=400, detail="Такий матеріал вже існує")
+            raise HTTPException(status_code=400, detail="Такий матеріал вже існує") from None
         raise
+    if data.initial_stock:
+        await warehouse_ledger.apply(
+            db,
+            material_id=new_mat.id,
+            warehouse_id=warehouse.id,
+            delta=abs(data.initial_stock),
+            tx_type="IN",
+            actor=actor,
+            comment="Початковий залишок",
+        )
+    await db.commit()
     await db.refresh(new_mat)
     return new_mat
 
@@ -97,24 +187,37 @@ def _constraint_of(error: IntegrityError) -> str:
     return getattr(getattr(error.orig, "diag", None), "constraint_name", None) or ""
 
 
+async def _person(db: AsyncSession, worker_id: int | None) -> Worker | None:
+    """The counterparty a storekeeper picked: somebody who exists and works here."""
+    if worker_id is None:
+        return None
+    person = await db.get(Worker, worker_id)
+    if person is None:
+        raise NotFoundError(NO_PERSON)
+    if person.archived_at is not None:
+        raise ValidationError(PERSON_ARCHIVED.format(name=person.full_name))
+    return person
+
+
 async def process_transaction(
-    db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks
-) -> Decimal:
+    db: AsyncSession, data: MaterialTxCreate, background_tasks: BackgroundTasks, actor: Worker
+) -> dict[str, Any]:
     """
-    Records one warehouse movement and returns the resulting stock.
+    Records one receipt, issue or return and answers the shelf and the total.
 
-    The arithmetic happens in the database, not in Python. It used to read
-    current_stock into a variable, add to it and write the result back, which
-    loses an update whenever two movements commit at the same time: both read
-    100, one writes 90, the other writes 95, and five kilogrammes are gone from
-    the shelf with two transaction rows saying otherwise.
+    The arithmetic happens in the database, not in Python, and since «Ж-4a» in
+    one place: `warehouse_ledger.apply`. It used to read current_stock into a
+    variable, add to it and write the result back, which loses an update
+    whenever two movements commit at the same time: both read 100, one writes
+    90, the other writes 95, and five kilogrammes are gone from the shelf with
+    two transaction rows saying otherwise.
 
-    The "is there enough" test moved into the same statement for the same
-    reason. Checked in Python it tested a number already stale by the time it
-    committed, so both of two concurrent issues could pass it and still overdraw
-    the shelf. `WHERE current_stock + :delta >= 0` is re-evaluated by PostgreSQL
-    against the committed row after it waits for the other writer's lock, so
-    exactly one of them wins and the loser is told why.
+    The "is there enough" test sits in the same statement for the same reason.
+    Checked in Python it tested a number already stale by the time it
+    committed, so both of two concurrent issues could pass it and still
+    overdraw the shelf. PostgreSQL re-evaluates the `WHERE` against the
+    committed row after it waits for the other writer's lock, so exactly one of
+    them wins and the loser is told why — naming the shelf it was short on.
     """
     res = await db.execute(select(Material).where(Material.id == data.material_id))
     mat = res.scalar_one_or_none()
@@ -140,73 +243,456 @@ async def process_transaction(
                 "оприбуткуйте без замовлення"
             )
 
+    # Who took it or brought it back. `target_foreman_id` is the field the
+    # modal on the plant sends today («Кому видаємо? (Telegram запит)»), read
+    # as the counterparty of an issue until every client sends the new one.
+    counterparty_id = data.counterparty_id
+    if counterparty_id is None and data.tx_type == "OUT":
+        counterparty_id = data.target_foreman_id
+    if data.tx_type == "RETURN" and counterparty_id is None:
+        raise ValidationError(RETURN_NEEDS_PERSON)
+    counterparty = await _person(db, counterparty_id)
+    warehouse = await warehouse_ledger.usable_warehouse(db, data.warehouse_id)
+
     # The sign is decided by the server from the operation type, not by the client.
     # The amount used to be added as-is, so an "issue" with a positive amount INCREASED the stock.
-    delta = abs(data.amount) if data.tx_type == "IN" else -abs(data.amount)
-    material_name, material_unit = mat.name, mat.unit
+    quantity = abs(data.amount)
+    delta = quantity if data.tx_type in ("IN", "RETURN") else -quantity
+    material_name = mat.name
 
-    updated = await db.execute(
-        update(Material)
-        .where(Material.id == data.material_id, Material.current_stock + delta >= 0)
-        .values(current_stock=Material.current_stock + delta)
-        .returning(Material.current_stock)
-        # The new value is read from RETURNING, so there is nothing for the ORM
-        # to synchronise. Left on 'auto' it tries to evaluate `current_stock +
-        # delta` against the objects already in the session, which fails
-        # outright when one of them was built in Python with a float.
-        .execution_options(synchronize_session=False)
-    )
-    new_stock = updated.scalar_one_or_none()
-
-    if new_stock is None:
-        # No row matched. The row exists -- it was read two statements ago -- so
-        # the only condition that can have failed is the balance one. Nothing has
-        # been written and the transaction is healthy, so there is nothing to
-        # roll back; re-read instead, and quote the stock as it actually stands
-        # rather than the value this request happened to see first.
-        current = (
-            await db.execute(select(Material.current_stock).where(Material.id == data.material_id))
-        ).scalar_one_or_none() or Decimal(0)
-        raise InsufficientStockError(
-            f"Недостатньо на складі: залишок {current:.2f} {material_unit}, потрібно {abs(delta):.2f}"
-        )
-
-    tx = MaterialTransaction(
+    # A refusal from the writer (a short shelf) leaves nothing moved and the
+    # transaction healthy — the total it touched is put back — so there is
+    # nothing to roll back; only a failed commit is rolled back.
+    tx = await warehouse_ledger.apply(
+        db,
         material_id=data.material_id,
-        amount=delta,
+        warehouse_id=warehouse.id,
+        delta=delta,
         tx_type=data.tx_type,
+        actor=actor,
+        counterparty=counterparty,
         comment=data.comment,
         order_id=data.order_id,
     )
-    db.add(tx)
+    tx_id = tx.id
     try:
         await db.commit()
-        await db.refresh(tx)
     except Exception:
         await db.rollback()
         raise
 
-    if data.tx_type == "OUT" and data.target_foreman_id:
-        f_res = await db.execute(select(Worker).where(Worker.id == data.target_foreman_id))
-        foreman = f_res.scalar_one_or_none()
-        # «К-N17»: the prompt is addressed to one person, so their own
-        # preference is the whole audience question here.
-        if (
-            foreman
-            and foreman.tg_chat_id
-            and await filter_chat_ids(db, "warehouse_confirm", {foreman.tg_chat_id})
-        ):
-            background_tasks.add_task(
-                send_warehouse_confirmation,
-                foreman.tg_chat_id,
-                tx.id,
-                material_name,
-                abs(data.amount),
-            )
+    # «К-N17»: the prompt is addressed to one person, so their own
+    # preference is the whole audience question here.
+    if (
+        data.tx_type == "OUT"
+        and counterparty is not None
+        and counterparty.tg_chat_id
+        and await filter_chat_ids(db, "warehouse_confirm", {counterparty.tg_chat_id})
+    ):
+        background_tasks.add_task(
+            send_warehouse_confirmation,
+            counterparty.tg_chat_id,
+            tx_id,
+            material_name,
+            quantity,
+        )
 
-    # From RETURNING, not from the ORM object: `mat` was loaded before the UPDATE
-    # and its current_stock is one version behind whatever the database now holds.
-    return new_stock
+    total = await db.scalar(
+        select(Material.current_stock)
+        .where(Material.id == data.material_id)
+        .execution_options(populate_existing=True)
+    )
+    shelf = await warehouse_ledger.shelf_quantity(db, data.material_id, warehouse.id)
+    return {"new_stock": total, "shelf": shelf, "warehouse_id": warehouse.id}
+
+
+async def record_transfer(db: AsyncSession, data: TransferCreate, actor: Worker) -> dict[str, Any]:
+    """«Перемістити»: one material from one warehouse to another, both legs or neither."""
+    if await db.scalar(select(Material.id).where(Material.id == data.material_id)) is None:
+        raise NotFoundError("Матеріал не знайдено")
+    # Locked in id order, so two transfers between the same pair queue the
+    # same way whichever direction each of them goes.
+    first, second = sorted((data.from_warehouse_id, data.to_warehouse_id))
+    await warehouse_ledger.usable_warehouse(db, first)
+    if second != first:
+        await warehouse_ledger.usable_warehouse(db, second)
+    # Both legs inside one SAVEPOINT: whatever fails in the second leg takes
+    # the first one with it, whoever the caller is and whatever it does next.
+    async with db.begin_nested():
+        group = await warehouse_ledger.transfer(
+            db,
+            material_id=data.material_id,
+            from_warehouse_id=data.from_warehouse_id,
+            to_warehouse_id=data.to_warehouse_id,
+            amount=data.amount,
+            actor=actor,
+            comment=data.comment,
+        )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return {
+        "transfer_group": str(group),
+        "from_quantity": await warehouse_ledger.shelf_quantity(
+            db, data.material_id, data.from_warehouse_id
+        ),
+        "to_quantity": await warehouse_ledger.shelf_quantity(
+            db, data.material_id, data.to_warehouse_id
+        ),
+    }
+
+
+# --------------------------------------------------------------------------
+# The warehouses themselves («Склади»)
+# --------------------------------------------------------------------------
+
+
+def warehouse_view(row: Warehouse) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "is_default": row.is_default,
+        "is_active": row.is_active,
+        "keeper_worker_id": row.keeper_worker_id,
+        "keeper_name": row.keeper_name,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+async def list_warehouses(db: AsyncSession) -> list[dict[str, Any]]:
+    """Every warehouse, switched-off ones too, in the order they were added —
+    the order of the columns on «Залишки»."""
+    rows = await db.execute(
+        select(Warehouse).order_by(Warehouse.id).execution_options(populate_existing=True)
+    )
+    return [warehouse_view(row) for row in rows.scalars().all()]
+
+
+def _journal(actor: Worker, text: str) -> AdminActionLog:
+    return AdminActionLog(
+        admin_name=actor.full_name, action_type=JOURNAL_ACTION, description=text[:1000]
+    )
+
+
+async def create_warehouse(db: AsyncSession, data: WarehouseCreate, actor: Worker) -> dict:
+    keeper = await _person(db, data.keeper_worker_id)
+    row = Warehouse(
+        name=data.name,
+        is_default=False,
+        is_active=True,
+        keeper_worker_id=keeper.id if keeper else None,
+        keeper_name=keeper.full_name if keeper else None,
+    )
+    db.add(row)
+    # `uq_warehouses_name` answers a duplicate through CONSTRAINT_MESSAGES.
+    await db.flush()
+    text = f"Додано склад «{row.name}»"
+    if keeper is not None:
+        text += f", комірник — {keeper.full_name}"
+    db.add(_journal(actor, text))
+    await db.commit()
+    await db.refresh(row)
+    return warehouse_view(row)
+
+
+async def update_warehouse(
+    db: AsyncSession, warehouse_id: int, data: WarehouseUpdate, actor: Worker
+) -> dict:
+    """Rename, the keeper, on/off, «Зробити основним» — one journal line each.
+
+    No delete, ever (owner rule «Ш»): a warehouse nobody uses is switched off,
+    which hides it from every picker while its rows stay. Switching one off
+    needs its shelves empty — a shelf nobody can pick is stock nobody can
+    issue — and the default one is never switched off or unset, only replaced.
+    """
+    row = (
+        await db.execute(select(Warehouse).where(Warehouse.id == warehouse_id).with_for_update())
+    ).scalar_one_or_none()
+    if row is None:
+        raise NotFoundError(NO_WAREHOUSE_ROW)
+    sent = data.model_fields_set
+    lines: list[str] = []
+    old_name = row.name
+
+    if "name" in sent and data.name is not None and data.name != row.name:
+        row.name = data.name
+        lines.append(f"Склад «{old_name}» перейменовано на «{data.name}»")
+
+    if "keeper_worker_id" in sent and data.keeper_worker_id != row.keeper_worker_id:
+        keeper = await _person(db, data.keeper_worker_id)
+        row.keeper_worker_id = keeper.id if keeper else None
+        row.keeper_name = keeper.full_name if keeper else None
+        lines.append(
+            f"Склад «{row.name}»: комірник — {keeper.full_name}"
+            if keeper
+            else f"Склад «{row.name}»: комірника знято"
+        )
+
+    if "is_active" in sent and data.is_active is not None and data.is_active != row.is_active:
+        if not data.is_active:
+            if row.is_default:
+                raise ValidationError(DEFAULT_CANNOT_SWITCH_OFF)
+            stocked = await db.scalar(
+                select(func.count())
+                .select_from(MaterialStock)
+                .where(MaterialStock.warehouse_id == row.id, MaterialStock.quantity > 0)
+            )
+            if stocked:
+                raise ValidationError(STILL_STOCKED.format(name=row.name, count=stocked))
+        row.is_active = data.is_active
+        lines.append(
+            f"Склад «{row.name}» увімкнено" if data.is_active else f"Склад «{row.name}» вимкнено"
+        )
+
+    if "is_default" in sent and data.is_default is not None and data.is_default != row.is_default:
+        if not data.is_default:
+            raise ValidationError(DEFAULT_CANNOT_UNSET)
+        if not row.is_active:
+            raise ValidationError(DEFAULT_MUST_BE_ON)
+        await db.flush()
+        # Two statements in this order: the partial unique index allows one
+        # default at a time and is checked per statement, never deferred.
+        await db.execute(
+            update(Warehouse)
+            .where(Warehouse.is_default.is_(True), Warehouse.id != row.id)
+            .values(is_default=False)
+            .execution_options(synchronize_session=False)
+        )
+        await db.execute(
+            update(Warehouse)
+            .where(Warehouse.id == row.id)
+            .values(is_default=True)
+            .execution_options(synchronize_session=False)
+        )
+        lines.append(f"Основним складом став «{row.name}»")
+
+    for line in lines:
+        db.add(_journal(actor, line))
+    await db.commit()
+    fresh = (
+        await db.execute(
+            select(Warehouse)
+            .where(Warehouse.id == warehouse_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    return warehouse_view(fresh)
+
+
+async def warehouse_people(db: AsyncSession) -> list[dict[str, Any]]:
+    """Who a storekeeper may name as taking or returning, and as a keeper.
+
+    Everybody who works here (not archived, not stealth — invariant 4), in
+    the canonical order «посада → прізвище → id» (invariant 28): `spec_order`
+    rides along so the screen sorts with `compareWorkers` and agrees.
+    """
+    rows = await db.execute(
+        select(Worker).where(Worker.archived_at.is_(None), Worker.is_hidden.isnot(True))
+    )
+    people = list(rows.scalars().all())
+    ranks = await spec_priority_map(db)
+    people.sort(key=lambda w: worker_sort_key(ranks, w))
+    return [
+        {"id": w.id, "full_name": w.full_name, "spec_order": spec_rank(ranks, w)} for w in people
+    ]
+
+
+# --------------------------------------------------------------------------
+# «Рухи» — the ledger read back («Ж-4a», decision 6)
+# --------------------------------------------------------------------------
+
+
+def parse_day(value: str | None) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ValidationError(BAD_DAY.format(value=value)) from None
+
+
+def period(start: date | None, end: date | None) -> tuple[date, date]:
+    """The two days a history or a file covers: two weeks unless asked, 92 at most."""
+    if start is None and end is None:
+        end = today_kyiv()
+    if end is None:
+        end = today_kyiv()
+    if start is None:
+        start = end - timedelta(days=HISTORY_DEFAULT_DAYS - 1)
+    if start > end:
+        raise ValidationError(BAD_PERIOD)
+    if (end - start).days + 1 > HISTORY_MAX_DAYS:
+        raise HTTPException(status_code=413, detail=TOO_LONG)
+    return start, end
+
+
+def _bounds(start: date, end: date) -> tuple[datetime, datetime]:
+    return (
+        datetime.combine(start, time.min, tzinfo=KYIV_TZ),
+        datetime.combine(end + timedelta(days=1), time.min, tzinfo=KYIV_TZ),
+    )
+
+
+def ledger_filters(
+    start: date,
+    end: date,
+    warehouse_id: int | None = None,
+    material_id: int | None = None,
+    tx_type: str | None = None,
+) -> list[Any]:
+    lower, upper = _bounds(start, end)
+    # Warehouse first, then the time: the column order of
+    # ix_material_transactions_warehouse_ts (invariant 20).
+    where: list[Any] = []
+    if warehouse_id is not None:
+        where.append(MaterialTransaction.warehouse_id == warehouse_id)
+    where += [MaterialTransaction.timestamp >= lower, MaterialTransaction.timestamp < upper]
+    if material_id is not None:
+        where.append(MaterialTransaction.material_id == material_id)
+    if tx_type is not None:
+        where.append(MaterialTransaction.tx_type == tx_type)
+    return where
+
+
+async def count_ledger(db: AsyncSession, where: list[Any]) -> int:
+    return int(
+        await db.scalar(select(func.count()).select_from(MaterialTransaction).where(*where)) or 0
+    )
+
+
+async def ledger_rows(
+    db: AsyncSession,
+    where: list[Any],
+    limit: int,
+    *,
+    newest_first: bool = True,
+    with_media: bool = True,
+) -> list[dict[str, Any]]:
+    """The rows (newest first for the screen), each with what a person needs to read it.
+
+    A transfer leg names both warehouses: its own (where the shelf moved) and
+    the other leg's, read by `transfer_group` in one more query. The file
+    reads them oldest first and without the pictures' cache keys.
+    """
+    order = (
+        (MaterialTransaction.timestamp.desc(), MaterialTransaction.id.desc())
+        if newest_first
+        else (MaterialTransaction.timestamp, MaterialTransaction.id)
+    )
+    rows = (
+        await db.execute(
+            select(MaterialTransaction, Material, Warehouse, BatteryUnit.serial)
+            .outerjoin(Material, Material.id == MaterialTransaction.material_id)
+            .join(Warehouse, Warehouse.id == MaterialTransaction.warehouse_id)
+            .outerjoin(BatteryUnit, BatteryUnit.id == MaterialTransaction.unit_id)
+            .where(*where)
+            .order_by(*order)
+            .limit(limit)
+        )
+    ).all()
+    groups = {tx.transfer_group for tx, _, _, _ in rows if tx.transfer_group is not None}
+    partner: dict[tuple[Any, int], tuple[int, str]] = {}
+    if groups:
+        other = aliased(Warehouse)
+        for group, tx_id, w_id, w_name in (
+            await db.execute(
+                select(
+                    MaterialTransaction.transfer_group,
+                    MaterialTransaction.id,
+                    other.id,
+                    other.name,
+                )
+                .join(other, other.id == MaterialTransaction.warehouse_id)
+                .where(MaterialTransaction.transfer_group.in_(groups))
+            )
+        ).all():
+            partner[(group, tx_id)] = (w_id, w_name)
+    versions = (
+        await catalog_media_service.versions_for(
+            db, "material", sorted({m.id for _, m, _, _ in rows if m is not None})
+        )
+        if with_media
+        else {}
+    )
+    legs: dict[Any, list[tuple[int, int, str]]] = {}
+    for (group, tx_id), (w_id, w_name) in partner.items():
+        legs.setdefault(group, []).append((tx_id, w_id, w_name))
+    out: list[dict[str, Any]] = []
+    for tx, material, warehouse, serial in rows:
+        other_leg = next(
+            (
+                (w_id, w_name)
+                for tx_id, w_id, w_name in legs.get(tx.transfer_group, [])
+                if tx_id != tx.id
+            ),
+            None,
+        )
+        transfer = None
+        if tx.tx_type == "TRANSFER":
+            here = {"id": warehouse.id, "name": warehouse.name}
+            there = {"id": other_leg[0], "name": other_leg[1]} if other_leg else None
+            transfer = {"from": here, "to": there} if tx.amount < 0 else {"from": there, "to": here}
+        out.append(
+            {
+                "id": tx.id,
+                "at": tx.timestamp.isoformat() if tx.timestamp else None,
+                "tx_type": tx.tx_type,
+                "type_label": warehouse_ledger.TX_WORDS.get(tx.tx_type, tx.tx_type),
+                "material": {
+                    "id": material.id if material else None,
+                    "name": material.name if material else "Видалений матеріал",
+                    "unit": material.unit if material else "",
+                    "media": catalog_media_service.media_block(versions, material.id)
+                    if material
+                    else catalog_media_service.media_block({}, 0),
+                },
+                "amount": _number(tx.amount),
+                "warehouse": {"id": warehouse.id, "name": warehouse.name},
+                "transfer": transfer,
+                "actor": {"id": tx.actor_id, "name": tx.actor_name},
+                "counterparty": (
+                    {"id": tx.counterparty_id, "name": tx.counterparty_name}
+                    if tx.counterparty_name
+                    else None
+                ),
+                "comment": tx.comment,
+                "order_id": tx.order_id,
+                "unit_serial": serial,
+            }
+        )
+    return out
+
+
+async def history(
+    db: AsyncSession,
+    *,
+    warehouse_id: int | None,
+    material_id: int | None,
+    tx_type: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    limit: int | None,
+) -> dict[str, Any]:
+    """`GET /director/warehouse/transactions` — the page and the count behind it."""
+    if tx_type is not None and tx_type not in warehouse_ledger.TX_TYPES:
+        raise ValidationError("Невідомий тип руху складу")
+    start, end = period(parse_day(date_from), parse_day(date_to))
+    size = HISTORY_DEFAULT_LIMIT if limit is None else max(1, min(limit, HISTORY_MAX_LIMIT))
+    where = ledger_filters(start, end, warehouse_id, material_id, tx_type)
+    return {
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "total": await count_ledger(db, where),
+        "limit": size,
+        "rows": await ledger_rows(db, where, size),
+    }
+
+
+async def kind_labels(db: AsyncSession) -> dict[str, str]:
+    rows = await db.execute(select(MaterialKind.code, MaterialKind.label_uk))
+    return dict(rows.tuples().all())
 
 
 async def get_all_specs(db: AsyncSession) -> list[dict]:

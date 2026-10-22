@@ -250,7 +250,10 @@ CONSTRAINT_MESSAGES = {
     "ck_print_logs_amount": "Кількість етикеток не може бути від'ємною",
     "ck_print_logs_trainee": "Друк для стажера має вказувати його номер",
     "ck_battery_specs_quantity_non_negative": "Норма витрати не може бути від'ємною",
-    "ck_material_transactions_tx_type": "Невідомий тип складської операції",
+    "ck_material_transactions_tx_type": (
+        "Невідомий тип складської операції — лише прихід, видача, повернення, "
+        "переміщення або списання"
+    ),
     "ck_shifts_status": "Невідомий статус зміни",
     "ck_workers_employment_kind": ("Оформлення має бути «офіційно», «неофіційно» або «стажер»"),
     "ck_workers_internship_dates": "Стажування не може закінчитися раніше, ніж почалося",
@@ -715,6 +718,26 @@ CONSTRAINT_MESSAGES = {
     "ck_work_breaks_retired": "Перерву не можна зняти раніше, ніж вона почала діяти",
     "ck_salary_report_runs_kind": (
         "Розрахунок зарплати буває лише загальною відомістю або відомістю однієї особи"
+    ),
+    # «Ж-4a» (23.10.2026): several warehouses, a shelf per material on each,
+    # and a ledger that names the warehouse, who recorded and who took.
+    "uq_warehouses_name": "Склад з такою назвою вже є",
+    "ck_warehouses_name_not_blank": "Назва складу не може бути порожньою",
+    "ck_warehouses_default_active": (
+        "Основний склад не можна вимкнути — спершу зробіть основним інший"
+    ),
+    "uq_warehouses_default": "Основний склад може бути лише один",
+    "uq_material_stocks_pair": "Цей матеріал уже має полицю на цьому складі",
+    "ck_material_stocks_non_negative": "Недостатньо матеріалу на цьому складі",
+    "fk_material_stocks_warehouse": (
+        "На складі є полиці з матеріалом — склади не видаляють, його можна вимкнути"
+    ),
+    "fk_material_transactions_warehouse": (
+        "Склад має історію рухів — склади не видаляють, його можна вимкнути"
+    ),
+    "ck_material_transactions_return_counterparty": "Вкажіть, хто повертає",
+    "ck_material_transactions_transfer_group": (
+        "Переміщення записується двома рядками з одним номером — запишіть його ще раз"
     ),
 }
 
