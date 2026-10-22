@@ -1,7 +1,7 @@
 # Direct dependencies only — the human-edited file.
 #
 # requirements.txt is GENERATED from this one and must not be hand-edited:
-#   uv pip compile requirements.in -o requirements.txt --universal --python-version 3.11
+#   uv pip compile requirements.in -o requirements.txt --universal --python-version 3.11 --override overrides.txt
 # (constrain with the production freeze when the goal is "pin, don't upgrade").
 # The Dockerfile and CI keep consuming requirements.txt with plain pip — the
 # deploy host never needs uv.

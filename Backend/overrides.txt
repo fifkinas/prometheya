@@ -1,0 +1,20 @@
+# uv overrides — the pins uv applies over a dependency's own declared range.
+# Used by the compile recipes in the headers of requirements.txt and
+# requirements-dev.txt (`--override overrides.txt`).
+#
+# pillow 13.0.0, 22.10.2026. rembg 2.0.81–2.0.85 (services/photo_service.py, the
+# background cut-out) declares `pillow<13`, while every pillow 12.3.0 advisory —
+# 24 by 22.10.2026 07:12, still arriving in waves — is fixed only in 13.0.0.
+# rembg was measured working on 13.0.0 in the backend container on 21.10.2026
+# 23:51: a real cut-out through photo_service._remove_background (RGBA, alpha
+# 0–255, bg_removed=True) and 195 tests green (photos, label render + preview,
+# GLB reader, catalogue media).
+#
+# Because rembg's metadata still says `<13`, the freezes are installed with
+# `pip install --no-deps` (Backend/Dockerfile, scripts/ci/backend.sh) and
+# audited with `pip-audit --no-deps --disable-pip` (scripts/ci/backend.sh).
+#
+# Removal trigger: the day a rembg release allows `pillow>=13`, delete this
+# file, the `--override overrides.txt` from both compile recipes, and the
+# `--no-deps` (and the audit's `--disable-pip`) from the installs and the audit.
+pillow==13.0.0

@@ -37,7 +37,9 @@ pg_dump --version
 ls /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 
 step "Install dependencies"
-pip install -q --root-user-action=ignore -r Backend/requirements-dev.txt
+# --no-deps: the freeze is complete, and rembg's metadata still says pillow<13
+# against the 13.0.0 Backend/overrides.txt puts in it (the file says when it goes).
+pip install -q --root-user-action=ignore --no-deps -r Backend/requirements-dev.txt
 
 step "Wait for postgres and redis"
 python - <<'PY'
@@ -93,49 +95,20 @@ python scripts/check_db_roles.py
 # edit(), and gTTS 2.5.4 pins click<8.2 while the fix is 8.3.3. Remove the flag
 # the day gTTS relaxes that pin (the full note was in pr.yml until 17.10.2026).
 #
-# The pillow 12.3.0 advisories, fifteen by 21.10.2026 23:46 and still arriving
-# (eight at 20:40: CVE-2026-112395, -112397, -112400, -112404, -112895,
-# -112896, -112897, -112899 — three TIFF decoder out-of-bounds reads,
-# uninitialised memory on short JPEG strips in a TIFF, a GIF seek after
-# DecompressionBombError, PDF page-tree recursion, the TIFF encoder's ColorMap,
-# `_imagingmorph`, EPS through Ghostscript; seven more by 23:46:
-# CVE-2026-112390, -112392, -112402, -112405, -112891, -112893, -112900 — a MIC
-# n_frames loop, rank filters on a zero-size image, `Image.transform` on calloc
-# failure, `Image.merge` band 0, GIF comments on save, FreeType with a stroker,
-# argument injection in the Ghostscript call). The only fix is pillow 13.0.0,
-# and rembg 2.0.81–2.0.85 (`services/photo_service.py`, the background removal)
-# pins pillow < 13, so the resolver refuses it. None of these paths is reachable
-# from a request: every `Image.open` on client bytes passes `formats=` with
-# JPEG, PNG and WebP only (`core/image_formats.py`), the backend calls none of
-# transform / merge / ImageFilter / stroke_width, and Ghostscript is not in the
-# image. A new pillow id is READ before it is added here — one in the JPEG,
-# PNG or WebP decoder changes the answer. Drop them all the day rembg allows
-# pillow 13 — the roadmap row «M2-26».
+# pillow is on 13.0.0 through Backend/overrides.txt (rembg still declares
+# pillow<13), so the fifteen pillow 12.3.0 ids that were ignored here on
+# 21–22.10.2026 are gone with it. --no-deps --disable-pip because the freeze is
+# complete: --no-deps alone still dry-runs `pip install -r` and dies on rembg's `<13`.
 pip install -q --root-user-action=ignore pip-audit
 AUDIT_IGNORES=(
     --ignore-vuln PYSEC-2026-2132
-    --ignore-vuln CVE-2026-112395
-    --ignore-vuln CVE-2026-112397
-    --ignore-vuln CVE-2026-112400
-    --ignore-vuln CVE-2026-112404
-    --ignore-vuln CVE-2026-112895
-    --ignore-vuln CVE-2026-112896
-    --ignore-vuln CVE-2026-112897
-    --ignore-vuln CVE-2026-112899
-    --ignore-vuln CVE-2026-112390
-    --ignore-vuln CVE-2026-112392
-    --ignore-vuln CVE-2026-112402
-    --ignore-vuln CVE-2026-112405
-    --ignore-vuln CVE-2026-112891
-    --ignore-vuln CVE-2026-112893
-    --ignore-vuln CVE-2026-112900
 )
 if [ "${CI_STRICT:-1}" = "1" ]; then
     step "pip-audit (blocking)"
-    pip-audit -r Backend/requirements.txt "${AUDIT_IGNORES[@]}"
+    pip-audit -r Backend/requirements.txt --no-deps --disable-pip "${AUDIT_IGNORES[@]}"
 else
     step "pip-audit (advisory)"
-    pip-audit -r Backend/requirements.txt "${AUDIT_IGNORES[@]}" || echo "pip-audit reported findings (advisory on main)"
+    pip-audit -r Backend/requirements.txt --no-deps --disable-pip "${AUDIT_IGNORES[@]}" || echo "pip-audit reported findings (advisory on main)"
 fi
 
 step "backend gate passed"

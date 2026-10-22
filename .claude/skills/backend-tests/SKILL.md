@@ -11,7 +11,7 @@ Backend tests use the real schema, so **db + redis must be up** (`docker-compose
 
 ```bash
 cd Backend
-pip install -r requirements-dev.txt
+pip install --no-deps -r requirements-dev.txt
 python -m pytest                          # everything
 python -m pytest tests/test_daily_export.py -q
 python -m pytest -k "ownership"           # by name

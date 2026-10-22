@@ -1,6 +1,6 @@
 # Development/test tooling — the human-edited file.
 # requirements-dev.txt is GENERATED:
-#   uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.11 -c requirements.txt
+#   uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.11 -c requirements.txt --override overrides.txt
 -r requirements.in
 
 pytest>=8.0.0

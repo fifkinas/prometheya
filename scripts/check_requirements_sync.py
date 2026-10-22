@@ -42,7 +42,8 @@ DEV = ROOT / "Backend" / "requirements-dev.txt"
 
 REGENERATE = (
     "uv pip compile requirements-dev.in -o requirements-dev.txt --universal "
-    "--python-version 3.11 --no-header --no-annotate -c requirements.txt"
+    "--python-version 3.11 --no-header --no-annotate -c requirements.txt "
+    "--override overrides.txt"
 )
 
 # `name==version` plus an optional environment marker, which is where the
