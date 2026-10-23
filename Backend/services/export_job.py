@@ -474,12 +474,17 @@ async def _notify_export_result(
     skipped_reason=None,
     triggered_by=None,
     drive_reason=None,
+    report_reason=None,
+    worklog_reason=None,
 ):
     """Tell management how the export went; attach the file if Drive failed.
 
     `drive_reason` is the upload's own sentence when Drive refused («И-7a»):
     a dead key or a folder nobody can find, named with its repair, on its own
     line under «Помилка Google Drive!» -- before it, the cause was in the log.
+    `report_reason` / `worklog_reason` are each upload's own sentence for the
+    evening when one file went up and the other was refused: the success
+    message names the one that is missing instead of leaving it out.
 
     `chat_ids` gets «вивантажено»; `alarm_chat_ids` gets the two branches that
     could not put the file on Drive and therefore carry it themselves. They are
@@ -530,8 +535,12 @@ async def _notify_export_result(
 
         if drive_link:
             msg += f"\n📊 <a href='{drive_link}'>Глобальний звіт (Явка + Друк)</a>"
+        elif report_reason:
+            msg += f"\nГлобальний звіт не завантажено: {escape_html(report_reason)}"
         if worklog_drive_link:
             msg += f"\n⚙️ <a href='{worklog_drive_link}'>Звіт Виробництва (Строгий)</a>"
+        elif worklog_reason:
+            msg += f"\nВиробіток не завантажено: {escape_html(worklog_reason)}"
 
         await notify_chats(chat_ids, msg + supersede_note + "\n" + actor_line)
     elif skipped_reason:
@@ -734,6 +743,8 @@ async def execute_export_for_date(
                 skipped_reason,
                 triggered_by,
                 drive_reason=report_upload.reason or worklog_upload.reason,
+                report_reason=report_upload.reason,
+                worklog_reason=worklog_upload.reason,
             )
             return True
 

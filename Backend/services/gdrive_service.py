@@ -180,6 +180,14 @@ def identity() -> dict[str, str | None]:
         return {"kind": kind, "email": None, "key_id": None}
     email = info.get("client_email")
     key_id = info.get("private_key_id")
+    try:
+        # The chooser's own loader on what was just read: a file that parses
+        # but would not sign (a private_key missing or cut short) must read as
+        # unreadable here exactly as every upload refuses it. Parsing a key
+        # reaches nothing -- no token is asked for.
+        service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+    except Exception:
+        return {"kind": kind, "email": None, "key_id": None}
     return {
         "kind": kind,
         "email": email if isinstance(email, str) and email else None,
@@ -198,6 +206,10 @@ def _http_reasons(exc: HttpError) -> set[str]:
         data = json.loads(exc.content.decode("utf-8"))
     except (AttributeError, UnicodeDecodeError, ValueError):
         return set()
+    if isinstance(data, list) and data:
+        # googleapiclient's HttpError reads a list-shaped body by its first
+        # element; the reasons are looked for in the same place.
+        data = data[0]
     error = data.get("error") if isinstance(data, dict) else None
     if not isinstance(error, dict):
         return set()

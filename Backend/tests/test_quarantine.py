@@ -13,12 +13,15 @@ the flag unset nothing changes.
 import asyncio
 import contextlib
 import io
+import json
 import logging
 import os
 
 import httpx
 import pytest
 import pytest_asyncio
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from core import observability
 from core.quarantine import QUARANTINE_BANNER, QuarantineRefusalError, is_quarantined
@@ -203,7 +206,27 @@ def test_the_cards_drive_identity_answers_under_quarantine(
 ):
     """identity() reads a file and reaches nothing, so the standby's card says what it holds."""
     key = tmp_path / "service-account.json"
-    key.write_text('{"client_email": "backup@plant.iam.gserviceaccount.com"}', encoding="utf-8")
+    # A key made for this run: identity() runs the loader on the file (parsing
+    # only), so an address alone would read as unreadable.
+    pem = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode("ascii")
+    )
+    key.write_text(
+        json.dumps(
+            {
+                "client_email": "backup@plant.iam.gserviceaccount.com",
+                "private_key": pem,
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setattr(gdrive_service, "SA_FILE", key)
 
     assert gdrive_service.identity()["email"] == "backup@plant.iam.gserviceaccount.com"

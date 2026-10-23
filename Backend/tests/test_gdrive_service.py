@@ -192,6 +192,11 @@ def http_error(status: int, reason: str | None = None, message: str = "refused")
     )
 
 
+def raw_http_error(status: int, body: bytes) -> HttpError:
+    """An HttpError with its body as it came: a proxy's page, nothing, or JSON in a list."""
+    return HttpError(httplib2.Response({"status": str(status)}), body)
+
+
 def refused_grant() -> auth_exceptions.RefreshError:
     """What google-auth raises when the token endpoint answers «invalid_grant»."""
     return auth_exceptions.RefreshError(
@@ -299,6 +304,29 @@ def test_identity_of_an_unreadable_account_file(secrets_dir, content):
         "email": None,
         "key_id": None,
     }
+
+
+@pytest.mark.parametrize("cut", ["missing", "truncated"])
+def test_identity_of_a_key_file_the_loader_refuses(secrets_dir, private_key_pem, cut):
+    """It parses and names an address, but no upload could sign with it: the card says so."""
+    info = {
+        "type": ACCOUNT_TYPE,
+        "private_key_id": KEY_ID,
+        "client_email": EMAIL,
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    if cut == "truncated":
+        info["private_key"] = private_key_pem[:300]
+    (secrets_dir / "service-account.json").write_text(json.dumps(info), encoding="utf-8")
+
+    assert gdrive_service.identity() == {
+        "kind": "service_account",
+        "email": None,
+        "key_id": None,
+    }
+    creds, kind, reason = gdrive_service._credentials()
+    assert (creds, kind) == (None, "service_account"), "the chooser refuses the same file"
+    assert reason.startswith("файл service-account.json не читається (")
 
 
 def test_identity_reaches_nothing_and_answers_under_quarantine(account, drive, monkeypatch):
@@ -471,6 +499,46 @@ def test_a_server_error_is_tried_three_times_then_named(account, drive):
         None, None, "Google Диск не відповідає (HTTP 503), спроб: 3"
     )
     assert drive.executed == [("create", 3)] * 3
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html><body>Bad Gateway</body></html>", b"", b"\xff\xfe not utf-8"],
+    ids=["html", "empty", "not-utf8"],
+)
+def test_a_server_error_with_a_body_that_is_not_json_is_tried_three_times(account, drive, body):
+    """A load balancer's 502 page carries no reasons: the status alone decides."""
+    page = raw_http_error(502, body)
+    drive.answer("create", page, page, page)
+
+    assert upload_backup() == DriveUpload(
+        None, None, "Google Диск не відповідає (HTTP 502), спроб: 3"
+    )
+    assert drive.executed == [("create", 3)] * 3
+
+
+def test_a_list_shaped_error_body_is_read_by_its_first_element(account, drive):
+    """As googleapiclient reads it: the reason inside the first element still names the repair."""
+    error = {
+        "code": 403,
+        "message": "refused",
+        "errors": [{"reason": "storageQuotaExceeded", "message": "refused"}],
+    }
+    drive.answer("create", raw_http_error(403, json.dumps([{"error": error}]).encode()))
+
+    assert upload_backup() == DriveUpload(
+        None, None, "файл не на спільному диску — папку перенесено або її id неправильний"
+    )
+    assert len(drive.made("create")) == 1
+
+
+def test_a_list_body_without_an_error_inside_is_a_plain_refusal(account, drive):
+    drive.answer("create", raw_http_error(403, b"[1, 2]"))
+
+    upload = upload_backup()
+
+    assert upload.reason.startswith("Google Диск відхилив запит (HTTP 403)")
+    assert len(drive.made("create")) == 1, "a 4xx is not tried again"
 
 
 @pytest.mark.parametrize(

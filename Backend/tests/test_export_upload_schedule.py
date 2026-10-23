@@ -13,6 +13,7 @@ exact opposite of what the button was pressed for.
 """
 
 import ast
+import io
 from datetime import timedelta
 from pathlib import Path
 
@@ -245,6 +246,59 @@ async def test_a_refused_upload_names_its_reason_under_the_alarm(
     text = "\n".join(drive["messages"])
     assert "Помилка Google Drive" in text
     assert f"не вдалося завантажити на диск.\nПричина: {shown}\nТримай файл" in text
+
+
+@pytest.mark.parametrize(
+    ("report_link", "worklog_link", "report_reason", "worklog_reason", "line"),
+    [
+        (
+            "https://drive/zvit",
+            None,
+            None,
+            "папку <worklog> не знайдено — перевірте GDRIVE_*_FOLDER_ID",
+            "\nВиробіток не завантажено: папку &lt;worklog&gt; не знайдено — перевірте "
+            "GDRIVE_*_FOLDER_ID",
+        ),
+        (
+            None,
+            "https://drive/vyrobitok",
+            "Google Диск не відповідає (HTTP 503), спроб: 3",
+            None,
+            "\nГлобальний звіт не завантажено: Google Диск не відповідає (HTTP 503), спроб: 3",
+        ),
+    ],
+    ids=["worklog-refused", "report-refused"],
+)
+async def test_one_file_up_and_one_refused_names_the_refused_ones_reason(
+    monkeypatch, report_link, worklog_link, report_reason, worklog_reason, line
+):
+    """«И-7a» review: the evening's success message used to drop the other file silently."""
+    sent = []
+
+    async def fake_notify(chat_ids, text, document=None):
+        sent.append((text, document))
+
+    monkeypatch.setattr(export_job, "notify_chats", fake_notify)
+
+    await export_job._notify_export_result(
+        [1],
+        [2],
+        today_kyiv(),
+        io.BytesIO(b"PK"),
+        "zvit.xlsx",
+        report_link,
+        worklog_link,
+        False,
+        False,
+        drive_reason=report_reason or worklog_reason,
+        report_reason=report_reason,
+        worklog_reason=worklog_reason,
+    )
+
+    [(text, document)] = sent
+    assert "ЗЛИТТЯ УСПІШНЕ" in text
+    assert line in text
+    assert document is None, "the success branch carries no file"
 
 
 async def test_the_schedule_names_what_moved_in_the_journal(db, make_worker):

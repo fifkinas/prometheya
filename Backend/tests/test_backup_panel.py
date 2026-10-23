@@ -25,6 +25,8 @@ import secrets
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from api.routers.director import BACKUP_GONE_REFUSAL, BACKUP_VIEW_AS_REFUSAL
@@ -189,13 +191,24 @@ async def test_the_card_names_the_drive_identity_and_never_the_key(
 
     token.write_text("{}", encoding="utf-8")
     legacy = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
-    material = "not-a-real-private-key"
+    # A key made for this run: identity() runs the chooser's loader on the
+    # file, so it has to be one the loader accepts.
+    material = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        .private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        .decode("ascii")
+    )
     account.write_text(
         json.dumps(
             {
                 "client_email": "prometheya-backup@plant-project.iam.gserviceaccount.com",
                 "private_key_id": "3f9a1c2e7b6d5a4c",
                 "private_key": material,
+                "token_uri": "https://oauth2.googleapis.com/token",
             }
         ),
         encoding="utf-8",
@@ -209,7 +222,9 @@ async def test_the_card_names_the_drive_identity_and_never_the_key(
         "key_id": "3f9a1c2e",
     }
     # The start of the key id, enough to find it in IAM; never the key, never all of the id.
-    assert material not in res.text
+    # One line of the key's body: the response is JSON, so the PEM whole would
+    # be escaped and could never match.
+    assert material.splitlines()[3] not in res.text
     assert "3f9a1c2e7b6d5a4c" not in res.text
 
 
