@@ -331,6 +331,16 @@ which charges nothing), so in practice the book never touches the shelf and the
 journal line is never written. The card says so beside the switch (corrected
 05.10.2026; until then it said the day's shifts would be charged in full).
 
+**One bill of material for both** («Ж-4e», 23.10.2026). The scan finds the
+pack's lines by its card's id. The book records output by
+`work_logs.battery_name`, and since `d6a2f8c4b519` dropped the name from
+`battery_specs` it turns each name into a card first
+(`director_batteries.card_ids_for_names`: the current name, else the newest
+`battery_renames.old_name`) and charges that card's lines. So the two read the
+same lines, a renamed card keeps charging, and a report replayed after a rename
+charges what it charged before it (invariant 7;
+`test_the_book_finds_a_renamed_card_by_either_name`).
+
 **«Списано за сканами»** (`GET /director/scan-write-offs`, `VIEW_WAREHOUSE`): per
 Kyiv day, newest first, the packs and what they took — «03.10: 148 шт → Стрічка
 44,4 м, Провід 296 шт». Only rows with a pack; the book's own write-offs belong

@@ -86,6 +86,9 @@ compares them and warns — see below.
 **Recognised, deliberately not written, and reported with the reason**: the connector, the
 balancer model and the wire gauge. Those are bill-of-material lines (`battery_specs`), and a flat
 sheet that names a part without a quantity cannot write one. «Спецификация» is the article again.
+The importer writes no `battery_specs` line at all, so «Ж-4e» changed nothing here: since
+`d6a2f8c4b519` a line is keyed by the card's id alone and is written by the card's
+«Комплектуючі» or the warehouse's `/specs` — `docs/database.md` «One key for a bill of material».
 The report shows these in `ignored_columns` so that «my connector column did nothing» is answered
 on the screen instead of in a support conversation.
 
