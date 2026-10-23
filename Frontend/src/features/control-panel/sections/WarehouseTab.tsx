@@ -9,8 +9,10 @@ import { usePersistentState } from '@/hooks/usePersistentState';
 
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
 import MovesPanel from './warehouse/MovesPanel';
+import { SiteFill } from './warehouse/SiteFill';
 import { ScanWriteOffCard } from './warehouse/ScanWriteOffCard';
 import StockPanel from './warehouse/StockPanel';
+import { useSiteFill } from './warehouse/useSiteFill';
 import { useStockActions } from './warehouse/useStockActions';
 import WarehousesPanel from './warehouse/WarehousesPanel';
 
@@ -44,6 +46,11 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
     // them and nothing guessed a kind on their behalf.
     const [editKind, setEditKind] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // «Заповнити з сайту» («Ж-4d»): a read fills the name, which stays the
+    // form's own field; a page without a title leaves what was typed alone.
+    const siteFill = useSiteFill((info) => {
+        if (info.title) setEditName(info.title);
+    });
 
     const warehousesQuery = useQuery({
         queryKey: directorKeys.warehouses(),
@@ -96,6 +103,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
     };
 
     const openCreateModal = () => {
+        siteFill.reset();
         setEditName('');
         setEditUnit('шт');
         setEditKind(null);
@@ -127,7 +135,27 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
         }
         setIsSubmitting(true);
         try {
-            await directorApi.createMaterial(editName, editUnit, 0, editKind);
+            const created = await directorApi.createMaterial(editName, editUnit, 0, editKind);
+            // The photo only after the material exists, and only when the box
+            // is still ticked. Its failure is told on its own and does not undo
+            // the material: that write was accepted, and reopening the form to
+            // «try again» would make a second one.
+            const photo = siteFill.photoToKeep;
+            if (photo) {
+                try {
+                    await directorApi.photoFromUrl(created.data.id, photo);
+                } catch (error) {
+                    // The server's sentence, without its own full stop: it
+                    // sits inside this one.
+                    const reason = (
+                        error instanceof Error ? error.message : 'невідома помилка'
+                    ).replace(/[.\s]+$/, '');
+                    toast.error(
+                        `Матеріал «${editName.trim()}» створено, але фото з сайту не збереглося: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}. Додайте фото в картці матеріалу.`,
+                        8000,
+                    );
+                }
+            }
             setCreateModalOpen(false);
             loadData();
         } catch (error) {
@@ -158,6 +186,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 material={selectedMaterial}
                 onMediaChanged={loadData}
                 canManageMedia={canWrite}
+                lead={createModalOpen ? <SiteFill fill={siteFill} /> : undefined}
                 isSubmitting={isSubmitting}
                 onClose={() => {
                     setEditModalOpen(false);

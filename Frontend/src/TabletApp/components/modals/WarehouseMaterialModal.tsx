@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
 
 import { directorApi, type Material } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -47,6 +48,12 @@ interface WarehouseMaterialModalProps {
     onMediaChanged?: () => void;
     /** May this person replace the files? `manage_warehouse`, as the route asks. */
     canManageMedia?: boolean;
+    /**
+     * Something the caller puts above the fields — on «Склад»'s create door,
+     * «Заповнити з сайту» («Ж-4d»), which fills the name below it. Absent on
+     * every other door.
+     */
+    lead?: ReactNode;
     isSubmitting: boolean;
     onClose: () => void;
     onSubmit: () => void;
@@ -64,6 +71,7 @@ export default function WarehouseMaterialModal({
     material,
     onMediaChanged,
     canManageMedia = false,
+    lead,
     isSubmitting,
     onClose,
     onSubmit,
@@ -117,11 +125,14 @@ export default function WarehouseMaterialModal({
             }
         >
             <div className="flex flex-col gap-4">
+                {lead}
                 <Input
                     label="Назва (напр. Нікель 0.15)"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
-                    autoFocus
+                    // With a lead above it, the lead is the first thing to
+                    // fill: the link, which then fills this field.
+                    autoFocus={!lead}
                 />
                 <Input
                     label="Одиниці (шт, кг, м)"

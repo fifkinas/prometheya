@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { CatalogMediaSchema } from '@/api/catalog.api';
+import { CatalogMediaSchema, UploadResultSchema } from '@/api/catalog.api';
 import { API_BASE_URL, api } from '@/api/client';
 import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
@@ -74,6 +74,33 @@ export const MaterialSchema = z.object({
     stocks: z.array(z.object({ warehouse_id: z.number(), quantity: z.number() })).optional(),
 });
 export type Material = z.infer<typeof MaterialSchema>;
+
+/**
+ * What «Заповнити з сайту» reads off a product page («Ж-4d»).
+ *
+ * Every field is a string, empty when the page had none — never null, so the
+ * form has one way to ask «is there a description». `image_preview` is the
+ * photo as a `data:` URL made on our server: the panel's CSP admits no image
+ * from the shop's own host, and a picture that does not decode arrives as an
+ * empty preview with `image_note` saying why. `image_url` is what to keep, and
+ * is empty exactly when there is no preview.
+ */
+export const MaterialPageInfoSchema = z.object({
+    title: z.string(),
+    description: z.string(),
+    image_url: z.string(),
+    image_preview: z.string(),
+    image_note: z.string(),
+    source: z.string(),
+});
+export type MaterialPageInfo = z.infer<typeof MaterialPageInfoSchema>;
+
+/**
+ * The wait for a page and its photo: the server gives each fetch ten seconds
+ * and does the two one after the other, so the house twenty would give up on
+ * a slow shop the server was still reading.
+ */
+const SITE_FETCH_TIMEOUT_MS = 30_000;
 
 /** A place the stock lies in («Ж-4a»). Never deleted — switched off at most. */
 export const WarehouseSchema = z.object({
@@ -2144,12 +2171,42 @@ export const directorApi = {
      * with «Ж-1» and nothing guessed a kind for the rows that predate it.
      */
     createMaterial: (name: string, unit: string, initialStock: number, kind: string | null) =>
-        api.post('/api/v1/director/materials', {
+        api.post<{ status: string; data: { id: number } }>('/api/v1/director/materials', {
             name,
             unit,
             initial_stock: initialStock,
             kind,
         }),
+
+    /**
+     * Read a product page for the create form («Ж-4d»): its name, description
+     * and a preview of its photo. Prices are never read. Every refusal — a
+     * link that is not a web address, an address inside the network, a page
+     * too large, a site that did not answer — is the server's own Ukrainian
+     * sentence on the error.
+     */
+    fetchMaterialInfo: async (url: string): Promise<MaterialPageInfo> => {
+        const raw = await api.post<{ data: unknown }>(
+            '/api/v1/director/materials/fetch-info',
+            { url },
+            { timeoutMs: SITE_FETCH_TIMEOUT_MS },
+        );
+        return MaterialPageInfoSchema.parse(raw.data);
+    },
+
+    /**
+     * Store the photo at `url` on a material, the way an upload stores one —
+     * fetched again on the server, re-encoded, journaled. Called after the
+     * material exists, and only when the person kept «Зберегти фото з сайту».
+     */
+    photoFromUrl: (materialId: number, url: string) =>
+        api
+            .post<unknown>(
+                `/api/v1/director/materials/${materialId}/photo-from-url`,
+                { url },
+                { timeoutMs: SITE_FETCH_TIMEOUT_MS },
+            )
+            .then((data) => UploadResultSchema.parse(data)),
 
     /**
      * Rename a material, change its unit, or change what kind of part it is.

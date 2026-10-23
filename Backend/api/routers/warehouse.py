@@ -1,8 +1,18 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+import asyncio
+import base64
+from collections.abc import Callable
+from typing import TypeVar
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import urlfetch
+from core.errors import ValidationError
+from core.logger import logger
+from core.ratelimit import RateLimit
 from core.schemas import (
     BatterySpecCreate,
     MaterialCreate,
@@ -14,8 +24,9 @@ from core.schemas import (
 from core.security import Permission, RequirePermission
 from core.timeutils import content_disposition
 from database.config import get_db
-from database.models import Worker
+from database.models import Material, Worker
 from services import (
+    catalog_media_service,
     order_service,
     order_stock,
     scan_write_off,
@@ -26,6 +37,8 @@ from services import (
 from services.ws_manager import manager
 
 router = APIRouter(tags=["Warehouse"])
+
+T = TypeVar("T")
 
 
 class WarehouseSettingsIn(BaseModel):
@@ -68,6 +81,165 @@ async def create_material(
     new_mat = await warehouse_service.create_new_material(db, data, current_user)
     await warehouse_ledger.announce(db)
     return {"status": "success", "data": new_mat}
+
+
+# --- «Ж-4d»: a new material from a link to the product ----------------------
+#
+# The storekeeper pastes the shop's link, presses «Заповнити з сайту», and the
+# create form fills its name, shows the page's description and a preview of the
+# photo; he corrects what he likes and saves. The photo is fetched again and
+# stored only if he kept the box ticked, after the material exists. Nothing is
+# fetched on a paste alone. Every fetch goes through `core/urlfetch.py`, which
+# is the whole of the SSRF guard (docs/warehouse.md, «Smart registration by URL»).
+#
+# Both doors take the right first and the bucket second — in the parameters,
+# not `dependencies=[…]`, which FastAPI resolves before them — so somebody
+# else's refused calls never spend the storekeeper's budget (docs/auth.md).
+# One bucket for both: a material with its photo is two calls.
+_urlfetch_rate = RateLimit("urlfetch", limit=30, window=600)
+
+# The wait for one fetch: a second past its own deadline, because the name
+# lookup is the one step the standard library cannot time out.
+_FETCH_WAIT_SECONDS = urlfetch.DEADLINE_SECONDS + 1
+# `MaterialCreate.name`'s ceiling: a title longer than the field would be a
+# prefill the save then refuses.
+_NAME_MAX_CHARS = 120
+
+
+class UrlIn(BaseModel):
+    # A plain string: pydantic's own refusals are English, and what a link has
+    # to look like is told in Ukrainian by `_refusal`.
+    url: str
+
+
+def _refusal(error: urlfetch.UrlFetchError, *, image: bool) -> HTTPException:
+    """One Ukrainian sentence per refusal class — and one for every refused
+    address, whatever the reason, so the answer maps nothing about the network."""
+    if isinstance(error, urlfetch.BadUrlError):
+        return HTTPException(422, "Посилання має починатися з http:// або https://")
+    if isinstance(error, urlfetch.RefusedError):
+        return HTTPException(422, "Ця адреса недоступна для завантаження")
+    if isinstance(error, urlfetch.FetchTimeoutError):
+        return HTTPException(504, "Сайт не відповів за 10 секунд")
+    if isinstance(error, urlfetch.TooLargeError):
+        return HTTPException(
+            413, "Фото завелике (понад 5 МБ)" if image else "Сторінка завелика (понад 1 МБ)"
+        )
+    if isinstance(error, urlfetch.WrongTypeError):
+        return HTTPException(
+            415, "За посиланням не зображення" if image else "За посиланням не сторінка сайту"
+        )
+    if isinstance(error, urlfetch.BadStatusError):
+        return HTTPException(502, f"Сайт відповів помилкою {error.status}")
+    if isinstance(error, urlfetch.TooManyRedirectsError):
+        return HTTPException(
+            502, "Сайт переадресовує більше ніж 3 рази — вставте кінцеве посилання на товар"
+        )
+    if isinstance(error, urlfetch.UnreachableError):
+        return HTTPException(502, "Не вдалося з'єднатися із сайтом — перевірте посилання")
+    return HTTPException(502, "Сайт надіслав відповідь, яку не вдалося прочитати")
+
+
+async def _fetched(fetch: Callable[[str], T], url: str, who: Worker) -> T:
+    """One guarded fetch in a worker thread (invariant 21), bounded as a whole."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fetch, url), _FETCH_WAIT_SECONDS)
+    except TimeoutError:
+        raise urlfetch.FetchTimeoutError("wait") from None
+    except urlfetch.RefusedError as error:
+        # The one refusal worth a warning: a link that resolves inside the
+        # network is either a mistake or somebody mapping it. The reason is in
+        # the log and never in the answer.
+        logger.warning("[URLFETCH] %s: refused %r (%s)", who.full_name, url, error)
+        raise
+
+
+@router.post("/materials/fetch-info")
+async def fetch_material_info(
+    data: UrlIn,
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+    _rate: None = Depends(_urlfetch_rate),
+):
+    """The title, the description and a preview of the photo of a product page.
+
+    The preview is the photo's own 512-pixel WebP as a `data:` URL, made the way
+    a stored photo's thumbnail is made: the panel's CSP admits images from this
+    site and `data:` only, so a picture on the shop's server could not be shown
+    at all — and a picture that does not decode as JPEG, PNG or WebP is told
+    here, before the box to keep it is ever offered. A failed photo never fails
+    the page: `image_note` says why, and the name and description still arrive.
+    """
+    try:
+        info = await _fetched(urlfetch.fetch_page_info, data.url, current_user)
+    except urlfetch.UrlFetchError as error:
+        raise _refusal(error, image=False) from None
+
+    image_url = image_preview = image_note = ""
+    if info.image_url:
+        try:
+            raw = await _fetched(urlfetch.fetch_image, info.image_url, current_user)
+            prepared = await catalog_media_service.prepare_photo_async(raw)
+        except urlfetch.UrlFetchError as error:
+            reason = str(_refusal(error, image=True).detail)
+            image_note = (
+                f"Фото з сайту не підійшло: {reason[:1].lower()}{reason[1:]}. "
+                "Його можна додати вручну в картці матеріалу."
+            )
+        except ValidationError:
+            image_note = (
+                "Фото з сайту не підійшло: його не вдалося прочитати як JPEG, PNG чи WebP. "
+                "Його можна додати вручну в картці матеріалу."
+            )
+        else:
+            image_url = info.image_url
+            encoded = base64.b64encode(prepared.thumb).decode("ascii")
+            image_preview = f"data:image/webp;base64,{encoded}"
+    return {
+        "status": "success",
+        "data": {
+            "title": info.title[:_NAME_MAX_CHARS].rstrip(),
+            "description": info.description,
+            "image_url": image_url,
+            "image_preview": image_preview,
+            "image_note": image_note,
+            "source": info.source,
+        },
+    }
+
+
+@router.post("/materials/{material_id}/photo-from-url")
+async def material_photo_from_url(
+    material_id: int,
+    data: UrlIn,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_WAREHOUSE)),
+    _rate: None = Depends(_urlfetch_rate),
+):
+    """The photo the person kept, fetched through the guard and stored the way an
+    uploaded material photo is (`catalog_media`, re-encoded to WebP); answers
+    what the upload route answers.
+
+    The material is looked up before anything leaves the server, so a wrong id
+    costs no fetch. The decode is `photo_service._decode` through
+    `prepare_photo`: JPEG, PNG and WebP and nothing else («M2-25»); a GIF or a
+    TIFF is refused with the upload's own sentence.
+    """
+    if await db.scalar(select(Material.id).where(Material.id == material_id)) is None:
+        raise HTTPException(404, "Матеріал не знайдено")
+    try:
+        raw = await _fetched(urlfetch.fetch_image, data.url, current_user)
+    except urlfetch.UrlFetchError as error:
+        raise _refusal(error, image=True) from None
+    prepared = await catalog_media_service.prepare_photo_async(raw)
+    row = await catalog_media_service.store(
+        db,
+        owner_kind="material",
+        owner_id=material_id,
+        kind="photo",
+        prepared=prepared,
+        actor_name=current_user.full_name,
+    )
+    return {"status": "success", "data": catalog_media_service.stored_view(row)}
 
 
 @router.post("/transaction")

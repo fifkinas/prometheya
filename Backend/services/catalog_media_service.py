@@ -1154,6 +1154,30 @@ async def versions_for(
     return versions
 
 
+def stored_view(row: CatalogMedia) -> dict[str, Any]:
+    """What the panel learns after a file lands on a card — an upload, a confirm,
+    or a photo taken from a shop's page («Ж-4d»). One shape for all three, so
+    the panel parses one answer."""
+    return {
+        "kind": row.kind,
+        # The cache key the panel appends as `?v=`. Sixteen hex characters
+        # of the digest of the DECOMPRESSED file, so re-gzipping an
+        # unchanged model does not read as a replacement.
+        "v": row.sha256[:16],
+        "thumb_v": row.thumb_sha256[:16] if row.thumb_sha256 else None,
+        "byte_size": row.byte_size,
+        "report": row.report,
+        # The manifest, so the panel can list «Комірки 21700 — 162» the
+        # moment the upload is accepted. It is also inside the stored file
+        # as root extras, which is where the viewer reads it from; the two
+        # are the same list, written once by the classifier. Unwrapped from
+        # the object the jsonb column holds it in, so the answer carries the
+        # bare array the file does. Null for a photograph, and for a model
+        # on a cell or a material, where the layer rules do not run.
+        "layers": (row.layers or {}).get("layers"),
+    }
+
+
 def media_block(versions: dict[int, dict[str, str | None]], owner_id: int) -> dict[str, str | None]:
     """The `media` key of one list row, with every field present.
 

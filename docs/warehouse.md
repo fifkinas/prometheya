@@ -86,3 +86,38 @@ The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v
 - **The control panel's «Склад»** (`WarehouseTab`): «Залишки» — a table with a column per switched-on warehouse and «Разом», search, and «Прихід», «Видати», «Повернення», «Перемістити» per row (`warehouse/StockPanel`); «Рухи» with its filters and the file (`warehouse/MovesPanel`); «Склади» (`warehouse/WarehousesPanel`); «Авто-списання», the «У-7» card. «Перемістити» is greyed, with the reason above the table, while there is one warehouse.
 - **`/warehouse`**, the storekeeper's screen at the shelf (`WarehouseApp`): «Я на складі» (remembered on the device — a tablet bolted to a shelf stays in its warehouse; a remembered warehouse switched off since falls back to the default), a card per material with what lies HERE and the total, and the same four movements.
 - Both share `warehouse/useStockActions` — one set of forms, so the two screens cannot drift apart. A refused movement keeps its form open with the server's sentence (invariant 29); a done one closes the form and the number on screen changes, flashing the row once (`useChangedRows`, nothing under `prefers-reduced-motion`). There is no «Успішно» toast — the number is the confirmation.
+
+## Smart registration by URL («Ж-4d»)
+
+«Новий матеріал» on «Склад» opens with «Посилання на товар» and «Заповнити з сайту»: the storekeeper pastes the shop's link, presses the button (disabled while the field is empty, «Читаю сторінку…» while it runs), and the server reads the page. Nothing is fetched on a paste alone, and nothing is fetched by the browser.
+
+- **What is read** (`core/urlfetch.py`, `parse_page`): `og:title` over `<title>`, `og:description` over `meta name="description"`, and `og:image` resolved against the page's final address. A `<title>` inside an `<svg>` is an icon's name and is skipped. `html.parser` only, so no script runs and no price is read — a page's `product:price`, its JSON-LD offer and the «1 450 ₴» in its body are all ignored on purpose (prices: «У-2c»). The title is cut to the 120 characters `MaterialCreate.name` takes.
+- **What the form does with it**: the name goes into the form's own «Назва» field, editable like anything typed; a page without a title leaves what was typed alone and says so. The description is shown under the button **for reference only** — a material has no description column and «Ж-4d» adds no migration, so it is not an editable box whose text would never be saved. The photo is shown as a preview with «Зберегти фото з сайту», ticked by default.
+- **The preview is a `data:` URL made on our server.** The panel's CSP is `img-src 'self' data: blob:`, so a picture on the shop's host could not be shown at all; `POST /fetch-info` fetches the photo once, runs it through the same decode a stored photo goes through (`prepare_photo`: JPEG, PNG, WebP, the pixel bomb guard) and answers its 512-pixel WebP thumbnail. A photo that fails — too large, not an image, a GIF — never fails the page: `image_preview` is empty and `image_note` says why in a sentence.
+- **The photo is stored after the material exists, and only when the box is still ticked**: `POST /materials` first, then `POST /materials/{id}/photo-from-url` on the id it answered. That route looks the material up before anything leaves the server (404 «Матеріал не знайдено» costs no fetch), fetches the image again through the guard, and stores it exactly as an uploaded material photo is stored (`catalog_media_service.store`, the «Каталог» journal line, the same answer as the upload route via `stored_view`). Its failure is told in its own toast and does not undo the material — that write was accepted, and reopening the form to try again would make a second one (invariant 29).
+
+**Rights and the bucket.** Both routes take `MANAGE_WAREHOUSE` first and `RateLimit("urlfetch", 30, 600)` second, as parameters, so a refused right spends nothing of the storekeeper's budget (`docs/auth.md`). One bucket for both: a material with its photo is two calls. The 31st call in ten minutes is 429.
+
+**The guard** — the reason the module exists. A link a person types makes the SERVER fetch it, and to a fetcher with no guard `http://169.254.169.254/` (a cloud's metadata), `http://127.0.0.1:6379/` (our Redis) and `http://192.168.0.1/` (the plant's router) are pages like any other. So, on the first link and again on every redirect:
+
+1. http or https, a host, and a port a shop serves pages on (80, 443, 8080, 8443);
+2. an address typed into the link is checked as typed; a name is resolved once with `getaddrinfo` and **every** address it answers is checked — loopback, private, link-local (169.254.169.254 among them), unique-local, site-local, shared (100.64/10), unspecified, multicast, reserved, and the IPv4 inside an IPv4-mapped, NAT64, 6to4 or Teredo address. One bad address refuses the whole name: a name that answers one public and one private address is what a rebinding attack registers;
+3. the connection goes to the address that was checked, never to the name again (DNS rebinding), with `Host` and the TLS SNI carrying the name, so the certificate is verified against it;
+4. at most three redirects, each through 1–3 again; a redirect keeps its scheme or upgrades http to https;
+5. ten seconds for everything after the lookup, checked before every receive — a server that drips a byte every nine seconds is cut off at ten; the route bounds the whole call (lookup included) at eleven;
+6. 1 MiB for a page and 5 MiB for a photo, counted on the bytes as they arrive — Content-Length only refuses early, a server that declares a hundred bytes and keeps sending is cut off at the cap; a gzip body is inflated under the same cap;
+7. the Content-Type: HTML for a page, an image for a photo.
+
+HTTP/1.1 is spoken by hand rather than through `http.client`, whose blocking `readline` cannot be bounded in total. The fetch runs in `asyncio.to_thread` (invariant 21).
+
+| The answer | When |
+|---|---|
+| 422 «Посилання має починатися з http:// або https://» | not a web address |
+| 422 «Ця адреса недоступна для завантаження» | any refused address or port, whatever the reason — the answer maps nothing about the network; the reason goes to the log (`[URLFETCH]`, a warning) |
+| 504 «Сайт не відповів за 10 секунд» | the deadline |
+| 413 «Сторінка завелика (понад 1 МБ)» / «Фото завелике (понад 5 МБ)» | the cap |
+| 415 «За посиланням не сторінка сайту» / «За посиланням не зображення» | the content type |
+| 502 «Сайт відповів помилкою N» | a status other than 2xx after the redirects |
+| 502 (three more sentences) | a fourth redirect, a site that cannot be reached, an answer that is not HTTP |
+
+**Tests never touch the network.** `tests/test_urlfetch.py` replaces `getaddrinfo` and `create_connection` with an autouse guard that raises, and serves a pretend internet (`tests/urlfetch_fakes.py`: names → addresses, (Host, path) → bytes); the route tests replace only the `socket` that `core.urlfetch` sees, because the database and Redis are real sockets they need. The three parser fixtures are in `tests/fixtures/urlfetch/`.

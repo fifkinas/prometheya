@@ -123,28 +123,6 @@ async def _serve(request: Request, content: bytes, *, encoding: str, media_type:
     return Response(content=body, media_type=media_type, headers=headers)
 
 
-def _stored_view(row: CatalogMedia) -> dict[str, Any]:
-    """What the panel learns after a file lands on a card — an upload or a confirm."""
-    return {
-        "kind": row.kind,
-        # The cache key the panel appends as `?v=`. Sixteen hex characters
-        # of the digest of the DECOMPRESSED file, so re-gzipping an
-        # unchanged model does not read as a replacement.
-        "v": row.sha256[:16],
-        "thumb_v": row.thumb_sha256[:16] if row.thumb_sha256 else None,
-        "byte_size": row.byte_size,
-        "report": row.report,
-        # The manifest, so the panel can list «Комірки 21700 — 162» the
-        # moment the upload is accepted. It is also inside the stored file
-        # as root extras, which is where the viewer reads it from; the two
-        # are the same list, written once by the classifier. Unwrapped from
-        # the object the jsonb column holds it in, so the answer carries the
-        # bare array the file does. Null for a photograph, and for a model
-        # on a cell or a material, where the layer rules do not run.
-        "layers": (row.layers or {}).get("layers"),
-    }
-
-
 @router.get("/{owner_kind}/{owner_id}/{kind}")
 async def get_catalog_media(
     request: Request,
@@ -248,7 +226,7 @@ async def upload_catalog_media(
         prepared=prepared,
         actor_name=current_user.full_name,
     )
-    return {"status": "success", "data": _stored_view(row)}
+    return {"status": "success", "data": catalog_media_service.stored_view(row)}
 
 
 @router.put(
@@ -465,7 +443,7 @@ async def confirm_pending_model(
     row = await model_jobs.confirm(
         db, owner_kind=owner_kind, owner_id=owner_id, actor_name=current_user.full_name
     )
-    return {"status": "success", "data": _stored_view(row)}
+    return {"status": "success", "data": catalog_media_service.stored_view(row)}
 
 
 @router.delete("/{owner_kind}/{owner_id}/model3d/pending", status_code=204)
