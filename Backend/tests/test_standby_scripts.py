@@ -534,9 +534,11 @@ def _bundle(
     symlink: str | None = None,
     env: str = BUNDLE_ENV,
     secrets: tuple[str, ...] = (),
+    vault: bytes | None = None,
 ) -> None:
     """A bundle as serve.sh writes one; `symlink` adds that member as a link to /etc/passwd."""
     files = {
+        **({"./vault-data.tar": vault} if vault is not None else {}),
         "./Backend/.env": env.encode(),
         "./docker-compose.yml": b"services: {}\n",
         "./scripts/db_roles.sql": b"-- roles\n",
@@ -568,12 +570,13 @@ def _copy(
     symlink: str | None = None,
     env: str = BUNDLE_ENV,
     secrets: tuple[str, ...] = (),
+    vault: bytes | None = None,
 ) -> None:
     pulls.mkdir(parents=True, exist_ok=True)
     (pulls / f"{stamp}.sql.enc").write_bytes(b"x")
     # The two tables the fake psql answers with, so a restore's count agrees.
     (pulls / f"{stamp}.counts").write_text("alpha|1\nbeta|2\n")
-    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets)
+    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets, vault)
 
 
 def _primary(tmp_path: Path, *secrets: str) -> str:
@@ -902,3 +905,79 @@ def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path
     assert "Злам: JWT-секрет новий" in done.out and "Злам: JWT-секрет новий" in log
     # The new secret is in the file and nowhere else.
     assert secret not in done.out + done.err + log + box.calls.read_text()
+
+
+# --- the password vault's copy («И-5a») ----------------------------------------
+
+
+def _vault_tar(*, evil: bool) -> bytes:
+    """The vault's copy as vault_backup.py writes it; `evil` adds a ../ member and a symlink."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        for name, data in (("db.sqlite3", b"SQLite format 3\x00"), ("rsa_key.pem", b"key")):
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            member.mode = 0o644
+            archive.addfile(member, io.BytesIO(data))
+        if evil:
+            escape = tarfile.TarInfo("../../etc/cron.d/x")
+            escape.size = 1
+            escape.mode = 0o644
+            archive.addfile(escape, io.BytesIO(b"x"))
+            link = tarfile.TarInfo("attachments")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/etc"
+            archive.addfile(link)
+    return buffer.getvalue()
+
+
+def _vault_extracts(box: Box) -> list[str]:
+    return [c for c in box.docker_calls() if "_vault_data:/v" in c]
+
+
+@needs_bash
+def test_a_rehearsal_restores_the_vaults_copy_without_its_owners(box: Box, tmp_path: Path):
+    _copy(box.pulls, STAMP, vault=_vault_tar(evil=False))
+    done = box.run(
+        "rehearse.sh",
+        FAKE_ALL_IMAGES="1",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    log = box.log("rehearse")
+    # The fake box has no backend to answer /health, so the run ends later, at
+    # the stack's start; the vault's step is what is under test here.
+    assert "ПОМИЛКА на кроці «сховище паролів»" not in log, done.out + done.err + log
+    # The fake answers the db image with several lines, so one call spans lines.
+    calls = box.calls.read_text()
+    assert re.search(r"_vault_data:/v --entrypoint find .*?/v -mindepth 1 -delete", calls, re.S)
+    assert re.search(r"_vault_data:/v --entrypoint tar .*?-x -o --no-same-permissions", calls, re.S)
+    assert "сховище паролів відновлено в том prometheya_vault_data" in log
+
+
+@needs_bash
+def test_a_rehearsal_extracts_nothing_of_a_vault_copy_with_a_dot_dot_or_a_link(
+    box: Box, tmp_path: Path
+):
+    _copy(box.pulls, STAMP, vault=_vault_tar(evil=True))
+    done = box.run(
+        "rehearse.sh",
+        FAKE_ALL_IMAGES="1",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    log = box.log("rehearse")
+    assert done.returncode == 1
+    assert "ПОМИЛКА на кроці «сховище паролів»" in log
+    assert "../../etc/cron.d/x — такого файла сховище не містить" in log
+    assert "attachments — символьне посилання" in log
+    assert _vault_extracts(box) == [], "the volume is never touched by a refused copy"
+
+
+@needs_bash
+def test_a_refused_vault_copy_never_stops_a_failover(box: Box, tmp_path: Path):
+    _copy(box.pulls, STAMP, vault=_vault_tar(evil=True))
+    done = _failover(box, tmp_path)
+    log = box.log("failover")
+    assert done.returncode == 0, done.out + done.err + log
+    assert "сховище паролів не відновлено — перемикання йде далі без нього" in log
+    assert _vault_extracts(box) == []
+    assert (box.home / "run" / "PROMOTED").is_file()

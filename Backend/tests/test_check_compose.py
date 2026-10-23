@@ -904,3 +904,132 @@ def test_the_cap_is_the_same_on_both_sides():
     match = re.search(r"^BUNDLE_MAX_MB=(\d+)$", lib, re.M)
     assert match, "BUNDLE_MAX_MB=… is not in lib.sh"
     assert int(match.group(1)) == check_bundle.BUNDLE_MAX_MB
+
+
+# --- check_bundle.py --vault: the password vault's copy («И-5a») ---------------
+
+SYM, HARD = tarfile.SYMTYPE, tarfile.LNKTYPE
+
+GOOD_VAULT: list[Member] = [
+    ("db.sqlite3", FILE, b"SQLite format 3\x00", 0o644),
+    ("rsa_key.pem", FILE, b"key", 0o644),
+    ("config.json", FILE, b"{}", 0o644),
+    ("attachments", DIR, b"", 0o755),
+    ("attachments/0f8e-cipher", DIR, b"", 0o755),
+    ("attachments/0f8e-cipher/a1b2c3", FILE, b"scan", 0o644),
+    ("sends", DIR, b"", 0o755),
+    ("sends/s-1", FILE, b"send", 0o644),
+]
+
+
+def test_the_vault_copy_vault_backup_writes_passes(tmp_path: Path):
+    copy = _tar(tmp_path / "v.tar", GOOD_VAULT)
+    assert check_bundle.check_vault(str(copy)) == []
+    done = _run("check_bundle.py", "--vault", str(copy))
+    assert (done.returncode, done.stdout) == (0, b"")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the copy keeps POSIX modes; Windows reports 0666")
+def test_the_real_module_s_copy_passes(tmp_path: Path):
+    """What services/vault_backup.py actually writes, not a hand-made list."""
+    import sqlite3
+
+    from services import vault_backup
+
+    data = tmp_path / "data"
+    (data / "attachments" / "c0").mkdir(parents=True)
+    connection = sqlite3.connect(data / "db.sqlite3")
+    connection.execute("CREATE TABLE users (uuid TEXT)")
+    connection.commit()
+    connection.close()
+    (data / "rsa_key.pem").write_text("key", encoding="utf-8")
+    (data / "attachments" / "c0" / "f1").write_bytes(b"x")
+    for path in data.rglob("*"):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    vault_backup.snapshot_to_file(tmp_path / "v.tar", data)
+    assert check_bundle.check_vault(str(tmp_path / "v.tar")) == []
+
+
+@pytest.mark.parametrize(
+    ("members", "links", "refusal"),
+    [
+        (
+            [*GOOD_VAULT, ("../etc/cron.d/x", FILE, b"* * * * * root sh", 0o644)],
+            None,
+            "../etc/cron.d/x — такого файла сховище не містить",
+        ),
+        (
+            [*GOOD_VAULT, ("attachments/../../x", FILE, b"x", 0o644)],
+            None,
+            "attachments/../../x — такого файла сховище не містить",
+        ),
+        (
+            [*GOOD_VAULT, ("/etc/passwd", FILE, b"x", 0o644)],
+            None,
+            "/etc/passwd — такого файла сховище не містить",
+        ),
+        (
+            [*GOOD_VAULT, ("attachments/link", SYM, b"", 0o777)],
+            {"attachments/link": "/etc/shadow"},
+            "attachments/link — символьне посилання",
+        ),
+        (
+            [*GOOD_VAULT, ("sends/hard", HARD, b"", 0o644)],
+            {"sends/hard": "db.sqlite3"},
+            "sends/hard — жорстке посилання",
+        ),
+        (
+            [m for m in GOOD_VAULT if m[0] != "rsa_key.pem"]
+            + [("rsa_key.pem", FILE, b"key", 0o4755)],
+            None,
+            "rsa_key.pem — біти setuid/setgid/sticky",
+        ),
+        (
+            [m for m in GOOD_VAULT if m[0] != "config.json"]
+            + [("config.json", FILE, b"{}", 0o666)],
+            None,
+            "config.json — запис дозволено групі чи всім",
+        ),
+        (
+            [*GOOD_VAULT, ("db.sqlite3-wal", FILE, b"", 0o644)],
+            None,
+            "db.sqlite3-wal — такого файла сховище не містить",
+        ),
+        (
+            [*GOOD_VAULT, (".ssh", DIR, b"", 0o700)],
+            None,
+            ".ssh — такого файла сховище не містить",
+        ),
+        (
+            [*GOOD_VAULT, ("rsa_key.pem", FILE, b"other", 0o644)],
+            None,
+            "rsa_key.pem — двічі",
+        ),
+        (
+            [m for m in GOOD_VAULT if m[0] != "db.sqlite3"],
+            None,
+            "немає db.sqlite3",
+        ),
+    ],
+    ids=[
+        "dot-dot",
+        "dot-dot-inside-a-tree",
+        "absolute",
+        "symlink",
+        "hard-link",
+        "setuid",
+        "world-writable",
+        "a-stale-wal",
+        "a-dotted-directory",
+        "twice",
+        "no-database",
+    ],
+)
+def test_a_vault_copy_restore_vault_must_not_extract_is_refused(
+    tmp_path: Path, members: list[Member], links: dict[str, str] | None, refusal: str
+):
+    copy = _tar(tmp_path / "v.tar", members, links)
+    assert f"сховище паролів: {refusal}" in check_bundle.check_vault(str(copy))
+    done = _run("check_bundle.py", "--vault", str(copy))
+    assert done.returncode == 1
+    assert f"пакет з основного: сховище паролів: {refusal}" in done.stdout.decode("utf-8")

@@ -148,7 +148,9 @@ restore_certificate
 done_step
 
 begin "сховище паролів"
-restore_vault
+# A refused or failed vault copy never stops the switch: the plant runs
+# without its password vault, and the night's Drive copy restores it later.
+restore_vault || log "  сховище паролів не відновлено — перемикання йде далі без нього"
 done_step
 
 begin "база"

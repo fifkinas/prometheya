@@ -11,6 +11,14 @@ directory under one of the names serve.sh writes, nothing carries a setuid,
 setgid or sticky bit, and the archive is no bigger than a bundle can be.
 
     python3 check_bundle.py BUNDLE.tar
+    python3 check_bundle.py --vault vault-data.tar
+
+The second form reads the password vault's copy («И-5a») -- a tar inside the
+bundle, written by the primary's backend (services/vault_backup.py) and
+unpacked by root into a docker volume -- by the same rules before restore_vault
+(lib.sh) extracts it: only regular files and directories, only the names
+Vaultwarden keeps in its data directory, no `..`, no absolute path, no link,
+no special bit, no group- or world-writable mode.
 
 Standard library only, run by the host's python -- never by an image the
 primary built. Exit 0: the bundle may be unpacked. Exit 1: one Ukrainian line
@@ -50,6 +58,16 @@ DIRECTORIES = frozenset({".", "./Backend", "./Backend/secrets", "./scripts", "./
 SECRET = re.compile(r"\./Backend/secrets/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json")
 REQUIRED = ("./docker-compose.yml", "./Backend/.env", "./STANDBY_PROJECT", "./scripts/db_roles.sql")
 SPECIAL_BITS = 0o7000
+
+# The vault's copy, as vault_backup.py writes it: names relative to the data
+# directory, no "./" in front. The database, the signing key (rsa_key.pem, and
+# the .pub.pem / .der files older releases wrote), the /admin settings, and the
+# two folders of attached files, whose entries are Vaultwarden's own ids.
+VAULT_FILES = re.compile(r"db\.sqlite3|config\.json|rsa_key(?:\.pub)?\.(?:pem|der)")
+VAULT_TREES = ("attachments", "sends")
+VAULT_PART = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
+VAULT_REQUIRED = ("db.sqlite3",)
+WRITABLE_BY_OTHERS = 0o022
 
 
 def _kind(member: tarfile.TarInfo) -> str:
@@ -94,6 +112,45 @@ def check(path: str) -> list[str]:
     return refusals
 
 
+def _vault_name_allowed(name: str, *, directory: bool) -> bool:
+    parts = name.split("/")
+    if not name or name.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        return False
+    if not all(VAULT_PART.fullmatch(p) for p in parts):
+        return False
+    if parts[0] in VAULT_TREES:
+        return directory or len(parts) > 1
+    return not directory and len(parts) == 1 and VAULT_FILES.fullmatch(name) is not None
+
+
+def check_vault(path: str) -> list[str]:
+    """The refusals for the vault's copy; empty when restore_vault may extract it."""
+    if os.path.getsize(path) > BUNDLE_MAX_MB * 1024 * 1024:
+        return [f"сховище паролів: понад {BUNDLE_MAX_MB} МБ — такої копії не буває"]
+    refusals: list[str] = []
+    seen: set[str] = set()
+    with tarfile.open(path, mode="r:") as archive:
+        for member in archive.getmembers():
+            name = member.name
+            shown = "сховище паролів: " + name.encode("utf-8", "replace").decode("utf-8")[:120]
+            if name in seen:
+                refusals.append(f"{shown} — двічі")
+            seen.add(name)
+            if not (member.isdir() or member.isfile()):
+                refusals.append(f"{shown} — {_kind(member)}")
+                continue
+            if not _vault_name_allowed(name, directory=member.isdir()):
+                refusals.append(f"{shown} — такого файла сховище не містить")
+            elif member.mode & SPECIAL_BITS:
+                refusals.append(f"{shown} — біти setuid/setgid/sticky")
+            elif member.mode & WRITABLE_BY_OTHERS:
+                refusals.append(f"{shown} — запис дозволено групі чи всім")
+    for name in VAULT_REQUIRED:
+        if name not in seen:
+            refusals.append(f"сховище паролів: немає {name}")
+    return refusals
+
+
 def main(argv: list[str] | None = None) -> int:
     # A bare "\n" on every platform: the shell takes the first line as the
     # Telegram reason, and a Windows "\r" would ride along on the dev machine.
@@ -102,11 +159,12 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure is not None:
             reconfigure(encoding="utf-8", newline="\n")
     args = sys.argv[1:] if argv is None else argv
-    if len(args) != 1:
-        print("використання: check_bundle.py BUNDLE.tar", file=sys.stderr)
+    vault = len(args) == 2 and args[0] == "--vault"
+    if len(args) != 1 and not vault:
+        print("використання: check_bundle.py BUNDLE.tar | --vault vault-data.tar", file=sys.stderr)
         return 2
     try:
-        refusals = check(args[0])
+        refusals = check_vault(args[1]) if vault else check(args[0])
     except (OSError, tarfile.TarError) as error:
         print(f"пакет з основного не прочитано як tar: {error}", file=sys.stderr)
         return 2

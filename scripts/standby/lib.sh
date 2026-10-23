@@ -525,21 +525,40 @@ restore_certificate() {
 # corrupt it -- the copy is a whole database and needs no log beside it.
 # Attachments are not in the bundle (serve.sh); a failover's vault has every
 # item and no attached files until the nightly Drive copy is restored.
+#
+# The copy is a tar the primary wrote, and root unpacks it into a volume: it
+# is listed by check_bundle.py --vault first (only Vaultwarden's own names,
+# regular files and directories, no link, no `..`, no special bit), and the
+# owners and modes in it are not kept. A refused copy stops the step before
+# the volume is touched -- the box's previous vault stays as it was.
 restore_vault() {
     if [ ! -f "$STACK/vault-data.tar" ]; then
         log "  сховища паролів у пакеті немає — пропущено"
         return 0
     fi
+    # Explicit returns throughout: failover.sh calls this under `||`, where
+    # set -e is off, and a half-done restore must not go on to the next line.
+    local verdict="$RUN/vault.verdict" status=0
+    judge_python || return 1
+    "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault "$(hp "$STACK/vault-data.tar")" \
+        > "$verdict" || status=$?
+    if [ "$status" != 0 ]; then
+        cat "$verdict" >&2
+        rm -f "$STACK/vault-data.tar" "$verdict"
+        echo "копію сховища паролів відхилено (код $status) — том не змінено" >&2
+        return 1
+    fi
+    rm -f "$verdict"
     local volume="${PROJECT}_vault_data" db_image
-    db_image="$(compose_base config --images db)"
+    db_image="$(compose_base config --images db)" || return 1
     if ! docker volume inspect "$volume" >/dev/null 2>&1; then
         docker volume create --label "com.docker.compose.project=$PROJECT" \
-            --label "com.docker.compose.volume=vault_data" "$volume" >/dev/null
+            --label "com.docker.compose.volume=vault_data" "$volume" >/dev/null || return 1
     fi
     docker run --rm --network none -v "$volume:/v" --entrypoint find "$db_image" \
-        /v -mindepth 1 -delete
+        /v -mindepth 1 -delete || return 1
     docker run --rm -i --network none -v "$volume:/v" --entrypoint tar "$db_image" \
-        -x -C /v -f - < "$STACK/vault-data.tar"
+        -x -o --no-same-permissions -C /v -f - < "$STACK/vault-data.tar" || return 1
     rm -f "$STACK/vault-data.tar"
     log "  сховище паролів відновлено в том $volume"
 }
