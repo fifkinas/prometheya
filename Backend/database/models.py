@@ -1874,6 +1874,10 @@ class MaterialTransaction(Base):
         ),
         # One warehouse's movements over a period — the history and the file.
         Index("ix_material_transactions_warehouse_ts", "warehouse_id", "timestamp"),
+        # Every warehouse's movements over a period — «Рухи» with «усі склади»,
+        # the file, and the morning forecast's seven days: a range on the
+        # timestamp alone, which neither composite above can lead with.
+        Index("ix_material_transactions_ts", "timestamp"),
         Index(
             "ix_material_transactions_transfer_group",
             "transfer_group",

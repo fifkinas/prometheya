@@ -736,6 +736,21 @@ CONSTRAINT_MESSAGES = {
         "Склад має історію рухів — склади не видаляють, його можна вимкнути"
     ),
     "ck_material_transactions_return_counterparty": "Вкажіть, хто повертає",
+    # The four keys below never refuse a delete (CASCADE / SET NULL); they
+    # refuse an INSERT that names a card deleted after the service resolved it
+    # — a race of milliseconds, still a sentence rather than a 500.
+    "fk_warehouses_keeper": "Комірника не знайдено — оновіть список і оберіть його ще раз",
+    "fk_material_stocks_material": "Матеріал не знайдено — оновіть сторінку й оберіть його ще раз",
+    "fk_material_transactions_actor": (
+        "Вашу картку не знайдено — увійдіть ще раз і повторіть запис"
+    ),
+    "fk_material_transactions_counterparty": (
+        "Людину не знайдено — оновіть список і оберіть її ще раз"
+    ),
+    "fk_material_transactions_order": (
+        "Замовлення не знайдено — оновіть список і оберіть його ще раз"
+    ),
+    "fk_material_transactions_unit": "Виріб не знайдено — відскануйте його ще раз",
     "ck_material_transactions_transfer_group": (
         "Переміщення записується двома рядками з одним номером — запишіть його ще раз"
     ),

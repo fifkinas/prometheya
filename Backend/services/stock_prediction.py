@@ -7,11 +7,14 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import and_, func, or_
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from core.logger import logger
 from core.permissions import Permission
 from database.config import AsyncSessionLocal
+from database.models import Material, MaterialTransaction
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
@@ -19,12 +22,36 @@ from services.telegram_service import escape_html, notify_chats
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
+async def weekly_consumption(db: AsyncSession, since: datetime) -> dict[int, Decimal]:
+    """What each material was used up by since `since`: issued and written off, less returned.
+
+    One aggregate for all materials instead of a query per material — this used
+    to be a textbook N+1: a warehouse of 40 items meant 41 queries every
+    morning, each of them reading material_transactions with no index.
+
+    Two kinds of row are not use («Ж-4a»). A transfer's source leg is negative
+    and nothing was used: the material only changed warehouse. A return is
+    material coming back, so it nets against the issues: 10 taken and 4
+    brought back is 6 used, not 10 — counting the 10 would call the warehouse
+    short days early and send somebody to buy what is lying on the shelf. The
+    net is floored at 0: a week with more returned than taken used nothing.
+    """
+    rows = await db.execute(
+        select(MaterialTransaction.material_id, func.sum(MaterialTransaction.amount))
+        .where(
+            or_(
+                and_(MaterialTransaction.amount < 0, MaterialTransaction.tx_type != "TRANSFER"),
+                MaterialTransaction.tx_type == "RETURN",
+            ),
+            MaterialTransaction.timestamp >= since,
+        )
+        .group_by(MaterialTransaction.material_id)
+    )
+    return {material_id: max(Decimal(0), -Decimal(net or 0)) for material_id, net in rows.all()}
+
+
 async def analyze_stock_and_predict():
     """🤖 AI analytics: how many days the materials last, and a warning to whoever buys them."""
-    from sqlalchemy import func
-
-    from database.models import Material, MaterialTransaction
-
     async with AsyncSessionLocal() as db:
         try:
             res_mat = await db.execute(select(Material))
@@ -35,24 +62,7 @@ async def analyze_stock_and_predict():
             alerts = []
             seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
 
-            # One aggregate for all materials instead of a query per material.
-            # This used to be a textbook N+1: a warehouse of 40 items meant 41 queries every
-            # morning, each of them reading material_transactions with no index.
-            res_usage = await db.execute(
-                select(
-                    MaterialTransaction.material_id,
-                    func.sum(MaterialTransaction.amount),
-                )
-                .where(
-                    MaterialTransaction.amount < 0,
-                    # A transfer's source leg is negative too, and nothing was
-                    # used: the material only changed warehouse («Ж-4a»).
-                    MaterialTransaction.tx_type != "TRANSFER",
-                    MaterialTransaction.timestamp >= seven_days_ago,
-                )
-                .group_by(MaterialTransaction.material_id)
-            )
-            usage_by_material = {mid: abs(total or 0) for mid, total in res_usage.all()}
+            usage_by_material = await weekly_consumption(db, seven_days_ago)
 
             for mat in materials:
                 # Decimal(7), not 7.0: the quantities are Numeric now, and

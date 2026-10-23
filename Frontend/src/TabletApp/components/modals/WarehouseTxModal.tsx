@@ -61,6 +61,8 @@ interface WarehouseTxModalProps {
     setWarehouseId: (val: string) => void;
     /** Who an issue or a return may name, already in «посада → прізвище» order. */
     people: WarehousePerson[];
+    /** Why that list did not load (the server's sentence), or null while it did or still may. */
+    peopleError: string | null;
     /** Who took it (an issue, optional) or who brought it back (a return, required). */
     counterpartyId: string;
     setCounterpartyId: (val: string) => void;
@@ -85,6 +87,7 @@ export default function WarehouseTxModal({
     warehouseId,
     setWarehouseId,
     people,
+    peopleError,
     counterpartyId,
     setCounterpartyId,
     orderId,
@@ -106,6 +109,12 @@ export default function WarehouseTxModal({
 
     const place = warehouses.find((w) => String(w.id) === warehouseId) ?? null;
     const quantity = parseQuantity(amount);
+    // The list failed, so there is nobody to pick: the line says why and how
+    // to get it back, rather than asking for a pick the empty list cannot give.
+    const peopleFailed =
+        peopleError === null
+            ? null
+            : `Список людей не завантажився (${peopleError.replace(/\.$/, '')}) — закрийте вікно й відкрийте знову`;
     // Said under the form while the button is greyed — never a button that
     // does nothing when pressed.
     const reason =
@@ -114,7 +123,7 @@ export default function WarehouseTxModal({
             : quantity === null
               ? 'Вкажіть кількість, більшу за нуль'
               : txType === 'RETURN' && !counterpartyId
-                ? 'Оберіть, хто повертає'
+                ? (peopleFailed ?? 'Оберіть, хто повертає')
                 : null;
 
     return (
@@ -209,6 +218,12 @@ export default function WarehouseTxModal({
                         ]}
                         hint="Якщо в людини підключений Telegram, їй прийде запит на підтвердження."
                     />
+                )}
+                {/* An issue may name nobody, so a failed list blocks nothing here. */}
+                {txType === 'OUT' && peopleFailed && (
+                    <p className="m-0 text-sm text-ink-muted">
+                        {peopleFailed}, або запишіть видачу без людини.
+                    </p>
                 )}
 
                 {txType === 'RETURN' && (

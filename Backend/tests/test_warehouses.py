@@ -40,7 +40,7 @@ from database.models import (
     MaterialTransaction,
     Warehouse,
 )
-from services import warehouse_export, warehouse_ledger, warehouse_service
+from services import stock_prediction, warehouse_export, warehouse_ledger, warehouse_service
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -682,6 +682,48 @@ class TestRights:
         assert [r.status_code for r in writes] == [403, 403, 403, 403, 403]
         assert await total(db, material.id) == Decimal("5")
 
+    async def test_hr_neither_reads_nor_moves_the_warehouse(
+        self, client, db, auth_cookie, make_worker
+    ):
+        """HR's bundle holds neither VIEW_WAREHOUSE nor MANAGE_WAREHOUSE: every door is shut."""
+        hr = await make_worker("hr")
+        material = await a_material(db, "5")
+        here = await default_warehouse_id(db)
+        other = await a_warehouse(db)
+        headers = auth_cookie(hr)
+
+        reads = [
+            await client.get(MATERIALS, headers=headers),
+            await client.get(WAREHOUSES, headers=headers),
+            await client.get(HISTORY, headers=headers),
+            await client.get(EXPORT, headers=headers),
+        ]
+        writes = [
+            await client.post(
+                TX,
+                json={"material_id": material.id, "amount": 1, "tx_type": "OUT"},
+                headers=headers,
+            ),
+            await client.post(
+                TRANSFER,
+                json={
+                    "material_id": material.id,
+                    "from_warehouse_id": here,
+                    "to_warehouse_id": other.id,
+                    "amount": 1,
+                },
+                headers=headers,
+            ),
+            await client.post(WAREHOUSES, json={"name": "Ще один"}, headers=headers),
+            await client.put(f"{WAREHOUSES}/{other.id}", json={"name": "Х"}, headers=headers),
+            await client.get(PEOPLE, headers=headers),
+        ]
+
+        assert [r.status_code for r in reads] == [403, 403, 403, 403]
+        assert [r.status_code for r in writes] == [403, 403, 403, 403, 403]
+        assert await total(db, material.id) == Decimal("5")
+        assert (await db.get(Warehouse, other.id, populate_existing=True)).name == other.name
+
     async def test_the_shift_lead_moves_it(self, client, db, auth_cookie, keeper):
         material = await a_material(db, "5")
 
@@ -697,6 +739,41 @@ class TestRights:
 
         assert [issue.status_code, add.status_code, people.status_code] == [200, 200, 200]
         assert keeper.id in {p["id"] for p in people.json()["data"]}
+
+
+# --- the morning forecast ----------------------------------------------------------
+
+
+async def test_the_forecast_nets_returns_against_issues_and_ignores_transfers(db, keeper):
+    here = await default_warehouse_id(db)
+    other = await a_warehouse(db)
+    cable = await a_material(db, "20")
+    tape = await a_material(db, "20")
+    group = uuid.uuid4()
+    moves = [
+        (cable, here, "-10", "OUT"),
+        (cable, here, "4", "RETURN"),
+        (cable, here, "-5", "TRANSFER"),
+        (cable, other.id, "5", "TRANSFER"),
+        (tape, here, "-2", "OUT"),
+        (tape, here, "3", "RETURN"),
+    ]
+    for material, warehouse_id, delta, tx_type in moves:
+        await warehouse_ledger.apply(
+            db,
+            material_id=material.id,
+            warehouse_id=warehouse_id,
+            delta=Decimal(delta),
+            tx_type=tx_type,
+            actor=keeper,
+            counterparty=keeper if tx_type == "RETURN" else None,
+            transfer_group=group if tx_type == "TRANSFER" else None,
+        )
+
+    used = await stock_prediction.weekly_consumption(db, datetime.now(KYIV_TZ) - timedelta(days=7))
+
+    assert used[cable.id] == Decimal("6"), "a return still counted as use, or a transfer did"
+    assert used[tape.id] == Decimal("0"), "more returned than taken is no use, never negative"
 
 
 # --- «Рухи» -----------------------------------------------------------------------

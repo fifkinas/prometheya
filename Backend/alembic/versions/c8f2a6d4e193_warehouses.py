@@ -31,7 +31,8 @@ with «жорстка звітність». Three changes, all additive:
     `actor_id` / `actor_name` (who recorded, NOT NULL; «—» on every legacy
     row), `counterparty_id` / `counterparty_name` (who received or returned),
     `transfer_group` UUID (the two legs of one transfer, partially indexed),
-    the index (warehouse_id, timestamp), and the CHECK widened to
+    the indexes (warehouse_id, timestamp) and (timestamp) -- one warehouse's
+    period and every warehouse's -- and the CHECK widened to
     IN / OUT / RETURN / TRANSFER / AUTO_SPEND with two rules beside it: a
     return names who returns (`ck_material_transactions_return_counterparty`)
     and a transfer leg -- and only a transfer leg -- carries its group
@@ -87,6 +88,7 @@ WAREHOUSE_FK = "fk_material_transactions_warehouse"
 ACTOR_FK = "fk_material_transactions_actor"
 COUNTERPARTY_FK = "fk_material_transactions_counterparty"
 WAREHOUSE_TS_INDEX = "ix_material_transactions_warehouse_ts"
+TS_INDEX = "ix_material_transactions_ts"
 GROUP_INDEX = "ix_material_transactions_transfer_group"
 
 SEED_DEFAULT = (
@@ -207,6 +209,7 @@ def upgrade() -> None:
     op.add_column(LEDGER, sa.Column("transfer_group", postgresql.UUID(as_uuid=True), nullable=True))
 
     op.create_index(WAREHOUSE_TS_INDEX, LEDGER, ["warehouse_id", "timestamp"])
+    op.create_index(TS_INDEX, LEDGER, ["timestamp"])
     op.create_index(
         GROUP_INDEX,
         LEDGER,
@@ -239,6 +242,7 @@ def downgrade() -> None:
     op.create_check_constraint(TX_CHECK, LEDGER, TX_RULE_NARROW)
 
     op.drop_index(GROUP_INDEX, table_name=LEDGER)
+    op.drop_index(TS_INDEX, table_name=LEDGER)
     op.drop_index(WAREHOUSE_TS_INDEX, table_name=LEDGER)
     op.drop_column(LEDGER, "transfer_group")
     op.drop_constraint(COUNTERPARTY_FK, LEDGER, type_="foreignkey")

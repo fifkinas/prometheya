@@ -88,7 +88,10 @@ class Export:
     scope: str
     warehouses: list[tuple[int, str]]
     stock: list[dict[str, Any]]
-    moves: list[dict[str, Any]]
+    # The period's rows as read, shaped by `build` in the worker thread: up to
+    # MAX_EXPORT_ROWS dicts are no work for the event loop (invariant 21).
+    moves: warehouse_service.LedgerRead
+    sees_hidden: bool
 
 
 def _words(day: date) -> str:
@@ -162,15 +165,19 @@ async def collect(
         }
         for material in (await db.execute(select(Material).order_by(Material.name))).scalars()
     ]
-    moves = await warehouse_service.ledger_rows(
-        db,
-        where,
-        MAX_EXPORT_ROWS,
-        newest_first=False,
-        with_media=False,
-        sees_hidden=warehouse_service.sees_hidden(viewer),
+    moves = await warehouse_service.ledger_read(
+        db, where, MAX_EXPORT_ROWS, newest_first=False, with_media=False
     )
-    return Export(start, end, now_kyiv(), scope, warehouses, stock, moves)
+    return Export(
+        start,
+        end,
+        now_kyiv(),
+        scope,
+        warehouses,
+        stock,
+        moves,
+        warehouse_service.sees_hidden(viewer),
+    )
 
 
 def _transfer_words(row: dict[str, Any]) -> str:
@@ -183,6 +190,7 @@ def _transfer_words(row: dict[str, Any]) -> str:
 
 
 def build(export: Export) -> io.BytesIO:
+    rows = warehouse_service.shape_ledger(export.moves, sees_hidden=export.sees_hidden)
     output = io.BytesIO()
     workbook = xlsxwriter.Workbook(output, {"in_memory": True, **SAFE_STRINGS})
     title = workbook.add_format({"bold": True, "font_size": 13, "valign": "vcenter"})
@@ -236,7 +244,7 @@ def build(export: Export) -> io.BytesIO:
     for col, (name, width) in enumerate(zip(MOVES_HEADERS, MOVES_WIDTHS, strict=True)):
         moves.write(2, col, name, header)
         moves.set_column(col, col, width)
-    for r, row in enumerate(export.moves, start=3):
+    for r, row in enumerate(rows, start=3):
         at = to_kyiv(datetime.fromisoformat(row["at"])) if row["at"] else None
         if at is not None:
             moves.write_datetime(r, 0, at.replace(tzinfo=None, hour=0, minute=0, second=0), day)
@@ -259,7 +267,7 @@ def build(export: Export) -> io.BytesIO:
             moves.write(r, 11, "", cell)
         moves.write(r, 12, row["unit_serial"] or "", cell)
     moves.freeze_panes(3, 0)
-    moves.autofilter(2, 0, 2 + len(export.moves), len(MOVES_HEADERS) - 1)
+    moves.autofilter(2, 0, 2 + len(rows), len(MOVES_HEADERS) - 1)
     moves.set_landscape()
     moves.set_paper(9)  # A4
     moves.fit_to_pages(1, 0)

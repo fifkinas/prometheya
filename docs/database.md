@@ -2763,18 +2763,25 @@ under it. All three changes are additive; `down_revision` is `b3e8d1f4a627`.
 | `warehouses.name` VARCHAR(60) | unique, not blank | `uq_warehouses_name`, `ck_warehouses_name_not_blank` | «Склад з такою назвою вже є», «Назва складу не може бути порожньою» |
 | `warehouses.is_default` | at most one (partial unique index `WHERE is_default`) | `uq_warehouses_default` | «Основний склад може бути лише один» |
 | `warehouses.is_active` | the default one is never switched off | `ck_warehouses_default_active` | its sentence names the repair |
-| `warehouses.keeper_worker_id` + `keeper_name` | SET NULL (`fk_warehouses_keeper`); the name stays | — | — |
+| `warehouses.keeper_worker_id` + `keeper_name` | SET NULL; the name stays | `fk_warehouses_keeper` | its sentence |
 | `material_stocks` (material CASCADE, warehouse RESTRICT) | one shelf per pair | `uq_material_stocks_pair` | «Цей матеріал уже має полицю на цьому складі» |
 | `material_stocks.quantity` NUMERIC(18,4) NOT NULL DEFAULT 0 | `>= 0` | `ck_material_stocks_non_negative` | «Недостатньо матеріалу на цьому складі» |
-| `material_transactions.warehouse_id` NOT NULL | RESTRICT — a warehouse with history is never deleted | `fk_material_transactions_warehouse` | — |
-| `material_transactions.actor_id` + `actor_name` NOT NULL | who recorded it (SET NULL; the name stays); «—» on every legacy row | `fk_material_transactions_actor` | — |
-| `material_transactions.counterparty_id` + `counterparty_name` | who took or returned it; a return names one | `ck_material_transactions_return_counterparty` | «Вкажіть, хто повертає» |
+| `material_transactions.warehouse_id` NOT NULL | RESTRICT — a warehouse with history is never deleted | `fk_material_transactions_warehouse` | its sentence |
+| `material_transactions.actor_id` + `actor_name` NOT NULL | who recorded it (SET NULL; the name stays); «—» on every legacy row | `fk_material_transactions_actor` | its sentence |
+| `material_transactions.counterparty_id` + `counterparty_name` | who took or returned it; a return names one | `ck_material_transactions_return_counterparty`, `fk_material_transactions_counterparty` | «Вкажіть, хто повертає», its sentence |
 | `material_transactions.transfer_group` UUID | a transfer leg, and only a transfer leg, carries one | `ck_material_transactions_transfer_group` | its sentence |
 | `material_transactions.tx_type` | widened to `IN`, `OUT`, `RETURN`, `TRANSFER`, `AUTO_SPEND` | `ck_material_transactions_tx_type` | its sentence |
 
-Three indexes serve the new reads: `ix_material_stocks_warehouse_material (warehouse_id,
+Four indexes serve the new reads: `ix_material_stocks_warehouse_material (warehouse_id,
 material_id)`, `ix_material_transactions_warehouse_ts (warehouse_id, timestamp)` for «Рухи» by
-warehouse (invariant 20), and the partial `ix_material_transactions_transfer_group`.
+warehouse (invariant 20), `ix_material_transactions_ts (timestamp)` for «Рухи» across every
+warehouse, the file and the morning forecast's seven days, and the partial
+`ix_material_transactions_transfer_group`.
+
+Every key on the three tables has a Ukrainian sentence, the CASCADE and SET NULL ones included:
+they refuse an INSERT that names a card deleted after the service resolved it, and on the
+warehouse that INSERT is a movement somebody is waiting at the shelf for
+(`test_every_key_of_the_warehouse_tables_has_a_ukrainian_message`).
 
 - **Seeded with one warehouse.** «Склад 1», the default and switched on; every material's
   `current_stock` is copied onto its shelf there. Nobody knew which material sat in which room,

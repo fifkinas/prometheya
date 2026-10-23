@@ -53,6 +53,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.errors import ValidationError
 from core.timeutils import KYIV_TZ, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -165,7 +166,16 @@ async def write_off_unit(
         if quantity:
             need[material_id] += Decimal(quantity)
 
-    warehouse_id = await warehouse_ledger.default_warehouse_id(db)
+    try:
+        warehouse_id = await warehouse_ledger.default_warehouse_id(db)
+    except ValidationError:
+        # No default warehouse is a schema-level impossibility today
+        # (`uq_warehouses_default` plus a route that never unsets it), and the
+        # rule that a scan is never refused over the warehouse holds in this
+        # code too, not only in the schema: the pack is recorded, nothing is
+        # written off, and the log says why.
+        logger.warning("[СКЛАД] Виріб %s: основний склад не визначено — не списано", unit.serial)
+        return []
     who = warehouse_ledger.party(actor, SCAN_ACTOR)
     short: list[str] = []
     for material_id in sorted(need):

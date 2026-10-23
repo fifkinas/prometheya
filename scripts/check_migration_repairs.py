@@ -5877,6 +5877,15 @@ def verify_warehouses(conn: psycopg.Connection, log: str) -> None:
         == "NO",
         "every movement already there is «Склад 1»'s, recorded by «—»; both columns NOT NULL",
     )
+    check(
+        one(
+            "SELECT count(*) FROM pg_indexes WHERE tablename = 'material_transactions' "
+            "AND indexname IN ('ix_material_transactions_warehouse_ts', "
+            "'ix_material_transactions_ts', 'ix_material_transactions_transfer_group')"
+        )
+        == 3,
+        "the ledger's three new indexes are there, the period across every warehouse among them",
+    )
     material = one("SELECT min(id) FROM materials")
     default = one("SELECT id FROM warehouses WHERE is_default")
     check(
@@ -5971,9 +5980,10 @@ def verify_warehouses_downgrade(
                 "('ck_material_transactions_return_counterparty', "
                 "'ck_material_transactions_transfer_group')"
             )
-            == 0,
-            "below c8f2a6d4e193 there are no warehouses, no shelves and no who-and-where "
-            "on the ledger",
+            == 0
+            and one("SELECT to_regclass('public.ix_material_transactions_ts') IS NULL"),
+            "below c8f2a6d4e193 there are no warehouses, no shelves, no who-and-where "
+            "on the ledger and none of its indexes",
         )
     if log is None:
         return

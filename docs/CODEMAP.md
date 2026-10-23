@@ -214,7 +214,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/power_watch.py` — new power said out loud: the minute census of rank ≥ 4 and the watched keys, and the acts told by their writers — `census`, `gains`, `announce`, `audience`
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
-- `Backend/services/stock_prediction.py` — the nightly stock forecast (a transfer leg is not consumption)
+- `Backend/services/stock_prediction.py` — the nightly stock forecast (a transfer leg is not consumption; a return nets against the issues) — `weekly_consumption`, `analyze_stock_and_predict`
 - `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
 - `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion` (promote, fail, extend), `may_end_a_trial`, `may_extend_on_tablet`, `end_stage_now`
 - `Backend/services/trainee_stage.py` — the one count of a trial stage the night and three screens read («Э») — `finished_stages_query`, `progress_of`, `trial_progress`
@@ -222,7 +222,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/unexported_shifts.py` — the 03:00 reminder to the supervisors about old days that never reached a report; deletes nothing («Ш-1») — `remind_unexported_shifts`, `UNEXPORTED_REMINDER_DAYS`
 - `Backend/services/unit_labels.py` — queueing the unit QR label for each serial just minted — `queue_unit_labels`
 - `Backend/services/view_as_service.py` — entering and leaving the read-only view-as-another mode
-- `Backend/services/warehouse_service.py` — materials, their movements, the warehouses and «Рухи», and the bill of materials; every movement is handed to the writer below — `process_transaction` (IN/OUT/RETURN, who took it), `record_transfer`, `list_warehouses`, `create_warehouse`, `update_warehouse` (no delete), `warehouse_people`, `history`, `ledger_rows`
+- `Backend/services/warehouse_service.py` — materials, their movements, the warehouses and «Рухи», and the bill of materials; every movement is handed to the writer below — `process_transaction` (IN/OUT/RETURN, who took it), `record_transfer`, `list_warehouses`, `create_warehouse`, `update_warehouse` (no delete), `warehouse_people`, `history`, `ledger_rows` (= `ledger_read` as plain tuples + the pure `shape_ledger`, which the file runs in its worker thread)
 - `Backend/services/warehouse_ledger.py` — «Ж-4a»: the one writer of the stock — the total and one shelf moved in SQL with the balance test, the material row locked first, the ledger row naming the warehouse, the author and the counterparty — `apply`, `transfer`, `usable_warehouse`, `default_warehouse_id`, `announce`, `totals_mismatch`
 - `Backend/services/warehouse_export.py` — «Ж-4a»: «Склад» as a workbook for a period — «Залишки» (a column per warehouse and the total) and «Рухи»; 92 days and the 200 000-row cap answered 413 before a row is loaded — `collect`, `build`, `workbook`, `file_name`
 - `Backend/services/work_breaks.py` — «ХК-7»: the plant's breaks as dated rows, added and retired from today on, never edited or deleted, each act journalled and today's days recomputed — `list_breaks`, `add_break`, `retire_break`, `days_label`

@@ -10,13 +10,14 @@ book charges while off and writes one journal line instead while on; the
 switch belongs to MANAGE_WAREHOUSE; the day summary counts packs and material.
 """
 
+import logging
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from stock_helpers import shelve
 
 from core.timeutils import today_kyiv
@@ -29,6 +30,7 @@ from database.models import (
     MaterialTransaction,
     ProductionOrder,
     StageEvent,
+    Warehouse,
     Workplace,
 )
 from services import foreman_service, scan_write_off, unit_labels
@@ -218,6 +220,31 @@ async def test_an_empty_shelf_still_names_the_pack_in_the_ledger(db, make_worker
     (row,) = await spends_of(db, wire)
     assert row.amount == Decimal("0")
     assert result["stock_shortage"] == [f"{wire.name}: списано 0 з 2 шт — на складі 0"]
+
+
+async def test_no_default_warehouse_writes_nothing_off_and_never_refuses_the_scan(
+    db, make_worker, caplog
+):
+    await switch(db, make_worker, True)
+    wire = await a_material(db, "Провід", "шт", "10")
+    card = await a_card(db, [(wire, "2")])
+    assembly = await a_table(db, "assembly")
+    serial = await a_pack(db, card, assembly)
+    await db.execute(update(Warehouse).values(is_default=False))
+
+    with caplog.at_level(logging.WARNING, logger="prometheya"):
+        result = await production.record_scan(db, serial, assembly.code)
+
+    await db.refresh(wire)
+    assert wire.current_stock == Decimal("10")
+    assert await spends_of(db, wire) == []
+    assert result["stock_shortage"] == []
+    unit = (await db.execute(select(BatteryUnit).where(BatteryUnit.serial == serial))).scalar_one()
+    assert unit.current_stage == "assembled"
+    assert any(
+        "основний склад не визначено" in record.getMessage() and serial in record.getMessage()
+        for record in caplog.records
+    )
 
 
 async def test_the_book_charges_while_off_and_steps_aside_while_on(db, make_worker, make_shift):

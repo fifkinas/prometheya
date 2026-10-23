@@ -6,6 +6,7 @@ This module decides what a person asked for (which warehouse, who took it,
 which order a receipt is for) and leaves the arithmetic to it.
 """
 
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -616,27 +617,36 @@ async def count_ledger(db: AsyncSession, where: list[Any]) -> int:
     )
 
 
-async def ledger_rows(
+@dataclass(frozen=True)
+class LedgerRead:
+    """The ledger rows as plain tuples, and what names their other leg and pictures.
+
+    Tuples and no ORM rows, so that `shape_ledger` is a pure function a worker
+    thread may run: the file reads up to `MAX_EXPORT_ROWS` of them, and
+    shaping 200 000 dicts on the event loop would stall every request the
+    server is answering meanwhile (invariant 21).
+    """
+
+    rows: list[tuple[Any, ...]]
+    legs: dict[Any, list[tuple[int, int, str]]]
+    versions: dict[int, dict[str, str | None]]
+
+
+async def ledger_read(
     db: AsyncSession,
     where: list[Any],
     limit: int,
     *,
     newest_first: bool = True,
     with_media: bool = True,
-    sees_hidden: bool = False,
-) -> list[dict[str, Any]]:
-    """The rows (newest first for the screen), each with what a person needs to read it.
+) -> LedgerRead:
+    """The rows (newest first for the screen) and the other leg of each transfer.
 
     A transfer leg names both warehouses: its own (where the shelf moved) and
     the other leg's, read by `transfer_group` in one more query. The file
-    reads them oldest first and without the pictures' cache keys.
-
-    Below the stealth gate (`sees_hidden` False — the default, so a caller
-    that forgets it leaks nothing) a hidden recorder or counterparty is
-    «приховано» without an id, and their name is cut out of the comment too
-    (the foreman book writes «бригадир: {name}» there). Hidden is read now,
-    by `outerjoin(Worker)` on the ids (invariant 3): a deleted person keeps
-    the name the row stored.
+    reads them oldest first and without the pictures' cache keys. Hidden is
+    read now, by `outerjoin(Worker)` on the ids (invariant 3): a deleted
+    person keeps the name the row stored.
     """
     actor_w = aliased(Worker)
     party_w = aliased(Worker)
@@ -645,28 +655,45 @@ async def ledger_rows(
         if newest_first
         else (MaterialTransaction.timestamp, MaterialTransaction.id)
     )
-    rows = (
-        await db.execute(
-            select(
-                MaterialTransaction,
-                Material,
-                Warehouse,
-                BatteryUnit.serial,
-                actor_w.is_hidden,
-                party_w.is_hidden,
+    rows = [
+        tuple(row)
+        for row in (
+            await db.execute(
+                select(
+                    MaterialTransaction.id,
+                    MaterialTransaction.timestamp,
+                    MaterialTransaction.tx_type,
+                    MaterialTransaction.amount,
+                    MaterialTransaction.comment,
+                    MaterialTransaction.actor_id,
+                    MaterialTransaction.actor_name,
+                    MaterialTransaction.counterparty_id,
+                    MaterialTransaction.counterparty_name,
+                    MaterialTransaction.transfer_group,
+                    MaterialTransaction.order_id,
+                    Material.id,
+                    Material.name,
+                    Material.unit,
+                    Warehouse.id,
+                    Warehouse.name,
+                    BatteryUnit.serial,
+                    actor_w.is_hidden,
+                    party_w.is_hidden,
+                )
+                .select_from(MaterialTransaction)
+                .outerjoin(Material, Material.id == MaterialTransaction.material_id)
+                .join(Warehouse, Warehouse.id == MaterialTransaction.warehouse_id)
+                .outerjoin(BatteryUnit, BatteryUnit.id == MaterialTransaction.unit_id)
+                .outerjoin(actor_w, actor_w.id == MaterialTransaction.actor_id)
+                .outerjoin(party_w, party_w.id == MaterialTransaction.counterparty_id)
+                .where(*where)
+                .order_by(*order)
+                .limit(limit)
             )
-            .outerjoin(Material, Material.id == MaterialTransaction.material_id)
-            .join(Warehouse, Warehouse.id == MaterialTransaction.warehouse_id)
-            .outerjoin(BatteryUnit, BatteryUnit.id == MaterialTransaction.unit_id)
-            .outerjoin(actor_w, actor_w.id == MaterialTransaction.actor_id)
-            .outerjoin(party_w, party_w.id == MaterialTransaction.counterparty_id)
-            .where(*where)
-            .order_by(*order)
-            .limit(limit)
-        )
-    ).all()
-    groups = {row[0].transfer_group for row in rows if row[0].transfer_group is not None}
-    partner: dict[tuple[Any, int], tuple[int, str]] = {}
+        ).all()
+    ]
+    groups = {row[9] for row in rows if row[9] is not None}
+    legs: dict[Any, list[tuple[int, int, str]]] = {}
     if groups:
         other = aliased(Warehouse)
         for group, tx_id, w_id, w_name in (
@@ -681,73 +708,111 @@ async def ledger_rows(
                 .where(MaterialTransaction.transfer_group.in_(groups))
             )
         ).all():
-            partner[(group, tx_id)] = (w_id, w_name)
+            legs.setdefault(group, []).append((tx_id, w_id, w_name))
     versions = (
         await catalog_media_service.versions_for(
-            db, "material", sorted({row[1].id for row in rows if row[1] is not None})
+            db, "material", sorted({row[11] for row in rows if row[11] is not None})
         )
         if with_media
         else {}
     )
-    legs: dict[Any, list[tuple[int, int, str]]] = {}
-    for (group, tx_id), (w_id, w_name) in partner.items():
-        legs.setdefault(group, []).append((tx_id, w_id, w_name))
+    return LedgerRead(rows, legs, versions)
+
+
+def shape_ledger(read: LedgerRead, *, sees_hidden: bool = False) -> list[dict[str, Any]]:
+    """Each row with what a person needs to read it. Pure: no session, no I/O.
+
+    Below the stealth gate (`sees_hidden` False — the default, so a caller
+    that forgets it leaks nothing) a hidden recorder or counterparty is
+    «приховано» without an id, and their name is cut out of the comment too
+    (the foreman book writes «бригадир: {name}» there).
+    """
     out: list[dict[str, Any]] = []
-    for tx, material, warehouse, serial, actor_hidden, party_hidden in rows:
+    for (
+        tx_id,
+        at,
+        tx_type,
+        amount,
+        comment,
+        actor_id,
+        actor_name,
+        party_id,
+        party_name,
+        group,
+        order_id,
+        material_id,
+        material_name,
+        material_unit,
+        warehouse_id,
+        warehouse_name,
+        serial,
+        actor_hidden,
+        party_hidden,
+    ) in read.rows:
         hide_actor = actor_hidden is True and not sees_hidden
         hide_party = party_hidden is True and not sees_hidden
-        comment = tx.comment
-        for hidden, name in ((hide_actor, tx.actor_name), (hide_party, tx.counterparty_name)):
+        for hidden, name in ((hide_actor, actor_name), (hide_party, party_name)):
             if hidden and comment and name:
                 comment = comment.replace(name, HIDDEN_NAME)
         other_leg = next(
             (
                 (w_id, w_name)
-                for tx_id, w_id, w_name in legs.get(tx.transfer_group, [])
-                if tx_id != tx.id
+                for leg_id, w_id, w_name in read.legs.get(group, [])
+                if leg_id != tx_id
             ),
             None,
         )
         transfer = None
-        if tx.tx_type == "TRANSFER":
-            here = {"id": warehouse.id, "name": warehouse.name}
+        if tx_type == "TRANSFER":
+            here = {"id": warehouse_id, "name": warehouse_name}
             there = {"id": other_leg[0], "name": other_leg[1]} if other_leg else None
-            transfer = {"from": here, "to": there} if tx.amount < 0 else {"from": there, "to": here}
+            transfer = {"from": here, "to": there} if amount < 0 else {"from": there, "to": here}
         out.append(
             {
-                "id": tx.id,
-                "at": tx.timestamp.isoformat() if tx.timestamp else None,
-                "tx_type": tx.tx_type,
-                "type_label": warehouse_ledger.TX_WORDS.get(tx.tx_type, tx.tx_type),
+                "id": tx_id,
+                "at": at.isoformat() if at else None,
+                "tx_type": tx_type,
+                "type_label": warehouse_ledger.TX_WORDS.get(tx_type, tx_type),
                 "material": {
-                    "id": material.id if material else None,
-                    "name": material.name if material else "Видалений матеріал",
-                    "unit": material.unit if material else "",
-                    "media": catalog_media_service.media_block(versions, material.id)
-                    if material
+                    "id": material_id,
+                    "name": material_name if material_id is not None else "Видалений матеріал",
+                    "unit": material_unit if material_id is not None else "",
+                    "media": catalog_media_service.media_block(read.versions, material_id)
+                    if material_id is not None
                     else catalog_media_service.media_block({}, 0),
                 },
-                "amount": _number(tx.amount),
-                "warehouse": {"id": warehouse.id, "name": warehouse.name},
+                "amount": _number(amount),
+                "warehouse": {"id": warehouse_id, "name": warehouse_name},
                 "transfer": transfer,
                 "actor": (
                     {"id": None, "name": HIDDEN_NAME}
                     if hide_actor
-                    else {"id": tx.actor_id, "name": tx.actor_name}
+                    else {"id": actor_id, "name": actor_name}
                 ),
                 "counterparty": (
                     None
-                    if not tx.counterparty_name
+                    if not party_name
                     else {"id": None, "name": HIDDEN_NAME}
                     if hide_party
-                    else {"id": tx.counterparty_id, "name": tx.counterparty_name}
+                    else {"id": party_id, "name": party_name}
                 ),
                 "comment": comment,
-                "order_id": tx.order_id,
+                "order_id": order_id,
                 "unit_serial": serial,
             }
         )
     return out
+
+
+async def ledger_rows(
+    db: AsyncSession,
+    where: list[Any],
+    limit: int,
+    *,
+    sees_hidden: bool = False,
+) -> list[dict[str, Any]]:
+    """The screen's page: at most `HISTORY_MAX_LIMIT` rows, shaped where they are read."""
+    return shape_ledger(await ledger_read(db, where, limit), sees_hidden=sees_hidden)
 
 
 async def history(

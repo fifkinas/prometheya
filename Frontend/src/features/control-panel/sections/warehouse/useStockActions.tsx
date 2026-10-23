@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { directorApi, type Material, type StockMovement, type Warehouse } from '@/api/director.api';
 import { directorKeys, orderKeys } from '@/api/queryKeys';
 import { useToast } from '@/components/ui';
+import { stationErrorText } from '@/features/stations/stationErrors';
 import { compareWorkers } from '@/lib/roles';
 import WarehouseTransferModal, {
     type TransferValues,
@@ -152,6 +153,7 @@ export function useStockActions({ materials, warehouses, canWrite, onMoved }: Op
                     warehouseId={warehouseId}
                     setWarehouseId={setWarehouseId}
                     people={people.data ?? []}
+                    peopleError={people.isError ? stationErrorText(people.error) : null}
                     counterpartyId={counterpartyId}
                     setCounterpartyId={setCounterpartyId}
                     orderId={orderId}

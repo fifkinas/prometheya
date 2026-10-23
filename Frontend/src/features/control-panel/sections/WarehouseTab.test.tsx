@@ -234,6 +234,25 @@ describe('«Видати» and «Повернення» — who took it, who bro
         );
     });
 
+    it('a return says why nobody can be picked when the list of people failed', async () => {
+        vi.mocked(directorApi.getWarehousePeople).mockRejectedValue(
+            new Error("Немає зв'язку із сервером."),
+        );
+        const user = userEvent.setup();
+        renderTab();
+
+        const dialog = await press('Повернення');
+        await user.type(within(dialog).getByLabelText(/Кількість/), '2');
+
+        expect(
+            await within(dialog).findByText(
+                "Список людей не завантажився (Немає зв'язку із сервером) — закрийте вікно й відкрийте знову",
+            ),
+        ).toBeInTheDocument();
+        expect(within(dialog).queryByText('Оберіть, хто повертає')).not.toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: 'Підтвердити' })).toBeDisabled();
+    });
+
     it('a refused movement keeps the form open with the server sentence', async () => {
         vi.mocked(directorApi.addTransaction).mockRejectedValue(
             new Error('Недостатньо на «Склад 1»: залишок 100 м, потрібно 500'),

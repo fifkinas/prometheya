@@ -68,6 +68,33 @@ def test_every_unique_index_and_refusing_key_has_a_ukrainian_message():
     assert not untranslated, "these would reach the user as a 500: " + ", ".join(untranslated)
 
 
+WAREHOUSE_TABLES = ("warehouses", "material_stocks", "material_transactions")
+
+
+def test_every_key_of_the_warehouse_tables_has_a_ukrainian_message():
+    """
+    The warehouse's tables go one step further: every named key, CASCADE and
+    SET NULL included («Ж-4a» review, 23.10.2026).
+
+    The rule above leaves those keys out because they never refuse a delete.
+    They do refuse an INSERT naming a row deleted after the service resolved
+    it — a card archived and deleted between `_person()` and the ledger row —
+    and on the warehouse that INSERT is a movement somebody is standing at the
+    shelf waiting for. Not schema-wide yet: the other tables' keys are the
+    route's to catch, as the rule above says.
+    """
+    named = {
+        constraint.name
+        for name in WAREHOUSE_TABLES
+        for constraint in Base.metadata.tables[name].constraints
+        if isinstance(constraint, ForeignKeyConstraint) and constraint.name
+    }
+
+    assert named, "the warehouse tables lost their named keys"
+    untranslated = sorted(named - set(CONSTRAINT_MESSAGES))
+    assert not untranslated, "these would reach the user as a 500: " + ", ".join(untranslated)
+
+
 async def test_warehouse_quantities_stay_json_numbers(db, client, make_worker, auth_cookie):
     """
     The ledger is Decimal in the backend and must remain a number on the wire.

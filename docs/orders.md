@@ -316,7 +316,9 @@ writer's balance test never refuses it, and its comment names the
 rest («списано 1 з 4 шт — на складі 1»); the scan answer carries
 `stock_shortage`, and every station draws it under the result line («Склад не
 віддав усього: …»). The scan is never refused for it: the pack exists, and the
-warehouse book being wrong is the news.
+warehouse book being wrong is the news. Nor is it refused when no warehouse is
+the default (`uq_warehouses_default` allows none, though no route unsets it):
+nothing is written off, and the log says «основний склад не визначено».
 
 **The book steps aside.** While the switch is on, `_charge_shift_for_output`
 charges nothing and writes one journal line per submit that carries output
