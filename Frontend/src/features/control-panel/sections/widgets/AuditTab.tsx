@@ -46,6 +46,8 @@ const TAB_ACTIONS: Record<Exclude<TabId, 'all'>, readonly string[]> = {
         'Стелс',
         'Профіль',
         'Розподіл',
+        // «И-5b»: the shared accesses and the leavers' checklists.
+        'Доступи',
     ],
     attendance: ['Явка', 'Табель'],
     production: [

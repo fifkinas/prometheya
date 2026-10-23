@@ -17,6 +17,7 @@ import pytest
 
 from core.role_registry import (
     BUILTIN_ROLES,
+    OWNERS_ONLY_PERMISSIONS,
     PROGRAMMER_ONLY_PERMISSIONS,
     SUPERVISOR_RANK,
     UNORDERED_ROLE,
@@ -224,6 +225,10 @@ def test_every_bundle_of_rank_five_and_up_holds_every_right_but_the_programmers_
     `Permission` member except `PROGRAMMER_ONLY_PERMISSIONS`, so a right
     seeded to the director tomorrow and forgotten on the shift lead fails
     here, and so does one forgotten on both.
+
+    One written exception since 23.10.2026 («И-5b», decision 8): the shift
+    lead holds everything but `OWNERS_ONLY_PERMISSIONS` as well — the
+    registry «Доступи» is the director's and the programmer's.
     """
     everything = set(Permission)
     expected = everything - set(PROGRAMMER_ONLY_PERMISSIONS)
@@ -234,8 +239,23 @@ def test_every_bundle_of_rank_five_and_up_holds_every_right_but_the_programmers_
     for code, record in supervisors.items():
         if code == "programmer":
             continue
-        missing = expected - set(record.permissions)
+        wanted = expected - set(OWNERS_ONLY_PERMISSIONS) if code == "shift_lead" else expected
+        missing = wanted - set(record.permissions)
         assert not missing, (code, sorted(p.value for p in missing))
+
+
+def test_the_registry_of_accesses_is_the_two_owners_and_not_the_shift_lead():
+    """«И-5b», decision 8: MANAGE_ACCESSES sits on «Директор» and «Програміст»
+    only. The shift lead's MANAGE_SYSTEM is not the door to the map of the
+    plant's keys, and no bundle below rank 6 carries it either."""
+    holders = {
+        code
+        for code, record in BUILTIN_ROLES.items()
+        if Permission.MANAGE_ACCESSES in record.permissions
+    }
+    assert holders == {"super_admin", "programmer"}
+    assert set(OWNERS_ONLY_PERMISSIONS) == {Permission.MANAGE_ACCESSES}
+    assert Permission.MANAGE_ACCESSES not in BUILTIN_ROLES["shift_lead"].permissions
 
 
 def test_the_two_owners_hold_everything_but_the_named_exceptions():

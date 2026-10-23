@@ -1427,7 +1427,7 @@ class WorkerJournalEntry(Base):
         # future writer can land on without lying more specifically.
         CheckConstraint(
             "action_type IN ('registration', 'post', 'rights', 'archive', "
-            "'payout', 'profile', 'other')",
+            "'payout', 'profile', 'access', 'other')",
             name="ck_worker_journal_action",
         ),
     )
@@ -5621,5 +5621,222 @@ class WorkBreak(Base):
         CheckConstraint("days_mask BETWEEN 1 AND 127", name="ck_work_breaks_days"),
         CheckConstraint(
             "retired_on IS NULL OR retired_on >= valid_from", name="ck_work_breaks_retired"
+        ),
+    )
+
+
+# --------------------------------------------------------------------------
+# «Доступи та офбординг» («И-5b», migration e3b7c9d2a614)
+# --------------------------------------------------------------------------
+
+
+class SharedAccess(Base):
+    """One shared credential the plant has: a mailbox, a cabinet, a device, a key.
+
+    The registry «Доступи» (decision 5, 23.10.2026). The ERP stores what a
+    credential IS — its name, its kind, how it is closed to a leaver, who
+    answers for it and the vault item it lives in — and never the secret
+    itself: there is no column a password, token or key could be typed into.
+
+    `owner_worker_id` is NOT NULL on purpose. The incident runbook's table had
+    «-» in the holder column for most rows, and «a credential with no named
+    holder is the one nobody rotates»; the schema now refuses that row.
+    `rotation` says what closing it to a leaver means: `manual` — somebody
+    changes the password; `api_google` — the Workspace API can («И-5c»);
+    `retrieve` — a physical key or a device is taken back, not rotated. Never
+    deleted («Ш»): `is_active` switches one off.
+    """
+
+    __tablename__ = "shared_accesses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    rotation: Mapped[str] = mapped_column(String(20), nullable=False)
+    owner_worker_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workers.id", name="fk_shared_accesses_owner"), nullable=False
+    )
+    # The item's name in the vault — where the secret lives, never the secret.
+    vault_item_hint: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    last_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=sa_text("true"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_shared_accesses_name"),
+        CheckConstraint("btrim(name) <> ''", name="ck_shared_accesses_name_not_blank"),
+        CheckConstraint(
+            "kind IN ('mailbox', 'service', 'device', 'key', 'site_account')",
+            name="ck_shared_accesses_kind",
+        ),
+        CheckConstraint(
+            "rotation IN ('api_google', 'manual', 'retrieve')",
+            name="ck_shared_accesses_rotation",
+        ),
+    )
+
+
+class SharedAccessHolder(Base):
+    """One person holding one shared credential, from a moment until a moment.
+
+    Open while `revoked_at` is NULL; at most one open row per person per access
+    (`uq_shared_access_holder_open`). Closed, never deleted: «Закрити тримача»
+    on the card, or the offboarding step for that access being completed.
+    """
+
+    __tablename__ = "shared_access_holders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    access_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("shared_accesses.id", name="fk_shared_access_holders_access"),
+        nullable=False,
+    )
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_shared_access_holders_worker"),
+        nullable=False,
+    )
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    granted_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_shared_access_holders_granted_by"),
+        nullable=True,
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "revoked_at IS NULL OR revoked_at >= granted_at",
+            name="ck_shared_access_holders_span",
+        ),
+        Index(
+            "uq_shared_access_holder_open",
+            "access_id",
+            "worker_id",
+            unique=True,
+            postgresql_where=sa_text("revoked_at IS NULL"),
+        ),
+        # What one person holds right now: the archive hook's question.
+        Index(
+            "ix_shared_access_holders_worker_open",
+            "worker_id",
+            postgresql_where=sa_text("revoked_at IS NULL"),
+        ),
+    )
+
+
+class Offboarding(Base):
+    """The checklist archiving one person left behind (decision 6).
+
+    Written by `admin_archive.archive` in the archive's own transaction when the
+    reason is `dismissed` or `internship_failed` — never for a duplicate card.
+    `open` until every step is done or skipped; `cancelled` when the person is
+    restored from the archive («скасовано — повернувся»). One open checklist per
+    person at most (`uq_offboardings_open`). Never deleted («Ш»).
+    """
+
+    __tablename__ = "offboardings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workers.id", name="fk_offboardings_worker"), nullable=False
+    )
+    archived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="open", server_default="open"
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'done', 'cancelled')", name="ck_offboardings_status"),
+        CheckConstraint("(status = 'open') = (closed_at IS NULL)", name="ck_offboardings_closed"),
+        Index(
+            "uq_offboardings_open",
+            "worker_id",
+            unique=True,
+            postgresql_where=sa_text("status = 'open'"),
+        ),
+    )
+
+
+class OffboardingStep(Base):
+    """One line of a checklist: something to close, and the proof it was closed.
+
+    `kind` names what the line is about. The in-app ones the archive already
+    did (`sessions`, `badge`, `seat`) are written done with the archive's own
+    time; `hik` is the door, open until the sync reads it revoked; `access` is
+    one per shared credential the person held («Змінити пароль: …» due in 24 h,
+    «Забрати: …» in 7 days for a `retrieve` one) and closes the holder row when
+    completed; `vault` and `drive` are the two management steps.
+
+    Completed by its assignee or by a MANAGE_ACCESSES holder: `done`, or
+    `skipped` with a reason (`ck_offboarding_step_skip_note`). Never deleted.
+    """
+
+    __tablename__ = "offboarding_steps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    offboarding_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("offboardings.id", name="fk_offboarding_steps_offboarding"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    access_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("shared_accesses.id", name="fk_offboarding_steps_access"),
+        nullable=True,
+    )
+    assignee_worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_offboarding_steps_assignee"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(
+        String(12), nullable=False, default="open", server_default="open"
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    done_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_offboarding_steps_done_by"),
+        nullable=True,
+    )
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('sessions', 'badge', 'seat', 'hik', 'access', 'vault', 'drive')",
+            name="ck_offboarding_steps_kind",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'done', 'skipped')", name="ck_offboarding_steps_status"
+        ),
+        CheckConstraint(
+            "status <> 'skipped' OR (note IS NOT NULL AND btrim(note) <> '')",
+            name="ck_offboarding_step_skip_note",
+        ),
+        CheckConstraint("(status = 'open') = (done_at IS NULL)", name="ck_offboarding_steps_done"),
+        CheckConstraint(
+            "(kind = 'access') = (access_id IS NOT NULL)", name="ck_offboarding_steps_access"
+        ),
+        Index("ix_offboarding_steps_offboarding", "offboarding_id"),
+        # The 09:00 reminder reads the open steps by their due time.
+        Index(
+            "ix_offboarding_steps_open_due",
+            "due_at",
+            postgresql_where=sa_text("status = 'open'"),
         ),
     )

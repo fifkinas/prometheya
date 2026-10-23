@@ -29,6 +29,8 @@ const TYPE_LABELS: Record<string, string> = {
     archive: 'Архів',
     payout: 'Оплата',
     profile: 'Профіль',
+    // «И-5b»: the registry's lines, sent only to a reader with `manage_accesses`.
+    access: 'Доступи',
     other: OTHER,
 };
 

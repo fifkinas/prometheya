@@ -1796,8 +1796,15 @@ async def get_worker_journal(
     and a nonexistent worker look the same here, and the tab only ever opens
     from a card that exists.
     """
-    include_sensitive = Permission.EXPORT_SALARY in permissions_for(current_user)
-    data = await worker_journal.worker_journal(db, worker_id, include_sensitive=include_sensitive)
+    held = permissions_for(current_user)
+    # «И-5b»: the «Доступи» lines name the plant's shared credentials, which
+    # are MANAGE_ACCESSES's to read, not VIEW_ALL_LOGS's.
+    data = await worker_journal.worker_journal(
+        db,
+        worker_id,
+        include_sensitive=Permission.EXPORT_SALARY in held,
+        include_accesses=Permission.MANAGE_ACCESSES in held,
+    )
     return {"status": "success", "data": data}
 
 

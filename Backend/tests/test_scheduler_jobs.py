@@ -113,3 +113,11 @@ def test_the_panels_sealed_copies_are_swept_every_five_minutes(registered):
     assert jobs[0].func.__name__ == "sweep_sealed_copies_job"
     assert isinstance(jobs[0].trigger, IntervalTrigger)
     assert jobs[0].trigger.interval.total_seconds() == 300
+
+
+def test_the_offboarding_reminder_runs_at_nine(registered):
+    """«И-5b», decision 7: one morning pass over the leavers' overdue steps."""
+    jobs = registered.get("Нагадування про офбординг", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "remind_overdue"
+    assert _at(jobs[0]) == ("9", "0")

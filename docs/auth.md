@@ -1145,6 +1145,32 @@ write: `POST /production/station/{code}/tablet` (the beat, limited per device id
 and `POST /production/station/{code}/tablet/commands/{id}/ack` (404 unless that
 command was given to that device). `tests/test_station_tablets.py`.
 
+**`MANAGE_ACCESSES` — «Доступи та офбординг», the director's and the
+programmer's only («И-5b», 23.10.2026).** The registry of the plant's shared
+credentials — every common mailbox, supplier cabinet, device and key, the person
+who answers for it and the people who hold it — and the offboarding lists that
+archiving a person leaves. Seeded by `e3b7c9d2a614` to `super_admin` and
+`programmer` and nobody else, and listed in `OWNERS_ONLY_PERMISSIONS`
+(`core/role_registry.py`): the shift lead's `MANAGE_SYSTEM` opens «Система» but
+not the map of who can open what, so his shape is the director's minus exactly
+this right (`tests/test_org_chart_roles.py`, the harness's bundle check). It
+requires `ACCESS_CONTROL_PANEL` and `MANAGE_SYSTEM`, because the card is drawn on
+that tab. Every route under `/api/v1/accesses` is
+`RequirePermission(MANAGE_ACCESSES)` — the registry, «Додати доступ», «Додати
+тримача», «Закрити тримача», «Відмічено: пароль змінено», the open lists — with
+two exceptions on `get_current_user`: `POST /accesses/steps/{id}/done` and
+`/skip` admit the step's own assignee too (anybody else without the right is
+403), and `GET /accesses/offboardings/worker/{id}` answers everybody, filtered
+to the steps the reader may act on — the whole list for the right, the reader's
+own steps otherwise, an empty list for a stranger — so the archived card can
+ask without a 403. The tables carry names, kinds, holders, dates and the name
+of the vault item, never a password, token or key; the test suite reads the
+columns to prove it. Every write is a journal row under «Доступи»; the person
+journal shows those rows only to a reader holding the right. Holders and owners
+are people, resolved through the viewer-aware helper, so a stealth account is
+masked below the stealth gate exactly as in the warehouse rows («Ж-4a»).
+`tests/test_accesses.py`.
+
 **A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
 two rights above decide which sections a person *may* open; the list decides
 which of those a bundle's panel *draws*. NULL is «every section the rights
@@ -1524,6 +1550,8 @@ The asymmetry is deliberate: the doors say nothing, the cookie says everything. 
 
 **`restore_worker` un-revokes nothing, and should not.** Coming back means logging in again — one QR scan for a worker, the ordinary password plus Telegram for a manager. `tests/test_archived_access.py`.
 
+**Archiving also leaves a list of what is outside the site («И-5b», 23.10.2026).** Everything above closes the site; the shared mailbox the person knew the password of stays open until somebody changes it. `archive()` with the reason `dismissed` or `internship_failed` (never `duplicate` — nobody left) opens one `offboardings` row in the same transaction: the acts it has just done written as done steps with their time (sessions ended, badge revoked, seat freed — the proof), the Hik door as an open step the 09:00 job closes once the door's own state is settled, one open step per shared access the person holds in «Доступи» («Змінити пароль: …», due in 24 hours; a key or a device «Забрати: …», 7 days) assigned to that access's responsible person — or to the person pressing «Архівувати» when the responsible one is the leaver or is archived — and, for a management leaver who held anything, «Прибрати з організації у сховищі паролів» and «Відкликати доступи до папок Google Диска». A step is done or skipped (skipping takes a reason, `ck_offboarding_step_skip_note`); completing a password or retrieve step closes the holder row it was about; the last step closes the list. A failed trainee's list never says «архів». `restore_worker` cancels an open list («скасовано — повернувся»); nothing in it is deleted (Ш). `services/offboarding.py`, `tests/test_accesses.py`.
+
 ### Changing a payroll number ends the sessions it named
 
 Finding M-1 of the same audit. The number is the cookie's `sub`, so `update_worker_profile` changing `unique_code` killed every cookie the person held whether or not anybody said so. What they experienced was 401 on every request mid-shift while the device list went on calling the session live; what the person who made the edit saw was a successful save.
@@ -1845,6 +1873,7 @@ the resolve test is there so the column cannot rot again.
 | `password_window` | Вікно для пароля відкрито | important | — | **no** | `admin_roles.reopen_first_password_window` |
 | `account_relinked` | Акаунт прив'язано до іншого чату | important | — | **no** | `auth_bot._link_and_congratulate` |
 | `security_admin_change` | Нова влада в системі | important | `VIEW_ACTION_LOGS`, rank ≥ 5 only (`offered_from_rank`) | **no** | `power_watch.census`, `power_watch.announce` |
+| `offboarding_due` | Офбординг: прострочені кроки | important | `MANAGE_ACCESSES`; each assignee hears their own overdue steps whatever their right | **no** | `offboarding.send_overdue_reminders` (09:00, «И-5b») |
 | `shift_submitted` | Бригадир здав звіт | routine | `VIEW_ALL_LOGS` | yes | `foreman_service.close_shift_and_notify`, `._notify_other_admins` |
 | `shift_closed_for_you` | Вашу зміну здали за вас | important | — | **no** | `foreman_service.close_shift_and_notify` |
 | `shift_reopened` | Звіт відкликано після вивантаження | important | `OVERRIDE_ATTENDANCE` | yes | `foreman_service.reopen_shift` |

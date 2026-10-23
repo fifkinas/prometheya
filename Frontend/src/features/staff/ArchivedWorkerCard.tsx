@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { accessesApi } from '@/api/accesses.api';
 import { adminApi } from '@/api/admin.api';
-import { directorKeys } from '@/api/queryKeys';
+import { accessKeys, directorKeys } from '@/api/queryKeys';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Badge, EmptyState, Modal, Skeleton } from '@/components/ui';
 import { employmentLabel } from '@/lib/employment';
 import { systemRoleLabel } from '@/lib/roles';
+import OffboardingSteps from '@/features/staff/OffboardingSteps';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { statusOf, WORKER_STATUS_LABELS, WORKER_STATUS_TONE } from '@/lib/workerStatus';
 
@@ -78,6 +80,13 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
     // branch, where the stamp is always there. The rule is the server's own
     // («К-N16») — this card must not invent a word the list behind it lacks.
     const status = statusOf(data?.archived_at, data?.archive_reason);
+    // «И-5b»: the person's checklist — whole for `manage_accesses`, only the
+    // reader's own steps for anybody else, an empty list (nothing drawn) when
+    // the reader has no part in it. Never a 403, so it is asked for everyone.
+    const offboarding = useQuery({
+        queryKey: accessKeys.worker(workerId),
+        queryFn: () => accessesApi.getWorkerChecklists(workerId),
+    });
 
     return (
         <Modal isOpen onClose={onClose} title={data?.full_name ?? name} size="md">
@@ -163,6 +172,21 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                             </>
                         )}
                     </p>
+
+                    {offboarding.data && offboarding.data.length > 0 && (
+                        <section
+                            aria-labelledby="archived-offboarding"
+                            className="flex flex-col gap-2"
+                        >
+                            <h4
+                                id="archived-offboarding"
+                                className="m-0 text-sm font-semibold text-ink"
+                            >
+                                Офбординг: що закрити після людини
+                            </h4>
+                            <OffboardingSteps checklists={offboarding.data} showPerson={false} />
+                        </section>
+                    )}
                 </div>
             )}
         </Modal>

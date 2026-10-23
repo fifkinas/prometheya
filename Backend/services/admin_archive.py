@@ -36,7 +36,7 @@ from database.models import (
     TraineePromotion,
     Worker,
 )
-from services import hik_card, worker_badges, worker_journal
+from services import hik_card, offboarding, worker_badges, worker_journal
 from services.admin_authority import assert_can_manage, has_supervisor_authority
 from services.employment_dates import not_yet_started
 from services.photo_service import photo_versions
@@ -149,7 +149,8 @@ async def archive(
     name = str(worker.full_name)
     code = str(worker.unique_code)
 
-    worker.archived_at = now_kyiv()
+    archived_at = now_kyiv()
+    worker.archived_at = archived_at
     worker.archived_by_id = actor.id
     worker.archive_reason = reason
     # Archiving is the end of somebody's access, and until this line it was
@@ -161,19 +162,32 @@ async def archive(
     # insisting four phones are still signed in. `get_current_user` refuses
     # `archived_at` outright as the third layer.
     worker.token_version = (worker.token_version or 0) + 1
-    await revoke_all(db, worker.id, "Переведено в архів")
+    sessions = await revoke_all(db, worker.id, "Переведено в архів")
     # Access ends above; the seat ends with it. `_credited_worker` reads the
     # table's open binding and never looks at `archived_at`, so without this
     # line every scan at that table is credited to somebody the plant has
     # parted with, until the 23:50 job closes the floor. `left` is the reason
     # the set already holds for a person's own departure, and that is what this
     # is.
-    await release_for_worker(db, worker.id, reason="left")
+    seat = await release_for_worker(db, worker.id, reason="left")
     # «Т-1»: the badge dies with the access. `authenticate_badge` already
     # refuses an archived person, so this is the record, not the lock: the
     # dossier then reads «бейджа немає» and a return from the archive starts
     # with a new badge, never the one the person walked out with.
-    await worker_badges.revoke_badge(db, worker, None, worker_badges.REASON_ARCHIVED)
+    badge = await worker_badges.revoke_badge(db, worker, None, worker_badges.REASON_ARCHIVED)
+    # «И-5b»: the checklist of what is left to close outside the site, with the
+    # four acts above written into it as done. A person who leaves or did not
+    # pass the trial gets one; a card typed twice is not a person leaving.
+    if reason in (DISMISSED, INTERNSHIP_FAILED):
+        await offboarding.open_checklist(
+            db,
+            worker,
+            actor=actor,
+            archived_at=archived_at,
+            sessions=sessions,
+            badge=badge,
+            seat=seat,
+        )
 
     closed = await _close_open_promotion(db, worker, actor)
 
@@ -442,6 +456,9 @@ async def restore_worker(db: AsyncSession, worker_id: int, current_user: Worker)
     else:
         restored = f"Повернено з архіву '{name}' (№{code})"
         log_action, journal_action = "Архів", "archive"
+
+    # «И-5b»: the checklist the archive opened is not asked for any more.
+    await offboarding.cancel_on_restore(db, worker, actor=current_user)
 
     db.add(
         AdminActionLog(

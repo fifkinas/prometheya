@@ -647,7 +647,7 @@ class TestViewAsOther:
         nothing was inserted in front of it»: every right added since is behind
         it, each where the day it was added put it.
         """
-        assert list(Permission)[-9:] == [
+        assert list(Permission)[-10:] == [
             Permission.VIEW_AS_OTHER,
             Permission.ERASE_LABELS,
             Permission.ASSIGN_TRADE_POSTS,
@@ -657,6 +657,8 @@ class TestViewAsOther:
             Permission.ASSIGN_EXTERNAL_POSTS,
             Permission.LEAD_EVERYONE,
             Permission.LEAD_OUTSIDE_TRADES,
+            # «И-5b», 23.10.2026.
+            Permission.MANAGE_ACCESSES,
         ]
 
     async def test_only_the_bundles_of_rank_five_and_up_hold_it(self, db):

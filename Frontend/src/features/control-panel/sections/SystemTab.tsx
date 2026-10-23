@@ -1,4 +1,5 @@
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
+import AccessesCard from '@/features/control-panel/sections/system/AccessesCard';
 import BackupPanel from '@/features/control-panel/sections/system/BackupPanel';
 import HikConnectPanel from '@/features/control-panel/sections/system/HikConnectPanel';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
@@ -37,17 +38,31 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * stand right after the server's load; the tablet password stays last, after
  * the breaks, as device administration was last on the printers tab too.
  *
+ * «Доступи та офбординг» («И-5b», 23.10.2026) is drawn for `manage_accesses`
+ * alone — «Директор» and «Програміст», not the shift lead whose
+ * `manage_system` opens this tab — right after the copies, since both are
+ * about what the plant would lose. Below the right one line names who keeps
+ * the registry, as «Зберігання даних» does, instead of a card that answers 403.
+ *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
  */
 interface SystemTabProps {
     viewerRole: string;
     viewerRank: number | null | undefined;
+    /** `manage_accesses`, from the viewer's permissions (view-as reads the viewed person's). */
+    canManageAccesses?: boolean;
 }
 
 const RETENTION_DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
+const ACCESSES_DOOR_LINE =
+    'Реєстр спільних доступів і списки офбордингу веде директор і програміст';
 
-export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
+export default function SystemTab({
+    viewerRole,
+    viewerRank,
+    canManageAccesses = false,
+}: SystemTabProps) {
     const rank = rankOf(viewerRank, viewerRole);
     const mayKeep = rank >= SUPERVISOR_RANK;
     return (
@@ -59,6 +74,15 @@ export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
                 <CardBoundary name="Резервна копія">
                     <BackupPanel />
                 </CardBoundary>
+            )}
+            {canManageAccesses ? (
+                <CardBoundary name="Доступи та офбординг">
+                    <AccessesCard />
+                </CardBoundary>
+            ) : (
+                <p className="rounded-lg border border-line px-4 py-3 text-sm text-ink-muted">
+                    {ACCESSES_DOOR_LINE}
+                </p>
             )}
             {mayKeep ? (
                 <CardBoundary name="Зберігання даних">

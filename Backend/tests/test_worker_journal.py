@@ -252,7 +252,9 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(db, person.id, include_sensitive=True)
+        rows = await worker_journal.worker_journal(
+            db, person.id, include_sensitive=True, include_accesses=True
+        )
 
         assert [row["kind"] for row in rows] == ["journal", "attendance"]
         assert rows[0]["action_type"] == "payout"
@@ -276,7 +278,12 @@ class TestTheMergedRead:
         )
         await db.flush()
 
-        assert await worker_journal.worker_journal(db, person.id, include_sensitive=True) == []
+        assert (
+            await worker_journal.worker_journal(
+                db, person.id, include_sensitive=True, include_accesses=True
+            )
+            == []
+        )
 
 
 # --- kept for all time («Ш-1») ----------------------------------------------
@@ -315,7 +322,14 @@ class TestKeptForAllTime:
         await db.flush()
 
         assert [row.details for row in await lines_for(db, person.id)] == ["Старий запис"]
-        assert len(await worker_journal.worker_journal(db, person.id, include_sensitive=True)) == 2
+        assert (
+            len(
+                await worker_journal.worker_journal(
+                    db, person.id, include_sensitive=True, include_accesses=True
+                )
+            )
+            == 2
+        )
 
     async def test_no_scheduled_job_reaches_either_table(self):
         """The scheduler registers nothing from this module."""
@@ -856,7 +870,9 @@ class TestTheAttendanceCardShowsOneDay:
         )
         await db.flush()
 
-        rows = await worker_journal.worker_journal(db, person.id, include_sensitive=True)
+        rows = await worker_journal.worker_journal(
+            db, person.id, include_sensitive=True, include_accesses=True
+        )
 
         assert [row["kind"] for row in rows] == ["attendance"]
         assert rows[0]["details"] == "скинув явку"

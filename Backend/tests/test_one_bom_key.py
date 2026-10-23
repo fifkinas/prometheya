@@ -8,7 +8,7 @@ string. Pinned here: the schema holds one key and says so in Ukrainian; the
 warehouse's `/specs` takes a card id, refuses one that names no card, writes
 one line per (card, material) and shows the card's current name. The
 migration's repair and refusal are rehearsed by
-`scripts/check_migration_repairs.py` ([31/59] and [58/59]); the book after a
+`scripts/check_migration_repairs.py` ([31/60] and [58/60]); the book after a
 rename by `test_auto_spend.py`.
 """
 

@@ -36,7 +36,16 @@ from database.models import AttendanceHistory, WorkerJournalEntry
 
 # The vocabulary of ck_worker_journal_action, importable so a writer that
 # invents a code fails a test rather than a director's save.
-JOURNAL_ACTION_TYPES = ("registration", "post", "rights", "archive", "payout", "profile", "other")
+JOURNAL_ACTION_TYPES = (
+    "registration",
+    "post",
+    "rights",
+    "archive",
+    "payout",
+    "profile",
+    "access",
+    "other",
+)
 
 # One screen of lines, the newest. Both tables are kept for all time since
 # «Ш-1» (16.10.2026), so this is the guard against growth (invariant 20): a
@@ -63,6 +72,13 @@ JOURNAL_READ_LIMIT = 200
 # telephone number landed as «post» — readable by the very foreman the number is
 # withheld from. It now writes up to two rows, one per audience.
 SENSITIVE_ACTION_TYPES = ("payout", "registration", "profile")
+
+# «И-5b» (23.10.2026): the lines «Доступи» writes — which shared mailbox,
+# cabinet or key a person held, and what was closed when they left. The
+# registry is MANAGE_ACCESSES's alone (decision 8), and VIEW_ALL_LOGS, the
+# foreman's key to this tab, must not become a second door to it, so a reader
+# without that right never receives these lines.
+ACCESS_ACTION_TYPES = ("access",)
 
 
 def record(
@@ -92,7 +108,7 @@ def record(
 
 
 async def worker_journal(
-    db: AsyncSession, worker_id: int, *, include_sensitive: bool
+    db: AsyncSession, worker_id: int, *, include_sensitive: bool, include_accesses: bool
 ) -> list[dict[str, Any]]:
     """One person's journal, merged with their attendance history, newest first.
 
@@ -109,11 +125,18 @@ async def worker_journal(
     a reader's rights are not a thing this module can guess, and a forgotten
     argument must fail here rather than quietly hand a foreman the pay lines.
     Dropped in SQL, so the limit counts the rows that will actually be shown.
+
+    `include_accesses` is the same answer for MANAGE_ACCESSES and the
+    `ACCESS_ACTION_TYPES` rows («И-5b»), and has no default for the same reason.
     """
     entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)
     if not include_sensitive:
         entries_query = entries_query.where(
             WorkerJournalEntry.action_type.notin_(SENSITIVE_ACTION_TYPES)
+        )
+    if not include_accesses:
+        entries_query = entries_query.where(
+            WorkerJournalEntry.action_type.notin_(ACCESS_ACTION_TYPES)
         )
     entries = (
         (

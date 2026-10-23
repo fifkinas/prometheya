@@ -269,6 +269,14 @@ class Permission(str, Enum):
     # each time, never from a list, so a «Старший різноробочий» created on the
     # card takes the handymen out of this reach without a deploy.
     LEAD_OUTSIDE_TRADES = "lead_outside_trades"
+    # «Доступи та офбординг» («И-5b», 23.10.2026): the registry of the plant's
+    # shared credentials -- which mailbox, cabinet, device or key exists, who
+    # answers for it and who holds it -- and the checklist that archiving a
+    # person leaves behind. Names, kinds, holders and dates only, never a
+    # secret value. Seeded to «Директор» and «Програміст» and to nobody else:
+    # the shift lead's equal-rights rule («Х-1») stops at the map of the
+    # plant's keys (`OWNERS_ONLY_PERMISSIONS`).
+    MANAGE_ACCESSES = "manage_accesses"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -325,6 +333,7 @@ PERMISSION_LABELS = {
     Permission.LEAD_OUTSIDE_TRADES: (
         "Веде всіх поза ділянками старших: різноробочі, фідери й посади без старшого"
     ),
+    Permission.MANAGE_ACCESSES: "Веде реєстр спільних доступів і офбординг",
 }
 
 
@@ -427,6 +436,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             # beside the payroll one.
             Permission.DOWNLOAD_EXCEL,
             Permission.MANAGE_SYSTEM,
+            # «И-5b»: a card on «Система», so it follows the tab it is drawn on.
+            Permission.MANAGE_ACCESSES,
             Permission.MANAGE_PRINTERS,
             Permission.MANAGE_DEVICES,
             Permission.VIEW_ACTION_LOGS,
@@ -494,6 +505,8 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.MANAGE_PRINTERS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_DEVICES: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.VIEW_ACTION_LOGS: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_ALL_LOGS),
+    # The card «Доступи та офбординг» is drawn on «Система».
+    Permission.MANAGE_ACCESSES: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
 }
 
 # A requirement that holds back one part of what a right opens, not all of it:

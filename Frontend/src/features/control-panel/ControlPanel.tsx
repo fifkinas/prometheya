@@ -467,7 +467,11 @@ export default function ControlPanel() {
                 <AudioTab />
             </TabPanel>
             <TabPanel nested id="system" active={activeTab}>
-                <SystemTab viewerRole={role || ''} viewerRank={viewerRank} />
+                <SystemTab
+                    viewerRole={role || ''}
+                    viewerRank={viewerRank}
+                    canManageAccesses={permissions.includes('manage_accesses')}
+                />
             </TabPanel>
             <TabPanel nested id="changes" active={activeTab}>
                 <ChangesTab />

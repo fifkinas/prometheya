@@ -609,6 +609,22 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="model_worker._tell_the_uploader",
         audience_note="the person who uploaded, and nobody else",
     ),
+    # «И-5b» (decision 7, 23.10.2026): a leaver's shared password not changed
+    # or a key not taken back by its due time. Important and not mutable: the
+    # message is the only thing between a closed checklist and an open
+    # mailbox, and silence here reads exactly like «all closed».
+    NotificationKind(
+        code="offboarding_due",
+        label_uk="Офбординг: прострочені кроки",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_ACCESSES,
+        mutable=False,
+        sent_by="offboarding.send_overdue_reminders",
+        audience_note=(
+            "each assignee of an overdue step (their own steps), and a summary to every "
+            "MANAGE_ACCESSES holder"
+        ),
+    ),
 )
 
 KINDS_BY_CODE: dict[str, NotificationKind] = {k.code: k for k in NOTIFICATION_KINDS}

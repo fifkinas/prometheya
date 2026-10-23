@@ -39,6 +39,7 @@ from services.export_job import (
 from services.heartbeat import pulse
 from services.hik_sync import run_scheduled as run_hik_reconcile
 from services.idle_watch import notify_idle_workers
+from services.offboarding import remind_overdue as remind_overdue_offboarding
 from services.presence import nightly_recompute as run_presence_recompute
 from services.production_service import close_open_bindings
 from services.retention_job import apply_retention_windows
@@ -210,6 +211,13 @@ def start_scheduler():
     )
     scheduler.add_job(
         job_guard("Прогноз запасів")(analyze_stock_and_predict), CronTrigger(hour=8, minute=45)
+    )
+    # «И-5b» (decision 7): the leavers' overdue steps, once a morning — the
+    # settled Hik doors closed first, then one message per assignee and one
+    # summary to whoever holds MANAGE_ACCESSES. 09:00 was a free minute.
+    scheduler.add_job(
+        job_guard("Нагадування про офбординг")(remind_overdue_offboarding),
+        CronTrigger(hour=9, minute=0),
     )
     # A pulse out of the plant, once a minute. Everything else here reports a
     # failure it can see; this one exists for the failures nobody inside can

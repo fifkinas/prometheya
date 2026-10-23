@@ -153,7 +153,7 @@ def no_outbound_telegram(request, monkeypatch):
 
     monkeypatch.setattr(tg, "send_message", swallow)
     # Modules that imported the name directly hold their own reference.
-    for module_name in ("services.scheduler_service",):
+    for module_name in ("services.scheduler_service", "services.offboarding"):
         module = __import__(module_name, fromlist=["send_message"])
         if hasattr(module, "send_message"):
             monkeypatch.setattr(module, "send_message", swallow)

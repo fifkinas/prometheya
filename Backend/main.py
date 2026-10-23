@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from api.routers import (
+    accesses,
     admin,
     audio,
     auth,
@@ -756,6 +757,47 @@ CONSTRAINT_MESSAGES = {
     "ck_material_transactions_transfer_group": (
         "Переміщення записується двома рядками з одним номером — запишіть його ще раз"
     ),
+    # «И-5b» (23.10.2026): the registry «Доступи» and the leaver's checklist.
+    # Only `services/shared_accesses.py` and `services/offboarding.py` write them.
+    "uq_shared_accesses_name": "Доступ з такою назвою вже є",
+    "ck_shared_accesses_name_not_blank": "Назва доступу не може бути порожньою",
+    "ck_shared_accesses_kind": (
+        "Вид доступу — пошта, сервіс, пристрій, ключ або обліковий запис на сайті"
+    ),
+    "ck_shared_accesses_rotation": (
+        "Як закривати доступ — через Google, вручну змінити пароль або забрати"
+    ),
+    "fk_shared_accesses_owner": (
+        "Назвіть відповідального за цей доступ — оновіть список людей і оберіть його ще раз"
+    ),
+    "uq_shared_access_holder_open": "Ця людина вже тримає цей доступ",
+    "ck_shared_access_holders_span": "Тримача не можна закрити раніше, ніж йому дали доступ",
+    "fk_shared_access_holders_access": "Доступ не знайдено — оновіть сторінку і повторіть",
+    "fk_shared_access_holders_worker": (
+        "Людину, якій дають доступ, не знайдено — оновіть список і оберіть її ще раз"
+    ),
+    "fk_shared_access_holders_granted_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і повторіть"
+    ),
+    "ck_offboardings_status": "Список офбордингу буває відкритим, закритим або скасованим",
+    "ck_offboardings_closed": "Закритий список офбордингу має час закриття, відкритий — ні",
+    "uq_offboardings_open": "У цієї людини вже є відкритий список офбордингу",
+    "fk_offboardings_worker": (
+        "Людина має список офбордингу — людей не видаляють, архівуйте з причиною"
+    ),
+    "ck_offboarding_steps_kind": "Невідомий вид кроку офбордингу",
+    "ck_offboarding_steps_status": "Крок буває відкритим, виконаним або пропущеним",
+    "ck_offboarding_step_skip_note": "Поясніть, чому крок пропущено",
+    "ck_offboarding_steps_done": "Закритий крок має час виконання, відкритий — ні",
+    "ck_offboarding_steps_access": "Крок про доступ має назвати доступ, інші кроки — ні",
+    "fk_offboarding_steps_offboarding": (
+        "Список офбордингу не знайдено — оновіть сторінку і повторіть"
+    ),
+    "fk_offboarding_steps_access": "Доступ не знайдено — оновіть сторінку і повторіть",
+    "fk_offboarding_steps_assignee": (
+        "Відповідального за крок не знайдено — оновіть сторінку і повторіть"
+    ),
+    "fk_offboarding_steps_done_by": "Вашу картку не знайдено — увійдіть ще раз і повторіть",
     # «M2-27» (23.10.2026): the rule above made schema-wide. The keys below are
     # CASCADE or SET NULL, so they never refuse a delete; each refuses an
     # INSERT naming a row deleted between the service's lookup and the write,
@@ -1044,6 +1086,9 @@ app.include_router(hik.router)
 # unauthenticated POST) and the plant's breaks under /api/v1/director/work-breaks.
 app.include_router(door_events.router)
 app.include_router(door_events.breaks_router)
+# «И-5b»: «Доступи та офбординг» on «Система» -- the registry of shared
+# credentials and the leaver's checklist, under /api/v1/accesses.
+app.include_router(accesses.router)
 
 
 @app.get("/")

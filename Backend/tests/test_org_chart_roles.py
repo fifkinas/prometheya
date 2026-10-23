@@ -349,13 +349,18 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     `lead_outside_trades`, the two rights the roster reads instead of
     VIEW_ALL_LOGS. Both reach every bundle of rank 5 and up by the rule
     `test_permissions.py` asserts over the whole enum.
+
+    Thirty-one since 23.10.2026 («И-5b»): `manage_accesses`, the registry
+    «Доступи» and the leaver's checklist — this bundle and «Програміст», and,
+    alone among the rights since «Х-1», not «Керівник зміни»
+    (`OWNERS_ONLY_PERMISSIONS`).
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 30
+    assert len(director.permissions) == 31
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 

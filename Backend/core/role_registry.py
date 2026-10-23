@@ -155,6 +155,14 @@ PROGRAMMER_ONLY_PERMISSIONS: tuple[Permission, ...] = (
     Permission.ASSIGN_EXTERNAL_POSTS,
 )
 
+# The one right the two owners hold and the shift lead does not («И-5b»,
+# decision 8, 23.10.2026): the registry «Доступи» is the map of the plant's
+# keys — which mailbox, cabinet or key exists and who holds it — and the shift
+# lead's MANAGE_SYSTEM was ruled not to be the door to it. The rank-5 rule in
+# `test_permissions.py` reads «every right but PROGRAMMER_ONLY_PERMISSIONS and
+# these» for «Керівник зміни»; «Директор» and «Програміст» hold it.
+OWNERS_ONLY_PERMISSIONS: tuple[Permission, ...] = (Permission.MANAGE_ACCESSES,)
+
 # From here up a person runs at least a brigade; «Старший» (rank 1) and
 # «Працівник» (rank 0) sit below it. The owner, 12.09.2026: a senior solderer
 # or a senior welder must not be able to switch off an announcement from
@@ -276,6 +284,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # VIEW_ALL_LOGS. Rank 5 and up hold both, by the rule above.
             Permission.LEAD_EVERYONE,
             Permission.LEAD_OUTSIDE_TRADES,
+            # 23.10.2026, «И-5b»: the registry «Доступи» and the offboarding
+            # checklist — the director's and the programmer's, not the shift
+            # lead's (`OWNERS_ONLY_PERMISSIONS`).
+            Permission.MANAGE_ACCESSES,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -358,6 +370,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 07.10.2026, «Х-6»: the roster rights, rank 5 and up.
             Permission.LEAD_EVERYONE,
             Permission.LEAD_OUTSIDE_TRADES,
+            # 23.10.2026, «И-5b»: the registry «Доступи» and the checklist.
+            Permission.MANAGE_ACCESSES,
         ],
     ),
     # The person who settles the working day, one step under the two who own

@@ -4,12 +4,17 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ArchivedWorkerCard from './ArchivedWorkerCard';
+import { accessesApi } from '@/api/accesses.api';
 import { adminApi } from '@/api/admin.api';
+import { ToastProvider } from '@/components/ui';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
 
 vi.mock('@/api/admin.api', () => ({
     adminApi: { getArchivedCard: vi.fn() },
+}));
+vi.mock('@/api/accesses.api', () => ({
+    accessesApi: { getWorkerChecklists: vi.fn(), completeStep: vi.fn(), skipStep: vi.fn() },
 }));
 vi.mock('@/api/foreman.api', () => ({
     foremanApi: { checkSession: vi.fn() },
@@ -40,7 +45,9 @@ function showCard() {
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        <QueryClientProvider client={queryClient}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
     );
     return render(
         <ArchivedWorkerCard workerId={12} name="Пішов Петро" onClose={() => undefined} />,
@@ -56,6 +63,7 @@ beforeEach(() => {
         permissions: ['register_workers'],
     });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
+    vi.mocked(accessesApi.getWorkerChecklists).mockResolvedValue([]);
 });
 
 /**
@@ -102,6 +110,57 @@ describe('ArchivedWorkerCard', () => {
         expect(card).not.toHaveTextContent(/В архіві/);
         // The number is why this card exists at all, and it is said either way.
         expect(card).toHaveTextContent(/Табельний номер 101 закріплений за цією людиною назавжди/);
+    });
+
+    it('shows the person’s checklist when there is one («И-5b»), and nothing when not', async () => {
+        const chip = { id: 12, full_name: 'Пішов Петро', spec_order: 50, archived: true };
+        vi.mocked(accessesApi.getWorkerChecklists).mockResolvedValue([
+            {
+                id: 41,
+                person: chip,
+                archived_at: '2026-08-20T10:15:00+03:00',
+                status: 'open',
+                closed_at: null,
+                open_steps: 1,
+                total_steps: 1,
+                oldest_due: '2026-08-21T10:15:00+03:00',
+                steps: [
+                    {
+                        id: 7,
+                        title: 'Змінити пароль: Пошта складу',
+                        kind: 'access',
+                        status: 'open',
+                        note: null,
+                        due_at: '2026-08-21T10:15:00+03:00',
+                        done_at: null,
+                        overdue: true,
+                        assignee: {
+                            id: 3,
+                            full_name: 'Комірник Олег',
+                            spec_order: 10,
+                            archived: false,
+                        },
+                        done_by: null,
+                        can_act: false,
+                    },
+                ],
+            },
+        ]);
+        showCard();
+
+        expect(await screen.findByText('Змінити пароль: Пошта складу')).toBeInTheDocument();
+        expect(screen.getByText('Офбординг: що закрити після людини')).toBeInTheDocument();
+        expect(screen.getByText('Відкритих кроків: 1 з 1')).toBeInTheDocument();
+        // A reader the server did not allow to close the step gets no buttons.
+        expect(screen.queryByRole('button', { name: 'Виконано' })).not.toBeInTheDocument();
+    });
+
+    it('draws no checklist section for a person who has none', async () => {
+        showCard();
+
+        await waitFor(() => expect(accessesApi.getWorkerChecklists).toHaveBeenCalledWith(12));
+        expect(await screen.findByText('Звільнений')).toBeInTheDocument();
+        expect(screen.queryByText('Офбординг: що закрити після людини')).not.toBeInTheDocument();
     });
 
     it('badges a failed trainee with the ending rather than the list', async () => {

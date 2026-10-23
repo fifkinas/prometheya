@@ -21,21 +21,39 @@ How each credential turns is `docs/secrets-rotation.md`; how a dump is opened is
 
 ## Who holds which credential
 
-Values are never written here — only which person holds the thing that opens it. The owner fills
-in the rows marked «—»; a credential with no named holder is the one nobody rotates.
+**On the site, not here** («И-5b», 23.10.2026): «Система» → «Доступи та офбординг», shown to
+`MANAGE_ACCESSES` — «Директор» and «Програміст». Every row there is one shared access: its name,
+its kind (mailbox, service, device, key, site account), how it is closed when a person leaves (the
+password changed by hand, or the thing retrieved), **the named person responsible for it** — the
+schema refuses a row without one — the people who hold it now, the name of its item in the
+password vault, and the day its password was last marked changed. A value is never written there
+either: the tables have no column for a password, token or key (`tests/test_accesses.py` proves
+it). A credential with no row is the one nobody rotates.
 
-| Asset | What it opens | Holder |
-|---|---|---|
-| GitHub repository `fifkinas/prometheya`, admin | the code, the GitHub Secrets, the deploy (a push to `main`) | the owner |
-| The plant server, user `svob` and its sudo password | everything on the plant | the owner |
-| SSH key `~/.ssh/id_ed25519_prometheya_srv` | the server and every station PC | the owner's workstation |
-| The Telegram account that owns the bot (`@BotFather`) | `AUTH_BOT_TOKEN` | — |
-| The Google account of the backup folder and its Cloud Console project | every dump of the plant, the Drive token, the service account and its keys («И-7a») | — |
-| The password manager with `BACKUP_ENCRYPTION_KEY` and the Drive `credentials.json` | the only way to open a dump | — |
-| The router and the Deco mesh (admin, port forwards, DHCP reservations) | what the internet reaches | — |
-| The domain `svarog.net.ua` (registrar and DNS) | where the site's name points | — |
-| ElevenLabs, Sentry, the watchdog | voice, error reports, the outside ping | — |
-| Rank-6 accounts on the site («Директор», «Програміст») | every right; «Скинути пароль» on each other | each person — two exist so either can reset the other |
+The registry started empty on purpose — a guessed holder is a lie on screen. These are the rows it
+has to carry; the prose table this section used to be named the owner for the first three and
+nobody for the rest:
+
+| Asset | What it opens |
+|---|---|
+| GitHub repository `fifkinas/prometheya`, admin | the code, the GitHub Secrets, the deploy (a push to `main`) |
+| The plant server, user `svob` and its sudo password | everything on the plant |
+| SSH key `~/.ssh/id_ed25519_prometheya_srv` | the server and every station PC |
+| The Telegram account that owns the bot (`@BotFather`) | `AUTH_BOT_TOKEN` |
+| The Google account of the backup folder and its Cloud Console project | every dump of the plant, the Drive token, the service account and its keys («И-7a») |
+| The password manager with `BACKUP_ENCRYPTION_KEY` and the Drive `credentials.json` | the only way to open a dump |
+| The router and the Deco mesh (admin, port forwards, DHCP reservations) | what the internet reaches |
+| The domain `svarog.net.ua` (registrar and DNS) | where the site's name points |
+| ElevenLabs, Sentry, the watchdog | voice, error reports, the outside ping |
+
+Rank-6 accounts on the site («Директор», «Програміст») are people, not shared accesses: each holds
+their own, and two exist so either can press «Скинути пароль» on the other.
+
+When a person is archived as «Звільнений» or as a trainee who did not stay, the same card opens
+their offboarding list: one step per access they held, due in 24 hours (a key or a device to
+retrieve — 7 days), assigned to that access's responsible person, and a Telegram at 09:00 to
+whoever has a step overdue. A list that is still open is the answer to «what can that person
+still open».
 
 ## A. The server is not ours any more
 
@@ -60,6 +78,9 @@ once «И-7a»'s key is in, that key deleted in IAM), `AUTH_BOT_TOKEN`,
 database password, the optional three, the kiosk password, every station agent's key, and the SSH
 `authorized_keys` on the server and the stations read line by line. The new values go only into
 GitHub Secrets — they reach the server when the runner is back, which is after the restore.
+Then every row of «Доступи та офбординг» that was reachable from the box (a password the server
+stored, a mailbox it sent from): change it, update the vault item, press «Відмічено: пароль
+змінено» — the date on the row is the proof it was done after the intrusion.
 
 **Restore.** If the intrusion is understood and closed (a leaked password, nothing installed on the
 host), re-register the runner and deploy: the new secrets land, the containers are rebuilt from the
@@ -87,6 +108,9 @@ plant), and a management session on the site.
 2. Your site session: «Мої сесії» → end the others, from the phone; then change the password.
 3. Anything the laptop had signed in: the Google account of the backups (myaccount.google.com →
    Security → your devices → sign out), Telegram Desktop (Telegram → Settings → Devices).
+4. «Доступи та офбординг», from the phone: every row whose holders include the laptop's owner is
+   something the laptop may have had open or saved. Change each, mark it «Відмічено: пароль
+   змінено»; a row with no date after the loss is one still to do.
 
 **Restore.** A new key on the new machine (`docs/secrets-rotation.md`, «The SSH key»), a fresh
 GitHub credential — the narrow one of M2-20n.
@@ -108,7 +132,9 @@ answers the second factor:
 
 **Revoke.** The other rank-6 person presses «Скинути пароль» on the card: every session of that
 account ends at once, and rank 5 and above are told («M2-20f»). The person sets a new password
-from the new phone.
+from the new phone. Then «Доступи та офбординг»: the rows that person holds are what the phone may
+have reached besides the site — a shared mailbox in its mail app, a cabinet in its browser.
+Change those and mark each.
 
 **Restore.** Read «Журнал дій» for the account's acts since the loss and the «Безпека» rows of the
 same window; anything done in between is undone by hand with the same screens.
@@ -145,8 +171,10 @@ purpose: the night jobs run 02:50–03:45, nobody is in the hall, and the last c
    `check_compose.py` has read it (`docs/backups.md`, «What a compromised primary can and cannot
    do»).
 
-**Revoke** — scenario A's list, every credential, because every one of them was on the box; with
-the standby, its place in the order is step 3 below.
+**Revoke** — scenario A's list, every credential, because every one of them was on the box, and
+the rows of «Доступи та офбординг» it names; with the standby, its place in the order is step 3
+below. The registry lives in the database, so while the server is out it is read on the standby
+once it serves the restored copy.
 
 **Restore — with the standby, in this order.** `docs/failover-runbook.md`, case 2, is the
 procedure in Ukrainian; the order and its reasons are here.

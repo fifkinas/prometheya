@@ -690,3 +690,15 @@ export const doorKeys = {
     summary: () => ['door', 'summary'] as const,
     breaks: () => ['door', 'breaks'] as const,
 };
+
+/**
+ * «Доступи та офбординг» («И-5b»). A closed step closes a holder row and may
+ * close the checklist, so every write invalidates `all`: the registry, the open
+ * checklists and the person's card read the same rows.
+ */
+export const accessKeys = {
+    all: ['accesses'] as const,
+    registry: () => ['accesses', 'registry'] as const,
+    checklists: () => ['accesses', 'offboardings'] as const,
+    worker: (workerId: number) => ['accesses', 'offboardings', 'worker', workerId] as const,
+};

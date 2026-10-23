@@ -36,6 +36,9 @@ vi.mock('@/features/control-panel/sections/system/WorkBreaksCard', () => ({
 vi.mock('@/features/control-panel/sections/system/BackupPanel', () => ({
     default: () => <p>картка копій</p>,
 }));
+vi.mock('@/features/control-panel/sections/system/AccessesCard', () => ({
+    default: () => <p>картка доступів</p>,
+}));
 
 vi.mock('@/api/staff.api', () => ({
     staffApi: {
@@ -46,8 +49,13 @@ vi.mock('@/api/staff.api', () => ({
 }));
 
 const DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
+const ACCESSES_LINE = 'Реєстр спільних доступів і списки офбордингу веде директор і програміст';
 
-function renderTab(viewerRole = 'super_admin', viewerRank: number | null = null) {
+function renderTab(
+    viewerRole = 'super_admin',
+    viewerRank: number | null = null,
+    canManageAccesses = false,
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -58,7 +66,14 @@ function renderTab(viewerRole = 'super_admin', viewerRank: number | null = null)
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<SystemTab viewerRole={viewerRole} viewerRank={viewerRank} />, { wrapper });
+    return render(
+        <SystemTab
+            viewerRole={viewerRole}
+            viewerRank={viewerRank}
+            canManageAccesses={canManageAccesses}
+        />,
+        { wrapper },
+    );
 }
 
 beforeEach(() => {
@@ -94,6 +109,20 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
 
         expect(screen.getByText('картка зберігання')).toBeInTheDocument();
         expect(screen.queryByText(DOOR_LINE)).not.toBeInTheDocument();
+    });
+
+    it('«Доступи та офбординг» is drawn for manage_accesses only («И-5b»)', () => {
+        renderTab('super_admin', 6, true);
+
+        expect(screen.getByText('картка доступів')).toBeInTheDocument();
+        expect(screen.queryByText(ACCESSES_LINE)).not.toBeInTheDocument();
+    });
+
+    it('the shift lead, whose manage_system opens the tab, gets the line and not the card', () => {
+        renderTab('shift_lead', 5, false);
+
+        expect(screen.queryByText('картка доступів')).not.toBeInTheDocument();
+        expect(screen.getByText(ACCESSES_LINE)).toBeInTheDocument();
     });
 
     it('a rank the server did not send falls back to the role', () => {

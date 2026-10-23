@@ -868,9 +868,9 @@ read on its own: a path that is not there leaves the CPU and memory meters
 standing, replaces the third with the path that was tried and the mount to
 repair, and the verdict is the worst of what was measured. Since «И-1»
 (18.10.2026) the order is: the server's load, the copies (the programmer
-only), the retention windows, «Hik-Connect», the merge rules, the breaks, and
-the tablet password last — the ordinals below count the cards everybody with
-the section sees.
+only), «Доступи та офбординг» (`manage_accesses` only, «И-5b»), the retention
+windows, «Hik-Connect», the merge rules, the breaks, and the tablet password
+last — the ordinals below count the cards everybody with the section sees.
 
 The second card is `RetentionPanel` («К-N5», 12.09.2026; a window per kind since «Ш-5»,
 16.10.2026), over `GET/PUT /director/retention-windows`, and **only at rank 5 and up**:
@@ -904,6 +904,52 @@ down). The card parses with `validateStrict` (`api/validate.ts`: reported like `
 a card that throws in render shows «Картка «{назва}» не відкрилася — перезавантажте сторінку» and
 the button, and the other cards keep working. The dossier's «Журнал» tab says in its empty state
 that its lines are kept for all time (`PersonJournal`).
+
+### «Доступи та офбординг» («И-5b», 23.10.2026)
+
+`system/AccessesCard.tsx`, drawn when the viewer's permissions hold
+`manage_accesses` — «Директор» and «Програміст»; `ControlPanel` passes
+`canManageAccesses` from the same `permissions` the nav reads, so view-as shows
+the viewed person's. Everybody else with the section (the shift lead) reads one
+line in its place: «Реєстр спільних доступів і списки офбордингу веде директор
+і програміст» — the retention card's pattern, never a card that answers 403.
+
+Two blocks, the open lists first because they are the work: **«Хто пішов: що ще
+закрити»** — one region per open list (`OffboardingSteps`, «Офбординг: {ПІБ}»),
+«Відкритих кроків: N з M», each step with its due time, «прострочено» as a
+`danger` badge, the assignee, and for a closed step who closed it and when
+(«звірка Hik-Connect» when the 09:00 job did); then **«Реєстр доступів»** — one
+row per access: name, kind and how it closes, the person responsible, the vault
+item's name, «Пароль змінено {дата}» or «ще не відмічали» («пароля немає —
+забирають» for a key or a device), the holders as names in «посада → прізвище»
+order (`compareWorkers`, invariant 28) each with «Закрити», «Додати тримача»,
+and «Відмічено: пароль змінено» (not on a retrieve row). Zero states say what
+to do: «Відкритих списків немає. Список з’являється сам, коли людину
+звільняють або вона не проходить стажування», «Реєстр порожній. Додайте
+спільну пошту, кабінет чи ключ і запишіть, у кого він є, — …».
+
+Four dialogs, all on `Modal`: «Додати доступ» (Назва, Вид, «Як закривати, коли
+людина йде», Відповідальний — the picker sorted by `compareWorkers`, «Запис у
+сховищі паролів», Примітка; the submit stays disabled and a line names the
+missing field), «Додати тримача» (only people who do not hold it yet),
+«Закрити тримача» (`danger`, names the person and the access — the one
+irreversible act here) and «Відмічено: пароль змінено» (today's date on the
+row). Every dialog keeps its fields and says the server's sentence in a
+`role="alert"` line when the write is refused, and closes only in `onSuccess`
+(invariant 29); no success toast — the row that changed is the result.
+
+A step is closed in place: «Виконано» asks nothing (the server refuses a second
+press, and the step's own line changes), «Пропустити — чому?» opens one reason
+field under the step, not a modal — «Пропустити крок» stays disabled until
+there is a reason, as the schema demands. The one toast is `info`, and only
+when a step closed the whole list («Список офбордингу «…» закрито: відкритих
+кроків не лишилося»), because the region then leaves the screen. A step's
+buttons are drawn only when the server says `can_act` — its assignee or a
+holder of the right. The archived person's card («Люди» → «Архів») asks
+`GET /accesses/offboardings/worker/{id}` for everybody and draws «Офбординг: що
+закрити після людини» only when the answer is not empty: the whole list for
+the right, the reader's own steps otherwise. Query keys `accessKeys`
+(invariant 16); dates through `features/staff/offboardingDates.ts`.
 
 ### Hik-Connect in «Система» and the «Прохід» line
 
