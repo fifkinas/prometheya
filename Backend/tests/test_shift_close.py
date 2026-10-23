@@ -147,7 +147,7 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
     the server committed. Each retry deducted the same material again, and wrote
     a second AUTO_SPEND row, so the audit trail agreed with the wrong number.
     """
-    from database.models import BatterySpec
+    from database.models import BatteryConfig, BatterySpec
 
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
@@ -156,17 +156,19 @@ async def test_replaying_a_sync_does_not_deduct_stock_twice(
 
     material = Material(name=f"Свинець {shift.id}", unit="кг", current_stock=Decimal("1000"))
     db.add(material)
+    # «Ж-4e»: a bill of material belongs to a card, and the book finds it by
+    # the name the report carries.
+    card = BatteryConfig(name=f"6СТ-190-{shift.id}", norm=1)
+    db.add(card)
     await db.flush()
     await shelve(db, material)
-    db.add(
-        BatterySpec(battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2"))
-    )
+    db.add(BatterySpec(battery_id=card.id, material_id=material.id, quantity_per_unit=Decimal("2")))
     await db.flush()
 
     logs = [
         {
             "worker_id": worker.id,
-            "battery_name": "6СТ-190",
+            "battery_name": card.name,
             "task_type": "Збірка",
             "amount": 10,
             "time_period": "MORNING",
@@ -214,7 +216,7 @@ async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
     leaves the shift under-charged. The next sync of the same report tries again,
     which is the right outcome once the shelf has been restocked.
     """
-    from database.models import BatterySpec
+    from database.models import BatteryConfig, BatterySpec
 
     foreman = await make_worker("sub_admin")
     worker = await make_worker("worker")
@@ -222,11 +224,11 @@ async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
 
     material = Material(name=f"Свинець дефіцит {shift.id}", unit="кг", current_stock=Decimal("5"))
     db.add(material)
+    card = BatteryConfig(name=f"6СТ-190-{shift.id}", norm=1)
+    db.add(card)
     await db.flush()
     await shelve(db, material)
-    db.add(
-        BatterySpec(battery_name="6СТ-190", material_id=material.id, quantity_per_unit=Decimal("2"))
-    )
+    db.add(BatterySpec(battery_id=card.id, material_id=material.id, quantity_per_unit=Decimal("2")))
     await db.flush()
 
     response = await _close_via_sync(
@@ -237,7 +239,7 @@ async def test_a_shift_still_closes_when_the_shelf_cannot_cover_its_output(
         work_logs=[
             {
                 "worker_id": worker.id,
-                "battery_name": "6СТ-190",
+                "battery_name": card.name,
                 "task_type": "Збірка",
                 "amount": 10,
                 "time_period": "MORNING",

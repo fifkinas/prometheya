@@ -140,7 +140,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/device_inventory.py` — what a station PC's poll says about itself and every device on it; a transition becomes a message — `record_poll`, `sync_devices`, `confirm_lost`, `deliver`
 - `Backend/services/director_analytics.py` — today's output, by stage and by person — `get_phases_analytics`, `get_worker_output`
 - `Backend/services/director_attendance.py` — the director's overrides and resets of a recorded day; a reset keeps what it removes in the voided table («Ш-6») — `reset_worker_attendance`, `reset_day_attendance`, `_void_marks`
-- `Backend/services/director_batteries.py` — the battery cards: creating, editing, their label lines — `create_battery_config`, `update_battery_config`
+- `Backend/services/director_batteries.py` — the battery cards: creating, editing, their label lines, which card a recorded name stands for («Ж-4e») — `create_battery_config`, `update_battery_config`, `card_ids_for_names`
 - `Backend/services/director_cells.py` — the cell, manufacturer and material-kind dictionaries an article is built from — `create_cell`, `update_cell`
 - `Backend/services/director_common.py` — pure: the one rule that an exported day is closed — `assert_day_not_exported`
 - `Backend/services/director_day_export.py` — reopening an exported day for correction — `reopen_exported_day`

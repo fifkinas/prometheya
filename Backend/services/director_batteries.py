@@ -25,7 +25,7 @@ of it:
 """
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.battery_article import SPEC_TITLE_MAX, parse, title_fits
@@ -100,19 +100,15 @@ def _battery_dict(
 
 
 def _card_spec_rows(bat: BatteryConfig):
-    """Which `battery_specs` rows belong to this card — by id OR by name.
+    """Which `battery_specs` rows belong to this card — by its id, the one key.
 
-    The id is the join key from «Ж-1» on and the name is what was there before it,
-    and both have to be read for as long as `battery_name` exists («Ж-4» drops it).
-    A row can carry the name and no id in exactly one way: the warehouse screen
-    writes a bill-of-material line for a battery whose card does not exist yet,
-    and somebody creates that card afterwards. Read by id alone, such a row is
-    invisible in the card editor and still collides with the insert when the
-    same material is added there — an orphan write-off rule reachable by
-    `_consumption_for_output` and shown on no screen, which is the defect class
-    `delete_battery_config` was written for.
+    Until «Ж-4e» this read by id OR by name, because a line could carry the
+    name and no id: the warehouse screen wrote by the string, for a battery
+    whose card might not exist yet. Migration d6a2f8c4b519 linked every such
+    line to its card (refusing a name no card answered to) and dropped the
+    column, so a line without a card can no longer be written at all.
     """
-    return or_(BatterySpec.battery_id == bat.id, BatterySpec.battery_name == bat.name)
+    return BatterySpec.battery_id == bat.id
 
 
 async def _apply_article(bat: BatteryConfig, name: str, db: AsyncSession) -> None:
@@ -534,9 +530,9 @@ async def replace_components(
     which is why components stopped being part of the card's own PUT (A1). One
     payload with two omission semantics is unreadable from the client side.
 
-    **Nothing is deducted from the warehouse by any of this yet.** The rows are
-    stored and shown; the per-warehouse write-off is «Ж-4», and the editor says so
-    in as many words rather than letting a director assume the stock is moving.
+    These rows are what the foreman book's write-off and the scan write-off
+    («У-7») read — both by this card's id («Ж-4e») — and what «У-6» counts an
+    order's components from.
     """
     bat = await _load_card(db, battery_id)
 
@@ -546,20 +542,14 @@ async def replace_components(
             "Один і той самий матеріал названо в списку двічі — залиште один рядок із потрібною кількістю"
         )
 
-    # Wider than the read on purpose: the delete also takes a line the
-    # warehouse screen typed under this card's name before the card existed
-    # (see `_card_spec_rows`). Flushed before the inserts so the deleted rows
-    # have released uq(battery_name, material_id) by the time the new ones
-    # claim it.
+    # Flushed before the inserts so the deleted rows have released
+    # uq(battery_id, material_id) by the time the new ones claim it.
     await db.execute(delete(BatterySpec).where(_card_spec_rows(bat)))
     await db.flush()
     for line in components:
         db.add(
             BatterySpec(
                 battery_id=bat.id,
-                # Both columns, on every write, until «Ж-4» drops the name: the
-                # warehouse still reads its bills of material by the string.
-                battery_name=bat.name,
                 material_id=line.material_id,
                 quantity_per_unit=line.quantity_per_unit,
             )
@@ -718,8 +708,11 @@ async def rename_battery_config(
     the same product, and the sentence in the journal says so in Ukrainian.
 
     What does move: the card's name and its parts (together —
-    `ck_battery_configs_article_parts`), and the bill of material, which is
-    keyed by the card and describes what goes into the next one built.
+    `ck_battery_configs_article_parts`). The bill of material goes with the
+    card without being touched: it is keyed by the card's id alone since
+    «Ж-4e», and the book's write-off finds the card under the old name too,
+    through the `battery_renames` row written here
+    (`card_ids_for_names`).
 
     The retype is demanded only when there is output to lose. Making somebody
     copy 24 characters to fix a typo on a card nothing was ever built under is
@@ -753,21 +746,11 @@ async def rename_battery_config(
         # unique index behind `name` covers the race with its own sentence.
         raise HTTPException(status_code=400, detail=f"Батарея «{new_name}» вже існує")
 
-    # One transaction from here down. A card renamed with its specification
-    # left pointing at the old string is a battery whose materials nothing can
-    # find, and there is no screen on which that state would be visible.
-    #
-    # The predicate is built BEFORE the card moves: `_card_spec_rows` binds the
-    # name as it reads right now, and `_apply_article` is about to replace it.
-    # It is the same set of rows `usage` counted and the editor listed, so the
-    # figure in the journal below is the number of lines that actually moved.
-    # A line carrying the name and no id (see `_card_spec_rows`) moves with the
-    # rest and keeps its NULL: taking the name away and leaving it behind would
-    # strand it under a name no card carries any more, and linking it here
-    # would be this transaction inventing a fact about the warehouse.
-    spec_rows = _card_spec_rows(bat)
+    # One transaction from here down: the card's new name and the record of
+    # its old one land together, or the old name stops leading anywhere. The
+    # bill of material is keyed by the card's id and has nothing to repoint;
+    # `usage["specs"]` is the number of lines that stay with the card.
     await _apply_article(bat, new_name, db)
-    await db.execute(update(BatterySpec).where(spec_rows).values(battery_name=new_name))
     db.add(
         BatteryRename(
             battery_id=battery_id,
@@ -798,21 +781,50 @@ async def rename_battery_config(
 
 
 async def battery_id_for_name(db: AsyncSession, battery_name: str) -> int | None:
-    """The card a bill-of-material line names, or None if there is no card.
+    """The card an article names right now, or None if there is no card.
 
-    Its caller is `warehouse_service.create_or_update_spec`: the warehouse
-    screen writes a specification line by battery NAME, which is the only key
-    that screen has ever had, and a row written there with `battery_id` left
-    NULL would be invisible to every reader that has moved to the id — the
-    card editor among them.
-
-    None is a legal answer and is not an error. `battery_specs.battery_name` is
-    free text and always has been; a line typed for a battery whose card does
-    not exist yet is the state the migration found and deliberately kept, and
-    it links itself the moment the card is created and its components are saved.
+    Its caller is the article builder's resolve route, which answers
+    «такої картки ще немає» with None — a legal answer and not an error.
     """
     res = await db.execute(select(BatteryConfig.id).where(BatteryConfig.name == battery_name))
     return res.scalar_one_or_none()
+
+
+async def card_ids_for_names(db: AsyncSession, names) -> dict[str, int]:
+    """The card each recorded battery name stands for: {name: battery_id}.
+
+    The foreman book records output by the battery's NAME
+    (`work_logs.battery_name`, deliberately never rewritten by a rename),
+    while a bill of material is keyed by the card's id («Ж-4e»). So the
+    book's write-off asks this, once per report, which card each name is.
+
+    A card's current name wins. A name no card carries any more is looked
+    up in `battery_renames` — the newest rename away from it whose card still
+    exists — because a report recorded before a rename and replayed after it
+    (the tablet retries until the server answers) must charge the same
+    materials it charged the first time. Read by the current name alone, the
+    replay would compute zero for that battery and hand its materials back to
+    the shelf as a «Коригування авто-списання» nobody made. A name that
+    leads nowhere is simply absent from the answer.
+    """
+    wanted = {name for name in names if name}
+    if not wanted:
+        return {}
+    current = await db.execute(
+        select(BatteryConfig.name, BatteryConfig.id).where(BatteryConfig.name.in_(wanted))
+    )
+    found: dict[str, int] = dict(current.tuples().all())
+    missing = wanted - set(found)
+    if missing:
+        renamed = await db.execute(
+            select(BatteryRename.old_name, BatteryRename.battery_id)
+            .where(BatteryRename.old_name.in_(missing), BatteryRename.battery_id.is_not(None))
+            .order_by(BatteryRename.renamed_at.desc(), BatteryRename.id.desc())
+        )
+        for old_name, battery_id in renamed.tuples().all():
+            if battery_id is not None:
+                found.setdefault(old_name, battery_id)
+    return found
 
 
 async def delete_battery_config(db: AsyncSession, battery_id: int, director: Worker) -> dict:
@@ -833,10 +845,10 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
     been recorded against: a model typed wrong and noticed the same day.
 
     **The warehouse specification goes with it.** `battery_specs` rows are
-    keyed by the same name string, so leaving them would leave a material
-    write-off rule attached to a battery nothing can show — reachable by
-    `_consumption_for_output` and invisible on every screen. Orphan rules are
-    exactly the class of defect this repository keeps records about.
+    keyed by the card (`fk_battery_specs_battery` CASCADE), and the delete
+    below names them explicitly so the count it returns is the count removed.
+    Orphan rules — a material write-off attached to a battery nothing can
+    show — are exactly the class of defect this repository keeps records about.
 
     Returns what was removed, so the confirmation the director already accepted
     can be checked against what actually happened.
@@ -891,9 +903,8 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
 
     # The label lines ride the relationship's delete-orphan cascade, and the
     # bonuses ride fk_battery_role_bonuses_battery. The specification is named
-    # explicitly by id AND by name: the id is what `fk_battery_specs_battery`
-    # would cascade anyway, the name is what catches a line the warehouse
-    # screen wrote before this card existed. `battery_renames` deliberately
+    # explicitly by id, which `fk_battery_specs_battery` would cascade anyway
+    # — explicit so `spec_count` is what left. `battery_renames` deliberately
     # survives — its `battery_id` is SET NULL and both names are stored, so
     # deleting the card does not delete the record that it was renamed.
     await db.execute(delete(BatterySpec).where(_card_spec_rows(bat)))

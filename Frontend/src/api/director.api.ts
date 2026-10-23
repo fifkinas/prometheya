@@ -142,8 +142,11 @@ export interface WarehouseHistory {
 /** The three movements a person records on one warehouse («Ж-4a»). */
 export type StockMovement = 'IN' | 'OUT' | 'RETURN';
 
+// One line of a bill of material. Keyed by the card («Ж-4e»); `battery_name`
+// is the card's name as it reads now, for display only.
 export const BatterySpecSchema = z.object({
     id: z.number(),
+    battery_id: z.number(),
     battery_name: z.string(),
     material_name: z.string(),
     unit: z.string(),
@@ -2315,9 +2318,10 @@ export const directorApi = {
         return validateList(BatterySpecSchema, res.data ?? [], 'director/specs');
     },
 
-    addSpec: (batteryName: string, materialId: number, quantity: number) =>
+    // By the card's id («Ж-4e»): a name is a string a rename changes.
+    addSpec: (batteryId: number, materialId: number, quantity: number) =>
         api.post('/api/v1/director/specs', {
-            battery_name: batteryName,
+            battery_id: batteryId,
             material_id: materialId,
             quantity_per_unit: quantity,
         }),

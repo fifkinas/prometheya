@@ -1914,23 +1914,20 @@ class WarehouseSettings(Base):
 class BatterySpec(Base):
     __tablename__ = "battery_specs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    battery_name: Mapped[str] = mapped_column(
-        String, index=True, nullable=False
-    )  # Battery name from the frontend (e.g. "🔋 Battery 6s3p")
-    # Which card this line belongs to («Ж-1»). Nullable, and it stays
-    # nullable until «Ж-4»: `battery_name` is free text that has never been a foreign key,
-    # and rows naming a card that was renamed or never existed are exactly the
-    # rows the constructor's migration could not link and deliberately did not
-    # delete. The service keeps the two columns equal on every write; the join
-    # key readers should use is this one.
+    # The card this line belongs to — the one key since «Ж-4e» (d6a2f8c4b519).
+    # Until then a line also carried `battery_name`, the free-text string the
+    # foreman book and the warehouse's `/specs` read it by, and the two had to
+    # be kept equal on every write; a rename that missed one detached the card
+    # from its materials. The migration linked every line by its name and
+    # refused to guess at a name no card answered to.
     #
     # CASCADE: deleting a battery card deletes its bill of material — that is
-    # already what `delete_battery_config` does by name, and the constraint is
-    # what makes it true for anything else that ever writes here.
-    battery_id: Mapped[int | None] = mapped_column(
+    # already what `delete_battery_config` does, and the constraint is what
+    # makes it true for anything else that ever writes here.
+    battery_id: Mapped[int] = mapped_column(
         Integer,
         ForeignKey("battery_configs.id", name="fk_battery_specs_battery", ondelete="CASCADE"),
-        nullable=True,
+        nullable=False,
     )
     # CASCADE: a bill of material without its material is meaningless.
     material_id: Mapped[int | None] = mapped_column(
@@ -1943,25 +1940,17 @@ class BatterySpec(Base):
     material: Mapped["Material | None"] = relationship("Material")
 
     __table_args__ = (
-        # One line per material in a battery's bill of materials.
+        # One line per material in a card's bill of materials.
         #
-        # create_or_update_spec looks for the pair and inserts if it is absent,
-        # and _consumption_for_output sums *per spec row* -- so a duplicate here
-        # does not show up as an error anywhere. It silently doubles the material
-        # charged against every shift that builds that battery, for as long as
-        # the duplicate exists.
-        UniqueConstraint("battery_name", "material_id", name="uq_battery_specs_name_material"),
-        # The same rule said over the id, because the id is what the card's
-        # components editor writes and the name is what the warehouse screen
-        # still writes. Both constraints stand until «Ж-4» drops `battery_name`;
-        # a card renamed between the two writes would otherwise let the same
-        # material in twice under two spellings of one battery.
+        # Both writers upsert or replace against this pair, and
+        # _consumption_for_output sums *per spec row* -- so a duplicate here
+        # does not show up as an error anywhere. It silently doubles the
+        # material charged against every shift that builds that battery, for
+        # as long as the duplicate exists.
         UniqueConstraint("battery_id", "material_id", name="uq_battery_specs_battery_material"),
         # A negative quantity would mean building a battery *produces* material.
         CheckConstraint("quantity_per_unit >= 0", name="ck_battery_specs_quantity_non_negative"),
-        # «What is in this card» — the components editor's only read, and the
-        # delete path's. Every other reader of this table still comes in by
-        # name and is served by ix_battery_specs_battery_name.
+        # «What is in this card» — every reader of this table comes in by the card.
         Index("ix_battery_specs_battery_id", "battery_id"),
     )
 

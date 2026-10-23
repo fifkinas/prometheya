@@ -73,3 +73,43 @@ describe('writing a material', () => {
         );
     });
 });
+
+/**
+ * A bill-of-material line belongs to a card, not to a spelling («Ж-4e»).
+ *
+ * The server keys `battery_specs` by `battery_id` alone and refuses a body
+ * without it; a name in the payload would be a key a rename silently changes.
+ */
+describe('a bill-of-material line', () => {
+    it('is posted by the card id, with no name beside it', () => {
+        void directorApi.addSpec(42, 7, 2.5);
+
+        expect(api.post).toHaveBeenCalledWith('/api/v1/director/specs', {
+            battery_id: 42,
+            material_id: 7,
+            quantity_per_unit: 2.5,
+        });
+    });
+
+    it('reads the card id back with the card name it has now', async () => {
+        vi.mocked(api.get).mockResolvedValueOnce({
+            status: 'success',
+            data: [
+                {
+                    id: 1,
+                    battery_id: 42,
+                    battery_name: 'PRO-6S3P-21700-EVE50E-01',
+                    material_name: 'Нікель 0.15',
+                    unit: 'м',
+                    quantity_per_unit: 2.5,
+                },
+            ],
+        });
+
+        const specs = await directorApi.getSpecs();
+
+        expect(specs).toEqual([
+            expect.objectContaining({ battery_id: 42, battery_name: 'PRO-6S3P-21700-EVE50E-01' }),
+        ]);
+    });
+});

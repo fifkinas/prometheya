@@ -55,7 +55,7 @@ from database.models import (
 # The module, not `from ... import send_message`: the test suite's autouse
 # Telegram stub patches the attribute on the module (docs/testing.md), and a
 # direct import would keep a private reference to the real sender.
-from services import scan_write_off, telegram_service, warehouse_ledger
+from services import director_batteries, scan_write_off, telegram_service, warehouse_ledger
 from services.auth_service import tell_the_keepers_of_a_password
 from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
@@ -1416,24 +1416,43 @@ async def _consumption_for_output(db: AsyncSession, logs) -> dict:
     or the before/after comparison in `_charge_shift_for_output` would compare
     quantities derived two different ways.
 
-    Two queries regardless of how many rows arrive. It used to be one query per
-    row plus another per component, which on a full shift's output was a few
-    hundred round trips inside the request that closes the shift.
+    A handful of queries regardless of how many rows arrive. It used to be one
+    query per row plus another per component, which on a full shift's output
+    was a few hundred round trips inside the request that closes the shift.
+
+    **By the card, not by the string** («Ж-4e»). The output names its battery
+    (`work_logs.battery_name` is history and is never rewritten), the bill of
+    material is keyed by the card's id, and `card_ids_for_names` is the one
+    bridge — the current name, or the name the card had before a rename. So a
+    renamed card keeps charging its materials, and a report recorded before
+    the rename and replayed after it charges what it charged the first time.
     """
-    per_battery: dict = {}
+    per_name: dict = {}
     for log in logs:
         name = getattr(log, "battery_name", None)
         if not name or name == UNKNOWN_BATTERY:
             continue
-        per_battery[name] = per_battery.get(name, 0) + log.amount
+        per_name[name] = per_name.get(name, 0) + log.amount
 
-    if not per_battery:
+    if not per_name:
+        return {}
+
+    cards = await director_batteries.card_ids_for_names(db, per_name.keys())
+    per_card: dict = {}
+    for name, amount in per_name.items():
+        card_id = cards.get(name)
+        if card_id is not None:
+            per_card[card_id] = per_card.get(card_id, 0) + amount
+    if not per_card:
         return {}
 
     specs = (
         (
             await db.execute(
-                select(BatterySpec).where(BatterySpec.battery_name.in_(per_battery.keys()))
+                select(BatterySpec).where(
+                    BatterySpec.battery_id.in_(per_card.keys()),
+                    BatterySpec.material_id.is_not(None),
+                )
             )
         )
         .scalars()
@@ -1444,7 +1463,7 @@ async def _consumption_for_output(db: AsyncSession, logs) -> dict:
     for spec in specs:
         # Decimal * int stays Decimal, so this is the same number the ledger
         # holds rather than one that happens to be within 1e-9 of it.
-        quantity = spec.quantity_per_unit * per_battery[spec.battery_name]
+        quantity = spec.quantity_per_unit * per_card[spec.battery_id]
         consumption[spec.material_id] = consumption.get(spec.material_id, Decimal(0)) + quantity
     return consumption
 

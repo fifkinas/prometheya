@@ -30,6 +30,7 @@ from core.schemas import (
 from core.timeutils import KYIV_TZ, today_kyiv
 from database.models import (
     AdminActionLog,
+    BatteryConfig,
     BatterySpec,
     BatteryUnit,
     Material,
@@ -849,22 +850,28 @@ async def kind_labels(db: AsyncSession) -> dict[str, str]:
 async def get_all_specs(db: AsyncSession) -> list[dict]:
     # One join instead of a separate query per material for each bill of material:
     # the list of bills is opened in the warehouse panel, and at 50 items that was
-    # 51 round trips to the database.
+    # 51 round trips to the database. `battery_name` is the card's name as it
+    # reads now («Ж-4e»): a line no longer carries a spelling of its own.
     res = await db.execute(
-        select(BatterySpec, Material)
+        select(BatterySpec, BatteryConfig.name, Material)
+        .join(BatteryConfig, BatterySpec.battery_id == BatteryConfig.id)
         .outerjoin(Material, BatterySpec.material_id == Material.id)
-        .order_by(BatterySpec.battery_name)
+        .order_by(BatteryConfig.name, BatterySpec.id)
     )
     return [
         {
             "id": spec.id,
-            "battery_name": spec.battery_name,
+            "battery_id": spec.battery_id,
+            "battery_name": battery_name,
             "material_name": mat.name if mat else "Видалений матеріал",
             "unit": mat.unit if mat else "",
             "quantity_per_unit": spec.quantity_per_unit,
         }
-        for spec, mat in res.all()
+        for spec, battery_name, mat in res.all()
     ]
+
+
+UNKNOWN_CARD = "Невідома батарея"
 
 
 async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
@@ -875,15 +882,22 @@ async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):
     racing left two rows for the same pair, and _consumption_for_output sums per
     row -- so the duplicate silently doubled the material charged against every
     shift building that battery, with nothing anywhere reporting an error.
+
+    Keyed by the card («Ж-4e»). An id that names no card is refused here with a
+    sentence; a card deleted between this read and the INSERT is refused by
+    `fk_battery_specs_battery` with its own.
     """
+    card = await db.execute(select(BatteryConfig.id).where(BatteryConfig.id == data.battery_id))
+    if card.scalar_one_or_none() is None:
+        raise ValidationError(UNKNOWN_CARD)
     stmt = pg_insert(BatterySpec).values(
-        battery_name=data.battery_name,
+        battery_id=data.battery_id,
         material_id=data.material_id,
         quantity_per_unit=data.quantity_per_unit,
     )
     await db.execute(
         stmt.on_conflict_do_update(
-            constraint="uq_battery_specs_name_material",
+            constraint="uq_battery_specs_battery_material",
             set_={"quantity_per_unit": stmt.excluded.quantity_per_unit},
         )
     )

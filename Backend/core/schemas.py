@@ -281,7 +281,9 @@ class WarehouseUpdate(BaseModel):
 
 
 class BatterySpecCreate(BaseModel):
-    battery_name: str = Field(min_length=1, max_length=100)
+    # The card, by id («Ж-4e»): a name is a string a rename changes, and a line
+    # written under yesterday's spelling was a line no card could find.
+    battery_id: int
     material_id: int
     # gt=0, not ge=0: a bill of materials line saying a battery consumes nothing
     # is a slip of the finger, and it silently stops that material being charged

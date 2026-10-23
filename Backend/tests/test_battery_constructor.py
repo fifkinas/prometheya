@@ -47,6 +47,7 @@ from api.routers.director import (
 )
 from core.battery_article import SPEC_TITLE_MAX, parse
 from core.errors import ValidationError
+from core.schemas import BatterySpecCreate
 from database.models import (
     AdminActionLog,
     BatteryCell,
@@ -59,7 +60,7 @@ from database.models import (
     Specialization,
     WorkLog,
 )
-from services import director_batteries
+from services import director_batteries, warehouse_service
 
 pytestmark = pytest.mark.db
 
@@ -573,7 +574,9 @@ async def test_a_rename_repoints_the_bill_of_material_and_writes_the_old_name_do
     spec = (
         await db.execute(select(BatterySpec).where(BatterySpec.battery_id == created["id"]))
     ).scalar_one()
-    assert spec.battery_name == CARD, "the materials of this battery became unfindable"
+    # «Ж-4e»: the line is keyed by the card alone, so the rename had nothing to
+    # repoint and the materials are still the card's.
+    assert spec.material_id == connector.id, "the materials of this battery became unfindable"
 
     recorded = (
         await db.execute(select(BatteryRename).where(BatteryRename.battery_id == created["id"]))
@@ -708,17 +711,15 @@ async def test_a_card_nothing_was_ever_built_under_is_renamed_without_retyping_a
 # ---------------------------------------------------------------------------
 
 
-async def test_deleting_a_card_removes_the_specification_by_id_and_by_name(
+async def test_deleting_a_card_removes_every_line_of_its_specification(
     db, make_worker, make_cell, make_material
 ):
-    """Both keys, because `battery_specs` is written through two doors.
+    """Both doors into `battery_specs` write the card's id since «Ж-4e».
 
-    The card's own editor writes `battery_id` and `battery_name` together; the
-    warehouse screen writes the name alone, and it can do so for a battery whose
-    card does not exist yet. A delete that read only the id would leave that
-    second row behind — a material write-off rule attached to a battery no screen
-    can show, reachable by `_consumption_for_output` and visible nowhere. Orphan
-    rules are the defect class the delete was written for in the first place.
+    The card's own editor and the warehouse screen are two doors, and before
+    «Ж-4e» the second wrote the name alone, so the delete had to read both keys
+    or leave a write-off rule attached to a battery no screen can show. The id
+    is the only key now, and a line from either door goes with its card.
     """
     director = await make_worker(role="super_admin")
     await make_cell("EVE50E")
@@ -730,18 +731,19 @@ async def test_deleting_a_card_removes_the_specification_by_id_and_by_name(
         [BatteryComponentPayload(material_id=connector.id, quantity_per_unit=Decimal("1"))],
         director,
     )
-    # The warehouse's own shape: the name, no id. Written after the components so
-    # the wholesale replace above does not take it with it.
+    # The warehouse screen's door. Written after the components so the wholesale
+    # replace above does not take it with it.
     strip = await make_material("Стрічка для зварювання")
-    db.add(BatterySpec(battery_name=CARD, material_id=strip.id, quantity_per_unit=Decimal("2")))
-    await db.flush()
+    await warehouse_service.create_or_update_spec(
+        db, BatterySpecCreate(battery_id=created["id"], material_id=strip.id, quantity_per_unit=2)
+    )
 
     removed = await director_batteries.delete_battery_config(db, created["id"], director)
 
     assert removed["name"] == CARD
     assert removed["specs"] == 2, "one of the two doors into battery_specs was not read"
     left = (
-        (await db.execute(select(BatterySpec).where(BatterySpec.battery_name == CARD)))
+        (await db.execute(select(BatterySpec).where(BatterySpec.battery_id == created["id"])))
         .scalars()
         .all()
     )
@@ -761,10 +763,8 @@ async def test_the_components_are_replaced_wholesale_so_a_line_left_out_is_delet
 
     It is the only shape under which «I removed the connector» is expressible at
     all without a second call the screen has no reason to make — which is why
-    the list left the card's own PUT and became a resource of its own. Both
-    columns are written on every row: the id is the join key from «Ж-1» on, and
-    the name is what the warehouse still reads its bills of material by until
-    «Ж-4» drops it.
+    the list left the card's own PUT and became a resource of its own. Every
+    row carries the card's id, the only key a line has since «Ж-4e».
     """
     director = await make_worker(role="super_admin")
     await make_cell("EVE50E")
@@ -796,7 +796,7 @@ async def test_the_components_are_replaced_wholesale_so_a_line_left_out_is_delet
         .scalars()
         .all()
     )
-    assert [(row.material_id, row.battery_name) for row in rows] == [(connector.id, CARD)]
+    assert [(row.material_id, row.battery_id) for row in rows] == [(connector.id, created["id"])]
 
 
 async def test_a_component_carries_the_kind_the_picker_groups_it_by(

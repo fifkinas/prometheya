@@ -410,7 +410,7 @@ async def _card_with_a_specification(db, director, name="PRO-6S3P"):
     cell = Material(name=f"EVE 50E для {name}", unit="шт", current_stock=100)
     db.add(cell)
     await db.flush()
-    db.add(BatterySpec(battery_name=name, material_id=cell.id, quantity_per_unit=18))
+    db.add(BatterySpec(battery_id=created["id"], material_id=cell.id, quantity_per_unit=18))
     await db.flush()
     return created
 
@@ -418,9 +418,9 @@ async def _card_with_a_specification(db, director, name="PRO-6S3P"):
 @pytest.mark.asyncio
 async def test_deleting_a_card_takes_its_lines_and_its_write_off_rule(db, make_worker):
     # «Почему я могу сейчас добавить батарею, а удалить ее не могу?» (owner,
-    # 20.08.2026). The specification has to go in the same breath: it is keyed
-    # by the name, not by the id, so a card removed on its own would leave a
-    # material write-off rule that no screen can show and every shift obeys.
+    # 20.08.2026). The specification has to go in the same breath: a card
+    # removed on its own would leave a material write-off rule that no screen
+    # can show and every shift obeys. Keyed by the card's id since «Ж-4e».
     director = await make_worker(role="super_admin")
     created = await _card_with_a_specification(db, director)
 
@@ -441,7 +441,7 @@ async def test_deleting_a_card_takes_its_lines_and_its_write_off_rule(db, make_w
     )
     assert left_lines == []
     left_specs = (
-        (await db.execute(select(BatterySpec).where(BatterySpec.battery_name == "PRO-6S3P")))
+        (await db.execute(select(BatterySpec).where(BatterySpec.battery_id == created["id"])))
         .scalars()
         .all()
     )

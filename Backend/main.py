@@ -234,7 +234,6 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 CONSTRAINT_MESSAGES = {
     "uq_shifts_foreman_date": "Зміна цього бригадира на цю дату вже існує",
     "uq_attendances_shift_worker": "Цей працівник уже є в табелі цієї зміни",
-    "uq_battery_specs_name_material": "Цей матеріал уже є у специфікації цієї батареї",
     "uq_specializations_code": "Така посада вже існує",
     "ck_specializations_code_slug": "Код посади має бути латиницею (a-z, цифри, підкреслення)",
     "ix_materials_name": "Матеріал з такою назвою вже існує",
@@ -356,7 +355,9 @@ CONSTRAINT_MESSAGES = {
     "(a-z, цифри, підкреслення)",
     "fk_materials_kind": "Такого виду комплектуючих немає в довіднику",
     "fk_battery_specs_battery": "Картки батареї для цієї специфікації не існує",
-    "uq_battery_specs_battery_material": "Ця комплектуюча вже є в картці батареї",
+    # The one natural key of a bill of material since «Ж-4e» — the card
+    # editor and the warehouse's `/specs` both write against it.
+    "uq_battery_specs_battery_material": "Для цієї батареї такий матеріал уже є у специфікації",
     "fk_battery_role_bonuses_battery": "Картки батареї для цієї надбавки не існує",
     "fk_battery_role_bonuses_specialization": "Такої посади немає в довіднику",
     "uq_battery_role_bonuses_battery_role": "Надбавка для цієї посади в цій картці вже задана",

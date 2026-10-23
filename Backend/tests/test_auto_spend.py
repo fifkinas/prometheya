@@ -33,7 +33,7 @@ from database.models import (
     Warehouse,
     Workplace,
 )
-from services import foreman_service, scan_write_off, unit_labels
+from services import director_batteries, foreman_service, scan_write_off, unit_labels
 from services import production_service as production
 from services.unit_labels import LabelRun
 from services.ws_manager import manager
@@ -75,7 +75,6 @@ async def a_card(db, bom: list[tuple[Material, str]]) -> BatteryConfig:
     for material, per_unit in bom:
         db.add(
             BatterySpec(
-                battery_name=card.name,
                 battery_id=card.id,
                 material_id=material.id,
                 quantity_per_unit=Decimal(per_unit),
@@ -274,6 +273,50 @@ async def test_the_book_charges_while_off_and_steps_aside_while_on(db, make_work
     assert list(journal.scalars()) == [
         f"Списання за сканами увімкнено — книга бригадира склад не списує (зміна #{second.id})"
     ]
+
+
+async def test_the_book_finds_a_renamed_card_by_either_name(db, make_worker, make_shift):
+    """«Ж-4e»: the bill of material is the card's, whatever the report calls it.
+
+    Before, the book read the lines by `battery_name`, so a rename had to
+    rewrite every line or the card's materials stopped being charged. Now the
+    lines are keyed by the card's id and the book turns each recorded name into
+    a card. A report recorded under the old name and replayed after the rename
+    charges what it charged the first time — no «Коригування» hands the lead
+    back — and new output under the new name charges the same lines.
+    """
+    lead = await a_material(db, "Свинець", "кг", "100")
+    card = await a_card(db, [(lead, "2")])
+    old_name = card.name
+    director = await make_worker("super_admin")
+    foreman = await make_worker("sub_admin")
+
+    first = await make_shift(foreman)
+    before = [SimpleNamespace(battery_name=old_name, amount=5)]
+    await foreman_service._charge_shift_for_output(db, first, before, foreman.full_name)
+    await db.flush()
+    await db.refresh(lead)
+    assert lead.current_stock == Decimal("90")
+
+    new_name = f"{old_name}-Н"
+    await director_batteries.rename_battery_config(db, card.id, new_name, None, director)
+
+    # The tablet's retry of the report it sent before the rename.
+    await foreman_service._charge_shift_for_output(db, first, before, foreman.full_name)
+    await db.flush()
+    await db.refresh(lead)
+    assert lead.current_stock == Decimal("90"), "a replay under the old name moved the stock"
+
+    second = await make_shift(foreman, date=today_kyiv() - timedelta(days=1))
+    after = [SimpleNamespace(battery_name=new_name, amount=3)]
+    await foreman_service._charge_shift_for_output(db, second, after, foreman.full_name)
+    await db.flush()
+    await db.refresh(lead)
+    assert lead.current_stock == Decimal("84"), "the renamed card stopped charging its materials"
+    lines = await db.execute(
+        select(BatterySpec.battery_id).where(BatterySpec.material_id == lead.id)
+    )
+    assert list(lines.scalars()) == [card.id]
 
 
 async def test_the_switch_belongs_to_the_warehouse(client, db, make_worker, auth_cookie):

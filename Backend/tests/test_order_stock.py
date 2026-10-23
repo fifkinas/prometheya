@@ -89,7 +89,6 @@ async def a_card(db, bom: list[tuple[Material, str]]) -> BatteryConfig:
     for material, per_unit in bom:
         db.add(
             BatterySpec(
-                battery_name=card.name,
                 battery_id=card.id,
                 material_id=material.id,
                 quantity_per_unit=Decimal(per_unit),
