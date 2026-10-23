@@ -756,6 +756,126 @@ CONSTRAINT_MESSAGES = {
     "ck_material_transactions_transfer_group": (
         "Переміщення записується двома рядками з одним номером — запишіть його ще раз"
     ),
+    # «M2-27» (23.10.2026): the rule above made schema-wide. The keys below are
+    # CASCADE or SET NULL, so they never refuse a delete; each refuses an
+    # INSERT naming a row deleted between the service's lookup and the write,
+    # and the sentence names the row that went and what to do next.
+    # A label run at the assembly table (`created_by_id` is whoever holds it).
+    "fk_battery_units_created_by": (
+        "Людину, закріплену за столом складання, не знайдено — "
+        "прив'яжіться до стола ще раз і повторіть друк"
+    ),
+    "fk_battery_units_order": (
+        "Замовлення, під яке друкуються наклейки, не знайдено — "
+        "оновіть список замовлень і оберіть його ще раз"
+    ),
+    # A photo or a 3D model hung on a battery card, a cell or a material.
+    "fk_catalog_media_battery": (
+        "Картку батареї, до якої додається файл, не знайдено — "
+        "оновіть каталог і завантажте файл ще раз"
+    ),
+    "fk_catalog_media_cell": (
+        "Елемент, до якого додається файл, не знайдено — "
+        "оновіть довідник елементів і завантажте файл ще раз"
+    ),
+    "fk_catalog_media_material": (
+        "Матеріал, до якого додається файл, не знайдено — "
+        "оновіть список матеріалів і завантажте файл ще раз"
+    ),
+    # An uploaded model export waiting for compression and «Підтвердити».
+    "fk_catalog_media_jobs_battery": (
+        "Картку батареї, для якої завантажується модель, не знайдено — "
+        "оновіть каталог і завантажте модель ще раз"
+    ),
+    "fk_catalog_media_jobs_cell": (
+        "Елемент, для якого завантажується модель, не знайдено — "
+        "оновіть довідник елементів і завантажте модель ще раз"
+    ),
+    "fk_catalog_media_jobs_material": (
+        "Матеріал, для якого завантажується модель, не знайдено — "
+        "оновіть список матеріалів і завантажте модель ще раз"
+    ),
+    "fk_catalog_media_jobs_uploader": (
+        "Вашу картку не знайдено — увійдіть ще раз і завантажте модель повторно"
+    ),
+    # The tombstone of a label erased for good keeps who printed it.
+    "fk_erased_labels_printed_by": (
+        "Людину, яка надрукувала цю наклейку, не знайдено — оновіть сторінку і повторіть стирання"
+    ),
+    # One press of a print button.
+    "fk_label_runs_workplace": (
+        "Стіл, з якого надіслано друк, не знайдено — оновіть сторінку стола і надрукуйте ще раз"
+    ),
+    "fk_label_runs_actor": "Вашу картку не знайдено — увійдіть ще раз і повторіть друк",
+    # «Ставки зарплати»: who added, re-priced or wrote off a rate.
+    "fk_pay_rate_amounts_set_by_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і збережіть суму ставки повторно"
+    ),
+    "fk_pay_rates_created_by_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і додайте ставку повторно"
+    ),
+    "fk_pay_rates_retired_by_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і спишіть ставку повторно"
+    ),
+    # An order from the customer, its articles, its files and its corrections.
+    "fk_production_orders_placed_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і створіть замовлення повторно"
+    ),
+    "fk_production_order_items_order": (
+        "Замовлення, у яке записуються вироби, не знайдено — оновіть список замовлень і повторіть"
+    ),
+    "fk_production_order_files_order": (
+        "Замовлення, до якого додається файл, не знайдено — "
+        "оновіть список замовлень і додайте файл ще раз"
+    ),
+    "fk_production_order_revisions_order": (
+        "Замовлення, яке ви виправляєте, не знайдено — "
+        "оновіть список замовлень і повторіть виправлення"
+    ),
+    "fk_production_order_revisions_changed_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і повторіть виправлення замовлення"
+    ),
+    # The rights matrix: a tick on a bundle another director just deleted.
+    "fk_role_permissions_role_code": (
+        "Набір прав, якому вмикається це право, щойно видалено — оновіть сторінку і повторіть"
+    ),
+    # A per-person pay sheet («Ж-6») names the person it was made for.
+    "fk_salary_report_runs_worker_id": (
+        "Людину, для якої формується відомість, не знайдено — оновіть список і оберіть її ще раз"
+    ),
+    # A scan credited to whoever is bound to the table.
+    "fk_stage_events_worker": (
+        "Людину, закріплену за цим столом, не знайдено — "
+        "прив'яжіться до стола ще раз і відскануйте виріб повторно"
+    ),
+    # A person's own settings, photo and personal rate.
+    "fk_worker_notification_prefs_worker_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і збережіть налаштування сповіщень повторно"
+    ),
+    "fk_worker_ui_settings_worker_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і збережіть налаштування повторно"
+    ),
+    "fk_worker_photos_worker_id": (
+        "Картку людини, якій додається фото, не знайдено — "
+        "оновіть сторінку і завантажте фото ще раз"
+    ),
+    "fk_worker_pay_rates_worker_id": (
+        "Картку людини, якій задається особиста ставка, не знайдено — оновіть сторінку і повторіть"
+    ),
+    "fk_worker_pay_rates_set_by_id": (
+        "Вашу картку не знайдено — увійдіть ще раз і збережіть особисту ставку повторно"
+    ),
+    # Who stands at which table: a phone's own scan or a foreman's «Посадити».
+    "fk_workplace_bindings_worker": (
+        "Картку людини, яку закріплюють за столом, не знайдено — "
+        "оновіть сторінку і закріпіть її ще раз"
+    ),
+    "fk_workplace_bindings_bound_by": (
+        "Вашу картку не знайдено — увійдіть ще раз і посадіть людину за стіл повторно"
+    ),
+    "fk_workplace_bindings_workplace": (
+        "Стіл, за який закріплюють людину, не знайдено — оновіть сторінку стола і повторіть"
+    ),
 }
 
 

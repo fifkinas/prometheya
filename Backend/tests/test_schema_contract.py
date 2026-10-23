@@ -18,40 +18,32 @@ from main import CONSTRAINT_MESSAGES
 # pytest.ini runs in asyncio_mode = auto, so the async one needs no mark either.
 
 
-def test_every_constraint_has_a_ukrainian_message():
+def test_every_named_key_in_the_schema_has_a_ukrainian_message():
     """
-    A constraint the database enforces and nobody translated shows the user a
-    500 for something they could have corrected themselves.
+    Every name the database can refuse a write by has a sentence for the person
+    who made that write («M2-27», 23.10.2026).
 
-    The constraints exist so the rules hold against anything that writes to this
-    database. The handler in main.py turns a violation into a sentence a person
-    on the shop floor can act on -- but only for the names it knows, and a
-    constraint added next year would otherwise fall through to "internal error".
-    """
-    named = set()
-    for table in Base.metadata.tables.values():
-        for constraint in table.constraints:
-            if isinstance(constraint, (CheckConstraint, UniqueConstraint)) and constraint.name:
-                named.add(constraint.name)
+    The handler in main.py turns a violation into something a person on the
+    shop floor can act on -- but only for the names it knows, and an unknown
+    name falls through to «Дані не відповідають правилам системи», which says
+    neither what happened nor what to do. Four shapes carry a name:
 
-    untranslated = sorted(named - set(CONSTRAINT_MESSAGES))
-    assert not untranslated, "these constraints would reach the user as a 500: " + ", ".join(
-        untranslated
-    )
+    - a CHECK or a UNIQUE constraint;
+    - a unique Index, which `table.constraints` does not list -- a partial
+      unique (one open binding per table, one weld per pass) is an Index, and
+      Postgres reports its name on a violation exactly like a constraint's;
+    - a foreign key of ANY `ondelete`. A RESTRICT key refuses a delete in
+      normal use (a battery card with scanned packs). A CASCADE or SET NULL
+      key never refuses a delete, but it does refuse an INSERT naming a row
+      deleted after the service resolved it -- a card archived and deleted
+      between the lookup and the write. That race is milliseconds, and the
+      person is still owed a sentence rather than the fallback.
 
-
-def test_every_unique_index_and_refusing_key_has_a_ukrainian_message():
-    """
-    The same promise for the two shapes `table.constraints` does not list.
-
-    A partial unique index (one open binding per table, one weld per pass) is
-    an Index, not a UniqueConstraint, and Postgres reports its name on a
-    violation exactly like a constraint's. A foreign key that is neither
-    CASCADE nor SET NULL refuses a delete in normal use -- a battery card with
-    scanned packs, a pack with scans. Both reach a person, so both need a
-    sentence. Keys that cascade or null out never refuse a delete, and a bad
-    id on insert is the route's to catch, so they are left out. The audit of
-    batch «З» (11.09.2026) found seven production-floor lines unguarded here.
+    This used to be three rules: the first two shapes, the refusing keys
+    (the audit of batch «З», 11.09.2026), then every key of the warehouse
+    tables («Ж-4a» review, 23.10.2026, which counted the rest of the schema
+    still unguarded). Unnamed constraints are out of scope: Postgres names
+    them itself, and naming one now is a migration.
     """
     named = set()
     for table in Base.metadata.tables.values():
@@ -59,40 +51,18 @@ def test_every_unique_index_and_refusing_key_has_a_ukrainian_message():
             if index.unique and index.name:
                 named.add(index.name)
         for constraint in table.constraints:
-            if not isinstance(constraint, ForeignKeyConstraint) or not constraint.name:
-                continue
-            if (constraint.ondelete or "NO ACTION").upper() not in ("CASCADE", "SET NULL"):
-                named.add(constraint.name)
+            if (
+                isinstance(constraint, (CheckConstraint, UniqueConstraint, ForeignKeyConstraint))
+                and constraint.name
+            ):
+                named.add(str(constraint.name))
 
+    assert len(named) > 100, "the schema walk found almost no named keys"
     untranslated = sorted(named - set(CONSTRAINT_MESSAGES))
-    assert not untranslated, "these would reach the user as a 500: " + ", ".join(untranslated)
-
-
-WAREHOUSE_TABLES = ("warehouses", "material_stocks", "material_transactions")
-
-
-def test_every_key_of_the_warehouse_tables_has_a_ukrainian_message():
-    """
-    The warehouse's tables go one step further: every named key, CASCADE and
-    SET NULL included («Ж-4a» review, 23.10.2026).
-
-    The rule above leaves those keys out because they never refuse a delete.
-    They do refuse an INSERT naming a row deleted after the service resolved
-    it — a card archived and deleted between `_person()` and the ledger row —
-    and on the warehouse that INSERT is a movement somebody is standing at the
-    shelf waiting for. Not schema-wide yet: the other tables' keys are the
-    route's to catch, as the rule above says.
-    """
-    named = {
-        constraint.name
-        for name in WAREHOUSE_TABLES
-        for constraint in Base.metadata.tables[name].constraints
-        if isinstance(constraint, ForeignKeyConstraint) and constraint.name
-    }
-
-    assert named, "the warehouse tables lost their named keys"
-    untranslated = sorted(named - set(CONSTRAINT_MESSAGES))
-    assert not untranslated, "these would reach the user as a 500: " + ", ".join(untranslated)
+    assert not untranslated, (
+        "these would reach the user as «Дані не відповідають правилам системи»: "
+        + ", ".join(untranslated)
+    )
 
 
 async def test_warehouse_quantities_stay_json_numbers(db, client, make_worker, auth_cookie):
