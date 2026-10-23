@@ -41,7 +41,7 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
 - `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`; the extension's two fields behind both doors `trainee/ExtendTrialForm` («Э-2»)
 - `Frontend/src/hooks` — cross-feature hooks: persistence, sockets, idle values — `usePersistentState`, `useStationChannel`, `useDashboardChannel`
-- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`; «день N з M» and the extension's checks `trialProgress` («Э-4»)
+- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`; «день N з M» and the extension's checks `trialProgress` («Э-4»); the site's self-update at a safe moment, the worker registered by hand («Ю-7») `appUpdate`, `isSafeToReload`, `startAppUpdates`
 - `Frontend/src/store` — the zustand stores that outlive a screen — `useAuthStore`, `useForemanStore`, `useWarehouseStore`
 - `Frontend/src/test` — shared test setup and the assertions every suite reuses — `setup`, `a11y`
 - `Frontend/src/theme` — resolving and persisting the dark or light choice — `useTheme`, `applyTheme`, `setThemeChoice`

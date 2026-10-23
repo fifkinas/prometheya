@@ -41,6 +41,7 @@
         "recharts": "^3.9.2",
         "remark-gfm": "4.0.1",
         "three": "^0.185.1",
+        "workbox-window": "^7.4.1",
         "zod": "^4.1.13",
         "zustand": "^5.0.14"
     },

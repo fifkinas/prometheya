@@ -24,8 +24,18 @@ export default defineConfig({
             // (28.08.2026). The onNeedRefresh handler in main.tsx was dead
             // code in auto mode; now it is the only update path, and it still
             // reloads unattended screens (kiosk, TV) on its own.
+            //
+            // «Ю-7» (23.10.2026): the app now applies a waiting build by
+            // itself at the first safe moment — the tab hidden, or a minute
+            // without a touch with no dialog open, no write in flight and no
+            // half-typed field (`src/lib/appUpdate.ts`). 'prompt' stays: the
+            // worker still waits for the app's word; the word is the app's
+            // own now. `injectRegister: null` because the worker is
+            // registered by hand with `workbox-window`: the plugin's client
+            // reloads every tab on `controlling`, and that listener cannot be
+            // switched off — it is the 28.08 reload under a half-filled form.
             registerType: 'prompt',
-            injectRegister: 'auto',
+            injectRegister: null,
             workbox: {
                 // «M2-20b»: the service worker gets no map of its own; the
                 // Dockerfile deletes every map, and a sw.js pointing at one

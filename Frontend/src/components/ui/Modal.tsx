@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { dialogStack } from './dialogStack';
 
 export interface ModalProps {
     isOpen: boolean;
@@ -40,20 +41,7 @@ const sizes = {
     xl: 'max-w-4xl',
 };
 
-/**
- * The dialogs that are open right now, in the order they opened.
- *
- * Module scope on purpose: dialogs nest (a confirm on top of the dossier), and
- * the page beneath is frozen by the first one and released by the last. A
- * per-instance flag would have the confirm hand the whole panel back the
- * moment it closed, with the dossier still standing over it.
- *
- * A stack rather than a counter, because keyboard events belong to the top
- * dialog alone. Every open Modal listens on `document`, and `stopPropagation`
- * does not stop the other listeners on the same node — so one Escape used to
- * close the photo lightbox AND the dossier under it in the same keypress.
- */
-const dialogStack: symbol[] = [];
+// The open dialogs live in `dialogStack.ts` — the rule for their order is there.
 
 /** Elements reachable with the Tab key. */
 const FOCUSABLE =
@@ -104,7 +92,7 @@ export const Modal: React.FC<ModalProps> = ({
             // Only the dialog on top of the stack answers the keyboard. The
             // ones beneath it are covered, and a covered dialog acting on
             // Escape or Tab is how one keypress used to close two dialogs.
-            if (dialogStack[dialogStack.length - 1] !== stackToken.current) return;
+            if (dialogStack.top() !== stackToken.current) return;
 
             if (e.key === 'Escape' && dismissible) {
                 e.stopPropagation();
@@ -170,7 +158,7 @@ export const Modal: React.FC<ModalProps> = ({
         // portalled into <body>, beside this element rather than inside it, so
         // nothing of the dialog is frozen with the page.
         const background = document.getElementById('root');
-        if (dialogStack.length === 0) background?.setAttribute('inert', '');
+        if (dialogStack.size === 0) background?.setAttribute('inert', '');
         const token = Symbol('modal');
         stackToken.current = token;
         dialogStack.push(token);
@@ -190,12 +178,11 @@ export const Modal: React.FC<ModalProps> = ({
             cancelAnimationFrame(raf);
             document.removeEventListener('keydown', onKeyDown, true);
             document.body.style.overflow = prevOverflow;
-            // splice, not pop: dialogs may close out of order (a parent
-            // unmounts with its child confirm still open).
-            const at = dialogStack.indexOf(token);
-            if (at !== -1) dialogStack.splice(at, 1);
+            // Out of order is fine: a parent may unmount with its child
+            // confirm still open.
+            dialogStack.remove(token);
             stackToken.current = null;
-            if (dialogStack.length === 0) background?.removeAttribute('inert');
+            if (dialogStack.size === 0) background?.removeAttribute('inert');
             // Return focus where it was taken from. After the page is live
             // again: focus lands nowhere on an inert element.
             previouslyFocused.current?.focus?.();

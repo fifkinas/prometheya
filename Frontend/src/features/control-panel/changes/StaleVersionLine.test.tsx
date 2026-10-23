@@ -16,9 +16,11 @@ describe('StaleVersionLine («Ю», decision 7)', () => {
     it('says the site was updated, and to which version, when the server is ahead', async () => {
         render(<StaleVersionLine bundle="1.02.07" serverVersion="1.02.08" />);
         expect(
-            screen.getByText('Сайт оновлено до версії 1.02.08 — перезавантажте сторінку'),
+            screen.getByText(
+                'Сайт оновлено до версії 1.02.08 — оновиться сам, щойно ви відійдете від екрана',
+            ),
         ).toBeInTheDocument();
-        await userEvent.click(screen.getByRole('button', { name: 'Перезавантажити' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Оновити зараз' }));
         expect(reloadToNewVersion).toHaveBeenCalledOnce();
     });
 

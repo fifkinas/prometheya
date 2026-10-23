@@ -3,35 +3,51 @@ import { create } from 'zustand';
 /**
  * "A new version is available" — without a native `confirm()`.
  *
- * `registerSW` runs in main.tsx before React mounts, so it cannot reach the
- * toast provider; that is why this one dialog survived the sweep that replaced
- * the other thirty-odd. A store outside React bridges the two: the service
- * worker sets the flag, and a normal component renders the prompt.
+ * The service worker is registered in `lib/appUpdate.ts` before React mounts,
+ * so it cannot reach the toast provider; a store outside React bridges the
+ * two: the worker hands over the way to apply the new build, and a normal
+ * component renders the fallback banner.
  *
- * It matters more than a style nit here. A browser-modal `confirm()` blocks the
- * whole page, and on the wall tablet it can appear over a print in progress,
- * where the only visible options are "OK" and "Cancel" with no context.
+ * Since «Ю-7» the app applies a waiting build by itself at the first safe
+ * moment, so `announce` only remembers it — it no longer shows the banner.
+ * The banner (`needRefresh`) is raised by `nag` after `UPDATE_NAG_MS` of
+ * waiting without a safe moment, and «Пізніше» (`dismiss`) puts it off for
+ * another such stretch, counted from `dismissedAt`.
+ *
+ * A browser-modal `confirm()` would block the whole page, and on the wall
+ * tablet it could appear over a print in progress, where the only visible
+ * options are "OK" and "Cancel" with no context.
  */
 interface AppUpdateState {
+    /** The fallback banner is showing. */
     needRefresh: boolean;
-    /** Set by main.tsx once the service worker reports a waiting version. */
+    /**
+     * Applies the new build now: asks a waiting worker to take over, or
+     * reloads a tab another tab has already moved to the new worker.
+     */
     applyUpdate: (() => void) | null;
+    /** When «Пізніше» was last pressed; the next nag counts from here. */
+    dismissedAt: number | null;
     announce: (apply: () => void) => void;
+    nag: () => void;
     dismiss: () => void;
 }
 
 export const useAppUpdate = create<AppUpdateState>((set) => ({
     needRefresh: false,
     applyUpdate: null,
-    announce: (apply) => set({ needRefresh: true, applyUpdate: apply }),
-    dismiss: () => set({ needRefresh: false }),
+    dismissedAt: null,
+    announce: (apply) => set({ applyUpdate: apply }),
+    nag: () => set({ needRefresh: true }),
+    dismiss: () => set({ needRefresh: false, dismissedAt: Date.now() }),
 }));
 
-/** How long «Перезавантажити» waits for the service worker to fetch the new build. */
+/** How long «Оновити зараз» waits for the service worker to fetch the new build. */
 export const SW_UPDATE_WAIT_MS = 10_000;
 
 /**
- * «Перезавантажити» under «Сайт оновлено до версії …» («Ю», decision 7).
+ * «Оновити зараз» under «Сайт оновлено до версії …» («Ю», decision 7; the
+ * wording of «Ю-7»).
  *
  * A plain reload is not enough on a PWA: the service worker answers it from
  * its cache with the OLD build, and only then notices the new one. So: a new

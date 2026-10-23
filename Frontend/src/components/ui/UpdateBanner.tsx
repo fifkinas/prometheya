@@ -2,7 +2,12 @@ import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { Button } from './Button';
 
 /**
- * Offers the new version without hijacking the screen.
+ * Offers the new version without hijacking the screen — the fallback only.
+ *
+ * Since «Ю-7» the site updates itself at the first safe moment
+ * (`lib/appUpdate.ts`); this banner appears only when a build has waited
+ * `UPDATE_NAG_MS` with no such moment, typically a dialog kept open for a
+ * quarter of an hour, and «Пізніше» puts it off for as long again.
  *
  * Pinned to the bottom so it never covers a print counter or a shift form, and
  * dismissible — a foreman mid-way through entering attendance can finish first

@@ -13,14 +13,15 @@ interface StaleVersionLineProps {
 }
 
 /**
- * «Сайт оновлено до версії … — перезавантажте сторінку» («Ю», decision 7).
+ * «Сайт оновлено до версії … — оновиться сам, щойно ви відійдете від екрана»
+ * («Ю», decision 7; the wording of «Ю-7»).
  *
- * Built, not left to the service worker: the worker runs with
- * `registerType: 'prompt'` and looks for a new build only when the page is
- * navigated, and the panel is one page a director keeps open all day. The
- * five-minute read of the list carries the server's version, so a deploy
- * shows up here within minutes, and «Перезавантажити» fetches the new build
- * instead of reloading the cached old one.
+ * The panel's second detector, kept beside the worker's own five-minute look
+ * (`lib/appUpdate.ts`): the five-minute read of the list carries the server's
+ * version, so a deploy shows up here within minutes. The site then updates
+ * itself at the first safe moment; «Оновити зараз» is for whoever would
+ * rather not wait, and fetches the new build instead of reloading the cached
+ * old one.
  */
 export default function StaleVersionLine({
     serverVersion,
@@ -35,7 +36,7 @@ export default function StaleVersionLine({
             className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-sm"
         >
             <span className="font-semibold text-ink">
-                {`Сайт оновлено до версії ${serverVersion} — перезавантажте сторінку`}
+                {`Сайт оновлено до версії ${serverVersion} — оновиться сам, щойно ви відійдете від екрана`}
             </span>
             <Button
                 size="sm"
@@ -45,7 +46,7 @@ export default function StaleVersionLine({
                     void reloadToNewVersion().finally(() => setBusy(false));
                 }}
             >
-                Перезавантажити
+                Оновити зараз
             </Button>
         </div>
     );

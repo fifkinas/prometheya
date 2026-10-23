@@ -1,14 +1,11 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react';
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
 import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui';
-import { useAppUpdate } from '@/hooks/useAppUpdate';
-import { isUnattendedRoute } from '@/App/unattendedRoutes';
+import { startAppUpdates } from '@/lib/appUpdate';
 import { applyThemeEarly } from '@/theme/useTheme';
-import { log } from '@/lib/log';
 
 import '@/index.css';
 import App from '@/App/App.tsx';
@@ -51,25 +48,10 @@ const queryClient = new QueryClient({
     },
 });
 
-const updateSW = registerSW({
-    onNeedRefresh() {
-        // The kiosk and the TV have nobody in front of them to tap a banner,
-        // so they take the new version immediately — the reload lands on the
-        // QR screen / the leaderboard, where it costs nothing. Everyone else
-        // gets the in-app panel (UpdateBanner) instead of a page that reloads
-        // itself out from under a half-filled form.
-        if (isUnattendedRoute(window.location.pathname)) {
-            void updateSW(true);
-            return;
-        }
-        useAppUpdate.getState().announce(() => {
-            void updateSW(true);
-        });
-    },
-    onOfflineReady() {
-        log.info('[pwa] offline mode ready');
-    },
-});
+// The service worker, the self-update at a safe moment and the fallback
+// banner's timing («Ю-7») — all in one module; it needs the client to see
+// whether a write is in flight.
+startAppUpdates({ queryClient });
 
 const rootElement = document.getElementById('root');
 
