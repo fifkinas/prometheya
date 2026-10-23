@@ -9,7 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import func, or_, update
 from sqlalchemy.future import select
 from telebot.async_telebot import AsyncTeleBot
 from telebot.types import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup
@@ -31,6 +31,7 @@ from database.models import MaterialTransaction, Shift, Worker
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session
+from services.foreman_warehouse import CONFIRMED_STAMP
 from services.notification_prefs import filter_workers
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, public_button_url
@@ -487,35 +488,118 @@ async def callback_login_2fa(call):
         await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
 
 
+# The two sentences a press on a warehouse confirmation can be refused with.
+# The stamp itself is `foreman_warehouse.CONFIRMED_STAMP`, which «Мої рухи» reads.
+CONFIRM_NOT_YOURS = "Це підтвердження не для вас"
+CONFIRM_ALREADY = "Вже підтверджено"
+
+
+async def _confirm_presser(db, user_id) -> Worker | None:
+    """The one live person whose Telegram pressed the button, or None.
+
+    By `from_user`, not by the chat: the button can be pressed from wherever the
+    message was forwarded to. Two live rows on one chat id answer None — an
+    ambiguous presser confirms nothing.
+    """
+    found = (
+        (
+            await db.execute(
+                select(Worker).where(
+                    Worker.tg_chat_id == str(user_id), Worker.archived_at.is_(None)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return found[0] if len(found) == 1 else None
+
+
+def _may_confirm(presser: Worker, tx: MaterialTransaction) -> bool:
+    """Who may stamp this row («Ж-4b» security amendment, 23.10.2026).
+
+    Until then the button stamped any `confirm_tx_<id>` it was handed, and a
+    callback's data is whatever the client sends: anybody holding one message
+    from this bot could confirm every movement in the ledger.
+
+    * A take or a return the foreman recorded about himself on the phone
+      (`actor_id == counterparty_id`) is checked by somebody who may book the
+      warehouse — and never by its own author.
+    * The storekeeper's issue is confirmed by the person it was issued to,
+      the one the message went to.
+
+    Nothing else carries the button, so nothing else may be stamped.
+    """
+    if tx.actor_id is not None and tx.actor_id == tx.counterparty_id:
+        return presser.id != tx.actor_id and Permission.MANAGE_WAREHOUSE in permissions_for(presser)
+    return (
+        tx.tx_type == "OUT"
+        and tx.counterparty_id is not None
+        and (tx.counterparty_id == presser.id)
+    )
+
+
 @bot.callback_query_handler(func=lambda call: call.data.startswith("confirm_tx_"))
 async def callback_confirm_tx(call):
-    """The foreman pressed 'I received the material'"""
+    """«Я отримав матеріал» / «Підтверджую» — stamped once, and only by its addressee."""
     try:
         tx_id = int(call.data.split("_")[2])
 
         async with AsyncSessionLocal() as db:
-            res_tx = await db.execute(
-                select(MaterialTransaction).where(MaterialTransaction.id == tx_id)
-            )
-            tx = res_tx.scalar_one_or_none()
+            await ensure_roles_fresh(db)
+            presser = await _confirm_presser(db, call.from_user.id)
+            tx = await db.get(MaterialTransaction, tx_id) if presser is not None else None
 
-            if not tx:
+            if presser is not None and tx is None:
                 await bot.answer_callback_query(
                     call.id, "⚠️ Транзакцію не знайдено.", show_alert=True
                 )
                 return
+            if presser is None or tx is None or not _may_confirm(presser, tx):
+                # A forged press is a security event: the data of a callback is
+                # the client's to write, and the button names any id it likes.
+                logger.warning(
+                    f"[BOT] Refused a warehouse confirmation: Telegram user "
+                    f"{call.from_user.id} (worker {presser.id if presser else 'none'}) "
+                    f"pressed confirm_tx_{tx_id}"
+                )
+                await bot.answer_callback_query(call.id, CONFIRM_NOT_YOURS, show_alert=True)
+                return
 
-            # Stamp it in the database
-            if not tx.comment or "[ПІДТВЕРДЖЕНО]" not in tx.comment:
-                tx.comment = f"[ПІДТВЕРДЖЕНО] {tx.comment or ''}"
-                await db.commit()
+            # The storekeeper confirms somebody else's movement, not a receipt.
+            phone_move = tx.actor_id is not None and tx.actor_id == tx.counterparty_id
+            # In SQL, so two storekeepers pressing at once stamp it once.
+            stamped = (
+                await db.execute(
+                    update(MaterialTransaction)
+                    .where(
+                        MaterialTransaction.id == tx_id,
+                        or_(
+                            MaterialTransaction.comment.is_(None),
+                            func.strpos(MaterialTransaction.comment, CONFIRMED_STAMP) == 0,
+                        ),
+                    )
+                    .values(
+                        comment=CONFIRMED_STAMP
+                        + " "
+                        + func.coalesce(MaterialTransaction.comment, "")
+                    )
+                    .returning(MaterialTransaction.id)
+                    .execution_options(synchronize_session=False)
+                )
+            ).scalar_one_or_none()
+            if stamped is None:
+                await bot.answer_callback_query(call.id, CONFIRM_ALREADY)
+                return
+            await db.commit()
 
-            # Edit the Telegram message (drop the button, add a tick)
+            # Edit the Telegram message (drop the button, add a tick).
+            done = "ВИ ПІДТВЕРДИЛИ ЦЕЙ РУХ" if phone_move else "ВИ ПІДТВЕРДИЛИ ОТРИМАННЯ!"
             original_text = call.message.html_text if call.message.html_text else call.message.text
             await bot.edit_message_text(
                 chat_id=call.message.chat.id,
                 message_id=call.message.message_id,
-                text=original_text + "\n\n✅ <b>ВИ ПІДТВЕРДИЛИ ОТРИМАННЯ!</b>",
+                text=original_text + f"\n\n✅ <b>{done}</b>",
                 parse_mode="HTML",
             )
             await bot.answer_callback_query(call.id, "✅ Успішно підтверджено!")

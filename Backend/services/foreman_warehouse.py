@@ -26,11 +26,14 @@ Three decisions shape this module (the design's decision 9, the brief of
   «warehouse_confirm» message to the MANAGE_WAREHOUSE holders (never to the
   actor), worded for this direction; its button is the bot's `confirm_tx_{id}`,
   which stamps «[ПІДТВЕРДЖЕНО]» into the row's comment — the confirmation the
-  ledger has always carried. A note may therefore not contain that stamp: a
-  foreman could confirm his own take by typing it.
+  ledger has always carried. Only a MANAGE_WAREHOUSE holder who is not the
+  actor may press it on such a row (`auth_bot._may_confirm`). A note may not
+  contain that stamp either: a foreman could confirm his own take by typing it.
 
 The foreman sees names and units, never stock: VIEW_WAREHOUSE is the office's
-door. An overdraw is refused by the writer with the shelf's own sentence.
+door. An overdraw is refused by the writer; the shelf's sentence, which names
+the remainder, reaches only a VIEW_WAREHOUSE holder — everybody else is told
+the material is short and to see the storekeeper.
 """
 
 from __future__ import annotations
@@ -43,9 +46,10 @@ from fastapi import BackgroundTasks
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import NotFoundError, ValidationError
+from core.errors import InsufficientStockError, NotFoundError, ValidationError
 from core.permissions import Permission
 from core.schemas import ForemanMoveCreate
+from core.security import permissions_for
 from database.models import Material, MaterialTransaction, Warehouse, Worker
 from services import notification_prefs, warehouse_ledger
 from services.role_service import workers_with_permission
@@ -79,6 +83,8 @@ NOTE_STAMP = (
     "коли підтверджує рух у Telegram"
 )
 NO_MATERIAL = "Матеріал не знайдено — оновіть список і оберіть його ще раз"
+# An overdraw said without the remainder, to whoever may not read the stock.
+SHORTAGE_WITHOUT_STOCK = "Недостатньо «{material}» на складі — зверніться до комірника"
 
 
 def checked(data: ForemanMoveCreate) -> tuple[Decimal, str | None]:
@@ -263,19 +269,29 @@ async def record(
         await db.commit()
         return await _one(db, twin), False
 
-    # A short shelf is refused here with the shelf's sentence, and the writer
-    # has put back what it touched — nothing to roll back but the lock, which
-    # the request's session releases.
-    row = await warehouse_ledger.apply(
-        db,
-        material_id=material.id,
-        warehouse_id=warehouse.id,
-        delta=delta,
-        tx_type=tx_type,
-        actor=actor,
-        counterparty=actor,
-        comment=note,
-    )
+    # A short shelf is refused here, and the writer has put back what it
+    # touched — nothing to roll back but the lock, which the request's session
+    # releases.
+    try:
+        row = await warehouse_ledger.apply(
+            db,
+            material_id=material.id,
+            warehouse_id=warehouse.id,
+            delta=delta,
+            tx_type=tx_type,
+            actor=actor,
+            counterparty=actor,
+            comment=note,
+        )
+    except InsufficientStockError as refused:
+        # The shelf's sentence names what lies there — stock, which is
+        # VIEW_WAREHOUSE's to see, and a senior opens this door without it
+        # («Ж-4b» security amendment). Its holders keep the exact sentence.
+        if Permission.VIEW_WAREHOUSE in permissions_for(actor):
+            raise
+        raise InsufficientStockError(
+            SHORTAGE_WITHOUT_STOCK.format(material=material.name), code=refused.code
+        ) from None
     tx_id = row.id
     try:
         await db.commit()

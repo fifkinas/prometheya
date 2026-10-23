@@ -60,9 +60,11 @@ def _message(chat_id: int, text: str) -> SimpleNamespace:
 
 
 def _callback(chat_id: int, data: str, text: str = "Звіт зміни") -> SimpleNamespace:
+    # A private chat: Telegram's user id and chat id are the same number.
     return SimpleNamespace(
         id="cb-test",
         data=data,
+        from_user=SimpleNamespace(id=chat_id),
         message=SimpleNamespace(
             chat=SimpleNamespace(id=chat_id), message_id=77, html_text=text, text=text
         ),
@@ -577,27 +579,95 @@ async def test_reject_refuses_an_exported_shift(db, fake_bot, make_worker, make_
 # --------------------------------------------------------------------------
 
 
-async def test_confirm_tx_stamps_the_receipt_exactly_once(db, fake_bot):
+async def _issue(db, *, actor=None, counterparty=None, tx_type="OUT") -> MaterialTransaction:
+    """A ledger row as the storekeeper's issue or the foreman's phone writes it."""
     mat = Material(name=f"Мідь {uuid.uuid4().hex[:6]}", unit="кг", current_stock=Decimal("10"))
     db.add(mat)
     await db.flush()
     tx = MaterialTransaction(
         material_id=mat.id,
         warehouse_id=await default_warehouse_id(db),
-        amount=Decimal("-2"),
-        tx_type="OUT",
-        comment="Видано бригадиру",
-        actor_name="Комірник",
+        amount=Decimal("-2") if tx_type == "OUT" else Decimal("2"),
+        tx_type=tx_type,
+        comment="стіл 3",
+        actor_id=actor.id if actor else None,
+        actor_name=actor.full_name if actor else "Комірник",
+        counterparty_id=counterparty.id if counterparty else None,
+        counterparty_name=counterparty.full_name if counterparty else None,
     )
     db.add(tx)
     await db.flush()
-    chat = _chat_id()
+    return tx
 
-    await auth_bot.callback_confirm_tx(_callback(chat, f"confirm_tx_{tx.id}"))
-    await auth_bot.callback_confirm_tx(_callback(chat, f"confirm_tx_{tx.id}"))
 
+async def _press(db, chat: int, tx: MaterialTransaction) -> MaterialTransaction:
+    await auth_bot.callback_confirm_tx(_callback(chat, f"confirm_tx_{tx.id}"))
     await db.refresh(tx)
-    assert tx.comment.count("[ПІДТВЕРДЖЕНО]") == 1, "a second press must not stamp twice"
+    return tx
+
+
+async def test_confirm_tx_stamps_the_receipt_exactly_once(db, fake_bot, make_worker):
+    keeper = await make_worker("shift_lead", tg_chat_id=str(_chat_id()))
+    chat = _chat_id()
+    foreman = await make_worker("sub_admin", tg_chat_id=str(chat))
+    tx = await _issue(db, actor=keeper, counterparty=foreman)
+
+    await _press(db, chat, tx)
+    tx = await _press(db, chat, tx)
+
+    assert tx.comment == "[ПІДТВЕРДЖЕНО] стіл 3", "a second press must not stamp twice"
+    assert fake_bot.answered[-1] == auth_bot.CONFIRM_ALREADY
+    assert len(fake_bot.edited) == 1, "the second press edits nothing"
+
+
+async def test_a_stranger_cannot_confirm_somebody_elses_issue(db, fake_bot, make_worker):
+    # The callback's data is the client's to write: any Telegram user who has
+    # one message from this bot can send «confirm_tx_<any id>».
+    keeper = await make_worker("shift_lead", tg_chat_id=str(_chat_id()))
+    foreman = await make_worker("sub_admin", tg_chat_id=str(_chat_id()))
+    tx = await _issue(db, actor=keeper, counterparty=foreman)
+    nobody = _chat_id()
+    colleague = _chat_id()
+    await make_worker("sub_admin", tg_chat_id=str(colleague))
+
+    assert (await _press(db, nobody, tx)).comment == "стіл 3"
+    assert (await _press(db, colleague, tx)).comment == "стіл 3"
+
+    assert fake_bot.answered == [auth_bot.CONFIRM_NOT_YOURS] * 2
+    assert fake_bot.edited == []
+
+
+async def test_a_phone_move_is_confirmed_by_a_storekeeper_and_never_by_its_author(
+    db, fake_bot, make_worker
+):
+    # «Ж-4b»: the foreman's own take — actor and counterparty the same person.
+    author = _chat_id()
+    foreman = await make_worker("sub_admin", tg_chat_id=str(author))
+    tx = await _issue(db, actor=foreman, counterparty=foreman)
+    plain = _chat_id()
+    await make_worker("senior", tg_chat_id=str(plain))  # no MANAGE_WAREHOUSE
+    keeper_chat = _chat_id()
+    await make_worker("shift_lead", tg_chat_id=str(keeper_chat))
+
+    assert (await _press(db, author, tx)).comment == "стіл 3", "his own take"
+    assert (await _press(db, plain, tx)).comment == "стіл 3", "not a storekeeper"
+    assert (await _press(db, keeper_chat, tx)).comment == "[ПІДТВЕРДЖЕНО] стіл 3"
+
+    assert fake_bot.answered[:2] == [auth_bot.CONFIRM_NOT_YOURS] * 2
+    (edit,) = fake_bot.edited
+    assert "ВИ ПІДТВЕРДИЛИ ЦЕЙ РУХ" in edit
+
+
+async def test_a_storekeeper_who_takes_for_himself_needs_another_storekeeper(
+    db, fake_bot, make_worker
+):
+    # MANAGE_WAREHOUSE is not a licence to confirm one's own movement.
+    chat = _chat_id()
+    keeper = await make_worker("shift_lead", tg_chat_id=str(chat))
+    tx = await _issue(db, actor=keeper, counterparty=keeper, tx_type="RETURN")
+
+    assert (await _press(db, chat, tx)).comment == "стіл 3"
+    assert fake_bot.answered == [auth_bot.CONFIRM_NOT_YOURS]
 
 
 # --------------------------------------------------------------------------

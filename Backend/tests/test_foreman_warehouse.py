@@ -158,6 +158,7 @@ class TestTheRow:
     async def test_an_overdraw_is_refused_with_the_shelfs_sentence_and_nothing_moves(
         self, client, db, auth_cookie, foreman, keeper, telegram
     ):
+        # The «Бригадир» bundle holds VIEW_WAREHOUSE, so the remainder is his to read.
         material = await a_material(db, "1")
 
         res = await client.post(TAKE, json=body(material, 5), headers=auth_cookie(foreman))
@@ -168,6 +169,24 @@ class TestTheRow:
         assert await rows_of(db, material.id) == []
         assert await shelf(db, material.id) == Decimal("1")
         assert telegram(keeper.tg_chat_id) == []
+
+    async def test_an_overdraw_tells_nobody_the_stock_who_may_not_read_it(
+        self, client, db, auth_cookie, make_worker
+    ):
+        # «Ж-4b» security amendment: a senior opens this door with
+        # SUBMIT_REPORTS alone, and the shelf's sentence names what lies there.
+        senior = await make_worker("senior", tg_chat_id=a_chat())
+        material = await a_material(db, "1")
+
+        res = await client.post(TAKE, json=body(material, 5), headers=auth_cookie(senior))
+
+        assert res.status_code == 409
+        detail = res.json()["detail"]
+        assert detail == f"Недостатньо «{material.name}» на складі — зверніться до комірника"
+        leftover = detail.replace(material.name, "")
+        assert not any(ch.isdigit() for ch in leftover), "no remainder, no request"
+        assert await rows_of(db, material.id) == []
+        assert await shelf(db, material.id) == Decimal("1")
 
     async def test_a_named_warehouse_is_the_one_that_moves(self, client, db, auth_cookie, foreman):
         other = Warehouse(name=f"Склад {uuid.uuid4().hex[:6]}")
