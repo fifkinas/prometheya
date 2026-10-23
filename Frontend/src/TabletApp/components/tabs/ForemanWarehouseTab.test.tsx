@@ -186,7 +186,7 @@ describe('the take-or-return form', () => {
         expect(screen.getByText('Ще нічого не записано')).toBeInTheDocument();
     });
 
-    it('says there is no connection when the request never came back, and keeps the form', async () => {
+    it('sends him to «Мої рухи» when the answer never came back, reads it again, and keeps the form', async () => {
         vi.mocked(foremanApi.recordWarehouseMove).mockRejectedValue(
             new Error("Помилка з'єднання з сервером. Перевірте підключення."),
         );
@@ -197,10 +197,12 @@ describe('the take-or-return form', () => {
         await userEvent.click(within(dialog).getByRole('button', { name: 'Записати видачу' }));
 
         expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-            "Немає зв'язку — спробуйте ще раз",
+            "Немає зв'язку — перевірте «Мої рухи», перш ніж повторити",
         );
         expect(screen.getByRole('dialog')).toBeInTheDocument();
-        expect(foremanApi.getMyMoves).toHaveBeenCalledTimes(1);
+        // The take may have been written with its answer lost: the list is
+        // read again, where a refusal (an answer) leaves it alone.
+        await waitFor(() => expect(foremanApi.getMyMoves).toHaveBeenCalledTimes(2));
     });
 
     it('asks for the warehouse only when there is a choice, and a return goes where it says', async () => {

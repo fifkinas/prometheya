@@ -12,11 +12,15 @@ What these pin, in the order the design decided it:
   actor never, a hidden actor named only above the stealth gate; and the bot's
   «[ПІДТВЕРДЖЕНО]» stamp is what «Мої рухи» reads as confirmed;
 * a note cannot carry that stamp, or a foreman could confirm his own take;
+* a return is capped at what is out on him from that warehouse, the
+  storekeeper's issues to him included, and refused with his own number;
+* once the row is committed, nothing after it answers with an error;
 * the picker carries names and units and no stock; «Мої рухи» is his own last
   twenty, newest first;
 * SUBMIT_REPORTS opens all five routes and nothing else does.
 """
 
+import logging
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -26,7 +30,7 @@ from sqlalchemy import select, update
 from stock_helpers import default_warehouse_id, shelf, shelve
 
 from database.models import Material, MaterialTransaction, Warehouse
-from services import foreman_warehouse, warehouse_ledger
+from services import foreman_warehouse, order_service, warehouse_ledger
 
 pytestmark = pytest.mark.db
 
@@ -35,6 +39,8 @@ RETURN = "/api/v1/foreman/warehouse/return"
 MATERIALS = "/api/v1/foreman/warehouse/materials"
 WAREHOUSES = "/api/v1/foreman/warehouse/warehouses"
 MY_MOVES = "/api/v1/foreman/warehouse/my-moves"
+# The storekeeper's own form on the panel.
+PANEL_TX = "/api/v1/director/transaction"
 
 
 def a_chat() -> str:
@@ -114,6 +120,19 @@ def body(material: Material, quantity, **extra) -> dict:
     return {"material_id": material.id, "quantity": quantity, **extra}
 
 
+async def handed_over(db, keeper, person, material: Material, amount: str) -> None:
+    """An issue the storekeeper booked to `person` — the writer, with no message."""
+    await warehouse_ledger.apply(
+        db,
+        material_id=material.id,
+        warehouse_id=await default_warehouse_id(db),
+        delta=-Decimal(amount),
+        tx_type="OUT",
+        actor=keeper,
+        counterparty=person,
+    )
+
+
 # --- the row the phone writes ---------------------------------------------------
 
 
@@ -143,17 +162,20 @@ class TestTheRow:
         assert await shelf(db, material.id) == Decimal("7.5")
         assert await total(db, material.id) == Decimal("7.5")
 
-    async def test_a_return_puts_it_back_on_the_shelf(self, client, db, auth_cookie, foreman):
+    async def test_a_return_puts_it_back_on_the_shelf(
+        self, client, db, auth_cookie, foreman, keeper
+    ):
         material = await a_material(db, "10")
+        await handed_over(db, keeper, foreman, material, "2")
 
         res = await client.post(RETURN, json=body(material, "1.5"), headers=auth_cookie(foreman))
 
         assert res.status_code == 200, res.text
         assert res.json()["tx_type"] == "RETURN"
         assert res.json()["amount"] == 1.5
-        (row,) = await rows_of(db, material.id)
+        _issued, row = await rows_of(db, material.id)
         assert (row.tx_type, row.counterparty_id) == ("RETURN", foreman.id)
-        assert await shelf(db, material.id) == Decimal("11.5")
+        assert await shelf(db, material.id) == Decimal("9.5")
 
     async def test_an_overdraw_is_refused_with_the_shelfs_sentence_and_nothing_moves(
         self, client, db, auth_cookie, foreman, keeper, telegram
@@ -271,6 +293,165 @@ class TestWhatMayBeTyped:
         assert await shelf(db, material.id) == Decimal("8.75")
 
 
+# --- a return is capped at what is out on him -------------------------------
+
+
+class TestTheReturnCap:
+    """The review of 23.10.2026: without a ceiling a phone could put any amount
+    of a material its holder never took on a shelf, before a storekeeper saw
+    it, and turn short orders green on it."""
+
+    async def test_a_return_of_everything_out_on_him_is_written(
+        self, client, db, auth_cookie, foreman
+    ):
+        material = await a_material(db, "10")
+        await client.post(TAKE, json=body(material, "2.5"), headers=auth_cookie(foreman))
+
+        res = await client.post(RETURN, json=body(material, "2.5"), headers=auth_cookie(foreman))
+
+        assert res.status_code == 200, res.text
+        assert await shelf(db, material.id) == Decimal("10")
+
+    async def test_one_unit_over_is_refused_with_his_own_number_and_asks_nobody(
+        self, client, db, auth_cookie, foreman, keeper, telegram
+    ):
+        material = await a_material(db, "10")
+        await client.post(TAKE, json=body(material, "2.5"), headers=auth_cookie(foreman))
+
+        res = await client.post(RETURN, json=body(material, "3.5"), headers=auth_cookie(foreman))
+
+        assert res.status_code == 409
+        assert res.json()["detail"] == (
+            "Повернути можна не більше, ніж узято на вас: 2,5 м з цього складу"
+        )
+        assert [row.tx_type for row in await rows_of(db, material.id)] == ["OUT"]
+        assert await shelf(db, material.id) == Decimal("7.5")
+        assert len(telegram(keeper.tg_chat_id)) == 1, "the take asked; the refusal did not"
+
+    async def test_the_storekeepers_issue_from_the_panel_counts_toward_the_cap(
+        self, client, db, auth_cookie, foreman, keeper
+    ):
+        material = await a_material(db, "10")
+        issued = await client.post(
+            PANEL_TX,
+            json={
+                "material_id": material.id,
+                "amount": 4,
+                "tx_type": "OUT",
+                "counterparty_id": foreman.id,
+            },
+            headers=auth_cookie(keeper),
+        )
+        await client.post(TAKE, json=body(material, 1), headers=auth_cookie(foreman))
+
+        over = await client.post(RETURN, json=body(material, 6), headers=auth_cookie(foreman))
+        res = await client.post(RETURN, json=body(material, 5), headers=auth_cookie(foreman))
+
+        assert issued.status_code == 200, issued.text
+        assert over.status_code == 409
+        assert ": 5 м з цього складу" in over.json()["detail"]
+        assert res.status_code == 200, res.text
+        assert await shelf(db, material.id) == Decimal("10")
+
+    async def test_a_second_return_after_the_first_used_it_up_is_refused(
+        self, client, db, auth_cookie, foreman
+    ):
+        material = await a_material(db, "10")
+        await client.post(TAKE, json=body(material, 2), headers=auth_cookie(foreman))
+        first = await client.post(RETURN, json=body(material, 2), headers=auth_cookie(foreman))
+
+        second = await client.post(RETURN, json=body(material, 1), headers=auth_cookie(foreman))
+
+        assert first.status_code == 200, first.text
+        assert second.status_code == 409
+        assert second.json()["detail"] == (
+            "Повернути можна не більше, ніж узято на вас: 0 м з цього складу"
+            " — повернення оформлює комірник"
+        )
+        assert [row.tx_type for row in await rows_of(db, material.id)] == ["OUT", "RETURN"]
+
+    async def test_the_retry_of_the_return_that_used_it_up_is_still_its_row(
+        self, client, db, auth_cookie, foreman
+    ):
+        material = await a_material(db, "10")
+        await client.post(TAKE, json=body(material, 2), headers=auth_cookie(foreman))
+        first = await client.post(RETURN, json=body(material, 2), headers=auth_cookie(foreman))
+
+        again = await client.post(RETURN, json=body(material, 2), headers=auth_cookie(foreman))
+
+        assert again.status_code == 200, again.text
+        assert again.json()["id"] == first.json()["id"]
+
+    async def test_a_take_from_one_warehouse_is_not_a_return_to_another(
+        self, client, db, auth_cookie, foreman
+    ):
+        other = Warehouse(name=f"Склад {uuid.uuid4().hex[:6]}")
+        db.add(other)
+        await db.flush()
+        material = await a_material(db, "10")
+        await client.post(TAKE, json=body(material, 2), headers=auth_cookie(foreman))
+
+        res = await client.post(
+            RETURN, json=body(material, 1, warehouse_id=other.id), headers=auth_cookie(foreman)
+        )
+
+        assert res.status_code == 409
+        assert ": 0 м з цього складу" in res.json()["detail"]
+
+    async def test_material_issued_before_zh4a_comes_back_over_the_panel_only(
+        self, client, db, auth_cookie, foreman, keeper
+    ):
+        """A row from before «Ж-4a» names the person but carries no id."""
+        material = await a_material(db, "10")
+        await handed_over(db, keeper, foreman, material, "3")
+        await db.execute(
+            update(MaterialTransaction)
+            .where(MaterialTransaction.material_id == material.id)
+            .values(counterparty_id=None)
+        )
+
+        res = await client.post(RETURN, json=body(material, 1), headers=auth_cookie(foreman))
+
+        assert res.status_code == 409
+        assert res.json()["detail"].endswith("— повернення оформлює комірник")
+
+
+# --- after the commit -------------------------------------------------------
+
+
+class TestAfterTheCommit:
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            (foreman_warehouse, "workers_with_permission"),  # the storekeepers' audience
+            (warehouse_ledger, "announce"),  # the open panels' refresh
+            (order_service, "recheck_short"),  # a return's orders read again
+        ],
+        ids=["audience", "announce", "recheck_short"],
+    )
+    async def test_a_failure_after_the_commit_still_answers_the_written_row(
+        self, client, db, auth_cookie, foreman, monkeypatch, caplog, broken
+    ):
+        material = await a_material(db, "10")
+        material_id = material.id
+        cookie = auth_cookie(foreman)
+        await client.post(TAKE, json=body(material, 2), headers=cookie)
+
+        async def down(*args, **kwargs):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(*broken, down)
+        with caplog.at_level(logging.WARNING, logger="prometheya"):
+            res = await client.post(
+                RETURN, json={"material_id": material_id, "quantity": 1}, headers=cookie
+            )
+
+        assert res.status_code == 200, "the row is written; a 5xx would invite a second"
+        returned = [row.id for row in await rows_of(db, material_id) if row.tx_type == "RETURN"]
+        assert returned == [res.json()["id"]]
+        assert f"failed after movement {returned[0]} was written" in caplog.text
+
+
 # --- a retry is the same movement -------------------------------------------------
 
 
@@ -382,6 +563,7 @@ class TestTheConfirmation:
         self, client, db, auth_cookie, foreman, keeper, telegram
     ):
         material = await a_material(db, "10")
+        await handed_over(db, keeper, foreman, material, "1")
 
         await client.post(RETURN, json=body(material, 1), headers=auth_cookie(foreman))
 

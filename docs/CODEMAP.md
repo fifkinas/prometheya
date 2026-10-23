@@ -154,7 +154,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/export_job.py` — the evening export: consolidate the day, write the books, upload, report — `execute_export_for_date`
 - `Backend/services/export_settings.py` — when the export may upload to Drive, and when it may not — `upload_blocked_reason`
 - `Backend/services/foreman_service.py` — the shop floor's main write path: shifts, attendance, output, reach — `reach_of`, `get_allowed_workers`, `close_shift_and_notify`
-- `Backend/services/foreman_warehouse.py` — «Ж-4b»: a take or a return the foreman records about himself through the one writer, a retry within a minute answered with the row already written, the storekeepers asked in Telegram — `record`, `my_moves`, `checked`
+- `Backend/services/foreman_warehouse.py` — «Ж-4b»: a take or a return the foreman records about himself through the one writer, a retry within a minute answered with the row already written, a return capped at what is out on him, the storekeepers asked in Telegram — `record`, `outstanding`, `my_moves`, `checked`
 - `Backend/services/gdrive_service.py` — uploading books and backups to Drive, and moving stale copies to the trash; since «И-7a» one credential chooser (the service account's key wins over the personal token), every failure named in one Ukrainian sentence, the card's identity read without the network — `upload_excel_to_drive`, `upload_backup_to_drive`, `prune_old_backups`, `identity`, `DriveUpload`
 - `Backend/services/health_service.py` — whether the database, Redis and the scheduler are alive
 - `Backend/services/heartbeat.py` — the outward pulse that lets an outage be noticed from outside

@@ -6,8 +6,8 @@ the foreman takes a reel for his brigade and brings back what is left. Both go
 through the one writer, `warehouse_ledger.apply`, so the balance test, the
 shelf and the Σ invariant are the same ones the storekeeper's forms live by.
 
-Three decisions shape this module (the design's decision 9, the brief of
-23.10.2026):
+Four decisions shape this module (the design's decision 9, the brief of
+23.10.2026, and its review):
 
 * **No person id travels in the body.** The counterparty is the session, which
   `get_current_user` already proved alive and not archived. `warehouse_service
@@ -29,6 +29,15 @@ Three decisions shape this module (the design's decision 9, the brief of
   ledger has always carried. Only a MANAGE_WAREHOUSE holder who is not the
   actor may press it on such a row (`auth_bot._may_confirm`). A note may not
   contain that stamp either: a foreman could confirm his own take by typing it.
+* **A return is capped at what is out on him** (`outstanding`). Without a
+  ceiling anybody with SUBMIT_REPORTS could put any amount of a material he
+  never took on a shelf before a storekeeper saw it, and `recheck_short`
+  would turn short orders green on it. With the cap the effect is bounded
+  by material he really holds, and the refusal quotes his own number.
+
+After the commit nothing answers with an error (`_after_the_write`): the
+row is written, and a 5xx would send the phone's retry past the dedupe
+window into a second row.
 
 The foreman sees names and units, never stock: VIEW_WAREHOUSE is the office's
 door. An overdraw is refused by the writer; the shelf's sentence, which names
@@ -38,25 +47,34 @@ the material is short and to see the storekeeper.
 
 from __future__ import annotations
 
+import contextlib
+import logging
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import BackgroundTasks
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.errors import InsufficientStockError, NotFoundError, ValidationError
+from core.errors import ConflictError, InsufficientStockError, NotFoundError, ValidationError
 from core.permissions import Permission
 from core.schemas import ForemanMoveCreate
 from core.security import permissions_for
 from database.models import Material, MaterialTransaction, Warehouse, Worker
-from services import notification_prefs, warehouse_ledger
+from services import notification_prefs, order_service, warehouse_ledger
+from services.order_stock import quantity_words
 from services.role_service import workers_with_permission
 from services.telegram_service import send_warehouse_confirmation
 from services.warehouse_service import HIDDEN_NAME, sees_hidden
+from services.ws_manager import manager
+
+logger = logging.getLogger(f"prometheya.{__name__}")
 
 Move = Literal["OUT", "RETURN"]
+# One piece of the work after the commit (`_after_the_write`).
+Step = Callable[[], Awaitable[None]]
 
 # A second identical request inside this window is the first one repeated.
 DEDUPE_SECONDS = 60
@@ -85,6 +103,9 @@ NOTE_STAMP = (
 NO_MATERIAL = "Матеріал не знайдено — оновіть список і оберіть його ще раз"
 # An overdraw said without the remainder, to whoever may not read the stock.
 SHORTAGE_WITHOUT_STOCK = "Недостатньо «{material}» на складі — зверніться до комірника"
+# A phone return above what is out on the person; {left} is his own number.
+RETURN_OVER = "Повернути можна не більше, ніж узято на вас: {left} з цього складу"
+RETURN_NOTHING_OUT = RETURN_OVER + " — повернення оформлює комірник"
 
 
 def checked(data: ForemanMoveCreate) -> tuple[Decimal, str | None]:
@@ -151,7 +172,7 @@ def _shape(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def _rows():
+def _rows() -> Select[Any]:
     return (
         select(
             MaterialTransaction.id,
@@ -231,6 +252,34 @@ async def _twin(
     return int(found) if found is not None else None
 
 
+async def outstanding(
+    db: AsyncSession, *, actor_id: int, material_id: int, warehouse_id: int
+) -> Decimal:
+    """What is out on this person: of this material, from this warehouse.
+
+    Every `OUT` with him as the counterparty (his own phone takes AND the
+    storekeeper's issues to him) less every `RETURN` from him, whoever booked
+    it. The ledger signs the rows, an issue negative, so it is the sum turned
+    over, and never below zero. A row written before «Ж-4a» names no
+    counterparty and counts for nobody: that material comes back over the
+    storekeeper's panel. Read under the material's lock, which every write
+    of this material waits for, so nothing lands between the sum and the
+    return it caps.
+    """
+    signed = await db.scalar(
+        select(func.coalesce(func.sum(MaterialTransaction.amount), 0)).where(
+            # The material first: ix_material_tx_material_ts leads with it.
+            MaterialTransaction.material_id == material_id,
+            MaterialTransaction.warehouse_id == warehouse_id,
+            MaterialTransaction.counterparty_id == actor_id,
+            MaterialTransaction.tx_type.in_(("OUT", "RETURN")),
+        )
+    )
+    out = -Decimal(signed or 0)
+    # Never «-0»: an exhausted cap reads 0 in the sentence.
+    return out if out > 0 else Decimal(0)
+
+
 async def record(
     db: AsyncSession,
     data: ForemanMoveCreate,
@@ -269,6 +318,17 @@ async def record(
         await db.commit()
         return await _one(db, twin), False
 
+    if tx_type == "RETURN":
+        # After the twin: a retry of a return that used up the cap answers
+        # its row, not a refusal.
+        out_on_him = await outstanding(
+            db, actor_id=actor.id, material_id=material.id, warehouse_id=warehouse.id
+        )
+        if quantity > out_on_him:
+            sentence = RETURN_OVER if out_on_him > 0 else RETURN_NOTHING_OUT
+            words = (quantity_words(out_on_him), str(material.unit or ""))
+            raise ConflictError(sentence.format(left=" ".join(w for w in words if w)))
+
     # A short shelf is refused here, and the writer has put back what it
     # touched — nothing to roll back but the lock, which the request's session
     # releases.
@@ -299,19 +359,56 @@ async def record(
         await db.rollback()
         raise
 
-    await _tell_the_storekeepers(
-        db,
-        background_tasks,
-        actor=actor,
-        tx_id=tx_id,
-        tx_type=tx_type,
-        material_name=str(material.name),
-        unit=str(material.unit or ""),
-        quantity=quantity,
-        warehouse_name=warehouse.name,
-        note=note,
-    )
-    return await _one(db, tx_id), True
+    answer = await _one(db, tx_id)
+
+    async def ask() -> None:
+        await _tell_the_storekeepers(
+            db,
+            background_tasks,
+            actor=actor,
+            tx_id=tx_id,
+            tx_type=tx_type,
+            material_name=str(material.name),
+            unit=str(material.unit or ""),
+            quantity=quantity,
+            warehouse_name=warehouse.name,
+            note=note,
+        )
+
+    async def refresh() -> None:
+        await warehouse_ledger.announce(db)
+
+    async def recheck() -> None:
+        # A return may cover an order's shortage («У-6»), exactly as the
+        # storekeeper's return does on `POST /director/transaction`.
+        if await order_service.recheck_short(db, actor, background_tasks):
+            await manager.notify_dashboard("orders")
+
+    steps = [("the storekeepers' prompt", ask), ("the panels' refresh", refresh)]
+    if tx_type == "RETURN":
+        steps.append(("the orders' shortage re-check", recheck))
+    await _after_the_write(db, tx_id, steps)
+    return answer, True
+
+
+async def _after_the_write(db: AsyncSession, tx_id: int, steps: Sequence[tuple[str, Step]]) -> None:
+    """Each step after the commit, a failure logged and never answered.
+
+    The row is committed by now. A 5xx from here would tell the phone it was
+    not, and its retry after the dedupe window would write a second one
+    (invariant 29 turned inside out). The rollback clears a failed
+    statement so the next step can still run.
+    """
+    for what, step in steps:
+        try:
+            await step()
+        except Exception:
+            logger.warning(
+                f"[WAREHOUSE] {what} failed after movement {tx_id} was written",
+                exc_info=True,
+            )
+            with contextlib.suppress(Exception):
+                await db.rollback()
 
 
 async def _tell_the_storekeepers(

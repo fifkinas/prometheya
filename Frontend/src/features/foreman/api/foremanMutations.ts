@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@/api/client';
 import { foremanApi, type ForemanMoveBody, type ForemanMoveKind } from '@/api/foreman.api';
 import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
@@ -234,6 +235,13 @@ export const useRecordWarehouseMoveMutation = () => {
             foremanApi.recordWarehouseMove(kind, body),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: foremanKeys.myMoves() });
+        },
+        // No answer is not «not written»: the server may have written it and
+        // lost the reply. «Мої рухи» is read again so the list can say which.
+        onError: (error) => {
+            if (!(error instanceof ApiError)) {
+                void queryClient.invalidateQueries({ queryKey: foremanKeys.myMoves() });
+            }
         },
     });
 };

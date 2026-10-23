@@ -27,7 +27,7 @@ const KINDS: Record<ForemanMoveKind, { title: string; action: string; outgoing: 
 const MAX_PLACES = 4;
 /** The server's limit on the note, enforced by the field so it is never hit. */
 const MAX_NOTE = 500;
-const NO_CONNECTION = "Немає зв'язку — спробуйте ще раз";
+const NO_CONNECTION = "Немає зв'язку — перевірте «Мої рухи», перш ніж повторити";
 
 /** The picker in the order a Ukrainian reader expects, not in the server's id order. */
 function byName(materials: ForemanMaterial[]): ForemanMaterial[] {
@@ -45,9 +45,10 @@ function placesOf(text: string): number {
  *
  * The server's own when it answered (the shelf's «Недостатньо на «…»», a
  * switched-off warehouse) — `ApiError.message` is that sentence. Anything else
- * means the request never came back. Nothing is queued: the form stays open,
- * and sending it again is safe because the server answers the same take
- * within a minute with the row it already wrote.
+ * means the answer never came back — the write may still have happened, so
+ * the sentence sends him to «Мої рухи», which the mutation reads again.
+ * Nothing is queued: the form stays open, and sending it again within a
+ * minute is safe because the server answers with the row it already wrote.
  */
 function moveErrorText(error: unknown): string {
     return error instanceof ApiError ? error.message : NO_CONNECTION;
