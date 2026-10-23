@@ -127,6 +127,10 @@ export const foremanKeys = {
     defectOptions: () => ['foreman', 'defect-options'] as const,
     /** Trial periods that have ended and nobody has answered for yet. */
     traineePromotions: () => ['foreman', 'trainee-promotions'] as const,
+    /** «Склад» on the phone («Ж-4b»): the picker, the warehouses, «Мої рухи». */
+    warehouseMaterials: () => ['foreman', 'warehouse', 'materials'] as const,
+    warehouses: () => ['foreman', 'warehouse', 'warehouses'] as const,
+    myMoves: () => ['foreman', 'warehouse', 'my-moves'] as const,
 };
 
 export const staffKeys = {

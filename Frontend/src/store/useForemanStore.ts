@@ -7,8 +7,11 @@ import type { WorkerInfo } from '@/types';
  *
  * TABLES is «О-4»: who may work at each table, decided from the aisle while
  * the shift runs rather than from a desktop in another building.
+ *
+ * WAREHOUSE is «Ж-4b»: what the foreman took from the warehouse and brought
+ * back, recorded by himself on the phone.
  */
-export type ForemanStep = 'ATTENDANCE' | 'WORK_LOGS' | 'PRINT' | 'STAFF' | 'TABLES';
+export type ForemanStep = 'ATTENDANCE' | 'WORK_LOGS' | 'PRINT' | 'STAFF' | 'TABLES' | 'WAREHOUSE';
 
 /**
  * What «Зберегти зміну» put on screen. Two questions and one refusal.

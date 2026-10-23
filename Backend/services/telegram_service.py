@@ -17,6 +17,7 @@ from core.logger import logger
 from core.quarantine import is_quarantined
 from database.config import AsyncSessionLocal
 from database.models import Worker
+from services.order_stock import quantity_words
 
 load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
@@ -316,8 +317,39 @@ async def notify_admins_about_shift(foreman_name: str, shift_id: int, submitted_
 
 
 async def send_warehouse_confirmation(
-    chat_id: str, tx_id: int, material_name: str, amount: Decimal
+    chat_id: str,
+    tx_id: int,
+    material_name: str,
+    amount: Decimal,
+    *,
+    unit: str = "",
+    recorded_by: str | None = None,
+    tx_type: str = "OUT",
+    warehouse_name: str | None = None,
+    note: str | None = None,
 ):
+    """«warehouse_confirm»: somebody is asked to confirm a movement in one tap.
+
+    Two directions, one button. The storekeeper's issue asks the person who
+    took the material (`recorded_by` None — the original message, unchanged).
+    Since «Ж-4b» a foreman records his own take or return from the phone, and
+    then the storekeepers are asked (`recorded_by` = who, worded per type).
+    Either way the button is `confirm_tx_{id}`, and the bot's answer to it is
+    the «[ПІДТВЕРДЖЕНО]» stamp on that ledger row.
+    """
+    if recorded_by is not None:
+        await _send_phone_move_confirmation(
+            chat_id,
+            tx_id,
+            material_name,
+            amount,
+            unit=unit,
+            recorded_by=recorded_by,
+            tx_type=tx_type,
+            warehouse_name=warehouse_name or "",
+            note=note,
+        )
+        return
     # Decimal, not float: warehouse quantities never become floats (invariant 5),
     # and this only ever formats the number into a message.
     await send_message(
@@ -329,6 +361,54 @@ async def send_warehouse_confirmation(
         reply_markup={
             "inline_keyboard": [
                 [{"text": "✅ Я отримав матеріал", "callback_data": f"confirm_tx_{tx_id}"}]
+            ]
+        },
+        context="TG СКЛАД",
+    )
+
+
+# What the storekeeper reads for each direction the phone records («Ж-4b»).
+# Nouns, not «взяв»/«повернув»: the verb would have to guess a gender.
+_PHONE_MOVE_WORDS = {
+    "OUT": "видачу зі складу",
+    "RETURN": "повернення на склад",
+}
+
+
+async def _send_phone_move_confirmation(
+    chat_id: str,
+    tx_id: int,
+    material_name: str,
+    amount: Decimal,
+    *,
+    unit: str,
+    recorded_by: str,
+    tx_type: str,
+    warehouse_name: str,
+    note: str | None,
+) -> None:
+    """A foreman's own take or return, put to a storekeeper to confirm («Ж-4b»).
+
+    Who, what, how much, which warehouse and which way — the five things the
+    storekeeper checks against the shelf before pressing the button.
+    """
+    what = _PHONE_MOVE_WORDS.get(tx_type, "рух на складі")
+    how_much = f"{quantity_words(Decimal(amount))} {unit}".strip()
+    lines = [
+        "📦 <b>ЗАПИТ ЗІ СКЛАДУ</b>",
+        "",
+        f"{html.escape(recorded_by)} записує з телефону {what} «{html.escape(warehouse_name)}»:",
+        f"<b>{html.escape(how_much)} {html.escape(str(material_name))}</b>",
+    ]
+    if note:
+        lines.append(f"Примітка: {html.escape(note)}")
+    lines += ["", "Перевірте й натисніть кнопку нижче, щоб підтвердити."]
+    await send_message(
+        chat_id,
+        "\n".join(lines),
+        reply_markup={
+            "inline_keyboard": [
+                [{"text": "✅ Підтверджую", "callback_data": f"confirm_tx_{tx_id}"}]
             ]
         },
         context="TG СКЛАД",

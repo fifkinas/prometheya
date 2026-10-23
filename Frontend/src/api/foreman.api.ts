@@ -436,6 +436,56 @@ export const ReadonlyShiftSchema = z.object({
 });
 export type ReadonlyShift = z.infer<typeof ReadonlyShiftSchema>;
 
+// --- «Склад» on the foreman's phone («Ж-4b») --------------------------------
+
+/** The picker: a name and a unit, and deliberately no number of stock. */
+export const ForemanMaterialSchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    unit: z.string(),
+});
+export type ForemanMaterial = z.infer<typeof ForemanMaterialSchema>;
+
+/** A switched-on warehouse; the server sends the default one first. */
+export const ForemanWarehouseSchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    is_default: z.boolean(),
+});
+export type ForemanWarehouse = z.infer<typeof ForemanWarehouseSchema>;
+
+/**
+ * One line of «Мої рухи», and the answer to a take or a return.
+ *
+ * `amount` is signed as the ledger stores it (a take is negative) and arrives
+ * as a JSON number. `confirmed` is the storekeeper's «Підтверджую» in
+ * Telegram; `note` comes back without the bot's stamp.
+ */
+export const ForemanMoveSchema = z.object({
+    id: z.number(),
+    at: z.string().nullable(),
+    tx_type: z.enum(['OUT', 'RETURN']),
+    type_label: z.string(),
+    material: z.object({ id: z.number().nullable(), name: z.string(), unit: z.string() }),
+    amount: z.number(),
+    warehouse: z.object({ id: z.number(), name: z.string() }),
+    note: z.string().nullable(),
+    confirmed: z.boolean(),
+});
+export type ForemanMove = z.infer<typeof ForemanMoveSchema>;
+
+/** «Взяв зі складу» is `take`, «Повернув на склад» is `return`. */
+export type ForemanMoveKind = 'take' | 'return';
+
+export interface ForemanMoveBody {
+    material_id: number;
+    /** Positive; the server signs it from the kind. A plain number on the wire. */
+    quantity: number;
+    /** Omitted means the default warehouse. */
+    warehouse_id?: number;
+    note?: string;
+}
+
 export interface AuthRequestResponse {
     status: string;
     poll_token: string;
@@ -732,4 +782,33 @@ export const foremanApi = {
             extended_days: extension.days,
             extension_reason: extension.reason,
         }),
+
+    // --- «Склад»: what the foreman took and brought back («Ж-4b») -----------
+
+    getWarehouseMaterials: async (): Promise<ForemanMaterial[]> => {
+        const data = await api.get<unknown>('/api/v1/foreman/warehouse/materials');
+        return validateList(ForemanMaterialSchema, data, 'foreman/warehouse/materials');
+    },
+
+    getWarehouseList: async (): Promise<ForemanWarehouse[]> => {
+        const data = await api.get<unknown>('/api/v1/foreman/warehouse/warehouses');
+        return validateList(ForemanWarehouseSchema, data, 'foreman/warehouse/warehouses');
+    },
+
+    getMyMoves: async (): Promise<ForemanMove[]> => {
+        const data = await api.get<unknown>('/api/v1/foreman/warehouse/my-moves');
+        return validateList(ForemanMoveSchema, data, 'foreman/warehouse/my-moves');
+    },
+
+    /**
+     * One take or one return. The same request again within a minute answers
+     * the row already written, so a retry after a lost answer is harmless.
+     */
+    recordWarehouseMove: async (
+        kind: ForemanMoveKind,
+        body: ForemanMoveBody,
+    ): Promise<ForemanMove> => {
+        const data = await api.post<unknown>(`/api/v1/foreman/warehouse/${kind}`, body);
+        return validate(ForemanMoveSchema, data, `foreman/warehouse/${kind}`);
+    },
 };

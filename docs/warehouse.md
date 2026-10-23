@@ -78,7 +78,7 @@ A movement names people, and a person in stealth (`is_hidden`) must not leak thr
 
 ## Routing and rights
 
-The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`. **Writes** require `MANAGE_WAREHOUSE`: `POST /transaction`, `POST /transfer`, `POST /warehouses`, `PUT /warehouses/{id}` (rename, keeper, on/off, «Зробити основним»), and the picker `GET /warehouse/people`. **Reads** require `VIEW_WAREHOUSE`, which was split out of `VIEW_ALL_LOGS` so an HR manager could hold the attendance calendar without the stock — see «Two screens on one right» in `docs/auth.md`: `GET /materials` (with `stocks`), `GET /warehouses`, `GET /warehouse/transactions` and `GET /export/warehouse.xlsx`.
+The warehouse router has no prefix of its own; `main.py` mounts it under `/api/v1/director`. **Writes** require `MANAGE_WAREHOUSE`: `POST /transaction`, `POST /transfer`, `POST /warehouses`, `PUT /warehouses/{id}` (rename, keeper, on/off, «Зробити основним»), and the picker `GET /warehouse/people`. **Reads** require `VIEW_WAREHOUSE`, which was split out of `VIEW_ALL_LOGS` so an HR manager could hold the attendance calendar without the stock — see «Two screens on one right» in `docs/auth.md`: `GET /materials` (with `stocks`), `GET /warehouses`, `GET /warehouse/transactions` and `GET /export/warehouse.xlsx`. The foreman's take and return have their own door under `/api/v1/foreman/warehouse`, behind `SUBMIT_REPORTS` — «The foreman's phone» below.
 
 - **«Рухи»** (`GET /warehouse/transactions`): newest first; filters by warehouse (a switched-off one included — its history stays readable), material, type and Kyiv days; two weeks when no days are given, 92 at most (413 «Період не більше 92 днів»), `limit` ≤ 1000, and `total` beside the page, so the screen says «Показано N з M».
 - **«Excel за період»** (`services/warehouse_export.py`): two sheets, «Залишки» (a column per warehouse and «Разом», as of the moment of the download) and «Рухи» over the period; both days required; the same 92-day bound and a row cap past which it answers 413 with the sentence the screen prints under the button. Built in `asyncio.to_thread` (invariant 21), the filename through `content_disposition()` (invariant 13).
@@ -123,3 +123,40 @@ HTTP/1.1 is spoken by hand rather than through `http.client`, whose blocking `re
 | 502 (three more sentences) | a fourth redirect, a public address that would not connect, an answer that is not HTTP — none says anything about the inside, the guard having passed |
 
 **Tests never touch the network.** `tests/test_urlfetch.py` replaces `getaddrinfo` and `create_connection` with an autouse guard that raises, and serves a pretend internet (`tests/urlfetch_fakes.py`: names → addresses, (Host, path) → bytes); the route tests replace only the `socket` that `core.urlfetch` sees, because the database and Redis are real sockets they need. The three parser fixtures are in `tests/fixtures/urlfetch/`.
+
+## The foreman's phone
+
+«Ж-4b», 23.10.2026. The foreman records what he took from the warehouse and what he brought back himself, on the «Склад» tab of the foreman panel. Before this, a take was written by the storekeeper by hand, after the fact, or not at all.
+
+- **The routes** (`api/routers/foreman_warehouse.py`, mounted at `/api/v1/foreman/warehouse`) are all behind `SUBMIT_REPORTS`, the right that opens the panel, and none is behind `VIEW_WAREHOUSE`:
+  - `POST /take` writes an `OUT` and `POST /return` a `RETURN`. The body is `{material_id, quantity, warehouse_id?, note?}`.
+  - `GET /materials` is the picker, `[{id, name, unit}]` without a number of stock.
+  - `GET /warehouses` lists the switched-on warehouses, the default first.
+  - `GET /my-moves` is «Мої рухи».
+- **The row** goes through `warehouse_ledger.apply` like every other movement:
+  - The signed-in person is both the actor and the counterparty. The body carries no person id, so a phone cannot record a take in somebody else's name.
+  - It goes to the default warehouse unless the body names one; a switched-off one is refused by name.
+  - The quantity is positive with at most four places; the note is at most 500 characters.
+  - An overdraw is the shelf's own 409 sentence and moves nothing.
+  - `shift_id` stays empty. The book's target counts only its shift's rows, so a take never nets against the book.
+- **A retry is the same movement.** The same person, material, warehouse, type and quantity within 60 seconds (`DEDUPE_SECONDS`) answers the row already written: 200, the same body, nothing written, nothing sent.
+  - The case it covers is a phone that lost the answer to «Записати видачу» and was pressed again. Two real takes of the same amount within one minute are rarer than that retry, so no migration and no client key were added.
+  - The look-up runs after the material's row is locked (the warehouse `FOR SHARE` first, then the material, as `process_transaction` does). Two taps in flight at once are therefore one movement (`tests/test_concurrency.py::test_a_double_tap_on_the_foremans_phone_is_one_take`).
+  - A different quantity, the other type, or the 61st second is a new row.
+  - An issue the same person wrote from the panel to somebody else is never the twin, because the counterparty must be himself.
+  - There is no offline queue. A stock write is something the foreman sees answered; a network failure keeps the form open with «Немає зв'язку — спробуйте ще раз».
+- **The storekeepers are asked to confirm.** Every new movement sends `warehouse_confirm` (`telegram_service.send_warehouse_confirmation` with `recorded_by`). It goes to each `MANAGE_WAREHOUSE` holder with a chat who has not muted it, and never to the actor himself.
+  - The message says who records it from the phone, «видачу зі складу» or «повернення на склад», which warehouse, how much of what, and the note, with the button «✅ Підтверджую».
+  - A hidden foreman appears as «приховано» to a recipient below the stealth gate.
+  - The button is the bot's existing `confirm_tx_{id}`. `auth_bot.callback_confirm_tx` prefixes the row's comment with «[ПІДТВЕРДЖЕНО]» (once) and edits the message. It checks neither who pressed nor the row's type, so the foreman's rows are eligible as they are and the bot is unchanged. Its edited line «ВИ ПІДТВЕРДИЛИ ОТРИМАННЯ!» was written for the person issued to and reads oddly to a storekeeper.
+  - Because the stamp in the comment is the confirmation, **a note containing «[ПІДТВЕРДЖЕНО]» is refused** (422); otherwise a foreman could confirm his own take.
+- **«Мої рухи»** shows the signed-in person's last 20 takes and returns about himself, newest first, over the last 92 days (the `timestamp` index first).
+  - Each line has the type, material, quantity, warehouse, time, the note without the stamp, and `confirmed`, which means the stamp is present.
+  - Issues the storekeeper made to him are not in it; they are in «Рухи».
+- **The screen** is `TabletApp/components/tabs/ForemanWarehouseTab.tsx` with `TabletApp/components/modals/ForemanMoveModal.tsx`. «Взяв зі складу» and «Повернув на склад» open one form, whose button says «Записати видачу» or «Записати повернення». It has:
+  - the material, sorted with `localeCompare(_, 'uk')`;
+  - the quantity (`inputMode="decimal"`, a comma accepted);
+  - the warehouse, only when more than one is switched on;
+  - the note.
+
+  A refused write keeps the form open with the server's sentence (invariant 29). A written one closes it and «Мої рухи» refreshes; the new line on top is the confirmation, and there is no «Успішно» toast. Quantities on screen go through `amount()`.

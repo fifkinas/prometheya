@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { foremanApi } from '@/api/foreman.api';
+import { foremanApi, type ForemanMoveBody, type ForemanMoveKind } from '@/api/foreman.api';
 import type { SyncShiftPayload, TaskType } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
 import type { TraineeAnswer } from '@/lib/traineePick';
@@ -217,5 +217,23 @@ export const useExtendTraineePromotionMutation = () => {
             extension: TrialExtension;
         }) => foremanApi.extendTraineePromotion(promotionId, extension),
         onSettled: refetchAfterAnswering(queryClient),
+    });
+};
+
+/**
+ * «Записати видачу» / «Записати повернення» («Ж-4b»).
+ *
+ * Only a success refreshes «Мої рухи»: a refused write must never look done
+ * (invariant 29). Nothing is queued for replay — the server answers a retry
+ * within a minute with the row it already wrote, so pressing again is the way.
+ */
+export const useRecordWarehouseMoveMutation = () => {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ kind, body }: { kind: ForemanMoveKind; body: ForemanMoveBody }) =>
+            foremanApi.recordWarehouseMove(kind, body),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: foremanKeys.myMoves() });
+        },
     });
 };

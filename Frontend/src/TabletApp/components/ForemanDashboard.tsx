@@ -4,6 +4,7 @@ import {
     ClipboardCheck,
     Hammer,
     LogOut,
+    Package,
     Printer,
     Save,
     SlidersHorizontal,
@@ -25,6 +26,7 @@ import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
+import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
 import AbsenceModal from '@/TabletApp/components/modals/AbsenceModal';
 import TraineePromotionModal from '@/TabletApp/components/modals/TraineePromotionModal';
@@ -49,6 +51,14 @@ import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
  * word filling its tab to the last pixel. It is worth the width because
  * the person who narrows a bench to welders is standing beside it, and
  * the only other place to do it is a desktop in another building.
+ *
+ * «Склад» («Ж-4b») is the sixth and the last, so no tab moves under a
+ * thumb that knows where it is. Its cost, stated like the one above: six
+ * tabs share a 360px strip at about 56px each, and «Виробіток» no longer
+ * fits its tab and ends in an ellipsis — for every foreman, since the
+ * «Бригадир» bundle holds all six rights; its hammer still says what it
+ * is. It is a tab rather than a block inside «Виробіток» because a take is
+ * not output: the foreman on his way to the warehouse looks for «Склад».
  */
 const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] = [
     { id: 'ATTENDANCE', need: 'submit_reports', icon: ClipboardCheck, word: 'Явка' },
@@ -56,6 +66,7 @@ const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] 
     { id: 'PRINT', need: 'print_labels', icon: Printer, word: 'Друк' },
     { id: 'STAFF', need: 'register_workers', icon: Users, word: 'Штат' },
     { id: 'TABLES', need: 'manage_production', icon: Table2, word: 'Столи' },
+    { id: 'WAREHOUSE', need: 'submit_reports', icon: Package, word: 'Склад' },
 ];
 
 /**
@@ -401,6 +412,11 @@ export default function ForemanDashboard({
                     {shows('TABLES') && (
                         <TabPanel id="TABLES" active={activeTab}>
                             <TablesTab />
+                        </TabPanel>
+                    )}
+                    {shows('WAREHOUSE') && (
+                        <TabPanel id="WAREHOUSE" active={activeTab}>
+                            <ForemanWarehouseTab />
                         </TabPanel>
                     )}
                     {shows('STAFF') && (

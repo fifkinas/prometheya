@@ -71,3 +71,34 @@ export const useTraineePromotionsQuery = (enabled: boolean) => {
         refetchInterval: 30_000,
     });
 };
+
+// --- «Склад» on the foreman's phone («Ж-4b») ---------------------------------
+//
+// Each is read only while the tab is open (`TabPanel` unmounts the rest). The
+// picker and the warehouses change a few times a month, so five minutes;
+// «Мої рухи» is refreshed by the write itself and once a minute besides, so a
+// storekeeper's «Підтверджую» in Telegram shows up without a reload.
+
+export const useForemanMaterialsQuery = () => {
+    return useQuery({
+        queryKey: foremanKeys.warehouseMaterials(),
+        queryFn: () => foremanApi.getWarehouseMaterials(),
+        staleTime: 1000 * 60 * 5,
+    });
+};
+
+export const useForemanWarehousesQuery = () => {
+    return useQuery({
+        queryKey: foremanKeys.warehouses(),
+        queryFn: () => foremanApi.getWarehouseList(),
+        staleTime: 1000 * 60 * 5,
+    });
+};
+
+export const useMyMovesQuery = () => {
+    return useQuery({
+        queryKey: foremanKeys.myMoves(),
+        queryFn: () => foremanApi.getMyMoves(),
+        refetchInterval: 60_000,
+    });
+};

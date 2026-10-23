@@ -38,7 +38,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
 from core.errors import InsufficientStockError
-from core.schemas import MaterialTxCreate, TransferCreate
+from core.schemas import ForemanMoveCreate, MaterialTxCreate, TransferCreate
 from core.timeutils import today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -50,7 +50,7 @@ from database.models import (
     Warehouse,
     Worker,
 )
-from services import warehouse_ledger
+from services import foreman_warehouse, warehouse_ledger
 from services.admin_service import create_worker_manually
 from services.auth_service import get_next_worker_code_async
 from services.foreman_service import get_or_insert_shift
@@ -498,6 +498,46 @@ async def test_two_issues_from_one_shelf_cannot_overdraw_it_while_the_total_coul
     assert await _shelf(material.id, other.id) == Decimal("40")
     assert await _stock(material.id) == Decimal("50"), "the refused issue moved the total"
     assert await _ledger(material.id) == [Decimal("-50")]
+
+
+async def test_a_double_tap_on_the_foremans_phone_is_one_take(
+    scratch, committed_material, committed_foreman
+):
+    """
+    «Записати видачу» pressed twice, the two requests in flight at once («Ж-4b»).
+
+    The look-up for the twin runs after the material's row is locked, so the
+    second request waits for the first to commit and then finds its row: one
+    movement, the shelf moved once, the same row answered to both.
+    """
+    material = await committed_material("10")
+    holder, racer_session = scratch.session(), scratch.session()
+
+    await holder.execute(select(Material).where(Material.id == material.id).with_for_update())
+
+    def take(session):
+        return foreman_warehouse.record(
+            session,
+            ForemanMoveCreate(material_id=material.id, quantity=Decimal("2")),
+            "OUT",
+            committed_foreman,
+            BackgroundTasks(),
+        )
+
+    racer = asyncio.create_task(take(racer_session))
+    await asyncio.sleep(BLOCKED)
+    assert not racer.done(), "the second tap never had to wait"
+
+    first, first_is_new = await take(holder)
+    second, second_is_new = await racer
+
+    assert (first_is_new, second_is_new) == (True, False)
+    assert second == first
+    assert await _ledger(material.id) == [Decimal("-2")]
+    async with AsyncSessionLocal() as session:
+        here = await warehouse_ledger.default_warehouse_id(session)
+    assert await _shelf(material.id, here) == Decimal("8")
+    assert await _stock(material.id) == Decimal("8")
 
 
 async def test_a_transfer_whose_second_leg_fails_leaves_the_source_untouched(

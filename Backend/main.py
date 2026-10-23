@@ -21,6 +21,7 @@ from api.routers import (
     director,
     door_events,
     foreman,
+    foreman_warehouse,
     hik,
     instructions,
     orders,
@@ -883,6 +884,9 @@ app.include_router(admin.router)
 app.include_router(websocket.router)
 app.include_router(print_router.router)
 app.include_router(foreman.router)
+# «Ж-4b»: «Склад» on the foreman panel -- take, return, «Мої рухи». Its own
+# router under /api/v1/foreman/warehouse, see api/routers/foreman_warehouse.py.
+app.include_router(foreman_warehouse.router)
 app.include_router(director.router)
 app.include_router(stats.router)
 app.include_router(public.router)

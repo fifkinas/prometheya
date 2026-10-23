@@ -30,6 +30,7 @@ vi.mock('@/TabletApp/components/useForemanDashboard', () => ({
 }));
 vi.mock('@/TabletApp/components/tabs/AttendanceTab', () => ({ default: () => null }));
 vi.mock('@/TabletApp/components/tabs/WorkLogsTab', () => ({ default: () => null }));
+vi.mock('@/TabletApp/components/tabs/ForemanWarehouseTab', () => ({ default: () => null }));
 vi.mock('@/features/staff/PrintPanel', () => ({ default: () => null }));
 vi.mock('@/features/staff/RegisterWorkerPanel', () => ({ default: () => null }));
 // Captured rather than rendered: what the action bar decides to put on screen
@@ -210,13 +211,26 @@ describe('the tabs this session may actually open', () => {
     it('leaves out the tab whose right the foreman does not hold', () => {
         renderDashboard(['submit_reports', 'print_labels']);
 
-        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк']);
+        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк', 'Склад']);
     });
 
     it('adds «Штат» to whoever registers people', () => {
         renderDashboard(['submit_reports', 'print_labels', 'register_workers']);
 
-        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк', 'Штат']);
+        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк', 'Штат', 'Склад']);
+    });
+
+    it('puts «Склад» last, behind the right that opens the shift («Ж-4b»)', () => {
+        // Last so no tab moves under a thumb that knows where it is; behind
+        // submit_reports because that is the door of all five routes.
+        renderDashboard([
+            'submit_reports',
+            'print_labels',
+            'register_workers',
+            'manage_production',
+        ]);
+
+        expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк', 'Штат', 'Столи', 'Склад']);
     });
 
     it('falls back when the tablet remembers a tab this person may not open', () => {

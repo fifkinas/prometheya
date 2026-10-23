@@ -241,6 +241,22 @@ class MaterialTxCreate(BaseModel):
     order_id: int | None = None
 
 
+class ForemanMoveCreate(BaseModel):
+    """«Взяв зі складу» / «Повернув на склад» from the foreman's phone («Ж-4b»).
+
+    The type is the URL's and the sign the server's; the person is the
+    session, so no person id travels here. The quantity's and the note's rules
+    are `services.foreman_warehouse.checked`, so a refusal is one Ukrainian
+    sentence in `detail` rather than a validator's list.
+    """
+
+    material_id: int
+    quantity: Decimal = Field(allow_inf_nan=False)
+    # None is the default warehouse, as on every other form («В-22»).
+    warehouse_id: int | None = None
+    note: str | None = None
+
+
 class TransferCreate(BaseModel):
     """«Перемістити» («Ж-4a»): one material, two shelves, both legs or neither."""
 

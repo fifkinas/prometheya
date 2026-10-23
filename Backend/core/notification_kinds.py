@@ -521,10 +521,16 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         code="warehouse_confirm",
         label_uk="Підтвердіть отримання матеріалу",
         importance=IMPORTANT,
-        offered_to=Permission.SUBMIT_REPORTS,
+        # Both directions of one button («Ж-4b», 23.10.2026): the storekeeper's
+        # issue asks the person who took it; a foreman's own take or return
+        # from the phone asks whoever may book the warehouse.
+        offered_to=(Permission.SUBMIT_REPORTS, Permission.MANAGE_WAREHOUSE),
         mutable=True,
-        sent_by="warehouse_service.process_transaction",
-        audience_note="the foreman the storekeeper issued to",
+        sent_by="warehouse_service.process_transaction, foreman_warehouse._tell_the_storekeepers",
+        audience_note=(
+            "the foreman the storekeeper issued to; MANAGE_WAREHOUSE holders (never the actor) "
+            "when a foreman records a take or a return from the phone"
+        ),
     ),
     NotificationKind(
         code="low_stock",
