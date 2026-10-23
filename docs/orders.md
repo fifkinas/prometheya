@@ -301,7 +301,18 @@ row locked in id order. A pack writes off once — any `AUTO_SPEND` row already
 naming the unit ends it. A printed label takes nothing, a defect gives nothing
 back, a rework writes no second assembly.
 
-**A short shelf.** The row takes what the shelf holds and its comment names the
+**Through the one writer, from the default warehouse** («Ж-4a», 23.10.2026).
+The scan names no warehouse, so it takes from the default one's shelf, and each
+row goes through `warehouse_ledger.apply` like every other movement — the total
+and that shelf in SQL with the balance test in the `WHERE` (invariant 6), the
+row stamped with the warehouse and «Сканування на збиранні» or the scanning
+person as its author. Until then this was the plant's one Python
+read-modify-write on stock (`material.current_stock = … - taken` on the locked
+row); it is gone. `docs/warehouse.md` «The one writer».
+
+**A short shelf.** The row takes what the default warehouse's shelf holds — not
+the total: stock lying on another warehouse is not on the line's shelf — so the
+writer's balance test never refuses it, and its comment names the
 rest («списано 1 з 4 шт — на складі 1»); the scan answer carries
 `stock_shortage`, and every station draws it under the result line («Склад не
 віддав усього: …»). The scan is never refused for it: the pack exists, and the
