@@ -1,20 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import WarehouseTab from './WarehouseTab';
-import { adminApi, type StaffMember } from '@/api/admin.api';
-import { directorApi, type Material } from '@/api/director.api';
+import {
+    directorApi,
+    type Material,
+    type Warehouse,
+    type WarehouseMove,
+    type WarehousePerson,
+} from '@/api/director.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-
-// `selectForemen` is the subject, so it is kept: only the request is faked.
-vi.mock('@/api/admin.api', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('@/api/admin.api')>();
-    return { ...actual, adminApi: { ...actual.adminApi, getStaff: vi.fn() } };
-});
 
 vi.mock('@/api/director.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/director.api')>();
@@ -23,8 +22,15 @@ vi.mock('@/api/director.api', async (importOriginal) => {
         directorApi: {
             ...actual.directorApi,
             addTransaction: vi.fn(),
+            addTransfer: vi.fn(),
             getArrivalOrders: vi.fn(),
-            // «У-7»'s card sits on the tab; its two reads answer «off, nothing yet».
+            getWarehouses: vi.fn(),
+            getWarehousePeople: vi.fn(),
+            getWarehouseMoves: vi.fn(),
+            downloadWarehouse: vi.fn(),
+            createWarehouse: vi.fn(),
+            getMaterialKinds: vi.fn().mockResolvedValue([]),
+            // «У-7»'s card sits on the fourth tab; its two reads answer «off, nothing yet».
             getWarehouseSettings: vi.fn().mockResolvedValue({ auto_spend_by_scan: false }),
             getScanWriteOffs: vi.fn().mockResolvedValue([]),
         },
@@ -32,33 +38,59 @@ vi.mock('@/api/director.api', async (importOriginal) => {
 });
 
 // The material editor pulls in the media panel and the kinds dictionary, and
-// neither says anything about who receives material.
+// neither says anything about how stock moves.
 vi.mock('@/TabletApp/components/modals/WarehouseMaterialModal', () => ({ default: () => null }));
 
-const NICKEL: Material = {
-    id: 3,
-    name: 'Нікелева стрічка 0,2×10',
-    current_stock: 120,
-    unit: 'м',
-    kind: null,
-};
-
-function staffMember(overrides: Partial<StaffMember> = {}): StaffMember {
+function place(overrides: Partial<Warehouse> = {}): Warehouse {
     return {
         id: 1,
-        unique_code: '001',
-        full_name: 'Петренко Іван',
-        specialization: 'solderer',
-        system_role: 'worker',
-        is_hidden: false,
-        today_total: 0,
-        today_output: 0,
+        name: 'Склад 1',
+        is_default: true,
+        is_active: true,
+        keeper_worker_id: null,
+        keeper_name: null,
+        created_at: null,
         ...overrides,
     };
 }
 
-function renderTab(roster: StaffMember[]) {
-    vi.mocked(adminApi.getStaff).mockResolvedValue(roster);
+const MAIN = place();
+const SECOND = place({ id: 2, name: 'Склад 2', is_default: false });
+const RETIRED = place({ id: 3, name: 'Старий склад', is_default: false, is_active: false });
+
+const NICKEL: Material = {
+    id: 3,
+    name: 'Нікелева стрічка 0,2×10',
+    current_stock: 120.5,
+    unit: 'м',
+    kind: null,
+    stocks: [
+        { warehouse_id: 1, quantity: 100 },
+        { warehouse_id: 2, quantity: 20.5 },
+    ],
+};
+
+function move(overrides: Partial<WarehouseMove> = {}): WarehouseMove {
+    return {
+        id: 1,
+        at: '2026-10-23T09:15:00+03:00',
+        tx_type: 'OUT',
+        type_label: 'Видача',
+        material: { id: 3, name: NICKEL.name, unit: 'м' },
+        amount: -4,
+        warehouse: { id: 1, name: 'Склад 1' },
+        transfer: null,
+        actor: { id: 7, name: 'Комірник Олена' },
+        counterparty: { id: 9, name: 'Бойко Петро' },
+        comment: null,
+        order_id: null,
+        unit_serial: null,
+        ...overrides,
+    };
+}
+
+function renderTab(warehouses: Warehouse[] = [MAIN, SECOND, RETIRED]) {
+    vi.mocked(directorApi.getWarehouses).mockResolvedValue(warehouses);
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -76,72 +108,147 @@ function renderTab(roster: StaffMember[]) {
             materials={[NICKEL]}
             specs={[]}
             loadData={vi.fn()}
-            permissions={['manage_warehouse']}
+            permissions={['manage_warehouse', 'view_warehouse']}
         />,
         { wrapper },
     );
 }
 
-/** Opens «Видача зі складу» and reads the issue-to names out of the dropdown. */
-async function issueToOptions(): Promise<string[]> {
-    await userEvent.click(screen.getByRole('button', { name: /Видача/ }));
-    const select = await screen.findByLabelText(/Кому видаємо/);
-    return Array.from(select.querySelectorAll('option')).map((o) => o.textContent ?? '');
+/** Waits for the warehouses, then presses one of the row's four movements. */
+async function press(name: string) {
+    const button = await screen.findByRole('button', { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    return screen.findByRole('dialog');
 }
 
 beforeEach(() => {
     vi.clearAllMocks();
+    // The open tab is remembered per browser; every test starts on «Залишки».
+    window.localStorage.clear();
+    vi.mocked(directorApi.getWarehousePeople).mockResolvedValue([]);
+    vi.mocked(directorApi.addTransaction).mockResolvedValue({});
+    vi.mocked(directorApi.addTransfer).mockResolvedValue({});
+    vi.mocked(directorApi.getArrivalOrders).mockResolvedValue([]);
 });
 
-/**
- * Who may be handed material («Л-2d», fix 7ii).
- *
- * This list used to be built from the single role code `sub_admin`, which is
- * blind to the post bundle a senior actually wears — and the day the plant's
- * one foreman moves onto hers the list would have emptied. The server answers
- * the question now, on the bundle's own rights, so a panel right ticked onto
- * one person by hand neither adds a name here nor takes one away.
- */
-describe('WarehouseTab issue-to list', () => {
-    it('offers whoever the server says runs a brigade', async () => {
-        renderTab([
-            staffMember({ id: 1, full_name: 'Петренко Іван', runs_a_brigade: false }),
-            staffMember({
-                id: 2,
-                full_name: 'Шпак Жанна',
-                system_role: 'sub_admin',
-                runs_a_brigade: true,
-            }),
-            staffMember({
-                id: 5,
-                full_name: 'Коваль Степан',
-                system_role: 'post_10',
-                runs_a_brigade: true,
-            }),
-            staffMember({
-                id: 3,
-                full_name: 'Сайкевич Галина',
-                system_role: 'hr',
-                runs_a_brigade: false,
-            }),
+describe('«Залишки» — a column per warehouse', () => {
+    it('draws each switched-on warehouse as a column and the total last', async () => {
+        renderTab();
+
+        const table = await screen.findByRole('table');
+        await within(table).findByRole('columnheader', { name: 'Склад 2' });
+        const headers = within(table)
+            .getAllByRole('columnheader')
+            .map((th) => th.textContent);
+        expect(headers).toEqual([
+            'Фото',
+            'Матеріал',
+            'Вид',
+            'Од.',
+            'Склад 1',
+            'Склад 2',
+            'Разом',
+            'Дії',
         ]);
+        expect(headers).not.toContain('Старий склад');
 
-        const options = await issueToOptions();
-
-        expect(options).toContain('Шпак Жанна');
-        // A senior on his post's own bundle — the shape no list of role codes
-        // could name, and the one that receives solder and strip for his trade.
-        expect(options).toContain('Коваль Степан');
-        expect(options).not.toContain('Петренко Іван');
-        expect(options).not.toContain('Сайкевич Галина');
+        const row = within(table).getByRole('row', { name: new RegExp(NICKEL.name) });
+        // Four decimal places and the uk-UA comma, never toFixed(1).
+        expect(
+            within(row)
+                .getAllByRole('cell')
+                .map((td) => td.textContent),
+        ).toEqual(expect.arrayContaining(['100', '20,5', '120,5']));
     });
 
-    it('still offers issuing without confirmation when nobody runs a brigade', async () => {
-        // An older server sends no flag at all. A short list is honest; a name
-        // the server would then refuse is not.
-        renderTab([staffMember({ id: 2, system_role: 'sub_admin' })]);
+    it('greys «Перемістити» and says why while there is one warehouse', async () => {
+        renderTab([MAIN]);
 
-        expect(await issueToOptions()).toEqual(['Не обрано (Без підтвердження)']);
+        expect(
+            await screen.findByText(/«Перемістити» запрацює, коли буде другий склад/),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Перемістити' })).toBeDisabled();
+    });
+});
+
+describe('«Видати» and «Повернення» — who took it, who brought it back', () => {
+    const PEOPLE: WarehousePerson[] = [
+        { id: 5, full_name: 'Яковенко Ірина', spec_order: 2 },
+        { id: 2, full_name: 'Іваненко Олег', spec_order: 2 },
+        { id: 9, full_name: 'Бойко Петро', spec_order: 1 },
+    ];
+
+    it('offers the people in «посада → прізвище» order and records who took it', async () => {
+        vi.mocked(directorApi.getWarehousePeople).mockResolvedValue(PEOPLE);
+        const user = userEvent.setup();
+        renderTab();
+
+        const dialog = await press('Видати');
+        const select = await within(dialog).findByLabelText(/Кому видаємо/);
+        await waitFor(() => expect(select.querySelectorAll('option')).toHaveLength(4));
+        expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
+            'Не вказано',
+            'Бойко Петро',
+            'Іваненко Олег',
+            'Яковенко Ірина',
+        ]);
+        await user.selectOptions(within(dialog).getByLabelText('Склад'), '2');
+        await user.selectOptions(select, '2');
+        await user.type(within(dialog).getByLabelText(/Кількість/), '4,5');
+        await user.click(within(dialog).getByRole('button', { name: 'Підтвердити' }));
+
+        await waitFor(() =>
+            expect(directorApi.addTransaction).toHaveBeenCalledWith({
+                materialId: 3,
+                amount: 4.5,
+                type: 'OUT',
+                warehouseId: 2,
+                comment: 'Ручна видача',
+                counterpartyId: 2,
+                orderId: undefined,
+            }),
+        );
+    });
+
+    it('a return waits for the person, and says so', async () => {
+        vi.mocked(directorApi.getWarehousePeople).mockResolvedValue(PEOPLE);
+        const user = userEvent.setup();
+        renderTab();
+
+        const dialog = await press('Повернення');
+        await user.type(within(dialog).getByLabelText(/Кількість/), '2');
+        const confirm = within(dialog).getByRole('button', { name: 'Підтвердити' });
+        expect(confirm).toBeDisabled();
+        expect(within(dialog).getByText('Оберіть, хто повертає')).toBeInTheDocument();
+
+        const who = within(dialog).getByLabelText('Хто повертає');
+        await waitFor(() => expect(who.querySelectorAll('option')).toHaveLength(4));
+        await user.selectOptions(who, '9');
+        await user.click(confirm);
+
+        await waitFor(() =>
+            expect(directorApi.addTransaction).toHaveBeenCalledWith(
+                expect.objectContaining({ type: 'RETURN', counterpartyId: 9, warehouseId: 1 }),
+            ),
+        );
+    });
+
+    it('a refused movement keeps the form open with the server sentence', async () => {
+        vi.mocked(directorApi.addTransaction).mockRejectedValue(
+            new Error('Недостатньо на «Склад 1»: залишок 100 м, потрібно 500'),
+        );
+        const user = userEvent.setup();
+        renderTab();
+
+        const dialog = await press('Видати');
+        await user.type(within(dialog).getByLabelText(/Кількість/), '500');
+        await user.click(within(dialog).getByRole('button', { name: 'Підтвердити' }));
+
+        expect(
+            await screen.findByText('Недостатньо на «Склад 1»: залишок 100 м, потрібно 500'),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
     });
 });
 
@@ -150,7 +257,7 @@ describe('WarehouseTab issue-to list', () => {
  * very material first, with how much; the pick rides the receipt as its
  * `order_id`; an issue never offers it.
  */
-describe('WarehouseTab receipt to an order', () => {
+describe('«Прихід» to an order', () => {
     beforeEach(() => {
         vi.mocked(directorApi.getArrivalOrders).mockResolvedValue([
             { id: 11, customer: 'ТОВ «Дніпро-Енерго»', due_date: '2026-10-10', short: {} },
@@ -161,42 +268,202 @@ describe('WarehouseTab receipt to an order', () => {
                 short: { '3': 44.4 },
             },
         ]);
-        vi.mocked(directorApi.addTransaction).mockResolvedValue({});
     });
 
     it('lists the short order first and books the receipt to the one picked', async () => {
         const user = userEvent.setup();
-        renderTab([]);
-        await user.click(screen.getByRole('button', { name: /Прийом/ }));
+        renderTab();
 
-        const select = await screen.findByLabelText(/До замовлення/);
+        const dialog = await press('Прихід');
+        const select = await within(dialog).findByLabelText(/До замовлення/);
         expect(Array.from(select.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
             'Без замовлення',
             '№ 12 · ТОВ «Дніпро-Енерго» — не вистачає 44,4 м',
             '№ 11 · ТОВ «Дніпро-Енерго»',
         ]);
         await user.selectOptions(select, '12');
-        await user.type(screen.getByLabelText('Кількість'), '50');
-        await user.click(screen.getByRole('button', { name: 'Підтвердити' }));
+        await user.type(within(dialog).getByLabelText(/Кількість/), '50');
+        await user.click(within(dialog).getByRole('button', { name: 'Підтвердити' }));
 
         await waitFor(() =>
-            expect(directorApi.addTransaction).toHaveBeenCalledWith(
-                3,
-                50,
-                'IN',
-                'Прихід від постачальника',
-                undefined,
-                12,
-            ),
+            expect(directorApi.addTransaction).toHaveBeenCalledWith({
+                materialId: 3,
+                amount: 50,
+                type: 'IN',
+                warehouseId: 1,
+                comment: 'Прихід від постачальника',
+                counterpartyId: undefined,
+                orderId: 12,
+            }),
         );
     });
 
     it('an issue offers no order and sends none', async () => {
-        const user = userEvent.setup();
-        renderTab([]);
-        await user.click(screen.getByRole('button', { name: /Видача/ }));
-        await screen.findByLabelText(/Кому видаємо/);
-        expect(screen.queryByLabelText(/До замовлення/)).not.toBeInTheDocument();
+        renderTab();
+        const dialog = await press('Видати');
+        await within(dialog).findByLabelText(/Кому видаємо/);
+        expect(within(dialog).queryByLabelText(/До замовлення/)).not.toBeInTheDocument();
         expect(directorApi.getArrivalOrders).not.toHaveBeenCalled();
+    });
+});
+
+describe('«Перемістити» — four fields', () => {
+    it('opens on the row with from, to, material and amount, and moves both shelves', async () => {
+        const user = userEvent.setup();
+        renderTab();
+
+        const dialog = await press('Перемістити');
+        const from = within(dialog).getByLabelText('Звідки');
+        const to = within(dialog).getByLabelText('Куди');
+        const material = within(dialog).getByLabelText('Матеріал');
+        const quantity = within(dialog).getByLabelText(/Кількість/);
+        expect(within(dialog).getAllByRole('combobox')).toHaveLength(3);
+        expect(within(dialog).getAllByRole('textbox')).toEqual([quantity]);
+        expect([from, to, material].map((s) => (s as HTMLSelectElement).value)).toEqual([
+            '1',
+            '2',
+            '3',
+        ]);
+        // A switched-off warehouse is no destination.
+        expect(Array.from(to.querySelectorAll('option')).map((o) => o.textContent)).toEqual([
+            'Склад 1',
+            'Склад 2',
+        ]);
+        expect(within(dialog).getByText('Там зараз 100 м')).toBeInTheDocument();
+
+        await user.selectOptions(to, '1');
+        expect(
+            within(dialog).getByText('Склад «звідки» і склад «куди» мають бути різними'),
+        ).toBeInTheDocument();
+        await user.selectOptions(to, '2');
+        await user.type(quantity, '7,25');
+        await user.click(within(dialog).getByRole('button', { name: 'Перемістити' }));
+
+        await waitFor(() =>
+            expect(directorApi.addTransfer).toHaveBeenCalledWith({
+                materialId: 3,
+                fromWarehouseId: 1,
+                toWarehouseId: 2,
+                amount: 7.25,
+            }),
+        );
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+});
+
+describe('«Рухи» — the filters and the file', () => {
+    beforeEach(() => {
+        vi.mocked(directorApi.getWarehouseMoves).mockResolvedValue({
+            dateFrom: '2026-10-10',
+            dateTo: '2026-10-23',
+            total: 3,
+            rows: [
+                move(),
+                move({
+                    id: 2,
+                    tx_type: 'TRANSFER',
+                    type_label: 'Переміщення',
+                    amount: 5,
+                    warehouse: { id: 2, name: 'Склад 2' },
+                    transfer: { from: { id: 1, name: 'Склад 1' }, to: { id: 2, name: 'Склад 2' } },
+                    counterparty: null,
+                }),
+            ],
+        });
+    });
+
+    async function openMoves() {
+        renderTab();
+        await userEvent.click(await screen.findByRole('tab', { name: /Рухи/ }));
+    }
+
+    it('reads two weeks by default, says «показано N з M», and re-reads on each filter', async () => {
+        const user = userEvent.setup();
+        await openMoves();
+
+        expect(
+            await screen.findByText('Показано 2 з 3 за 10.10.2026 – 23.10.2026', { exact: false }),
+        ).toBeInTheDocument();
+        expect(directorApi.getWarehouseMoves).toHaveBeenLastCalledWith({
+            warehouseId: null,
+            materialId: null,
+            txType: null,
+            dateFrom: '',
+            dateTo: '',
+        });
+        expect(screen.getByText('Склад 1 → Склад 2')).toBeInTheDocument();
+        expect(screen.getByText('−4 м')).toBeInTheDocument();
+        expect(screen.getByText('+5 м')).toBeInTheDocument();
+
+        // A switched-off warehouse's history stays readable.
+        const where = screen.getByRole('combobox', { name: 'Склад' });
+        expect(Array.from(where.querySelectorAll('option')).map((o) => o.textContent)).toContain(
+            'Старий склад (вимкнено)',
+        );
+        await user.selectOptions(where, '2');
+        await user.selectOptions(screen.getByRole('combobox', { name: 'Тип' }), 'TRANSFER');
+        await user.selectOptions(screen.getByRole('combobox', { name: 'Матеріал' }), '3');
+
+        await waitFor(() =>
+            expect(directorApi.getWarehouseMoves).toHaveBeenLastCalledWith({
+                warehouseId: 2,
+                materialId: 3,
+                txType: 'TRANSFER',
+                dateFrom: '',
+                dateTo: '',
+            }),
+        );
+    });
+
+    it('greys «Excel за період» with its reason until both days are set', async () => {
+        await openMoves();
+
+        const excel = await screen.findByRole('button', { name: /Excel за період/ });
+        expect(excel).toBeDisabled();
+        expect(screen.getByText('Оберіть період')).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText('Період від'), { target: { value: '2026-10-01' } });
+        expect(excel).toBeDisabled();
+        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-20' } });
+        expect(excel).toBeEnabled();
+        expect(screen.queryByText('Оберіть період')).not.toBeInTheDocument();
+    });
+
+    it('says a refused file under the button', async () => {
+        vi.mocked(directorApi.downloadWarehouse).mockRejectedValue(
+            new Error('Період не більше 92 днів'),
+        );
+        await openMoves();
+
+        fireEvent.change(await screen.findByLabelText('Період від'), {
+            target: { value: '2026-01-01' },
+        });
+        fireEvent.change(screen.getByLabelText('Період до'), { target: { value: '2026-10-20' } });
+        await userEvent.click(screen.getByRole('button', { name: /Excel за період/ }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Період не більше 92 днів');
+        expect(directorApi.downloadWarehouse).toHaveBeenCalledWith(
+            '2026-01-01',
+            '2026-10-20',
+            null,
+        );
+    });
+});
+
+describe('«Склади»', () => {
+    it('lists them with no delete and refuses a nameless one on the spot', async () => {
+        const user = userEvent.setup();
+        renderTab();
+        await user.click(await screen.findByRole('tab', { name: /Склади/ }));
+
+        const table = await screen.findByRole('table');
+        expect(within(table).getByText('Основний')).toBeInTheDocument();
+        expect(within(table).getByText('Вимкнено')).toBeInTheDocument();
+        expect(within(table).queryByRole('button', { name: /Видалити/ })).not.toBeInTheDocument();
+        expect(within(table).getAllByRole('button', { name: 'Зробити основним' })).toHaveLength(1);
+
+        await user.click(screen.getByRole('button', { name: 'Додати склад' }));
+        expect(screen.getByText('Вкажіть назву складу')).toBeInTheDocument();
+        expect(directorApi.createWarehouse).not.toHaveBeenCalled();
     });
 });

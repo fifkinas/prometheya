@@ -1,29 +1,47 @@
-import { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, ArrowUpFromLine, Package } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, Package, Undo2 } from 'lucide-react';
 import { catalogThumbUrl } from '@/api/catalog.api';
 import { directorApi } from '@/api/director.api';
 import type { Material } from '@/api/director.api';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { useWarehouseStore } from '@/store/useWarehouseStore';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
-import { useForemenQuery } from '@/features/staff/api/staffQueries';
-import { directorKeys, orderKeys } from '@/api/queryKeys';
+import { directorKeys } from '@/api/queryKeys';
 import { bundleLabel } from '@/lib/roles';
-import { EmptyState, FullScreenLoader, useToast } from '@/components/ui';
+import { EmptyState, FullScreenLoader, Select } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
 import AppShell from '@/components/layout/AppShell';
 import type { NavItem } from '@/components/layout/types';
-import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
 import MyProfileModal from '@/features/profile/MyProfileModal';
+import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { usePersistentState } from '@/hooks/usePersistentState';
+import { amount as quantityWords } from '@/features/control-panel/sections/orders/amount';
+import { shelfOf } from '@/features/control-panel/sections/warehouse/stock';
+import { useChangedRows } from '@/features/control-panel/sections/warehouse/useChangedRows';
+import {
+    useStockActions,
+    type StockAction,
+} from '@/features/control-panel/sections/warehouse/useStockActions';
 
 // A single-screen shell: one section, so the sidebar shows where the user is
 // rather than offering navigation.
 const NAV: NavItem[] = [{ id: 'warehouse', label: 'Склад', icon: Package }];
 
+const ACTIONS: { action: StockAction; label: string; icon: typeof Package }[] = [
+    { action: 'IN', label: 'Прихід', icon: ArrowDownToLine },
+    { action: 'OUT', label: 'Видати', icon: ArrowUpFromLine },
+    { action: 'RETURN', label: 'Повернення', icon: Undo2 },
+    { action: 'TRANSFER', label: 'Перемістити', icon: ArrowRightLeft },
+];
+
+/**
+ * The storekeeper's screen at the shelf (`/warehouse`): which warehouse he is
+ * standing in, then a card per material with what lies HERE and the four
+ * movements. The choice is remembered on this device — a tablet bolted to a
+ * shelf stays in its warehouse.
+ */
 export default function WarehouseApp() {
-    const queryClient = useQueryClient();
-    const toast = useToast();
     // Cookie-session gate; write buttons stay visible — the backend still
     // enforces every transaction.
     const {
@@ -34,79 +52,50 @@ export default function WarehouseApp() {
         permissions,
     } = useManagementSession('view_warehouse');
     const logout = useLogout();
-
-    const {
-        searchQuery,
-        setSearchQuery,
-        isModalOpen,
-        selectedMaterialId,
-        transactionType,
-        openTransactionModal,
-        closeModal,
-    } = useWarehouseStore();
-
+    const { searchQuery, setSearchQuery } = useWarehouseStore();
     const [profileOpen, setProfileOpen] = useState(false);
-    const [amount, setAmount] = useState<string>('');
-    const [comment, setComment] = useState<string>('');
-    const [targetForemanId, setTargetForemanId] = useState<string>('');
-    const [orderId, setOrderId] = useState<string>('');
+    const [storedPlace, setPlace] = usePersistentState<number | null>('warehouse_place', null);
 
     const { data: materials, isLoading: isMaterialsLoading } = useQuery<Material[]>({
         queryKey: directorKeys.materials(),
         queryFn: () => directorApi.getMaterials(),
         enabled: isReady,
     });
-
-    // Same hook the director's warehouse tab uses — see staffQueries.
-    const { data: foremenList } = useForemenQuery(isReady);
-
-    const handleCloseModal = () => {
-        closeModal();
-        setAmount('');
-        setComment('');
-        setTargetForemanId('');
-        setOrderId('');
-    };
-
-    const transactionMutation = useMutation({
-        mutationFn: () => {
-            // The modal only opens with both set; if state was torn down between
-            // tap and submit, refuse loudly rather than posting a broken row.
-            if (selectedMaterialId === null || transactionType === null) {
-                throw new Error('Матеріал не обрано');
-            }
-            return directorApi.addTransaction(
-                selectedMaterialId,
-                Number(amount),
-                transactionType,
-                comment || (transactionType === 'IN' ? 'Ручне поповнення' : 'Видача в цех'),
-                targetForemanId ? Number(targetForemanId) : undefined,
-                transactionType === 'IN' && orderId ? Number(orderId) : undefined,
-            );
-        },
-        onSuccess: () => {
-            void queryClient.invalidateQueries({ queryKey: directorKeys.materials() });
-            // A receipt may have turned an order green («У-6»).
-            void queryClient.invalidateQueries({ queryKey: orderKeys.all });
-            handleCloseModal();
-        },
-        // The backend crafts the useful half of this message — an insufficient-
-        // stock 409 quotes the actual balance. It used to be swallowed: the
-        // modal just sat there and the storekeeper had no idea why.
-        onError: (error: Error) => {
-            toast.error(error.message || 'Не вдалося провести операцію', 6000);
-        },
+    const warehousesQuery = useQuery({
+        queryKey: directorKeys.warehouses(),
+        queryFn: () => directorApi.getWarehouses(),
+        enabled: isReady,
     });
+    // A receipt booked on the director's desk shows up on this shelf's cards
+    // without a reload; only a view_all_logs holder may subscribe.
+    useDashboardChannel(
+        directorKeys.materials(),
+        isReady && permissions.includes('view_all_logs'),
+        'warehouse',
+    );
 
-    const filteredMaterials = materials?.filter((m) =>
+    const all = useMemo(() => materials ?? [], [materials]);
+    const actions = useStockActions({
+        materials: all,
+        warehouses: warehousesQuery.data ?? [],
+        canWrite: permissions.includes('manage_warehouse'),
+    });
+    const usable = actions.usableWarehouses;
+    // A remembered warehouse that has since been switched off falls back to
+    // the default one rather than to an empty screen.
+    const place = usable.find((w) => w.id === storedPlace) ?? usable[0] ?? null;
+
+    const stamps = useMemo(
+        () => new Map(all.map((m) => [m.id, place ? String(shelfOf(m, place.id)) : ''])),
+        [all, place],
+    );
+    const changed = useChangedRows(stamps);
+
+    const filteredMaterials = all.filter((m) =>
         m.name.toLowerCase().includes(searchQuery.toLowerCase()),
     );
 
-    // The store holds only an id and a name, while the shared form needs the material
-    // itself (it has more to show than the name -- units of measure, for instance).
-    const selectedMaterial = materials?.find((m) => m.id === selectedMaterialId) ?? null;
-
-    if (isAuthChecking || !isReady || isMaterialsLoading) {
+    if (isAuthChecking || !isReady || isMaterialsLoading || warehousesQuery.isPending) {
         return <FullScreenLoader />;
     }
 
@@ -134,10 +123,33 @@ export default function WarehouseApp() {
         >
             {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
 
+            {warehousesQuery.isError && (
+                <p role="alert" className="mb-4 text-sm text-danger">
+                    Склади не завантажилися: {warehousesQuery.error.message}. Оновіть сторінку.
+                </p>
+            )}
+
+            {usable.length > 1 && place && (
+                <div className="mb-5 w-full sm:w-80">
+                    <Select
+                        label="Я на складі"
+                        value={String(place.id)}
+                        onChange={(e) => setPlace(Number(e.target.value))}
+                        options={usable.map((w) => ({ value: String(w.id), label: w.name }))}
+                    />
+                </div>
+            )}
+
+            {usable.length === 1 && (
+                <p className="mb-4 text-sm text-ink-muted">
+                    «Перемістити» запрацює, коли в панелі керування з’явиться другий склад.
+                </p>
+            )}
+
             {/* A filter that matches nothing, or a warehouse with no materials
                 yet, used to render an empty grid — a blank page with a search
                 box, and no way to tell which of the two had happened. */}
-            {filteredMaterials?.length === 0 && (
+            {filteredMaterials.length === 0 && (
                 <EmptyState
                     icon={<Package size={20} aria-hidden="true" />}
                     title={searchQuery ? 'Нічого не знайдено' : 'Матеріалів ще немає'}
@@ -150,80 +162,75 @@ export default function WarehouseApp() {
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 mb-6">
-                {filteredMaterials?.map((mat) => {
-                    const isOut = mat.current_stock <= 0;
-                    return (
-                        <div
-                            key={mat.id}
-                            className={`flex flex-col gap-4 p-6 rounded-lg border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}
-                        >
-                            {/* The picture beside the name, for the same
-                                reason the shelf itself has labels: on a tablet
-                                held at arm's length a reel of nickel and a reel
-                                of copper are two words that look alike. */}
-                            <div className="flex items-start gap-3">
-                                <CatalogThumb
-                                    src={catalogThumbUrl('material', mat.id, mat.media)}
-                                    label={mat.name}
-                                    size="sm"
-                                />
-                                <h3 className="m-0 min-w-0 flex-1 break-words text-lg text-ink font-semibold">
-                                    {mat.name}
-                                </h3>
+                {place &&
+                    filteredMaterials.map((mat) => {
+                        const here = shelfOf(mat, place.id);
+                        const isOut = here <= 0;
+                        return (
+                            <div
+                                key={mat.id}
+                                data-flash={changed.has(mat.id) || undefined}
+                                className={`flex flex-col gap-4 p-6 rounded-lg border transition-colors ${isOut ? 'bg-danger/15 border-danger/30' : 'bg-canvas border-surface-hover'}`}
+                            >
+                                {/* The picture beside the name, for the same
+                                    reason the shelf itself has labels: on a tablet
+                                    held at arm's length a reel of nickel and a reel
+                                    of copper are two words that look alike. */}
+                                <div className="flex items-start gap-3">
+                                    <CatalogThumb
+                                        src={catalogThumbUrl('material', mat.id, mat.media)}
+                                        label={mat.name}
+                                        size="sm"
+                                    />
+                                    <h3 className="m-0 min-w-0 flex-1 break-words text-lg text-ink font-semibold">
+                                        {mat.name}
+                                    </h3>
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                    <div className="flex items-baseline gap-2">
+                                        <span
+                                            className={`text-5xl font-semibold tnum ${isOut ? 'text-danger' : 'text-ink'}`}
+                                        >
+                                            {quantityWords(here, '')}
+                                        </span>
+                                        <span className="text-ink-muted font-semibold text-lg">
+                                            {mat.unit}
+                                        </span>
+                                    </div>
+                                    {usable.length > 1 && (
+                                        <span className="text-sm text-ink-muted">
+                                            на «{place.name}» · усього{' '}
+                                            {quantityWords(mat.current_stock, mat.unit)}
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="mt-auto grid grid-cols-2 gap-2 pt-2">
+                                    {ACTIONS.map(({ action, label, icon: Icon }) => {
+                                        const takesFromHere =
+                                            action === 'OUT' || action === 'TRANSFER';
+                                        const disabled =
+                                            (takesFromHere && isOut) ||
+                                            (action === 'TRANSFER' && !actions.canTransfer);
+                                        return (
+                                            <button
+                                                key={action}
+                                                type="button"
+                                                disabled={disabled}
+                                                onClick={() => actions.start(mat, action, place.id)}
+                                                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-md border border-line bg-surface px-2 text-sm font-semibold text-ink transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-50"
+                                            >
+                                                <Icon size={16} aria-hidden="true" />
+                                                {label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
-                            <div className="flex items-baseline gap-2">
-                                <span
-                                    className={`text-5xl font-semibold ${isOut ? 'text-danger' : 'text-ink'}`}
-                                >
-                                    {mat.current_stock.toFixed(1)}
-                                </span>
-                                <span className="text-ink-muted font-semibold text-lg">
-                                    {mat.unit}
-                                </span>
-                            </div>
-                            <div className="flex gap-3 mt-auto pt-4">
-                                <button
-                                    onClick={() => openTransactionModal(mat.id, mat.name, 'IN')}
-                                    className="flex-1 inline-flex items-center justify-center gap-2 bg-success hover:opacity-90 text-on-accent font-semibold text-sm py-3 rounded-md transition-transform active:scale-95"
-                                >
-                                    <ArrowDownToLine size={16} aria-hidden="true" />
-                                    Прихід
-                                </button>
-                                <button
-                                    onClick={() => openTransactionModal(mat.id, mat.name, 'OUT')}
-                                    disabled={isOut}
-                                    className={`flex-1 inline-flex items-center justify-center gap-2 font-semibold text-sm py-3 rounded-md transition-transform active:scale-95 ${isOut ? 'bg-surface-hover text-ink-subtle' : 'bg-danger-solid hover:opacity-90 text-white'}`}
-                                >
-                                    <ArrowUpFromLine size={16} aria-hidden="true" />
-                                    Видача
-                                </button>
-                            </div>
-                        </div>
-                    );
-                })}
+                        );
+                    })}
             </div>
 
-            {/* This used to be its own portal, almost byte-for-byte identical to
-                WarehouseTxModal, which already existed as its own file. Two copies of
-                one form mean any warehouse change stands a good chance of landing
-                in only one of them. */}
-            <WarehouseTxModal
-                isOpen={isModalOpen}
-                material={selectedMaterial}
-                txType={transactionType ?? 'IN'}
-                amount={amount}
-                setAmount={setAmount}
-                comment={comment}
-                setComment={setComment}
-                targetForemanId={targetForemanId}
-                setTargetForemanId={setTargetForemanId}
-                orderId={orderId}
-                setOrderId={setOrderId}
-                foremenList={foremenList ?? []}
-                isSubmitting={transactionMutation.isPending}
-                onClose={handleCloseModal}
-                onSubmit={() => transactionMutation.mutate()}
-            />
+            {actions.modals}
         </AppShell>
     );
 }

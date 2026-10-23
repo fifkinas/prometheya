@@ -338,6 +338,25 @@ export const directorKeys = {
     /** «Списання за скануванням» and the days it wrote off («У-7»). */
     warehouseSettings: () => ['director', 'warehouse-settings'] as const,
     scanWriteOffs: () => ['director', 'scan-write-offs'] as const,
+    /**
+     * Everything under «Склад» that a stock movement can change («Ж-4a») — the
+     * warehouses, the people a movement may name and every page of «Рухи».
+     * One prefix, so a write and the «warehouse» socket signal refresh them
+     * with one invalidation instead of a list to keep in step.
+     */
+    warehouse: () => ['director', 'warehouse'] as const,
+    /** Every warehouse, switched-off ones too — the columns of «Залишки». */
+    warehouses: () => ['director', 'warehouse', 'list'] as const,
+    /** Who an issue or a return may name, and who may keep a warehouse. */
+    warehousePeople: () => ['director', 'warehouse', 'people'] as const,
+    /** «Рухи»: the filters are part of the key because the server applies them. */
+    warehouseTransactions: (filters: {
+        warehouseId: number | null;
+        materialId: number | null;
+        txType: string | null;
+        dateFrom: string;
+        dateTo: string;
+    }) => ['director', 'warehouse', 'transactions', filters] as const,
     /** The dossier's «Історія змін явки» for one worker. */
     attendanceHistory: (workerId: number) => ['director', 'attendance-history', workerId] as const,
     /** Which files a day has already produced, and whether it is frozen. */

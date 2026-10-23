@@ -1,40 +1,16 @@
 import { create } from 'zustand';
 
+/**
+ * The storekeeper screen's search box. The movement forms used to live here
+ * too; since «Ж-4a» they are `useStockActions`, shared with the panel's
+ * table, so the two screens cannot drift apart.
+ */
 interface WarehouseState {
     searchQuery: string;
     setSearchQuery: (query: string) => void;
-
-    // Controls the transaction modal
-    isModalOpen: boolean;
-    selectedMaterialId: number | null;
-    selectedMaterialName: string;
-    transactionType: 'IN' | 'OUT' | null;
-
-    openTransactionModal: (id: number, name: string, type: 'IN' | 'OUT') => void;
-    closeModal: () => void;
 }
 
 export const useWarehouseStore = create<WarehouseState>((set) => ({
     searchQuery: '',
     setSearchQuery: (query) => set({ searchQuery: query }),
-
-    isModalOpen: false,
-    selectedMaterialId: null,
-    selectedMaterialName: '',
-    transactionType: null,
-
-    openTransactionModal: (id, name, type) =>
-        set({
-            isModalOpen: true,
-            selectedMaterialId: id,
-            selectedMaterialName: name,
-            transactionType: type,
-        }),
-    closeModal: () =>
-        set({
-            isModalOpen: false,
-            selectedMaterialId: null,
-            selectedMaterialName: '',
-            transactionType: null,
-        }),
 }));

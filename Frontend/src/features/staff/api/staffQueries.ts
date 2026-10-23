@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { adminApi, selectForemen, type StaffMember } from '@/api/admin.api';
+import { adminApi, type StaffMember } from '@/api/admin.api';
 import { staffKeys } from '@/api/queryKeys';
 
 /**
@@ -17,22 +17,6 @@ export const useStaffQuery = (enabled = true) =>
     useQuery<StaffMember[]>({
         queryKey: staffKeys.roster(),
         queryFn: () => adminApi.getStaff(),
-        enabled,
-        staleTime: 1000 * 60 * 5,
-    });
-
-/**
- * Foremen only — who material may be issued to.
- *
- * Deliberately derived from the same cache entry rather than a query of its
- * own: `select` runs on the shared roster, so opening the warehouse next to
- * the director's panel costs one request, not two.
- */
-export const useForemenQuery = (enabled = true) =>
-    useQuery<StaffMember[], Error, StaffMember[]>({
-        queryKey: staffKeys.roster(),
-        queryFn: () => adminApi.getStaff(),
-        select: selectForemen,
         enabled,
         staleTime: 1000 * 60 * 5,
     });

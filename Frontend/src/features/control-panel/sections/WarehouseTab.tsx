@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDownToLine, ArrowUpFromLine, Pencil } from 'lucide-react';
-import { catalogThumbUrl } from '@/api/catalog.api';
+import { useQuery } from '@tanstack/react-query';
 import { directorApi, type Material } from '@/api/director.api';
-import { orderKeys } from '@/api/queryKeys';
-import { useForemenQuery } from '@/features/staff/api/staffQueries';
-import { Button, useToast } from '@/components/ui';
-import { CatalogThumb } from '@/components/ui/CatalogThumb';
+import { directorKeys } from '@/api/queryKeys';
+import { Button, TabPanel, Tabs, useToast, type TabItem } from '@/components/ui';
+import { useDashboardChannel } from '@/hooks/useDashboardChannel';
+import { usePersistentState } from '@/hooks/usePersistentState';
 
-import WarehouseTxModal from '@/TabletApp/components/modals/WarehouseTxModal';
-import { ScanWriteOffCard } from './warehouse/ScanWriteOffCard';
 import WarehouseMaterialModal from '@/TabletApp/components/modals/WarehouseMaterialModal';
+import MovesPanel from './warehouse/MovesPanel';
+import { ScanWriteOffCard } from './warehouse/ScanWriteOffCard';
+import StockPanel from './warehouse/StockPanel';
+import { useStockActions } from './warehouse/useStockActions';
+import WarehousesPanel from './warehouse/WarehousesPanel';
 
 interface WarehouseTabProps {
     materials: Material[];
@@ -21,19 +22,19 @@ interface WarehouseTabProps {
     permissions: string[];
 }
 
+type WarehouseSectionId = 'wh-stock' | 'wh-moves' | 'wh-places' | 'wh-auto';
+
+/**
+ * «Склад» in the control panel («Ж-4a»): «Залишки» across the warehouses,
+ * «Рухи» with the period's file, «Склади» themselves, and «Авто-списання»
+ * («У-7») as the fourth tab it already was a card of.
+ */
 export default function WarehouseTab({ materials, loadData, permissions }: WarehouseTabProps) {
     const canWrite = permissions.includes('manage_warehouse');
     const toast = useToast();
     const navigate = useNavigate();
-    const [txModalOpen, setTxModalOpen] = useState(false);
-    const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(null);
-    const [txType, setTxType] = useState<'IN' | 'OUT'>('IN');
-    const [txAmount, setTxAmount] = useState<string>('');
-    const [txComment, setTxComment] = useState<string>('');
-    const [targetForemanId, setTargetForemanId] = useState<string>('');
-    const [txOrderId, setTxOrderId] = useState<string>('');
-    const queryClient = useQueryClient();
 
+    const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(null);
     const [editModalOpen, setEditModalOpen] = useState(false);
     const [createModalOpen, setCreateModalOpen] = useState(false);
     const [editName, setEditName] = useState('');
@@ -44,19 +45,47 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
     const [editKind, setEditKind] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    // Shared with the standalone warehouse screen: one roster request serves
-    // both, instead of two copies of the same filter racing for one cache key.
-    const { data: foremenList } = useForemenQuery();
+    const warehousesQuery = useQuery({
+        queryKey: directorKeys.warehouses(),
+        queryFn: () => directorApi.getWarehouses(),
+    });
+    const warehouses = warehousesQuery.data ?? [];
+    // «Рухи» and «Склади» follow a movement recorded anywhere — the storekeeper
+    // at the shelf, the scan on the line. The numbers in «Залишки» already do:
+    // they ride the dashboard's own query. The socket is only for those who
+    // hold view_all_logs; anybody else would knock every five seconds all day.
+    useDashboardChannel(
+        directorKeys.warehouse(),
+        permissions.includes('view_all_logs'),
+        'warehouse',
+    );
 
-    const openTxModal = (material: Material, type: 'IN' | 'OUT') => {
-        setSelectedMaterial(material);
-        setTxType(type);
-        setTxAmount('');
-        setTxComment(type === 'IN' ? 'Прихід від постачальника' : 'Ручна видача');
-        setTargetForemanId('');
-        setTxOrderId('');
-        setTxModalOpen(true);
-    };
+    const actions = useStockActions({
+        materials,
+        warehouses,
+        canWrite,
+        onMoved: loadData,
+    });
+
+    const sections: TabItem[] = [
+        { id: 'wh-stock', label: 'Залишки', badge: materials.length },
+        { id: 'wh-moves', label: 'Рухи' },
+        {
+            id: 'wh-places',
+            label: 'Склади',
+            ...(warehousesQuery.isSuccess && { badge: warehouses.length }),
+        },
+        { id: 'wh-auto', label: 'Авто-списання' },
+    ];
+    const [storedSection, setSection] = usePersistentState<WarehouseSectionId>(
+        'warehouse_section',
+        'wh-stock',
+    );
+    // A remembered value from an older build names a section that no longer
+    // exists; fall back rather than paint an empty panel.
+    const section: WarehouseSectionId = sections.some((s) => s.id === storedSection)
+        ? storedSection
+        : 'wh-stock';
 
     const openEditModal = (material: Material) => {
         setSelectedMaterial(material);
@@ -71,36 +100,6 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
         setEditUnit('шт');
         setEditKind(null);
         setCreateModalOpen(true);
-    };
-
-    const handleTransaction = async () => {
-        if (!txAmount || parseFloat(txAmount) <= 0) {
-            toast.warning('Вкажіть суму');
-            return;
-        }
-        if (!selectedMaterial) return;
-        setIsSubmitting(true);
-        try {
-            const finalAmount = txType === 'IN' ? parseFloat(txAmount) : -parseFloat(txAmount);
-            await directorApi.addTransaction(
-                selectedMaterial.id,
-                finalAmount,
-                txType,
-                txComment,
-                targetForemanId ? Number(targetForemanId) : undefined,
-                txType === 'IN' && txOrderId ? Number(txOrderId) : undefined,
-            );
-            setTxModalOpen(false);
-            loadData();
-            // A receipt may have turned an order green («У-6»).
-            if (txType === 'IN') void queryClient.invalidateQueries({ queryKey: orderKeys.all });
-        } catch (error) {
-            // ApiError already unwraps FastAPI's `detail`; the axios-shaped
-            // `error.response.data.detail` this used to read never existed here.
-            toast.error(error instanceof Error ? error.message : 'Збій', 6000);
-        } finally {
-            setIsSubmitting(false);
-        }
     };
 
     const handleEditMaterial = async () => {
@@ -131,8 +130,13 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
             await directorApi.createMaterial(editName, editUnit, 0, editKind);
             setCreateModalOpen(false);
             loadData();
-        } catch {
-            toast.error('Не вдалося створити — можливо, такий матеріал уже є', 6000);
+        } catch (error) {
+            // The server's sentence says which: a name already taken
+            // («uq_materials_name»), or the reason it refused.
+            toast.error(
+                error instanceof Error ? error.message : 'Не вдалося створити матеріал',
+                6000,
+            );
         } finally {
             setIsSubmitting(false);
         }
@@ -140,23 +144,7 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
 
     return (
         <div className="flex flex-col gap-5 animate-fade-in pb-10">
-            <WarehouseTxModal
-                isOpen={txModalOpen}
-                material={selectedMaterial}
-                txType={txType}
-                amount={txAmount}
-                setAmount={setTxAmount}
-                comment={txComment}
-                setComment={setTxComment}
-                targetForemanId={targetForemanId}
-                setTargetForemanId={setTargetForemanId}
-                orderId={txOrderId}
-                setOrderId={setTxOrderId}
-                foremenList={foremenList || []}
-                isSubmitting={isSubmitting}
-                onClose={() => setTxModalOpen(false)}
-                onSubmit={handleTransaction}
-            />
+            {actions.modals}
 
             <WarehouseMaterialModal
                 isOpen={editModalOpen || createModalOpen}
@@ -186,14 +174,16 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                     </span>
                 </div>
                 <div className="flex flex-wrap gap-3 w-full sm:w-auto">
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        className="flex-1 sm:flex-none"
-                        onClick={openCreateModal}
-                    >
-                        Додати матеріал
-                    </Button>
+                    {canWrite && (
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            className="flex-1 sm:flex-none"
+                            onClick={openCreateModal}
+                        >
+                            Додати матеріал
+                        </Button>
+                    )}
                     <Button
                         variant="ghost"
                         size="sm"
@@ -205,93 +195,43 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 </div>
             </div>
 
-            <ScanWriteOffCard canWrite={canWrite} />
-
-            {materials.length === 0 ? (
-                <div className="p-10 text-center border border-dashed border-line-strong rounded-lg text-ink-subtle font-semibold">
-                    Склад порожній.
-                </div>
-            ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {materials.map((mat) => {
-                        const isOut = mat.current_stock <= 0;
-                        return (
-                            // Low stock is the value in danger plus a dot —
-                            // never a full red card.
-                            <div
-                                key={mat.id}
-                                className="bg-canvas border border-line rounded-lg p-5 flex flex-col gap-4 transition-colors"
-                            >
-                                <div className="flex justify-between items-start gap-2">
-                                    {/* The picture the operator recognises the
-                                        thing by. A nickel strip and a copper
-                                        one differ by a word in the name and by
-                                        colour on the shelf. */}
-                                    <CatalogThumb
-                                        src={catalogThumbUrl('material', mat.id, mat.media)}
-                                        label={mat.name}
-                                        size="sm"
-                                    />
-                                    {/* break-words, not truncate: a material
-                                        name is what the card is about, and
-                                        «Електроліт сірчанокислий» has to be
-                                        readable in full even in one column. */}
-                                    <h3 className="m-0 min-w-0 flex-1 break-words text-base text-ink font-semibold">
-                                        {mat.name}
-                                    </h3>
-                                    {canWrite && (
-                                        // -m-2 keeps the pencil where the eye
-                                        // expects it while the tap target it
-                                        // sits in is a full 44px.
-                                        <button
-                                            onClick={() => openEditModal(mat)}
-                                            aria-label={`Редагувати матеріал ${mat.name}`}
-                                            className="-m-2 flex h-11 w-11 shrink-0 items-center justify-center bg-transparent border-none text-ink-subtle hover:text-ink cursor-pointer transition-colors"
-                                        >
-                                            <Pencil size={16} aria-hidden="true" />
-                                        </button>
-                                    )}
-                                </div>
-                                <div className="flex items-baseline gap-2">
-                                    {isOut && (
-                                        <span
-                                            aria-hidden="true"
-                                            className="h-1.5 w-1.5 self-center rounded-full bg-danger"
-                                        />
-                                    )}
-                                    <span
-                                        className={`text-3xl font-semibold tnum ${isOut ? 'text-danger' : 'text-ink'}`}
-                                    >
-                                        {mat.current_stock.toFixed(1)}
-                                    </span>
-                                    <span className="shrink-0 text-ink-subtle font-semibold">
-                                        {mat.unit}
-                                    </span>
-                                </div>
-                                {canWrite && (
-                                    <div className="flex gap-2 mt-auto">
-                                        <button
-                                            onClick={() => openTxModal(mat, 'IN')}
-                                            className="flex-1 inline-flex min-h-11 items-center justify-center gap-2 bg-surface text-success hover:bg-surface-hover border border-surface-raised py-2.5 rounded-md font-semibold text-xs transition-colors cursor-pointer"
-                                        >
-                                            <ArrowDownToLine size={16} aria-hidden="true" />
-                                            Прийом
-                                        </button>
-                                        <button
-                                            onClick={() => openTxModal(mat, 'OUT')}
-                                            disabled={isOut}
-                                            className={`flex-1 inline-flex min-h-11 items-center justify-center gap-2 py-2.5 rounded-md font-semibold text-xs transition-colors border border-surface-raised cursor-pointer disabled:opacity-50 ${isOut ? 'bg-surface text-ink-muted' : 'bg-surface text-danger hover:bg-surface-hover'}`}
-                                        >
-                                            <ArrowUpFromLine size={16} aria-hidden="true" />
-                                            Видача
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })}
-                </div>
+            {warehousesQuery.isError && (
+                <p role="alert" className="m-0 text-sm text-danger">
+                    Склади не завантажилися: {warehousesQuery.error.message}. Залишки нижче — лише
+                    разом, без розбивки по складах.
+                </p>
             )}
+
+            <Tabs
+                label="Склад"
+                tabs={sections}
+                active={section}
+                onChange={(id) => setSection(id as WarehouseSectionId)}
+            />
+
+            <TabPanel id="wh-stock" active={section}>
+                <StockPanel
+                    materials={materials}
+                    warehouses={actions.usableWarehouses}
+                    // The four movements wait for the warehouses: each opens on one.
+                    canWrite={canWrite && warehousesQuery.isSuccess}
+                    canTransfer={actions.canTransfer}
+                    onAction={(material, action) => actions.start(material, action)}
+                    onEdit={openEditModal}
+                />
+            </TabPanel>
+
+            <TabPanel id="wh-moves" active={section}>
+                <MovesPanel materials={materials} warehouses={warehouses} />
+            </TabPanel>
+
+            <TabPanel id="wh-places" active={section}>
+                <WarehousesPanel warehouses={warehouses} canWrite={canWrite} />
+            </TabPanel>
+
+            <TabPanel id="wh-auto" active={section}>
+                <ScanWriteOffCard canWrite={canWrite} />
+            </TabPanel>
         </div>
     );
 }

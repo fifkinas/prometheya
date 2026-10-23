@@ -67,8 +67,80 @@ export const MaterialSchema = z.object({
     // server answers three nulls rather than omitting the key, so a screen has
     // one way to ask «is there a photograph» instead of two.
     media: CatalogMediaSchema.optional(),
+    // What each warehouse holds of it («Ж-4a»); `current_stock` stays the sum.
+    // Only warehouses that ever held it are listed — a missing one is 0.
+    // Optional for the same reason as `media`: fixtures and a cached answer
+    // from the previous image still parse.
+    stocks: z.array(z.object({ warehouse_id: z.number(), quantity: z.number() })).optional(),
 });
 export type Material = z.infer<typeof MaterialSchema>;
+
+/** A place the stock lies in («Ж-4a»). Never deleted — switched off at most. */
+export const WarehouseSchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    is_default: z.boolean(),
+    is_active: z.boolean(),
+    keeper_worker_id: z.number().nullable(),
+    keeper_name: z.string().nullable(),
+    created_at: z.string().nullable(),
+});
+export type Warehouse = z.infer<typeof WarehouseSchema>;
+
+/** A person an issue or a return may name, with what orders them on a list. */
+export const WarehousePersonSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    spec_order: z.number().nullable(),
+});
+export type WarehousePerson = z.infer<typeof WarehousePersonSchema>;
+
+const PlaceSchema = z.object({ id: z.number(), name: z.string() });
+
+/**
+ * One line of «Рухи». `amount` is signed (− left the shelf); a transfer leg
+ * names both ends, the other one null if its row is gone.
+ */
+export const WarehouseMoveSchema = z.object({
+    id: z.number(),
+    at: z.string().nullable(),
+    tx_type: z.string(),
+    type_label: z.string(),
+    material: z.object({
+        id: z.number().nullable(),
+        name: z.string(),
+        unit: z.string(),
+        media: CatalogMediaSchema.optional(),
+    }),
+    amount: z.number(),
+    warehouse: PlaceSchema,
+    transfer: z.object({ from: PlaceSchema.nullable(), to: PlaceSchema.nullable() }).nullable(),
+    actor: z.object({ id: z.number().nullable(), name: z.string() }),
+    counterparty: z.object({ id: z.number().nullable(), name: z.string() }).nullable(),
+    comment: z.string().nullable(),
+    order_id: z.number().nullable(),
+    unit_serial: z.string().nullable(),
+});
+export type WarehouseMove = z.infer<typeof WarehouseMoveSchema>;
+
+const WarehouseHistorySchema = z.object({
+    date_from: z.string(),
+    date_to: z.string(),
+    total: z.number(),
+    limit: z.number(),
+    rows: z.array(z.unknown()),
+});
+
+/** What «Рухи» shows: the period the server applied, the count, the page. */
+export interface WarehouseHistory {
+    dateFrom: string;
+    dateTo: string;
+    total: number;
+    rows: WarehouseMove[];
+}
+
+/** The three movements a person records on one warehouse («Ж-4a»). */
+export type StockMovement = 'IN' | 'OUT' | 'RETURN';
 
 export const BatterySpecSchema = z.object({
     id: z.number(),
@@ -2092,22 +2164,120 @@ export const directorApi = {
             kind,
         }),
 
-    /** `orderId` is «До замовлення» («У-6») — receipts only; the server refuses it on an issue. */
-    addTransaction: (
-        materialId: number,
-        amount: number,
-        type: 'IN' | 'OUT',
-        comment: string,
-        targetForemanId?: number,
-        orderId?: number,
-    ) =>
+    /**
+     * «Прихід», «Видати», «Повернення» on one warehouse («Ж-4a»).
+     *
+     * `amount` is how much, always positive — the type says which way it
+     * moves. `counterpartyId` is who took it (an issue, optional; a person
+     * with Telegram gets the confirmation request) or who brought it back (a
+     * return, required — the server answers 422 «Вкажіть, хто повертає»).
+     * `orderId` is «До замовлення» («У-6»), receipts only.
+     */
+    addTransaction: (movement: {
+        materialId: number;
+        amount: number;
+        type: StockMovement;
+        warehouseId: number;
+        comment: string;
+        counterpartyId?: number | undefined;
+        orderId?: number | undefined;
+    }) =>
         api.post('/api/v1/director/transaction', {
-            material_id: materialId,
-            amount,
-            tx_type: type,
-            comment,
-            target_foreman_id: targetForemanId,
-            order_id: orderId,
+            material_id: movement.materialId,
+            amount: movement.amount,
+            tx_type: movement.type,
+            warehouse_id: movement.warehouseId,
+            comment: movement.comment,
+            counterparty_id: movement.counterpartyId,
+            order_id: movement.orderId,
+        }),
+
+    /** «Перемістити»: both shelves or neither; the source's balance test refuses. */
+    addTransfer: (transfer: {
+        materialId: number;
+        fromWarehouseId: number;
+        toWarehouseId: number;
+        amount: number;
+        comment?: string | undefined;
+    }) =>
+        api.post('/api/v1/director/transfer', {
+            material_id: transfer.materialId,
+            from_warehouse_id: transfer.fromWarehouseId,
+            to_warehouse_id: transfer.toWarehouseId,
+            amount: transfer.amount,
+            comment: transfer.comment || undefined,
+        }),
+
+    getWarehouses: async (): Promise<Warehouse[]> => {
+        const res = await api.get<{ status: string; data: unknown }>('/api/v1/director/warehouses');
+        return validateList(WarehouseSchema, res.data ?? [], 'director/warehouses');
+    },
+
+    createWarehouse: (name: string, keeperWorkerId: number | null) =>
+        api.post<{ status: string; data: unknown }>('/api/v1/director/warehouses', {
+            name,
+            keeper_worker_id: keeperWorkerId,
+        }),
+
+    /**
+     * Only the fields given change: the server reads an absent field as
+     * «leave it», so a rename never touches the keeper and «Вимкнути» never
+     * touches the name.
+     */
+    updateWarehouse: (
+        warehouseId: number,
+        patch: {
+            name?: string;
+            keeper_worker_id?: number | null;
+            is_active?: boolean;
+            is_default?: boolean;
+        },
+    ) =>
+        api.put<{ status: string; data: unknown }>(
+            `/api/v1/director/warehouses/${warehouseId}`,
+            patch,
+        ),
+
+    getWarehousePeople: async (): Promise<WarehousePerson[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/warehouse/people',
+        );
+        return validateList(WarehousePersonSchema, res.data ?? [], 'director/warehouse/people');
+    },
+
+    /** «Рухи»: newest first; two weeks when no days are given, 92 at most (413). */
+    getWarehouseMoves: async (filters: {
+        warehouseId: number | null;
+        materialId: number | null;
+        txType: string | null;
+        dateFrom: string;
+        dateTo: string;
+    }): Promise<WarehouseHistory> => {
+        const params: Record<string, string | number> = {};
+        if (filters.warehouseId !== null) params.warehouse_id = filters.warehouseId;
+        if (filters.materialId !== null) params.material_id = filters.materialId;
+        if (filters.txType) params.tx_type = filters.txType;
+        if (filters.dateFrom) params.date_from = filters.dateFrom;
+        if (filters.dateTo) params.date_to = filters.dateTo;
+        const res = await api.get<unknown>('/api/v1/director/warehouse/transactions', {
+            params,
+        });
+        const page = validateStrict(WarehouseHistorySchema, res, 'director/warehouse/transactions');
+        return {
+            dateFrom: page.date_from,
+            dateTo: page.date_to,
+            total: page.total,
+            rows: validateList(WarehouseMoveSchema, page.rows, 'director/warehouse/transactions'),
+        };
+    },
+
+    /** «Excel за період»: «Залишки» and «Рухи» of the period in one file. */
+    downloadWarehouse: (from: string, to: string, warehouseId: number | null) =>
+        api.download('/api/v1/director/export/warehouse.xlsx', `Склад_${from}_${to}.xlsx`, {
+            params:
+                warehouseId === null
+                    ? { date_from: from, date_to: to }
+                    : { date_from: from, date_to: to, warehouse_id: warehouseId },
         }),
 
     /** «До замовлення»: the orders in work, and what each is short of by material id. */
