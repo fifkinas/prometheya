@@ -49,8 +49,8 @@ const cameraPossible = () =>
     typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function';
 
 interface TakeTableTabProps {
-    /** The payroll number: a binding carrying it is this person's own. */
-    workerNumber: string;
+    /** The card's own id: a binding naming it is this person's own («И-6h»). */
+    workerId: number | null;
 }
 
 /**
@@ -67,7 +67,7 @@ interface TakeTableTabProps {
  * that protects somebody else's credit — name them before offering to take
  * their table — is the sticker page's rule word for word.
  */
-export function TakeTableTab({ workerNumber }: TakeTableTabProps) {
+export function TakeTableTab({ workerId }: TakeTableTabProps) {
     const tables = useQuery({
         queryKey: authKeys.myTables(),
         queryFn: () => authApi.getMyTables(),
@@ -77,7 +77,7 @@ export function TakeTableTab({ workerNumber }: TakeTableTabProps) {
     });
 
     const taking = useTakeTable({
-        isMine: (person) => workerNumber !== '' && person.unique_code === workerNumber,
+        isMine: (person) => workerId !== null && person.worker_id === workerId,
     });
 
     const [scanning, setScanning] = useState(false);

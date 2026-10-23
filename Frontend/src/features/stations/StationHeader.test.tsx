@@ -45,7 +45,6 @@ function seatedView(worker_id: number, full_name: string): StationView {
             binding: {
                 worker_id,
                 full_name,
-                unique_code: String(worker_id).padStart(3, '0'),
                 post_label: 'Зварник',
                 photo_version: null,
                 bound_at: '2026-10-02T05:12:00Z',
@@ -97,7 +96,6 @@ describe('StationHeader «Увійти паролем»', () => {
                     binding: {
                         worker_id: 51,
                         full_name: 'Коваленко Олег',
-                        unique_code: '051',
                         post_label: 'Зварник',
                         photo_version: null,
                         bound_at: '2026-09-11T05:12:00Z',

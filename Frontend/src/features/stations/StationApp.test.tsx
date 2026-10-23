@@ -130,7 +130,6 @@ describe('StationApp', () => {
                     binding: {
                         worker_id: 7,
                         full_name: 'Коваленко Олег',
-                        unique_code: '031',
                         post_label: 'Зварник',
                         photo_version: null,
                         bound_at: '2026-09-19T07:02:00+03:00',
@@ -169,7 +168,6 @@ describe('StationApp', () => {
                     binding: {
                         worker_id: 9,
                         full_name: 'Пакувальник Петро',
-                        unique_code: '044',
                         post_label: 'Пакувальник',
                         photo_version: null,
                         bound_at: '2026-09-19T07:05:00+03:00',
@@ -269,7 +267,6 @@ describe('StationApp', () => {
                 binding: {
                     worker_id: 7,
                     full_name: 'Коваленко Олег',
-                    unique_code: '031',
                     post_label: 'Зварник',
                     photo_version: null,
                     bound_at: '2026-09-19T07:02:00+03:00',

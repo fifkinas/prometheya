@@ -100,11 +100,15 @@ export const WorkplaceSchema = z.object({
 });
 export type Workplace = z.infer<typeof WorkplaceSchema>;
 
-/** Who is standing at a table now, as the station header draws them. */
+/**
+ * Who is standing at a table now, as the station header draws them.
+ *
+ * Never the payroll number («И-6h»): it is half of the table-PIN login and is
+ * issued in sequence. A phone recognises its own seat by `worker_id`.
+ */
 export const BoundWorkerSchema = z.object({
     worker_id: z.number().int(),
     full_name: z.string(),
-    unique_code: z.string().nullable(),
     post_label: z.string().nullable(),
     photo_version: z.number().int().nullable(),
     bound_at: z.string(),

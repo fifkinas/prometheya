@@ -70,7 +70,6 @@ const WORKPLACE = {
 const BOUND = {
     worker_id: 17,
     full_name: 'Іваненко Петро',
-    unique_code: '017',
     post_label: 'Зварник',
     photo_version: 2,
     bound_at: '2026-09-11T06:02:00+00:00',

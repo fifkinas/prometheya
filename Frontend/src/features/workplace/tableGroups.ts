@@ -136,7 +136,6 @@ export function asCanvasTable(table: TakeableTable): WorkplaceWithBinding {
             ? {
                   worker_id: table.occupant.worker_id,
                   full_name: table.occupant.full_name,
-                  unique_code: null,
                   post_label: null,
                   photo_version: null,
                   bound_at: table.occupant.bound_at ?? '',

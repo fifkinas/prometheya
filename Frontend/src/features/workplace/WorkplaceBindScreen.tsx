@@ -103,9 +103,8 @@ export default function WorkplaceBindScreen() {
     /** The table the last `/bind` took this person from. Stays until they leave. */
     const [movedFrom, setMovedFrom] = useState<WorkplaceRef | null>(null);
     /**
-     * This person's worker id, once a `/bind` has told us. The store holds
-     * only the payroll code, and a binding whose `unique_code` is null would
-     * otherwise never be recognised as one's own.
+     * This person's worker id, once a `/bind` has told us — the fallback for a
+     * store written before it held the id, until `/auth/check` fills it.
      */
     const [selfId, setSelfId] = useState<number | null>(null);
     /**
@@ -130,9 +129,8 @@ export default function WorkplaceBindScreen() {
 
     // A plain boolean and not a type guard: a guard's false branch would narrow
     // «somebody else holds it» down to «nobody holds it».
-    const isMine = (person: BoundWorker): boolean =>
-        (auth.workerNumber !== '' && person.unique_code === auth.workerNumber) ||
-        person.worker_id === selfId;
+    // By the card's id («И-6h»): the occupant arrives without a payroll number.
+    const isMine = (person: BoundWorker): boolean => person.worker_id === (auth.workerId ?? selfId);
 
     const taking = useTakeTable({
         isMine,
@@ -172,6 +170,7 @@ export default function WorkplaceBindScreen() {
             if (session.status === 'success' && session.worker_id) {
                 setAuthData({
                     workerCode: session.worker_id,
+                    workerId: session.worker_pk ?? null,
                     workerName: session.full_name ?? session.worker_id,
                     role: session.role ?? null,
                     hasTg: true,

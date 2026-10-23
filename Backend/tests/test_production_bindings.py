@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import services.production_service as production
 from core.schemas import post_label
+from core.security import create_kiosk_token
 from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Worker, WorkerPhoto, Workplace, WorkplaceBinding
@@ -28,6 +29,8 @@ pytestmark = pytest.mark.db
 BIND = "/api/v1/production/bind"
 RELEASE = "/api/v1/production/release"
 PHONE = "/api/v1/production/workplace/{code}"
+STATION = "/api/v1/production/station/{code}"
+KIOSK_PASSWORD = "correct-horse-battery"
 WAN = {"X-Forwarded-For": "203.0.113.7"}
 BIND_OFF_LAN = (
     "Заводська мережа не бачить цей телефон. "
@@ -90,7 +93,7 @@ async def test_a_free_table_is_taken(client, db, make_worker, auth_cookie):
     binding = data["binding"]
     assert binding["worker_id"] == worker.id
     assert binding["full_name"] == worker.full_name
-    assert binding["unique_code"] == worker.unique_code
+    assert "unique_code" not in binding
     assert binding["post_label"] == post_label("welder")
     assert binding["photo_version"] is None
     assert binding["bound_at"]
@@ -355,6 +358,59 @@ async def test_the_phone_sees_who_holds_the_table_and_where_it_is_itself(
     mine = await client.get(PHONE.format(code=scanned.code), headers=auth_cookie(holder))
     assert mine.json()["data"]["occupant"]["worker_id"] == holder.id
     assert mine.json()["data"]["own_binding"] is None
+
+
+def payroll_leaks(payload, number: str, path: str = "$") -> list[str]:
+    """Every place in a JSON answer that carries a payroll number: the key, or the value itself."""
+    found: list[str] = []
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if key == "unique_code":
+                found.append(f"{path}.{key}")
+            found.extend(payroll_leaks(value, number, f"{path}.{key}"))
+    elif isinstance(payload, list):
+        for index, value in enumerate(payload):
+            found.extend(payroll_leaks(value, number, f"{path}[{index}]"))
+    elif isinstance(payload, str) and payload == number:
+        found.append(path)
+    return found
+
+
+async def test_the_station_view_never_carries_the_occupants_payroll_number(
+    client, db, make_worker, monkeypatch
+):
+    """«И-6h»: the number is half of the table-PIN login and is issued in sequence."""
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    holder = await make_worker("worker")
+    table = await make_workplace(db)
+    await production.bind_worker(db, holder, table.code)
+
+    resp = await client.get(
+        STATION.format(code=table.code),
+        headers={"Cookie": f"kiosk_token={create_kiosk_token()}"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["binding"]["worker_id"] == holder.id
+    assert payroll_leaks(data, holder.unique_code) == []
+
+
+async def test_the_phones_table_view_never_carries_the_occupants_payroll_number(
+    client, db, make_worker, auth_cookie
+):
+    """«И-6h»: a colleague's phone at the sticker is shown who, never the number."""
+    holder = await make_worker("worker")
+    visitor = await make_worker("worker")
+    table = await make_workplace(db)
+    await production.bind_worker(db, holder, table.code)
+
+    for reader in (visitor, holder):
+        resp = await client.get(PHONE.format(code=table.code), headers=auth_cookie(reader))
+        assert resp.status_code == 200, resp.text
+        data = resp.json()["data"]
+        assert data["occupant"]["worker_id"] == holder.id
+        assert payroll_leaks(data, holder.unique_code) == []
 
 
 async def test_the_phone_is_told_an_unknown_table_and_shown_a_switched_off_one(

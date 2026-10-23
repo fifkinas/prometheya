@@ -28,7 +28,6 @@ vi.mock('@/api/authService', () => ({ authApi: { stationLogin: vi.fn() } }));
 const OCCUPANT: BoundWorker = {
     worker_id: 77,
     full_name: 'Петренко Олена',
-    unique_code: '077',
     post_label: 'Зварниця',
     photo_version: 3,
     bound_at: '2026-10-18T05:12:00Z',

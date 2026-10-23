@@ -53,11 +53,10 @@ const TABLE: Workplace = {
     allowed_posts: null,
 };
 
-/** Whoever is signed in on the phone — payroll code 042. */
+/** Whoever is signed in on the phone — card id 42. */
 const ME: BoundWorker = {
     worker_id: 42,
     full_name: 'Тест Людина',
-    unique_code: '042',
     post_label: 'Зварник',
     photo_version: null,
     bound_at: '2026-09-11T05:12:00Z',
@@ -66,7 +65,6 @@ const ME: BoundWorker = {
 const COLLEAGUE: BoundWorker = {
     worker_id: 77,
     full_name: 'Петренко Олена',
-    unique_code: '077',
     post_label: 'Зварниця',
     photo_version: null,
     bound_at: '2026-09-11T05:12:00Z',
@@ -76,7 +74,6 @@ const COLLEAGUE: BoundWorker = {
 const LATECOMER: BoundWorker = {
     worker_id: 88,
     full_name: 'Коваль Андрій',
-    unique_code: '088',
     post_label: 'Зварник',
     photo_version: null,
     bound_at: '2026-09-11T05:40:00Z',
@@ -99,6 +96,7 @@ function renderScreen(auth: Partial<ReturnType<typeof useWorkerAuth>> = {}) {
         status: 'success',
         message: '',
         workerNumber: '042',
+        workerId: 42,
         workerName: 'Тест Людина',
         role: 'worker',
         hasQrSession: false,
@@ -332,6 +330,29 @@ describe('WorkplaceBindScreen', () => {
 
         expect(await screen.findByText('Стіл не знайдено')).toBeInTheDocument();
         expect(screen.getByText('Стіл «W-03» не знайдено. Перевірте QR на столі.')).toBeVisible();
+    });
+
+    it('recognises one’s own seat by the card id, not by the payroll number («И-6h»)', async () => {
+        // The occupant carries no payroll number any more; the number in the
+        // store is somebody else's on purpose, so only the id can match.
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(answers({ occupant: ME }));
+
+        renderScreen({ workerNumber: '999', workerId: ME.worker_id });
+
+        expect(await screen.findByRole('button', { name: 'Звільнити стіл' })).toBeInTheDocument();
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('treats a colleague as somebody else even with the same payroll number in the store', async () => {
+        vi.mocked(productionApi.getWorkplaceForPhone).mockResolvedValue(
+            answers({ occupant: COLLEAGUE }),
+        );
+
+        renderScreen({ workerNumber: '077', workerId: ME.worker_id });
+
+        expect(await screen.findByText('Петренко Олена')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Звільнити стіл' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Зайняти стіл' })).toBeInTheDocument();
     });
 
     it('releases one’s own table through /release', async () => {

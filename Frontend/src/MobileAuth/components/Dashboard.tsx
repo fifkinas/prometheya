@@ -33,6 +33,8 @@ import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets'
 interface DashboardProps {
     workerName: string;
     workerNumber: string;
+    /** The card's own id, which «Стіл» recognises this person's seat by («И-6h»). */
+    workerId: number | null;
     stats: WorkerStats | null;
     /**
      * Why the counters are missing, in the server's own words, or null.
@@ -166,6 +168,7 @@ function tabsFor(tableLabel: string | null): TabItem[] {
 export function Dashboard({
     workerName,
     workerNumber,
+    workerId,
     stats,
     statsError,
     onRetryStats,
@@ -394,7 +397,7 @@ export function Dashboard({
                 {table.data?.binding ? (
                     <TableTab table={table.data} onReleased={() => setTab('overview')} />
                 ) : table.data ? (
-                    <TakeTableTab workerNumber={workerNumber} />
+                    <TakeTableTab workerId={workerId} />
                 ) : (
                     <p className="text-sm text-ink-muted">Перевіряємо, чи ви за столом…</p>
                 )}

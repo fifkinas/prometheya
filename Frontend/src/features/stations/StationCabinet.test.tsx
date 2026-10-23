@@ -31,7 +31,6 @@ const SEATED: StationView = makeStationView(
         binding: {
             worker_id: 51,
             full_name: 'Коваленко Олег',
-            unique_code: '051',
             post_label: 'Зварник',
             photo_version: null,
             bound_at: '2026-10-02T05:12:00Z',

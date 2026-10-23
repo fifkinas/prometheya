@@ -38,6 +38,12 @@ import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 export const AuthResponseSchema = z.object({
     status: z.string(),
     worker_id: z.string().optional(),
+    /**
+     * The card's own id («И-6h»). `worker_id` above is the payroll number,
+     * named before this field existed; a table's occupant is compared to this.
+     * Optional so an older server's answer still parses.
+     */
+    worker_pk: z.number().int().optional(),
     worker_name: z.string().optional(),
     role: z.string().optional(),
     has_tg: z.boolean().optional(),

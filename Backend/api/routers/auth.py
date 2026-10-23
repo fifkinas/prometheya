@@ -220,6 +220,9 @@ async def login_worker(
         "status": "success",
         "worker_name": worker.full_name,
         "worker_id": worker.unique_code,
+        # The card's own id («И-6h»): what a phone compares a table's occupant
+        # against, now that no table view carries the payroll number.
+        "worker_pk": worker.id,
         "role": worker.system_role,
     }
 
@@ -766,6 +769,7 @@ async def check_session(
                 "status": "success",
                 "worker_name": target.full_name,
                 "worker_id": target.unique_code,
+                "worker_pk": target.id,
                 "role": target.system_role,
                 "has_tg": bool(target.tg_chat_id),
                 "permissions": [p.value for p in permissions_for(target)],
@@ -801,6 +805,7 @@ async def check_session(
             "status": "success",
             "worker_name": worker.full_name,
             "worker_id": worker.unique_code,
+            "worker_pk": worker.id,
             "role": worker.system_role,
             "has_tg": bool(worker.tg_chat_id),
             "permissions": [p.value for p in permissions_for(worker)],

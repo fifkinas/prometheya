@@ -754,6 +754,8 @@ async def test_a_live_cookie_alone_identifies_the_worker(client, make_worker, au
     assert body["status"] == "success"
     assert body["worker_name"] == "Живий Кукі"
     assert body["worker_id"] == worker.unique_code
+    # «И-6h»: the card's own id, which the phone compares a table's occupant to.
+    assert body["worker_pk"] == worker.id
     assert "permissions" in body
 
 

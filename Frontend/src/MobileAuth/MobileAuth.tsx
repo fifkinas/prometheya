@@ -74,6 +74,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         canRetry,
         retryCheck,
         workerNumber,
+        workerId,
         workerName,
         role,
         hasQrSession,
@@ -146,6 +147,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
             if (session.status === 'success' && session.worker_id) {
                 setAuthData({
                     workerCode: session.worker_id,
+                    workerId: session.worker_pk ?? null,
                     workerName: session.full_name ?? session.worker_id,
                     role: session.role ?? null,
                     hasTg: true,
@@ -313,6 +315,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     <Dashboard
                         workerName={workerName}
                         workerNumber={workerNumber}
+                        workerId={workerId}
                         stats={stats}
                         statsError={statsError}
                         onRetryStats={() => void fetchStats()}

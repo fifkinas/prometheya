@@ -452,10 +452,16 @@ def _workplace_ref(workplace: Workplace) -> dict[str, str]:
 def bound_worker_dict(
     binding: WorkplaceBinding, worker: Worker, photo_version: int | None
 ) -> dict[str, Any]:
+    """Who holds a table, as the station, the phone and the panel draw them.
+
+    Never the payroll number («И-6h», 23.10.2026): it is half of the table-PIN
+    login (`station_pin.authenticate`) and is issued in sequence, and a kiosk
+    or a colleague's phone has no use for it. A phone recognises its own seat
+    by `worker_id` against the `worker_pk` its `/auth/check` answered.
+    """
     return {
         "worker_id": worker.id,
         "full_name": worker.full_name,
-        "unique_code": worker.unique_code,
         "post_label": post_label(worker.specialization) or None,
         "photo_version": photo_version,
         "bound_at": _iso(binding.bound_at),

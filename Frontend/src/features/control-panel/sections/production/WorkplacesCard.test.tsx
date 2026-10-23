@@ -113,7 +113,6 @@ beforeEach(() => {
             binding: {
                 worker_id: 4,
                 full_name: 'Коваль Марія',
-                unique_code: '014',
                 post_label: 'Зварник',
                 photo_version: null,
                 bound_at: '2026-09-11T05:02:00Z',
@@ -632,7 +631,6 @@ const SEATABLE: SeatablePerson[] = [
 const MARIA = {
     worker_id: 4,
     full_name: 'Коваль Марія',
-    unique_code: '014',
     post_label: 'Зварник',
     photo_version: null,
     bound_at: '2026-09-11T05:02:00Z',

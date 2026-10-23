@@ -235,6 +235,8 @@ export const SessionCheckSchema = z.object({
     status: z.string(),
     // Present only on success; the error answer carries `detail` instead.
     worker_id: z.string().optional(),
+    /** The card's own id («И-6h»), what a table's occupant is compared to. */
+    worker_pk: z.number().int().optional(),
     full_name: z.string().optional(),
     /**
      * The sticker series the person's own post suggests («Ч-4») — the same

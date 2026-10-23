@@ -29,7 +29,6 @@ const REFUSED =
 const ME: BoundWorker = {
     worker_id: 42,
     full_name: 'Тест Людина',
-    unique_code: '042',
     post_label: 'Зварник',
     photo_version: null,
     bound_at: '2026-09-11T05:12:00Z',
@@ -38,7 +37,6 @@ const ME: BoundWorker = {
 const COLLEAGUE: BoundWorker = {
     worker_id: 77,
     full_name: 'Петренко Олена',
-    unique_code: '077',
     post_label: 'Зварниця',
     photo_version: 3,
     bound_at: '2026-09-11T05:12:00Z',

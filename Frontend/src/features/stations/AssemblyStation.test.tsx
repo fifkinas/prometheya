@@ -247,7 +247,6 @@ describe('AssemblyStation', () => {
             binding: {
                 worker_id: 51,
                 full_name: 'Коваленко Олег',
-                unique_code: '031',
                 post_label: 'Збирач',
                 photo_version: null,
                 bound_at: '2026-09-19T06:12:00+00:00',

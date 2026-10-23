@@ -36,7 +36,7 @@ export function useWorkerAuth(sessionId: string | null) {
     const toast = useToast();
     const setAuthData = useAuthStore((state) => state.setAuthData);
     const clearAuth = useAuthStore((state) => state.clearAuth);
-    const { workerCode, workerName, role } = useAuthStore();
+    const { workerCode, workerId, workerName, role } = useAuthStore();
 
     // Asked with a scanned QR code and without one. Without one the server
     // answers from the cookie, which is what identifies a phone opened from its
@@ -101,6 +101,7 @@ export function useWorkerAuth(sessionId: string | null) {
         if (sessionData?.status === 'success') {
             setAuthData({
                 workerCode: sessionData.worker_id ?? null,
+                workerId: sessionData.worker_pk ?? null,
                 workerName: sessionData.worker_name ?? null,
                 role: sessionData.role ?? null,
                 hasTg: sessionData.has_tg ?? false,
@@ -132,6 +133,7 @@ export function useWorkerAuth(sessionId: string | null) {
                     if (data.status === 'success') {
                         setAuthData({
                             workerCode: data.worker_id ?? null,
+                            workerId: data.worker_pk ?? null,
                             workerName: data.worker_name ?? null,
                             role: data.role ?? null,
                             hasTg: data.has_tg ?? false,
@@ -171,6 +173,8 @@ export function useWorkerAuth(sessionId: string | null) {
         canRetry: isSessionError,
         retryCheck: () => void recheckSession(),
         workerNumber: workerCode || '',
+        /** The card's own id, or null until a session answer has named it («И-6h»). */
+        workerId: workerId ?? null,
         workerName: workerName || '',
         role: role || '',
         /**

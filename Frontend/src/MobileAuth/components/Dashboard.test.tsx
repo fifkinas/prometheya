@@ -121,6 +121,7 @@ function renderCabinet(
                         <Dashboard
                             workerName="Тест Людина"
                             workerNumber="042"
+                            workerId={42}
                             stats={stats}
                             statsError={null}
                             onRetryStats={vi.fn()}

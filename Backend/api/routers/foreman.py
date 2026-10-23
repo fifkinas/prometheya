@@ -393,6 +393,9 @@ async def check_session(
     return {
         "status": "success",
         "worker_id": worker.unique_code,
+        # The card's own id («И-6h»), for the auth store after a password login:
+        # the phone recognises its own seat at a table by it.
+        "worker_pk": worker.id,
         # The root page fills its auth store from this answer after a password
         # login — without the name it cannot render the greeting dashboards.
         "full_name": worker.full_name,

@@ -132,7 +132,7 @@ describe('asCanvasTable', () => {
         const drawn = asCanvasTable(table(1, 'w1_1', { occupant: OCCUPIED }));
 
         expect(drawn.binding?.full_name).toBe('Хтось Інший');
-        expect(drawn.binding?.unique_code).toBeNull();
+        expect(drawn.binding).not.toHaveProperty('unique_code');
         expect(drawn.printer_id).toBeNull();
     });
 });
