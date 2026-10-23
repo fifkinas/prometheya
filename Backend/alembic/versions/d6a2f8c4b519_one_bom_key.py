@@ -17,8 +17,11 @@ drops the name:
   * **Repair** -- every line with no `battery_id` is linked to its card by
     the name it carries: the exact name first, then the name with the case
     and the outer spaces ignored, and that second pass only when exactly one
-    card answers. A name no card answers to, or one that two cards answer to
-    once the case is ignored, is not guessed: the migration **refuses**
+    card answers; then a name the card was renamed away from, through the
+    newest `battery_renames` row whose card still exists — the rule the app's
+    `card_ids_for_names` reads a replayed report by. A name nothing answers
+    to, or one that two cards answer to once the case is ignored and no
+    rename places, is not guessed: the migration **refuses**
     before it writes anything, prints every such line, and raises with the
     count and the first ten names — the owner corrects the names on the
     plant and the deploy is run again. Lines that would land on the same
@@ -55,6 +58,7 @@ depends_on: str | Sequence[str] | None = None
 SPECS = "battery_specs"
 CARDS = "battery_configs"
 MATERIALS = "materials"
+RENAMES = "battery_renames"
 NAME_COLUMN = "battery_name"
 NAME_UNIQUE = "uq_battery_specs_name_material"
 NAME_INDEX = "ix_battery_specs_battery_name"
@@ -72,7 +76,21 @@ LOOSE = (
     f"(SELECT min(c.id) FROM {CARDS} c "
     "WHERE lower(btrim(c.name)) = lower(btrim(s.battery_name)) HAVING count(*) = 1)"
 )
-RESOLVED = f"COALESCE(s.battery_id, {EXACT}, {LOOSE})"
+# A line typed under a name its card has since been renamed away from: the
+# newest `battery_renames` row carrying that old name whose card still exists —
+# the exact old name, then the old name with the case and the outer spaces
+# ignored. It is the rule `card_ids_for_names` reads a replayed report by, so a
+# name the app resolves never refuses the deploy; a rename whose card was
+# deleted (`battery_id` SET NULL) leads nowhere and the line still refuses.
+RENAMED = (
+    "COALESCE("
+    f"(SELECT r.battery_id FROM {RENAMES} r JOIN {CARDS} c ON c.id = r.battery_id "
+    "WHERE r.old_name = s.battery_name ORDER BY r.renamed_at DESC, r.id DESC LIMIT 1), "
+    f"(SELECT r.battery_id FROM {RENAMES} r JOIN {CARDS} c ON c.id = r.battery_id "
+    "WHERE lower(btrim(r.old_name)) = lower(btrim(s.battery_name)) "
+    "ORDER BY r.renamed_at DESC, r.id DESC LIMIT 1))"
+)
+RESOLVED = f"COALESCE(s.battery_id, {EXACT}, {LOOSE}, {RENAMED})"
 
 UNMATCHED = (
     f"SELECT s.id, s.battery_name FROM {SPECS} s WHERE {RESOLVED} IS NULL "
@@ -108,6 +126,12 @@ DUPLICATES = f"""
 LOOSE_LINES = (
     f"SELECT s.id, s.battery_name, c.name FROM {SPECS} s JOIN {CARDS} c ON c.id = {LOOSE} "
     f"WHERE s.battery_id IS NULL AND {EXACT} IS NULL ORDER BY s.id"
+)
+# Read after the exact and the loose links are written, so every line still
+# without a card is one only a former name can place.
+RENAMED_LINES = (
+    f"SELECT s.id, s.battery_name, c.name FROM {SPECS} s JOIN {CARDS} c ON c.id = {RENAMED} "
+    "WHERE s.battery_id IS NULL ORDER BY s.id"
 )
 
 
@@ -184,8 +208,25 @@ def upgrade() -> None:
             f"[МІГРАЦІЯ]   специфікацію #{spec_id} «{name}» прив'язано до картки «{card_name}» "
             "(без урахування регістру й пробілів)"
         )
+    # `IS NOT NULL` in both: an UPDATE that wrote NULL over NULL would still
+    # count the row, and the summary would claim links nobody made.
     loose = bind.execute(
-        sa.text(f"UPDATE {SPECS} s SET battery_id = {LOOSE} WHERE s.battery_id IS NULL")
+        sa.text(
+            f"UPDATE {SPECS} s SET battery_id = {LOOSE} "
+            f"WHERE s.battery_id IS NULL AND {LOOSE} IS NOT NULL"
+        )
+    ).rowcount
+    renamed_lines = bind.execute(sa.text(RENAMED_LINES)).fetchall()
+    for spec_id, name, card_name in renamed_lines:
+        print(
+            f"[МІГРАЦІЯ]   специфікацію #{spec_id} «{name}» прив'язано до картки «{card_name}» "
+            "(за колишньою назвою картки)"
+        )
+    renamed = bind.execute(
+        sa.text(
+            f"UPDATE {SPECS} s SET battery_id = {RENAMED} "
+            f"WHERE s.battery_id IS NULL AND {RENAMED} IS NOT NULL"
+        )
     ).rowcount
 
     # The refusal above is what makes this zero; the count is read rather than
@@ -209,7 +250,8 @@ def upgrade() -> None:
     total = bind.execute(sa.text(f"SELECT count(*) FROM {SPECS}")).scalar()
     print(
         f"[МІГРАЦІЯ] Специфікації за карткою: прив'язано за назвою {exact}, без урахування "
-        f"регістру й пробілів {loose}, дублів прибрано {len(duplicates)}; рядків {total}. "
+        f"регістру й пробілів {loose}, за колишньою назвою {renamed}, дублів прибрано "
+        f"{len(duplicates)}; рядків {total}. "
         "Колонку назви прибрано — перейменування картки більше не відв'язує її матеріали."
     )
 

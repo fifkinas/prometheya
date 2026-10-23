@@ -5451,13 +5451,16 @@ def main() -> int:
         )
         check(
             result.returncode != 0
-            and "[МІГРАЦІЯ] 1 специфікація без відповідної батареї: «PRO-НЕМАЄ-ТАКОЇ-КАРТКИ». "
-            in result.stderr
+            and "[МІГРАЦІЯ] 2 специфікації без відповідної батареї: " in result.stderr
+            and "«PRO-НЕМАЄ-ТАКОЇ-КАРТКИ»" in result.stderr
+            and "«PRO-ПЕРЕЙМЕНОВАНА-І-ЗНИКЛА»" in result.stderr
             and "Нічого не змінено." in result.stderr
             and "специфікація #9837 «PRO-НЕМАЄ-ТАКОЇ-КАРТКИ» — картки з такою назвою немає"
-            in result.stdout,
-            "one line naming no card among seven that could be linked still stops the "
-            "deploy, counted and named",
+            in result.stdout
+            and "специфікація #9839 «PRO-ПЕРЕЙМЕНОВАНА-І-ЗНИКЛА» — картки з такою назвою "
+            "немає" in result.stdout,
+            "a line naming no card, and one under a former name whose card is gone, "
+            "still stop the deploy among eight that could be linked, counted and named",
         )
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             version = conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
@@ -5466,7 +5469,7 @@ def main() -> int:
                 "and nothing was written before the refusal: no line linked, no duplicate "
                 "folded, `battery_name` in place",
             )
-            conn.execute("DELETE FROM battery_specs WHERE id = 9837")
+            conn.execute("DELETE FROM battery_specs WHERE id IN (9837, 9839)")
         result = subprocess.run(
             ["alembic", "upgrade", "head"],
             cwd=backend,
@@ -5509,16 +5512,17 @@ def main() -> int:
             return 1
         with psycopg.connect(scratch_url, autocommit=True) as conn:
             check(
-                "прив'язано за назвою 0, без урахування регістру й пробілів 0, дублів "
-                "прибрано 0" in result.stdout
+                "прив'язано за назвою 0, без урахування регістру й пробілів 0, за колишньою "
+                "назвою 0, дублів прибрано 0" in result.stdout
                 and conn.execute(
-                    "SELECT count(*) FROM battery_specs WHERE id BETWEEN 9830 AND 9836"
+                    "SELECT count(*) FROM battery_specs WHERE id BETWEEN 9830 AND 9838"
                 ).fetchone()[0]
-                == 5,
+                == 6,
                 "and the second pass over lines that all have their card links nothing and "
-                "folds nothing: the five survivors are still five",
+                "folds nothing: the six survivors are still six",
             )
-            conn.execute("DELETE FROM battery_specs WHERE id BETWEEN 9830 AND 9836")
+            conn.execute("DELETE FROM battery_specs WHERE id BETWEEN 9830 AND 9838")
+            conn.execute("DELETE FROM battery_renames WHERE id IN (9861, 9862)")
 
         print(
             f"[59/59] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
@@ -6191,7 +6195,11 @@ UPDATE battery_specs SET battery_name = 'pro-6s3p-21700-eve50e-01' WHERE id = 98
 #         older and goes, printed;
 #   9836  a line with no material: linked like any other, folded with nothing
 #         (the unique cannot reach a NULL);
-#   9837  a name no card answers to -- the refusal; removed by hand after it.
+#   9837  a name no card answers to -- the refusal; removed by hand after it;
+#   9838  a name 9742 was renamed away from (rename 9861) -- linked through
+#         `battery_renames`, the rule the app reads a replayed report by;
+#   9839  a name whose rename (9862) lost its card (`battery_id` SET NULL) --
+#         leads nowhere, so it refuses beside 9837 and goes with it.
 #
 # ASCII is what the lower-case line carries on purpose: lower() of Cyrillic
 # depends on the database's locale, and the rehearsal must not.
@@ -6204,7 +6212,13 @@ INSERT INTO battery_specs (id, battery_name, battery_id, material_id, quantity_p
     (9834, 'PRO-ПОРОЖНЬО', 9747, 9603, 1),
     (9835, ' PRO-ПОРОЖНЬО', NULL, 9603, 7),
     (9836, 'PRO-ГОЛЕ-ЧИСЛО', NULL, NULL, 1),
-    (9837, 'PRO-НЕМАЄ-ТАКОЇ-КАРТКИ', NULL, 9604, 1);
+    (9837, 'PRO-НЕМАЄ-ТАКОЇ-КАРТКИ', NULL, 9604, 1),
+    (9838, 'PRO-СТАРИЙ-АРТИКУЛ', NULL, 9601, 5),
+    (9839, 'PRO-ПЕРЕЙМЕНОВАНА-І-ЗНИКЛА', NULL, 9602, 1);
+
+INSERT INTO battery_renames (id, battery_id, old_name, new_name, renamed_by_name) VALUES
+    (9861, 9742, 'PRO-СТАРИЙ-АРТИКУЛ', 'PRO-КРАПКА-БЕЗ-ПРОБІЛУ', 'Міграція'),
+    (9862, NULL, 'PRO-ПЕРЕЙМЕНОВАНА-І-ЗНИКЛА', 'PRO-ДЕСЬ-ІНДЕ', 'Міграція');
 """
 
 
@@ -6260,8 +6274,8 @@ def verify_one_bom_key(conn: psycopg.Connection, log: str) -> None:
         "the constructor already linked kept its card",
     )
     check(
-        "прив'язано за назвою 4, без урахування регістру й пробілів 0, дублів прибрано 0"
-        in log,
+        "прив'язано за назвою 4, без урахування регістру й пробілів 0, за колишньою назвою 0, "
+        "дублів прибрано 0" in log,
         "and the deploy log counts the four it linked and says it folded nothing",
     )
     check(
@@ -6291,7 +6305,7 @@ def verify_one_bom_key_repairs(conn: psycopg.Connection, log: str) -> None:
         row[0]: row[1:]
         for row in conn.execute(
             "SELECT id, battery_id, material_id, quantity_per_unit FROM battery_specs "
-            "WHERE id BETWEEN 9830 AND 9837"
+            "WHERE id BETWEEN 9830 AND 9839"
         ).fetchall()
     }
     check(
@@ -6322,10 +6336,18 @@ def verify_one_bom_key_repairs(conn: psycopg.Connection, log: str) -> None:
         "newest stays, the other is printed",
     )
     check(
-        "прив'язано за назвою 2, без урахування регістру й пробілів 3, дублів прибрано 2"
-        in log
+        rows.get(9838) == (9742, 9601, 5)
+        and "специфікацію #9838 «PRO-СТАРИЙ-АРТИКУЛ» прив'язано до картки "
+        "«PRO-КРАПКА-БЕЗ-ПРОБІЛУ» (за колишньою назвою картки)" in log,
+        "a line typed under a name its card was renamed away from is linked through "
+        "`battery_renames` -- the rule the app reads a replayed report by -- and printed",
+    )
+    check(
+        "прив'язано за назвою 2, без урахування регістру й пробілів 3, за колишньою назвою "
+        "1, дублів прибрано 2" in log
         and one("SELECT count(*) FROM battery_specs WHERE battery_id IS NULL") == 0,
-        "and the summary counts two exact links, three loose ones and two folds",
+        "and the summary counts two exact links, three loose ones, one by a former name "
+        "and two folds",
     )
 
 

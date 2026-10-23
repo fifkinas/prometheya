@@ -871,7 +871,8 @@ async def get_all_specs(db: AsyncSession) -> list[dict]:
     ]
 
 
-UNKNOWN_CARD = "Невідома батарея"
+# The id came in the body, so 422; the sentence says what to do about it.
+UNKNOWN_CARD = "Картки батареї з таким id немає — оберіть батарею зі списку"
 
 
 async def create_or_update_spec(db: AsyncSession, data: BatterySpecCreate):

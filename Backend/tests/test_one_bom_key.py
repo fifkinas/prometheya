@@ -120,7 +120,9 @@ async def test_a_card_id_that_names_no_card_is_refused_in_words(
     )
 
     assert response.status_code == 422, response.text
-    assert response.json()["detail"] == "Невідома батарея"
+    assert (
+        response.json()["detail"] == "Картки батареї з таким id немає — оберіть батарею зі списку"
+    )
     written = await db.execute(
         select(func.count()).select_from(BatterySpec).where(BatterySpec.material_id == material.id)
     )
