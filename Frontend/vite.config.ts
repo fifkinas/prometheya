@@ -86,7 +86,12 @@ export default defineConfig({
                 // index.html — the app then booted on a URL no route matches and
                 // painted its dark background. That is the black screen the sheet
                 // opened with until Ctrl+Shift+R bypassed the worker (19.09.2026).
-                navigateFallbackDenylist: [/^\/api\//],
+                //
+                // The password vault («И-5a») lives on this origin at /vault/,
+                // behind the same nginx, and is a different application: a
+                // phone that has this worker installed would otherwise get the
+                // ERP's index.html for every visit to the vault.
+                navigateFallbackDenylist: [/^\/api\//, /^\/vault(?:\/|\?|$)/],
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
                 // readable in DevTools on the shared wall tablets long after

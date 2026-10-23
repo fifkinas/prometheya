@@ -378,3 +378,82 @@ async def test_a_failing_worker_check_does_not_stop_the_pulse(
 
     assert watchdog.urls == [WATCHDOG_URL]
     assert sent == []
+
+
+# --- the password vault («И-5a») ----------------------------------------------
+
+VAULT_URL = "http://vault/vault/alive"
+
+
+class VaultClient(RecordingClient):
+    """The watchdog answers 200; the vault answers what the test says, or raises."""
+
+    def __init__(self, vault_status: int | None):
+        super().__init__()
+        self.vault_status = vault_status
+
+    async def get(self, url, timeout=None):
+        if url != VAULT_URL:
+            return await super().get(url, timeout)
+        self.urls.append(url)
+        if self.vault_status is None:
+            raise httpx.ConnectError("Name or service not known")
+        return httpx.Response(self.vault_status, request=httpx.Request("GET", url))
+
+
+async def test_no_vault_url_never_asks_the_vault(monkeypatch, plant_up, sent):
+    client = VaultClient(502)
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.delenv("VAULT_ALIVE_URL", raising=False)
+    monkeypatch.delenv("HEARTBEAT_URL", raising=False)
+
+    await heartbeat.pulse()
+
+    assert client.urls == []
+    assert sent == []
+
+
+async def test_a_live_vault_is_quiet(monkeypatch, plant_up, sent):
+    client = VaultClient(200)
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+
+    await heartbeat.pulse()
+
+    assert VAULT_URL in client.urls
+    assert sent == []
+
+
+@pytest.mark.parametrize("status", [502, None], ids=["502", "unreachable"])
+async def test_a_vault_that_is_down_is_said_and_the_plant_still_pings(
+    monkeypatch, plant_up, sent, status
+):
+    """The vault decides a Telegram line, never the watchdog's «the plant is up»."""
+    client = VaultClient(status)
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+    monkeypatch.setenv("HEARTBEAT_URL", WATCHDOG_URL)
+
+    await heartbeat.pulse()
+
+    assert WATCHDOG_URL in client.urls, "a vault that is down must not silence the watchdog"
+    assert len(sent) == 1
+    assert "сховище паролів" in sent[0]
+
+
+async def test_a_vault_check_that_breaks_never_stops_the_pulse(monkeypatch, plant_up, sent):
+    class Broken(RecordingClient):
+        async def get(self, url, timeout=None):
+            if url == VAULT_URL:
+                raise RuntimeError("the client is closed")
+            return await super().get(url, timeout)
+
+    client = Broken()
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+    monkeypatch.setenv("HEARTBEAT_URL", WATCHDOG_URL)
+
+    await heartbeat.pulse()
+
+    assert client.urls == [WATCHDOG_URL]
+    assert len(sent) == 1 and "сховище паролів" in sent[0]

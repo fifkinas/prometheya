@@ -17,8 +17,9 @@
 #   counts     rows per public table, one "table|count" line each, read right
 #              after the dump so the standby can check its restore against it
 #   bundle     a tar of what compose needs to start the stack and nothing of
-#              what it builds: docker-compose.yml, both .env files, the Drive
-#              keys, db_roles.sql, the project's name, the certificate volume
+#              what it builds: docker-compose.yml, the .env files (the vault's
+#              too), the Drive keys, db_roles.sql, the project's name, the
+#              certificate volume, the password vault's data without its files
 #              (the rehearsal's override is the standby's own -- «И-2d»; the
 #              standby's check_bundle.py refuses any other member)
 #   image-ids  "image id" per image the stack runs, so images cross the wire
@@ -163,6 +164,26 @@ do_bundle() {
         cert_image="$(docker inspect --format '{{.Config.Image}}' "$DB_CONTAINER")"
         docker run --rm --network none -v "${project}_certbot-etc:/v:ro" --entrypoint tar \
             "$cert_image" -c -C /v -f - . > "$work/certbot-etc.tar"
+    fi
+
+    # The password vault («И-5a»): its env_file (the admin token's hash, the
+    # SMTP password -- as closed as Backend/.env), and a CONSISTENT copy of its
+    # data made by the backend's own code over the read-only mount -- sqlite's
+    # online backup, never a file copy of a database being written
+    # (services/vault_backup.py). --without-files: attachments are left to the
+    # nightly Drive copy, so one attached scan can never push the bundle past
+    # its 64 MB cap and stop every hourly pull. A vault that cannot be copied
+    # costs the bundle its vault, never the pull: the dump matters more.
+    if [ -f "$dir/vault/.env" ]; then
+        mkdir -p "$work/vault"
+        cp -p "$dir/vault/.env" "$work/vault/.env"
+    fi
+    if docker exec -w /app "$BACKEND_CONTAINER" python -m services.vault_backup --stdout \
+        --without-files > "$work/vault-data.tar" 2>/dev/null; then
+        if [ ! -s "$work/vault-data.tar" ]; then rm -f "$work/vault-data.tar"; fi
+    else
+        rm -f "$work/vault-data.tar"
+        note "bundle: the vault's copy failed; the bundle goes without it"
     fi
 
     tar -c -C "$work" -f - .

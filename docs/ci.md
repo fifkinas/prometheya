@@ -116,3 +116,18 @@ So: **"green on my machine" says nothing about CI unless the Node major matches.
 **The inject step** («🔑 Inject the Google Drive token») writes `token.json` from `GDRIVE_TOKEN_JSON` and `service-account.json` from `GDRIVE_SERVICE_ACCOUNT_JSON`, each by a quoted heredoc with mode 600. An empty `GDRIVE_SERVICE_ACCOUNT_JSON` leaves no `service-account.json` — the file is removed, since `clean: false` would keep a previous deploy's copy — so a deploy before the owner's key changes nothing, and deleting the secret is the rollback. The leak guard («🔍 Verify no secrets baked into the image») checks `/app/secrets/service-account.json` beside the token's paths. Neither file is an `.env` line, so neither recreates the database (`docs/backups.md`, «The Drive credential»).
 
 `deploy.yml` also checks `BACKUP_ENCRYPTION_KEY` alongside `JWT_SECRET_KEY`, so a missing secret fails the deploy instead of the 04:00 backup job.
+
+### The vault's file («И-5a»)
+
+«Сховище паролів (Vaultwarden)» reads its secrets from **its own** env_file, `./vault/.env` at the repository root — never `Backend/.env`, where a new line recreates db, backend and bot (`docs/backups.md`). The step «🔐 Write the password vault's environment» writes it on every deploy, before the build, mode 600, from:
+
+| Secret | Line | Without it |
+|---|---|---|
+| `VAULTWARDEN_ADMIN_TOKEN_HASH` | `ADMIN_TOKEN` | `ADMIN_TOKEN=''`: no `/vault/admin` page at all — the inert state |
+| `VAULTWARDEN_SMTP_HOST`, `_FROM`, `_USERNAME`, `_PASSWORD`; `_PORT` and `_SECURITY` as a variable or a secret | `SMTP_*` | no line; the vault sends no mail, and an invited person signs up at `/vault/#/signup` |
+
+**The `$` rule.** The admin token is an argon2id PHC string — `$argon2id$v=19$m=65540,t=3,p=4$<salt>$<hash>`, five dollar signs. Spliced into a `run:` script as `"${{ secrets.X }}"`, bash expands `$v`, `$m` and the rest to nothing and writes a different token without a word; in a compose `environment:` line compose does the same, which is why the wiki says `$$` there. So: the value arrives through the step's `env:` mapping, is written with `printf '%s'`, and lands **single-quoted** (`ADMIN_TOKEN='$argon2id$…'`) — compose reads a single-quoted env_file value literally. CR and LF are dropped (a pasted secret often ends with one); a value holding a single quote cannot be written that way and fails the step by name. `tests/test_vault_stack.py` runs the step's own script with a sample hash and reads the file back through `docker compose config`; the live check (23.10.2026, 1.37.4) signed in on `/vault/admin` with the password the hash was made from. Never put a `secrets.VAULTWARDEN_*` expression inside double quotes in this workflow — the test refuses it.
+
+The non-secret settings (`DOMAIN`, signups off, invitations, events, emergency access) are in `docker-compose.yml`, where a review sees them. `vault/.env` is git-ignored; `vault/.env.example` lists the names. The image is pinned by tag and digest like certbot's, and the build step pulls it (`docker compose pull --quiet vault`) while the old containers still serve, so a registry that does not answer fails the deploy before the swap. The vault is not in the health gate: a vault that does not start is a Telegram line (`docs/monitoring.md`), never a rollback of the ERP.
+
+The env_file entry is `required: false`, which needs Docker Compose 2.24 or newer; an older compose fails `docker compose build` with a parse error — before the swap, so the plant keeps the old containers.

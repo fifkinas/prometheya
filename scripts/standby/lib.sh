@@ -519,6 +519,31 @@ restore_certificate() {
     rm -f "$STACK/certbot-etc.tar"
 }
 
+# The password vault («И-5a»): its copy back into this box's own volume, the
+# way the certificate goes. The volume is EMPTIED first: a db.sqlite3-wal left
+# from an earlier restore would be replayed over the restored database and
+# corrupt it -- the copy is a whole database and needs no log beside it.
+# Attachments are not in the bundle (serve.sh); a failover's vault has every
+# item and no attached files until the nightly Drive copy is restored.
+restore_vault() {
+    if [ ! -f "$STACK/vault-data.tar" ]; then
+        log "  сховища паролів у пакеті немає — пропущено"
+        return 0
+    fi
+    local volume="${PROJECT}_vault_data" db_image
+    db_image="$(compose_base config --images db)"
+    if ! docker volume inspect "$volume" >/dev/null 2>&1; then
+        docker volume create --label "com.docker.compose.project=$PROJECT" \
+            --label "com.docker.compose.volume=vault_data" "$volume" >/dev/null
+    fi
+    docker run --rm --network none -v "$volume:/v" --entrypoint find "$db_image" \
+        /v -mindepth 1 -delete
+    docker run --rm -i --network none -v "$volume:/v" --entrypoint tar "$db_image" \
+        -x -C /v -f - < "$STACK/vault-data.tar"
+    rm -f "$STACK/vault-data.tar"
+    log "  сховище паролів відновлено в том $volume"
+}
+
 # Every image the named services run, present on this box; a digest-pinned
 # one (certbot) is fetched by compose itself when it is needed.
 check_images() {

@@ -91,12 +91,42 @@ def test_every_answer_carries_the_baseline_headers(conf, marker):
         assert line in own, f"{conf}: «{line}» is not a server-level directive"
 
 
+# The password vault («И-5a») is a different application on this origin: the
+# ERP's CSP (no 'wasm-unsafe-eval') and X-Frame-Options DENY would break it, and
+# Vaultwarden sends its own CSP, X-Frame-Options and Referrer-Policy. So its
+# locations are the one place that declares headers of its own -- pinned below.
+VAULT_LOCATION = re.compile(r"\blocation\s+\S*\s*/vault\b")
+
+
+def _locations(server: str) -> list[tuple[str, str]]:
+    opener = r"\blocation\b[^{]*\{"
+    return list(zip(re.findall(opener, server), _blocks(server, opener), strict=True))
+
+
 @pytest.mark.parametrize(("conf", "marker"), CONTENT_SERVERS)
 def test_no_location_drops_the_servers_headers(conf, marker):
     # One add_header inside a location and nginx forgets every server-level one
     # there -- the CSP and HSTS included.
-    for body in _blocks(_server(conf, marker), r"\blocation\b[^{]*\{"):
+    for opener, body in _locations(_server(conf, marker)):
+        if VAULT_LOCATION.search(opener):
+            continue
         assert "add_header" not in body, body.strip()[:80]
+
+
+def test_the_vault_keeps_its_own_headers_and_ours_hsts():
+    vault = [
+        body
+        for opener, body in _locations(_server("nginx-ssl.conf", "listen 443 ssl;"))
+        if VAULT_LOCATION.search(opener) and "proxy_pass" in body
+    ]
+    assert len(vault) == 2, "the hub and the vault itself"
+    for body in vault:
+        lines = [line.strip() for line in body.splitlines() if line.strip()]
+        headers = [line for line in lines if line.startswith(("add_header", "proxy_hide_header"))]
+        assert headers == [
+            "proxy_hide_header X-Powered-By;",
+            'add_header Strict-Transport-Security "max-age=31536000" always;',
+        ], "only HSTS is ours; the CSP and the frame rule are Vaultwarden's own"
 
 
 def test_the_csp_is_word_for_word_and_only_on_the_tls_server():

@@ -50,7 +50,12 @@ COMPONENT_NAMES = {
     # minutes (`model_jobs.worker_check`): a plant with nothing to compress
     # never hears about a worker that is not running.
     "model_worker": "обробник 3D-моделей — стискає завантажені експорти",
+    # «И-5a». Watched wherever VAULT_ALIVE_URL is set (docker-compose.yml).
+    "vault": "сховище паролів (Vaultwarden) — спільні паролі заводу",
 }
+
+# «И-5a»: how long the vault gets to say it is alive. Shorter than the minute.
+VAULT_TIMEOUT_S = 5.0
 
 # What was wrong last time this ran. `None` means «this process has not looked
 # yet», which is different from «nothing was wrong»: after a restart the first
@@ -138,6 +143,26 @@ async def send_heartbeat(checks: dict[str, bool]) -> None:
         logger.warning("[HEARTBEAT] could not reach the watchdog: %s", exc)
 
 
+async def vault_check() -> bool | None:
+    """Is the password vault answering `/vault/alive`? None: nothing to watch here.
+
+    The URL is set in docker-compose.yml for the plant's backend only; a laptop,
+    the tests and the e2e stack have none, and a vault nobody runs is not news.
+    Any answer but 200, a timeout or a refused connection counts as down.
+    """
+    url = os.getenv("VAULT_ALIVE_URL", "").strip()
+    if not url:
+        return None
+    try:
+        response = await http.get_client().get(url, timeout=VAULT_TIMEOUT_S)
+    except Exception:
+        # Any failure to ask is «down», never a stopped pulse.
+        # No log line here: this runs every minute, and the transition is
+        # already logged and sent once by `report_component_changes`.
+        return False
+    return response.status_code == 200
+
+
 async def pulse() -> None:
     """
     The minute job: look once, then both things that follow from the answer.
@@ -162,6 +187,13 @@ async def pulse() -> None:
             alive = None
         if alive is not None:
             watched["model_worker"] = alive
+    # «И-5a»: the vault joins the alarm the same way and never the ping. The
+    # watchdog and `/health` answer «is the plant up», and the plant works
+    # without its password vault -- a vault that is down is a Telegram line to
+    # management, never a silent watchdog or a deploy rolled back over it.
+    vault = await vault_check()
+    if vault is not None:
+        watched["vault"] = vault
     await report_component_changes(watched)
     await send_heartbeat(checks)
     if checks.get("database"):

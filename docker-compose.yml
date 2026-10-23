@@ -174,6 +174,11 @@ services:
       # here until its job is compressed, a failed one for a day more, and the
       # nightly dump does not carry it (docs/backups.md).
       - model_spool:/var/spool/prometheya/models
+      # The password vault's data («И-5a»), READ-ONLY: the nightly backup job
+      # copies `db.sqlite3` out of it with sqlite's online backup and seals it
+      # beside the dump (services/vault_backup.py, docs/backups.md). Nothing in
+      # the backend ever writes here; the vault is the only writer.
+      - vault_data:/vault-data:ro
     environment:
       # Where to write when the serial probe finds nothing. Read ONCE, by the
       # migration that seeds `printers.device_fallback` (f5c1e8a3b0d7); after
@@ -216,6 +221,12 @@ services:
       # the backend from the compose network (172.16/12); anything else counts
       # as a direct client and its socket address is used instead.
       - TRUSTED_PROXY_CIDRS=127.0.0.0/8,::1/128,172.16.0.0/12
+      # Where the minute pulse asks whether the password vault is alive
+      # («И-5a», services/heartbeat.py). The vault joins the Telegram alarm and
+      # never the watchdog's ping or `/health`: a vault that is down must not
+      # mark the ERP down. Topology, not a secret; unset (uvicorn on a laptop,
+      # the e2e stack) means the vault is not watched at all.
+      - VAULT_ALIVE_URL=http://vault/vault/alive
 
     depends_on:
       - db
@@ -390,6 +401,62 @@ services:
     networks:
       - prometeya-network
 
+  # «Сховище паролів (Vaultwarden)» («И-5a», docs/backups.md, docs/ci.md):
+  # the plant's shared passwords, each person with their own master password.
+  # Reached only through the frontend's nginx at https://svarog.net.ua/vault/
+  # -- no host port, so nothing on the LAN talks to it in clear text.
+  #
+  # Pinned like certbot: the tag says which release, the digest is Docker
+  # Hub's for that tag (read 23.10.2026), so a rebuilt server pulls exactly the
+  # binary that was reviewed. 1.37.4 was released 05.10.2026 with seven
+  # security fixes; the next bump reads the release notes first -- an upgrade
+  # migrates the database, and the old binary cannot open what the new one
+  # wrote (restore from the nightly copy is the way back, docs/backups.md).
+  vault:
+    image: vaultwarden/server:1.37.4-alpine@sha256:19ea2b669945d842dadc3d500f2d6a795866a003330f59a47b9634658bae98bb
+    container_name: prometheya_vault
+    restart: unless-stopped
+    # Its OWN file, never Backend/.env: a new variable there recreates db,
+    # backend and bot (≈ 13 s without a database). deploy.yml writes this one
+    # from the secrets VAULTWARDEN_ADMIN_TOKEN_HASH and VAULTWARDEN_SMTP_*;
+    # `required: false` so a laptop's `docker compose up` and a standby that
+    # pulled a bundle without it still start -- with no ADMIN_TOKEN there is
+    # simply no /admin page, which is the inert state until the owner's step.
+    env_file:
+      - path: ./vault/.env
+        required: false
+    environment:
+      # The sub-path is part of the address: nginx passes /vault/... through
+      # unchanged and Vaultwarden routes on it (the wiki's «Using an alternate
+      # base dir»). Clients are pointed at exactly this URL.
+      - DOMAIN=https://svarog.net.ua/vault
+      # Nobody signs up on their own: the director invites, people accept.
+      - SIGNUPS_ALLOWED=false
+      - INVITATIONS_ALLOWED=true
+      # The organisation's event log (who opened, changed or exported an item)
+      # and emergency access (a named person can request a vault after a
+      # waiting period). Groups are a beta and stay off.
+      - ORG_EVENTS_ENABLED=true
+      - EMERGENCY_ACCESS_ALLOWED=true
+      - ORG_GROUPS_ENABLED=false
+      # The client address for the vault's own rate limits: nginx sets
+      # X-Real-IP from the socket, which nothing upstream of it can forge.
+      - IP_HEADER=X-Real-IP
+    volumes:
+      - vault_data:/data
+    # The image's own /healthcheck.sh asks the same URL; it is spelled out
+    # here so the path the watchdog and nginx use is visible in one place.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://localhost/vault/alive"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # A few people and a few hundred items; the vault idles at tens of MiB.
+    mem_limit: 256m
+    networks:
+      - prometeya-network
+
 networks:
   prometeya-network:
     driver: bridge
@@ -399,3 +466,5 @@ volumes:
   certbot-etc:
   certbot-web:
   model_spool:
+  # The vault's db.sqlite3, rsa_key*, config.json and attachments/.
+  vault_data:

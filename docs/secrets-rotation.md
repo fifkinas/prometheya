@@ -139,6 +139,34 @@ the token, its secret and this section.
   account is a member of and nothing else, and as a Content manager it may trash files there but
   may not delete them permanently or change the drive's members (`docs/incident-runbook.md`).
 
+## `VAULTWARDEN_ADMIN_TOKEN_HASH` — the vault's /admin page («И-5a»)
+
+- **What it is:** the argon2id hash of the password that opens `https://svarog.net.ua/vault/admin`
+  — «Сховище паролів (Vaultwarden)»'s own settings: invitations, deleting a user, the SMTP test.
+  It opens no one's passwords: every item is encrypted by its owner's master password, which the
+  server never holds.
+- **Where:** GitHub Secret → `./vault/.env` (mode 600, the vault's own env_file, never
+  `Backend/.env`, so a change recreates the vault alone — nobody is signed out). **The password
+  the hash was made from goes into the vault itself** (an item in the «Прометея» organisation),
+  and the hash is the only thing GitHub holds. Empty secret = no /admin page.
+- **Make the hash:** `docker run --rm -it vaultwarden/server:1.37.4-alpine /vaultwarden hash
+  --preset owasp`, type the password twice, paste the whole `$argon2id$…` line into the secret,
+  unchanged — the deploy writes it single-quoted (`docs/ci.md`, «The vault's file»). A plain
+  password in the secret also works but the deploy warns, and the vault logs a warning at start.
+- **What breaks when it turns:** nothing; the old password stops opening /admin after the deploy.
+  A token saved on /admin itself lands in `config.json` and beats the environment — so it is never
+  saved there (`docs/backups.md`, «The password vault»: config.json is in the copy).
+- **If it leaked:** a new password, its hash → secret → deploy. Then on /admin → «Users» look for
+  an invitation nobody sent. The vault's items are not readable with it.
+
+## `VAULTWARDEN_SMTP_*` — the vault's outgoing mail («И-5a»)
+
+`VAULTWARDEN_SMTP_HOST`, `_FROM`, `_USERNAME`, `_PASSWORD` (secrets) and `_PORT`, `_SECURITY`
+(variables or secrets; `starttls` on 587, `force_tls` on 465). Optional: without them invitations
+are not mailed and the invited person signs up at `/vault/#/signup` with the invited address.
+Rotating the password: a new app password at the mail provider → the secret → deploy → revoke the
+old one. A leaked one lets somebody send mail as that mailbox; it opens nothing in the vault.
+
 ## The optional services
 
 | Secret | What it is | What breaks when it turns | Order |

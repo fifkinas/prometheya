@@ -447,8 +447,10 @@ def mark_file_superseded(file_id: str, file_name: str) -> bool:
         return False
 
 
-def _backup_files(service: Any, folder_id: str) -> list[dict[str, Any]]:
-    """Every live dump in the folder, newest first, across every page of the listing.
+def _backup_files(
+    service: Any, folder_id: str, prefix: str = BACKUP_NAME_PREFIX
+) -> list[dict[str, Any]]:
+    """Every live copy named PREFIX... in the folder, newest first, across every page.
 
     In a shared drive the listing names the drive (`corpora="drive"` and its
     id, read once from the folder itself); in My Drive -- the token's -- it
@@ -464,11 +466,7 @@ def _backup_files(service: Any, folder_id: str) -> list[dict[str, Any]]:
     page_token: str | None = None
     while True:
         params: dict[str, Any] = {
-            "q": (
-                f"'{folder_id}' in parents "
-                f"and name contains '{BACKUP_NAME_PREFIX}' "
-                f"and trashed = false"
-            ),
+            "q": (f"'{folder_id}' in parents and name contains '{prefix}' and trashed = false"),
             "orderBy": "createdTime desc",
             "fields": "nextPageToken, files(id, name, createdTime)",
             # Google caps a page at 100 whatever is asked (the discovery doc's
@@ -489,7 +487,13 @@ def _backup_files(service: Any, folder_id: str) -> list[dict[str, Any]]:
         page_token = next_token
 
 
-def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7) -> int:
+def prune_old_backups(
+    folder_id: str,
+    keep_days: int = 30,
+    keep_minimum: int = 7,
+    *,
+    prefix: str = BACKUP_NAME_PREFIX,
+) -> int:
     """
     Moves stale dumps in the backup folder to the trash.
 
@@ -503,7 +507,9 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
     trash after 30 days, so a copy outlives its `keep_days` by 30 more.
 
     Two safety catches, because this changes a live Drive:
-      * only files carrying BACKUP_NAME_PREFIX are touched, and only in the given folder;
+      * only files carrying PREFIX are touched, and only in the given folder. The
+        dumps' BACKUP_NAME_PREFIX by default; the vault's copies («И-5a») are pruned
+        by their own prefix in a pass of their own, so each kind keeps its own floor;
       * the newest keep_minimum copies always survive, whatever their age.
         If the server's clock drifts and every file suddenly looks "old", we still
         do not end up with no backups at all.
@@ -529,7 +535,7 @@ def prune_old_backups(folder_id: str, keep_days: int = 30, keep_minimum: int = 7
 
     removed = 0
     try:
-        files = _backup_files(service, folder_id)
+        files = _backup_files(service, folder_id, prefix)
         # Aware on both sides: Drive's createdTime carries its «Z».
         cutoff = now_kyiv() - timedelta(days=keep_days)
 

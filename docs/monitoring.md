@@ -24,6 +24,7 @@ Sentry ловить помилки **всередині** процесу. Сер
 | `GET /health` — питає базу, Redis і планувальник, відповідає 503, якщо чогось нема | `Backend/main.py` | ні |
 | Деплой не зараховується, поки `/health` не скаже «ok»; інакше — автоматичний відкат | `.github/workflows/deploy.yml` | ні |
 | Повідомлення в Telegram, коли частина системи впала (і коли піднялася) | `Backend/services/heartbeat.py` | ні |
+| Сховище паролів (Vaultwarden): щохвилини питаємо `/vault/alive`; впало — рядок у Telegram, але сторож і `/health` про це не знають, і деплой через нього не відкочується | `Backend/services/heartbeat.py`, `VAULT_ALIVE_URL` у `docker-compose.yml` | ні |
 | Стук назовні щохвилини | `Backend/services/heartbeat.py` | **так, див. нижче** |
 | Повідомлення про невдалий деплой і відкат | `.github/workflows/deploy.yml` | **так, див. нижче** |
 
@@ -126,6 +127,8 @@ run'а попередження, що повідомити не було ком�
 | 🔴 ЧАСТИНА СИСТЕМИ НЕ ВІДПОВІДАЄ: база даних | Postgres впав або переповнився диск | `docker compose ps`, потім `docker compose logs db --tail 100` |
 | 🔴 ...: Redis | Сесії входу не працюють, захист від підбору пароля вимкнувся | `docker compose restart redis` |
 | 🔴 ...: планувальник | Експорт о 17:40 і нічні копії не спрацюють | Перезапустити бекенд: `docker compose up -d --build backend` |
+| 🔴 ...: сховище паролів (Vaultwarden) | Спільні паролі зараз не відкрити; завод працює | `docker compose ps vault`, потім `docker compose logs vault --tail 100`; підняти — `docker compose up -d vault` |
+| ⚠️ Сховище паролів: копію не створено — … (у повідомленні про нічний бекап) | Копія бази є, копії сховища цієї ночі немає | Причина — у рядку; далі `docker compose logs backend --tail 200` (`docs/backups.md`, «The password vault») |
 | 🟠 деплой не пройшов, повернувся попередній образ | Завод працює на старій версії | Подивитися лог невдалого run'а в GitHub Actions |
 | 🔴 деплой не піднявся, і відкат не допоміг | Сайт лежить | Найшвидше: `docker compose up -d --force-recreate` |
 | Сторож `standby-rehearsal`: стуку за ніч не було | Резервний сервер вимкнений, без мережі або його розклад не спрацював | Зайти на резервний; журнал `~/standby/log/rehearse-<дата>.log` |

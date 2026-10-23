@@ -240,6 +240,65 @@ jobs:
           # Remove the copies older deploys left in the Backend root.
           rm -f ./Backend/token.json ./Backend/credentials.json
 
+      # «И-5a»: the password vault's own env_file (docker-compose.yml, `vault`),
+      # never Backend/.env -- a new line there recreates db, backend and bot.
+      #
+      # THE `$` RULE (docs/ci.md, «The vault's file»). The admin token is an
+      # argon2id PHC string, `$argon2id$v=19$m=…$<salt>$<hash>`, five dollar
+      # signs. Spliced into this script as a secrets expression inside double
+      # quotes, the shell would expand `$v`, `$m` and the rest to nothing and
+      # write a broken token without a word. So every value arrives through the
+      # step's `env:` mapping, is written with printf '%s', and lands in the
+      # file single-quoted -- the one form compose's env_file reader takes
+      # literally (pinned by Backend/tests/test_vault_stack.py, which runs this
+      # very script and reads the file back through `docker compose config`).
+      #
+      # An empty hash writes `ADMIN_TOKEN=''`: the vault starts with no /admin
+      # page, the inert state until the owner's step. The SMTP lines are
+      # written only when the secret exists. A value holding a single quote
+      # cannot be single-quoted, so the step refuses it by name rather than
+      # write a file that compose reads differently.
+      - name: 🔐 Write the password vault's environment
+        env:
+          ADMIN_TOKEN: ${{ secrets.VAULTWARDEN_ADMIN_TOKEN_HASH }}
+          SMTP_HOST: ${{ secrets.VAULTWARDEN_SMTP_HOST }}
+          SMTP_FROM: ${{ secrets.VAULTWARDEN_SMTP_FROM }}
+          SMTP_PORT: ${{ vars.VAULTWARDEN_SMTP_PORT || secrets.VAULTWARDEN_SMTP_PORT }}
+          SMTP_SECURITY: ${{ vars.VAULTWARDEN_SMTP_SECURITY || secrets.VAULTWARDEN_SMTP_SECURITY }}
+          SMTP_USERNAME: ${{ secrets.VAULTWARDEN_SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.VAULTWARDEN_SMTP_PASSWORD }}
+        run: |
+          set -eu
+          mkdir -p ./vault
+          umask 077
+          out=./vault/.env.new
+          : > "$out"
+          # NAME, then the value: CR and LF dropped (a pasted secret often ends
+          # with one, and no token or password holds one), single-quoted.
+          put() {
+            local value
+            value=$(printf '%s' "$2" | tr -d '\r\n')
+            case "$value" in
+              *"'"*)
+                rm -f "$out"
+                echo "❌ Секрет для $1 містить одинарну лапку — його не можна записати у vault/.env дослівно. Змініть значення."
+                exit 1
+                ;;
+            esac
+            printf "%s='%s'\n" "$1" "$value" >> "$out"
+          }
+          put ADMIN_TOKEN "${ADMIN_TOKEN:-}"
+          for name in SMTP_HOST SMTP_FROM SMTP_PORT SMTP_SECURITY SMTP_USERNAME SMTP_PASSWORD; do
+            value=$(printenv "$name" || true)
+            if [ -n "$value" ]; then put "$name" "$value"; fi
+          done
+          mv "$out" ./vault/.env
+          case "${ADMIN_TOKEN:-}" in
+            "") echo "ℹ️  VAULTWARDEN_ADMIN_TOKEN_HASH порожній — сховище паролів працює без сторінки /admin" ;;
+            '$argon2id$'*) echo "✅ vault/.env записано (хеш токена адміністратора)" ;;
+            *) echo "::warning::VAULTWARDEN_ADMIN_TOKEN_HASH не схожий на хеш argon2id — Vaultwarden прийме його як відкритий пароль. Згенеруйте хеш: docs/secrets-rotation.md, «Сховище паролів»." ;;
+          esac
+
 
       # --- Deploy -----------------------------------------------------------
       #
@@ -309,6 +368,11 @@ jobs:
           export APP_VERSION APP_BUILT_AT
           echo "Версія збірки: $APP_VERSION ($APP_BUILT_AT)"
           docker compose build
+          # The vault's image is pulled, not built («И-5a»), and fetched here
+          # while the old containers still serve: a registry that does not
+          # answer fails the deploy before the swap, not halfway through it.
+          # Pinned by digest, so after the first deploy this is a no-op.
+          docker compose pull --quiet vault
 
       - name: 🔍 Verify no secrets baked into the image
         run: |

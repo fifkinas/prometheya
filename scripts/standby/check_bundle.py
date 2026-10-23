@@ -40,9 +40,12 @@ FILES = frozenset(
         "./scripts/db_roles.sql",
         "./STANDBY_PROJECT",
         "./certbot-etc.tar",
+        # The password vault («И-5a»): its env_file and its data's copy.
+        "./vault/.env",
+        "./vault-data.tar",
     }
 )
-DIRECTORIES = frozenset({".", "./Backend", "./Backend/secrets", "./scripts"})
+DIRECTORIES = frozenset({".", "./Backend", "./Backend/secrets", "./scripts", "./vault"})
 # The Google keys under Backend/secrets/: a plain file name, no dot first.
 SECRET = re.compile(r"\./Backend/secrets/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.json")
 REQUIRED = ("./docker-compose.yml", "./Backend/.env", "./STANDBY_PROJECT", "./scripts/db_roles.sql")

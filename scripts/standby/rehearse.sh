@@ -94,6 +94,10 @@ begin "сертифікат"
 restore_certificate
 done_step
 
+begin "сховище паролів"
+restore_vault
+done_step
+
 begin "база"
 # A rehearsal that died before its `down` leaves this stack running; it is ours
 # (assert_stack_is_ours said so), so it goes.

@@ -284,3 +284,119 @@ async def test_a_failed_night_is_remembered_in_its_own_words_and_still_raises(
     assert last["error"].startswith("pg_dump завершився з кодом 1")
     assert last["link"] is None
     assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None, "a failure lets the next run in"
+
+
+# --- the password vault's part («И-5a») ---------------------------------------
+
+
+@pytest.fixture
+def vault_dir(tmp_path, monkeypatch, pipeline):
+    """A vault volume with one user and two items, and crypto that round-trips the vault's file."""
+    import sqlite3
+
+    import core.backup_crypto as crypto
+    import services.gdrive_service as gdrive
+    from services import vault_backup
+
+    data = tmp_path / "vault-data"
+    data.mkdir()
+    connection = sqlite3.connect(data / "db.sqlite3")
+    connection.execute("CREATE TABLE users (uuid TEXT)")
+    connection.execute("CREATE TABLE ciphers (uuid TEXT)")
+    connection.executemany("INSERT INTO users VALUES (?)", [("u1",)])
+    connection.executemany("INSERT INTO ciphers VALUES (?)", [("c1",), ("c2",)])
+    connection.commit()
+    connection.close()
+    (data / "rsa_key.pem").write_text("key", encoding="utf-8")
+    monkeypatch.setattr(vault_backup, "VAULT_DATA_DIR", data)
+
+    def encrypt(src, dst, key):
+        pipeline["calls"].append(("encrypt", src))
+        body = Path(src).read_bytes() if src.endswith(".tar") else b"ciphertext"
+        Path(dst).write_bytes(body)
+        return len(body)
+
+    def decrypt(src, dst, key):
+        Path(dst).write_bytes(Path(src).read_bytes())
+
+    def prune(folder, keep_days, keep_minimum, *, prefix=gdrive.BACKUP_NAME_PREFIX):
+        pipeline["calls"].append(("prune", prefix))
+        return 1
+
+    monkeypatch.setattr(crypto, "encrypt_file", encrypt)
+    monkeypatch.setattr(crypto, "decrypt_file", decrypt)
+    monkeypatch.setattr(gdrive, "prune_old_backups", prune)
+    return data
+
+
+async def test_no_vault_keeps_the_night_exactly_as_it_was(pipeline):
+    """A laptop, the e2e stack, a plant before the vault: nothing changes."""
+    await backup_job.auto_backup_database()
+
+    steps = [step for step, _ in pipeline["calls"]]
+    assert steps == ["run", "encrypt", "upload", "verify", "prune"]
+
+
+async def test_the_vault_is_sealed_beside_the_dump_and_pruned_by_its_own_prefix(
+    pipeline, vault_dir, make_worker
+):
+    await make_worker(role="super_admin", tg_chat_id="778")
+
+    await backup_job.auto_backup_database()
+
+    uploads = [name for step, name in pipeline["calls"] if step == "upload"]
+    assert uploads[0].startswith("prometheya_db_backup_")
+    assert uploads[1].startswith(backup_job.VAULT_BACKUP_NAME_PREFIX)
+    assert uploads[1].endswith(".tar.enc")
+    prunes = [arg for step, arg in pipeline["calls"] if step == "prune"]
+    assert prunes == ["prometheya_db_backup_", backup_job.VAULT_BACKUP_NAME_PREFIX]
+
+    text = pipeline["notified"][0][1]
+    assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
+    assert "Сховище паролів: копію перевірено відкриттям — користувачів 1, записів 2" in text
+    assert list(Path("/tmp").glob(f"{backup_job.VAULT_BACKUP_NAME_PREFIX}*")) == []
+
+
+async def test_a_vault_that_cannot_be_copied_is_said_and_never_fails_the_dump(
+    pipeline, vault_dir, monkeypatch, make_worker
+):
+    """The dump is on Drive and verified: the director hears «⚠️», not «бекап не вдався»."""
+    from services import vault_backup
+
+    await make_worker(role="super_admin", tg_chat_id="779")
+
+    def broken(target, data_dir=None, *, with_files=True):
+        raise PermissionError("rsa_key.pem: permission denied")
+
+    monkeypatch.setattr(vault_backup, "snapshot_to_file", broken)
+
+    await backup_job.auto_backup_database()
+
+    text = pipeline["notified"][0][1]
+    assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
+    assert "⚠️ Сховище паролів: копію не створено — rsa_key.pem: permission denied" in text
+    prunes = [arg for step, arg in pipeline["calls"] if step == "prune"]
+    assert prunes == ["prometheya_db_backup_"], "no vault copy went up, so none is pruned"
+
+
+async def test_a_vault_copy_drive_refused_keeps_the_old_vault_copies(
+    pipeline, vault_dir, monkeypatch, make_worker
+):
+    import services.gdrive_service as gdrive
+
+    await make_worker(role="super_admin", tg_chat_id="780")
+
+    def dump_only(fileobj, name, folder):
+        pipeline["calls"].append(("upload", name))
+        if name.startswith(backup_job.VAULT_BACKUP_NAME_PREFIX):
+            return DriveUpload(None, None, "quota")
+        return DriveUpload("https://drive.example/backup", "file-1")
+
+    monkeypatch.setattr(gdrive, "upload_backup_to_drive", dump_only)
+
+    await backup_job.auto_backup_database()
+
+    text = pipeline["notified"][0][1]
+    assert "⚠️ Сховище паролів: копію не створено" in text
+    assert [arg for step, arg in pipeline["calls"] if step == "prune"] == ["prometheya_db_backup_"]
+    assert list(Path("/tmp").glob(f"{backup_job.VAULT_BACKUP_NAME_PREFIX}*")) == []

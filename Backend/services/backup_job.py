@@ -341,7 +341,9 @@ async def _encrypt_and_upload(
         )
 
 
-async def _notify_backup_success(dump_size: int, link: str, verify_note: str, removed: int):
+async def _notify_backup_success(
+    dump_size: int, link: str, verify_note: str, removed: int, vault_note: str | None = None
+):
     """Tells whoever answers for the system that the copy is up, verified (or
     loudly not), and pruned.
 
@@ -383,7 +385,11 @@ async def _notify_backup_success(dump_size: int, link: str, verify_note: str, re
         if warning:
             logger.warning(f"[BACKUP] {warning}")
             msg += f"⚠️ {warning}\n"
-        msg += f"{verify_note}\n🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
+        msg += f"{verify_note}\n"
+        if vault_note:
+            # «И-5a»: the vault's sealed copy beside the dump, or why there is none.
+            msg += f"{vault_note}\n"
+        msg += f"🔗 <a href='{link}'>Завантажити копію (.sql.enc)</a>"
         if removed:
             # The trash, not a deletion («И-7a»): Google empties it after 30 days.
             msg += f"\n\n🧹 Прибрано в кошик застарілих копій: {removed}"
@@ -602,13 +608,100 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
     if not link:
         raise RuntimeError(upload_failure(upload.reason))
 
+    # The password vault's part («И-5a»), after the database's: the dump is
+    # the copy the plant cannot do without, and nothing about the vault may
+    # stand in its way.
+    vault_note, vault_uploaded = await _backup_vault(date_str, BACKUP_ENCRYPTION_KEY)
+
     # Old copies are pruned only after the new one has uploaded successfully.
     removed = await asyncio.to_thread(
         prune_old_backups, GDRIVE_BACKUP_FOLDER_ID, BACKUP_KEEP_DAYS, BACKUP_KEEP_MINIMUM
     )
+    if vault_uploaded:
+        # The vault's copies by their own prefix and their own minimum, so a
+        # night of two files never halves the dumps' seven-copy floor.
+        removed += await asyncio.to_thread(
+            prune_old_backups,
+            GDRIVE_BACKUP_FOLDER_ID,
+            BACKUP_KEEP_DAYS,
+            BACKUP_KEEP_MINIMUM,
+            prefix=VAULT_BACKUP_NAME_PREFIX,
+        )
 
-    await _notify_backup_success(dump_size, link, verify_note, removed)
+    await _notify_backup_success(dump_size, link, verify_note, removed, vault_note)
     return None
+
+
+# The vault's sealed copy on Drive, beside the dump: the same folder, the same
+# key, its own prefix (gdrive_service prunes by prefix).
+VAULT_BACKUP_NAME_PREFIX = "prometheya_vault_backup_"
+
+
+async def _backup_vault(date_str: str, key: str) -> tuple[str | None, bool]:
+    """Seal, upload and re-open the vault's copy; (the report line, uploaded).
+
+    No vault on this machine -- no /vault-data mount, or no db.sqlite3 in it
+    (a laptop, the vault not yet started) -- is one log line and (None, False):
+    the database's backup is the job, and it has already succeeded.
+
+    A vault that IS there and cannot be copied is a «⚠️» line in the very
+    message that reports the dump, and an error in the log -- not a raise. The
+    dump is on Drive and verified at this point; failing the job now would
+    tell the director «бекап не вдався» about a copy that exists. The line is
+    what makes the vault's failure loud.
+    """
+    from core.backup_crypto import decrypt_file, encrypt_file
+    from services import vault_backup
+    from services.gdrive_service import upload_backup_to_drive
+
+    data_dir = vault_backup.VAULT_DATA_DIR
+    if not vault_backup.vault_present(data_dir):
+        logger.info(f"[BACKUP] No vault database under {data_dir}; the vault's part is skipped.")
+        return None, False
+
+    file_name = f"{VAULT_BACKUP_NAME_PREFIX}{date_str}.tar.enc"
+    tar_path = Path(f"/tmp/{VAULT_BACKUP_NAME_PREFIX}{date_str}.tar")
+    enc_path = Path(f"/tmp/{file_name}")
+    check_path = Path(f"/tmp/{VAULT_BACKUP_NAME_PREFIX}{date_str}.check.tar")
+    try:
+        copy = await asyncio.to_thread(vault_backup.snapshot_to_file, tar_path, data_dir)
+        if copy is None:
+            logger.info("[BACKUP] The vault database disappeared; the vault's part is skipped.")
+            return None, False
+        await asyncio.to_thread(encrypt_file, str(tar_path), str(enc_path), key)
+        # The plaintext dies before anything leaves the process, as the dump's.
+        tar_path.unlink()
+        with enc_path.open("rb") as sealed:
+            upload = await asyncio.to_thread(
+                upload_backup_to_drive, sealed, file_name, GDRIVE_BACKUP_FOLDER_ID
+            )
+        if not upload.link:
+            raise RuntimeError(upload_failure(upload.reason))
+        # The restore check: the sealed file, decrypted, opened as a restore
+        # would open it, and the database inside proved whole.
+        await asyncio.to_thread(decrypt_file, str(enc_path), str(check_path), key)
+        checked = await asyncio.to_thread(vault_backup.verify_vault_tar, check_path)
+        if (checked.users, checked.items) != (copy.users, copy.items):
+            raise RuntimeError(
+                f"після відновлення інша кількість: {checked.users}/{checked.items} "
+                f"замість {copy.users}/{copy.items}"
+            )
+    except Exception as exc:
+        logger.error(f"[BACKUP] The vault's copy failed: {exc}", exc_info=True)
+        return f"⚠️ Сховище паролів: копію не створено — {exc}", False
+    finally:
+        for path in (tar_path, enc_path, check_path):
+            path.unlink(missing_ok=True)
+
+    logger.info(
+        f"[BACKUP] Vault copy {file_name}: {checked.users} users, {checked.items} items, "
+        f"{checked.files} files, {copy.size_bytes} B, restore check passed."
+    )
+    return (
+        f"🔐 Сховище паролів: копію перевірено відкриттям — користувачів {checked.users}, "
+        f"записів {checked.items}, файлів {checked.files}.",
+        True,
+    )
 
 
 # The download's refusal without a key: the same rule as the job's, in the

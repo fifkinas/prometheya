@@ -23,3 +23,8 @@ node_modules/
 /scripts/standby/log/
 /scripts/standby/run/
 /scripts/standby/stack/
+
+# The password vault's environment («И-5a»): deploy.yml writes it on the server
+# from GitHub Secrets -- the admin token's hash and the SMTP password. Only the
+# names-only template is tracked.
+/vault/.env

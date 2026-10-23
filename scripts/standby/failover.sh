@@ -147,6 +147,10 @@ begin "сертифікат"
 restore_certificate
 done_step
 
+begin "сховище паролів"
+restore_vault
+done_step
+
 begin "база"
 compose_base down --remove-orphans > /dev/null
 start_db
@@ -294,6 +298,7 @@ service_words() {
         bot) echo "бот" ;;
         model_worker) echo "обробник 3D-моделей" ;;
         certbot) echo "оновлення сертифіката" ;;
+        vault) echo "сховище паролів" ;;
         *) echo "$1" ;;
     esac
 }

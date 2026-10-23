@@ -114,7 +114,7 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
         },
         "volumes": {
             name: {"name": f"prometheya_{name}"}
-            for name in ("pgdata", "certbot-etc", "certbot-web", "model_spool")
+            for name in ("pgdata", "certbot-etc", "certbot-web", "model_spool", "vault_data")
         },
         "services": {
             "db": {
@@ -162,6 +162,13 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                         "target": "/var/spool/prometheya/models",
                         "volume": {},
                     },
+                    {
+                        "type": "volume",
+                        "source": "vault_data",
+                        "target": "/vault-data",
+                        "read_only": True,
+                        "volume": {},
+                    },
                 ],
             },
             "bot": {
@@ -204,6 +211,24 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                 "volumes": [
                     {"type": "volume", "source": "certbot-etc", "target": "/etc/letsencrypt"},
                     {"type": "volume", "source": "certbot-web", "target": "/var/www/certbot"},
+                ],
+            },
+            # The password vault («И-5a»): its own env_file, a named volume,
+            # no port and no device.
+            "vault": {
+                "image": "vaultwarden/server:1.37.4-alpine@sha256:0",
+                "container_name": "prometheya_vault",
+                "env_file": [{"path": str(stack / "vault" / ".env"), "required": False}],
+                "environment": {
+                    "DOMAIN": "https://svarog.net.ua/vault",
+                    "SIGNUPS_ALLOWED": "false",
+                },
+                "healthcheck": {"test": ["CMD", "curl", "-fsS", "http://localhost/vault/alive"]},
+                "mem_limit": "256m",
+                "networks": network,
+                "restart": "unless-stopped",
+                "volumes": [
+                    {"type": "volume", "source": "vault_data", "target": "/data", "volume": {}}
                 ],
             },
             "frontend": {
@@ -635,6 +660,10 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
     # Every bundle carries Backend/.env, and an older compose refuses an
     # env_file that is missing even under --no-env-resolution (CI's does).
     (stack / "Backend" / ".env").write_text("", encoding="utf-8")
+    # The vault's env_file («И-5a») is optional; the bundle carries it when
+    # the plant has one, so the render reads it as the standby would.
+    (stack / "vault").mkdir()
+    (stack / "vault" / ".env").write_text("ADMIN_TOKEN=''\n", encoding="utf-8")
     shutil.copy(ROOT / "docker-compose.yml", stack / "docker-compose.yml")
     files = ["-f", str(stack / "docker-compose.yml")]
     if quarantine:
@@ -665,6 +694,18 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
     config = json.loads(rendered.stdout)
     # Never vacuous: the render holds the stack, the parked services included.
     assert set(check_compose.REHEARSED) | set(check_compose.PRIMARY_ONLY) <= set(config["services"])
+    # The vault («И-5a»): no port, no device, its own env_file, a named volume,
+    # and the backend reads that volume read-only.
+    vault = config["services"]["vault"]
+    assert "ports" not in vault and "devices" not in vault and "device_cgroup_rules" not in vault
+    assert [Path(e["path"]).parts[-2:] for e in vault["env_file"]] == [("vault", ".env")]
+    assert [(m["type"], m["source"], m["target"]) for m in vault["volumes"]] == [
+        ("volume", "vault_data", "/data")
+    ]
+    backend_vault = [
+        m for m in config["services"]["backend"]["volumes"] if m.get("source") == "vault_data"
+    ]
+    assert [(m["target"], m.get("read_only")) for m in backend_vault] == [("/vault-data", True)]
     refusals = check_compose.judge(
         config, stack=str(stack), allow_sources=ALLOWED, quarantine=quarantine
     )
@@ -696,6 +737,10 @@ GOOD: list[Member] = [
     ("./scripts", DIR, b"", 0o755),
     ("./scripts/db_roles.sql", FILE, b"SELECT 1;\n", 0o644),
     ("./STANDBY_PROJECT", FILE, b"prometheya\n", 0o644),
+    # The password vault («И-5a»): its env_file and its data without attachments.
+    ("./vault", DIR, b"", 0o755),
+    ("./vault/.env", FILE, b"ADMIN_TOKEN=''\n", 0o600),
+    ("./vault-data.tar", FILE, b"", 0o644),
 ]
 
 
@@ -730,11 +775,12 @@ def test_the_bundle_serve_sh_makes_passes(tmp_path: Path):
 
 
 def test_the_optional_members_may_be_absent(tmp_path: Path):
-    """No repo-root .env, no Drive keys, no certificate: a box that never issued one."""
+    """No repo-root .env, no Drive keys, no certificate, no vault: a box that never had them."""
     required = [
         m
         for m in GOOD
-        if m[0] not in ("./.env", "./certbot-etc.tar") and not m[0].startswith("./Backend/secrets")
+        if m[0] not in ("./.env", "./certbot-etc.tar")
+        and not m[0].startswith(("./Backend/secrets", "./vault"))
     ]
     assert check_bundle.check(str(_tar(tmp_path / "b.tar", required))) == []
 
