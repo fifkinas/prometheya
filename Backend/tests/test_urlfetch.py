@@ -524,9 +524,29 @@ def test_an_error_status_is_named(web, status):
     assert raised.value.status == status
 
 
-def test_an_unknown_name_is_unreachable(web):
-    with pytest.raises(urlfetch.UnreachableError):
+def test_an_unknown_name_is_its_own_class(web):
+    """A failed lookup is `LookupFailedError` — still an `UnreachableError`,
+    but the class the routes answer exactly like a refused address."""
+    with pytest.raises(urlfetch.LookupFailedError):
         urlfetch.fetch_page_info("http://no-such-shop.example/")
+
+    assert issubclass(urlfetch.LookupFailedError, urlfetch.UnreachableError)
+    assert not issubclass(urlfetch.LookupFailedError, urlfetch.RefusedError)
+
+
+def test_a_failed_connection_to_a_public_address_is_not_a_failed_lookup(web, monkeypatch):
+    def nobody_home(address, *args, **kwargs):
+        web.connects.append(address)
+        raise ConnectionRefusedError("refused")
+
+    web.host("shop.example", PUBLIC_V4)
+    monkeypatch.setattr(socket, "create_connection", nobody_home)
+
+    with pytest.raises(urlfetch.UnreachableError) as raised:
+        urlfetch.fetch_page_info("http://shop.example/")
+
+    assert not isinstance(raised.value, urlfetch.LookupFailedError)
+    assert web.connects == [(PUBLIC_V4, 80)]
 
 
 def test_an_interim_answer_is_skipped(web):

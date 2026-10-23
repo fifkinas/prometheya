@@ -160,6 +160,16 @@ class UnreachableError(UrlFetchError):
     """No such host, or no connection to it."""
 
 
+class LookupFailedError(UnreachableError):
+    """The name did not resolve to any address.
+
+    Its own class because of who it must look like: a caller answers it
+    exactly as it answers `RefusedError`. «This name does not exist» and
+    «this name exists and points inside» told apart would let anybody who may
+    paste a link map our own network's names one guess at a time.
+    """
+
+
 class BadResponseError(UrlFetchError):
     """Bytes that are not an HTTP answer this module can read."""
 
@@ -327,7 +337,7 @@ def _resolve(target: _Target) -> list[str]:
     try:
         infos = socket.getaddrinfo(target.host, target.port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
-        raise UnreachableError(f"lookup {target.host}: {exc}") from exc
+        raise LookupFailedError(f"lookup {target.host}: {exc}") from exc
     addresses: list[str] = []
     for family, _type, _proto, _canonical, sockaddr in infos:
         if family not in (socket.AF_INET, socket.AF_INET6):
@@ -338,7 +348,7 @@ def _resolve(target: _Target) -> list[str]:
         if ip not in addresses:
             addresses.append(ip)
     if not addresses:
-        raise UnreachableError(f"lookup {target.host}: no address")
+        raise LookupFailedError(f"lookup {target.host}: no address")
     return addresses
 
 

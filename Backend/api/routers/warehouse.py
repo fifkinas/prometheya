@@ -112,13 +112,28 @@ class UrlIn(BaseModel):
     url: str
 
 
+# One answer for a refused address and for a name that does not resolve.
+_NOT_OPENED = "Адресу не вдалося відкрити — перевірте посилання"
+# The two classes that answer it.
+_ORACLE_CLASSES = (urlfetch.RefusedError, urlfetch.LookupFailedError)
+
+
 def _refusal(error: urlfetch.UrlFetchError, *, image: bool) -> HTTPException:
-    """One Ukrainian sentence per refusal class — and one for every refused
-    address, whatever the reason, so the answer maps nothing about the network."""
+    """One Ukrainian sentence per refusal class.
+
+    A refused address and a name that does not resolve are ONE answer — the
+    same status, the same sentence, nothing of the host, the address or the
+    reason in the body (security amendment to «Ж-4d», 23.10.2026). Told
+    apart, they would let a person who may paste a link learn which of our
+    own network's names exist, one guess at a time. The reason goes to the
+    log (`_fetched`). A timeout or a read error from a public address keeps
+    its own sentence: the guard already passed, so it says nothing about the
+    inside.
+    """
     if isinstance(error, urlfetch.BadUrlError):
         return HTTPException(422, "Посилання має починатися з http:// або https://")
-    if isinstance(error, urlfetch.RefusedError):
-        return HTTPException(422, "Ця адреса недоступна для завантаження")
+    if isinstance(error, _ORACLE_CLASSES):
+        return HTTPException(422, _NOT_OPENED)
     if isinstance(error, urlfetch.FetchTimeoutError):
         return HTTPException(504, "Сайт не відповів за 10 секунд")
     if isinstance(error, urlfetch.TooLargeError):
@@ -146,11 +161,14 @@ async def _fetched(fetch: Callable[[str], T], url: str, who: Worker) -> T:
         return await asyncio.wait_for(asyncio.to_thread(fetch, url), _FETCH_WAIT_SECONDS)
     except TimeoutError:
         raise urlfetch.FetchTimeoutError("wait") from None
-    except urlfetch.RefusedError as error:
-        # The one refusal worth a warning: a link that resolves inside the
-        # network is either a mistake or somebody mapping it. The reason is in
-        # the log and never in the answer.
-        logger.warning("[URLFETCH] %s: refused %r (%s)", who.full_name, url, error)
+    except _ORACLE_CLASSES as error:
+        # The refusals worth a warning: a link that resolves inside the
+        # network, or names nothing, is either a mistake or somebody mapping
+        # it. Which of the two, the host and the address are here and never
+        # in the answer (`_refusal`).
+        logger.warning(
+            "[URLFETCH] %s: %s for %r (%s)", who.full_name, type(error).__name__, url, error
+        )
         raise
 
 

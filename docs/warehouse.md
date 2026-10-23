@@ -113,11 +113,11 @@ HTTP/1.1 is spoken by hand rather than through `http.client`, whose blocking `re
 | The answer | When |
 |---|---|
 | 422 «Посилання має починатися з http:// або https://» | not a web address |
-| 422 «Ця адреса недоступна для завантаження» | any refused address or port, whatever the reason — the answer maps nothing about the network; the reason goes to the log (`[URLFETCH]`, a warning) |
+| 422 «Адресу не вдалося відкрити — перевірте посилання» | any refused address or port, whatever the reason, AND a name that does not resolve — byte for byte the same body (security amendment, 23.10.2026): told apart, «no such name» and «a name inside» would map our network's names one guess at a time. The class, the host and the address go to the log only (`[URLFETCH]`, a warning) |
 | 504 «Сайт не відповів за 10 секунд» | the deadline |
 | 413 «Сторінка завелика (понад 1 МБ)» / «Фото завелике (понад 5 МБ)» | the cap |
 | 415 «За посиланням не сторінка сайту» / «За посиланням не зображення» | the content type |
 | 502 «Сайт відповів помилкою N» | a status other than 2xx after the redirects |
-| 502 (three more sentences) | a fourth redirect, a site that cannot be reached, an answer that is not HTTP |
+| 502 (three more sentences) | a fourth redirect, a public address that would not connect, an answer that is not HTTP — none says anything about the inside, the guard having passed |
 
 **Tests never touch the network.** `tests/test_urlfetch.py` replaces `getaddrinfo` and `create_connection` with an autouse guard that raises, and serves a pretend internet (`tests/urlfetch_fakes.py`: names → addresses, (Host, path) → bytes); the route tests replace only the `socket` that `core.urlfetch` sees, because the database and Redis are real sockets they need. The three parser fixtures are in `tests/fixtures/urlfetch/`.

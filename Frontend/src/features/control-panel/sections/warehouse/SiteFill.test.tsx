@@ -193,14 +193,14 @@ describe('«Заповнити з сайту» on «Новий матеріал�
     it('shows the server’s sentence under the button and leaves the name alone', async () => {
         const user = userEvent.setup();
         vi.mocked(directorApi.fetchMaterialInfo).mockRejectedValue(
-            new ApiError(422, { detail: 'Ця адреса недоступна для завантаження' }),
+            new ApiError(422, { detail: 'Адресу не вдалося відкрити — перевірте посилання' }),
         );
         renderTab();
 
         const dialog = await fillFromSite(user);
 
         expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-            'Ця адреса недоступна для завантаження',
+            'Адресу не вдалося відкрити — перевірте посилання',
         );
         expect(within(dialog).getByLabelText('Назва (напр. Нікель 0.15)')).toHaveValue('');
         expect(within(dialog).queryByLabelText('Зберегти фото з сайту')).not.toBeInTheDocument();

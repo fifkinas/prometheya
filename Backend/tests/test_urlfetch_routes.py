@@ -15,6 +15,7 @@ and the pretend internet is installed on that namespace.
 from __future__ import annotations
 
 import json
+import logging
 import types
 import uuid
 from decimal import Decimal
@@ -215,8 +216,42 @@ async def test_an_inside_address_is_one_sentence_whatever_the_reason(
     answer = await client.post(FETCH, json={"url": url}, headers=auth_cookie(keeper))
 
     assert answer.status_code == 422
-    assert answer.json()["detail"] == "Ця адреса недоступна для завантаження"
+    assert answer.json()["detail"] == "Адресу не вдалося відкрити — перевірте посилання"
     assert web.connects == []
+
+
+async def test_a_name_that_does_not_resolve_and_an_inside_address_are_one_answer(
+    client, db, auth_cookie, keeper, web, caplog
+):
+    """Security amendment to «Ж-4d»: the two must not be told apart, or a
+    storekeeper's link maps which of our network's names exist. Byte for
+    byte, on both doors; the real reason is in the log at warning level."""
+    material = await a_material(db)
+    headers = auth_cookie(keeper)
+    web.host("inside.example", "10.0.0.1")
+
+    with caplog.at_level(logging.WARNING, logger="prometheya"):
+        answers = {
+            (door, name): await client.post(
+                door, json={"url": f"https://{name}/a.jpg"}, headers=headers
+            )
+            for door in (FETCH, photo_door(material.id))
+            for name in ("inside.example", "nowhere.example")
+        }
+
+    for door in (FETCH, photo_door(material.id)):
+        inside = answers[(door, "inside.example")]
+        nowhere = answers[(door, "nowhere.example")]
+        assert inside.status_code == nowhere.status_code == 422, door
+        assert inside.content == nowhere.content, door
+        assert inside.json() == {"detail": "Адресу не вдалося відкрити — перевірте посилання"}
+        for leak in ("10.0.0.1", "inside.example", "nowhere.example", "lookup"):
+            assert leak not in inside.text and leak not in nowhere.text
+    assert web.connects == []
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("RefusedError" in m and "inside.example -> 10.0.0.1" in m for m in warnings)
+    assert any("LookupFailedError" in m and "lookup nowhere.example" in m for m in warnings)
 
 
 async def test_a_redirect_inside_is_the_same_sentence(client, auth_cookie, keeper, web):
@@ -228,7 +263,7 @@ async def test_a_redirect_inside_is_the_same_sentence(client, auth_cookie, keepe
     )
 
     assert answer.status_code == 422
-    assert answer.json()["detail"] == "Ця адреса недоступна для завантаження"
+    assert answer.json()["detail"] == "Адресу не вдалося відкрити — перевірте посилання"
     assert web.connects == [("93.184.216.34", 80)], "only the shop itself was reached"
 
 
