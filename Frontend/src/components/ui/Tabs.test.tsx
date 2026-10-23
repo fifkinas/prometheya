@@ -244,3 +244,33 @@ describe('the chevrons that say the row goes on', () => {
         expect(list.parentElement).toHaveClass('mb-4');
     });
 });
+
+/**
+ * «В-27»: under `fill` a label normally ends in an ellipsis; `wrap` lets it
+ * take a second line instead, and lines the tabs up by their tops so a
+ * one-line tab's icon sits level with a two-line tab's.
+ */
+describe('Tabs with wrap', () => {
+    const tabs = [
+        { id: 'a', label: 'Явка' },
+        { id: 'b', label: 'Виробіток' },
+    ];
+
+    it('drops the ellipsis and aligns the tabs to the top', () => {
+        render(<Tabs tabs={tabs} active="a" onChange={() => {}} fill wrap />);
+
+        for (const tab of screen.getAllByRole('tab')) {
+            expect(tab.querySelector('.truncate')).toBeNull();
+            expect(tab).toHaveClass('items-start');
+        }
+    });
+
+    it('keeps the one-line clip under fill alone', () => {
+        render(<Tabs tabs={tabs} active="a" onChange={() => {}} fill />);
+
+        for (const tab of screen.getAllByRole('tab')) {
+            expect(tab.querySelector('.truncate')).not.toBeNull();
+            expect(tab).toHaveClass('items-center');
+        }
+    });
+});

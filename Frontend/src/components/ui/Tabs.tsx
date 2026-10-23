@@ -65,6 +65,18 @@ export interface TabsProps {
      * scrolls at all.
      */
     scrollHint?: boolean;
+    /**
+     * Under `fill`, let a label take a second line instead of ending in an
+     * ellipsis («В-27»).
+     *
+     * The foreman's six tabs at 360px give each about 51px, and «Виробіток»
+     * is wider than that in any font. The label itself says where it may
+     * break (a soft hyphen in the word) and that it may wrap; this only
+     * drops the one-line clip around it and aligns the tabs to the top, so
+     * the icons of a one-line and a two-line tab stay on one row. Labels
+     * that do not ask to wrap still render on one line.
+     */
+    wrap?: boolean;
 }
 
 /**
@@ -82,7 +94,11 @@ export function Tabs({
     size = 'md',
     fill = false,
     scrollHint = false,
+    wrap = false,
 }: TabsProps) {
+    // `wrap` means nothing without `fill`: a scroller gives every tab the
+    // width its label asks for, so no label ever needs a second line.
+    const wraps = fill && wrap;
     const listRef = useRef<HTMLDivElement>(null);
     const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
     // Which edge still has tabs behind it. Both stay false without
@@ -260,9 +276,13 @@ export function Tabs({
                             // rail, and 32px of horizontal padding each is what
                             // tipped «Присутні / Відсутні» over 240px in the first
                             // place. The 44px target is a height, and it is kept.
-                            className={`relative z-[1] flex items-center gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                            // `px-0.5` under `wrap`, below `md`: «Виробі-» is 46px
+                            // of Inter and a sixth of a 360px dock is 52px, so
+                            // 16px of padding is what made it overflow even on
+                            // two lines (measured in Chromium, «В-27»).
+                            className={`relative z-[1] flex ${wraps ? 'items-start' : 'items-center'} gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
                                 fill
-                                    ? `min-w-0 basis-0 justify-center px-2 ${
+                                    ? `min-w-0 basis-0 justify-center ${wraps ? 'px-0.5 md:px-2' : 'px-2'} ${
                                           tab.emphasis ? 'flex-[2]' : 'flex-1'
                                       }`
                                     : 'shrink-0 px-4'
@@ -277,8 +297,12 @@ export function Tabs({
                             {/* Under `fill` a label longer than its share ends in
                             an ellipsis instead of running under its neighbour:
                             «Стіл · Збирання 1» beside four other tabs on a
-                            360px phone is the case that made it matter. */}
-                            {fill ? (
+                            360px phone is the case that made it matter.
+                            Under `wrap` the clip stays and the ellipsis goes:
+                            the label wraps inside its share instead. */}
+                            {wraps ? (
+                                <span className="w-full min-w-0 overflow-hidden">{tab.label}</span>
+                            ) : fill ? (
                                 <span className="min-w-0 truncate">{tab.label}</span>
                             ) : (
                                 tab.label

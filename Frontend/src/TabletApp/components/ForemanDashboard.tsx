@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     ClipboardCheck,
@@ -53,16 +53,25 @@ import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
  * the only other place to do it is a desktop in another building.
  *
  * «Склад» («Ж-4b») is the sixth and the last, so no tab moves under a
- * thumb that knows where it is. Its cost, stated like the one above: six
- * tabs share a 360px strip at about 56px each, and «Виробіток» no longer
- * fits its tab and ends in an ellipsis — for every foreman, since the
- * «Бригадир» bundle holds all six rights; its hammer still says what it
- * is. It is a tab rather than a block inside «Виробіток» because a take is
- * not output: the foreman on his way to the warehouse looks for «Склад».
+ * thumb that knows where it is. It is a tab rather than a block inside
+ * «Виробіток» because a take is not output: the foreman on his way to the
+ * warehouse looks for «Склад».
+ *
+ * Six tabs share a 360px strip at about 51px each, and «Виробіток» is
+ * wider than that — for every foreman, since the «Бригадир» bundle holds
+ * all six rights. It used to end in an ellipsis; now it takes two lines,
+ * «Виробі-» over «ток» (owner's «a», «В-27», 23.10.2026: every tab whole,
+ * nothing scrolls or moves under the finger, the dock grows by a line).
+ * The break is a soft hyphen written into the word, not `hyphens: auto`:
+ * the Ukrainian dictionary is missing from some Android WebViews, and
+ * without it the word would overflow instead of breaking. A soft hyphen
+ * breaks only where the word does not fit, so the same label stays one
+ * line on a wider phone and beside its icon on the tablet. The screen
+ * reader is given the word without it, so «Виробіток» is read as one word.
  */
 const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] = [
     { id: 'ATTENDANCE', need: 'submit_reports', icon: ClipboardCheck, word: 'Явка' },
-    { id: 'WORK_LOGS', need: 'submit_reports', icon: Hammer, word: 'Виробіток' },
+    { id: 'WORK_LOGS', need: 'submit_reports', icon: Hammer, word: 'Виробі\u00ADток' },
     { id: 'PRINT', need: 'print_labels', icon: Printer, word: 'Друк' },
     { id: 'STAFF', need: 'register_workers', icon: Users, word: 'Штат' },
     { id: 'TABLES', need: 'manage_production', icon: Table2, word: 'Столи' },
@@ -72,18 +81,30 @@ const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] 
 /**
  * Icon over word on a phone, icon beside word on the tablet.
  *
- * `w-full` on the word is what makes `truncate` bite: in a column flex box a
- * child is sized by its content first, so «Виробіток» would widen its tab
- * instead of being cut — and four tabs cannot share 360px if one of them
- * decides how wide it is.
+ * `w-full` on the word is what makes it wrap: in a column flex box a child
+ * is sized by its content first, so «Виробіток» would widen its tab instead
+ * of breaking at its soft hyphen — and six tabs cannot share 360px if one
+ * of them decides how wide it is. `whitespace-normal` undoes the tab's
+ * `nowrap`, under which a soft hyphen never breaks; at most two lines,
+ * since every word here has at most one. From `md` the row has room and
+ * stays one line, as it was.
+ *
+ * The visible word is `aria-hidden` and the plain word beside it is what a
+ * screen reader reads: a soft hyphen in an accessible name is read by some
+ * readers as a break, «Виробі ток».
  */
 function tabLabel(Icon: LucideIcon, word: string) {
+    const plain = word.replaceAll('\u00AD', '');
     return (
         <span className="flex w-full min-w-0 flex-col items-center gap-0.5 md:flex-row md:justify-center md:gap-2">
             <Icon size={18} aria-hidden="true" className="shrink-0" />
-            <span className="w-full min-w-0 truncate text-center text-xs md:w-auto md:text-sm">
+            <span
+                aria-hidden="true"
+                className="w-full min-w-0 text-center text-xs leading-4 whitespace-normal md:w-auto md:text-sm md:whitespace-nowrap"
+            >
                 {word}
             </span>
+            <span className="sr-only">{plain}</span>
         </span>
     );
 }
@@ -133,6 +154,34 @@ export default function ForemanDashboard({
 
     const visible = TABS.filter((tab) => permissions.includes(tab.need));
     const shows = (id: ForemanStep) => visible.some((tab) => tab.id === id);
+    const hasDock = visible.length > 0;
+
+    // The dock is as tall as its tabs («В-27»): one line of words where they
+    // fit, two where «Виробіток» breaks. The save bar above it and the room
+    // the column leaves under itself read that height from `--dock-h`, so it
+    // is measured rather than guessed — a fixed 88px would leave a blank
+    // line under four short tabs, a fixed 72px would push the save bar onto
+    // the second line of «Виробі-ток». The dock's own floor is the constant
+    // 4.5rem and never the variable, or a dock that grew once could never
+    // shrink back. `paddingBottom` is the safe area, which the three users
+    // of the variable add themselves.
+    const dockRef = useRef<HTMLDivElement>(null);
+    const [dockH, setDockH] = useState<number | null>(null);
+    useLayoutEffect(() => {
+        const el = dockRef.current;
+        if (!el) return;
+        const read = () => {
+            const h = Math.round(
+                el.offsetHeight - (parseFloat(getComputedStyle(el).paddingBottom) || 0),
+            );
+            // Zero is a dock not laid out yet (or jsdom): keep the default.
+            if (h > 0) setDockH((prev) => (prev === h ? prev : h));
+        };
+        read();
+        const ro = new ResizeObserver(read);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, [hasDock]);
     // The remembered tab belongs to the device, not to the person: a tablet
     // keeps whatever the last foreman was reading. This one's rights may be
     // narrower, so the render falls back — and the store is left alone, or a
@@ -239,7 +288,10 @@ export default function ForemanDashboard({
         // the save bar sits. It is declared here and not on the column because
         // the save bar is the column's sibling, and a custom property only
         // reaches what is inside the element that sets it.
-        <div className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]">
+        <div
+            className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]"
+            style={dockH ? ({ '--dock-h': `${dockH}px` } as CSSProperties) : undefined}
+        >
             {/* 900 was a tablet-shaped cap applied to every screen. The attendance
                 tab lays out a 240px filter rail beside the roster from `lg` up, and
                 the two of them were sharing a column narrower than a laptop. */}
@@ -336,8 +388,11 @@ export default function ForemanDashboard({
                     ONE element either way. Two copies would be two tablists,
                     and a screen reader would read this panel as having eight
                     sections. */}
-                {visible.length > 0 && (
-                    <div className="fixed inset-x-0 bottom-0 z-30 flex h-[calc(var(--dock-h)+env(safe-area-inset-bottom))] items-center border-t border-line bg-surface px-3 pb-[env(safe-area-inset-bottom)] sm:px-6 md:static md:h-auto md:border-0 md:bg-transparent md:px-0 md:pb-0">
+                {hasDock && (
+                    <div
+                        ref={dockRef}
+                        className="fixed inset-x-0 bottom-0 z-30 flex min-h-[calc(4.5rem+env(safe-area-inset-bottom))] items-center border-t border-line bg-surface px-2 pt-0.5 pb-[env(safe-area-inset-bottom)] sm:px-6 md:static md:min-h-0 md:border-0 md:pt-0 md:bg-transparent md:px-0 md:pb-0"
+                    >
                         <Tabs
                             tabs={visible.map((tab) => ({
                                 id: tab.id,
@@ -347,8 +402,9 @@ export default function ForemanDashboard({
                             onChange={(id) => setForemanStep(id as ForemanStep)}
                             size="lg"
                             fill
+                            wrap
                             label="Розділи панелі"
-                            className="w-full"
+                            className="mb-0.5 w-full md:mb-0"
                         />
                     </div>
                 )}

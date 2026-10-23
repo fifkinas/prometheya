@@ -206,7 +206,11 @@ describe('the submit lock on the tablet holder’s own day', () => {
  * to answer 403.
  */
 describe('the tabs this session may actually open', () => {
-    const tabNames = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+    // The accessible name, not `textContent`: the visible word of «Виробіток»
+    // carries a soft hyphen and is hidden from the reader, who gets the plain
+    // word beside it («В-27»).
+    const tabNames = () =>
+        screen.getAllByRole('tab').map((tab) => tab.querySelector('.sr-only')?.textContent);
 
     it('leaves out the tab whose right the foreman does not hold', () => {
         renderDashboard(['submit_reports', 'print_labels']);
@@ -231,6 +235,39 @@ describe('the tabs this session may actually open', () => {
         ]);
 
         expect(tabNames()).toEqual(['Явка', 'Виробіток', 'Друк', 'Штат', 'Столи', 'Склад']);
+    });
+
+    it('breaks «Виробіток» at a soft hyphen and reads it as one word («В-27»)', () => {
+        // The owner's «a», 23.10.2026: six tabs at 360px, every one whole —
+        // the long word takes two lines instead of ending in an ellipsis.
+        renderDashboard([
+            'submit_reports',
+            'print_labels',
+            'register_workers',
+            'manage_production',
+        ]);
+
+        const tab = screen.getByRole('tab', { name: 'Виробіток' });
+        const shown = tab.querySelector('[aria-hidden="true"]:not(svg)');
+        expect(shown?.textContent).toBe('Виробі\u00ADток');
+        expect(shown).toHaveClass('whitespace-normal');
+        expect(tab.querySelector('.sr-only')?.textContent).toBe('Виробіток');
+    });
+
+    it('leaves no tab of the six to an ellipsis («В-27»)', () => {
+        renderDashboard([
+            'submit_reports',
+            'print_labels',
+            'register_workers',
+            'manage_production',
+        ]);
+
+        const tabs = screen.getAllByRole('tab');
+        expect(tabs).toHaveLength(6);
+        for (const tab of tabs) {
+            expect(tab.querySelector('.truncate, .text-ellipsis')).toBeNull();
+            expect(tab).not.toHaveClass('truncate');
+        }
     });
 
     it('falls back when the tablet remembers a tab this person may not open', () => {
