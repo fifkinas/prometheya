@@ -276,7 +276,9 @@ async def test_a_silent_site(client, auth_cookie, keeper, web):
     )
 
     assert answer.status_code == 504
-    assert answer.json()["detail"] == "Сайт не відповів за 10 секунд"
+    assert answer.json()["detail"] == (
+        "Сайт не відповів за 10 секунд — спробуйте пізніше або заповніть картку вручну"
+    )
 
 
 async def test_a_page_over_a_megabyte(client, auth_cookie, keeper, web):
@@ -317,7 +319,9 @@ async def test_a_site_that_answers_an_error(client, auth_cookie, keeper, web):
     )
 
     assert answer.status_code == 502
-    assert answer.json()["detail"] == "Сайт відповів помилкою 503"
+    assert answer.json()["detail"] == (
+        "Сайт відповів помилкою 503 — спробуйте пізніше або заповніть картку вручну"
+    )
 
 
 # --- the photo ---------------------------------------------------------------

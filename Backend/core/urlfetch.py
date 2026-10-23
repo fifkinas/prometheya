@@ -100,6 +100,29 @@ _META_CHARSET = re.compile(
     rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE
 )
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# The charsets a page may name, as `codecs.lookup` spells them. A name from the
+# shop's header or `<meta>` reaches `bytes.decode` only through this list:
+# Python's codec registry also holds `punycode` (quadratic — a megabyte takes
+# half a minute, long after the deadline, in a thread `wait_for` cannot stop),
+# `zlib`, `base64` and the like, and a hostile page may name any of them.
+# Everything else is read as UTF-8 with replacement characters.
+_PAGE_CHARSETS = frozenset(
+    codecs.lookup(name).name
+    for name in (
+        "utf-8",
+        "utf-16",
+        "windows-1251",
+        "cp1252",
+        "koi8-u",
+        "koi8-r",
+        "iso-8859-1",
+        "iso-8859-5",
+    )
+)
+# A chunk-size line longer than this is not a size line. Without the bound a
+# server that never sends the line's end would have it re-scanned on every
+# receive.
+_CHUNK_LINE_MAX_BYTES = 4096
 
 # The clock every deadline reads; a test replaces it to make time pass.
 _clock = time.monotonic
@@ -490,29 +513,57 @@ def _read_head(sock: socket.socket, deadline: float) -> tuple[int, dict[str, str
         buffer += chunk
 
 
-def _dechunk(raw: bytes) -> tuple[bytes, bool]:
-    """A chunked body as far as it has arrived, and whether it is complete."""
-    out = bytearray()
-    position = 0
-    while True:
-        line_end = raw.find(b"\r\n", position)
-        if line_end < 0:
-            return bytes(out), False
-        size_text = raw[position:line_end].split(b";", 1)[0].strip()
-        try:
-            size = int(size_text, 16)
-        except ValueError:
-            raise BadResponseError("chunk size") from None
-        if size < 0:
-            raise BadResponseError("chunk size")
-        position = line_end + 2
-        if size == 0:
-            return bytes(out), True
-        if len(raw) < position + size:
-            out += raw[position:]
-            return bytes(out), False
-        out += raw[position : position + size]
-        position += size + 2
+class _Dechunker:
+    """A chunked body parsed as it arrives, each byte once.
+
+    `feed` is handed the whole raw stream so far and starts where it stopped:
+    parsing it all again after every receive was quadratic, and a server
+    sending one-byte chunks kept the worker busy until the deadline.
+    """
+
+    def __init__(self) -> None:
+        self.body = bytearray()
+        self.complete = False
+        self._position = 0  # the next byte of the raw stream not yet parsed
+        self._owed = 0  # data bytes the current chunk still owes
+        self._crlf = False  # the CRLF after a chunk's data is still owed
+
+    def feed(self, raw: bytes | bytearray) -> bool:
+        """Parse what of `raw` is new; True once the last chunk has arrived."""
+        while not self.complete:
+            if self._owed:
+                take = min(self._owed, len(raw) - self._position)
+                if take <= 0:
+                    return False
+                self.body += raw[self._position : self._position + take]
+                self._position += take
+                self._owed -= take
+                if self._owed:
+                    return False
+                self._crlf = True
+            if self._crlf:
+                if len(raw) - self._position < 2:
+                    return False
+                self._position += 2
+                self._crlf = False
+            line_end = raw.find(b"\r\n", self._position, self._position + _CHUNK_LINE_MAX_BYTES)
+            if line_end < 0:
+                if len(raw) - self._position >= _CHUNK_LINE_MAX_BYTES:
+                    raise BadResponseError("chunk size line")
+                return False
+            size_text = bytes(raw[self._position : line_end]).split(b";", 1)[0].strip()
+            try:
+                size = int(size_text, 16)
+            except ValueError:
+                raise BadResponseError("chunk size") from None
+            if size < 0:
+                raise BadResponseError("chunk size")
+            self._position = line_end + 2
+            if size == 0:
+                self.complete = True
+            else:
+                self._owed = size
+        return True
 
 
 def _inflate(body: bytes, encoding: str, cap: int) -> bytes:
@@ -553,11 +604,12 @@ def _read_body(
     # The chunk-size lines are framing, not body; they get the header budget.
     raw_cap = cap + (_HEADER_MAX_BYTES if chunked else 0)
     data = bytearray(start)
+    dechunker = _Dechunker() if chunked else None
     while True:
         if len(data) > raw_cap:
             raise TooLargeError(f"past {cap}")
-        if chunked:
-            complete = _dechunk(bytes(data))[1]
+        if dechunker is not None:
+            complete = dechunker.feed(data)
         else:
             complete = length is not None and len(data) >= length
         # Complete by the framing is not the end of reading: a server that
@@ -573,8 +625,9 @@ def _read_body(
         if not chunk:
             break
         data += chunk
-    if chunked:
-        body = _dechunk(bytes(data))[0]
+    if dechunker is not None:
+        dechunker.feed(data)
+        body = bytes(dechunker.body)
     elif length is not None:
         body = bytes(data[:length])
     else:
@@ -728,18 +781,33 @@ def parse_page(html: str, *, base_url: str, source: str) -> PageInfo:
     )
 
 
+def _page_codec(name: str) -> str | None:
+    """A declared charset as the codec to decode with, or None when it is not
+    one a page is written in (`_PAGE_CHARSETS`)."""
+    try:
+        codec = codecs.lookup(name.strip()).name
+    except LookupError:
+        return None
+    return codec if codec in _PAGE_CHARSETS else None
+
+
 def _decode_text(body: bytes, charset: str) -> str:
-    """The page as text: the BOM, the header's charset, the page's meta, UTF-8."""
+    """The page as text: the BOM, the header's charset, the page's meta, UTF-8.
+
+    A declared charset is used only when it is on the allowlist; anything
+    else falls through to the next candidate and, at the end, to UTF-8.
+    """
     if body.startswith(codecs.BOM_UTF8):
         return body[len(codecs.BOM_UTF8) :].decode("utf-8", "replace")
     sniffed = _META_CHARSET.search(body[:4096])
-    candidates = (charset, sniffed.group(1).decode("ascii") if sniffed else "", "utf-8")
+    candidates = (charset, sniffed.group(1).decode("ascii") if sniffed else "")
     for candidate in candidates:
-        if not candidate:
+        codec = _page_codec(candidate) if candidate else None
+        if codec is None:
             continue
         try:
-            return body.decode(candidate, "replace")
-        except (LookupError, UnicodeError):
+            return body.decode(codec, "replace")
+        except UnicodeError:
             continue
     return body.decode("utf-8", "replace")
 

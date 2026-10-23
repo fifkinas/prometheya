@@ -134,8 +134,11 @@ def _refusal(error: urlfetch.UrlFetchError, *, image: bool) -> HTTPException:
         return HTTPException(422, "Посилання має починатися з http:// або https://")
     if isinstance(error, _ORACLE_CLASSES):
         return HTTPException(422, _NOT_OPENED)
+    # The page's two sentences name the way out; the photo's do not, because
+    # whoever shows a photo refusal adds its own («…в картці матеріалу»).
+    repair = "" if image else " — спробуйте пізніше або заповніть картку вручну"
     if isinstance(error, urlfetch.FetchTimeoutError):
-        return HTTPException(504, "Сайт не відповів за 10 секунд")
+        return HTTPException(504, f"Сайт не відповів за 10 секунд{repair}")
     if isinstance(error, urlfetch.TooLargeError):
         return HTTPException(
             413, "Фото завелике (понад 5 МБ)" if image else "Сторінка завелика (понад 1 МБ)"
@@ -145,7 +148,7 @@ def _refusal(error: urlfetch.UrlFetchError, *, image: bool) -> HTTPException:
             415, "За посиланням не зображення" if image else "За посиланням не сторінка сайту"
         )
     if isinstance(error, urlfetch.BadStatusError):
-        return HTTPException(502, f"Сайт відповів помилкою {error.status}")
+        return HTTPException(502, f"Сайт відповів помилкою {error.status}{repair}")
     if isinstance(error, urlfetch.TooManyRedirectsError):
         return HTTPException(
             502, "Сайт переадресовує більше ніж 3 рази — вставте кінцеве посилання на товар"

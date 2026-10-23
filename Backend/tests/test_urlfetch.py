@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import gzip
 import socket
+import time
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -459,6 +460,51 @@ def test_a_chunked_page_is_read(web):
     assert urlfetch.fetch_page_info("http://shop.example/c").title == "Частинами"
 
 
+def test_many_small_chunks_are_parsed_once_each(web):
+    """Thirty thousand one-byte chunks, each its own receive. Re-parsing the
+    whole stream after every receive was quadratic — this took past the
+    deadline; parsed incrementally it is a fraction of a second."""
+    html = b"<title>" + b"x" * 30_000 + b"</title>"
+    pieces = [b"1\r\n%s\r\n" % html[i : i + 1] for i in range(len(html))]
+    head = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+        b"Transfer-Encoding: chunked\r\n\r\n"
+    )
+    web.host("shop.example", PUBLIC_V4)
+    web.serve("shop.example", "/drip", head, *pieces, b"0\r\n\r\n")
+
+    started = time.perf_counter()
+    info = urlfetch.fetch_page_info("http://shop.example/drip")
+    elapsed = time.perf_counter() - started
+
+    assert info.title == "x" * urlfetch.TITLE_MAX_CHARS
+    assert elapsed < 5, f"{elapsed:.1f} s"
+
+
+def test_the_dechunker_gives_one_body_however_the_stream_is_cut():
+    body = "Нікелева стрічка, 0,15 мм".encode()
+    stream = b"".join(b"%x;ext=1\r\n%s\r\n" % (len(part), part) for part in (body[:7], body[7:]))
+    stream += b"0\r\n\r\n"
+
+    whole = urlfetch._Dechunker()
+    assert whole.feed(stream)
+
+    dripped = urlfetch._Dechunker()
+    seen = bytearray()
+    for byte in stream:
+        seen.append(byte)
+        dripped.feed(seen)
+
+    assert dripped.complete
+    assert bytes(whole.body) == bytes(dripped.body) == body
+
+
+def test_a_size_line_that_never_ends_is_refused():
+    dechunker = urlfetch._Dechunker()
+    with pytest.raises(urlfetch.BadResponseError):
+        dechunker.feed(b"f" * 5000)
+
+
 def test_a_complete_body_on_a_connection_kept_open_is_not_a_timeout(web):
     """`Connection: close` asked for and ignored: the body is complete by its
     length, and the silence after it ends the read, not the deadline."""
@@ -620,6 +666,43 @@ def test_a_windows_1251_page_is_read_by_its_meta_charset(web):
     )
 
     assert urlfetch.fetch_page_info("http://shop.example/cp").title == "Акумуляторна збірка"
+
+
+def test_a_windows_1251_page_is_read_by_its_header_charset(web):
+    html = "<title>Нікелева стрічка</title>"
+    web.host("shop.example", PUBLIC_V4)
+    web.serve(
+        "shop.example",
+        "/cp",
+        response(200, html.encode("cp1251"), content_type="text/html; charset=windows-1251"),
+    )
+
+    assert urlfetch.fetch_page_info("http://shop.example/cp").title == "Нікелева стрічка"
+
+
+@pytest.mark.parametrize("declared", ["punycode", "zip", "base64", "rot13", "no-such-charset"])
+def test_a_charset_off_the_allowlist_is_read_as_utf8_at_once(declared):
+    """A page may name any codec Python has; `punycode` alone decodes a
+    megabyte in half a minute, past the deadline, in a thread nothing stops."""
+    body = ("<title>Стрічка</title>" + "a" * (1024 * 1024 - 40)).encode("utf-8")
+
+    started = time.perf_counter()
+    in_header = urlfetch._decode_text(body, declared)
+    in_meta = urlfetch._decode_text(f'<meta charset="{declared}">'.encode() + body, "")
+    elapsed = time.perf_counter() - started
+
+    assert in_header == body.decode("utf-8")
+    assert in_meta.endswith(body.decode("utf-8"))
+    assert elapsed < 2, f"{declared} took {elapsed:.1f} s"
+
+
+@pytest.mark.parametrize(
+    ("declared", "codec"),
+    [("windows-1251", "cp1251"), ("CP1251", "cp1251"), ("koi8-u", "koi8-u"), ("utf8", "utf-8")],
+)
+def test_the_charsets_pages_are_written_in_are_kept(declared, codec):
+    text = "Нікель"
+    assert urlfetch._decode_text(text.encode(codec), declared) == text
 
 
 def test_an_idn_source_is_shown_in_letters(web):

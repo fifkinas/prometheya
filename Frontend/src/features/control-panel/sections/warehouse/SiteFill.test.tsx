@@ -263,4 +263,42 @@ describe('«Заповнити з сайту» on «Новий матеріал�
         expect(within(again).getByLabelText('Назва (напр. Нікель 0.15)')).toHaveValue('');
         expect(within(again).queryByText(FOUND.description)).not.toBeInTheDocument();
     });
+
+    it('drops a read that answers after its form was closed', async () => {
+        const user = userEvent.setup();
+        let answer: (info: MaterialPageInfo) => void = () => {};
+        vi.mocked(directorApi.fetchMaterialInfo).mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            }),
+        );
+        renderTab();
+
+        const dialog = await fillFromSite(user);
+        await within(dialog).findByRole('button', { name: /Читаю сторінку…/ });
+        await user.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+        await user.click(screen.getByRole('button', { name: 'Додати матеріал' }));
+        const next = await screen.findByRole('dialog');
+        const name = within(next).getByLabelText('Назва (напр. Нікель 0.15)');
+        await user.type(name, 'Термоусадка 12 мм');
+        answer(FOUND);
+
+        // Nothing of the old link reaches the new form, and nothing of it is kept.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(name).toHaveValue('Термоусадка 12 мм');
+        expect(within(next).queryByLabelText('Зберегти фото з сайту')).not.toBeInTheDocument();
+        expect(within(next).queryByText(FOUND.description)).not.toBeInTheDocument();
+        await user.click(within(next).getByRole('button', { name: 'Зберегти' }));
+        await waitFor(() =>
+            expect(directorApi.createMaterial).toHaveBeenCalledWith(
+                'Термоусадка 12 мм',
+                'шт',
+                0,
+                null,
+            ),
+        );
+        expect(directorApi.photoFromUrl).not.toHaveBeenCalled();
+    });
 });
