@@ -28,6 +28,9 @@ vi.mock('@/api/accesses.api', async (importOriginal) => {
             getWorkerChecklists: vi.fn(),
             completeStep: vi.fn(),
             skipStep: vi.fn(),
+            updateAccess: vi.fn(),
+            rotate: vi.fn(),
+            suspend: vi.fn(),
         },
     };
 });
@@ -46,6 +49,7 @@ const MAIL: SharedAccess = {
     rotation: 'manual',
     owner: person(7, 'Комірник Олег'),
     vault_item_hint: 'Офіс / Пошта складу',
+    account_address: null,
     last_rotated_at: null,
     notes: null,
     is_active: true,
@@ -73,6 +77,7 @@ const REGISTRY: AccessRegistry = {
     accesses: [MAIL, KEY],
     // Deliberately out of order: the picker sorts by «посада → прізвище → id».
     people: [person(9, 'Тримач Іван', 60), person(7, 'Комірник Олег', 10), person(5, 'Аліна', 60)],
+    workspace: { ready: true, domain: 'prometeya.test' },
 };
 
 const step = (over: Partial<OffboardingStep>): OffboardingStep => ({
@@ -87,6 +92,9 @@ const step = (over: Partial<OffboardingStep>): OffboardingStep => ({
     assignee: person(7, 'Комірник Олег'),
     done_by: null,
     can_act: true,
+    access_id: 1,
+    account: null,
+    auto: null,
     ...over,
 });
 
@@ -134,7 +142,11 @@ beforeEach(() => {
 
 describe('AccessesCard («И-5b»)', () => {
     it('with nothing in it, says what to do rather than drawing an empty table', async () => {
-        vi.mocked(accessesApi.getRegistry).mockResolvedValue({ accesses: [], people: [] });
+        vi.mocked(accessesApi.getRegistry).mockResolvedValue({
+            accesses: [],
+            people: [],
+            workspace: { ready: false, domain: null },
+        });
         vi.mocked(accessesApi.getChecklists).mockResolvedValue([]);
         renderCard();
 
@@ -324,5 +336,276 @@ describe('AccessesCard («И-5b»)', () => {
             await screen.findByText('Список скасовано — людина повернулася на роботу'),
         ).toBeInTheDocument();
         expect(field).toHaveValue('Причина');
+    });
+});
+
+describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)', () => {
+    const WORKSPACE_MAIL: SharedAccess = {
+        ...MAIL,
+        id: 3,
+        name: 'Пошта офісу',
+        rotation: 'api_google',
+        account_address: 'office@prometeya.test',
+        holders: [],
+    };
+
+    const rotateStep = step({
+        id: 102,
+        title: 'Змінити пароль: Пошта офісу',
+        access_id: 3,
+        account: 'office@prometeya.test',
+        auto: 'rotate',
+    });
+
+    const withSteps = (...steps: OffboardingStep[]): OffboardingChecklist => ({
+        ...CHECKLIST,
+        open_steps: steps.length,
+        total_steps: steps.length,
+        steps,
+    });
+
+    it('the address field appears only for a Workspace access and the form waits for it', async () => {
+        vi.mocked(accessesApi.createAccess).mockResolvedValue(4);
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Додати доступ' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).queryByLabelText('Адреса акаунта Google')).not.toBeInTheDocument();
+
+        await user.type(within(dialog).getByLabelText('Назва'), 'Пошта офісу');
+        await user.selectOptions(within(dialog).getByLabelText('Відповідальний'), '7');
+        await user.selectOptions(
+            within(dialog).getByLabelText('Як закривати, коли людина йде'),
+            'api_google',
+        );
+        const address = within(dialog).getByLabelText('Адреса акаунта Google');
+        const submit = within(dialog).getByRole('button', { name: 'Додати доступ' });
+        expect(submit).toBeDisabled();
+        expect(within(dialog).getByText(/Вкажіть адресу акаунта Google/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/Акаунт у домені prometeya\.test/)).toBeInTheDocument();
+
+        await user.type(address, 'office@prometeya.test');
+        await user.click(submit);
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(accessesApi.createAccess).toHaveBeenCalledWith(
+            expect.objectContaining({
+                rotation: 'api_google',
+                account_address: 'office@prometeya.test',
+            }),
+        );
+    });
+
+    it('a manual access sends no address even if one was typed before switching back', async () => {
+        vi.mocked(accessesApi.createAccess).mockResolvedValue(4);
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Додати доступ' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.type(within(dialog).getByLabelText('Назва'), 'Кабінет');
+        await user.selectOptions(within(dialog).getByLabelText('Відповідальний'), '7');
+        const rotation = within(dialog).getByLabelText('Як закривати, коли людина йде');
+        await user.selectOptions(rotation, 'api_google');
+        await user.type(within(dialog).getByLabelText('Адреса акаунта Google'), 'x@prometeya.test');
+        await user.selectOptions(rotation, 'manual');
+        await user.click(within(dialog).getByRole('button', { name: 'Додати доступ' }));
+
+        await waitFor(() =>
+            expect(accessesApi.createAccess).toHaveBeenCalledWith(
+                expect.objectContaining({ rotation: 'manual', account_address: '' }),
+            ),
+        );
+    });
+
+    it('the registry prints the Google account under the access name', async () => {
+        vi.mocked(accessesApi.getRegistry).mockResolvedValue({
+            ...REGISTRY,
+            accesses: [WORKSPACE_MAIL],
+        });
+        renderCard();
+
+        const row = (await screen.findByText('Пошта офісу')).closest('li') as HTMLElement;
+        expect(within(row).getByText('office@prometeya.test')).toBeInTheDocument();
+        expect(within(row).getByText(/закривати через Google Workspace/)).toBeInTheDocument();
+    });
+
+    it('«Змінити» sends only the fields that changed, and a refusal keeps the form', async () => {
+        vi.mocked(accessesApi.updateAccess)
+            .mockRejectedValueOnce(new ApiError(409, { detail: 'Доступ з такою назвою вже є' }))
+            .mockResolvedValueOnce(['name', 'owner_worker_id']);
+        const user = userEvent.setup();
+        renderCard();
+
+        const mail = (await screen.findByText('Пошта складу')).closest('li') as HTMLElement;
+        await user.click(within(mail).getByRole('button', { name: 'Змінити' }));
+        const dialog = await screen.findByRole('dialog');
+        const save = within(dialog).getByRole('button', { name: 'Зберегти зміни' });
+        expect(save).toBeDisabled();
+        expect(within(dialog).getByText('Поля такі самі, як були')).toBeInTheDocument();
+
+        const name = within(dialog).getByLabelText('Назва');
+        await user.clear(name);
+        await user.type(name, 'Ключ від складу');
+        await user.selectOptions(within(dialog).getByLabelText('Відповідальний'), '5');
+        await user.click(save);
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+            'Доступ з такою назвою вже є',
+        );
+        expect(accessesApi.updateAccess).toHaveBeenLastCalledWith(1, {
+            name: 'Ключ від складу',
+            owner_worker_id: 5,
+        });
+
+        await user.clear(name);
+        await user.type(name, 'Пошта комори');
+        await user.click(save);
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(accessesApi.updateAccess).toHaveBeenLastCalledWith(1, {
+            name: 'Пошта комори',
+            owner_worker_id: 5,
+        });
+    });
+
+    it('without `auto` there is no automatic button — the step stays manual', async () => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([
+            withSteps({ ...rotateStep, auto: null }),
+        ]);
+        renderCard();
+
+        await screen.findByRole('region', { name: 'Офбординг: Пішов Петро' });
+        expect(screen.getByRole('button', { name: 'Виконано' })).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Змінити автоматично' }),
+        ).not.toBeInTheDocument();
+    });
+
+    it('«Змінити автоматично» shows the password once, copies it, and forgets it on close', async () => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([withSteps(rotateStep)]);
+        vi.mocked(accessesApi.rotate).mockResolvedValue({
+            password: 'Kx7#mP2q-Lw9+Zt4@Rb8',
+            signed_out: true,
+            step_closed: true,
+            checklist_closed: true,
+            last_rotated_at: '2026-10-24T14:00:00+03:00',
+        });
+        const user = userEvent.setup();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText },
+            configurable: true,
+        });
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Змінити автоматично' }));
+        let dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('office@prometeya.test');
+        expect(accessesApi.rotate).not.toHaveBeenCalled();
+        const reads = vi.mocked(accessesApi.getChecklists).mock.calls.length;
+
+        await user.click(within(dialog).getByRole('button', { name: 'Змінити пароль у Google' }));
+        expect(accessesApi.rotate).toHaveBeenCalledWith(3, 102);
+        dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByLabelText('Новий пароль')).toHaveTextContent(
+            'Kx7#mP2q-Lw9+Zt4@Rb8',
+        );
+        expect(
+            within(dialog).getByText(
+                'Скопіюйте у сховище паролів зараз — більше його ніхто не покаже',
+            ),
+        ).toBeInTheDocument();
+        // Nothing is re-read while the password is on screen.
+        expect(vi.mocked(accessesApi.getChecklists).mock.calls.length).toBe(reads);
+
+        await user.click(within(dialog).getByRole('button', { name: 'Копіювати пароль' }));
+        expect(writeText).toHaveBeenCalledWith('Kx7#mP2q-Lw9+Zt4@Rb8');
+        expect(within(dialog).getByRole('button', { name: 'Скопійовано' })).toBeInTheDocument();
+
+        // A stray Escape does not throw the password away.
+        await user.keyboard('{Escape}');
+        expect(screen.getByLabelText('Новий пароль')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Пароль у сховищі — закрити' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.queryByText('Kx7#mP2q-Lw9+Zt4@Rb8')).not.toBeInTheDocument();
+        expect(
+            await screen.findByText(/Список офбордингу «Пішов Петро» закрито/),
+        ).toBeInTheDocument();
+        await waitFor(() =>
+            expect(vi.mocked(accessesApi.getChecklists).mock.calls.length).toBeGreaterThan(reads),
+        );
+    });
+
+    it('a refused rotation says the server’s reason and shows no password', async () => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([withSteps(rotateStep)]);
+        vi.mocked(accessesApi.rotate).mockRejectedValue(
+            new ApiError(409, {
+                detail: 'Google: делегування або роль адміністратора не дає права змінити цей акаунт',
+            }),
+        );
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Змінити автоматично' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Змінити пароль у Google' }));
+
+        expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+            'делегування або роль адміністратора не дає права',
+        );
+        expect(within(dialog).queryByLabelText('Новий пароль')).not.toBeInTheDocument();
+        expect(screen.queryByText(/закрито: відкритих кроків не лишилося/)).not.toBeInTheDocument();
+    });
+
+    it('a rotation Google did not sign out of says the step stays open', async () => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([withSteps(rotateStep)]);
+        vi.mocked(accessesApi.rotate).mockResolvedValue({
+            password: 'Qa1!Ws2@Ed3#Rf4%Tg5+',
+            signed_out: false,
+            step_closed: false,
+            checklist_closed: false,
+            last_rotated_at: '2026-10-24T14:00:00+03:00',
+        });
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Змінити автоматично' }));
+        await user.click(await screen.findByRole('button', { name: 'Змінити пароль у Google' }));
+
+        expect(await screen.findByText(/Крок\s+лишається відкритим/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Новий пароль')).toHaveTextContent('Qa1!Ws2@Ed3#Rf4%Tg5+');
+    });
+
+    it('«Призупинити автоматично» asks first, then closes the step on the server', async () => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([
+            withSteps(
+                step({
+                    id: 103,
+                    title: 'Призупинити акаунт Google: petro@prometeya.test',
+                    kind: 'google',
+                    access_id: null,
+                    account: 'petro@prometeya.test',
+                    auto: 'suspend',
+                }),
+            ),
+        ]);
+        vi.mocked(accessesApi.suspend).mockResolvedValue({
+            signed_out: true,
+            step_closed: true,
+            checklist_closed: false,
+        });
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Призупинити автоматично' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Акаунт не видаляється');
+        expect(accessesApi.suspend).not.toHaveBeenCalled();
+        await user.click(within(dialog).getByRole('button', { name: 'Призупинити акаунт' }));
+
+        await waitFor(() => expect(accessesApi.suspend).toHaveBeenCalledWith(103));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     });
 });

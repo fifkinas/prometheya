@@ -115,6 +115,8 @@ So: **"green on my machine" says nothing about CI unless the Node major matches.
 
 **The inject step** («🔑 Inject the Google Drive token») writes `token.json` from `GDRIVE_TOKEN_JSON` and `service-account.json` from `GDRIVE_SERVICE_ACCOUNT_JSON`, each by a quoted heredoc with mode 600. An empty `GDRIVE_SERVICE_ACCOUNT_JSON` leaves no `service-account.json` — the file is removed, since `clean: false` would keep a previous deploy's copy — so a deploy before the owner's key changes nothing, and deleting the secret is the rollback. The leak guard («🔍 Verify no secrets baked into the image») checks `/app/secrets/service-account.json` beside the token's paths. Neither file is an `.env` line, so neither recreates the database (`docs/backups.md`, «The Drive credential»).
 
+**The Workspace key** («И-5c»): the same step writes `workspace.json` from `GOOGLE_WORKSPACE_SA_JSON` the same way — quoted heredoc, mode 600, removed when blank — and the leak guard checks `/app/secrets/workspace.json` too; `Backend/.dockerignore` names it beside `service-account.json`. It is a separate service account from the Drive one. The variable `GOOGLE_WORKSPACE_ADMIN_SUBJECT` (the Variables tab, not a secret: an address) is written into `Backend/.env` only when set, like `MIGRATION_DATABASE_URL` — the first deploy that sets it recreates db, backend and bot once (`docs/backups.md`). Either one missing leaves every Google step manual (`docs/auth.md`, «Workspace rotation»).
+
 `deploy.yml` also checks `BACKUP_ENCRYPTION_KEY` alongside `JWT_SECRET_KEY`, so a missing secret fails the deploy instead of the 04:00 backup job.
 
 ### The vault's file («И-5a»)

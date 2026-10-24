@@ -798,6 +798,11 @@ CONSTRAINT_MESSAGES = {
         "Відповідального за крок не знайдено — оновіть сторінку і повторіть"
     ),
     "fk_offboarding_steps_done_by": "Вашу картку не знайдено — увійдіть ще раз і повторіть",
+    # «И-5c» (24.10.2026, f7c2a9d4b815): the Google account a Workspace rotation acts on.
+    "ck_shared_accesses_api_google_address": (
+        "Для автоматичної зміни пароля вкажіть адресу акаунта Google"
+    ),
+    "ck_shared_accesses_address_format": "Адреса акаунта має вигляд name@domain",
     # «M2-27» (23.10.2026): the rule above made schema-wide. The keys below are
     # CASCADE or SET NULL, so they never refuse a delete; each refuses an
     # INSERT naming a row deleted between the service's lookup and the write,

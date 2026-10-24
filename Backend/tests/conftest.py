@@ -226,6 +226,29 @@ def no_outbound_drive(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_outbound_workspace(monkeypatch):
+    """Nothing reaches the Google Workspace Directory API during a test run («И-5c»).
+
+    The same shape as `no_outbound_drive`: the key path points at a folder that
+    does not exist, the admin subject is unset, and `build` refuses -- so a
+    test that planted a key and forgot to fake the client still gets an
+    AssertionError, never a password changed on a real mailbox. The tests that
+    need a client plant a key under `tmp_path`, set the subject and patch
+    `build` and `_load_credentials` with fakes (tests/test_workspace_admin.py).
+    """
+    from services import workspace_admin
+
+    nowhere = Path(__file__).resolve().parent / "no-such-workspace-secrets"
+    monkeypatch.setattr(workspace_admin, "KEY_FILE", nowhere / "workspace.json")
+    monkeypatch.delenv(workspace_admin.SUBJECT_ENV, raising=False)
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test reached workspace_admin.build -- fake the Directory client")
+
+    monkeypatch.setattr(workspace_admin, "build", refuse)
+
+
+@pytest.fixture(autouse=True)
 def no_kiosk_password(monkeypatch):
     """
     Every test starts with the kiosk password unset — the fail-open state.

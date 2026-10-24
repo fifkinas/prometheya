@@ -25,6 +25,10 @@ list and the proof:
   * `remind_overdue` — the 09:00 job (decision 7): the Hik steps the sync has
     settled are closed, then one Telegram per assignee with their overdue steps
     and one summary to whoever holds MANAGE_ACCESSES.
+  * `rotate_access`, `suspend_leaver` — «И-5c»: the two steps Google Workspace
+    can close by itself, pressed from the step («Змінити автоматично»,
+    «Призупинити автоматично», MANAGE_ACCESSES only). The new password goes
+    back in the one response and is never written anywhere.
 
 Worker id 1 — the owner — is never the subject of anything automatic here
 (decision 10): no checklist is opened for him and no step of his is closed by
@@ -54,7 +58,7 @@ from database.models import (
     SharedAccessHolder,
     Worker,
 )
-from services import hik_card
+from services import hik_card, workspace_admin
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.shared_accesses import (
@@ -93,6 +97,19 @@ ROTATE_TITLE = "Змінити пароль: {name}"
 RETRIEVE_TITLE = "Забрати: {name}"
 VAULT_TITLE = "Прибрати з організації у сховищі паролів"
 DRIVE_TITLE = "Відкликати доступи до папок Google Диска"
+GOOGLE_TITLE = "Призупинити акаунт Google: {email}"
+GOOGLE_TITLE_HIDDEN = "Призупинити акаунт Google"
+# Said on a restore when the person's Workspace account was suspended: the
+# site never un-suspends it («И-5c»).
+STILL_SUSPENDED = "; акаунт Google лишається призупиненим — увімкніть його в консолі Google"
+
+# What a step closed by Google says in its note («И-5c»).
+ROTATED_NOTE = "змінено автоматично"
+SUSPENDED_NOTE = "призупинено автоматично"
+NOT_THIS_STEP = "Цей крок не про цей доступ — оновіть сторінку"
+NOT_AUTOMATIC = "Цей доступ закривають вручну — автоматично змінюють лише акаунти Google Workspace"
+NOT_SUSPEND_STEP = "Цей крок не про акаунт Google — оновіть сторінку"
+NO_LEAVER_EMAIL = "У картці людини немає адреси акаунта Google — призупиніть його вручну"
 
 CANCELLED_LINE = "скасовано — повернувся"
 
@@ -247,6 +264,21 @@ async def open_checklist(
         todo("vault", VAULT_TITLE, actor.id, ROTATE_DUE)
         todo("drive", DRIVE_TITLE, actor.id, ROTATE_DUE)
 
+    # «И-5c»: the person's own Workspace account, when their card names one in
+    # the company's domain (the admin subject's). Written whether or not the
+    # key is there yet: without it the step is a manual one, closed with
+    # «Виконано» after the owner suspends the account in the console.
+    if workspace_admin.in_domain(worker.email) and (
+        workspace_admin.normalise(worker.email) != workspace_admin.subject()
+    ):
+        email = workspace_admin.normalise(worker.email)
+        # A hidden person's address is not written into a line every holder
+        # of the right reads; the button still finds it on the card.
+        title = (
+            GOOGLE_TITLE_HIDDEN if worker.is_hidden is True else GOOGLE_TITLE.format(email=email)
+        )
+        todo("google", title, actor.id, ROTATE_DUE)
+
     db.add_all(steps)
     if all(step.status != OPEN for step in steps):
         # Nothing outside the site to close: the checklist is its own proof
@@ -280,12 +312,25 @@ async def cancel_on_restore(db: AsyncSession, worker: Worker, *, actor: Worker) 
     ).scalar_one_or_none()
     if cancelled is None:
         return False
+    suspended = (
+        await db.execute(
+            select(
+                exists().where(
+                    OffboardingStep.offboarding_id == cancelled,
+                    OffboardingStep.kind == "google",
+                    OffboardingStep.status == DONE,
+                    OffboardingStep.note.startswith(SUSPENDED_NOTE),
+                )
+            )
+        )
+    ).scalar()
+    tail = STILL_SUSPENDED if suspended else ""
     journal(
         db,
         actor=actor,
         about=worker,
-        plant=f"{journal_name(worker)}: список офбордингу {CANCELLED_LINE}",
-        person=f"Список офбордингу {CANCELLED_LINE}",
+        plant=f"{journal_name(worker)}: список офбордингу {CANCELLED_LINE}{tail}",
+        person=f"Список офбордингу {CANCELLED_LINE}{tail}",
     )
     return True
 
@@ -402,6 +447,187 @@ async def _close_if_finished(
 
 
 # --------------------------------------------------------------------------
+# The two steps Google Workspace closes by itself («И-5c»)
+# --------------------------------------------------------------------------
+
+
+async def _open_step(db: AsyncSession, step_id: int) -> tuple[OffboardingStep, Offboarding]:
+    """A step that is still open on a list that is still open, read fresh."""
+    found = (
+        await db.execute(
+            select(OffboardingStep, Offboarding)
+            .join(Offboarding, Offboarding.id == OffboardingStep.offboarding_id)
+            .where(OffboardingStep.id == step_id)
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    if found is None:
+        raise NotFoundError(NO_STEP)
+    step, offboarding = found
+    if offboarding.status == CANCELLED:
+        raise ConflictError(LIST_CANCELLED)
+    if step.status != OPEN:
+        raise ConflictError(STEP_CLOSED)
+    return step, offboarding
+
+
+async def _protected_addresses(db: AsyncSession) -> list[str | None]:
+    """The owner's own address (decision 10): never a target, whatever a row says."""
+    owner = await db.get(Worker, OWNER_WORKER_ID)
+    return [owner.email if owner is not None else None]
+
+
+async def _close_by_google(
+    db: AsyncSession, actor: Worker, step: OffboardingStep, note: str, moment: datetime
+) -> bool:
+    """The step done with the note Google's act earned. No commit.
+
+    Called AFTER Google acted, so it never raises on a step a second press
+    closed in the meantime: the act happened, the caller still reports it.
+    """
+    closed = await db.execute(
+        update(OffboardingStep)
+        .where(OffboardingStep.id == step.id, OffboardingStep.status == OPEN)
+        .values(status=DONE, note=note, done_by_id=actor.id, done_at=moment)
+        .execution_options(synchronize_session=False)
+    )
+    return bool(closed.rowcount)  # type: ignore[attr-defined]
+
+
+def _account_line(person: Worker | None, email: str) -> str:
+    """The leaver's address as a journal line names it: never for a hidden person."""
+    return HIDDEN_NAME if person is None or person.is_hidden is True else email
+
+
+async def rotate_access(
+    db: AsyncSession, actor: Worker, access_id: int, step_id: int
+) -> dict[str, Any]:
+    """«Змінити автоматично»: a new password on the shared mailbox a leaver knew. Commits.
+
+    Everything the database can refuse is refused BEFORE Google is asked: the
+    step must be open, about this access, on an open list; the access must be
+    an `api_google` one with its account. Then Google; then the stamp, the
+    step and the holder row, and the journal line that names the account and
+    never the password. When the sign-out alone failed, the password is
+    changed and stamped but the step stays open: the leaver's sessions may
+    still be alive.
+
+    The password is in the return value and nowhere else.
+    """
+    step, offboarding = await _open_step(db, step_id)
+    if step.kind != "access" or step.access_id != access_id:
+        raise ValidationError(NOT_THIS_STEP)
+    access = await db.get(SharedAccess, access_id, populate_existing=True)
+    if access is None:
+        raise NotFoundError(NOT_THIS_STEP)
+    address = access.account_address
+    if access.rotation != "api_google" or not address:
+        raise ValidationError(NOT_AUTOMATIC)
+
+    result = await workspace_admin.rotate(address, protected=await _protected_addresses(db))
+
+    moment = now_kyiv()
+    await db.execute(
+        update(SharedAccess)
+        .where(SharedAccess.id == access.id)
+        .values(last_rotated_at=moment)
+        .execution_options(synchronize_session=False)
+    )
+    step_closed = False
+    finished: list[int] = []
+    if result.signed_out:
+        step_closed = await _close_by_google(db, actor, step, ROTATED_NOTE, moment)
+        await db.execute(
+            update(SharedAccessHolder)
+            .where(
+                SharedAccessHolder.access_id == access.id,
+                SharedAccessHolder.worker_id == offboarding.worker_id,
+                SharedAccessHolder.revoked_at.is_(None),
+            )
+            .values(revoked_at=moment)
+            .execution_options(synchronize_session=False)
+        )
+        finished = await _close_if_finished(db, [offboarding.id], moment)
+
+    person = await db.get(Worker, offboarding.worker_id)
+    plant = f"Пароль акаунта {address} змінено автоматично"
+    if result.signed_out:
+        plant += f"; офбординг {journal_name(person)}: «{step.title}» — виконано"
+        said = f"Офбординг: «{step.title}» — {ROTATED_NOTE}"
+    else:
+        plant += "; завершити сесії не вдалося — крок лишився відкритим"
+        said = f"Офбординг: «{step.title}» — пароль {ROTATED_NOTE}, сесії не завершено"
+    journal(db, actor=actor, about=person, plant=plant, person=said)
+    await db.commit()
+    return {
+        "password": result.password,
+        "signed_out": result.signed_out,
+        "step_closed": step_closed,
+        "checklist_closed": bool(finished),
+        "last_rotated_at": to_kyiv(moment).isoformat(),
+    }
+
+
+async def suspend_leaver(db: AsyncSession, actor: Worker, step_id: int) -> dict[str, Any]:
+    """«Призупинити автоматично»: the leaver's own Workspace account. Commits.
+
+    Suspended and signed out, never deleted; `restore_worker` never undoes it
+    (the owner re-enables a returning person in the admin console). The owner
+    himself is refused before Google is asked (decision 10).
+    """
+    step, offboarding = await _open_step(db, step_id)
+    if step.kind != "google":
+        raise ValidationError(NOT_SUSPEND_STEP)
+    person = await db.get(Worker, offboarding.worker_id)
+    email = workspace_admin.normalise(person.email if person is not None else None)
+    if offboarding.worker_id == OWNER_WORKER_ID:
+        raise workspace_admin.WorkspaceRefusalError(
+            workspace_admin.PROTECTED.format(address=email or "власника"),
+            code="workspace_protected",
+        )
+    if email is None:
+        raise ValidationError(NO_LEAVER_EMAIL)
+
+    signed_out = await workspace_admin.suspend(email, protected=await _protected_addresses(db))
+
+    moment = now_kyiv()
+    note = SUSPENDED_NOTE if signed_out else f"{SUSPENDED_NOTE}; сесії не завершено"
+    step_closed = await _close_by_google(db, actor, step, note, moment)
+    finished = await _close_if_finished(db, [offboarding.id], moment)
+    journal(
+        db,
+        actor=actor,
+        about=person,
+        plant=(
+            f"Акаунт Google {_account_line(person, email)} призупинено автоматично"
+            + ("" if signed_out else "; завершити сесії не вдалося")
+        ),
+        person=f"Офбординг: акаунт Google — {note}",
+    )
+    await db.commit()
+    return {
+        "signed_out": signed_out,
+        "step_closed": step_closed,
+        "checklist_closed": bool(finished),
+    }
+
+
+def _automatic(
+    step: OffboardingStep, access: SharedAccess | None, leaver: Worker | None, *, visible: bool
+) -> tuple[str | None, str | None]:
+    """(the account the step's button acts on, which button) — or no button."""
+    if step.kind == "access" and access is not None:
+        if access.rotation == "api_google" and access.account_address:
+            return access.account_address, "rotate"
+        return access.account_address, None
+    if step.kind == "google" and leaver is not None and leaver.email:
+        if leaver.is_hidden is True and not visible:
+            return None, None
+        return workspace_admin.normalise(leaver.email), "suspend"
+    return None, None
+
+
+# --------------------------------------------------------------------------
 # The reads
 # --------------------------------------------------------------------------
 
@@ -424,6 +650,7 @@ async def _shape(
     visible = sees_hidden(viewer)
     ranks = await spec_priority_map(db)
     can_act_all = Permission.MANAGE_ACCESSES in permissions_for(viewer)
+    workspace_ready = can_act_all and workspace_admin.ready()
     now = now_kyiv()
 
     people = {
@@ -436,21 +663,25 @@ async def _shape(
         .scalars()
         .all()
     }
+    leavers = {o.id: people.get(o.worker_id) for o in offboardings}
     assignee = aliased(Worker)
     closer = aliased(Worker)
     step_rows = (
         await db.execute(
-            select(OffboardingStep, assignee, closer)
+            select(OffboardingStep, assignee, closer, SharedAccess)
             .outerjoin(assignee, assignee.id == OffboardingStep.assignee_worker_id)
             .outerjoin(closer, closer.id == OffboardingStep.done_by_id)
+            .outerjoin(SharedAccess, SharedAccess.id == OffboardingStep.access_id)
             .where(OffboardingStep.offboarding_id.in_([o.id for o in offboardings]))
             .order_by(OffboardingStep.id)
         )
     ).all()
     by_list: dict[int, list[dict[str, Any]]] = {}
-    for step, who, by in step_rows:
+    for step, who, by, access in step_rows:
         if only_assigned and step.assignee_worker_id != viewer.id:
             continue
+        account, auto = _automatic(step, access, leavers.get(step.offboarding_id), visible=visible)
+        auto = auto if workspace_ready else None
         by_list.setdefault(step.offboarding_id, []).append(
             {
                 "id": step.id,
@@ -463,6 +694,11 @@ async def _shape(
                 "overdue": step.status == OPEN and step.due_at <= now,
                 "assignee": person_chip(who, ranks, visible=visible),
                 "done_by": person_chip(by, ranks, visible=visible) if by is not None else None,
+                "access_id": step.access_id,
+                # «И-5c»: the Google account the step's automatic button acts on,
+                # and which button: «rotate», «suspend», or none.
+                "account": account,
+                "auto": auto,
                 "_open": step.status == OPEN,
                 "_mine": step.assignee_worker_id == viewer.id,
                 "_due": step.due_at,
@@ -479,6 +715,8 @@ async def _shape(
         oldest = min((s["_due"] for s in open_steps), default=None)
         for s in steps:
             s["can_act"] = acting and s["_open"] and (can_act_all or s["_mine"])
+            if not (acting and s["_open"]):
+                s["auto"] = None
             for private in ("_open", "_mine", "_due"):
                 s.pop(private)
         person = people.get(offboarding.worker_id)

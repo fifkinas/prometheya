@@ -5658,6 +5658,9 @@ class SharedAccess(Base):
     )
     # The item's name in the vault — where the secret lives, never the secret.
     vault_item_hint: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The Google account `api_google` rotates («И-5c», f7c2a9d4b815): the
+    # mailbox's own address, required for that rotation and only name@domain.
+    account_address: Mapped[str | None] = mapped_column(String(254), nullable=True)
     last_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(
@@ -5677,6 +5680,14 @@ class SharedAccess(Base):
         CheckConstraint(
             "rotation IN ('api_google', 'manual', 'retrieve')",
             name="ck_shared_accesses_rotation",
+        ),
+        CheckConstraint(
+            "rotation <> 'api_google' OR account_address IS NOT NULL",
+            name="ck_shared_accesses_api_google_address",
+        ),
+        CheckConstraint(
+            r"account_address IS NULL OR account_address ~ '^[^@\s]+@[^@\s]+$'",
+            name="ck_shared_accesses_address_format",
         ),
     )
 
@@ -5818,7 +5829,7 @@ class OffboardingStep(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('sessions', 'badge', 'seat', 'hik', 'access', 'vault', 'drive')",
+            "kind IN ('sessions', 'badge', 'seat', 'hik', 'access', 'vault', 'drive', 'google')",
             name="ck_offboarding_steps_kind",
         ),
         CheckConstraint(

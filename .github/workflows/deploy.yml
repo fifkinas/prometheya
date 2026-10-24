@@ -57,6 +57,15 @@ jobs:
             echo "BACKUP_DATABASE_URL=${{ secrets.BACKUP_DATABASE_URL }}" >> ./Backend/.env
           fi
 
+          # The dedicated Workspace admin the rotation acts as («И-5c»): a user
+          # holding a custom role «Users: Read, Update», never a super admin. The
+          # company domain is read from it. Written only when set, like the two
+          # URLs above: a new line in .env recreates db, backend and bot, and an
+          # empty one would mean the same as none.
+          if [ -n "${{ vars.GOOGLE_WORKSPACE_ADMIN_SUBJECT }}" ]; then
+            echo "GOOGLE_WORKSPACE_ADMIN_SUBJECT=${{ vars.GOOGLE_WORKSPACE_ADMIN_SUBJECT }}" >> ./Backend/.env
+          fi
+
           echo "AUTH_BOT_TOKEN=${{ secrets.AUTH_BOT_TOKEN }}" >> ./Backend/.env
           echo "GOOGLE_DRIVE_FOLDER_ID=${{ secrets.GOOGLE_DRIVE_FOLDER_ID }}" >> ./Backend/.env
           echo "FRONTEND_URL=${{ secrets.FRONTEND_URL }}" >> ./Backend/.env
@@ -219,6 +228,20 @@ jobs:
           if ! grep -q '[^[:space:]]' ./Backend/secrets/service-account.json; then
             rm -f ./Backend/secrets/service-account.json
             echo "GDRIVE_SERVICE_ACCOUNT_JSON порожній — Google Диск працює через token.json"
+          fi
+
+          # The Workspace key («И-5c»): a SEPARATE service account from the Drive
+          # one, so the Drive key never carries user-management power. With the
+          # file and GOOGLE_WORKSPACE_ADMIN_SUBJECT the checklist offers
+          # «Змінити автоматично» / «Призупинити автоматично»; blank, the file is
+          # removed (a deleted secret is a rollback) and every step stays manual.
+          cat << 'EOF' > ./Backend/secrets/workspace.json
+          ${{ secrets.GOOGLE_WORKSPACE_SA_JSON }}
+          EOF
+          chmod 600 ./Backend/secrets/workspace.json
+          if ! grep -q '[^[:space:]]' ./Backend/secrets/workspace.json; then
+            rm -f ./Backend/secrets/workspace.json
+            echo "GOOGLE_WORKSPACE_SA_JSON порожній — кроки офбордингу Google лишаються ручними"
           fi
 
           # credentials.json is NOT written here any more (05.09.2026). Nothing
@@ -432,7 +455,7 @@ jobs:
           # a stale token.json from an old deploy is still a leak.
           for f in /app/.env /app/token.json /app/credentials.json \
                    /app/secrets/token.json /app/secrets/credentials.json \
-                   /app/secrets/service-account.json; do
+                   /app/secrets/service-account.json /app/secrets/workspace.json; do
             if docker run --rm --entrypoint sh "$image" -c "[ -e $f ]" 2>/dev/null; then
               leaked="$leaked $f"
             fi

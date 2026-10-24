@@ -13,6 +13,11 @@ import { validate } from '@/api/validate';
  * item. The routes are behind `manage_accesses` («Директор», «Програміст»)
  * except two a step's assignee uses without it: closing their own step, and
  * reading a person's checklist (filtered to their own steps on the server).
+ *
+ * «И-5c» (24.10.2026): a Workspace access names its Google account, an access
+ * can be edited, and two steps can be closed by Google itself — a shared
+ * mailbox's new password (returned once by `rotate`, never stored or cached
+ * anywhere here) and the leaver's own account suspended.
  */
 
 export const ACCESS_KINDS = ['mailbox', 'service', 'device', 'key', 'site_account'] as const;
@@ -44,6 +49,8 @@ const AccessSchema = z.object({
     rotation: z.enum(ACCESS_ROTATIONS),
     owner: PersonChipSchema,
     vault_item_hint: z.string().nullable(),
+    /** The Google account an `api_google` rotation acts on; required there. */
+    account_address: z.string().nullable(),
     last_rotated_at: z.string().nullable(),
     notes: z.string().nullable(),
     is_active: z.boolean(),
@@ -56,6 +63,8 @@ const RegistrySchema = z.object({
     accesses: z.array(AccessSchema),
     /** Everybody working and visible, for the two pickers, in the server's order. */
     people: z.array(PersonChipSchema),
+    /** Whether the Workspace key is in place, and the company's domain (the admin's). */
+    workspace: z.object({ ready: z.boolean(), domain: z.string().nullable() }),
 });
 export type AccessRegistry = z.infer<typeof RegistrySchema>;
 
@@ -72,6 +81,11 @@ const StepSchema = z.object({
     done_by: PersonChipSchema.nullable(),
     /** The server's answer to «may this reader press the two buttons». */
     can_act: z.boolean(),
+    access_id: z.number().nullable(),
+    /** The Google account the automatic button acts on. */
+    account: z.string().nullable(),
+    /** Which automatic button the server offers: only with the key and the right. */
+    auto: z.enum(['rotate', 'suspend']).nullable(),
 });
 export type OffboardingStep = z.infer<typeof StepSchema>;
 
@@ -94,14 +108,34 @@ const StepResultSchema = z.object({
 });
 export type StepResult = z.infer<typeof StepResultSchema>;
 
+const RotationResultSchema = z.object({
+    password: z.string().min(1),
+    signed_out: z.boolean(),
+    step_closed: z.boolean(),
+    checklist_closed: z.boolean(),
+    last_rotated_at: z.string(),
+});
+export type RotationResult = z.infer<typeof RotationResultSchema>;
+
+const SuspensionResultSchema = z.object({
+    signed_out: z.boolean(),
+    step_closed: z.boolean(),
+    checklist_closed: z.boolean(),
+});
+export type SuspensionResult = z.infer<typeof SuspensionResultSchema>;
+
 export interface NewAccess {
     name: string;
     kind: AccessKind;
     rotation: AccessRotation;
+    account_address: string;
     owner_worker_id: number | null;
     vault_item_hint: string;
     notes: string;
 }
+
+/** «Змінити»: only the fields that differ from the row are sent. */
+export type AccessChanges = Partial<NewAccess>;
 
 interface Envelope {
     status: string;
@@ -117,6 +151,29 @@ export const accessesApi = {
     createAccess: async (body: NewAccess): Promise<number> => {
         const res = await api.post<Envelope>('/api/v1/accesses', body);
         return validate(z.object({ id: z.number() }), res.data, 'accesses POST').id;
+    },
+
+    updateAccess: async (accessId: number, changes: AccessChanges): Promise<string[]> => {
+        const res = await api.patch<Envelope>(`/api/v1/accesses/${accessId}`, changes);
+        return validate(z.object({ changed: z.array(z.string()) }), res.data, 'accesses PATCH')
+            .changed;
+    },
+
+    /**
+     * «Змінити автоматично» from the leaver's step: the new password, this once.
+     * The caller shows it and forgets it; nothing here keeps it.
+     */
+    rotate: async (accessId: number, stepId: number): Promise<RotationResult> => {
+        const res = await api.post<Envelope>(`/api/v1/accesses/${accessId}/rotate`, {
+            step_id: stepId,
+        });
+        return validate(RotationResultSchema, res.data, 'accesses rotate');
+    },
+
+    /** «Призупинити автоматично»: the leaver's own Workspace account, never deleted. */
+    suspend: async (stepId: number): Promise<SuspensionResult> => {
+        const res = await api.post<Envelope>(`/api/v1/accesses/steps/${stepId}/suspend`);
+        return validate(SuspensionResultSchema, res.data, 'accesses suspend');
     },
 
     addHolder: async (accessId: number, workerId: number): Promise<number> => {

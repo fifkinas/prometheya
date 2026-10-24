@@ -11,7 +11,11 @@ holder column for most of its rows). This module keeps that list:
     holders as people chips, and the people the pickers offer;
   * `create_access`, `add_holder`, `close_holder`, `mark_rotated` — the four
     acts of the card (decision 11), each journaled «Доступи» in the plant-wide
-    journal and in the journal of the person it concerns, each committed here.
+    journal and in the journal of the person it concerns, each committed here;
+  * `update_access` — «Змінити» («И-5c»): the name, the kind, how it closes,
+    the Google account, the person responsible, the vault item and the note
+    of an access already in the registry, with the journal line naming what
+    changed.
 
 **Never a secret value** (decision 10). A row holds a name, a kind, how it is
 closed to a leaver, the owner, a hint naming the vault item, dates and notes.
@@ -35,7 +39,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.stealth import HIDDEN_NAME, sees_hidden
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import AdminActionLog, SharedAccess, SharedAccessHolder, Worker
-from services import worker_journal
+from services import worker_journal, workspace_admin
 from services.spec_order import name_sort_key, spec_priority_map, spec_rank, worker_sort_key
 
 # The plant-wide journal's word for every line this module and
@@ -55,6 +59,7 @@ KIND_LABELS = {
 }
 
 NAME_MAX = 120
+ADDRESS_MAX = 254
 HINT_MAX = 200
 NOTES_MAX = 2000
 
@@ -74,6 +79,12 @@ ALREADY_HOLDS = "Ця людина вже тримає цей доступ"
 ALREADY_CLOSED = "Цього тримача вже закрито — оновіть сторінку"
 ACCESS_OFF = "Доступ «{name}» вимкнено — його не дають новим людям"
 RETRIEVE_NOT_ROTATED = "Доступ «{name}» забирають, а не змінюють — пароля в нього немає"
+# The two sentences of `CONSTRAINT_MESSAGES` for f7c2a9d4b815, said before the
+# database would («И-5c»).
+ADDRESS_REQUIRED = "Для автоматичної зміни пароля вкажіть адресу акаунта Google"
+ADDRESS_FORMAT = "Адреса акаунта має вигляд name@domain"
+ADDRESS_TOO_LONG = f"Адреса акаунта — до {ADDRESS_MAX} символів"
+NOTHING_CHANGED = "Нічого не змінено — поля такі самі, як були"
 
 
 def journal_name(person: Worker | None) -> str:
@@ -136,6 +147,19 @@ async def _person(db: AsyncSession, worker_id: int | None, *, viewer: Worker) ->
     if person.archived_at is not None:
         raise ValidationError(PERSON_ARCHIVED.format(name=person.full_name))
     return person
+
+
+def _address(rotation: str, value: str | None) -> str | None:
+    """The Google account as stored: lower-cased name@domain, required for `api_google`."""
+    address = workspace_admin.normalise(value)
+    if address is not None:
+        if len(address) > ADDRESS_MAX:
+            raise ValidationError(ADDRESS_TOO_LONG)
+        if not workspace_admin.ADDRESS.match(address):
+            raise ValidationError(ADDRESS_FORMAT)
+    if rotation == "api_google" and address is None:
+        raise ValidationError(ADDRESS_REQUIRED)
+    return address
 
 
 async def _access(db: AsyncSession, access_id: int) -> SharedAccess:
@@ -225,6 +249,7 @@ async def registry(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
                 "rotation": a.rotation,
                 "owner": person_chip(owners.get(a.owner_worker_id), ranks, visible=visible),
                 "vault_item_hint": a.vault_item_hint,
+                "account_address": a.account_address,
                 "last_rotated_at": _iso(a.last_rotated_at),
                 "notes": a.notes,
                 "is_active": bool(a.is_active),
@@ -234,6 +259,9 @@ async def registry(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
             for a in accesses
         ],
         "people": [person_chip(w, ranks, visible=True) for w in people],
+        # «И-5c»: whether «Змінити автоматично» can work, and the domain the
+        # form's address belongs to. The file's presence only, no network.
+        "workspace": {"ready": workspace_admin.ready(), "domain": workspace_admin.domain()},
     }
 
 
@@ -252,6 +280,7 @@ async def create_access(
     owner_worker_id: int | None,
     vault_item_hint: str | None,
     notes: str | None,
+    account_address: str | None = None,
 ) -> int:
     """«Додати доступ». The name is the natural key: inserted ON CONFLICT DO NOTHING
     (invariant 8), and a name already taken is refused by its own sentence."""
@@ -262,6 +291,7 @@ async def create_access(
         raise ValidationError(BAD_KIND)
     if rotation not in ROTATIONS:
         raise ValidationError(BAD_ROTATION)
+    address = _address(rotation, account_address)
     hint = _clean(vault_item_hint, HINT_MAX, HINT_TOO_LONG)
     text = _clean(notes, NOTES_MAX, NOTES_TOO_LONG)
     owner = await _person(db, owner_worker_id, viewer=actor)
@@ -275,6 +305,7 @@ async def create_access(
                 rotation=rotation,
                 owner_worker_id=owner.id,
                 vault_item_hint=hint,
+                account_address=address,
                 notes=text,
                 is_active=True,
             )
@@ -383,3 +414,114 @@ async def mark_rotated(db: AsyncSession, actor: Worker, access_id: int) -> str:
     )
     await db.commit()
     return to_kyiv(moment).isoformat()
+
+
+ROTATION_LABELS = {
+    "api_google": "через Google Workspace",
+    "manual": "зміною пароля",
+    "retrieve": "забрати",
+}
+
+# The fields «Змінити» may send; anything else in the body is ignored.
+EDITABLE = (
+    "name",
+    "kind",
+    "rotation",
+    "account_address",
+    "owner_worker_id",
+    "vault_item_hint",
+    "notes",
+)
+
+
+async def update_access(
+    db: AsyncSession, actor: Worker, access_id: int, changes: dict[str, Any]
+) -> list[str]:
+    """«Змінити» an access («И-5c»: the edit gap «И-5b» left). Commits.
+
+    `changes` holds only the fields the client sent; each is checked exactly as
+    «Додати доступ» checks it, and the address is checked against the rotation
+    the row will have after the edit. The journal line names every field that
+    changed (never a value that could be a secret — there is none). A new
+    person responsible is told on their own card. Returns the changed fields.
+    """
+    access = await _access(db, access_id)
+    fields = {k: v for k, v in changes.items() if k in EDITABLE}
+
+    name = access.name
+    if "name" in fields:
+        name = _clean(fields["name"], NAME_MAX, NAME_TOO_LONG) or ""
+        if not name:
+            raise ValidationError(NAME_REQUIRED)
+    kind = fields.get("kind", access.kind)
+    if kind not in KINDS:
+        raise ValidationError(BAD_KIND)
+    rotation = fields.get("rotation", access.rotation)
+    if rotation not in ROTATIONS:
+        raise ValidationError(BAD_ROTATION)
+    address = _address(
+        rotation,
+        fields.get("account_address", access.account_address),
+    )
+    hint = (
+        _clean(fields["vault_item_hint"], HINT_MAX, HINT_TOO_LONG)
+        if "vault_item_hint" in fields
+        else access.vault_item_hint
+    )
+    text = _clean(fields["notes"], NOTES_MAX, NOTES_TOO_LONG) if "notes" in fields else access.notes
+    owner: Worker | None = None
+    if "owner_worker_id" in fields and fields["owner_worker_id"] != access.owner_worker_id:
+        owner = await _person(db, fields["owner_worker_id"], viewer=actor)
+
+    said: list[str] = []
+    changed: list[str] = []
+    if name != access.name:
+        said.append(f"назва «{access.name}» → «{name}»")
+        changed.append("name")
+    if kind != access.kind:
+        said.append(f"вид — {KIND_LABELS[kind]}")
+        changed.append("kind")
+    if rotation != access.rotation:
+        said.append(f"закривати — {ROTATION_LABELS[rotation]}")
+        changed.append("rotation")
+    if address != access.account_address:
+        said.append(f"адреса акаунта — {address}" if address else "адресу акаунта прибрано")
+        changed.append("account_address")
+    if owner is not None:
+        said.append(f"відповідальний — {journal_name(owner)}")
+        changed.append("owner_worker_id")
+    if hint != access.vault_item_hint:
+        said.append("запис у сховищі паролів")
+        changed.append("vault_item_hint")
+    if text != access.notes:
+        said.append("примітка")
+        changed.append("notes")
+    if not changed:
+        raise ValidationError(NOTHING_CHANGED)
+
+    old_name = access.name
+    access.name = name
+    access.kind = kind
+    access.rotation = rotation
+    access.account_address = address
+    access.vault_item_hint = hint
+    access.notes = text
+    if owner is not None:
+        access.owner_worker_id = owner.id
+
+    about = owner if owner is not None else await db.get(Worker, access.owner_worker_id)
+    journal(
+        db,
+        actor=actor,
+        about=about,
+        plant=f"Змінено доступ «{old_name}»: {'; '.join(said)}",
+        person=(
+            f"Призначено відповідальною особою за доступ «{name}»"
+            if owner is not None
+            else f"Змінено доступ «{name}», за який відповідає ця людина"
+        ),
+    )
+    # The unique name is the schema's (`uq_shared_accesses_name`): a taken one
+    # comes back through the central handler as «Доступ з такою назвою вже є».
+    await db.commit()
+    return changed

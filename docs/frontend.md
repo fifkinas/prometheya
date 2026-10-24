@@ -956,6 +956,28 @@ passes `canManageAccesses`: the server sends nobody else those lines
 (`director_journal.visible_to`, docs/auth.md), and a tab never names a kind of
 line its reader can never have. `AuditTab.test.tsx` holds both readers.
 
+
+**Workspace rotation («И-5c», 24.10.2026).** «Як закривати» reads «Закривати
+через Google Workspace» for `api_google`, and choosing it brings in the field
+«Адреса акаунта Google» (`type="email"`, the hint names the domain from
+`registry.workspace`, and says when the key is not installed yet); the submit
+waits for it and a manual access sends no address. The registry prints the
+address under the access name. «Змінити» on every row opens the same form
+filled in, sends only the fields that differ (`PATCH`), keeps an archived or
+masked owner unless a new one is chosen, and stays disabled with «Поля такі
+самі, як були» until something changes. A step the server marks `auto` gains
+«Змінити автоматично» or «Призупинити автоматично», each opening a `Modal` that
+says what Google will do before anything is sent. **The new password is shown
+once**: in `RotateDialog`'s state only, in a selectable `output` with
+«Копіювати пароль» (a refused clipboard says to copy by hand) and «Скопіюйте у
+сховище паролів зараз — більше його ніхто не покаже»; the dialog is not
+dismissible by Escape or the backdrop while it is shown, and the checklists are
+re-read only when «Пароль у сховищі — закрити» is pressed. The dialog state lives
+in `OffboardingSteps` above the rows, and `AccessesCard` keeps `OffboardingSteps`
+mounted when the list of open checklists is empty, because the registry's card
+lists open checklists only: a re-read on window focus — the director switching
+to the vault to paste — would otherwise unmount the row and the one copy of the
+password with it. A refusal stays in the dialog as the server's sentence.
 ### Hik-Connect in «Система» and the «Прохід» line
 
 The third card is `HikConnectPanel` («ХК-3», 18.10.2026) over `/api/v1/director/hik/*`

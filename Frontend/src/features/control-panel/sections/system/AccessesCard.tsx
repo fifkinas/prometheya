@@ -6,9 +6,11 @@ import {
     ACCESS_KINDS,
     ACCESS_ROTATIONS,
     accessesApi,
+    type AccessChanges,
     type AccessHolder,
     type AccessKind,
     type AccessRotation,
+    type AccessRegistry,
     type NewAccess,
     type PersonChip,
     type SharedAccess,
@@ -34,6 +36,12 @@ import { compareWorkers } from '@/lib/roles';
  * The four writes each open a dialog that names exactly what will change: a
  * holder row closed stays in the history, and a «пароль змінено» stamp cannot
  * be taken back, so both say so before they are pressed.
+ *
+ * «И-5c»: «Змінити» edits an access and its person responsible with the same
+ * form «Додати доступ» uses, sending only the fields that changed. A Workspace
+ * access («Закривати через Google Workspace») must name its Google account —
+ * the field appears with that choice and the form waits for it — and the
+ * registry prints the address under the name.
  */
 
 const KIND_LABELS: Record<AccessKind, string> = {
@@ -45,13 +53,23 @@ const KIND_LABELS: Record<AccessKind, string> = {
 };
 
 const ROTATION_LABELS: Record<AccessRotation, string> = {
-    api_google: 'Закривати через Google',
+    api_google: 'Закривати через Google Workspace',
     manual: 'Закривати зміною пароля',
     retrieve: 'Закривати — забрати',
 };
 
+/** The same choice as the row prints it, after the kind («Пошта · …»). */
+const ROTATION_ROW: Record<AccessRotation, string> = {
+    api_google: 'закривати через Google Workspace',
+    manual: 'закривати зміною пароля',
+    retrieve: 'закривати — забрати',
+};
+
+type Workspace = AccessRegistry['workspace'];
+
 type Dialog =
     | { kind: 'create' }
+    | { kind: 'edit'; access: SharedAccess }
     | { kind: 'holder'; access: SharedAccess }
     | { kind: 'close'; access: SharedAccess; holder: AccessHolder }
     | { kind: 'rotated'; access: SharedAccess };
@@ -60,6 +78,7 @@ const EMPTY: NewAccess = {
     name: '',
     kind: 'mailbox',
     rotation: 'manual',
+    account_address: '',
     owner_worker_id: null,
     vault_item_hint: '',
     notes: '',
@@ -82,23 +101,135 @@ function ErrorLine({ error }: { error: Error | null }) {
     );
 }
 
-function CreateDialog({ people, onClose }: { people: PersonChip[]; onClose: () => void }) {
+/** The first field a director has not filled yet, said as what to do. */
+function missingField(draft: NewAccess): string | null {
+    if (!draft.name.trim()) return 'Назвіть доступ';
+    if (draft.rotation === 'api_google' && !draft.account_address.trim()) {
+        return 'Вкажіть адресу акаунта Google — без неї пароль не змінити автоматично';
+    }
+    if (draft.owner_worker_id === null) return 'Оберіть відповідального';
+    return null;
+}
+
+function addressHint(workspace: Workspace | undefined): string {
+    if (workspace?.domain && workspace.ready) {
+        return `Акаунт у домені ${workspace.domain}: сайт змінить його пароль, коли тримач піде`;
+    }
+    if (workspace?.domain) {
+        return `Акаунт у домені ${workspace.domain}. Ключ Workspace ще не встановлено — до того крок лишається ручним`;
+    }
+    return 'Ключ Workspace ще не налаштовано — до того крок лишається ручним';
+}
+
+function AccessFields({
+    draft,
+    setDraft,
+    people,
+    workspace,
+}: {
+    draft: NewAccess;
+    setDraft: (update: (d: NewAccess) => NewAccess) => void;
+    people: { value: number; label: string }[];
+    workspace: Workspace | undefined;
+}) {
+    return (
+        <>
+            <Input
+                label="Назва"
+                placeholder="Пошта відділу кадрів"
+                value={draft.name}
+                maxLength={120}
+                onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+            />
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Select
+                    label="Вид"
+                    value={draft.kind}
+                    options={ACCESS_KINDS.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
+                    onChange={(e) =>
+                        setDraft((d) => ({ ...d, kind: e.target.value as AccessKind }))
+                    }
+                />
+                <Select
+                    label="Як закривати, коли людина йде"
+                    value={draft.rotation}
+                    options={ACCESS_ROTATIONS.map((r) => ({
+                        value: r,
+                        label: ROTATION_LABELS[r],
+                    }))}
+                    onChange={(e) =>
+                        setDraft((d) => ({ ...d, rotation: e.target.value as AccessRotation }))
+                    }
+                />
+            </div>
+            {draft.rotation === 'api_google' && (
+                <Input
+                    label="Адреса акаунта Google"
+                    type="email"
+                    autoComplete="off"
+                    placeholder={workspace?.domain ? `sklad@${workspace.domain}` : 'name@domain'}
+                    hint={addressHint(workspace)}
+                    value={draft.account_address}
+                    maxLength={254}
+                    required
+                    onChange={(e) => setDraft((d) => ({ ...d, account_address: e.target.value }))}
+                />
+            )}
+            <Select
+                label="Відповідальний"
+                hint="Йому прийде крок «Змінити пароль», коли тримач піде"
+                placeholder="Оберіть людину"
+                value={draft.owner_worker_id ?? ''}
+                options={people}
+                onChange={(e) =>
+                    setDraft((d) => ({
+                        ...d,
+                        owner_worker_id: e.target.value ? Number(e.target.value) : null,
+                    }))
+                }
+            />
+            <Input
+                label="Запис у сховищі паролів"
+                hint="Назва запису, де лежить пароль, — не сам пароль"
+                value={draft.vault_item_hint}
+                maxLength={200}
+                onChange={(e) => setDraft((d) => ({ ...d, vault_item_hint: e.target.value }))}
+            />
+            <Input
+                label="Примітка"
+                value={draft.notes}
+                maxLength={2000}
+                onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
+            />
+        </>
+    );
+}
+
+/** What «Додати доступ» sends: the address only where it is asked for. */
+function forCreate(draft: NewAccess): NewAccess {
+    return draft.rotation === 'api_google' ? draft : { ...draft, account_address: '' };
+}
+
+function CreateDialog({
+    people,
+    workspace,
+    onClose,
+}: {
+    people: PersonChip[];
+    workspace: Workspace | undefined;
+    onClose: () => void;
+}) {
     const queryClient = useQueryClient();
     const [draft, setDraft] = useState<NewAccess>(EMPTY);
     const create = useMutation({
-        mutationFn: (body: NewAccess) => accessesApi.createAccess(body),
+        mutationFn: (body: NewAccess) => accessesApi.createAccess(forCreate(body)),
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey: accessKeys.all });
             setDraft(EMPTY);
             onClose();
         },
     });
-
-    const missing = !draft.name.trim()
-        ? 'Назвіть доступ'
-        : draft.owner_worker_id === null
-          ? 'Оберіть відповідального'
-          : null;
+    const missing = missingField(draft);
 
     return (
         <Modal
@@ -122,62 +253,131 @@ function CreateDialog({ people, onClose }: { people: PersonChip[]; onClose: () =
             }
         >
             <div className="flex flex-col gap-4">
-                <Input
-                    label="Назва"
-                    placeholder="Пошта відділу кадрів"
-                    value={draft.name}
-                    maxLength={120}
-                    onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
-                />
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <Select
-                        label="Вид"
-                        value={draft.kind}
-                        options={ACCESS_KINDS.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
-                        onChange={(e) =>
-                            setDraft((d) => ({ ...d, kind: e.target.value as AccessKind }))
-                        }
-                    />
-                    <Select
-                        label="Як закривати, коли людина йде"
-                        value={draft.rotation}
-                        options={ACCESS_ROTATIONS.map((r) => ({
-                            value: r,
-                            label: ROTATION_LABELS[r],
-                        }))}
-                        onChange={(e) =>
-                            setDraft((d) => ({ ...d, rotation: e.target.value as AccessRotation }))
-                        }
-                    />
-                </div>
-                <Select
-                    label="Відповідальний"
-                    hint="Йому прийде крок «Змінити пароль», коли тримач піде"
-                    placeholder="Оберіть людину"
-                    value={draft.owner_worker_id ?? ''}
-                    options={pickable(people)}
-                    onChange={(e) =>
-                        setDraft((d) => ({
-                            ...d,
-                            owner_worker_id: e.target.value ? Number(e.target.value) : null,
-                        }))
-                    }
-                />
-                <Input
-                    label="Запис у сховищі паролів"
-                    hint="Назва запису, де лежить пароль, — не сам пароль"
-                    value={draft.vault_item_hint}
-                    maxLength={200}
-                    onChange={(e) => setDraft((d) => ({ ...d, vault_item_hint: e.target.value }))}
-                />
-                <Input
-                    label="Примітка"
-                    value={draft.notes}
-                    maxLength={2000}
-                    onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
+                <AccessFields
+                    draft={draft}
+                    setDraft={setDraft}
+                    people={pickable(people)}
+                    workspace={workspace}
                 />
                 {missing && <p className="m-0 text-sm text-ink-muted">{missing}</p>}
                 <ErrorLine error={create.error} />
+            </div>
+        </Modal>
+    );
+}
+
+function draftOf(access: SharedAccess): NewAccess {
+    return {
+        name: access.name,
+        kind: access.kind,
+        rotation: access.rotation,
+        account_address: access.account_address ?? '',
+        owner_worker_id: access.owner.id,
+        vault_item_hint: access.vault_item_hint ?? '',
+        notes: access.notes ?? '',
+    };
+}
+
+/**
+ * The fields that differ from the row, trimmed as the server will store them.
+ * The owner is sent only when it changed: an archived or masked owner is not
+ * in the picker, and resending them would be refused for a field nobody
+ * touched. Leaving Workspace clears the address, so the row cannot keep an
+ * account it no longer acts on.
+ */
+function changesOf(access: SharedAccess, draft: NewAccess): AccessChanges {
+    const before = draftOf(access);
+    const after: NewAccess = {
+        ...draft,
+        account_address: draft.rotation === 'api_google' ? draft.account_address.trim() : '',
+    };
+    const changes: AccessChanges = {};
+    if (after.name.trim() !== before.name) changes.name = after.name;
+    if (after.kind !== before.kind) changes.kind = after.kind;
+    if (after.rotation !== before.rotation) changes.rotation = after.rotation;
+    if (after.account_address.toLowerCase() !== before.account_address) {
+        changes.account_address = after.account_address;
+    }
+    if (after.owner_worker_id !== null && after.owner_worker_id !== before.owner_worker_id) {
+        changes.owner_worker_id = after.owner_worker_id;
+    }
+    if (after.vault_item_hint.trim() !== before.vault_item_hint) {
+        changes.vault_item_hint = after.vault_item_hint;
+    }
+    if (after.notes.trim() !== before.notes) changes.notes = after.notes;
+    return changes;
+}
+
+function EditDialog({
+    access,
+    people,
+    workspace,
+    onClose,
+}: {
+    access: SharedAccess;
+    people: PersonChip[];
+    workspace: Workspace | undefined;
+    onClose: () => void;
+}) {
+    const queryClient = useQueryClient();
+    const [draft, setDraft] = useState<NewAccess>(() => draftOf(access));
+    const save = useMutation({
+        mutationFn: (changes: AccessChanges) => accessesApi.updateAccess(access.id, changes),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: accessKeys.all });
+            onClose();
+        },
+    });
+    const options = pickable(people);
+    // The current owner may be archived or masked: name them, keep the choice open.
+    const ownerListed = options.some((o) => o.value === access.owner.id);
+    const changes = changesOf(access, draft);
+    const missing = missingField(
+        draft.owner_worker_id === null && !ownerListed
+            ? { ...draft, owner_worker_id: access.owner.id ?? -1 }
+            : draft,
+    );
+    const nothing = Object.keys(changes).length === 0;
+
+    return (
+        <Modal
+            isOpen
+            onClose={onClose}
+            title={`Змінити доступ: ${access.name}`}
+            description="Зміни потраплять у журнал «Доступи». Пароля тут немає і не буде."
+            footer={
+                <>
+                    <Button variant="ghost" onClick={onClose} disabled={save.isPending}>
+                        Скасувати
+                    </Button>
+                    <Button
+                        disabled={missing !== null || nothing}
+                        isLoading={save.isPending}
+                        onClick={() => save.mutate(changes)}
+                    >
+                        Зберегти зміни
+                    </Button>
+                </>
+            }
+        >
+            <div className="flex flex-col gap-4">
+                <AccessFields
+                    draft={draft}
+                    setDraft={setDraft}
+                    people={options}
+                    workspace={workspace}
+                />
+                {!ownerListed && (
+                    <p className="m-0 text-sm text-ink-muted">
+                        Зараз відповідає {access.owner.full_name} — цієї людини немає серед
+                        працюючих. Оберіть нового відповідального або лишіть як є.
+                    </p>
+                )}
+                {missing && <p className="m-0 text-sm text-ink-muted">{missing}</p>}
+                {!missing && nothing && (
+                    <p className="m-0 text-sm text-ink-muted">Поля такі самі, як були</p>
+                )}
+                <ErrorLine error={save.error} />
             </div>
         </Modal>
     );
@@ -340,7 +540,7 @@ function AccessRow({ access, open }: { access: SharedAccess; open: (d: Dialog) =
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="text-sm font-semibold text-ink">{access.name}</span>
                 <span className="text-xs text-ink-muted">
-                    {KIND_LABELS[access.kind]} · {ROTATION_LABELS[access.rotation].toLowerCase()}
+                    {KIND_LABELS[access.kind]} · {ROTATION_ROW[access.rotation]}
                 </span>
                 {!access.is_active && (
                     <Badge tone="neutral" size="sm">
@@ -348,6 +548,11 @@ function AccessRow({ access, open }: { access: SharedAccess; open: (d: Dialog) =
                     </Badge>
                 )}
             </div>
+            {access.account_address && (
+                <p className="m-0 -mt-1 text-sm text-ink-muted break-all">
+                    {access.account_address}
+                </p>
+            )}
             <dl className="m-0 grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
                 <div className="min-w-0">
                     <dt className="text-xs text-ink-subtle">Відповідає</dt>
@@ -396,8 +601,15 @@ function AccessRow({ access, open }: { access: SharedAccess; open: (d: Dialog) =
                     </span>
                 ))}
             </div>
-            {access.is_active && (
-                <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
+                <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => open({ kind: 'edit', access })}
+                >
+                    Змінити
+                </Button>
+                {access.is_active && (
                     <Button
                         size="sm"
                         variant="secondary"
@@ -405,17 +617,17 @@ function AccessRow({ access, open }: { access: SharedAccess; open: (d: Dialog) =
                     >
                         Додати тримача
                     </Button>
-                    {access.rotation !== 'retrieve' && (
-                        <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => open({ kind: 'rotated', access })}
-                        >
-                            Відмічено: пароль змінено
-                        </Button>
-                    )}
-                </div>
-            )}
+                )}
+                {access.is_active && access.rotation !== 'retrieve' && (
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => open({ kind: 'rotated', access })}
+                    >
+                        Відмічено: пароль змінено
+                    </Button>
+                )}
+            </div>
         </li>
     );
 }
@@ -431,6 +643,7 @@ export default function AccessesCard() {
         queryFn: accessesApi.getChecklists,
     });
     const people = registry.data?.people ?? [];
+    const workspace = registry.data?.workspace;
     const closeDialog = () => setDialog(null);
 
     return (
@@ -471,7 +684,8 @@ export default function AccessesCard() {
                             або вона не проходить стажування.
                         </p>
                     )}
-                    {checklists.data && checklists.data.length > 0 && (
+                    {/* Mounted even when empty: a password dialog outlives its list's closing. */}
+                    {checklists.data && (
                         <OffboardingSteps checklists={checklists.data} showPerson />
                     )}
                 </section>
@@ -503,7 +717,17 @@ export default function AccessesCard() {
                 </section>
             </div>
 
-            {dialog?.kind === 'create' && <CreateDialog people={people} onClose={closeDialog} />}
+            {dialog?.kind === 'create' && (
+                <CreateDialog people={people} workspace={workspace} onClose={closeDialog} />
+            )}
+            {dialog?.kind === 'edit' && (
+                <EditDialog
+                    access={dialog.access}
+                    people={people}
+                    workspace={workspace}
+                    onClose={closeDialog}
+                />
+            )}
             {dialog?.kind === 'holder' && (
                 <HolderDialog access={dialog.access} people={people} onClose={closeDialog} />
             )}

@@ -1181,6 +1181,44 @@ included. Holders and owners on the card are people, resolved through the
 viewer-aware helper, so a stealth account is masked below the stealth gate
 exactly as in the warehouse rows («Ж-4a»). `tests/test_accesses.py`.
 
+**Workspace rotation («И-5c», 24.10.2026).** With a Workspace key the checklist
+closes two kinds of step through Google itself, from `services/workspace_admin.py`
+and behind `MANAGE_ACCESSES` only (an assignee without the right keeps the two
+manual buttons). The key is a **separate** service account from the Drive one —
+`Backend/secrets/workspace.json` from the secret `GOOGLE_WORKSPACE_SA_JSON` — so
+the Drive key never carries user-management power; it acts through domain-wide
+delegation with two scopes (`admin.directory.user`,
+`admin.directory.user.security`) as `GOOGLE_WORKSPACE_ADMIN_SUBJECT`, a dedicated
+admin holding a custom role «Users: Read, Update» and nothing else, never a
+super admin. The company domain is read from that address. A shared mailbox
+whose access is `api_google` names its account (`shared_accesses.account_address`,
+required there by `ck_shared_accesses_api_google_address`), and its step offers
+«Змінити автоматично»: `POST /accesses/{id}/rotate` with the step's id generates
+a 20-character password, `users.update(password, changePasswordAtNextLogin=False)`,
+then `users.signOut`, sets `last_rotated_at`, closes the step «змінено
+автоматично» and the leaver's holder row, journals «Пароль акаунта {address}
+змінено автоматично», and returns the password in that one response
+(`Cache-Control: no-store`) — it is never written to the database, the journal or
+a log, and a second press is refused because the step is closed. A sign-out
+Google refuses still returns the password but leaves the step open, saying so.
+Archiving a person whose `email` is in the domain adds the step «Призупинити
+акаунт Google: {email}» (kind `google`, assigned to whoever archived, due in 24
+hours); `POST /accesses/steps/{id}/suspend` sets `suspended=True` and signs out —
+suspended, never deleted — and `/restore` never unsuspends: the cancelled list
+says the account is still suspended, and the owner re-enables it in the console.
+Before any write the target is read back: the subject itself, worker 1's address
+and any `isAdmin` or `isDelegatedAdmin` account are refused («цей акаунт не
+змінюється автоматично»), as is an address outside the domain. Every refusal is
+a typed 409 (`WorkspaceRefusalError`, codes `workspace_no_key`, `forbidden`,
+`not_found`, `protected`, `outside_domain`, `bad_address`, `quarantine`,
+`failed`) whose sentence names the cause; with `QUARANTINE` set nothing calls
+Google. Without the file or the variable `workspace_admin.ready()` is false, the
+steps carry no `auto`, and everything stays manual exactly as in «И-5b».
+`PATCH /accesses/{id}` («И-5c») edits an access and its responsible person —
+only the fields sent, a 422 when nothing differs — with one journal line naming
+what changed. `tests/test_workspace_admin.py`; the `no_outbound_workspace`
+autouse guard keeps every test off Google.
+
 **A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
 two rights above decide which sections a person *may* open; the list decides
 which of those a bundle's panel *draws*. NULL is «every section the rights

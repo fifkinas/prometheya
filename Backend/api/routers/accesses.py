@@ -10,12 +10,19 @@ plant's keys), with two exceptions that decision 6 names:
     it opens; a holder of the right reads the checklist whole, anybody else
     only the steps assigned to them (an empty list when none).
 
+«И-5c» adds three doors, all behind MANAGE_ACCESSES: `PATCH /{id}` (the edit
+«И-5b» left out), `POST /{id}/rotate` (a Workspace mailbox's new password,
+from its offboarding step, returned in that one response with
+`Cache-Control: no-store` and never again) and `POST /steps/{id}/suspend`
+(the leaver's own Workspace account).
+
 The work and the commits are the services' (`services/shared_accesses.py`,
-`services/offboarding.py`); this file only opens the doors. Every write is
-journaled «Доступи» there, in the plant-wide journal and the person's own.
+`services/offboarding.py`, Google in `services/workspace_admin.py`); this file
+only opens the doors. Every write is journaled «Доступи» there, in the
+plant-wide journal and the person's own.
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -38,6 +45,25 @@ class AccessBody(BaseModel):
     owner_worker_id: int | None = None
     vault_item_hint: str | None = None
     notes: str | None = None
+    account_address: str | None = None
+
+
+class AccessPatch(BaseModel):
+    """«Змінити»: only the fields sent are changed (`model_fields_set`)."""
+
+    name: str | None = None
+    kind: str | None = None
+    rotation: str | None = None
+    account_address: str | None = None
+    owner_worker_id: int | None = None
+    vault_item_hint: str | None = None
+    notes: str | None = None
+
+
+class RotateBody(BaseModel):
+    """The offboarding step the rotation closes: it runs only from a step."""
+
+    step_id: int
 
 
 class HolderBody(BaseModel):
@@ -73,8 +99,47 @@ async def create_access(
         owner_worker_id=body.owner_worker_id,
         vault_item_hint=body.vault_item_hint,
         notes=body.notes,
+        account_address=body.account_address,
     )
     return {"status": "success", "data": {"id": new_id}}
+
+
+@router.patch("/{access_id}")
+async def update_access(
+    access_id: int,
+    body: AccessPatch,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_manage),
+) -> dict:
+    """«Змінити» — name, kind, rotation, address, owner, vault item, note."""
+    changes = {name: getattr(body, name) for name in body.model_fields_set}
+    changed = await shared_accesses.update_access(db, current_user, access_id, changes)
+    return {"status": "success", "data": {"changed": changed}}
+
+
+@router.post("/{access_id}/rotate")
+async def rotate_access(
+    access_id: int,
+    body: RotateBody,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_manage),
+) -> dict:
+    """«Змінити автоматично» — the new password, this once, and never cached."""
+    response.headers["Cache-Control"] = "no-store"
+    data = await offboarding.rotate_access(db, current_user, access_id, body.step_id)
+    return {"status": "success", "data": data}
+
+
+@router.post("/steps/{step_id}/suspend")
+async def suspend_leaver(
+    step_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(_may_manage),
+) -> dict:
+    """«Призупинити автоматично» — the leaver's own Workspace account, never deleted."""
+    data = await offboarding.suspend_leaver(db, current_user, step_id)
+    return {"status": "success", "data": data}
 
 
 @router.post("/{access_id}/holders")
