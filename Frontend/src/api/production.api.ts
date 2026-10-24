@@ -654,6 +654,17 @@ export const HallDocumentSchema = z.object({
 });
 export type HallDocument = z.infer<typeof HallDocumentSchema>;
 
+/** What «Створити всі заготовки» did («Я-7»): rows made switched off, rows linked, codes skipped. */
+export const HallMintSchema = z.object({
+    created: z.number().int(),
+    linked: z.number().int(),
+    skipped: z.array(z.string()),
+});
+export type HallMint = z.infer<typeof HallMintSchema>;
+
+export const HallMintedSchema = HallDocumentSchema.extend({ minted: HallMintSchema });
+export type HallMinted = z.infer<typeof HallMintedSchema>;
+
 /**
  * The machines a table may be pointed at, and the one that prints without a pointer.
  *
@@ -1668,6 +1679,16 @@ export const productionApi = {
             replace ? { replace: true, version: replace.version } : undefined,
         );
         return validate(HallDocumentSchema, res.data, 'production/hall/seed');
+    },
+
+    /**
+     * «Створити всі заготовки» («Я-7»): every table still on paper on the saved
+     * scheme becomes a row, switched off. Names the version it was pressed
+     * over; an older one comes back as a 409 with `code` `stale_version`.
+     */
+    mintPaperTables: async (version: number): Promise<HallMinted> => {
+        const res = await api.post<Envelope>(`${BASE}/hall/mint-paper`, { version });
+        return validate(HallMintedSchema, res.data, 'production/hall/mint-paper');
     },
 
     getSettings: async (): Promise<ProductionSettings> => {

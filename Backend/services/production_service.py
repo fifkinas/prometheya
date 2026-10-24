@@ -3629,6 +3629,24 @@ def _clean_kind(value: str | None) -> str | None:
     return kind
 
 
+def clean_workplace(code: str, station_kind: str | None, label_uk: str) -> dict[str, Any]:
+    """A new table's code, stage and name by the one rule every door obeys.
+
+    «Створити стіл» and «Створити всі заготовки» («Я-7») both pass through
+    here, so a code the panel refuses is refused on the scheme too. The code
+    is lower-cased: it travels in a URL nobody types. Raises `ValidationError`
+    with the sentence the person reads.
+    """
+    clean_code = (code or "").strip().lower()
+    if not _WORKPLACE_CODE_RE.fullmatch(clean_code):
+        raise ValidationError(WORKPLACE_CODE_RULE)
+    return {
+        "code": clean_code,
+        "station_kind": _clean_kind(station_kind),
+        "label_uk": _clean_label(label_uk),
+    }
+
+
 async def list_workplaces(db: AsyncSession) -> list[dict[str, Any]]:
     """Every table in sheet order, with whoever holds it and what it prints on."""
     workplaces = (
@@ -3781,14 +3799,11 @@ async def create_workplace(
     display_order: int | None = None,
     allowed_posts: list[str] | None = None,
 ) -> dict[str, Any]:
-    """A new table. The code is lower-cased: it travels in a URL nobody types."""
-    clean_code = (code or "").strip().lower()
-    if not _WORKPLACE_CODE_RE.fullmatch(clean_code):
-        raise ValidationError(WORKPLACE_CODE_RULE)
+    """A new table, switched on. The fields obey `clean_workplace`."""
+    fields = clean_workplace(code, station_kind, label_uk)
+    clean_code = fields["code"]
     workplace = Workplace(
-        code=clean_code,
-        station_kind=_clean_kind(station_kind),
-        label_uk=_clean_label(label_uk),
+        **fields,
         is_active=True,
         display_order=display_order if display_order is not None else 9999,
         allowed_posts=await _clean_posts(db, allowed_posts),
