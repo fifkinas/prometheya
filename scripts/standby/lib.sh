@@ -79,6 +79,10 @@ VAULT_KEY_FILE="/etc/prometheya-standby/vault_backup.key"
 # like SSH's known_hosts): a copy signed by any other key is refused until the
 # owner replaces this file by hand (install.md, «Закріплений ключ підпису»).
 VAULT_SIGN_PUB="$HERE/vault_sign.pub"
+# The nightly report says when the newest copy of the vault this box restored
+# is older than this («И-5a-fix-2b»): a signature proves who made a copy, not
+# that copies are still being made.
+VAULT_STALE_DAYS=2
 # The two judges and the vault's opener run on the host's python: the backend
 # image is the primary's.
 PYTHON="$(command -v python3 || command -v python || true)"
@@ -113,6 +117,15 @@ BUNDLE_MAX_MB=64
 # Set (to the reason) when nothing may go out through the pulled bot token --
 # failover.sh --break-in. Not a standby.conf setting.
 TELL_OFF=""
+# The stamp of the last vault copy this box restored («И-5a-fix-2b»), beside
+# the pinned signing key and as plain as it: a copy whose stamp is not newer is
+# refused, so a primary that was taken over cannot hand back an older copy it
+# once signed. Not a standby.conf setting.
+VAULT_LAST_STAMP="$(dirname "$VAULT_SIGN_PUB")/vault_last_stamp"
+# 1 under rehearse.sh / failover.sh --older-ok: a copy that is not newer is
+# restored on purpose, said in the log, and the stamp is left as it was. Not a
+# standby.conf setting.
+VAULT_OLDER_OK=0
 
 mkdir -p "$PULLS" "$STATE" "$LOGS" "$RUN" "$STACKS"
 # The copies, the bundles (.env, the Drive keys, the TLS key), the stack that
@@ -540,8 +553,12 @@ restore_certificate() {
 # volume, the way the certificate goes. The copy arrives SEALED to this box's
 # public key (vault-data.enc, beside vault-meta.json): it is held to its meta's
 # sha256 first, then its signature (vault-data.sig) to the sidecar's signing
-# key this box pinned the first time (VAULT_SIGN_PUB; TOFU, «И-5a-fix-2»), and
-# only then opened with VAULT_KEY_FILE -- by this box's own python3 and the
+# key this box pinned the first time (VAULT_SIGN_PUB; TOFU, «И-5a-fix-2»), the
+# name the signature holds is bound to the meta's core file and its stamp held
+# against the last copy restored here, never older (VAULT_LAST_STAMP,
+# «И-5a-fix-2b» -- the signature alone would let a primary that was taken over
+# replay an older copy it once signed), and only then is it opened with
+# VAULT_KEY_FILE -- by this box's own python3 and the
 # vault_seal.py beside these scripts, a byte-identical copy of the backend's
 # core/vault_seal.py. Never in a container: every image here is the primary's,
 # and running the primary's code with this box's key in reach would hand the
@@ -562,6 +579,43 @@ restore_certificate() {
 # the primary cannot give, since it cannot open its own copies. A refused copy
 # stops the step before the volume is touched -- the box's previous vault
 # stays as it was.
+# A vault copy's stamp as the sidecar writes it: YYYYMMDD-HHMM for a night,
+# YYYYMMDD-HHMMSS for the bundle's on-demand copy (services/vault_backup.py).
+vault_stamp_valid() {
+    [[ "$1" =~ ^[0-9]{8}-[0-9]{4}([0-9]{2})?$ ]]
+}
+
+# The same stamp with seconds, so a night's and an on-demand copy's compare
+# in byte order (LC_ALL=C): 20261024-0220 is 20261024-022000.
+stamp_seconds() {
+    if [ "${#1}" = 13 ]; then printf '%s00\n' "$1"; else printf '%s\n' "$1"; fi
+}
+
+# The nightly report's warning («И-5a-fix-2b»), or nothing: freshness is the
+# one thing a signature cannot prove, and a primary that was taken over can
+# simply stop making copies -- the bundle then comes without the vault and
+# every check above stays quiet. Measured on the newest copy this box restored
+# (VAULT_LAST_STAMP); before the first restore there is nothing to measure.
+# The stamp is Kyiv time on any box; STANDBY_NOW stands in for the clock in
+# the tests, as it does for the retention.
+vault_stale_words() {
+    local last full then_s now_s age
+    if [ ! -f "$VAULT_LAST_STAMP" ]; then return 0; fi
+    last="$(tr -d '\r\n' < "$VAULT_LAST_STAMP")"
+    if ! vault_stamp_valid "$last"; then
+        echo "файл $VAULT_LAST_STAMP пошкоджено («${last:0:40}») — у ньому один рядок на кшталт 20261024-110509; виправте його або видаліть (install.md, «Закріплений ключ підпису»)" >&2
+        return 1
+    fi
+    full="$(stamp_seconds "$last")"
+    then_s="$(TZ=Europe/Kyiv date -d "${full:0:4}-${full:4:2}-${full:6:2} ${full:9:2}:${full:11:2}:${full:13:2}" +%s)"
+    now_s="$(TZ=Europe/Kyiv date -d "${STANDBY_NOW:-now}" +%s)"
+    age=$((now_s - then_s))
+    if [ "$age" -gt $((VAULT_STALE_DAYS * 86400)) ]; then
+        printf 'Найновішій копії сховища %s дн. — обробник копій на основному сервері міг зупинитися\n' \
+            "$((age / 86400))"
+    fi
+}
+
 # Everything of the bundle's vault copy, gone: a refused copy leaves nothing behind.
 vault_drop() {
     rm -f "$STACK/vault-data.enc" "$STACK/vault-meta.json" "$STACK/vault-data.sig" \
@@ -580,7 +634,7 @@ restore_vault() {
     # set -e is off, and a half-done restore must not go on to the next line.
     local verdict="$RUN/vault.verdict" opened="$RUN/vault-data.tar"
     local rebuilt="$RUN/vault-data.rebuilt.tar" status=0 counted signed pub fingerprint
-    local first_sight=0
+    local first_sight=0 stamp last refusal advance=1
     judge_python || { vault_drop; return 1; }
     if [ ! -f "$meta" ]; then
         vault_drop
@@ -637,6 +691,37 @@ restore_vault() {
         return 1
     fi
     signed="$(cat "$verdict")"
+    # The signed name, bound to the meta («И-5a-fix-2b»): exactly the meta's
+    # core file, of the one shape the sidecar writes. The checker prints the
+    # stamp in it.
+    "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault-name "$signed" "$(hp "$meta")" \
+        > "$verdict" || status=$?
+    if [ "$status" != 0 ]; then
+        refusal="$(head -n 1 "$verdict")"
+        vault_drop
+        echo "${refusal:-назву підписаної копії сховища не звірено з описом (код $status)} — том не змінено" >&2
+        return 1
+    fi
+    stamp="$(cat "$verdict")"
+    # Never older («И-5a-fix-2b»): the stamp against the last copy restored
+    # here. A missing file is this box's first copy, and any copy is accepted.
+    if [ -f "$VAULT_LAST_STAMP" ]; then
+        last="$(tr -d '\r\n' < "$VAULT_LAST_STAMP")" || last=""
+        if ! vault_stamp_valid "$last"; then
+            vault_drop
+            echo "файл $VAULT_LAST_STAMP пошкоджено («${last:0:40}») — у ньому один рядок на кшталт 20261024-110509; виправте його або видаліть (install.md, «Закріплений ключ підпису»), том не змінено" >&2
+            return 1
+        fi
+        if [[ ! "$(stamp_seconds "$stamp")" > "$(stamp_seconds "$last")" ]]; then
+            if [ "$VAULT_OLDER_OK" != 1 ]; then
+                vault_drop
+                echo "копія сховища паролів $stamp не новіша за останню відновлену $last ($VAULT_LAST_STAMP) — старішу копію відновлюють лише навмисно, з --older-ok; том не змінено" >&2
+                return 1
+            fi
+            advance=0
+            log "  УВАГА: навмисно (--older-ok) відновлюю копію сховища паролів $stamp, НЕ НОВІШУ за останню відновлену $last; $VAULT_LAST_STAMP лишається $last"
+        fi
+    fi
     "$PYTHON" "$(hp "$HERE/vault_seal.py")" fingerprint "$(hp "$pub")" > "$verdict" || status=$?
     if [ "$status" != 0 ]; then
         vault_drop
@@ -693,6 +778,14 @@ restore_vault() {
     rm -f "$rebuilt"
     log "  $counted"
     log "  сховище паролів відновлено в том $volume"
+    # Only now, and through a temp file and a rename: a restore that stopped
+    # half way never moves the stamp.
+    if [ "$advance" = 1 ]; then
+        printf '%s\n' "$stamp" > "$VAULT_LAST_STAMP.partial" || return 1
+        chmod 644 "$VAULT_LAST_STAMP.partial" || return 1
+        mv -f "$VAULT_LAST_STAMP.partial" "$VAULT_LAST_STAMP" || return 1
+        log "  остання відновлена копія сховища: $stamp ($VAULT_LAST_STAMP)"
+    fi
 }
 
 # Every image the named services run, present on this box; a digest-pinned

@@ -14,6 +14,7 @@ setgid or sticky bit, and the archive is no bigger than a bundle can be.
     python3 check_bundle.py --vault-sealed vault-data.enc vault-meta.json
     python3 check_bundle.py --vault vault-data.tar [REBUILT.tar]
     python3 check_bundle.py --vault-counts REBUILT.tar vault-meta.json
+    python3 check_bundle.py --vault-name SIGNED_NAME vault-meta.json
 
 The password vault's copy («И-5a», «В-32») travels in the bundle SEALED to
 this box's public key (`vault-data.enc`, made by the primary's `vault_backup`
@@ -29,7 +30,11 @@ the users and items in the rebuilt copy's database with this python's own
 sqlite3 and holds them to the meta: the restore proof the primary cannot give,
 because it cannot open its own copies. The copy's signature
 (`vault-data.sig`, against the pinned `vault_sign.pub`) is not checked here
-but by `vault_seal.py verify` («И-5a-fix-2»), which needs `cryptography`.
+but by `vault_seal.py verify` («И-5a-fix-2»), which needs `cryptography`. The
+fifth form takes the name that signature holds and binds it to the meta
+(«И-5a-fix-2b»): it must be the meta's core file exactly, of the one shape the
+sidecar writes, and its stamp is printed for lib.sh to hold against the last
+copy this box restored.
 
 Standard library only, run by the host's python -- never by an image the
 primary built. Exit 0: the bundle may be unpacked. Exit 1: one Ukrainian line
@@ -46,6 +51,7 @@ import sqlite3
 import sys
 import tarfile
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 PREFIX = "пакет з основного: "
@@ -272,6 +278,58 @@ def check_vault_sealed(sealed: str, meta_path: str) -> list[str]:
     return []
 
 
+# The one name a vault copy's core file has, and the two stamps it can carry:
+# services/vault_backup.py's COPY_NAME, NIGHTLY_STAMP and ON_DEMAND_STAMP (a
+# test holds them equal). The bundle's copy is an on-demand one, with seconds.
+NIGHTLY_STAMP = "%Y%m%d-%H%M"
+ON_DEMAND_STAMP = "%Y%m%d-%H%M%S"
+VAULT_CORE_NAME = re.compile(r"vault_(\d{8}-\d{4}(?:\d{2})?)\.core\.enc", re.ASCII)
+
+
+def _shown(text: str) -> str:
+    """A name from the primary's meta, safe for one log line: nothing but a file name's letters."""
+    return re.sub(r"[^A-Za-z0-9_.-]", "?", text[:80])
+
+
+def vault_signed_stamp(signed: str, meta_path: str) -> tuple[list[str], str]:
+    """(refusals, the copy's stamp): the name the signature holds, bound to the meta.
+
+    `vault_seal.py verify` proves the copy was signed by the pinned key and
+    under which name, but the meta beside it is the primary's own text: a
+    primary that was taken over could hand an older copy, validly signed,
+    with a meta that names it -- or a newer meta beside an older copy
+    («И-5a-fix-2b»). So the signed name must be the meta's core file exactly
+    and of the one shape the sidecar writes; the stamp in it is what lib.sh
+    holds against the last copy this box restored (vault_last_stamp).
+    """
+    try:
+        meta = _vault_meta(meta_path)
+    except (OSError, ValueError) as error:
+        return [f"сховище паролів: опис копії не прочитано — {error}"], ""
+    copies = meta.get("copies")
+    core = copies.get("core") if isinstance(copies, dict) else None
+    named = core.get("file") if isinstance(core, dict) else None
+    if not isinstance(named, str) or not named:
+        return ["сховище паролів: в описі копії немає назви файла копії"], ""
+    if named != signed:
+        return [
+            f"сховище паролів: підпис належить копії {_shown(signed)}, "
+            f"а опис веде до {_shown(named)}"
+        ], ""
+    match = VAULT_CORE_NAME.fullmatch(signed)
+    if match is None:
+        return [
+            f"сховище паролів: назва копії {_shown(signed)} — не vault_<час>.core.enc, "
+            "такої обробник копій не пише"
+        ], ""
+    stamp = match.group(1)
+    try:
+        datetime.strptime(stamp, ON_DEMAND_STAMP if len(stamp) == 15 else NIGHTLY_STAMP)
+    except ValueError:
+        return [f"сховище паролів: у назві копії {_shown(signed)} неможливий час"], ""
+    return [], stamp
+
+
 def vault_counts(
     rebuilt: str, meta_path: str, *, budget: int = VAULT_SQLITE_BUDGET
 ) -> tuple[list[str], str]:
@@ -320,7 +378,9 @@ def vault_counts(
             connection.execute("PRAGMA trusted_schema=OFF")
             schema = connection.execute("SELECT type, name FROM sqlite_master").fetchall()
             kinds = {name: kind for kind, name in schema if name in VAULT_TABLES}
-            strangers = sorted(f"{kind} {name}" for kind, name in schema if kind in ("view", "trigger"))
+            strangers = sorted(
+                f"{kind} {name}" for kind, name in schema if kind in ("view", "trigger")
+            )
             if strangers:
                 return [f"сховище паролів: у базі копії чуже — {', '.join(strangers)}"], ""
             for table in VAULT_TABLES:
@@ -359,17 +419,20 @@ def main(argv: list[str] | None = None) -> int:
     vault = len(args) in (2, 3) and args[0] == "--vault"
     sealed = len(args) == 3 and args[0] == "--vault-sealed"
     counts = len(args) == 3 and args[0] == "--vault-counts"
-    if len(args) != 1 and not (vault or sealed or counts):
+    named = len(args) == 3 and args[0] == "--vault-name"
+    if len(args) != 1 and not (vault or sealed or counts or named):
         print(
             "використання: check_bundle.py BUNDLE.tar | --vault-sealed vault-data.enc "
             "vault-meta.json | --vault vault-data.tar [REBUILT.tar] | --vault-counts "
-            "REBUILT.tar vault-meta.json",
+            "REBUILT.tar vault-meta.json | --vault-name ПІДПИСАНА_НАЗВА vault-meta.json",
             file=sys.stderr,
         )
         return 2
     line = ""
     try:
-        if sealed:
+        if named:
+            refusals, line = vault_signed_stamp(args[1], args[2])
+        elif sealed:
             refusals = check_vault_sealed(args[1], args[2])
         elif counts:
             refusals, line = vault_counts(args[1], args[2])

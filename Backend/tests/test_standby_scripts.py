@@ -42,13 +42,15 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from core import vault_seal
-from services import backup_job
+from core.timeutils import KYIV_TZ
+from services import backup_job, vault_backup
 
 ROOT = Path(__file__).resolve().parents[2]
 STANDBY = ROOT / "scripts" / "standby"
@@ -191,6 +193,8 @@ class Box:
             f'VAULT_SIGN_PUB="{_bash_path(tmp_path / "vault_sign.pub")}"\n'
         )
         self.sign_pub = tmp_path / "vault_sign.pub"
+        # «И-5a-fix-2b»: lib.sh keeps it beside the pinned key.
+        self.last_stamp = tmp_path / "vault_last_stamp"
 
     def _stubs(self, *stubs: tuple[str, str]) -> None:
         for name, body in stubs:
@@ -1004,8 +1008,14 @@ def _vault_db() -> bytes:
         return path.read_bytes()
 
 
-def _vault_meta(sealed: bytes, *, users: int = VAULT_USERS, items: int = VAULT_ITEMS) -> dict:
-    """The meta the sidecar writes beside a sealed copy («В-32»)."""
+def _vault_meta(
+    sealed: bytes,
+    *,
+    users: int = VAULT_USERS,
+    items: int = VAULT_ITEMS,
+    file: str = VAULT_COPY_NAME,
+) -> dict:
+    """The meta the sidecar writes beside a sealed copy («В-32»); `file` is its core copy."""
     return {
         "stamp": "20261024-110509",
         "sealed_at": "2026-10-24T11:05:09+03:00",
@@ -1014,7 +1024,7 @@ def _vault_meta(sealed: bytes, *, users: int = VAULT_USERS, items: int = VAULT_I
         "items": items,
         "copies": {
             "core": {
-                "file": VAULT_COPY_NAME,
+                "file": file,
                 "sha256": hashlib.sha256(sealed).hexdigest(),
             }
         },
@@ -1070,11 +1080,14 @@ def _vault_files(
     items: int = VAULT_ITEMS,
     signer: Ed25519PrivateKey | None = None,
     sig: bool = True,
+    name: str = VAULT_COPY_NAME,
 ) -> dict[str, bytes]:
     """The bundle's vault members as serve.sh writes them.
 
     The tar is sealed for real to the standby's key and signed by the sidecar's,
     so the box's own python opens and verifies it as it would on the standby.
+    `name` is the file the sidecar signed it as -- and, unless `meta` says
+    otherwise, the core file the meta names.
     """
     public_line = (_standby_keys(tmp_path) / vault_seal.PUB_FILE).read_text(encoding="ascii")
     sealed = io.BytesIO()
@@ -1082,18 +1095,18 @@ def _vault_files(
     signer = signer or _signer(tmp_path)
     out = tmp_path / "sidecar-out"
     out.mkdir(exist_ok=True)
-    copy = out / VAULT_COPY_NAME
+    copy = out / name
     copy.write_bytes(sealed.getvalue())
     vault_seal.sign_file(copy, signer)
     if meta is None:
-        meta = _vault_meta(sealed.getvalue(), items=items)
+        meta = _vault_meta(sealed.getvalue(), items=items, file=name)
     files = {
         "./vault-data.enc": sealed.getvalue(),
         "./vault-meta.json": json.dumps(meta).encode(),
         "./vault-sign.pub": _sign_pub_text(signer).encode(),
     }
     if sig:
-        files["./vault-data.sig"] = (out / (VAULT_COPY_NAME + vault_seal.SIG_SUFFIX)).read_bytes()
+        files["./vault-data.sig"] = (out / (name + vault_seal.SIG_SUFFIX)).read_bytes()
     return files
 
 
@@ -1154,12 +1167,17 @@ def test_the_first_copy_pins_its_signing_key_and_the_next_is_checked_by_it(
     ) in first, first
     assert box.sign_pub.read_text(encoding="ascii") == _sign_pub_text(_signer(tmp_path))
     pinned = box.sign_pub.stat().st_mtime_ns
+    # The next night's copy: a newer one («И-5a-fix-2b» refuses the same twice).
+    newer = "vault_20261025-043012.core.enc"
+    _copy(
+        box.pulls,
+        "2026-10-05_0430",
+        vault=_vault_files(tmp_path, _vault_tar(evil=False), name=newer),
+    )
     _, both = _rehearse(box, tmp_path)
     second = both[len(first) :]
     assert "закріплено вперше" not in second, second
-    assert (
-        f"підпис копії {VAULT_COPY_NAME} перевірено закріпленим ключем, відбиток {fingerprint}"
-    ) in second
+    assert f"підпис копії {newer} перевірено закріпленим ключем, відбиток {fingerprint}" in second
     assert "сховище паролів відновлено" in second
     assert box.sign_pub.stat().st_mtime_ns == pinned, "the pin is written once"
 
@@ -1272,6 +1290,207 @@ def test_a_refused_vault_copy_never_stops_a_failover(box: Box, tmp_path: Path):
     assert (box.home / "run" / "PROMOTED").is_file()
 
 
+# --- the signed name and the stamp: never another copy, never older («И-5a-fix-2b»)
+
+VAULT_STAMP = "20261024-110509"
+
+
+@needs_bash
+def test_a_signature_for_another_copy_than_the_meta_names_is_refused(box: Box, tmp_path: Path):
+    """An older copy, validly signed, beside a meta that names a newer one."""
+    _vault_key(box, tmp_path)
+    tar = _vault_tar(evil=False)
+    vault = _vault_files(tmp_path, tar)
+    sealed = vault["./vault-data.enc"]
+    newer = "vault_20261025-090000.core.enc"
+    vault["./vault-meta.json"] = json.dumps(_vault_meta(sealed, file=newer)).encode()
+    _copy(box.pulls, STAMP, vault=vault)
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert "ПОМИЛКА на кроці «сховище паролів»" in log
+    assert (
+        f"сховище паролів: підпис належить копії {VAULT_COPY_NAME}, а опис веде до {newer}"
+        " — том не змінено"
+    ) in log
+    assert _vault_extracts(box) == []
+    assert not box.sign_pub.exists(), "nothing is pinned from a refused copy"
+    assert not box.last_stamp.exists()
+    assert not list(box.home.rglob("vault-data.*"))
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "name",
+    ["vault_20261024-110509.full.enc", "vault_backup.core.enc", "vault_2026102-110509.core.enc"],
+)
+def test_a_signed_name_of_another_shape_is_refused(box: Box, tmp_path: Path, name: str):
+    """The meta names the very file that was signed -- but not one the sidecar ever writes."""
+    _vault_key(box, tmp_path)
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False), name=name))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert (
+        f"сховище паролів: назва копії {name} — не vault_<час>.core.enc, такої обробник копій"
+        " не пише — том не змінено"
+    ) in log
+    assert _vault_extracts(box) == []
+    assert not box.last_stamp.exists()
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "last",
+    ["20261025-000000", VAULT_STAMP, "20261024-1106"],
+    ids=["older", "the-same", "a-later-night"],
+)
+def test_a_copy_that_is_not_newer_is_refused_with_both_stamps(box: Box, tmp_path: Path, last: str):
+    _vault_key(box, tmp_path)
+    box.last_stamp.write_text(f"{last}\n", encoding="ascii")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert "ПОМИЛКА на кроці «сховище паролів»" in log
+    assert (
+        f"копія сховища паролів {VAULT_STAMP} не новіша за останню відновлену {last}"
+        f" ({_bash_path(box.last_stamp)}) — старішу копію відновлюють лише навмисно,"
+        " з --older-ok; том не змінено"
+    ) in log
+    assert _vault_extracts(box) == []
+    assert box.last_stamp.read_text(encoding="ascii") == f"{last}\n"
+
+
+@needs_bash
+def test_older_ok_restores_the_older_copy_on_purpose_and_keeps_the_stamp(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    box.last_stamp.write_text("20261025-000000\n", encoding="ascii")
+    before = box.last_stamp.stat().st_mtime_ns
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done = box.run(
+        "rehearse.sh",
+        "--copy",
+        STAMP,
+        "--older-ok",
+        FAKE_ALL_IMAGES="1",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    log = box.log("rehearse")
+    assert "ПОМИЛКА на кроці «сховище паролів»" not in log, done.out + done.err + log
+    assert (
+        f"УВАГА: навмисно (--older-ok) відновлюю копію сховища паролів {VAULT_STAMP},"
+        " НЕ НОВІШУ за останню відновлену 20261025-000000;"
+    ) in log
+    # Said on the terminal of whoever ran it, too.
+    assert "УВАГА: навмисно (--older-ok)" in done.out
+    assert "сховище паролів відновлено в том prometheya_vault_data" in log
+    assert box.last_stamp.read_text(encoding="ascii") == "20261025-000000\n"
+    assert box.last_stamp.stat().st_mtime_ns == before, "the stamp is not even rewritten"
+
+
+@needs_bash
+@pytest.mark.parametrize("last", [None, "20261023-2230"], ids=["first-restore", "an-older-night"])
+def test_a_newer_copy_moves_the_stamp_through_a_rename(box: Box, tmp_path: Path, last: str | None):
+    _vault_key(box, tmp_path)
+    if last is not None:
+        box.last_stamp.write_text(f"{last}\n", encoding="ascii")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done, log = _rehearse(box, tmp_path)
+    assert "ПОМИЛКА на кроці «сховище паролів»" not in log, done.out + done.err + log
+    assert "сховище паролів відновлено в том prometheya_vault_data" in log
+    assert box.last_stamp.read_text(encoding="ascii") == f"{VAULT_STAMP}\n"
+    assert f"остання відновлена копія сховища: {VAULT_STAMP}" in log
+    assert not list(tmp_path.glob("vault_last_stamp.*")), "no temp file left behind"
+    if os.name == "posix":
+        assert box.last_stamp.stat().st_mode & 0o777 == 0o644
+    assert "УВАГА" not in log
+
+
+@needs_bash
+def test_a_damaged_stamp_file_refuses_rather_than_guesses(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    box.last_stamp.write_text("yesterday\n", encoding="ascii")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert f"файл {_bash_path(box.last_stamp)} пошкоджено («yesterday»)" in log
+    assert _vault_extracts(box) == []
+    assert box.last_stamp.read_text(encoding="ascii") == "yesterday\n"
+
+
+@needs_bash
+def test_a_failover_to_an_older_copy_restores_its_vault_only_with_older_ok(
+    box: Box, tmp_path: Path
+):
+    """--break-in --copy <before the attack> is the case this exists for."""
+    _vault_key(box, tmp_path)
+    box.last_stamp.write_text("20261025-000000\n", encoding="ascii")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done = _failover(box, tmp_path, "--copy", STAMP)
+    log = box.log("failover")
+    assert done.returncode == 0, done.out + done.err + log
+    assert "не новіша за останню відновлену 20261025-000000" in log
+    assert "сховище паролів не відновлено — перемикання йде далі без нього" in log
+    assert _vault_extracts(box) == []
+
+
+@needs_bash
+def test_a_failover_with_older_ok_restores_the_vault_of_the_chosen_copy(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    box.last_stamp.write_text("20261025-000000\n", encoding="ascii")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done = _failover(box, tmp_path, "--copy", STAMP, "--older-ok")
+    log = box.log("failover")
+    assert done.returncode == 0, done.out + done.err + log
+    assert "УВАГА: навмисно (--older-ok)" in log
+    assert "сховище паролів відновлено в том prometheya_vault_data" in log
+    assert box.last_stamp.read_text(encoding="ascii") == "20261025-000000\n"
+
+
+# --- the nightly report: a copy that stopped coming («И-5a-fix-2b») ---------------
+
+# The rehearsal to its last line: /health answers in quarantine, the site with 200.
+FAKE_CURL_QUARANTINE = """#!/bin/bash
+printf 'curl %s\\n' "$*" >> "$FAKE_CALLS"
+case "$*" in
+    *"/health"*) echo '{"status":"ok","scheduler":"quarantine"}' ;;
+    *"127.0.0.1:3000"*) printf 200 ;;
+esac
+"""
+STALE_WORDS = "Найновішій копії сховища 3 дн. — обробник копій на основному сервері міг зупинитися"
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("now", "stale"), [("2026-10-27 12:00", True), ("2026-10-25 12:00", False)], ids=["3d", "1d"]
+)
+def test_the_nightly_report_says_when_the_newest_vault_copy_is_old(
+    box: Box, tmp_path: Path, now: str, stale: bool
+):
+    """A primary that stops making copies sends bundles without the vault, and every check passes."""
+    box._stubs(("curl", FAKE_CURL_QUARANTINE))
+    box.last_stamp.write_text(f"{VAULT_STAMP}\n", encoding="ascii")
+    _copy(box.pulls, STAMP)
+    done, log = _rehearse(box, tmp_path, STANDBY_NOW=now)
+    assert done.returncode == 0, done.out + done.err + log
+    assert "сховища паролів у пакеті немає — пропущено" in log
+    (report,) = [line for line in log.splitlines() if "✅ Резервний сервер: копію" in line]
+    if stale:
+        assert f"УВАГА: {STALE_WORDS}" in log
+        assert report.endswith(f"образ бекенда . {STALE_WORDS}."), report
+    else:
+        assert "Найновішій копії сховища" not in log
+        assert report.endswith("образ бекенда ."), report
+
+
+@needs_bash
+def test_no_vault_ever_restored_is_never_called_old(box: Box, tmp_path: Path):
+    """Before «Ш-15» there is no copy at all, and nothing to call old."""
+    box._stubs(("curl", FAKE_CURL_QUARANTINE))
+    _copy(box.pulls, STAMP)
+    done, log = _rehearse(box, tmp_path, STANDBY_NOW="2026-12-31 12:00")
+    assert done.returncode == 0, done.out + done.err + log
+    assert "Найновішій копії сховища" not in log
+
+
 # --- the opener and the cage: no bash needed («И-5a-fix-2») --------------------
 
 
@@ -1281,6 +1500,28 @@ def test_the_standbys_opener_is_the_backends_own_byte_for_byte():
     assert (STANDBY / "vault_seal.py").read_bytes() == backend.read_bytes(), (
         "scripts/standby/vault_seal.py differs from Backend/core/vault_seal.py -- copy it over"
     )
+
+
+def test_the_standby_knows_the_sidecars_copy_names_and_no_other():
+    """«И-5a-fix-2b»: check_bundle.py's shape is vault_backup.py's, and so is lib.sh's stamp."""
+    spec = importlib.util.spec_from_file_location(
+        "standby_check_bundle", STANDBY / "check_bundle.py"
+    )
+    assert spec and spec.loader
+    check_bundle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check_bundle)
+    assert check_bundle.NIGHTLY_STAMP == vault_backup.NIGHTLY_STAMP
+    assert check_bundle.ON_DEMAND_STAMP == vault_backup.ON_DEMAND_STAMP
+    moment = datetime(2026, 10, 24, 2, 20, 15, tzinfo=KYIV_TZ)
+    for form in (vault_backup.NIGHTLY_STAMP, vault_backup.ON_DEMAND_STAMP):
+        name = f"vault_{moment.strftime(form)}.core.enc"
+        assert vault_backup.COPY_NAME.fullmatch(name), name
+        assert check_bundle.VAULT_CORE_NAME.fullmatch(name), name
+    for name in ("vault_20261024-0220.full.enc", "vault_20261024-0220.meta.json"):
+        assert vault_backup.COPY_NAME.fullmatch(name)
+        assert not check_bundle.VAULT_CORE_NAME.fullmatch(name), "only the core copy is restored"
+    lib = (STANDBY / "lib.sh").read_text(encoding="utf-8")
+    assert '[[ "$1" =~ ^[0-9]{8}-[0-9]{4}([0-9]{2})?$ ]]' in lib
 
 
 def test_the_opener_imports_only_the_standard_library_and_cryptography(tmp_path: Path):
@@ -1306,7 +1547,16 @@ def test_the_opener_imports_only_the_standard_library_and_cryptography(tmp_path:
 
 CAGED_SCRIPTS = ("lib.sh", "rehearse.sh", "failover.sh")
 # What a container of the primary's images may never see of this box.
-NEVER_MOUNTED = ("VAULT_KEY_FILE", "standby.conf", "STANDBY_CONF", "vault_sign.pub", "HERE")
+NEVER_MOUNTED = (
+    "VAULT_KEY_FILE",
+    "standby.conf",
+    "STANDBY_CONF",
+    "vault_sign.pub",
+    "VAULT_SIGN_PUB",
+    "vault_last_stamp",
+    "VAULT_LAST_STAMP",
+    "HERE",
+)
 
 
 def _docker_runs(text: str) -> list[str]:

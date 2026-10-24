@@ -208,6 +208,32 @@ brings `vault-data.sig` and `vault-sign.pub` with the copy.
   with what he expects, updates «Доступи», and on this box removes the pin by
   hand: `rm ~/standby/vault_sign.pub`. The next rehearsal pins the new key and
   says so.
+- **Bound to its name, never older («И-5a-fix-2b»).** The name the signature
+  covers must be the one the copy's meta names — `vault_<YYYYMMDD-HHMMSS>.core.enc`,
+  the only shape the sidecar writes — or the copy is refused with «підпис
+  належить копії …, а опис веде до …». Its stamp must be strictly newer than
+  the one in `~/standby/vault_last_stamp` (one line, e.g. `20261024-110509`,
+  `0644`, beside the pinned key), or it is refused with «копія сховища паролів
+  … не новіша за останню відновлену …». So a primary that was taken over cannot
+  hand back an older copy it once signed. The file is written after each
+  restore through a temp file and a rename; a box without it (the first
+  restore) accepts any copy.
+- **An older copy on purpose.** Recovering from a poisoned primary means
+  restoring a vault from before the break-in:
+  `~/standby/rehearse.sh --copy <stamp> --older-ok` (or `failover.sh … --copy
+  <stamp> --older-ok`). The log says «УВАГА: навмисно (--older-ok) …», and
+  `vault_last_stamp` is left as it was, so the next ordinary night still
+  refuses anything older than the newest copy ever restored.
+- **A damaged `vault_last_stamp`** (anything but one stamp) refuses every copy
+  with «файл … vault_last_stamp пошкоджено …». Write the newest stamp you trust
+  into it, or remove it: `rm ~/standby/vault_last_stamp` — the next copy is
+  then accepted as a first one.
+- **Freshness.** When the stamp in `vault_last_stamp` is more than two days
+  old, the night's rehearsal ends its Telegram line with «Найновішій копії
+  сховища N дн. — обробник копій на основному сервері міг зупинитися»: the
+  sidecar on the primary stopped sealing, or the bundle stopped carrying the
+  vault. Check `docker ps` for `prometheya_vault_backup` on the primary and the
+  pull's log here.
 
 **The limit, said plainly.** The signature proves a copy came from the
 sidecar this box pinned; it does not make the primary trustworthy. The
@@ -216,8 +242,9 @@ that is what a standby is. What it never does is share its own key with that
 code: the vault's copies are opened by this box's python, every container is
 started with `--cap-drop ALL --security-opt no-new-privileges`, and none
 mounts the key, `standby.conf`, the pinned key or anything of `~/standby`. A
-primary that was taken over signs its poisoned copies with the same key; the
-recovery from that is the dated copies — thirty days of nightly pulls here and
+primary that was taken over signs its poisoned copies with the same key (it
+cannot pass an older one off as new, above); the recovery from that is the
+dated copies — thirty days of nightly pulls here and
 on Drive — restored from a night before the break-in
 (`docs/incident-runbook.md`).
 

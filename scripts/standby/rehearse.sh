@@ -3,6 +3,12 @@
 #
 #   rehearse.sh                  the newest complete copy (cron: 04:35)
 #   rehearse.sh --copy <stamp>   a named one, e.g. 2026-10-04_0430
+#   rehearse.sh --copy <stamp> --older-ok
+#                                and its password vault, though that copy is
+#                                not newer than the last one restored here --
+#                                on purpose, said in the log («УВАГА»), and
+#                                vault_last_stamp is left as it was
+#                                («И-5a-fix-2b»)
 #
 # The copy is restored into this box's own Postgres, the roles and their
 # passwords are set as the plant's .env names them, the restored rows are
@@ -31,7 +37,8 @@ WANTED=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --copy) WANTED="${2:-}"; shift 2 || refuse "після --copy потрібна назва копії" ;;
-        *) refuse "невідомий аргумент «$1» (--copy <копія>)" ;;
+        --older-ok) VAULT_OLDER_OK=1; shift ;;
+        *) refuse "невідомий аргумент «$1» (--copy <копія>, --older-ok)" ;;
     esac
 done
 
@@ -97,6 +104,10 @@ done_step
 
 begin "сховище паролів"
 restore_vault
+# The newest copy this box holds, too old: said in the night's report
+# («И-5a-fix-2b»).
+VAULT_STALE="$(vault_stale_words)"
+if [ -n "$VAULT_STALE" ]; then log "  УВАГА: $VAULT_STALE"; fi
 done_step
 
 begin "база"
@@ -149,6 +160,7 @@ done_step
 backend_id="$(docker image inspect --format '{{.Id}}' "$BACKEND_IMAGE")"
 backend_id="${backend_id#sha256:}"
 report="✅ Резервний сервер: копію $(stamp_words "$COPY") відновлено (таблиць: $COUNT_TABLES, рядків: $COUNT_ROWS, різниця з основним: $COUNT_DIFF), стек піднявся за $STACK_SECONDS с; останній pull $(stamp_words "$LATEST"); образ бекенда ${backend_id:0:7}."
+if [ -n "$VAULT_STALE" ]; then report="$report $VAULT_STALE."; fi
 log "$report"
 tell "$report"
 ping_ok

@@ -1253,6 +1253,72 @@ def test_a_sealed_copy_that_differs_from_its_meta_is_refused(tmp_path: Path):
     assert done.returncode == 1
 
 
+# --- check_bundle.py --vault-name: the signed name bound to the meta («И-5a-fix-2b»)
+
+
+def _named_meta(tmp_path: Path, file: object) -> Path:
+    path = tmp_path / "vault-meta.json"
+    path.write_text(json.dumps({"copies": {"core": {"file": file}}}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("name", "stamp"),
+    [
+        ("vault_20261024-110509.core.enc", "20261024-110509"),
+        ("vault_20261024-0220.core.enc", "20261024-0220"),
+    ],
+    ids=["on-demand", "night"],
+)
+def test_the_signed_core_file_the_meta_names_gives_its_stamp(tmp_path: Path, name: str, stamp: str):
+    meta = _named_meta(tmp_path, name)
+    assert check_bundle.vault_signed_stamp(name, str(meta)) == ([], stamp)
+    done = _run("check_bundle.py", "--vault-name", name, str(meta))
+    assert (done.returncode, done.stdout) == (0, f"{stamp}\n".encode())
+
+
+@pytest.mark.parametrize(
+    ("signed", "named", "refusal"),
+    [
+        (
+            "vault_20261024-110509.core.enc",
+            "vault_20261025-090000.core.enc",
+            "підпис належить копії vault_20261024-110509.core.enc, "
+            "а опис веде до vault_20261025-090000.core.enc",
+        ),
+        (
+            "vault_20261024-110509.core.enc",
+            "../x\nНовий рядок",
+            "підпис належить копії vault_20261024-110509.core.enc, а опис веде до ..?x????????????",
+        ),
+        (
+            "vault_20261024-110509.full.enc",
+            "vault_20261024-110509.full.enc",
+            "назва копії vault_20261024-110509.full.enc — не vault_<час>.core.enc, "
+            "такої обробник копій не пише",
+        ),
+        (
+            "vault_20261324-110509.core.enc",
+            "vault_20261324-110509.core.enc",
+            "у назві копії vault_20261324-110509.core.enc неможливий час",
+        ),
+        ("vault_20261024-110509.core.enc", None, "в описі копії немає назви файла копії"),
+    ],
+    ids=["another-copy", "a-hostile-name", "the-full-copy", "month-13", "no-name"],
+)
+def test_a_signed_name_the_meta_does_not_bind_is_refused(
+    tmp_path: Path, signed: str, named: object, refusal: str
+):
+    meta = _named_meta(tmp_path, named)
+    assert check_bundle.vault_signed_stamp(signed, str(meta)) == (
+        [f"сховище паролів: {refusal}"],
+        "",
+    )
+    done = _run("check_bundle.py", "--vault-name", signed, str(meta))
+    assert done.returncode == 1
+    assert done.stdout.decode("utf-8") == f"пакет з основного: сховище паролів: {refusal}\n"
+
+
 def _vault_db_tar(
     tmp_path: Path, *, users: int, items: int, wal: bool = True, schema: str = ""
 ) -> Path:
