@@ -94,7 +94,10 @@ _stdout_speaks_ukrainian()
 sys.path.insert(0, str(_backend_dir()))
 
 from core.errors import ValidationError  # noqa: E402
+from core.glb import GlbError, read_glb_json  # noqa: E402
+from core.model_passes import simplify_ratio  # noqa: E402
 from services import catalog_media_service  # noqa: E402
+from services.model_jobs import MAX_GLB_JSON_BYTES  # noqa: E402
 
 # The report keys this script knows how to label, in the order a person reads
 # them: what is in the file, then what the server changed on the way in. The
@@ -213,6 +216,32 @@ def _print_report(prepared: catalog_media_service.PreparedModel, disk_bytes: int
         print(f"    {'total'.ljust(12)} {str(total).rjust(5)}")
 
 
+def _print_simplify_ratio(path: Path) -> int:
+    """`--simplify-ratio`: the count and the ratio from the server's own rules.
+
+    The count is `count_triangles`, the door's; the ratio is
+    `core.model_passes.simplify_ratio`, the worker's. Nothing is restated
+    here, so the PC and the server cannot simplify the same file differently.
+    Exit 2 with the refusal when the export is past even the upload ceiling.
+    """
+    try:
+        with path.open("rb") as handle:
+            gltf = read_glb_json(handle, max_json_bytes=MAX_GLB_JSON_BYTES)
+        triangles = catalog_media_service.count_triangles(gltf)
+    except OSError as exc:
+        print(f"{path}: {exc.strerror or exc}")
+        return 1
+    except GlbError:
+        print(catalog_media_service.NOT_A_GLB_REFUSAL)
+        return 2
+    if triangles > catalog_media_service.MAX_TRIANGLES_UPLOAD:
+        print(catalog_media_service.too_heavy_to_simplify_refusal(triangles))
+        return 2
+    over = triangles > catalog_media_service.MAX_TRIANGLES
+    print(f"{triangles} {simplify_ratio(triangles) if over else '-'}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Run the catalogue upload validator over a .glb, on this machine.",
@@ -229,7 +258,20 @@ def main() -> int:
             "accepted with no manifest and its unnamed parts are never reported."
         ),
     )
+    parser.add_argument(
+        "--simplify-ratio",
+        action="store_true",
+        help=(
+            "print «TRIANGLES RATIO» and nothing else: the export's triangle count "
+            "and the `simplify --ratio` the server would use, or «-» when the "
+            "count is under the ceiling. prepare.sh reads this line («Р-25d»); "
+            "only the JSON chunk is read, so a 500 MB export answers at once."
+        ),
+    )
     args = parser.parse_args()
+
+    if args.simplify_ratio:
+        return _print_simplify_ratio(args.path)
 
     try:
         raw = args.path.read_bytes()

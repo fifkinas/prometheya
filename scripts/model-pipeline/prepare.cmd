@@ -4,7 +4,8 @@ rem Turn a CAD .glb export into the file the panel will accept. Windows.
 rem
 rem     scripts\model-pipeline\prepare.cmd 6S3P_50S_STR.glb 6s3p.glb
 rem
-rem The same seven passes in the same order as prepare.sh, which is the file to
+rem The same passes in the same order as prepare.sh -- seven, and `simplify`
+rem after `weld` for an export over 500 000 triangles -- which is the file to
 rem read for why each one is there and why `optimize`, `instance`, `join`,
 rem `flatten` and `palette` must never be added to the chain. The short version,
 rem because it is the pair of mistakes that costs a whole re-export: bare
@@ -68,6 +69,33 @@ for %%A in ("%IN%") do set "SIZE_IN=%%~zA"
 echo %IN% -^> %OUT%
 echo   in   !SIZE_IN! bytes
 
+rem The triangle count and the `simplify` ratio, from the server's own
+rem validator, exactly as prepare.sh reads them: one line «TRIANGLES RATIO»,
+rem RATIO «-» under the 500 000 ceiling. Exit 2 is a refusal and stops here;
+rem any other failure means this machine cannot run the validator, and the
+rem step is skipped -- the server simplifies a heavy model on upload.
+set "RATIO=-"
+set "STATUS=1"
+where python >nul 2>nul
+if errorlevel 1 goto :counted
+python "%~dp0..\check_model.py" "%IN%" --simplify-ratio > "%WORK%\count.txt" 2>nul
+set "STATUS=%errorlevel%"
+:counted
+if "%STATUS%"=="2" (
+    >&2 type "%WORK%\count.txt"
+    goto :failed
+)
+if "%STATUS%"=="0" (
+    for /f "usebackq tokens=1,2" %%A in ("%WORK%\count.txt") do (
+        set "TRIANGLES=%%A"
+        set "RATIO=%%B"
+    )
+    echo   !TRIANGLES! triangles
+) else (
+    echo   triangles not counted: scripts\check_model.py does not run here.
+    echo   No simplify step; the server simplifies a heavy model on upload.
+)
+
 echo   1  metalrough
 call npx -y %CLI% metalrough "%IN%" "%WORK%\1.glb"
 if errorlevel 1 goto :failed
@@ -80,16 +108,23 @@ echo   3  prune
 call npx -y %CLI% prune "%WORK%\2.glb" "%WORK%\3.glb"
 if errorlevel 1 goto :failed
 
-echo   4  resize
-call npx -y %CLI% resize "%WORK%\3.glb" "%WORK%\4.glb" --width 512 --height 512
+echo   4  weld
+call npx -y %CLI% weld "%WORK%\3.glb" "%WORK%\4.glb"
 if errorlevel 1 goto :failed
 
-echo   5  webp
-call npx -y %CLI% webp "%WORK%\4.glb" "%WORK%\5.glb" --quality 80
+if "!RATIO!"=="-" goto :textures
+echo   4s simplify
+call npx -y %CLI% simplify "%WORK%\4.glb" "%WORK%\4s.glb" --ratio !RATIO! --error 0.001
+if errorlevel 1 goto :failed
+move /y "%WORK%\4s.glb" "%WORK%\4.glb" >nul
+:textures
+
+echo   5  resize
+call npx -y %CLI% resize "%WORK%\4.glb" "%WORK%\5.glb" --width 512 --height 512
 if errorlevel 1 goto :failed
 
-echo   6  weld
-call npx -y %CLI% weld "%WORK%\5.glb" "%WORK%\6.glb"
+echo   6  webp
+call npx -y %CLI% webp "%WORK%\5.glb" "%WORK%\6.glb" --quality 80
 if errorlevel 1 goto :failed
 
 echo   7  quantize

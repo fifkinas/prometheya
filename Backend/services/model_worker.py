@@ -1,11 +1,13 @@
-"""The model worker («Р-25»): the seven passes over a queued export, one job at a time.
+"""The model worker («Р-25»): the passes over a queued export, one job at a time.
 
 A second process on the backend image, the bot's twin: `python -m
 services.model_worker`, its own compose service with its own memory cap, so a
 model's peak never shares the API's cgroup. It polls `catalog_media_jobs`,
 claims the oldest `queued` row with `SKIP LOCKED`, runs the seven
 `gltf-transform` passes of `core/model_passes.py` as subprocesses over the
-spool file the upload wrote, then hands the result to the same
+spool file the upload wrote — eight when the door counted more triangles than
+the viewer draws, `simplify` among them, and once more with a stronger
+`simplify` if the result is still over («Р-25d») — then hands the result to the same
 `prepare_model` the instant door uses — the same refusals, the same stamp, the
 same gzip — and marks the row `ready` or `failed` with a sentence.
 
@@ -41,8 +43,9 @@ from redis.exceptions import RedisError
 from sqlalchemy import CursorResult, func, select, update
 
 from core.errors import DomainError
+from core.glb import GlbError, read_glb_json
 from core.logger import logger
-from core.model_passes import CLI_VERSION, PASSES, STEP_LABELS_UK
+from core.model_passes import CLI_VERSION, PASSES, STEP_LABELS_UK, Pass, passes_for
 from core.observability import init_sentry
 from core.redis_client import redis_client
 from database.config import AsyncSessionLocal
@@ -272,12 +275,23 @@ async def _run_pass(argv: list[str], timeout: float) -> tuple[int | None, str, b
     return proc.returncode, stderr.decode(errors="replace"), False
 
 
-async def run_passes(job: Claimed) -> tuple[Path, list[dict[str, Any]]]:
-    """The seven passes over the job's input; the last output's path and the timings.
+async def run_passes(
+    job: Claimed,
+    passes: tuple[Pass, ...] = PASSES,
+    *,
+    deadline: float | None = None,
+    steps: list[dict[str, Any]] | None = None,
+    attempt: int = 1,
+) -> tuple[Path, list[dict[str, Any]]]:
+    """The passes over the job's input; the last output's path and the timings.
 
     Two files alive at a time: each pass reads the previous output and the
     one before it is deleted. The input itself is left for the caller — it is
     deleted on `ready` and kept on `failed`.
+
+    The retry of `simplify` («Р-25d») is a second call from the input with
+    the job's own `deadline` and the first call's `steps` to append to; its
+    steps carry `attempt: 2` and its labels say «друга спроба».
     """
     source = model_jobs.input_path(job.id)
     if not source.is_file():
@@ -285,15 +299,18 @@ async def run_passes(job: Claimed) -> tuple[Path, list[dict[str, Any]]]:
             "Файл завантаження зник зі сховища до обробки — завантажте модель ще раз"
         )
     binary = pass_command()
-    deadline = time.monotonic() + JOB_TIMEOUT_SECONDS
+    if deadline is None:
+        deadline = time.monotonic() + JOB_TIMEOUT_SECONDS
     report = dict(job.report)
-    steps: list[dict[str, Any]] = []
+    steps = [] if steps is None else steps
     previous: Path | None = None
 
-    for number, (command, args) in enumerate(PASSES, start=1):
+    for number, (command, args) in enumerate(passes, start=1):
         label = STEP_LABELS_UK[command]
+        if attempt > 1:
+            label = f"{label}, друга спроба"
         # Written before the pass, so the panel names the step that is running.
-        report["progress"] = {"step": number, "of": len(PASSES), "name": command, "label": label}
+        report["progress"] = {"step": number, "of": len(passes), "name": command, "label": label}
         report["steps"] = steps
         await _write_report(job.id, report)
 
@@ -322,7 +339,11 @@ async def run_passes(job: Claimed) -> tuple[Path, list[dict[str, Any]]]:
         if previous is not None:
             await asyncio.to_thread(previous.unlink, True)
         previous = target
-        steps.append({"name": command, "seconds": seconds})
+        steps.append(
+            {"name": command, "seconds": seconds}
+            if attempt == 1
+            else {"name": command, "seconds": seconds, "attempt": attempt}
+        )
 
     report["steps"] = steps
     report.pop("progress", None)
@@ -381,11 +402,53 @@ def _keep_only_input(job_id: int) -> None:
         source.touch()
 
 
+def _triangles_of(path: Path) -> int:
+    """The result's triangle count from its JSON chunk — the validator's own counter."""
+    try:
+        with path.open("rb") as handle:
+            gltf = read_glb_json(handle, max_json_bytes=model_jobs.MAX_GLB_JSON_BYTES)
+        return media.count_triangles(gltf)
+    except GlbError as exc:
+        raise PassFailedError(media.NOT_A_GLB_REFUSAL) from exc
+
+
+async def run_chain(job: Claimed) -> tuple[Path, list[dict[str, Any]]]:
+    """The job's passes, `simplify` included when the door counted too many («Р-25d»).
+
+    The door's count is in the job's report, so the input is never re-read to
+    decide. After the chain the result is counted again: still over the
+    viewer's ceiling, the chain runs once more from the input with the retry's
+    ratio and error, inside the same job deadline; still over after that, the
+    job fails with the sentence that says how far the server got. A chain
+    that ran without `simplify` and came out over (a job queued before the
+    pass existed, with no count) is simplified in the retry from the count of
+    its own result.
+    """
+    deadline = time.monotonic() + JOB_TIMEOUT_SECONDS
+    triangles_in = model_jobs.upload_triangles(job.report)
+    passes = passes_for(triangles_in, media.MAX_TRIANGLES)
+    output, steps = await run_passes(job, passes, deadline=deadline)
+
+    triangles_out = await asyncio.to_thread(_triangles_of, output)
+    if triangles_out <= media.MAX_TRIANGLES:
+        return output, steps
+
+    await asyncio.to_thread(output.unlink, True)
+    basis = triangles_in if triangles_in > media.MAX_TRIANGLES else triangles_out
+    retry = passes_for(basis, media.MAX_TRIANGLES, retry=True)
+    output, steps = await run_passes(job, retry, deadline=deadline, steps=steps, attempt=2)
+
+    triangles_out = await asyncio.to_thread(_triangles_of, output)
+    if triangles_out > media.MAX_TRIANGLES:
+        raise PassFailedError(media.simplified_too_heavy_refusal(triangles_out))
+    return output, steps
+
+
 async def process(job: Claimed) -> str:
     """Run one claimed job to its end. Returns the outcome: ready, failed or gone."""
     started = time.monotonic()
     try:
-        output, steps = await run_passes(job)
+        output, steps = await run_chain(job)
         size_out = output.stat().st_size
         if size_out > media.MAX_STORED_MODEL_BYTES:
             # Refused before it is read: a pass chain that grew the file is

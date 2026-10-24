@@ -101,7 +101,21 @@ MAX_STORED_MODEL_BYTES = 16 * 1024 * 1024
 # own next model on the day he uploaded it. The headroom costs nothing on the
 # wire, because it is `gltf-transform simplify` that brings a heavy export
 # under the ceiling and it keeps the node names the checkboxes stand on.
+#
+# Since «Р-25d» this is the RESULT's ceiling — what the tablets draw. A heavier
+# upload is not refused: the big door queues it and the worker's conditional
+# `simplify` pass (`core/model_passes.passes_for`) brings it under.
 MAX_TRIANGLES = 500_000
+
+# The big door's ceiling («Р-25d»): what the worker can simplify. Measured, not
+# guessed — docs/3d-models.md «The server pipeline» has the timings the number
+# stands on. Past it the export is a CAD problem, not a compression one.
+MAX_TRIANGLES_UPLOAD = 4_000_000
+
+# The code beside the instant door's refusal of a model over `MAX_TRIANGLES`:
+# the panel reads it and sends the same file through the big door instead, so
+# a light-on-disk, heavy-in-triangles model is simplified like any other.
+HEAVY_MODEL_CODE = "model_needs_simplify"
 
 # The classifier walks one ancestor chain per mesh node and the manifest is one
 # checkbox per layer; 1 500 is six times the 245 nodes the reference pack
@@ -286,6 +300,51 @@ def stored_too_large_refusal(byte_count: int) -> str:
     )
 
 
+# --- the triangle ceilings («Р-25d») ---------------------------------------
+#
+# None of these sentences carries a console command. The one they replace said
+# «Виконайте gltf-transform simplify --ratio 0.7» to a person at a panel, and
+# its ratio was wrong besides: 0.7 × 851 183 is still over the ceiling.
+
+
+def too_heavy_to_simplify_refusal(triangles: int) -> str:
+    """Over `MAX_TRIANGLES_UPLOAD`: the export itself has to change."""
+    return (
+        f"Модель завелика навіть для спрощення на сервері: {_grouped(triangles)} трикутників, "
+        f"стеля {_grouped(MAX_TRIANGLES_UPLOAD)} — спростіть деталі в CAD"
+    )
+
+
+def heavy_model_notice(triangles: int) -> str:
+    """The queue's word for an upload the worker will simplify."""
+    return (
+        f"Модель важка: {_grouped(triangles)} трикутників — сервер спростить її до "
+        f"{_grouped(MAX_TRIANGLES)}; картка оновиться за кілька хвилин"
+    )
+
+
+def heavy_model_refusal(triangles: int) -> str:
+    """The instant door's answer to a model over `MAX_TRIANGLES` — `HEAVY_MODEL_CODE`.
+
+    The panel never shows it: it reads the code and re-sends the file through
+    the big door. `scripts/check_model.py` and the instruction media, which
+    have no queue, print it.
+    """
+    return (
+        f"Забагато трикутників для миттєвого збереження: {_grouped(triangles)}, "
+        f"дозволено {_grouped(MAX_TRIANGLES)}. Завантажте модель у «Медіа» картки — "
+        "сервер спростить її сам"
+    )
+
+
+def simplified_too_heavy_refusal(triangles: int) -> str:
+    """The worker's answer when two `simplify` attempts left it over `MAX_TRIANGLES`."""
+    return (
+        f"Сервер спростив модель до {_grouped(triangles)} трикутників, але стеля "
+        f"{_grouped(MAX_TRIANGLES)} — спростіть деталі в CAD"
+    )
+
+
 # --- the model pipeline ---------------------------------------------------
 
 
@@ -336,6 +395,14 @@ def _count_triangles(gltf: dict[str, Any], mesh_nodes: Sequence[int]) -> int:
             continue
         total += mesh_triangles(gltf, mesh_index)
     return total
+
+
+def count_triangles(gltf: dict[str, Any]) -> int:
+    """Every triangle the GPU draws, from the JSON alone — the door's and the worker's count.
+
+    Raises `GlbError` on a broken index, like every other reader here.
+    """
+    return _count_triangles(gltf, mesh_node_indices(gltf))
 
 
 def _has_a_named_group(gltf: dict[str, Any]) -> bool:
@@ -408,17 +475,25 @@ def _refuse_container(raw: bytes) -> Glb:
         raise ValidationError(NOT_A_GLB_REFUSAL) from exc
 
 
-def _refuse_by_structure(gltf: dict[str, Any]) -> dict[str, Any]:
+def _refuse_by_structure(gltf: dict[str, Any], *, will_simplify: bool) -> dict[str, Any]:
     """The refusals the JSON chunk alone can answer, before any pass runs.
 
     Split out of `_refuse_by_measurement` for the server pipeline («Р-25»): the
     big door reads only the JSON chunk of a 500 MB export (`read_glb_json`) and
     asks these four questions at upload time, so a file that will be refused
     anyway is refused in a second rather than after twenty minutes of
-    compression. None of the seven passes changes an external URI, a required
-    compressor, a triangle count or a mesh-node count — `prune` drops unused
-    properties, `dedup` merges accessors, `weld` merges vertices — so the answer
-    on the input is the answer the full check would give on the output.
+    compression. None of the seven fixed passes changes an external URI, a
+    required compressor, a triangle count or a mesh-node count — `prune` drops
+    unused properties, `dedup` merges accessors, `weld` merges vertices — so
+    the answer on the input is the answer the full check would give on the
+    output.
+
+    The triangle count is the exception since «Р-25d»: the conditional
+    `simplify` pass lowers it. `will_simplify` is the big door's — it refuses
+    only past `MAX_TRIANGLES_UPLOAD`, and the worker simplifies the rest. Every
+    other caller holds the file to the viewer's `MAX_TRIANGLES`, and over it
+    the refusal carries `HEAVY_MODEL_CODE` so the panel can re-send the file
+    through the big door.
 
     Spec/gloss is deliberately NOT asked here: `metalrough` is the first pass
     and converts it, so the big door must accept what the instant door refuses.
@@ -448,12 +523,10 @@ def _refuse_by_structure(gltf: dict[str, Any]) -> dict[str, Any]:
 
     mesh_nodes = mesh_node_indices(gltf)
     triangles = _count_triangles(gltf, mesh_nodes)
-    if triangles > MAX_TRIANGLES:
-        raise ValidationError(
-            f"Забагато трикутників: {_grouped(triangles)}, "
-            f"дозволено {_grouped(MAX_TRIANGLES)}. "
-            "Виконайте gltf-transform simplify --ratio 0.7"
-        )
+    if triangles > MAX_TRIANGLES_UPLOAD:
+        raise ValidationError(too_heavy_to_simplify_refusal(triangles))
+    if triangles > MAX_TRIANGLES and not will_simplify:
+        raise ValidationError(heavy_model_refusal(triangles), code=HEAVY_MODEL_CODE)
 
     if len(mesh_nodes) > MAX_MESH_NODES:
         raise ValidationError(
@@ -482,7 +555,7 @@ def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
     accepted the file were kept beside it.
     """
     gltf = glb.gltf
-    structure = _refuse_by_structure(gltf)
+    structure = _refuse_by_structure(gltf, will_simplify=False)
 
     required = _strings(gltf, "extensionsRequired")
     used = _strings(gltf, "extensionsUsed")
@@ -537,14 +610,18 @@ def precheck_export(gltf: dict[str, Any], *, owner_kind: str) -> dict[str, Any]:
 
     The structural four, then for a battery the two naming refusals — the
     sentences the instant door says, so a director learns one set of rules.
-    None of the seven passes renames a node or adds a part, so a file refused
-    here would be refused after compression too; a file accepted here still
-    faces `prepare_model` on the worker's output, which is the authority.
+    None of the passes renames a node or adds a part, so a file refused here
+    would be refused after compression too; a file accepted here still faces
+    `prepare_model` on the worker's output, which is the authority.
 
-    Returns the measured counts for the job's report.
+    Triangles up to `MAX_TRIANGLES_UPLOAD` pass («Р-25d»): the worker
+    simplifies what is over `MAX_TRIANGLES`.
+
+    Returns the measured counts for the job's report — `triangles` among them,
+    which is what the worker decides the `simplify` pass on.
     """
     try:
-        structure = _refuse_by_structure(gltf)
+        structure = _refuse_by_structure(gltf, will_simplify=True)
         if owner_kind == "battery":
             _refuse_by_names(gltf, battery_layers.classify(gltf))
     except GlbError as exc:

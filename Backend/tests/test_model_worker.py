@@ -66,6 +66,15 @@ if command == os.environ.get("STUB_AT"):
             out.write(b"not a glb at all")
         sys.exit(0)
 
+# The n-th `simplify` writes the n-th file of STUB_SIMPLIFIED: the test decides
+# how many triangles each attempt leaves.
+if command == "simplify" and os.environ.get("STUB_SIMPLIFIED"):
+    results = json.loads(os.environ["STUB_SIMPLIFIED"])
+    with open(os.environ["STUB_LOG"], encoding="utf-8") as log:
+        done = sum(1 for line in log if json.loads(line)[0] == "simplify")
+    shutil.copyfile(results[min(done, len(results)) - 1], target)
+    sys.exit(0)
+
 shutil.copyfile(source, target)
 """
 
@@ -83,8 +92,12 @@ def make_glb(gltf: dict) -> bytes:
     return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
 
 
-def a_model(*names: str) -> bytes:
-    """One named CAD part per name, each a `Geom3D` mesh node under its group."""
+def a_model(*names: str, triangles: int = 4) -> bytes:
+    """One named CAD part per name, each a `Geom3D` mesh node under its group.
+
+    The triangle count lives in the accessor's `count` alone — the JSON is all
+    the counter reads — so a «heavy» model here is a few hundred bytes.
+    """
     nodes: list[dict] = []
     meshes: list[dict] = []
     accessors: list[dict] = []
@@ -93,7 +106,7 @@ def a_model(*names: str) -> bytes:
         accessors.append(
             {
                 "componentType": 5126,
-                "count": 12,
+                "count": 3 * triangles,
                 "type": "VEC3",
                 "min": [-0.1, -0.1, -0.1],
                 "max": [0.1, 0.1, 0.1],
@@ -170,6 +183,7 @@ def stub(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_LOG", str(log_path))
     monkeypatch.delenv("STUB_MODE", raising=False)
     monkeypatch.delenv("STUB_AT", raising=False)
+    monkeypatch.delenv("STUB_SIMPLIFIED", raising=False)
     return Stub(log_path)
 
 
@@ -212,6 +226,7 @@ async def a_job(
     raw: bytes = A_CONNECTOR,
     status: str = "queued",
     attempts: int = 0,
+    triangles: int = 4,
 ) -> CatalogMediaJob:
     job = CatalogMediaJob(
         cell_id=cell.id if cell is not None else None,
@@ -223,7 +238,7 @@ async def a_job(
         uploaded_by_name=uploader.full_name if uploader is not None else "Тест",
         attempts=attempts,
         started_at=datetime.now(UTC) if status == "processing" else None,
-        report={"precheck": {"triangles": 4, "mesh_nodes": 1}},
+        report={"precheck": {"triangles": triangles, "mesh_nodes": 1}},
     )
     db.add(job)
     await db.flush()
@@ -308,6 +323,121 @@ async def test_the_panel_reads_the_step_that_is_running(
     ]
     # The last write is the finished chain: no step is running any more.
     assert seen[-1] is None
+
+
+# --- the conditional `simplify` («Р-25d») ---------------------------------------------
+
+THE_OWNERS_EXPORT = 851_183
+
+
+def simplified_to(monkeypatch, tmp_path, *triangle_counts: int) -> None:
+    """The stub's n-th `simplify` leaves `triangle_counts[n]` triangles."""
+    paths = []
+    for n, count in enumerate(triangle_counts):
+        path = tmp_path / f"simplified_{n}.glb"
+        path.write_bytes(a_model("Whatever the CAD called it", triangles=count))
+        paths.append(str(path))
+    monkeypatch.setenv("STUB_SIMPLIFIED", json.dumps(paths))
+
+
+def argv_of(calls: list[list[str]]) -> list[tuple[str, tuple[str, ...]]]:
+    return [(c[0], tuple(c[3:])) for c in calls]
+
+
+async def test_a_heavy_export_is_simplified_after_weld(
+    worker_db, spool, stub, told, a_cell, monkeypatch, tmp_path
+):
+    simplified_to(monkeypatch, tmp_path, 400_000)
+    heavy = a_model("Whatever the CAD called it", triangles=THE_OWNERS_EXPORT)
+    job = await a_job(worker_db, cell=a_cell, raw=heavy, triangles=THE_OWNERS_EXPORT)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    calls = stub.calls()
+    assert argv_of(calls) == [
+        ("metalrough", ()),
+        ("dedup", ()),
+        ("prune", ()),
+        ("weld", ()),
+        ("simplify", ("--ratio", "0.529", "--error", "0.001")),
+        ("resize", ("--width", "512", "--height", "512")),
+        ("webp", ("--quality", "80")),
+        ("quantize", ()),
+    ]
+    targets = [c[2] for c in calls]
+    assert targets == [str(model_jobs.step_path(job.id, n)) for n in range(1, 9)]
+    job = await reread(worker_db, job)
+    assert job.report["triangles"] == 400_000
+    assert [step["name"] for step in job.report["steps"]][4] == "simplify"
+
+
+async def test_the_panel_names_the_simplify_step(
+    worker_db, spool, stub, told, a_cell, monkeypatch, tmp_path
+):
+    simplified_to(monkeypatch, tmp_path, 400_000)
+    seen: list[dict] = []
+    original = model_worker._write_report
+
+    async def watching(job_id, report):
+        if "progress" in report:
+            seen.append(dict(report["progress"]))
+        await original(job_id, report)
+
+    monkeypatch.setattr(model_worker, "_write_report", watching)
+    heavy = a_model("Whatever the CAD called it", triangles=THE_OWNERS_EXPORT)
+    job = await a_job(worker_db, cell=a_cell, raw=heavy, triangles=THE_OWNERS_EXPORT)
+
+    await model_worker.process(await claimed(job))
+
+    assert seen[4] == {"step": 5, "of": 8, "name": "simplify", "label": "спрощення"}
+
+
+async def test_a_result_still_over_the_ceiling_gets_one_stronger_attempt(
+    worker_db, spool, stub, told, a_cell, monkeypatch, tmp_path
+):
+    simplified_to(monkeypatch, tmp_path, 600_000, 380_000)
+    heavy = a_model("Whatever the CAD called it", triangles=THE_OWNERS_EXPORT)
+    job = await a_job(worker_db, cell=a_cell, raw=heavy, triangles=THE_OWNERS_EXPORT)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    calls = stub.calls()
+    simplify = [args for command, args in argv_of(calls) if command == "simplify"]
+    assert simplify == [
+        ("--ratio", "0.529", "--error", "0.001"),
+        ("--ratio", "0.423", "--error", "0.01"),
+    ]
+    # The retry runs from the input again, not from the first chain's result.
+    assert [c[1] for c in calls].count(str(model_jobs.input_path(job.id))) == 2
+    job = await reread(worker_db, job)
+    assert job.report["triangles"] == 380_000
+    assert [step.get("attempt", 1) for step in job.report["steps"]] == [1] * 8 + [2] * 8
+    assert model_jobs.job_files(job.id) == []
+
+
+async def test_two_attempts_over_the_ceiling_fail_with_the_cad_sentence(
+    worker_db, spool, stub, told, a_cell, monkeypatch, tmp_path
+):
+    simplified_to(monkeypatch, tmp_path, 600_000, 520_000)
+    heavy = a_model("Whatever the CAD called it", triangles=THE_OWNERS_EXPORT)
+    job = await a_job(worker_db, cell=a_cell, raw=heavy, triangles=THE_OWNERS_EXPORT)
+
+    assert await model_worker.process(await claimed(job)) == "failed"
+
+    assert await failed_with(worker_db, job) == (
+        "Сервер спростив модель до 520 000 трикутників, але стеля 500 000 — спростіть деталі в CAD"
+    )
+    assert len([c for c in stub.calls() if c[0] == "simplify"]) == 2
+    # The input stays for the argument, as for every failure.
+    assert model_jobs.job_files(job.id) == [model_jobs.input_path(job.id)]
+
+
+async def test_a_light_export_never_meets_simplify(worker_db, spool, stub, told, a_cell):
+    job = await a_job(worker_db, cell=a_cell, triangles=media.MAX_TRIANGLES)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    assert "simplify" not in [c[0] for c in stub.calls()]
 
 
 async def test_ready_keeps_the_result_and_the_report_and_drops_the_spool(

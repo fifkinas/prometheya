@@ -35,6 +35,7 @@ import pytest
 from sqlalchemy import select
 
 from core.errors import ValidationError
+from core.glb import read_glb
 from core.security import create_kiosk_token
 from database.models import BatteryCell, BatteryConfig, CatalogMedia, Material
 from services import catalog_media_service as media
@@ -278,19 +279,32 @@ class TestTheBudget:
         assert prepared.report["max_texture"] == [512, 512]
 
     def test_too_many_triangles_is_refused(self):
-        over = media.MAX_TRIANGLES + 1
+        raw = a_model(
+            [
+                a_part(CELL_NAME, triangles=media.MAX_TRIANGLES + 1),
+                a_part(STRIP_NAME),
+                a_part(HOLDER_NAME),
+            ]
+        )
+        total = media.count_triangles(read_glb(raw).gltf)
         with pytest.raises(ValidationError) as excinfo:
-            media.prepare_model(
-                a_model(
-                    [
-                        a_part(CELL_NAME, triangles=over),
-                        a_part(STRIP_NAME),
-                        a_part(HOLDER_NAME),
-                    ]
-                ),
-                owner_kind="battery",
-            )
-        assert "simplify" in message_of(excinfo)
+            media.prepare_model(raw, owner_kind="battery")
+        # «Р-25d»: the instant door hands a heavy model to the big door — the
+        # code is what the panel branches on, and the sentence names no
+        # console command.
+        assert excinfo.value.code == media.HEAVY_MODEL_CODE
+        assert message_of(excinfo) == media.heavy_model_refusal(total)
+        assert "gltf-transform" not in message_of(excinfo)
+
+    def test_past_the_upload_ceiling_the_instant_door_says_cad(self):
+        raw = a_model([a_part(CELL_NAME, triangles=media.MAX_TRIANGLES_UPLOAD + 1)])
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(raw, owner_kind="battery")
+        assert excinfo.value.code is None
+        assert message_of(excinfo) == (
+            "Модель завелика навіть для спрощення на сервері: 4 000 001 трикутників, "
+            "стеля 4 000 000 — спростіть деталі в CAD"
+        )
 
     def test_the_ceiling_admits_an_8s4p(self):
         """400,000 is the measured size of the owner's next article."""
@@ -1179,6 +1193,24 @@ class TestTheRoutes:
         )
         assert response.status_code == 422
         assert "Draco" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_a_heavy_model_answers_the_code_the_panel_reroutes_on(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«Р-25d»: small on disk, heavy in triangles — the panel re-sends it to the queue."""
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        heavy = a_model(
+            [a_part(CELL_NAME, triangles=851_183), a_part(STRIP_NAME), a_part(HOLDER_NAME)]
+        )
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(boss),
+            files={"file": ("pack.glb", heavy, media.MODEL_CONTENT_TYPE)},
+        )
+        assert response.status_code == 422
+        assert response.json()["code"] == media.HEAVY_MODEL_CODE
 
     @pytest.mark.asyncio
     async def test_a_file_over_six_megabytes_is_refused_before_it_is_read(
