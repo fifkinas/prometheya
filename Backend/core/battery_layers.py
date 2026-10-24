@@ -47,7 +47,6 @@ the upload service refuses the file, naming either: a missing checkbox is a gap
 the director can see, a checkbox that does nothing is a lie.
 """
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -86,7 +85,16 @@ LAYERS: tuple[Layer, ...] = (
 # on its own — `Insulating ring 21700` and `Aluminum1` are the names of parts,
 # and `cell_21700 _sams_50s` would lose its meaning at the first underscore if
 # this were greedier.
-_TRAILING_COPY_INDEX = re.compile(r"(?:_\d+|#\d+)+$")
+#
+# A loop from the right, not a regular expression: `(?:_\d+|#\d+)+$` is
+# re-tried from every position of the name, which is quadratic on a name like
+# `_1_1_1…x` — and a node name is whatever the uploaded file says it is.
+_COPY_MARKS = "_#"
+
+# The longest name the tables are consulted for. The longest key is 21
+# characters; a name past 256 is not a part a person typed, it is never looked
+# up, and the refusal prints it cut to this length.
+MAX_NAME_CHARS = 256
 
 # The exporter's own wrapper. Compared case-folded because it is the one name
 # in the tree written by the exporter rather than by a person, and a version
@@ -100,10 +108,29 @@ def normalise(name: str) -> str:
 
     Whitespace at the ends and letter case are both accidents of how the part
     was typed in the CAD tree; the copy index (`_N`) and the instance mark
-    (`#N`) are accidents of how many of the part there are. Internal spaces are kept — `od=1,7 cm id=0,7 cm` and
-    `jst xh2.54 7p` are names with spaces in them, not names with padding.
+    (`#N`) are accidents of how many of the part there are. Internal spaces
+    are kept — `od=1,7 cm id=0,7 cm` and `jst xh2.54 7p` are names with spaces
+    in them, not names with padding.
+
+    Linear in the length of the name: each step of the loop removes one
+    `_digits` or `#digits` group from the right and never looks at a character
+    twice.
     """
-    return _TRAILING_COPY_INDEX.sub("", name.strip()).strip().lower()
+    text = name.strip()
+    end = len(text)
+    while True:
+        start = end
+        while start > 0 and text[start - 1].isdecimal():
+            start -= 1
+        if start == end or start == 0 or text[start - 1] not in _COPY_MARKS:
+            break
+        end = start - 1
+    return text[:end].strip().lower()
+
+
+def _shown(name: str) -> str:
+    """A name as the refusal prints it: cut at `MAX_NAME_CHARS`."""
+    return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS] + "…"
 
 
 # The exact ancestor names of the owner's exports, normalised, and the layer
@@ -211,75 +238,83 @@ def _part_name(node: Mapping[str, Any]) -> str | None:
     return stripped
 
 
-def _assembly_roots(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> set[int]:
-    """The named nodes that are the CAD's root assembly rather than a part.
+def _ancestor_names(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> list[str | None]:
+    """Per node, the name of the nearest node at or above it that names a part.
 
-    A root assembly is a topmost named node — nothing named above it — with
-    other named nodes below it. Found by walking up from every named node: the
-    last named node met on the way up is a topmost one that has a named
-    descendant. A single-part model, whose topmost named node has only
-    `Geom3D` wrappers below it, has no root assembly, and its one name stays
-    the part's name.
-    """
-    roots: set[int] = set()
-    for index, node in enumerate(nodes):
-        if _part_name(node) is None:
-            continue
-        topmost: int | None = None
-        current = parents.get(index)
-        seen = {index}
-        while current is not None and 0 <= current < len(nodes) and current not in seen:
-            seen.add(current)
-            if _part_name(nodes[current]) is not None:
-                topmost = current
-            current = parents.get(current)
-        if topmost is not None:
-            roots.add(topmost)
-    return roots
-
-
-def _ancestor_name(
-    index: int,
-    nodes: list[dict[str, Any]],
-    parents: Mapping[int, int],
-    assemblies: set[int],
-) -> str | None:
-    """Name of the nearest node at or above `index` that names a real part.
-
-    The walk starts at the mesh node itself rather than at its parent: on the
-    owner's export the mesh node is always the `Geom3D` leaf and the first step
-    is upward, but an export that attaches a mesh straight to the named group
+    The answer starts at the node itself rather than at its parent: on the
+    owner's export the mesh node is always the `Geom3D` leaf and the name is
+    above it, but an export that attaches a mesh straight to the named group
     is a shape the CAD is free to produce, and it would be perverse to skip
     over the only name in the chain.
 
     Unnamed nodes are stepped over rather than accepted — an anonymous wrapper
     is not the group the checkbox is about.
 
-    The CAD's root assembly (`assemblies`, from `_assembly_roots`) is not a
-    part either: its name is the name of the FILE. Both exports are SimLab
-    glTF, and both have the same shape — node 0 unnamed, carrying only the
-    Y-up axis matrix, and the assembly as node 1 under it (`Assembly-160`,
-    `Assembly-424`), with the parts as its children. A body that hangs under
-    the assembly through unnamed nodes only has no part name, and None is the
-    honest answer; returning `Assembly-424` made the second export's refusal
-    list the file itself as a part it could not place. The test is «topmost
-    named node with named nodes below it», not «node without a parent», because
-    of that unnamed node 0 — and because in a single-part model the topmost
-    named node IS the part.
+    The CAD's root assembly is not a part either: its name is the name of the
+    FILE. Both exports are SimLab glTF, and both have the same shape — node 0
+    unnamed, carrying only the Y-up axis matrix, and the assembly as node 1
+    under it (`Assembly-160`, `Assembly-424`), with the parts as its children.
+    A body that hangs under the assembly through unnamed nodes only has no
+    part name, and None is the honest answer; returning `Assembly-424` made
+    the second export's refusal list the file itself as a part it could not
+    place. The root assembly is a topmost named node (nothing named above it)
+    with other named nodes below it — not «a node without a parent», because
+    of that unnamed node 0, and not every topmost named node, because in a
+    single-part model the topmost named node IS the part.
 
-    The `seen` set is not defensive tidiness. This runs on a file a director
-    uploaded, and a `children` array that points back upward would otherwise
-    spin a worker forever on a request that never returns.
+    One pass from the top down, O(nodes): each node's answers are its parent's
+    answers plus its own name, so nothing is ever walked twice. An earlier
+    version walked up from every named node and from every mesh, which is
+    nodes × depth — on a file a director uploaded, a 100 000-deep chain would
+    have held a worker for hours. A `children` array that points back upward
+    (a cycle, which the spec forbids) cannot spin the pass either: a node the
+    top-down sweep never reached is taken as a root of its own, once.
     """
-    current: int | None = index
-    seen: set[int] = set()
-    while current is not None and 0 <= current < len(nodes) and current not in seen:
-        seen.add(current)
-        name = _part_name(nodes[current])
-        if name is not None:
-            return None if current in assemblies else name
-        current = parents.get(current)
-    return None
+    count = len(nodes)
+    children: list[list[int]] = [[] for _ in range(count)]
+    for child, parent in parents.items():
+        if 0 <= child < count and 0 <= parent < count:
+            children[parent].append(child)
+
+    named: list[str | None] = [_part_name(node) for node in nodes]
+    nearest: list[int | None] = [None] * count  # nearest named node at or above
+    topmost: list[int | None] = [None] * count  # topmost named node at or above
+    assemblies: set[int] = set()
+    visited = [False] * count
+
+    def sweep(root: int) -> None:
+        visited[root] = True
+        stack: list[tuple[int, int | None]] = [(root, None)]
+        while stack:
+            index, parent = stack.pop()
+            above_top = topmost[parent] if parent is not None else None
+            if named[index] is not None:
+                nearest[index] = index
+                if above_top is not None:
+                    # A named node below a named node: the topmost one is an
+                    # assembly, whatever else it is.
+                    assemblies.add(above_top)
+                topmost[index] = above_top if above_top is not None else index
+            else:
+                nearest[index] = nearest[parent] if parent is not None else None
+                topmost[index] = above_top
+            for child in children[index]:
+                if not visited[child]:
+                    visited[child] = True
+                    stack.append((child, index))
+
+    for index in range(count):
+        if index not in parents and not visited[index]:
+            sweep(index)
+    for index in range(count):
+        if not visited[index]:
+            sweep(index)
+
+    answers: list[str | None] = []
+    for index in range(count):
+        holder = nearest[index]
+        answers.append(None if holder is None or holder in assemblies else named[holder])
+    return answers
 
 
 def _is_appearance(name: str) -> bool:
@@ -325,7 +360,7 @@ def _material_layer(material_names: list[str]) -> str | None:
     either tree. An appearance swatch is skipped, never looked up.
     """
     for name in material_names:
-        if _is_appearance(name):
+        if len(name) > MAX_NAME_CHARS or _is_appearance(name):
             continue
         layer = MATERIAL_LAYERS.get(normalise(name))
         if layer is not None:
@@ -347,7 +382,7 @@ def classify(gltf: dict[str, Any]) -> Classification:
     """
     nodes: list[dict[str, Any]] = gltf.get("nodes") or []
     parents = parent_map(gltf)
-    assemblies = _assembly_roots(nodes, parents)
+    ancestors = _ancestor_names(nodes, parents)
 
     assignments: dict[int, str] = {}
     unresolved: list[str] = []
@@ -356,24 +391,28 @@ def classify(gltf: dict[str, Any]) -> Classification:
     by_material = 0
 
     for index in mesh_node_indices(gltf):
-        ancestor = _ancestor_name(index, nodes, parents, assemblies)
+        ancestor = ancestors[index] if 0 <= index < len(ancestors) else None
 
         layer: str | None = None
         if ancestor is not None:
-            layer = PART_LAYERS.get(normalise(ancestor))
-            if layer is None and ancestor.strip().lower().startswith(WELD_STRIP_PREFIX):
-                layer = "weld_strip"
+            # A name past `MAX_NAME_CHARS` is never looked up: no part a
+            # person typed is that long, and it stays named — refused below by
+            # its first characters, never rescued by its material.
+            if len(ancestor) <= MAX_NAME_CHARS:
+                layer = PART_LAYERS.get(normalise(ancestor))
+                if layer is None and ancestor.lower().startswith(WELD_STRIP_PREFIX):
+                    layer = "weld_strip"
             if layer is None:
                 # The name is what the director sees in the CAD tree, and it
                 # is what the refusal prints. The material is not consulted:
                 # an unknown name is a gap in the table, not a nameless body.
-                unresolved.append(ancestor)
+                unresolved.append(_shown(ancestor))
                 continue
         else:
             material_names = _material_names(index, gltf)
             layer = _material_layer(material_names)
             if layer is None:
-                nameless.extend(material_names or [NO_MATERIAL_UK])
+                nameless.extend([_shown(name) for name in material_names] or [NO_MATERIAL_UK])
                 nameless_bodies += 1
                 continue
             by_material += 1

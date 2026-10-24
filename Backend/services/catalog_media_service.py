@@ -122,6 +122,14 @@ HEAVY_MODEL_CODE = "model_needs_simplify"
 # carries. Past that the file is not a battery, it is a scene.
 MAX_MESH_NODES = 1_500
 
+# Every node, not only the ones carrying a mesh («Р-25e»): the wrappers and
+# groups above the meshes are not bounded by `MAX_MESH_NODES`, and the layer
+# classifier and the box walk pass over all of them. The owner's second export
+# has 1 031 nodes for its 604 meshes; 5 000 leaves a file at the mesh ceiling
+# room for its wrappers, and refuses a tree that is not a battery's before any
+# walk over it starts.
+MAX_NODES = 5_000
+
 # The plain export's textures measure 874.6 MiB of VRAM and no shop-floor phone
 # displays that. 512 is what the pipeline's `resize` step produces and what
 # 45.3 MiB of VRAM buys.
@@ -519,6 +527,15 @@ def _refuse_by_structure(gltf: dict[str, Any], *, will_simplify: bool) -> dict[s
         raise ValidationError(
             f"Модель потребує розширення, яке браузер не завантажить: {_names(blocked)}. "
             "Вимкніть стиснення Draco, meshopt і KTX2 при експорті"
+        )
+
+    all_nodes = gltf.get("nodes")
+    # A malformed `nodes` is the reader's refusal below, not this one.
+    node_count = len(all_nodes) if isinstance(all_nodes, list) else 0
+    if node_count > MAX_NODES:
+        raise ValidationError(
+            f"Забагато вузлів у дереві моделі: {_grouped(node_count)}, "
+            f"дозволено {_grouped(MAX_NODES)}. Експортуйте лише зібраний пакет"
         )
 
     mesh_nodes = mesh_node_indices(gltf)

@@ -30,6 +30,7 @@ Two facts the numbers here stand on, both measured on the owner's own
 import gzip
 import json
 import struct
+import time
 
 import pytest
 from sqlalchemy import select
@@ -656,6 +657,79 @@ class TestTheSecondCadTree:
                 "holder",
                 "solder",
             ]
+        )
+
+
+class TestAHostileTree:
+    """The classifier runs on a file somebody uploaded: its cost is bounded by size.
+
+    Each test here is a shape that used to be quadratic — a name the copy-mark
+    pattern re-tried from every position, a chain walked up from every node.
+    The time limits are an order of magnitude above what the linear code takes
+    on a slow runner and far below what the quadratic code took.
+    """
+
+    def test_a_50k_character_name_normalises_at_once(self):
+        name = "_1" * 25_000 + "x"
+        started = time.perf_counter()
+        assert battery_layers.normalise(name) == name.lower()
+        assert battery_layers.normalise("_1" * 25_000) == ""
+        assert time.perf_counter() - started < 0.5
+
+    def test_a_10k_deep_chain_classifies_at_once(self):
+        """Every node in the chain carries a mesh and every tenth is named."""
+        depth = 10_000
+        nodes: list[dict] = []
+        for index in range(depth):
+            node: dict = {"mesh": 0}
+            if index % 10 == 0:
+                node["name"] = CELL_NAME
+            if index + 1 < depth:
+                node["children"] = [index + 1]
+            nodes.append(node)
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [0]}],
+            "nodes": nodes,
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 4}]}],
+        }
+        started = time.perf_counter()
+        result = battery_layers.classify(gltf)
+        assert time.perf_counter() - started < 1.0
+        # The top cell is the assembly of the nine below it: its own ten
+        # bodies are nameless, and carry no material.
+        assert result.unresolved == []
+        assert result.nameless_bodies == 10
+        assert list(result.assignments.values()).count("cells") == depth - 10
+
+    def test_a_cycle_does_not_spin(self):
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": []}],
+            "nodes": [
+                {"name": CELL_NAME, "children": [1]},
+                {"name": "Geom3D", "mesh": 0, "children": [0]},
+            ],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "mode": 4}]}],
+        }
+        assert battery_layers.classify(gltf).assignments == {1: "cells"}
+
+    def test_a_name_past_the_cap_is_refused_cut(self):
+        long_name = CELL_NAME + "x" * 1_000
+        result = battery_layers.classify(an_assembly([(long_name, "Nickel")]))
+        assert result.unresolved == [long_name[: battery_layers.MAX_NAME_CHARS] + "…"]
+        assert "weld_strip" not in result.assignments.values()
+
+    def test_a_tree_past_the_node_ceiling_is_refused(self):
+        gltf = an_assembly([])
+        extra = media.MAX_NODES - len(gltf["nodes"]) + 1
+        gltf["nodes"][1]["children"].extend(range(len(gltf["nodes"]), len(gltf["nodes"]) + extra))
+        gltf["nodes"].extend({"name": "Geom3D"} for _ in range(extra))
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert message_of(excinfo) == (
+            "Забагато вузлів у дереві моделі: 5 001, дозволено 5 000. "
+            "Експортуйте лише зібраний пакет"
         )
 
 
