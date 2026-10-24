@@ -441,3 +441,60 @@ describe('a table at its own size (the review and the browser look, 17.10.2026)'
         expect(planned.querySelector('[data-state-words]')).toHaveTextContent('заготовка');
     });
 });
+
+/**
+ * «И-6i»: the wheel over the plan only zooms. React's `onWheel` is passive,
+ * so the page scrolled under every turn; the native listener must cancel it.
+ */
+describe('HallCanvas and the mouse wheel («И-6i»)', () => {
+    const turn = (svg: Element, deltaY: number, init: WheelEventInit = {}) => {
+        const event = new WheelEvent('wheel', {
+            deltaY,
+            clientX: 100,
+            clientY: 50,
+            cancelable: true,
+            bubbles: true,
+            ...init,
+        });
+        svg.dispatchEvent(event);
+        return event;
+    };
+    const views = (onView: unknown) =>
+        (onView as { mock: { calls: [HallView][] } }).mock.calls.map((call) => call[0]);
+
+    it('cancels the page scroll and zooms in on a turn away from the reader', () => {
+        const { props } = renderBoard();
+        const event = turn(screen.getByRole('application', { name: 'Дошка' }), -100);
+
+        expect(event.defaultPrevented).toBe(true);
+        const [next] = views(props.onView);
+        expect(next?.scale).toBeGreaterThan(1);
+        // The point under the cursor stays under it.
+        expect((next?.x ?? 0) + 100 / (next?.scale ?? 1)).toBeCloseTo(100);
+        expect((next?.y ?? 0) + 50 / (next?.scale ?? 1)).toBeCloseTo(50);
+    });
+
+    it('zooms out on a turn towards the reader, and a trackpad pinch the same way', () => {
+        const { props } = renderBoard();
+        const svg = screen.getByRole('application', { name: 'Дошка' });
+        const out = turn(svg, 100);
+        const pinch = turn(svg, -3, { ctrlKey: true });
+
+        expect(out.defaultPrevented).toBe(true);
+        expect(pinch.defaultPrevented).toBe(true);
+        const [first, second] = views(props.onView);
+        expect(first?.scale).toBeLessThan(1);
+        // Each step starts from the last one, not from the view the page drew.
+        expect(second?.scale).toBeCloseTo(1);
+    });
+
+    it('lets go of the listener when the plan goes', () => {
+        const { props, unmount } = renderBoard();
+        const svg = screen.getByRole('application', { name: 'Дошка' });
+        unmount();
+        const event = turn(svg, -100);
+
+        expect(event.defaultPrevented).toBe(false);
+        expect(props.onView).not.toHaveBeenCalled();
+    });
+});

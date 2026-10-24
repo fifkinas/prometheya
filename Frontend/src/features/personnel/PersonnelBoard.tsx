@@ -1780,12 +1780,15 @@ function SchemeLine({ changes, scheme }: { changes: number; scheme: Board['schem
 
 /**
  * The board's frame. On its own route, the whole screen under a top bar with
- * the way back to the panel and the save line. Inside the panel («И-6e»), a
- * box filling what the panel's chrome leaves of the screen: the top bar (57px
- * from `md`; ≈ 124px below it, with the role line and the section strip) and
- * the content padding (32px, 48px from `lg`) — 6rem, 10rem and 7rem leave a
- * few pixels to spare. Below `lg` the plan and the inspector stack, so the box
- * only starts at that height and grows with the inspector, as the page does.
+ * the way back to the panel and the save line. Inside the panel («И-6e»), from
+ * `lg` up the box fills what the panel's chrome leaves by layout («И-6i»): the
+ * shell is the viewport's height (`AppShell fill`), the section `flex-1
+ * min-h-0`, and this box takes the rest — no guessed `calc(100dvh - Nrem)`, so
+ * the page has nothing to scroll; toolbars that wrap shrink the plan instead.
+ * Below `lg` the plan and the inspector stack and there is no room for both on
+ * one screen, so the page keeps scrolling there (the owner, 24.10.2026); the
+ * wheel and a finger over the plan still move only the plan (`HallCanvas`'s
+ * non-passive wheel listener, `touch-none`).
  */
 function Page({
     status,
@@ -1798,7 +1801,10 @@ function Page({
 }) {
     if (embedded) {
         return (
-            <div className="flex min-h-[calc(100dvh-10rem)] flex-col overflow-hidden rounded-lg border border-line bg-canvas text-ink md:min-h-[calc(100dvh-6rem)] lg:h-[calc(100dvh-7rem)] lg:min-h-[28rem]">
+            <div
+                data-testid="board-frame"
+                className="flex flex-col overflow-hidden rounded-lg border border-line bg-canvas text-ink lg:min-h-[28rem] lg:flex-1"
+            >
                 {children}
             </div>
         );

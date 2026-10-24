@@ -339,6 +339,7 @@ export function TabPanel({
     id,
     active,
     nested = false,
+    className,
     children,
 }: {
     id: string;
@@ -349,10 +350,17 @@ export function TabPanel({
      * id of its own, so the page holds one `panel-{id}`, not two.
      */
     nested?: boolean;
+    /** Only for a nested panel: its box's own layout (the board's full height). */
+    className?: string;
     children: ReactNode;
 }) {
     if (id !== active) return null;
-    if (nested) return <div id={`section-${id}`}>{children}</div>;
+    if (nested)
+        return (
+            <div id={`section-${id}`} className={className}>
+                {children}
+            </div>
+        );
     return (
         <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} tabIndex={0}>
             {children}

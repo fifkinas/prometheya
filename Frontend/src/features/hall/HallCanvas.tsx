@@ -1,11 +1,12 @@
 import {
+    useEffect,
+    useLayoutEffect,
     useRef,
     useState,
     type CSSProperties,
     type KeyboardEvent,
     type PointerEvent,
     type ReactNode,
-    type WheelEvent,
 } from 'react';
 
 import type { HallItem, HallPayload, ZoneColor } from '@/api/production.api';
@@ -316,15 +317,50 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
         setGhost(null);
     };
 
-    const onWheel = (event: WheelEvent<SVGSVGElement>) => {
-        const scale = clampScale(view.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), view.scale);
-        const anchor = toPlan(event.clientX, event.clientY);
-        const rect = svgRef.current?.getBoundingClientRect();
-        const offsetX = event.clientX - (rect?.left ?? 0);
-        const offsetY = event.clientY - (rect?.top ?? 0);
-        // The point under the cursor stays under the cursor.
-        onView({ scale, x: anchor.x - offsetX / scale, y: anchor.y - offsetY / scale });
-    };
+    // The wheel over the plan only zooms; the page under it never scrolls
+    // («И-6i», the owner's words of 24.10.2026). React attaches its `onWheel`
+    // as a PASSIVE listener, where `preventDefault()` is ignored, so every
+    // turn zoomed the plan AND scrolled whatever held it. A native listener
+    // with `passive: false` is the only way to keep the page still. It is
+    // attached once and reads the current camera through refs, so it never
+    // zooms from a stale view. A trackpad pinch arrives as `ctrlKey` + wheel
+    // and a two-finger swipe as a plain wheel: both zoom by the same rule.
+    // A finger on a touch screen is a pointer, not a wheel — panning and the
+    // two-finger pinch above are untouched.
+    const viewRef = useRef(view);
+    const onViewRef = useRef(onView);
+    useLayoutEffect(() => {
+        viewRef.current = view;
+        onViewRef.current = onView;
+    });
+    useEffect(() => {
+        const svg = svgRef.current;
+        if (!svg) return undefined;
+        const zoom = (event: globalThis.WheelEvent) => {
+            event.preventDefault();
+            if (event.deltaY === 0) return;
+            const current = viewRef.current;
+            const rect = svg.getBoundingClientRect();
+            const offsetX = event.clientX - rect.left;
+            const offsetY = event.clientY - rect.top;
+            const anchor = {
+                x: current.x + offsetX / current.scale,
+                y: current.y + offsetY / current.scale,
+            };
+            const scale = clampScale(
+                current.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15),
+                current.scale,
+            );
+            // The point under the cursor stays under the cursor.
+            const next = { scale, x: anchor.x - offsetX / scale, y: anchor.y - offsetY / scale };
+            // Several wheel events can land before the next render: each
+            // steps from the last one, not from the view the page drew.
+            viewRef.current = next;
+            onViewRef.current(next);
+        };
+        svg.addEventListener('wheel', zoom, { passive: false });
+        return () => svg.removeEventListener('wheel', zoom);
+    }, []);
 
     const onKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
         const selected = items.find((item) => item.id === selectedId);
@@ -374,7 +410,6 @@ export default function HallCanvas<T extends CanvasItem = HallItem>({
                 setDrag(null);
                 setGhost(null);
             }}
-            onWheel={onWheel}
             onKeyDown={onKeyDown}
         >
             <defs>

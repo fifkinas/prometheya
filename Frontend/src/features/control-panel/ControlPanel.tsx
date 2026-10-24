@@ -302,6 +302,9 @@ export default function ControlPanel() {
             onOpenProfile={() => setProfileOpen(true)}
             permissions={permissions}
             isExternal={isExternal}
+            // «И-6i»: on a computer «Розподіл» fills the panel's height and the
+            // page has nothing to scroll; every other section scrolls as before.
+            fill={activeTab === 'personnel'}
         >
             {/* Owned here rather than by the shell: `components/` does not
                 import from `features/`, so the shell only raises the event. */}
@@ -424,7 +427,12 @@ export default function ControlPanel() {
             {/* «Розподіл» («И-6e»): the board itself, without its page's top
                 bar. «Відкрити картку» opens «Люди» here instead of reloading
                 the panel through `?worker=`. */}
-            <TabPanel nested id="personnel" active={activeTab}>
+            <TabPanel
+                nested
+                id="personnel"
+                active={activeTab}
+                className="lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"
+            >
                 <Suspense fallback={<Skeleton lines={8} />}>
                     <PersonnelBoard
                         embedded

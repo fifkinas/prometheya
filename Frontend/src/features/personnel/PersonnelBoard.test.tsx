@@ -236,6 +236,20 @@ describe('PersonnelBoard inside the control panel', () => {
         expect(box).toContainElement(canvas);
     });
 
+    // «И-6i»: the frame fills the panel by layout; a guessed
+    // `calc(100dvh - Nrem)` left the section taller than the room and the
+    // page scrolled under the plan.
+    it('sizes its frame by the layout, not by a guessed offset', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));
+        renderBoard({ embedded: true });
+
+        await screen.findByRole('application', { name: /Дошка розподілу персоналу/ });
+        const frame = screen.getByTestId('board-frame');
+        expect(frame.className).not.toContain('calc(100dvh');
+        expect(frame).toHaveClass('lg:flex-1');
+    });
+
     it('draws both on its own page', async () => {
         signIn(5);
         vi.mocked(personnelApi.getBoard).mockResolvedValue(board([]));

@@ -25,6 +25,13 @@ interface AppShellProps {
     permissions: string[];
     /** An outside partner («У-1»): no «Кабінет працівника» link. */
     isExternal?: boolean;
+    /**
+     * On a computer (`lg` and up) the shell is exactly the viewport's height
+     * and its content area a flex column that never scrolls: the section
+     * inside fills what the top bar leaves by layout («И-6i», «Розподіл»).
+     * Below `lg` nothing changes and the page scrolls as every section's does.
+     */
+    fill?: boolean;
     children: ReactNode;
 }
 
@@ -41,10 +48,13 @@ export default function AppShell(props: AppShellProps) {
         onOpenProfile,
         permissions,
         isExternal = false,
+        fill = false,
         children,
     } = props;
     return (
-        <div className="flex min-h-screen w-full bg-canvas text-ink">
+        <div
+            className={`flex min-h-screen w-full bg-canvas text-ink ${fill ? 'lg:h-dvh lg:min-h-0' : ''}`}
+        >
             <Sidebar
                 nav={nav}
                 active={active}
@@ -59,7 +69,7 @@ export default function AppShell(props: AppShellProps) {
                 permissions={permissions}
                 isExternal={isExternal}
             />
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className={`flex min-w-0 flex-1 flex-col ${fill ? 'lg:min-h-0' : ''}`}>
                 <TopBar
                     title={title}
                     actions={actions}
@@ -88,7 +98,7 @@ export default function AppShell(props: AppShellProps) {
                     role="tabpanel"
                     aria-labelledby={`tab-${active}`}
                     tabIndex={0}
-                    className="animate-rise flex-1 px-4 py-4 lg:px-6 lg:py-6"
+                    className={`animate-rise flex-1 px-4 py-4 lg:px-6 lg:py-6 ${fill ? 'lg:flex lg:min-h-0 lg:flex-col' : ''}`}
                 >
                     {children}
                 </div>
