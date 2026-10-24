@@ -8,6 +8,11 @@
 #   sudo ./failover.sh --break-in        the primary was broken into: start
 #                                        without its keys (with --copy <a
 #                                        stamp before the attack>)
+#   ... --older-ok                       with --copy: restore that copy's
+#                                        password vault too, though it is not
+#                                        newer than the last one restored here
+#                                        («И-5a-fix-2b»; said in the log, the
+#                                        vault's stamp left as it was)
 #
 # The first step is always a hand on the other box's power button, and this
 # script checks it: while the primary's address answers a ping it refuses,
@@ -47,7 +52,8 @@ while [ $# -gt 0 ]; do
         --copy) WANTED="${2:-}"; shift 2 || refuse "після --copy потрібна назва копії" ;;
         --planned) PLANNED=1; shift ;;
         --break-in) BREAK_IN=1; shift ;;
-        *) refuse "невідомий аргумент «$1» (--copy <копія>, --planned, --break-in)" ;;
+        --older-ok) VAULT_OLDER_OK=1; shift ;;
+        *) refuse "невідомий аргумент «$1» (--copy <копія>, --planned, --break-in, --older-ok)" ;;
     esac
 done
 if [ "$PLANNED" = 1 ] && [ "$BREAK_IN" = 1 ]; then
@@ -150,6 +156,9 @@ done_step
 begin "сховище паролів"
 # A refused or failed vault copy never stops the switch: the plant runs
 # without its password vault, and the night's Drive copy restores it later.
+# A copy no newer than the last one restored here is refused unless
+# --older-ok («И-5a-fix-2b»); the volume then keeps what the last restore put
+# there -- the same copy, when the night's rehearsal restored it.
 restore_vault || log "  сховище паролів не відновлено — перемикання йде далі без нього"
 done_step
 

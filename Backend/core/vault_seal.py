@@ -30,13 +30,35 @@ The key files: ``vault_backup.pub`` is one line, the raw 32-byte public key in
 base64 (what the GitHub Variable VAULT_BACKUP_PUBLIC_KEY holds);
 ``vault_backup.key`` is the private key as unencrypted PKCS#8 PEM, mode 0600.
 
+The signature («И-5a-fix-2»). A seal says who may OPEN a copy, not who MADE
+it: anyone holding the public key (a GitHub Variable) can seal a copy the
+standby would open. So the sidecar also signs every copy with an Ed25519 key
+of its own (``vault_sign.key``, made on its first run in a volume only the
+sidecar mounts) and publishes the public half as ``sign.pub`` beside the
+copies. Beside each copy lies ``<name>.sig``, two ASCII lines: the copy's
+file name, then the base64 Ed25519 signature over ``sha256(file bytes) ||
+name``. The standby pins the first ``sign.pub`` it sees and refuses a copy
+signed by any other key. The fingerprint of a signing key is the sha256 of
+its raw 32 bytes, the first 16 hex digits -- what the nightly message and
+the «Доступи» entry carry.
+
+This module is standalone: the standard library and ``cryptography``, nothing
+else (tests/test_standby_scripts.py parses its imports). The standby runs a
+byte-identical copy, ``scripts/standby/vault_seal.py``, with its own python3
+-- never the primary's image, which would put the standby's key in the hands
+of whoever controls the primary.
+
     python -m core.vault_seal keygen [--dir DIR]
     python -m core.vault_seal seal IN OUT --pub vault_backup.pub
     python -m core.vault_seal open IN OUT --key vault_backup.key
+    python -m core.vault_seal verify FILE SIG --pub sign.pub    # prints the signed name
+    python -m core.vault_seal fingerprint sign.pub
+    python3 vault_seal.py ...                                   # the standby's copy
 
 IN and OUT may be ``-`` for stdin and stdout. Exit 0: done. Exit 1: refused (a
-wrong key, a damaged or cut file, a foreign format) -- one line on stderr, and a
-named OUT file is not left behind. Exit 2: the arguments are wrong.
+wrong key, a damaged or cut file, a foreign format, a signature that does not
+hold) -- one line on stderr, and a named OUT file is not left behind. Exit 2:
+the arguments are wrong.
 """
 
 from __future__ import annotations
@@ -44,16 +66,19 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import contextlib
 import hashlib
 import os
+import re
 import struct
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import BinaryIO
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -70,6 +95,17 @@ HKDF_INFO = b"prometheya-vault-seal-v1"
 
 KEY_FILE = "vault_backup.key"
 PUB_FILE = "vault_backup.pub"
+
+# The signing key («И-5a-fix-2»): the sidecar's private half in its own
+# volume, the public half beside the copies, the signature beside each copy.
+SIGN_KEY_FILE = "vault_sign.key"
+SIGN_PUB_FILE = "sign.pub"
+SIG_SUFFIX = ".sig"
+# A signed name is a plain file name: no path, no newline, nothing to escape.
+SIGNED_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+FINGERPRINT_HEX = 16
+# A .sig is two short lines; anything longer is not one of ours.
+MAX_SIG_BYTES = 1024
 
 
 class VaultSealError(RuntimeError):
@@ -283,15 +319,156 @@ def open_file(src: str, out: str, private: X25519PrivateKey) -> int:
         return _run_to(out, work, source)
 
 
+# --- the signature («И-5a-fix-2») ----------------------------------------------
+
+
+def _raw_sign_public(key: Ed25519PublicKey) -> bytes:
+    return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def sign_public_text(public: Ed25519PublicKey) -> str:
+    """The signing key's public half as ``sign.pub`` holds it: one base64 line."""
+    return base64.b64encode(_raw_sign_public(public)).decode("ascii")
+
+
+def load_sign_public(text: str) -> Ed25519PublicKey:
+    try:
+        raw = base64.b64decode("".join(text.split()), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise VaultSealError("ключ підпису копій сховища — не base64") from exc
+    if len(raw) != PUBLIC_LEN:
+        raise VaultSealError(
+            f"ключ підпису копій сховища має {len(raw)} байтів замість {PUBLIC_LEN}"
+        )
+    return Ed25519PublicKey.from_public_bytes(raw)
+
+
+def load_sign_private(pem: bytes) -> Ed25519PrivateKey:
+    try:
+        key = serialization.load_pem_private_key(pem, password=None)
+    except (ValueError, TypeError) as exc:
+        raise VaultSealError("закритий ключ підпису копій сховища не читається") from exc
+    if not isinstance(key, Ed25519PrivateKey):
+        raise VaultSealError("закритий ключ підпису копій сховища — не Ed25519")
+    return key
+
+
+def fingerprint(public: Ed25519PublicKey) -> str:
+    """sha256 of the raw public key, the first 16 hex digits: what people compare."""
+    return hashlib.sha256(_raw_sign_public(public)).hexdigest()[:FINGERPRINT_HEX]
+
+
+def ensure_sign_key(directory: Path) -> Ed25519PrivateKey:
+    """The signing key in DIRECTORY, made on the first call (0600) and read after.
+
+    Two first calls racing (the night's daemon and serve.sh's on-demand copy)
+    end with one key: each writes its own partial file and links it into
+    place, and the link fails for whoever comes second, who then reads the
+    winner's. The key is never overwritten.
+    """
+    path = directory / SIGN_KEY_FILE
+    if not path.exists():
+        pem = Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        partial = directory / f".{SIGN_KEY_FILE}.{os.getpid()}.partial"
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(pem)
+            # The loser of a race keeps the winner's key.
+            with contextlib.suppress(FileExistsError):
+                os.link(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)
+    return load_sign_private(path.read_bytes())
+
+
+def file_digest(path: Path) -> bytes:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def _signed_message(digest: bytes, name: str) -> bytes:
+    if SIGNED_NAME.fullmatch(name) is None:
+        raise VaultSealError(f"ім'я копії для підпису недопустиме: {name!r}")
+    return digest + name.encode("ascii")
+
+
+def sign(private: Ed25519PrivateKey, digest: bytes, name: str) -> bytes:
+    """The Ed25519 signature over ``sha256(file bytes) || name``."""
+    return private.sign(_signed_message(digest, name))
+
+
+def verify(public: Ed25519PublicKey, signature: bytes, digest: bytes, name: str) -> None:
+    try:
+        public.verify(signature, _signed_message(digest, name))
+    except InvalidSignature as exc:
+        raise VaultSealError(
+            f"підпис копії {name} не збігається з ключем підпису {fingerprint(public)}"
+        ) from exc
+
+
+def signature_text(name: str, signature: bytes) -> str:
+    """A .sig file's text: the signed name, then the signature in base64."""
+    return f"{name}\n{base64.b64encode(signature).decode('ascii')}\n"
+
+
+def parse_signature(text: str) -> tuple[str, bytes]:
+    lines = text.splitlines()
+    if len(lines) != 2 or SIGNED_NAME.fullmatch(lines[0]) is None:
+        raise VaultSealError("файл підпису копії сховища пошкоджено")
+    try:
+        signature = base64.b64decode(lines[1], validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise VaultSealError("файл підпису копії сховища пошкоджено") from exc
+    if len(signature) != 64:
+        raise VaultSealError("файл підпису копії сховища пошкоджено")
+    return lines[0], signature
+
+
+def sign_file(path: Path, private: Ed25519PrivateKey) -> Path:
+    """``<path>.sig`` beside PATH, signed under PATH's own name; written whole or not at all."""
+    text = signature_text(path.name, sign(private, file_digest(path), path.name))
+    target = path.with_name(path.name + SIG_SUFFIX)
+    partial = path.with_name(f".{target.name}.partial")
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii", newline="\n") as out:
+            out.write(text)
+        partial.replace(target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return target
+
+
+def verify_file(path: Path, sig_path: Path, public: Ed25519PublicKey) -> str:
+    """The name PATH was signed under, once its signature holds; raises otherwise.
+
+    The name is the copy's name on the box that made it: in the standby's
+    bundle the file travels as ``vault-data.enc``, so the caller is told which
+    copy it was, not asked to guess.
+    """
+    if sig_path.stat().st_size > MAX_SIG_BYTES:
+        raise VaultSealError("файл підпису копії сховища пошкоджено")
+    name, signature = parse_signature(sig_path.read_text(encoding="ascii", errors="replace"))
+    verify(public, signature, file_digest(path), name)
+    return name
+
+
 def _main(argv: list[str] | None = None) -> int:
     # The refusals are Ukrainian; a Windows pipe's code page would mangle them.
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
-            reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(
-        prog="python -m core.vault_seal", description=(__doc__ or "").splitlines()[0]
-    )
+            reconfigure(encoding="utf-8", newline="\n")
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     gen = commands.add_parser("keygen", help="a new key pair: vault_backup.key + vault_backup.pub")
     gen.add_argument("--dir", default=".")
@@ -303,9 +480,24 @@ def _main(argv: list[str] | None = None) -> int:
     opener.add_argument("src")
     opener.add_argument("out")
     opener.add_argument("--key", required=True)
+    checker = commands.add_parser("verify", help="check FILE's signature SIG against a sign.pub")
+    checker.add_argument("src")
+    checker.add_argument("sig")
+    checker.add_argument("--pub", required=True)
+    printer = commands.add_parser("fingerprint", help="the fingerprint of a sign.pub")
+    printer.add_argument("pub")
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "verify":
+            public = load_sign_public(Path(args.pub).read_text(encoding="ascii"))
+            name = verify_file(Path(args.src), Path(args.sig), public)
+            sys.stdout.write(f"{name}\n")
+            return 0
+        if args.command == "fingerprint":
+            public = load_sign_public(Path(args.pub).read_text(encoding="ascii"))
+            sys.stdout.write(f"{fingerprint(public)}\n")
+            return 0
         if args.command == "keygen":
             key_path, pub_path = keygen(Path(args.dir))
             sys.stdout.write(
@@ -324,7 +516,7 @@ def _main(argv: list[str] | None = None) -> int:
     except VaultSealError as exc:
         sys.stderr.write(f"помилка: {exc}\n")
         return 1
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         sys.stderr.write(f"помилка: {exc}\n")
         return 1
     sys.stderr.write(f"{args.command}: {n} байтів\n")

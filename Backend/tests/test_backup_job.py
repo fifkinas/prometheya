@@ -289,12 +289,28 @@ async def test_a_failed_night_is_remembered_in_its_own_words_and_still_raises(
 # --- the password vault's part («И-5a», «В-32») ------------------------------
 
 
+def _sidecar_signer(folder: Path):
+    """The sidecar's signing key, made in tmp; its public half in the copies' folder."""
+    from core import vault_seal
+
+    keys = folder.parent / "sign"
+    keys.mkdir(exist_ok=True)
+    signer = vault_seal.ensure_sign_key(keys)
+    (folder / vault_seal.SIGN_PUB_FILE).write_text(
+        vault_seal.sign_public_text(signer.public_key()) + "\n", encoding="ascii"
+    )
+    return signer
+
+
 def _night(folder: Path, stamp: str, body: bytes, *, users: int = 1, items: int = 2) -> Path:
-    """A night's sealed copy as the sidecar leaves it: the .full.enc and its meta."""
+    """A night's sealed copy as the sidecar leaves it: the .full.enc, its .sig and its meta."""
     import hashlib
+
+    from core import vault_seal
 
     full = folder / f"vault_{stamp}.full.enc"
     full.write_bytes(body)
+    vault_seal.sign_file(full, _sidecar_signer(folder))
     meta = {
         "stamp": stamp,
         "sealed_at": f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[9:11]}:{stamp[11:13]}:00+03:00",
@@ -331,6 +347,7 @@ def vault_dir(tmp_path, monkeypatch, pipeline):
 
     def prune(folder_id, keep_days, keep_minimum, *, prefix=gdrive.BACKUP_NAME_PREFIX):
         pipeline["calls"].append(("prune", prefix))
+        pipeline.setdefault("keep_minimum", {})[prefix] = keep_minimum
         return 1
 
     monkeypatch.setattr(gdrive, "upload_backup_to_drive", upload)
@@ -356,22 +373,55 @@ async def test_the_newest_sealed_night_goes_to_drive_as_it_is(pipeline, vault_di
 
     await backup_job.auto_backup_database()
 
+    from core import vault_seal
+
     uploads = [name for step, name in pipeline["calls"] if step == "upload"]
     assert uploads[0].startswith("prometheya_db_backup_")
-    assert uploads[1].startswith(backup_job.VAULT_BACKUP_NAME_PREFIX)
-    assert uploads[1].endswith(".tar.enc")
-    assert pipeline["bytes"][uploads[1]] == b"sealed night"
+    copy, sig, pub = uploads[1:]
+    assert copy.startswith(backup_job.VAULT_BACKUP_NAME_PREFIX) and copy.endswith(".tar.enc")
+    assert pipeline["bytes"][copy] == b"sealed night"
+    # «И-5a-fix-2»: the signature and the key that checks it go up beside the copy.
+    assert sig == copy + ".sig"
+    assert pub == copy.removesuffix(".tar.enc") + ".sign.pub"
+    signer = vault_seal.load_sign_public(pipeline["bytes"][pub].decode("ascii"))
+    restored = vault_dir / "restored.enc"
+    restored.write_bytes(pipeline["bytes"][copy])
+    restored_sig = vault_dir / "restored.enc.sig"
+    restored_sig.write_bytes(pipeline["bytes"][sig])
+    assert vault_seal.verify_file(restored, restored_sig, signer) == "vault_20261024-0220.full.enc"
     steps = [step for step, _ in pipeline["calls"]]
     assert steps.count("encrypt") == 1, "only the dump is sealed by the backend"
     prunes = [arg for step, arg in pipeline["calls"] if step == "prune"]
     assert prunes == ["prometheya_db_backup_", backup_job.VAULT_BACKUP_NAME_PREFIX]
+    # Three files a night under the vault's prefix: the floor keeps as many nights as the dumps'.
+    assert pipeline["keep_minimum"][backup_job.VAULT_BACKUP_NAME_PREFIX] == (
+        backup_job.BACKUP_KEEP_MINIMUM * 3
+    )
 
     text = pipeline["notified"][0][1]
     assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
     assert (
         "🔐 Сховище паролів: копія від 24.10 02:20 — користувачів 1, записів 2, файлів 3, "
-        "2,0 МБ; перевірку відкриттям робить резервний бокс." in text
+        f"2,0 МБ; ключ підпису {vault_seal.fingerprint(signer)}; "
+        "перевірку відкриттям робить резервний бокс." in text
     )
+
+
+async def test_a_copy_without_its_signature_is_said_and_not_uploaded(
+    pipeline, vault_dir, make_worker
+):
+    await make_worker(role="super_admin", tg_chat_id="782")
+    (vault_dir / "vault_20261024-0220.full.enc.sig").unlink()
+
+    await backup_job.auto_backup_database()
+
+    text = pipeline["notified"][0][1]
+    assert (
+        "⚠️ Сховище паролів: копію не вивантажено — vault_20261024-0220.full.enc: "
+        "немає підпису vault_20261024-0220.full.enc.sig" in text
+    )
+    uploads = [name for step, name in pipeline["calls"] if step == "upload"]
+    assert len(uploads) == 1, "only the dump went up"
 
 
 async def test_a_sealed_copy_that_does_not_match_its_meta_is_said_and_not_uploaded(

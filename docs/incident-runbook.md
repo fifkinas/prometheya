@@ -179,9 +179,12 @@ once it serves the restored copy.
 **Restore — with the standby, in this order.** `docs/failover-runbook.md`, case 2, is the
 procedure in Ukrainian; the order and its reasons are here.
 1. The server powered off (isolate, above) and the standby's cron paused (step 3 above).
-2. On the standby: `sudo ~/standby/failover.sh --break-in --copy <stamp>` with a copy from before
-   the attack (`ls ~/standby/pulls`; a copy is the dump, the compose file, the `.env` and the
-   certificate of one hour). The one command restores the copy, sets the roles and their
+2. On the standby: `sudo ~/standby/failover.sh --break-in --copy <stamp> --older-ok` with a copy
+   from before the attack (`ls ~/standby/pulls`; a copy is the dump, the compose file, the `.env`
+   and the certificate of one hour). `--older-ok` because that copy's password vault is older
+   than the one the last rehearsal restored, and without it the vault is refused as «не новіша
+   за останню відновлену» and the volume keeps the newer one — the attacker's, possibly
+   («И-5a-fix-2b»). The one command restores the copy, sets the roles and their
    passwords, takes `192.168.0.109`, starts split DNS and the stack. `--break-in` because the
    copy's `.env` is the attacker's too: before anything starts, `JWT_SECRET_KEY` is replaced by a
    new random one (written into the stack's `Backend/.env` only, never printed), `AUTH_BOT_TOKEN`
@@ -256,6 +259,24 @@ password, but open to an offline guess at a weak one. Order: isolate the standby
 for that box); a new pair, the Variable, a deploy; then ask every vault user to change a master
 password that is not long and unique, and rotate the shared items whose holders are in doubt
 («Доступи» lists them). Whether the old copies on Drive are deleted is the owner's decision.
+
+**The signing key («И-5a-fix-2»).** The sidecar signs every copy with its own Ed25519 key, kept
+in the volume `prometheya_vault_sign` that only the sidecar mounts; the standby pins its public
+half and the nightly message names its fingerprint. A standby that suddenly refuses with
+«підпис копії не збігається із закріпленим ключем» means the plant now signs with another key:
+either that volume was lost (a rebuilt server) or somebody on the plant made copies that are not
+the sidecar's. Compare the fingerprint in the nightly message with «Доступи» before anything
+else; only a change the owner can explain is accepted, by removing `~/standby/vault_sign.pub`
+by hand (`scripts/standby/install.md`, «Закріплений ключ підпису»). Otherwise it is scenario A
+for the plant, and the copies from before the change are the ones to trust.
+
+The same key cannot make an old copy pass for a new one («И-5a-fix-2b»): the standby binds the
+signature to the copy's name and refuses a stamp not newer than `~/standby/vault_last_stamp`, so
+«копія сховища паролів … не новіша за останню відновлену» in a rehearsal's failure is a primary
+handing back a copy it signed before — scenario A for the plant. And the one thing a signature
+cannot show, a primary that simply stopped making copies, ends the night's standby line with
+«Найновішій копії сховища N дн. — обробник копій на основному сервері міг зупинитися»: look at
+`prometheya_vault_backup` on the plant the same day.
 
 ## Notify — the same for every scenario
 
