@@ -1229,14 +1229,19 @@ def test_a_sealed_copy_that_differs_from_its_meta_is_refused(tmp_path: Path):
     assert done.returncode == 1
 
 
-def _vault_db_tar(tmp_path: Path, *, users: int, items: int, wal: bool = True) -> Path:
+def _vault_db_tar(
+    tmp_path: Path, *, users: int, items: int, wal: bool = True, schema: str = ""
+) -> Path:
     import sqlite3
 
     db = tmp_path / "vault.sqlite3"
     connection = sqlite3.connect(db)
     if wal:
         connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("CREATE TABLE users (uuid TEXT)")
+    if schema:
+        connection.executescript(schema)
+    else:
+        connection.execute("CREATE TABLE users (uuid TEXT)")
     connection.execute("CREATE TABLE ciphers (uuid TEXT)")
     connection.executemany("INSERT INTO users VALUES (?)", [(f"u{n}",) for n in range(users)])
     connection.executemany("INSERT INTO ciphers VALUES (?)", [(f"c{n}",) for n in range(items)])
@@ -1269,3 +1274,75 @@ def test_a_rebuilt_copy_that_lost_rows_is_refused(tmp_path: Path):
     ]
     done = _run("check_bundle.py", "--vault-counts", str(rebuilt), str(meta))
     assert done.returncode == 1
+
+
+# The database is the primary's: read as hostile («В-32», the security review).
+
+VIEW_NAMED_USERS = """
+CREATE TABLE real_users (uuid TEXT);
+CREATE VIEW users AS SELECT uuid FROM real_users;
+CREATE TRIGGER fill INSTEAD OF INSERT ON users BEGIN
+    INSERT INTO real_users VALUES (NEW.uuid);
+END;
+"""
+TRIGGER_ON_USERS = """
+CREATE TABLE users (uuid TEXT);
+CREATE TABLE audit (uuid TEXT);
+CREATE TRIGGER spy AFTER INSERT ON users BEGIN INSERT INTO audit VALUES (NEW.uuid); END;
+"""
+
+
+def test_a_view_named_users_is_refused(tmp_path: Path):
+    rebuilt = _vault_db_tar(tmp_path, users=3, items=5, schema=VIEW_NAMED_USERS)
+    meta = _meta(tmp_path / "vault-meta.json", b"", users=3, items=5)
+    refusals, line = check_bundle.vault_counts(str(rebuilt), str(meta))
+    assert refusals == ["сховище паролів: у базі копії чуже — trigger fill, view users"]
+    assert line == ""
+    done = _run("check_bundle.py", "--vault-counts", str(rebuilt), str(meta))
+    assert done.returncode == 1
+
+
+def test_a_trigger_anywhere_is_refused(tmp_path: Path):
+    rebuilt = _vault_db_tar(tmp_path, users=3, items=5, schema=TRIGGER_ON_USERS)
+    meta = _meta(tmp_path / "vault-meta.json", b"", users=3, items=5)
+    refusals, _ = check_bundle.vault_counts(str(rebuilt), str(meta))
+    assert refusals == ["сховище паролів: у базі копії чуже — trigger spy"]
+
+
+def test_a_copy_without_the_ciphers_table_is_refused(tmp_path: Path):
+    schema = "CREATE TABLE users (uuid TEXT); CREATE TABLE ciphers_x (uuid TEXT);"
+    rebuilt = _vault_db_tar(tmp_path, users=1, items=0, schema=schema)
+    with tarfile.open(rebuilt) as archive:
+        data = archive.extractfile("db.sqlite3").read()  # type: ignore[union-attr]
+    import sqlite3
+
+    db = tmp_path / "no-ciphers.sqlite3"
+    db.write_bytes(data)
+    connection = sqlite3.connect(db)
+    connection.execute("DROP TABLE ciphers")
+    connection.commit()
+    connection.close()
+    rebuilt = _tar(tmp_path / "no-ciphers.tar", [("db.sqlite3", FILE, db.read_bytes(), 0o644)])
+    meta = _meta(tmp_path / "vault-meta.json", b"", users=1, items=0)
+    refusals, _ = check_bundle.vault_counts(str(rebuilt), str(meta))
+    assert refusals == ["сховище паролів: у базі копії немає таблиці ciphers"]
+
+
+def test_a_check_that_runs_past_its_budget_is_a_refusal(tmp_path: Path):
+    rebuilt = _vault_db_tar(tmp_path, users=3, items=5)
+    meta = _meta(tmp_path / "vault-meta.json", b"", users=3, items=5)
+    refusals, line = check_bundle.vault_counts(str(rebuilt), str(meta), budget=1)
+    assert refusals == [
+        "сховище паролів: перевірка бази в копії перевищила свій ліміт роботи — "
+        "така база не від Vaultwarden"
+    ]
+    assert line == ""
+    # The default budget passes the same file.
+    assert check_bundle.vault_counts(str(rebuilt), str(meta))[0] == []
+
+
+def test_the_copy_is_opened_read_only_without_schema_functions():
+    source = (STANDBY / "check_bundle.py").read_text(encoding="utf-8")
+    assert '"?mode=ro", uri=True' in source
+    assert 'connection.execute("PRAGMA trusted_schema=OFF")' in source
+    assert "set_progress_handler" in source

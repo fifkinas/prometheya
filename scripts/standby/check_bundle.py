@@ -44,6 +44,7 @@ import sqlite3
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
 
 PREFIX = "пакет з основного: "
 
@@ -214,6 +215,15 @@ def _rebuild(archive: tarfile.TarFile, members: list[tarfile.TarInfo], rebuilt: 
 
 # A meta is a few hundred bytes; anything bigger is not one.
 VAULT_META_MAX_BYTES = 64 * 1024
+# The database comes from the primary, so it is read as hostile: read-only,
+# no schema-defined functions, and a bounded amount of work. The budget is in
+# SQLite VM steps (the progress handler runs every PROGRESS_EVERY of them); a
+# real vault's integrity_check plus two counts is a small fraction of it.
+VAULT_SQLITE_BUDGET = 200_000_000
+PROGRESS_EVERY = 1000
+# Vaultwarden 1.37.4 keeps only tables and indexes; a view or a trigger in the
+# copy is not Vaultwarden's, whatever its name.
+VAULT_TABLES = ("users", "ciphers")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -256,7 +266,9 @@ def check_vault_sealed(sealed: str, meta_path: str) -> list[str]:
     return []
 
 
-def vault_counts(rebuilt: str, meta_path: str) -> tuple[list[str], str]:
+def vault_counts(
+    rebuilt: str, meta_path: str, *, budget: int = VAULT_SQLITE_BUDGET
+) -> tuple[list[str], str]:
     """(refusals, the line for the log): the rebuilt copy's users and items against the meta.
 
     Read with this python's sqlite3 from a private temporary file. The
@@ -264,6 +276,12 @@ def vault_counts(rebuilt: str, meta_path: str) -> tuple[list[str], str]:
     opened without its -wal and -shm needs a writable directory; the copy
     read here gets the rollback journal's bytes instead, as vault_backup's own
     check does. The copy that is extracted keeps its header.
+
+    The file is the primary's, so it is opened read-only by URI with
+    `trusted_schema=OFF`, its schema must name `users` and `ciphers` as plain
+    tables and hold no view or trigger, and the whole check runs under a step
+    budget: a file crafted to keep integrity_check busy for ever is a refusal,
+    not a hung failover.
     """
     try:
         meta = _vault_meta(meta_path)
@@ -283,14 +301,36 @@ def vault_counts(rebuilt: str, meta_path: str) -> tuple[list[str], str]:
         path = os.path.join(folder, "check.sqlite3")
         with open(path, "wb") as stream:
             stream.write(database)
-        connection = sqlite3.connect(path)
+        steps = [0]
+        every = max(1, min(PROGRESS_EVERY, budget))
+
+        def over_budget() -> int:
+            steps[0] += every
+            return 1 if steps[0] > budget else 0
+
+        connection = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True)
+        connection.set_progress_handler(over_budget, every)
         try:
+            connection.execute("PRAGMA trusted_schema=OFF")
+            schema = connection.execute("SELECT type, name FROM sqlite_master").fetchall()
+            kinds = {name: kind for kind, name in schema if name in VAULT_TABLES}
+            strangers = sorted(f"{kind} {name}" for kind, name in schema if kind in ("view", "trigger"))
+            if strangers:
+                return [f"сховище паролів: у базі копії чуже — {', '.join(strangers)}"], ""
+            for table in VAULT_TABLES:
+                if kinds.get(table) != "table":
+                    return [f"сховище паролів: у базі копії немає таблиці {table}"], ""
             verdict = connection.execute("PRAGMA integrity_check").fetchone()
             if not verdict or verdict[0] != "ok":
                 return ["сховище паролів: база в копії пошкоджена"], ""
             users = connection.execute("SELECT count(*) FROM users").fetchone()[0]
             items = connection.execute("SELECT count(*) FROM ciphers").fetchone()[0]
         except sqlite3.DatabaseError as error:
+            if steps[0] > budget:
+                return [
+                    "сховище паролів: перевірка бази в копії перевищила свій ліміт роботи — "
+                    "така база не від Vaultwarden"
+                ], ""
             return [f"сховище паролів: база в копії не читається — {error}"], ""
         finally:
             connection.close()
