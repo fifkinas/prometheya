@@ -79,31 +79,50 @@ run() {
 # put PATH MODE [VALIDATOR] < content
 # Writes stdin to PATH unless PATH already holds exactly that with that mode.
 # Returns 0 when it wrote (or, in a dry run, would write), 1 when nothing
-# changed. The new file is written beside the target, checked by VALIDATOR
-# (called with the new file's path) when one is named, and moved into place
-# whole, so nothing ever reads half a file or an unchecked one.
+# changed. The new file is written beside the target under a mktemp name,
+# checked by VALIDATOR (called with the new file's path) when one is named,
+# and moved into place whole, so nothing ever reads half a file or an
+# unchecked one.
+#
+# The script is re-run by design, so a planted symlink must never steer a
+# root write: a target that is a symlink is refused, the temporary name is
+# never a fixed one, and a file under /home/station -- a directory the kiosk
+# user controls -- is written by that user, not by root.
 put() {
-    local path=$1 mode=$2 validator=${3:-} content new
+    local path=$1 mode=$2 validator=${3:-} content new dir
     content="$(cat; printf x)"
     content="${content%x}"
+    [ -L "$path" ] && die "$path is a symlink -- refusing to write through it; look at who planted it before anything else"
     if [ -f "$path" ] && [ "$(stat -c %a "$path")" = "${mode#0}" ] \
         && printf '%s' "$content" | cmp -s - "$path"; then
         return 1
     fi
     if [ "$DRY" = 1 ]; then
         printf '      + write %s (mode %s, %s bytes)\n' "$path" "$mode" "$(printf '%s' "$content" | wc -c)"
-        [ -n "$validator" ] && printf '      + %s %s.sk11-new\n' "$validator" "$path"
+        [ -n "$validator" ] && printf '      + %s <a mktemp file beside %s>\n' "$validator" "$path"
         return 0
     fi
-    new="$path.sk11-new"
-    mkdir -p "$(dirname "$path")"
+    dir="$(dirname "$path")"
+    case "$path" in
+        /home/station/*)
+            [ -z "$validator" ] || die "put: a validator for a file under /home/station is not supported"
+            # shellcheck disable=SC2016  # $1, $2 and $t belong to the inner sh
+            printf '%s' "$content" | runuser -u station -- sh -c \
+                'umask 077; t="$(mktemp "$1.XXXXXX")" && cat > "$t" && chmod "$2" "$t" && mv -f -T "$t" "$1"' \
+                _ "$path" "$mode" \
+                || die "$path: could not be written as the station user"
+            return 0
+            ;;
+    esac
+    mkdir -p "$dir"
+    new="$(mktemp "$dir/.$(basename "$path").XXXXXX")"
     printf '%s' "$content" > "$new"
     chmod "$mode" "$new"
     if [ -n "$validator" ] && ! "$validator" "$new"; then
         rm -f "$new"
         die "$path: the new file did not pass $validator -- nothing was replaced"
     fi
-    mv -f "$new" "$path"
+    mv -f -T "$new" "$path"
     return 0
 }
 
@@ -256,8 +275,11 @@ step_user() {
 step_openbox_menu() {
     local wrote=0 stray=""
     step "an empty Openbox menu, and /home/station owned by station (section 2)"
+    # Made by the station user itself, not by root: the home is that user's,
+    # so a root mkdir or write there could be steered by a planted symlink.
+    # It also owns every component it creates, which `install -d -o` does not.
     if [ ! -d /home/station/.config/openbox ]; then
-        run install -d -o station -g station /home/station/.config/openbox
+        run runuser -u station -- mkdir -p /home/station/.config/openbox
     fi
     if put /home/station/.config/openbox/menu.xml 0644 <<'EOF'
 <openbox_menu>
@@ -265,15 +287,15 @@ step_openbox_menu() {
 </openbox_menu>
 EOF
     then wrote=1; fi
-    # `install -d -o` owns the last component only, and a root-owned .config
-    # crash-loops Chromium (18.09.2026) -- so the whole home, every time it is
-    # not already right.
+    # A root-owned .config crash-loops Chromium (18.09.2026) -- so the whole
+    # home, every time it is not already right. -h: a symlink is chowned
+    # itself, never what it points at; -R does not descend through one.
     if [ -d /home/station ]; then
         stray="$(find /home/station \( ! -user station -o ! -group station \) -print -quit 2>/dev/null || true)"
     fi
-    if [ "$wrote" = 1 ] || [ -n "$stray" ]; then
-        run chown -R station:station /home/station
-    else
+    if [ -n "$stray" ]; then
+        run chown -hR station:station /home/station
+    elif [ "$wrote" = 0 ]; then
         note "in place already"
     fi
 }
@@ -379,7 +401,7 @@ admin_key_ok() {
     local home ak p perms
     home="$(getent passwd "$ADMIN" | cut -d: -f6)"
     ak="$home/.ssh/authorized_keys"
-    [ -f "$ak" ] || return 1
+    [ -f "$ak" ] && [ ! -L "$ak" ] || return 1
     grep -Eq '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]{40,}={0,3}( |$)' "$ak" || return 1
     for p in "$home" "$home/.ssh" "$ak"; do
         [ "$(stat -c %U "$p")" = "$ADMIN" ] || return 1
