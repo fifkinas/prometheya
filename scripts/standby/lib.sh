@@ -538,13 +538,17 @@ restore_vault() {
     fi
     # Explicit returns throughout: failover.sh calls this under `||`, where
     # set -e is off, and a half-done restore must not go on to the next line.
-    local verdict="$RUN/vault.verdict" status=0
+    # The checker writes the copy AGAIN from the members it accepted, and only
+    # that rebuilt file reaches the volume: the db image's tar never parses a
+    # byte of the primary's archive (no parser differential).
+    local verdict="$RUN/vault.verdict" rebuilt="$RUN/vault-data.rebuilt.tar" status=0
     judge_python || return 1
     "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault "$(hp "$STACK/vault-data.tar")" \
-        > "$verdict" || status=$?
+        "$(hp "$rebuilt")" > "$verdict" || status=$?
+    rm -f "$STACK/vault-data.tar"
     if [ "$status" != 0 ]; then
         cat "$verdict" >&2
-        rm -f "$STACK/vault-data.tar" "$verdict"
+        rm -f "$rebuilt" "$verdict"
         echo "копію сховища паролів відхилено (код $status) — том не змінено" >&2
         return 1
     fi
@@ -558,8 +562,8 @@ restore_vault() {
     docker run --rm --network none -v "$volume:/v" --entrypoint find "$db_image" \
         /v -mindepth 1 -delete || return 1
     docker run --rm -i --network none -v "$volume:/v" --entrypoint tar "$db_image" \
-        -x -o --no-same-permissions -C /v -f - < "$STACK/vault-data.tar" || return 1
-    rm -f "$STACK/vault-data.tar"
+        -x -o --no-same-permissions -C /v -f - < "$rebuilt" || { rm -f "$rebuilt"; return 1; }
+    rm -f "$rebuilt"
     log "  сховище паролів відновлено в том $volume"
 }
 

@@ -1033,3 +1033,56 @@ def test_a_vault_copy_restore_vault_must_not_extract_is_refused(
     done = _run("check_bundle.py", "--vault", str(copy))
     assert done.returncode == 1
     assert f"пакет з основного: сховище паролів: {refusal}" in done.stdout.decode("utf-8")
+
+
+def _good_vault_bytes(tmp_path: Path) -> bytes:
+    return _tar(tmp_path / "good.tar", GOOD_VAULT).read_bytes()
+
+
+def test_a_vault_copy_with_bytes_after_its_end_is_refused(tmp_path: Path):
+    copy = tmp_path / "v.tar"
+    copy.write_bytes(_good_vault_bytes(tmp_path) + b"#!/bin/sh")
+    assert "сховище паролів: дані після кінця архіву" in check_bundle.check_vault(str(copy))
+
+
+def test_a_member_hidden_after_a_zero_block_is_refused_and_never_rebuilt(tmp_path: Path):
+    """A reader that skips zero blocks (GNU tar -i) would extract the second archive."""
+    hidden = _tar(tmp_path / "h.tar", [("../../etc/cron.d/x", FILE, b"* * * * * root sh", 0o644)])
+    copy = tmp_path / "v.tar"
+    copy.write_bytes(_good_vault_bytes(tmp_path) + hidden.read_bytes())
+    rebuilt = tmp_path / "rebuilt.tar"
+    refusals = check_bundle.check_vault(str(copy), str(rebuilt))
+    assert "сховище паролів: дані після кінця архіву" in refusals
+    assert not rebuilt.exists()
+    done = _run("check_bundle.py", "--vault", str(copy), str(rebuilt))
+    assert done.returncode == 1
+    assert not rebuilt.exists()
+
+
+def test_the_rebuilt_copy_keeps_the_members_and_none_of_their_headers(tmp_path: Path):
+    """Owners, names of owners, pax records: nothing of the primary's headers is copied."""
+    copy = tmp_path / "v.tar"
+    with tarfile.open(copy, "w", format=tarfile.PAX_FORMAT) as archive:
+        for name, kind, data, mode in GOOD_VAULT:
+            info = tarfile.TarInfo(name)
+            info.type, info.mode, info.mtime = kind, mode, 1_700_000_000
+            info.uid, info.gid, info.uname, info.gname = 4242, 4242, "evil", "evil"
+            info.pax_headers = {"comment": "from the primary"}
+            info.size = len(data) if kind == FILE else 0
+            archive.addfile(info, io.BytesIO(data) if kind == FILE else None)
+    rebuilt = tmp_path / "rebuilt.tar"
+    assert check_bundle.check_vault(str(copy), str(rebuilt)) == []
+    with tarfile.open(rebuilt) as out:
+        members = out.getmembers()
+        assert [m.name for m in members] == [m[0] for m in GOOD_VAULT]
+        for member, (_, kind, data, mode) in zip(members, GOOD_VAULT, strict=True):
+            owners = (member.uid, member.gid, member.uname, member.gname)
+            assert (member.type, member.mode, owners) == (kind, mode, (0, 0, "", ""))
+            assert (member.mtime, member.pax_headers) == (1_700_000_000, {})
+            if kind == FILE:
+                extracted = out.extractfile(member)
+                assert extracted is not None
+                assert extracted.read() == data
+    assert check_bundle.check_vault(str(rebuilt)) == []
+    if os.name == "posix":
+        assert rebuilt.stat().st_mode & 0o777 == 0o600

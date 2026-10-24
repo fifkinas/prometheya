@@ -11,14 +11,16 @@ directory under one of the names serve.sh writes, nothing carries a setuid,
 setgid or sticky bit, and the archive is no bigger than a bundle can be.
 
     python3 check_bundle.py BUNDLE.tar
-    python3 check_bundle.py --vault vault-data.tar
+    python3 check_bundle.py --vault vault-data.tar [REBUILT.tar]
 
 The second form reads the password vault's copy («И-5a») -- a tar inside the
 bundle, written by the primary's backend (services/vault_backup.py) and
 unpacked by root into a docker volume -- by the same rules before restore_vault
 (lib.sh) extracts it: only regular files and directories, only the names
 Vaultwarden keeps in its data directory, no `..`, no absolute path, no link,
-no special bit, no group- or world-writable mode.
+no special bit, no group- or world-writable mode, nothing after the archive's
+end. With REBUILT the accepted members are written there afresh, and only
+that file is ever extracted.
 
 Standard library only, run by the host's python -- never by an image the
 primary built. Exit 0: the bundle may be unpacked. Exit 1: one Ukrainian line
@@ -123,14 +125,34 @@ def _vault_name_allowed(name: str, *, directory: bool) -> bool:
     return not directory and len(parts) == 1 and VAULT_FILES.fullmatch(name) is not None
 
 
-def check_vault(path: str) -> list[str]:
-    """The refusals for the vault's copy; empty when restore_vault may extract it."""
+def _trailing_data(path: str, end: int) -> bool:
+    """Anything but zero padding after the archive's end -- a second archive, a hidden member."""
+    with open(path, "rb") as stream:
+        stream.seek(end)
+        while chunk := stream.read(1 << 16):
+            if chunk.strip(b"\0"):
+                return True
+    return False
+
+
+def check_vault(path: str, rebuilt: str | None = None) -> list[str]:
+    """The refusals for the vault's copy; empty when restore_vault may extract it.
+
+    With REBUILT, and nothing refused, the copy is written there AGAIN from
+    the members this function accepted -- fresh headers (root, the mode with
+    nothing but rwx bits), the data read through tarfile -- and that file is
+    what restore_vault streams into the volume. Never the primary's bytes: a
+    second parser (the db image's tar) could read a header this one did not,
+    or carry on past the end this one stopped at. The rebuild is plain
+    Python 3.9, which is what the standby's install guarantees.
+    """
     if os.path.getsize(path) > BUNDLE_MAX_MB * 1024 * 1024:
         return [f"сховище паролів: понад {BUNDLE_MAX_MB} МБ — такої копії не буває"]
     refusals: list[str] = []
     seen: set[str] = set()
     with tarfile.open(path, mode="r:") as archive:
-        for member in archive.getmembers():
+        members = archive.getmembers()
+        for member in members:
             name = member.name
             shown = "сховище паролів: " + name.encode("utf-8", "replace").decode("utf-8")[:120]
             if name in seen:
@@ -145,10 +167,35 @@ def check_vault(path: str) -> list[str]:
                 refusals.append(f"{shown} — біти setuid/setgid/sticky")
             elif member.mode & WRITABLE_BY_OTHERS:
                 refusals.append(f"{shown} — запис дозволено групі чи всім")
-    for name in VAULT_REQUIRED:
-        if name not in seen:
-            refusals.append(f"сховище паролів: немає {name}")
+        if _trailing_data(path, archive.offset):
+            refusals.append("сховище паролів: дані після кінця архіву")
+        for name in VAULT_REQUIRED:
+            if name not in seen:
+                refusals.append(f"сховище паролів: немає {name}")
+        if rebuilt is not None and not refusals:
+            _rebuild(archive, members, rebuilt)
     return refusals
+
+
+def _rebuild(archive: tarfile.TarFile, members: list[tarfile.TarInfo], rebuilt: str) -> None:
+    descriptor = os.open(rebuilt, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with (
+        os.fdopen(descriptor, "wb") as stream,
+        tarfile.open(fileobj=stream, mode="w", format=tarfile.GNU_FORMAT) as out,
+    ):
+        for member in members:
+            fresh = tarfile.TarInfo(member.name)
+            fresh.mode = member.mode & 0o755
+            fresh.mtime = int(member.mtime)
+            if member.isdir():
+                fresh.type = tarfile.DIRTYPE
+                out.addfile(fresh)
+                continue
+            fresh.size = member.size
+            data = archive.extractfile(member)
+            if data is None:
+                raise tarfile.TarError(f"{member.name}: no data")
+            out.addfile(fresh, data)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -159,13 +206,21 @@ def main(argv: list[str] | None = None) -> int:
         if reconfigure is not None:
             reconfigure(encoding="utf-8", newline="\n")
     args = sys.argv[1:] if argv is None else argv
-    vault = len(args) == 2 and args[0] == "--vault"
+    vault = len(args) in (2, 3) and args[0] == "--vault"
     if len(args) != 1 and not vault:
-        print("використання: check_bundle.py BUNDLE.tar | --vault vault-data.tar", file=sys.stderr)
+        print(
+            "використання: check_bundle.py BUNDLE.tar | --vault vault-data.tar [REBUILT.tar]",
+            file=sys.stderr,
+        )
         return 2
     try:
-        refusals = check_vault(args[1]) if vault else check(args[0])
+        if vault:
+            refusals = check_vault(args[1], args[2] if len(args) == 3 else None)
+        else:
+            refusals = check(args[0])
     except (OSError, tarfile.TarError) as error:
+        if vault and len(args) == 3 and os.path.exists(args[2]):
+            os.remove(args[2])
         print(f"пакет з основного не прочитано як tar: {error}", file=sys.stderr)
         return 2
     for line in refusals:

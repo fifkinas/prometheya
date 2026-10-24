@@ -38,7 +38,7 @@ def _vault(data_dir: Path, *, users: int = 2, items: int = 3) -> sqlite3.Connect
     for n in range(items):
         writer.execute("INSERT INTO ciphers VALUES (?, ?)", (f"c{n}", "encrypted"))
     writer.commit()
-    (data_dir / "rsa_key.pem").write_text("-----BEGIN PRIVATE KEY-----\n", encoding="utf-8")
+    (data_dir / "rsa_key.pem").write_text("test placeholder, not a key\n", encoding="utf-8")
     (data_dir / "config.json").write_text(json.dumps({"admin_token": "x"}), encoding="utf-8")
     (data_dir / "attachments" / "c0").mkdir(parents=True)
     (data_dir / "attachments" / "c0" / "scan.bin").write_bytes(b"scan")
