@@ -8,6 +8,7 @@ never touches Drive (`seal_manual_copy`).
 """
 
 import asyncio
+import io
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import secrets
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
@@ -619,12 +620,14 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
     )
     if vault_uploaded:
         # The vault's copies by their own prefix and their own minimum, so a
-        # night of two files never halves the dumps' seven-copy floor.
+        # night of two files never halves the dumps' seven-copy floor. Each
+        # night is three files under that prefix (the copy, its .sig, the
+        # sign.pub), so the floor counts files three to a night.
         removed += await asyncio.to_thread(
             prune_old_backups,
             GDRIVE_BACKUP_FOLDER_ID,
             BACKUP_KEEP_DAYS,
-            BACKUP_KEEP_MINIMUM,
+            BACKUP_KEEP_MINIMUM * VAULT_DRIVE_FILES_PER_NIGHT,
             prefix=VAULT_BACKUP_NAME_PREFIX,
         )
 
@@ -635,6 +638,10 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
 # The vault's sealed copy on Drive, beside the dump: the same folder, its own
 # prefix (gdrive_service prunes by prefix), sealed to the standby's key («В-32»).
 VAULT_BACKUP_NAME_PREFIX = "prometheya_vault_backup_"
+# «И-5a-fix-2»: the copy, its signature (`<name>.sig`) and the signing key's
+# public half (`.sign.pub`) -- what a restore from Drive needs to check the
+# copy's origin before it is opened (docs/backups.md, «Restoring the vault»).
+VAULT_DRIVE_FILES_PER_NIGHT = 3
 
 
 def _newest_night(folder: Path) -> tuple[dict[str, Any], Path] | None:
@@ -667,8 +674,11 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
     sidecar seals a copy at 02:20 to the standby's public key, and this reads
     what it left in /vault-backups -- the newest `.full.enc` and its meta --
     checks the file against the meta's sha256 and puts it on Drive under the
-    name the prune already knows. It cannot open the copy (no key on this box,
-    by design), so the restore proof is the standby's: the line says so.
+    name the prune already knows, with its `.sig` and the sidecar's `sign.pub`
+    beside it («И-5a-fix-2»); the line carries the signing key's fingerprint,
+    which a restore from Drive compares with the «Доступи» entry before it
+    opens anything. It cannot open the copy (no key on this box, by design),
+    so the restore proof is the standby's: the line says so.
 
     No /vault-backups here (uvicorn on a laptop, the tests) is one log line and
     (None, False). A folder with no copy in it, a copy that does not match its
@@ -683,6 +693,8 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
         logger.info(f"[BACKUP] No {folder} on this machine; the vault's part is skipped.")
         return None, False
 
+    from core import vault_seal
+
     file_name = f"{VAULT_BACKUP_NAME_PREFIX}{date_str}.tar.enc"
     try:
         found = await asyncio.to_thread(_newest_night, folder)
@@ -696,12 +708,34 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
         actual = await asyncio.to_thread(vault_backup.sha256_of, sealed)
         if actual != expected:
             raise RuntimeError(f"{sealed.name} не збігається зі своїм описом (sha256)")
-        with sealed.open("rb") as stream:
-            upload = await asyncio.to_thread(
-                upload_backup_to_drive, stream, file_name, GDRIVE_BACKUP_FOLDER_ID
-            )
-        if not upload.link:
-            raise RuntimeError(upload_failure(upload.reason))
+        # «И-5a-fix-2»: the signature and the key that checks it travel with
+        # the copy. Checked here too -- not as a defence (this box made both),
+        # but so a copy that would be refused on restore is said tonight.
+        sig = sealed.with_name(sealed.name + vault_seal.SIG_SUFFIX)
+        pub = folder / vault_seal.SIGN_PUB_FILE
+        if not sig.is_file():
+            raise RuntimeError(f"{sealed.name}: немає підпису {sig.name}")
+        if not pub.is_file():
+            raise RuntimeError(f"немає ключа підпису {pub.name} у {folder}")
+        pub_text = pub.read_text(encoding="ascii")
+        signer = vault_seal.load_sign_public(pub_text)
+        await asyncio.to_thread(vault_seal.verify_file, sealed, sig, signer)
+        sign_fingerprint = vault_seal.fingerprint(signer)
+        uploads: list[tuple[str, BinaryIO]] = [
+            (file_name, sealed.open("rb")),
+            (f"{file_name}{vault_seal.SIG_SUFFIX}", io.BytesIO(sig.read_bytes())),
+            (f"{VAULT_BACKUP_NAME_PREFIX}{date_str}.sign.pub", io.BytesIO(pub_text.encode())),
+        ]
+        try:
+            for name, stream in uploads:
+                upload = await asyncio.to_thread(
+                    upload_backup_to_drive, stream, name, GDRIVE_BACKUP_FOLDER_ID
+                )
+                if not upload.link:
+                    raise RuntimeError(f"{name}: {upload_failure(upload.reason)}")
+        finally:
+            for _, stream in uploads:
+                stream.close()
     except Exception as exc:
         logger.error(f"[BACKUP] The vault's copy failed: {exc}", exc_info=True)
         return f"⚠️ Сховище паролів: копію не вивантажено — {exc}", False
@@ -710,12 +744,14 @@ async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
     when = f"{moment:%d.%m %H:%M}" if moment else str(meta.get("stamp", "?"))
     logger.info(
         f"[BACKUP] Vault copy {file_name} (sealed {meta.get('stamp')}): {meta.get('users')} users, "
-        f"{meta.get('items')} items, {meta.get('files')} files, {meta.get('size_bytes')} B."
+        f"{meta.get('items')} items, {meta.get('files')} files, {meta.get('size_bytes')} B, "
+        f"signing key {sign_fingerprint}."
     )
     return (
         f"🔐 Сховище паролів: копія від {when} — користувачів {meta.get('users')}, "
         f"записів {meta.get('items')}, файлів {meta.get('files')}, "
-        f"{_megabytes(meta.get('size_bytes'))}; перевірку відкриттям робить резервний бокс.",
+        f"{_megabytes(meta.get('size_bytes'))}; ключ підпису {sign_fingerprint}; "
+        "перевірку відкриттям робить резервний бокс.",
         True,
     )
 

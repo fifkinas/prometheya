@@ -468,7 +468,11 @@ services:
   # The backend's image (python and `cryptography` are in it; the vault's own
   # image is root with no AEAD tool and no python). No network at all, a
   # read-only root with /tmp the one scratch place, uid 1000 -- the uid that
-  # reads the vault's 0644 files -- and exactly three mounts.
+  # reads the vault's 0644 files -- and exactly four mounts. The fourth,
+  # `vault_sign`, holds the key the sidecar signs every copy with («И-5a-fix-2»,
+  # made on its first run): mounted here and nowhere else, so neither the
+  # backend nor anyone holding only the public seal key can sign a copy the
+  # standby would accept (tests/test_check_compose.py).
   #
   # Behind the profile `vault-backup`, which deploy.yml switches on only when
   # the GitHub Variable VAULT_BACKUP_PUBLIC_KEY is set and it has written
@@ -513,6 +517,7 @@ services:
     volumes:
       - vault_data:/vault-data:ro
       - vault_backups:/vault-backups
+      - vault_sign:/sign
       - type: bind
         source: ./vault/backup.pub
         target: /run/vault_backup.pub
@@ -533,3 +538,5 @@ volumes:
   vault_data:
   # The vault's sealed copies («В-32»): written by vault_backup, read by the backend.
   vault_backups:
+  # The sidecar's signing key («И-5a-fix-2»): vault_backup's alone.
+  vault_sign:

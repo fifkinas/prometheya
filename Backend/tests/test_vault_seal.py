@@ -4,6 +4,8 @@
 cannot read it back. Every key here is generated inside the test, in tmp_path.
 """
 
+import base64
+import hashlib
 import io
 import os
 import subprocess
@@ -11,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from core import vault_seal
@@ -169,3 +172,101 @@ def test_the_command_refuses_and_leaves_no_file(tmp_path: Path):
     assert "іншим ключем" in done.stderr.decode("utf-8")
     assert not target.exists()
     assert not list(tmp_path.glob("*.partial"))
+
+
+# --- the signature («И-5a-fix-2») ----------------------------------------------
+
+
+def _signed_copy(tmp_path: Path, name: str = "vault_20261024-0220.full.enc") -> tuple[Path, Path]:
+    """A sealed-looking file and its .sig, signed by a key made here; returns (file, key dir)."""
+    keys = tmp_path / "sign"
+    keys.mkdir()
+    copy = tmp_path / name
+    copy.write_bytes(PLAIN)
+    vault_seal.sign_file(copy, vault_seal.ensure_sign_key(keys))
+    return copy, keys
+
+
+def _signer_public(keys: Path) -> Ed25519PublicKey:
+    return vault_seal.ensure_sign_key(keys).public_key()
+
+
+def _sig(copy: Path) -> Path:
+    return copy.with_name(copy.name + vault_seal.SIG_SUFFIX)
+
+
+def test_a_signed_copy_verifies_and_names_itself(tmp_path: Path):
+    copy, keys = _signed_copy(tmp_path)
+    assert _sig(copy).read_text(encoding="ascii").splitlines()[0] == copy.name
+    # The bundle renames the file; the name it was signed under travels in the .sig.
+    renamed = tmp_path / "vault-data.enc"
+    renamed.write_bytes(copy.read_bytes())
+    assert vault_seal.verify_file(renamed, _sig(copy), _signer_public(keys)) == copy.name
+
+
+def test_a_signature_by_another_key_is_refused(tmp_path: Path):
+    copy, _ = _signed_copy(tmp_path)
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(vault_seal.VaultSealError, match="не збігається з ключем підпису"):
+        vault_seal.verify_file(copy, _sig(copy), _signer_public(other))
+
+
+@pytest.mark.parametrize("where", [0, len(PLAIN) // 2, len(PLAIN) - 1], ids=str)
+def test_one_tampered_byte_breaks_the_signature(tmp_path: Path, where: int):
+    copy, keys = _signed_copy(tmp_path)
+    data = bytearray(copy.read_bytes())
+    data[where] ^= 0x01
+    copy.write_bytes(bytes(data))
+    with pytest.raises(vault_seal.VaultSealError):
+        vault_seal.verify_file(copy, _sig(copy), _signer_public(keys))
+
+
+def test_a_signature_moved_to_another_name_is_refused(tmp_path: Path):
+    copy, keys = _signed_copy(tmp_path)
+    name, signature = vault_seal.parse_signature(_sig(copy).read_text(encoding="ascii"))
+    _sig(copy).write_text(
+        vault_seal.signature_text(name.replace("full", "core"), signature), encoding="ascii"
+    )
+    with pytest.raises(vault_seal.VaultSealError):
+        vault_seal.verify_file(copy, _sig(copy), _signer_public(keys))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "one line\n", "../etc/passwd\nAAAA\n", "vault.enc\nnot base64!\n", "vault.enc\nAAAA\n"],
+    ids=["empty", "one-line", "path", "junk", "short"],
+)
+def test_a_damaged_signature_file_is_refused(text: str):
+    with pytest.raises(vault_seal.VaultSealError, match="файл підпису"):
+        vault_seal.parse_signature(text)
+
+
+def test_the_signing_key_is_made_once_closed_and_kept(tmp_path: Path):
+    first = vault_seal.ensure_sign_key(tmp_path)
+    key = tmp_path / vault_seal.SIGN_KEY_FILE
+    if os.name == "posix":
+        assert key.stat().st_mode & 0o777 == 0o600
+    again = vault_seal.ensure_sign_key(tmp_path)
+    assert vault_seal.fingerprint(again.public_key()) == vault_seal.fingerprint(first.public_key())
+    assert not list(tmp_path.glob("*.partial"))
+
+
+def test_the_fingerprint_is_sixteen_hex_of_the_public_keys_sha256():
+    text = vault_seal.sign_public_text(Ed25519PrivateKey.generate().public_key())
+    expected = hashlib.sha256(base64.b64decode(text)).hexdigest()[:16]
+    assert vault_seal.fingerprint(vault_seal.load_sign_public(text)) == expected
+
+
+def test_the_command_verifies_and_prints_the_fingerprint(tmp_path: Path):
+    copy, keys = _signed_copy(tmp_path)
+    pub = tmp_path / vault_seal.SIGN_PUB_FILE
+    pub.write_text(vault_seal.sign_public_text(_signer_public(keys)) + "\n", encoding="ascii")
+    done = _cli("verify", str(copy), str(_sig(copy)), "--pub", str(pub))
+    assert (done.returncode, done.stdout) == (0, f"{copy.name}\n".encode())
+    printed = _cli("fingerprint", str(pub))
+    assert printed.stdout.decode().strip() == vault_seal.fingerprint(_signer_public(keys))
+    copy.write_bytes(b"swapped")
+    refused = _cli("verify", str(copy), str(_sig(copy)), "--pub", str(pub))
+    assert refused.returncode == 1 and refused.stdout == b""
+    assert "не збігається" in refused.stderr.decode("utf-8")
