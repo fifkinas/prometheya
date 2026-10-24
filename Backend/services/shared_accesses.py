@@ -32,10 +32,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ConflictError, NotFoundError, ValidationError
+from core.stealth import HIDDEN_NAME, sees_hidden
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import AdminActionLog, SharedAccess, SharedAccessHolder, Worker
 from services import worker_journal
-from services.admin_authority import has_supervisor_authority
 from services.spec_order import name_sort_key, spec_priority_map, spec_rank, worker_sort_key
 
 # The plant-wide journal's word for every line this module and
@@ -58,9 +58,6 @@ NAME_MAX = 120
 HINT_MAX = 200
 NOTES_MAX = 2000
 
-# The same word the warehouse prints for a person below the stealth gate.
-HIDDEN_NAME = "приховано"
-
 NO_ACCESS = "Доступ не знайдено — оновіть сторінку і повторіть"
 NO_HOLDER = "Тримача не знайдено — оновіть сторінку і повторіть"
 NO_PERSON = "Людину не знайдено — оновіть список і оберіть її ще раз"
@@ -77,11 +74,6 @@ ALREADY_HOLDS = "Ця людина вже тримає цей доступ"
 ALREADY_CLOSED = "Цього тримача вже закрито — оновіть сторінку"
 ACCESS_OFF = "Доступ «{name}» вимкнено — його не дають новим людям"
 RETRIEVE_NOT_ROTATED = "Доступ «{name}» забирають, а не змінюють — пароля в нього немає"
-
-
-def sees_hidden(viewer: Worker | None) -> bool:
-    """The stealth gate, the warehouse's (`warehouse_service.sees_hidden`)."""
-    return viewer is not None and has_supervisor_authority(viewer)
 
 
 def journal_name(person: Worker | None) -> str:

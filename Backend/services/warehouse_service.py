@@ -27,6 +27,7 @@ from core.schemas import (
     WarehouseCreate,
     WarehouseUpdate,
 )
+from core.stealth import HIDDEN_NAME, sees_hidden
 from core.timeutils import KYIV_TZ, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -42,7 +43,6 @@ from database.models import (
     Worker,
 )
 from services import catalog_media_service, warehouse_ledger
-from services.admin_authority import has_supervisor_authority
 from services.notification_prefs import filter_chat_ids
 from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 from services.telegram_service import send_warehouse_confirmation
@@ -59,10 +59,6 @@ JOURNAL_ACTION = "Склад"
 RETURN_NEEDS_PERSON = "Вкажіть, хто повертає"
 NO_PERSON = "Людину не знайдено — оновіть список і оберіть її ще раз"
 PERSON_ARCHIVED = "{name} в архіві — оберіть того, хто працює зараз"
-# What stands in for a hidden person's name for a viewer below the stealth
-# gate. The repo has no mask for a hidden NAME (lists simply omit hidden
-# people), and a ledger cannot omit the row, so the word says what happened.
-HIDDEN_NAME = "приховано"
 BAD_DAY = "Дата «{value}» не розпізнана — оберіть її в календарі"
 BAD_PERIOD = "Початок періоду пізніше за його кінець"
 TOO_LONG = "Період не більше 92 днів"
@@ -192,17 +188,6 @@ def _constraint_of(error: IntegrityError) -> str:
     imported so a service does not depend on the application module.
     """
     return getattr(getattr(error.orig, "diag", None), "constraint_name", None) or ""
-
-
-def sees_hidden(viewer: Worker | None) -> bool:
-    """The stealth gate: whether this viewer may see who is hidden.
-
-    The rank the stealth switches open at (`has_supervisor_authority`,
-    «Керівник зміни» and up) — «the papers follow the switches», as the
-    leaderboard puts it. Anybody below reads a hidden person's name as
-    «приховано» and cannot name them on a movement.
-    """
-    return viewer is not None and has_supervisor_authority(viewer)
 
 
 async def _person(db: AsyncSession, worker_id: int | None, *, viewer: Worker) -> Worker | None:

@@ -55,6 +55,7 @@ from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
 from core.serials import SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
+from core.stealth import is_masked_for, mask_person
 from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -376,6 +377,12 @@ TABLE_RESERVED_OCCUPIED = (
     "Пересадити може керівник зміни — з панелі або з плану на день"
 )
 RESERVED_NOBODY = "іншою людиною"
+# The same refusal when the holder is hidden, or archived and not yet released
+# («И-6j», «В-29»): no name and no time, in the `SEAT_NOBODY` style -- naming
+# them would tell whoever scanned who sits there unseen.
+TABLE_RESERVED_OCCUPIED_NAMELESS = (
+    "Стіл «{label}» зайнятий. Пересадити може керівник зміни — з панелі або з плану на день"
+)
 # The cabinet's table list («П-10») names nobody the plan reserves a table for;
 # the single table's `/bind` refusal keeps the names («И-6» review).
 TABLE_RESERVED_LIST = "Стіл закріплено за іншою людиною"
@@ -865,6 +872,11 @@ async def _assert_plan_admits(
         and (occupant.worker_id in rule.people or worker.id not in rule.people)
     ):
         holder = await db.get(Worker, occupant.worker_id)
+        if holder is not None and is_masked_for(worker, holder):
+            raise ConflictError(
+                TABLE_RESERVED_OCCUPIED_NAMELESS.format(label=workplace.label_uk),
+                code="table_reserved_occupied",
+            )
         since = to_kyiv(occupant.bound_at)
         raise ConflictError(
             TABLE_RESERVED_OCCUPIED.format(
@@ -1013,18 +1025,30 @@ async def _photo_version(db: AsyncSession, worker_id: int) -> int | None:
 
 
 async def _bound_worker(
-    db: AsyncSession, binding: WorkplaceBinding | None
+    db: AsyncSession,
+    binding: WorkplaceBinding | None,
+    viewer: Worker | None,
+    *,
+    unmasked: bool = False,
 ) -> dict[str, Any] | None:
     """The BoundWorker for an open binding, or None when nobody is behind it.
 
     A binding whose worker card was deleted (SET NULL) names nobody; the table
     reads as free.
+
+    `viewer` is who reads it -- None for the station screen, which has no
+    person behind it -- and a hidden or archived holder reaches him through
+    `core.stealth.mask_person` («И-6j»): «приховано», no post, no photo,
+    `worker_id` kept. `unmasked` is the panel's own seat, which names every
+    occupant in its table list already.
     """
     if binding is None or binding.worker_id is None:
         return None
     worker = await db.get(Worker, binding.worker_id)
     if worker is None:
         return None
+    if not unmasked and is_masked_for(viewer, worker):
+        return {**mask_person(viewer, worker), "bound_at": _iso(binding.bound_at)}
     return bound_worker_dict(binding, worker, await _photo_version(db, worker.id))
 
 
@@ -2710,7 +2734,7 @@ async def bind_worker(
     if own is not None and own.workplace_id == workplace.id:
         return {
             "result": "bound",
-            "binding": await _bound_worker(db, own),
+            "binding": await _bound_worker(db, own, worker),
             "workplace": here,
             "occupant": None,
             "moved_from": None,
@@ -2737,7 +2761,8 @@ async def bind_worker(
             "result": "occupied",
             "binding": None,
             "workplace": here,
-            "occupant": await _bound_worker(db, occupant),
+            # Masked for the phone; the panel's seat names him as its list does.
+            "occupant": await _bound_worker(db, occupant, worker, unmasked=seated_by is not None),
             "moved_from": None,
         }
 
@@ -3157,7 +3182,8 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         # the table, and `allowed_posts` on the workplace is what the panel
         # edits. Empty list = open to anyone, which is what most tables are.
         "allowed_posts_labels": [post_label(post) for post in (workplace.allowed_posts or [])],
-        "binding": await _bound_worker(db, binding),
+        # No viewer: a hidden occupant reads «приховано» on the wall («И-6j»).
+        "binding": await _bound_worker(db, binding, None),
         "norm_clock": await _seat_clock(db, binding),
         "current_battery": battery_dict(battery) if battery else None,
         "printer": await printer_state(db, workplace),
@@ -3233,7 +3259,7 @@ async def phone_workplace(db: AsyncSession, worker: Worker, code: str) -> dict[s
     table is returned with `is_active: false`, not refused.
     """
     workplace = await _workplace(db, code)
-    occupant = await _bound_worker(db, await _open_binding_at(db, workplace.id))
+    occupant = await _bound_worker(db, await _open_binding_at(db, workplace.id), worker)
     own = await _open_binding_of(db, worker.id)
     own_ref: dict[str, str] | None = None
     if own is not None and own.workplace_id != workplace.id:
@@ -3461,10 +3487,12 @@ async def tables_for(
     ).all()
     # Only what the row draws: the name and since when. The dialog that names
     # the occupant before anybody is displaced re-reads the one table first.
+    # A hidden or archived holder is «приховано» unless it is the reader
+    # himself or a supervisor («И-6j»).
     held = {
         binding.workplace_id: {
             "worker_id": holder.id,
-            "full_name": holder.full_name,
+            "full_name": mask_person(worker, holder)["full_name"],
             "bound_at": _iso(binding.bound_at),
         }
         for binding, holder in rows

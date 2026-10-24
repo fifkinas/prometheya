@@ -197,6 +197,33 @@ _labels_erase_rate = Depends(RateLimit("labels_erase", limit=5, window=3600))
 # sixty saves in ten minutes is somebody arranging the whole hall, and more is
 # a loop.
 _hall_save_rate = Depends(RateLimit("hall_save", limit=60, window=600))
+
+
+def workplace_view_subject(request: Request) -> str:
+    """`api.routers.auth.cookie_worker_subject`, imported at call time.
+
+    The auth router imports this module for its gates, so a module-level
+    import the other way would be a cycle.
+    """
+    from api.routers.auth import cookie_worker_subject
+
+    return cookie_worker_subject(request)
+
+
+# One table's read from a phone («И-6j», «В-29»): the station page and the
+# phone poll one table a few times a minute, a foreman walking the hall opens
+# perhaps thirty in ten minutes, and 240 is four times that. Per person, not
+# per address -- the hall arrives through one NAT. It stops one account
+# scraping the hall's seating; it does not hide one table from the LAN.
+_workplace_view_rate = Depends(
+    RateLimit(
+        "workplace_view",
+        limit=240,
+        window=600,
+        key_by=workplace_view_subject,
+        message="Забагато запитів до столів — зачекайте хвилину",
+    )
+)
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
 _erase = RequirePermission(Permission.ERASE_LABELS)
@@ -529,7 +556,7 @@ async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) 
 # =============================================================================
 
 
-@router.get("/workplace/{code}")
+@router.get("/workplace/{code}", dependencies=[_workplace_view_rate])
 async def get_workplace_for_phone(
     code: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
 ) -> dict:

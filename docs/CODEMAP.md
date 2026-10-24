@@ -292,6 +292,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`
 - `Backend/core/sessions.py` — a person's signed-in devices, and revoking them — `open_session`, `revoke_others`
 - `Backend/core/spec_registry.py` — the post dictionary cache: label, group, base bundle, trainee next posts — `refresh_specs`, `spec_facts`, `spec_label`
+- `Backend/core/stealth.py` — «И-6j»: the stealth gate in one place — the mask word, who sees a hidden person (rank ≥ 5), and a table occupant as a hall screen names him (the person himself and a supervisor read the name; everybody else «приховано», the id kept) — `HIDDEN_NAME`, `sees_hidden`, `is_masked_for`, `mask_person`
 - `Backend/core/timesheet.py` — pure: several foremen's rows consolidated into the one that pays, by the director's rule — `consolidate_attendance`, `MergeRule`
 - `Backend/core/timeutils.py` — pure: Kyiv-aware time, and nothing naive — `now_kyiv`, `today_kyiv`
 - `Backend/core/trainee_policy.py` — pure: when a trial is over, and which post it may end on — `promotion_refusal`
