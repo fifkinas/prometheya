@@ -147,12 +147,36 @@ async def beat_unseated(device_id: str, address: str | None, touches: int = 0) -
     The answer is the table beat's own -- the move waiting for THIS device id,
     or nothing. `touches` is accepted and dropped: the counter is kept per
     table, and a page at no table has none to add them to.
+
+    **The write is bound to the address** (the security review of 24.10.2026):
+    the caller holds no cookie, so a device id is all it proves, and an id
+    known or guessed would otherwise let any LAN device overwrite a seated
+    page's line with `code: None` and take the move meant for it. A line that
+    already exists under this id from another address is left alone -- no
+    line written, no command taken -- and the answer is `{}`, which tells the
+    caller nothing. From the same address (a seated PC whose page fell back to
+    the bare `/station`) or for an id with no line, the beat proceeds.
     """
     del touches
-    return await record_beat(device_id, None, address)
+    return await record_beat(device_id, None, address, same_address_only=True)
 
 
-async def record_beat(device_id: str, code: str | None, address: str | None) -> dict:
+async def _held_elsewhere(device_id: str, address: str | None) -> bool:
+    """Whether a line for this id exists and was written from another address.
+
+    Redis down reads as «no»: `record_beat` then fails its own read the same
+    way and answers `{command: null}`, writing nothing.
+    """
+    try:
+        data = _json(await redis_client.get(page_key(device_id)))
+    except Exception:
+        return False
+    return data is not None and data.get("address") != address
+
+
+async def record_beat(
+    device_id: str, code: str | None, address: str | None, *, same_address_only: bool = False
+) -> dict:
     """Keep the page's line and hand it the move waiting for it, if any.
 
     One round trip: the command is taken (GETDEL) and the line written in the
@@ -160,9 +184,15 @@ async def record_beat(device_id: str, code: str | None, address: str | None) -> 
     panel keeps saying «надіслано» until the page's next beat -- from the new
     table, on load -- replaces the line. A page that failed to move beats from
     the old table a minute later and the line simply says so.
+
+    `same_address_only` is the cookie-less beat's guard (`beat_unseated`): it
+    is asked before the GETDEL, so a refused beat takes no command either.
     """
     if not DEVICE_ID_RE.match(device_id or ""):
         raise ValidationError(BAD_DEVICE_ID)
+    if same_address_only and await _held_elsewhere(device_id, address):
+        logger.warning(f"[ПРИСТРОЇ] unseated beat for a page held at another address: {address}")
+        return {}
     try:
         pipe = redis_client.pipeline(transaction=False)
         pipe.getdel(command_key(device_id))

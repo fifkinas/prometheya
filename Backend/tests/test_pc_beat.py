@@ -452,7 +452,9 @@ async def test_the_unseated_beat_counts_per_page_in_the_pc_beat_class(client):
     for _ in range(60):
         assert (await unseated_beat(client)).status_code == 200
     assert (await unseated_beat(client)).status_code == 429
-    assert (await unseated_beat(client, device=OTHER_PAGE)).status_code == 200
+    # From another address: this one has spent its own sixty as well.
+    other = await unseated_beat(client, device=OTHER_PAGE, headers=ELSEWHERE)
+    assert other.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -502,3 +504,62 @@ async def test_an_unseated_page_without_a_pc_row_is_listed_and_still_refuses_a_h
     )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Спершу звільніть стіл «Пайка 1», потім переносьте ПК."
+
+
+# The security review of 24.10.2026: the cookie-less beat proves nothing but an id.
+
+ELSEWHERE = {"X-Forwarded-For": "192.168.0.50"}
+
+
+@pytest.mark.asyncio
+async def test_the_unseated_beat_has_a_ceiling_per_address_whatever_ids_it_mints(client):
+    for i in range(60):
+        resp = await unseated_beat(client, device=f"minted{i:010d}")
+        assert resp.status_code == 200, resp.text
+    assert (await unseated_beat(client, device="minted9999999999")).status_code == 429
+    elsewhere = await unseated_beat(client, device="minted8888888888", headers=ELSEWHERE)
+    assert elsewhere.status_code == 200, "per address, not for the whole LAN"
+
+
+@pytest.mark.asyncio
+async def test_a_table_beat_is_not_counted_against_the_unseated_ceiling(db, client):
+    await a_table(db, "pb_1", "Пайка 1")
+    for i in range(60):
+        assert (await beat(client, device=f"seated{i:010d}")).status_code == 200
+    assert (await unseated_beat(client)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_beat_from_another_address_leaves_a_seated_page_and_its_move_alone(db, client):
+    await a_table(db, "pb_1", "Пайка 1")
+    await beat(client)
+    await station_pages.send_move(PAGE, "pb_2")
+
+    resp = await unseated_beat(client, headers=ELSEWHERE)
+    assert resp.status_code == 200
+    assert resp.json()["data"] == {}, "nothing to tell the caller"
+
+    line = json.loads(await redis_client.get(f"pc:{PAGE}"))
+    assert (line["code"], line["address"]) == ("pb_1", HERE)
+    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {"move_to": "pb_2"}
+    assert await redis_client.get("pc:addr:192.168.0.50") is None
+
+
+@pytest.mark.asyncio
+async def test_a_seated_page_that_fell_back_to_the_bare_station_gets_its_move(db, client):
+    await a_table(db, "pb_1", "Пайка 1")
+    await beat(client)
+    await station_pages.send_move(PAGE, "pb_2")
+
+    resp = await unseated_beat(client)
+    assert resp.json()["data"] == {"command": {"move_to": "pb_2"}}
+    line = json.loads(await redis_client.get(f"pc:{PAGE}"))
+    assert (line["code"], line["address"], line["moving_to"]) == (None, HERE, "pb_2")
+
+
+@pytest.mark.asyncio
+async def test_a_fresh_id_beats_from_any_lan_address(client):
+    resp = await unseated_beat(client, device=OTHER_PAGE, headers=ELSEWHERE)
+    assert resp.json()["data"] == {"command": None}
+    line = json.loads(await redis_client.get(f"pc:{OTHER_PAGE}"))
+    assert (line["code"], line["address"]) == (None, "192.168.0.50")

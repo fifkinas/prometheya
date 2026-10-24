@@ -466,7 +466,18 @@ def station_lan_gate(request: Request) -> None:
         raise HTTPException(status_code=403, detail=STATION_OFF_LAN_DETAIL)
 
 
-@router.post("/station/pc-beat", dependencies=[Depends(station_lan_gate), _pc_beat_rate])
+# The cookie-less beat's second ceiling, per address (the security review of
+# 24.10.2026): a LAN caller mints device ids for free, so the per-page class
+# alone bounds nothing. Sixty in ten minutes is a handful of unseated PCs
+# beating at once -- the hairpin makes the floor one address -- and a PC is
+# unseated for minutes, not shifts.
+_pc_beat_unseated_addr_rate = Depends(RateLimit("pc_beat_unseated_addr", limit=60, window=600))
+
+
+@router.post(
+    "/station/pc-beat",
+    dependencies=[Depends(station_lan_gate), _pc_beat_rate, _pc_beat_unseated_addr_rate],
+)
 async def unseated_pc_beat(data: PcBeat, request: Request) -> dict:
     """The beat of a PC page that knows no table yet: seated from «Пристрої» («О-4c»)."""
     return _ok(await station_pages.beat_unseated(data.device_id, client_ip(request), data.touches))

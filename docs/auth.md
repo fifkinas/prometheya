@@ -411,7 +411,7 @@ asks for:
 |---|---|---|
 | STATION (`station_gate`) | factory LAN, then a kiosk cookie that still authorises | every `/station/{code}…` route, the station's reads |
 | BIND (`bind_gate`) | factory LAN, then a signed-in worker | the phone's `/workplace/{code}`, `/bind`, `/release`, the `my-table` family |
-| LAN only (`station_lan_gate`, «О-4c») | factory LAN, **no credential** | `POST /station/pc-beat` alone |
+| LAN only (`station_lan_gate`, «О-4c») | factory LAN, **no credential**; 60 in ten minutes per address on top of the per-page `pc_beat` class, and a page's line is rewritten only from the address that wrote it | `POST /station/pc-beat` alone |
 
 **Why the last row is safe without a cookie.** It is the beat of a PC page that
 knows no table yet (`docs/stations.md`, «The first seat from «Пристрої»»), and
@@ -423,8 +423,14 @@ itself. It answers only a move a `MANAGE_DEVICES` holder addressed to that id,
 and a move is just a table code — the page then opens `/station/<code>`, which
 asks the STATION gate as always, so the kiosk password stays the only door into
 work. It sets no cookie, reads no table, and says nothing about any other page.
-The worst a LAN device can do is put a line on «Пристрої» for three minutes,
-rate-limited per id in the `pc_beat` class (60 in ten minutes).
+The worst a LAN device can do is put a line on «Пристрої» for three minutes.
+Two findings of the security review of 24.10.2026 are closed in the route
+itself: ids are free to mint, so besides the per-page `pc_beat` class there is
+`pc_beat_unseated_addr`, 60 in ten minutes per address; and an id is no proof
+of whose page it is, so a beat for an id whose line was written from another
+address writes nothing, takes no move and answers `{}`
+(`station_pages.beat_unseated`). The same address — a seated PC whose page fell
+back to the bare `/station` — and an id with no line proceed.
 
 **The NAT hairpin does not preserve the source address on the plant's router**
 — this doc and the module both used to claim it did. Measured 19.08.2026 from

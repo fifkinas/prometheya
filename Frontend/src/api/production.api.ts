@@ -377,7 +377,9 @@ export interface PcBeatBody {
  * never sends the station to a URL no route matches.
  */
 const PcBeatResultSchema = z.object({
-    command: z.object({ move_to: z.string().regex(/^[0-9a-z_]{1,16}$/) }).nullable(),
+    // Absent when the cookie-less beat («О-4c») was not taken: its id's line
+    // belongs to another address, and the answer is `{}` on purpose.
+    command: z.object({ move_to: z.string().regex(/^[0-9a-z_]{1,16}$/) }).nullish(),
 });
 export type PcBeatResult = z.infer<typeof PcBeatResultSchema>;
 
