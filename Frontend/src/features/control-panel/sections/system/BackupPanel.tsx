@@ -2,7 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { DatabaseBackup } from 'lucide-react';
 
-import { directorApi, type BackupRun, type DriveIdentity } from '@/api/director.api';
+import {
+    directorApi,
+    type BackupRun,
+    type DriveIdentity,
+    type VaultCopyState,
+} from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
 import { plural } from '@/lib/plural';
@@ -171,6 +176,26 @@ function DriveLine({ drive }: { drive: DriveIdentity }) {
     );
 }
 
+/**
+ * The password vault's sealed copy («И-5a-fix-2»): the backend's own words in
+ * the tone of its state. Before «Ш-15» there is no key and so no copy — the
+ * warning tone with the step, not the danger tone of an outage; a missed night
+ * is danger; a fresh copy is a plain muted line.
+ */
+function VaultCopyLine({ vaultCopy }: { vaultCopy: VaultCopyState }) {
+    if (vaultCopy.state === 'not_configured') {
+        return <p className={WARNING_BOX}>{vaultCopy.words}</p>;
+    }
+    if (vaultCopy.state === 'down') {
+        return (
+            <p className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-ink">
+                Сховище паролів: {vaultCopy.words}
+            </p>
+        );
+    }
+    return <p className="text-sm text-ink-muted">Сховище паролів: {vaultCopy.words}</p>;
+}
+
 export default function BackupPanel() {
     const toast = useToast();
     const queryClient = useQueryClient();
@@ -257,6 +282,7 @@ export default function BackupPanel() {
                     )}
 
                     <DriveLine drive={data.drive} />
+                    {data.vault_copy && <VaultCopyLine vaultCopy={data.vault_copy} />}
 
                     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
                         <div className="flex flex-col gap-1">

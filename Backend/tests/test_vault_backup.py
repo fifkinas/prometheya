@@ -423,6 +423,43 @@ def test_a_night_that_fails_keeps_the_daemon_alive(sidecar: Path, monkeypatch):
     assert _nights(sidecar) == ["vault_20261024-0220", "vault_20261026-0220"]
 
 
+def test_the_daemon_marks_its_start_before_the_first_sleep(sidecar: Path):
+    """«И-5a-quiet»: the marker tells the backend the sidecar ran, a copy or not."""
+    clock = FakeClock(_at("2026-10-24T10:00:00"))
+    seen: list[bool] = []
+    first_sleep = clock.sleep
+
+    def sleep(seconds: float) -> None:
+        seen.append((sidecar / vault_backup.SIDECAR_STARTED).is_file())
+        first_sleep(seconds)
+
+    vault_backup.daemon(sidecar, clock=clock, sleep=sleep, nights=1)
+
+    assert seen and seen[0], "written before the daemon first sleeps"
+    marker = sidecar / vault_backup.SIDECAR_STARTED
+    assert marker.read_text(encoding="ascii") == "2026-10-24T10:00:00+03:00\n"
+    assert not list(sidecar.glob(".*.partial")), "written through a temp file and renamed"
+    # The prune never takes it: it is not a copy's name.
+    assert marker.is_file()
+
+
+def test_a_marker_that_cannot_be_written_never_stops_the_daemon(sidecar: Path, monkeypatch):
+    clock = FakeClock(_at("2026-10-24T10:00:00"))
+    real = vault_backup._write_atomically
+
+    def refuse_the_marker(path: Path, data: bytes) -> None:
+        if path.name == vault_backup.SIDECAR_STARTED:
+            raise PermissionError("read-only volume")
+        real(path, data)
+
+    monkeypatch.setattr(vault_backup, "_write_atomically", refuse_the_marker)
+
+    assert vault_backup.mark_started(sidecar, clock()) is False
+    assert vault_backup.daemon(sidecar, clock=clock, sleep=clock.sleep, nights=1) == 0
+    assert not (sidecar / vault_backup.SIDECAR_STARTED).exists()
+    assert _nights(sidecar) == ["vault_20261024-1000", "vault_20261025-0220"]
+
+
 def test_seal_now_prints_the_meta_and_the_sealed_copy_matches_it(tmp_path: Path):
     data = tmp_path / "data"
     out = tmp_path / "backups"

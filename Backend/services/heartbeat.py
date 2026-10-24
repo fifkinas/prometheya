@@ -176,33 +176,62 @@ async def vault_check() -> bool | None:
     return response.status_code == 200
 
 
-def vault_copy_check() -> bool | None:
-    """Was the vault's sealed copy made in the last 26 hours? None: nothing to watch here.
+# «И-5a-fix-2», ported alone as «И-5a-quiet»: the sealed copy before the
+# owner's step «Ш-15» -- no key on the standby, no Variable, so deploy.yml
+# never starts the sidecar. That is the inert state the plant was installed
+# in, not an outage: yellow on the card, no alarm.
+VAULT_COPY_NOT_CONFIGURED = (
+    "Копії сховища паролів не налаштовано: немає ключа VAULT_BACKUP_PUBLIC_KEY. "
+    "Крок Ш-15 — ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой."
+)
+
+
+def vault_copy_state() -> tuple[str, str] | None:
+    """('ok' | 'not_configured' | 'down', the words); None where no vault is watched.
 
     Watched where the vault is (VAULT_ALIVE_URL set, the plant's backend): the
     `vault_backup` sidecar writes `latest.meta.json` into /vault-backups every
-    night at 02:20 («В-32»). Missing -- the sidecar is not running, or the
-    deploy had no VAULT_BACKUP_PUBLIC_KEY to give it -- or older than
-    STALE_AFTER is down. A stat and a small read: cheap enough for the minute.
+    night at 02:20 («В-32»), and `sidecar.started` every time it starts
+    («И-5a-quiet», `vault_backup.SIDECAR_STARTED`). The backend cannot see
+    `vault/backup.pub` itself -- only the sidecar mounts it -- so a volume with
+    neither file is a sidecar that never ran, which deploy.yml means exactly
+    when the key is absent: not configured. A sidecar that ran but has no
+    copy, or a copy older than STALE_AFTER, is down. A stat and a small read:
+    cheap enough for the minute.
     """
-    global _vault_copy_words
     if not os.getenv("VAULT_ALIVE_URL", "").strip():
         return None
     from services import vault_backup
 
-    meta = vault_backup.read_meta(vault_backup.VAULT_BACKUPS_DIR / vault_backup.LATEST_META)
+    folder = vault_backup.VAULT_BACKUPS_DIR
+    meta = vault_backup.read_meta(folder / vault_backup.LATEST_META)
     moment = vault_backup.sealed_at(meta) if meta else None
     if moment is None:
-        _vault_copy_words = (
-            "копії сховища паролів немає — обробник копій не запущено "
-            "або не задано ключ VAULT_BACKUP_PUBLIC_KEY"
+        if not (folder / vault_backup.SIDECAR_STARTED).is_file():
+            return "not_configured", VAULT_COPY_NOT_CONFIGURED
+        return "down", (
+            "копії сховища паролів немає — обробник копій запущено, але жодної копії він "
+            "не зробив (docker logs prometheya_vault_backup)"
         )
-        return False
     if now_kyiv() - moment > vault_backup.STALE_AFTER:
-        _vault_copy_words = f"копія сховища не робилася з {moment:%d.%m.%Y %H:%M}"
-        return False
-    _vault_copy_words = None
-    return True
+        return "down", f"копія сховища не робилася з {moment:%d.%m.%Y %H:%M}"
+    return "ok", f"остання копія сховища паролів: {moment:%d.%m.%Y %H:%M}"
+
+
+def vault_copy_check() -> bool | None:
+    """Was the vault's sealed copy made in the last 26 hours? None: nothing to alarm on.
+
+    `vault_copy_state` decides; not configured is None like no vault at all --
+    the card says it in yellow, and Telegram stays quiet until there is a key.
+    """
+    global _vault_copy_words
+    state = vault_copy_state()
+    if state is None or state[0] == "not_configured":
+        _vault_copy_words = None
+        return None
+    status, words = state
+    _vault_copy_words = None if status == "ok" else words
+    return status == "ok"
 
 
 async def pulse() -> None:
