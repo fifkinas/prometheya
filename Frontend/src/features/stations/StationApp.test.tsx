@@ -110,6 +110,7 @@ describe('StationApp', () => {
         // «О-4b»: the PC page's beat is useStationBeat's own test's business;
         // here it answers that nothing waits.
         vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null });
+        vi.spyOn(productionApi, 'pcBeatUnseated').mockResolvedValue({ command: null });
     });
 
     it('shows the unlock screen with the gate sentence on a 401', async () => {
@@ -402,5 +403,109 @@ describe('StationApp', () => {
             await screen.findByText('Стіл «sold_9» не знайдено — перевірте наклейку.'),
         ).toBeInTheDocument();
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+    });
+});
+
+describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+        channel.listener = undefined;
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null });
+        vi.spyOn(productionApi, 'pcBeatUnseated').mockResolvedValue({ command: null });
+    });
+
+    /** Keys with no Enter after them, then the pause that ends the burst. */
+    async function scanWithoutEnter(text: string): Promise<void> {
+        for (const character of text) fireEvent.keyDown(document, { key: character });
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 450));
+        });
+    }
+
+    it('beats with no code, names the panel as the other way, and asks nothing about a table', async () => {
+        const getStation = vi.spyOn(productionApi, 'getStation');
+        renderAt('/station');
+
+        expect(
+            await screen.findByText(
+                'Або попросіть керівника: «Пристрої» → цей ПК → «Перенести на стіл…»',
+            ),
+        ).toBeInTheDocument();
+        expect(productionApi.pcBeatUnseated).toHaveBeenCalledWith(
+            expect.objectContaining({ device_id: expect.stringMatching(/^[A-Za-z0-9._-]{8,64}$/) }),
+        );
+        expect(productionApi.pcBeat).not.toHaveBeenCalled();
+        expect(getStation).not.toHaveBeenCalled();
+    });
+
+    it('goes to the table a move from «Пристрої» names, exactly as a sticker would', async () => {
+        vi.mocked(productionApi.pcBeatUnseated).mockResolvedValue({
+            command: { move_to: 'sold_1' },
+        });
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+
+    it('says the scanner sent no Enter when a burst never ends', async () => {
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scanWithoutEnter('https://svarog.net.ua/w/sold_1');
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Сканер надрукував «https://svarog.net.ua/w/…», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».',
+        );
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+    });
+
+    it('says a whole scan that is not a sticker is not one, until the next scan', async () => {
+        const clock = freezeClock();
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('0000000018');
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Прочитано «0000000018» — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>',
+        );
+
+        clock.advance(2000);
+        await scan('https://svarog.net.ua/w/sold_1');
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+    });
+
+    it('says the server’s own sentence when the sticker’s table refuses', async () => {
+        const offLan =
+            'Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції.';
+        vi.spyOn(productionApi, 'getStation').mockRejectedValue(
+            new ApiError(403, { detail: offLan }),
+        );
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(await screen.findByText(offLan)).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+    });
+
+    it('homes on a switched-off table, whose own screen then says so', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView({ id: 4, code: 'sold_1', label_uk: 'Паяння 1', is_active: false }),
+        );
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(
+            await screen.findByText(
+                'Стіл «Паяння 1» вимкнено. Попросіть керівника зміни увімкнути його.',
+            ),
+        ).toBeInTheDocument();
     });
 });

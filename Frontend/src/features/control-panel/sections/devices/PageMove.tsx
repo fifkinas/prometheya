@@ -22,6 +22,11 @@ import { PAGES_UNAVAILABLE, PAGE_NOT_MATCHED, PAGE_NOT_SEEN, MOVE_SENT, pageLine
  * already on its way. While pages beat that no PC row matched by address
  * (every page, through the NAT hairpin, until split DNS), «not seen» would be
  * false: the row then sends the reader to «Сторінки без ПК у списку».
+ *
+ * A page on the bare `/station` («О-4c») is seen and knows no table: its line
+ * says «ПК ще не знає свого стола», and every active table is offered,
+ * because there is no current table to leave out. This is the first seat of
+ * a PC whose scanner never homed it.
  */
 export default function PageMove({
     subject,

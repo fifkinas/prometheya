@@ -127,9 +127,12 @@ export type PcCommand = z.infer<typeof PcCommandSchema>;
  */
 export const StationPageSchema = z.object({
     device_id: z.string(),
-    code: z.string(),
+    /** Null while the page beats from the bare `/station` and knows no table («О-4c»). */
+    code: z.string().nullable(),
     /** Null when the code names no table any more. */
     label_uk: z.string().nullable(),
+    /** «О-4c»: the server's sentence for a page with no table, said instead of the table line. */
+    state_uk: z.string().nullish(),
     address: z.string().nullable(),
     seen_at: z.string(),
     seconds_ago: z.number().int(),

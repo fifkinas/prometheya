@@ -13,7 +13,12 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/api/production.api', () => ({
-    productionApi: { tabletBeat: vi.fn(), ackTabletCommand: vi.fn(), pcBeat: vi.fn() },
+    productionApi: {
+        tabletBeat: vi.fn(),
+        ackTabletCommand: vi.fn(),
+        pcBeat: vi.fn(),
+        pcBeatUnseated: vi.fn(),
+    },
 }));
 
 import { productionApi } from '@/api/production.api';
@@ -47,7 +52,7 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 /** The hook, and where the page is now. */
-function renderBeat(kind: 'tablet' | 'pc', code = 'weld_1') {
+function renderBeat(kind: 'tablet' | 'pc', code: string | null = 'weld_1') {
     return renderHook(
         () => {
             useStationBeat(kind, code, false);
@@ -66,6 +71,7 @@ async function settle(ms = 0): Promise<void> {
 beforeEach(() => {
     vi.useFakeTimers();
     vi.mocked(productionApi.pcBeat).mockResolvedValue({ command: null });
+    vi.mocked(productionApi.pcBeatUnseated).mockResolvedValue({ command: null });
     vi.mocked(productionApi.tabletBeat).mockResolvedValue({ tablet_id: 7, commands: [] });
 });
 
@@ -152,6 +158,41 @@ describe('useStationBeat on a PC', () => {
         await settle(PC_BEAT_MS);
         expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
         expect(result.current).toBe('/station/weld_1');
+    });
+});
+
+describe('useStationBeat on a PC that knows no table yet («О-4c»)', () => {
+    it('beats to the route with no code, on load and every minute', async () => {
+        setUserAgent(DESKTOP_UA);
+        renderBeat('pc', null);
+        await settle();
+        expect(productionApi.pcBeatUnseated).toHaveBeenCalledWith({
+            device_id: localStorage.getItem(PC_DEVICE_ID_KEY),
+            touches: 0,
+        });
+        await settle(PC_BEAT_MS);
+        expect(productionApi.pcBeatUnseated).toHaveBeenCalledTimes(2);
+        expect(productionApi.pcBeat).not.toHaveBeenCalled();
+    });
+
+    it('takes a move as its first seat: the code kept, the page on that table', async () => {
+        setUserAgent(DESKTOP_UA);
+        vi.mocked(productionApi.pcBeatUnseated).mockResolvedValueOnce({
+            command: { move_to: 'sold_1' },
+        });
+        const { result } = renderBeat('pc', null);
+        await settle();
+
+        expect(localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+        expect(result.current).toBe('/station/sold_1');
+    });
+
+    it('never beats from a tablet with no table', async () => {
+        setUserAgent(TABLET_UA);
+        renderBeat('tablet', null);
+        await settle(PC_BEAT_MS);
+        expect(productionApi.pcBeatUnseated).not.toHaveBeenCalled();
+        expect(productionApi.tabletBeat).not.toHaveBeenCalled();
     });
 });
 

@@ -32,6 +32,13 @@ it admits no colon, so a page key can never be mistaken for the other two.
 
 No Redis: the beat answers `{command: null}`, and the panel says the page's
 table is unknown and refuses the move with that reason -- the «И-1» degrade.
+
+**A page with no table yet («О-4c», 24.10.2026).** A PC out of the box shows
+the bare `/station` and holds no kiosk cookie -- the cookie is typed in at a
+table's lock card, and there is no table yet. Its beat goes to the LAN-only
+`POST /station/pc-beat` and is kept as the same line with `code: None`, under
+the same keys and for the same three minutes, so «Пристрої» can seat it with
+«Перенести на стіл…» and the sticker is no longer the only first seat.
 """
 
 from __future__ import annotations
@@ -70,6 +77,8 @@ NO_SUCH_TABLE = "Стола «{code}» немає — перевірте адр�
 BAD_DEVICE_ID = "Сторінка стола назвала себе невідомим ідентифікатором — перезавантажте її."
 PAGES_UNAVAILABLE = "Стіл сторінки невідомий — Redis недоступний"
 PAGE_NOT_SEEN = "Сторінку не бачили понад 3 хв — ПК вимкнений або на іншій адресі"
+# «О-4c»: the page beats from the bare `/station`, so it shows no table yet.
+PAGE_UNSEATED = "ПК ще не знає свого стола"
 NO_SUCH_PAGE = "Такої сторінки вже немає — оновіть сторінку «Пристрої»."
 # The bench's own sentence (`useStationHoming.ts`), shared by both doors of
 # «О-4b»: a table somebody holds is released first, then the PC moves.
@@ -132,7 +141,42 @@ async def beat(
     return result
 
 
-async def record_beat(device_id: str, code: str, address: str | None) -> dict:
+async def beat_unseated(device_id: str, address: str | None, touches: int = 0) -> dict:
+    """The beat of a page that shows no table yet («О-4c»): its line with `code: None`.
+
+    The answer is the table beat's own -- the move waiting for THIS device id,
+    or nothing. `touches` is accepted and dropped: the counter is kept per
+    table, and a page at no table has none to add them to.
+
+    **The write is bound to the address** (the security review of 24.10.2026):
+    the caller holds no cookie, so a device id is all it proves, and an id
+    known or guessed would otherwise let any LAN device overwrite a seated
+    page's line with `code: None` and take the move meant for it. A line that
+    already exists under this id from another address is left alone -- no
+    line written, no command taken -- and the answer is `{}`, which tells the
+    caller nothing. From the same address (a seated PC whose page fell back to
+    the bare `/station`) or for an id with no line, the beat proceeds.
+    """
+    del touches
+    return await record_beat(device_id, None, address, same_address_only=True)
+
+
+async def _held_elsewhere(device_id: str, address: str | None) -> bool:
+    """Whether a line for this id exists and was written from another address.
+
+    Redis down reads as «no»: `record_beat` then fails its own read the same
+    way and answers `{command: null}`, writing nothing.
+    """
+    try:
+        data = _json(await redis_client.get(page_key(device_id)))
+    except Exception:
+        return False
+    return data is not None and data.get("address") != address
+
+
+async def record_beat(
+    device_id: str, code: str | None, address: str | None, *, same_address_only: bool = False
+) -> dict:
     """Keep the page's line and hand it the move waiting for it, if any.
 
     One round trip: the command is taken (GETDEL) and the line written in the
@@ -140,9 +184,15 @@ async def record_beat(device_id: str, code: str, address: str | None) -> dict:
     panel keeps saying «надіслано» until the page's next beat -- from the new
     table, on load -- replaces the line. A page that failed to move beats from
     the old table a minute later and the line simply says so.
+
+    `same_address_only` is the cookie-less beat's guard (`beat_unseated`): it
+    is asked before the GETDEL, so a refused beat takes no command either.
     """
     if not DEVICE_ID_RE.match(device_id or ""):
         raise ValidationError(BAD_DEVICE_ID)
+    if same_address_only and await _held_elsewhere(device_id, address):
+        logger.warning(f"[ПРИСТРОЇ] unseated beat for a page held at another address: {address}")
+        return {}
     try:
         pipe = redis_client.pipeline(transaction=False)
         pipe.getdel(command_key(device_id))
@@ -185,7 +235,8 @@ async def _repaint() -> None:
 @dataclass
 class Page:
     device_id: str
-    code: str
+    # None: the page beats from the bare `/station` and knows no table yet («О-4c»).
+    code: str | None
     address: str | None
     seen_at: datetime
     moving_to: str | None = None
@@ -208,7 +259,10 @@ class Pages:
 
 def _page(device_id: str, raw: object) -> Page | None:
     data = _json(raw)
-    if data is None or not isinstance(data.get("code"), str):
+    if data is None or "code" not in data:
+        return None
+    code = data["code"]
+    if code is not None and not isinstance(code, str):
         return None
     try:
         seen = datetime.fromisoformat(str(data.get("seen_at")))
@@ -218,7 +272,7 @@ def _page(device_id: str, raw: object) -> Page | None:
     moving = data.get("moving_to")
     return Page(
         device_id=device_id,
-        code=data["code"],
+        code=code,
         address=address if isinstance(address, str) else None,
         seen_at=seen if seen.tzinfo else seen.replace(tzinfo=UTC),
         moving_to=moving if isinstance(moving, str) else None,
@@ -315,7 +369,9 @@ def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -
     return {
         "device_id": page.device_id,
         "code": page.code,
-        "label_uk": labels.get(page.code),
+        "label_uk": labels.get(page.code) if page.code else None,
+        # «О-4c»: said instead of the table line while the page knows none.
+        "state_uk": PAGE_UNSEATED if page.code is None else None,
         "address": page.address,
         "seen_at": page.seen_at,
         "seconds_ago": max(0, int((moment - page.seen_at).total_seconds())),

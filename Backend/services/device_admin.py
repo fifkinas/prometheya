@@ -289,14 +289,17 @@ async def list_devices(db: AsyncSession) -> dict:
             matched.add(page.device_id)
     without_pc = sorted(
         (p for p in pages.by_id.values() if p.device_id not in matched),
-        key=lambda p: (labels.get(p.code, p.code), p.address or "", p.device_id),
+        # A page that knows no table yet («О-4c») sorts first: it is the one
+        # waiting for somebody to seat it.
+        key=lambda p: (labels.get(p.code or "", p.code or ""), p.address or "", p.device_id),
     )
 
     # «Т-6a»: today's touches and phone opens of each device's table -- the
     # tablet's own table; the PC's is the one its page shows, else its first
     # kiosk screen's. One read for the page.
     def pc_table(pc: dict) -> str | None:
-        if pc["page"]:
+        # An unseated page («О-4c») shows no table, so it names none here.
+        if pc["page"] and pc["page"]["code"]:
             return str(pc["page"]["code"])
         # Since «О-4» a sticker-homed PC reports the code-less kiosk unit "";
         # it names no table, so it counts nothing and draws no line.
@@ -355,7 +358,7 @@ async def touch_days(db: AsyncSession, days: int) -> list[dict]:
         if isinstance(report, dict):
             codes.update(u for u in report.get("kiosk_units") or [] if isinstance(u, str) and u)
     pages = await station_pages.read_pages()
-    codes.update(page.code for page in pages.by_id.values())
+    codes.update(page.code for page in pages.by_id.values() if page.code)
 
     tables = list(
         (
@@ -549,9 +552,14 @@ async def _move(
         raise ValidationError(station_pages.ALREADY_THERE.format(label=target.label_uk))
     if not target.is_active:
         raise ValidationError(station_pages.TABLE_OFF.format(label=target.label_uk))
+    # A page that knows no table yet («О-4c») leaves none, so only the target is asked.
     source = (
-        await db.execute(select(Workplace).where(Workplace.code == page.code))
-    ).scalar_one_or_none()
+        (
+            await db.execute(select(Workplace).where(Workplace.code == page.code))
+        ).scalar_one_or_none()
+        if page.code
+        else None
+    )
     for table in (source, target):
         if table is not None and await _held(db, table.id):
             raise ConflictError(
@@ -559,8 +567,11 @@ async def _move(
             )
 
     await station_pages.send_move(page.device_id, target.code)
-    was = source.label_uk if source is not None else page.code
-    _log(db, actor, f"Переніс ПК «{label}» зі столу «{was}» на стіл «{target.label_uk}»")
+    if page.code is None:
+        _log(db, actor, f"Поставив ПК «{label}» за стіл «{target.label_uk}» (ПК ще не знав стола)")
+    else:
+        was = source.label_uk if source is not None else page.code
+        _log(db, actor, f"Переніс ПК «{label}» зі столу «{was}» на стіл «{target.label_uk}»")
     await db.commit()
     await _repaint()
     logger.info(f"[ПРИСТРОЇ] {actor.full_name} moves PC {label}: {page.code} -> {target.code}")

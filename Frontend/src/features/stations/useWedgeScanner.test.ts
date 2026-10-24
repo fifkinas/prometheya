@@ -195,3 +195,56 @@ describe('useWedgeScanner', () => {
         expect(onScan).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('useWedgeScanner: a burst that never gets its Enter («О-4d»)', () => {
+    beforeEach(() => {
+        // The silence that ends such a burst is a timer, so the timers are
+        // faked here as well as the clock.
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-10-24T08:00:00Z'));
+    });
+
+    function keys(text: string): void {
+        for (const key of text) fireEvent.keyDown(document.body, { key });
+    }
+
+    it('reports it after the pause that would start the buffer over', () => {
+        const onScan = vi.fn();
+        const onIncomplete = vi.fn();
+        renderHook(() => useWedgeScanner({ enabled: true, onScan, onIncomplete }));
+
+        keys('https://svarog.net.ua/w/sold_1');
+        vi.advanceTimersByTime(WEDGE_SLOW_GAP_MS - 50);
+        expect(onIncomplete).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(100);
+
+        expect(onIncomplete).toHaveBeenCalledExactlyOnceWith('https://svarog.net.ua/w/sold_1');
+        // The buffer was emptied: a late Enter is a stray key, not that scan.
+        fireEvent.keyDown(document.body, { key: 'Enter' });
+        expect(onScan).not.toHaveBeenCalled();
+    });
+
+    it('says nothing about a burst that ended in Enter, or one too short to be a label', () => {
+        const onScan = vi.fn();
+        const onIncomplete = vi.fn();
+        renderHook(() => useWedgeScanner({ enabled: true, onScan, onIncomplete }));
+
+        burst('0000000017');
+        keys('ab');
+        vi.advanceTimersByTime(WEDGE_SLOW_GAP_MS * 2);
+
+        expect(onScan).toHaveBeenCalledTimes(1);
+        expect(onIncomplete).not.toHaveBeenCalled();
+    });
+
+    it('drops it without a word for a caller that did not ask, as before', () => {
+        const onScan = vi.fn();
+        renderHook(() => useWedgeScanner({ enabled: true, onScan }));
+
+        keys('0000000017');
+        vi.advanceTimersByTime(WEDGE_SLOW_GAP_MS * 2);
+        fireEvent.keyDown(document.body, { key: 'Enter' });
+
+        expect(onScan).not.toHaveBeenCalled();
+    });
+});

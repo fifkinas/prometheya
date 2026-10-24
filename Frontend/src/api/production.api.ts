@@ -377,7 +377,9 @@ export interface PcBeatBody {
  * never sends the station to a URL no route matches.
  */
 const PcBeatResultSchema = z.object({
-    command: z.object({ move_to: z.string().regex(/^[0-9a-z_]{1,16}$/) }).nullable(),
+    // Absent when the cookie-less beat («О-4c») was not taken: its id's line
+    // belongs to another address, and the answer is `{}` on purpose.
+    command: z.object({ move_to: z.string().regex(/^[0-9a-z_]{1,16}$/) }).nullish(),
 });
 export type PcBeatResult = z.infer<typeof PcBeatResultSchema>;
 
@@ -1489,6 +1491,15 @@ export const productionApi = {
             body,
         );
         return validate(PcBeatResultSchema, res.data, 'production/station/pc-beat');
+    },
+
+    /**
+     * The beat of a PC page that knows no table yet («О-4c»): the factory LAN
+     * alone, no kiosk cookie, and the same answer — the move waiting for it.
+     */
+    pcBeatUnseated: async (body: PcBeatBody): Promise<PcBeatResult> => {
+        const res = await api.post<Envelope>(`${BASE}/station/pc-beat`, body);
+        return validate(PcBeatResultSchema, res.data, 'production/station/pc-beat (unseated)');
     },
 
     /** The page's answer to a command, sent before it acts on it. */

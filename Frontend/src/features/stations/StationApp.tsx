@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +15,7 @@ import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import { stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
-import { readHomedCode } from './stationHoming';
+import { readHomedCode, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import StationLoginQrCard from './StationLoginQrCard';
 import {
@@ -27,7 +27,9 @@ import {
     STATION_WORK,
 } from './stationStyles';
 import TestingStation from './TestingStation';
+import { stationBeatKind, useStationBeat } from './useStationBeat';
 import { useStationHoming, type StationHoming } from './useStationHoming';
+import { useWedgeScanner } from './useWedgeScanner';
 import WeldSolderStation from './WeldSolderStation';
 
 /**
@@ -107,17 +109,7 @@ export default function StationApp() {
     let content: ReactNode = null;
 
     if (code === '') {
-        // A PC out of the box, or one whose kiosk profile was wiped. The
-        // sticker lives on the TABLE, never on the monitor, which is what
-        // makes this screen an instruction rather than a dead end.
-        content = (
-            <div className={STATE_SCREEN}>
-                <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
-                <p className={STATE_TEXT}>
-                    Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.
-                </p>
-            </div>
-        );
+        content = <UnhomedScreen homing={homing} />;
     } else if (error instanceof ApiError && error.status === 401) {
         content = (
             <div className={STATE_SCREEN}>
@@ -184,6 +176,87 @@ export default function StationApp() {
         <div className={STATION_ROOT}>
             <HomingNotice homing={homing} />
             {content}
+        </div>
+    );
+}
+
+/** How much of a scan a sentence quotes: enough to recognise, never a wall of text. */
+const QUOTE_LENGTH = 24;
+
+function quoted(text: string): string {
+    return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
+}
+
+/** «О-4d»: a burst with no Enter — the scanner's CR suffix is off. */
+function incompleteScanText(text: string): string {
+    return `Сканер надрукував «${quoted(text)}», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».`;
+}
+
+/** «О-4d»: a whole scan that is not a table sticker. */
+function notAStickerText(text: string): string {
+    return `Прочитано «${quoted(text)}» — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>`;
+}
+
+/**
+ * A PC out of the box, or one whose kiosk profile was wiped («О-4», «О-4c»,
+ * «О-4d»). The sticker lives on the TABLE, never on the monitor, which is
+ * what makes this screen an instruction rather than a dead end.
+ *
+ * Two ways out. The sticker, read by `useStationHoming` above this screen;
+ * or «Пристрої»: the page beats with no code, so the panel lists it as
+ * «ПК ще не знає свого стола», and a move sent from there arrives on the
+ * beat's answer and is executed exactly as a sticker is.
+ *
+ * The screen is never silent about a scan (the owner at station-3 on
+ * 24.10.2026: a scanner that beeped and a screen that said nothing). A burst
+ * without Enter and a scan that is not a sticker each leave a sentence here,
+ * and a sticker the server refused leaves the homing hook's; each stays until
+ * the next scan. The work screens keep their silence: a serial is theirs.
+ */
+function UnhomedScreen({ homing }: { homing: StationHoming }) {
+    const [said, setSaid] = useState<string | null>(null);
+    const { dismiss } = homing;
+
+    useStationBeat(stationBeatKind(), null, false);
+
+    const onScan = useCallback(
+        (text: string) => {
+            if (tableCodeFromScan(text) !== null) {
+                // The homing hook answers a sticker.
+                setSaid(null);
+                return;
+            }
+            dismiss();
+            setSaid(notAStickerText(text));
+        },
+        [dismiss],
+    );
+    const onIncomplete = useCallback(
+        (text: string) => {
+            dismiss();
+            setSaid(incompleteScanText(text));
+        },
+        [dismiss],
+    );
+    useWedgeScanner({ enabled: true, onScan, onIncomplete });
+
+    return (
+        <div className={STATE_SCREEN}>
+            <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
+            <p className={STATE_TEXT}>
+                Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.
+            </p>
+            <p className={STATE_TEXT}>
+                Або попросіть керівника: «Пристрої» → цей ПК → «Перенести на стіл…»
+            </p>
+            {said && (
+                <p
+                    role="status"
+                    className="max-w-[60ch] rounded-2xl bg-warning/10 px-4 py-3 text-center text-xl font-semibold text-warning"
+                >
+                    {said}
+                </p>
+            )}
         </div>
     );
 }

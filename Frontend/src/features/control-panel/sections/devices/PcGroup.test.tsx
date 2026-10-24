@@ -163,3 +163,36 @@ describe('PcGroup: the page and its move', () => {
         expect(screen.queryByLabelText('Перенести на стіл: Збирання 1')).toBeNull();
     });
 });
+
+describe('PcGroup: a PC whose page knows no table yet («О-4c»)', () => {
+    const unseated = () =>
+        aPage({ code: null, label_uk: null, state_uk: 'ПК ще не знає свого стола' });
+
+    it('says so instead of «not seen», and offers every active table', () => {
+        renderRow(stationPc({ page: unseated() }));
+
+        expect(screen.getByText('ПК ще не знає свого стола, бачили 12 с тому')).toBeInTheDocument();
+        expect(screen.queryByText(/Сторінку не бачили/)).toBeNull();
+        const options = within(moveField())
+            .getAllByRole('option')
+            .map((option) => option.textContent);
+        expect(options).toEqual([
+            'Оберіть стіл',
+            'Складання 1 (1_2)',
+            'Складання 2 (1_3)',
+            'Паяння 1 (sold_1)',
+        ]);
+        expect(moveField()).toBeEnabled();
+    });
+
+    it('seats it at the chosen table', async () => {
+        vi.mocked(devicesApi.movePc).mockResolvedValue({ status: 'success' });
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: unseated() }));
+
+        await user.selectOptions(moveField(), '1_2');
+        await user.click(moveButton());
+
+        expect(devicesApi.movePc).toHaveBeenCalledWith(1, '1_2');
+    });
+});

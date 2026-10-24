@@ -404,6 +404,34 @@ sessions are honoured only from `FACTORY_LAN_CIDRS` (default loopback +
 The client address comes from `client_ip()` (see Rate limiting below), so a
 forged `X-Forwarded-For` from an untrusted peer cannot fake a LAN address.
 
+The production router's gates (`api/routers/production.py`), and what each one
+asks for:
+
+| Gate | Asks | Routes |
+|---|---|---|
+| STATION (`station_gate`) | factory LAN, then a kiosk cookie that still authorises | every `/station/{code}…` route, the station's reads |
+| BIND (`bind_gate`) | factory LAN, then a signed-in worker | the phone's `/workplace/{code}`, `/bind`, `/release`, the `my-table` family |
+| LAN only (`station_lan_gate`, «О-4c») | factory LAN, **no credential**; 60 in ten minutes per address on top of the per-page `pc_beat` class, and a page's line is rewritten only from the address that wrote it. A page id is 128 random bits, seen only on «Пристрої» by those who hold the right to move pages anyway — so an id read there adds no power, which is why the line is bound to its address rather than to a secret on the page (first-writer-wins squatting is an accepted residual risk, Fable 24.10.2026) | `POST /station/pc-beat` alone |
+
+**Why the last row is safe without a cookie.** It is the beat of a PC page that
+knows no table yet (`docs/stations.md`, «The first seat from «Пристрої»»), and
+a kiosk cookie cannot exist on such a PC: it is typed in at a table's lock
+card. What the route can do is the whole argument. It writes one Redis line,
+`pc:<device_id>` with `code: None`, that expires in 180 s; the id is one the
+page minted itself (`^[A-Za-z0-9._-]{8,64}$`), so a caller can only describe
+itself. It answers only a move a `MANAGE_DEVICES` holder addressed to that id,
+and a move is just a table code — the page then opens `/station/<code>`, which
+asks the STATION gate as always, so the kiosk password stays the only door into
+work. It sets no cookie, reads no table, and says nothing about any other page.
+The worst a LAN device can do is put a line on «Пристрої» for three minutes.
+Two findings of the security review of 24.10.2026 are closed in the route
+itself: ids are free to mint, so besides the per-page `pc_beat` class there is
+`pc_beat_unseated_addr`, 60 in ten minutes per address; and an id is no proof
+of whose page it is, so a beat for an id whose line was written from another
+address writes nothing, takes no move and answers `{}`
+(`station_pages.beat_unseated`). The same address — a seated PC whose page fell
+back to the bare `/station` — and an id with no line proceed.
+
 **The NAT hairpin does not preserve the source address on the plant's router**
 — this doc and the module both used to claim it did. Measured 19.08.2026 from
 192.168.0.208, same route, same minute: via `http://192.168.0.109` the backend

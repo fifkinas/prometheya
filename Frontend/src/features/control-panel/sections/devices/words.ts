@@ -449,8 +449,17 @@ export const PAGE_NOT_MATCHED =
     'Сторінку цього ПК не впізнано за адресою — шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.';
 export const MOVE_SENT = 'Перенесення надіслано — сторінка перейде за хвилину';
 
-/** The table a PC's page shows now, and how long ago its last beat came. */
+/** «О-4c»: the server's `station_pages.PAGE_UNSEATED`, for an answer that did not carry it. */
+export const PAGE_UNSEATED = 'ПК ще не знає свого стола';
+
+/**
+ * The table a PC's page shows now, and how long ago its last beat came — or,
+ * for a page on the bare `/station` («О-4c»), that it knows no table yet.
+ */
 export function pageLine(page: StationPage): string {
+    if (page.code === null) {
+        return `${page.state_uk ?? PAGE_UNSEATED}, бачили ${page.seconds_ago} с тому`;
+    }
     return `Сторінка: стіл «${page.label_uk ?? page.code}», бачили ${page.seconds_ago} с тому`;
 }
 
