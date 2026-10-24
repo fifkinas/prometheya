@@ -222,6 +222,8 @@ Then on the TP-Link: **DHCP Server → Primary DNS `192.168.0.109`, Secondary DN
 saved. A device takes the new DNS at its next lease renewal; switching its Wi-Fi off and on (or
 rebooting a station) applies it now. On a station: `getent hosts svarog.net.ua` → `192.168.0.109`.
 
+**Done on 24.10.2026, with the owner at the plant.** `dnsmasq` 2.91 installed and active at 11:4x (the owner typed `sudo` in the laptop's terminal; the files' checksums matched the repo), listening on `192.168.0.109:53` beside `systemd-resolved` on `127.0.0.53`/`.54`; the four server checks passed; at 11:54 the LAN check from the laptop with its tunnel off returned `192.168.0.109` (the `ufw` rule works). The router's two fields were empty (the router handed out itself) and were saved at ≈ 12:00; the laptop renewed its lease and got `192.168.0.109, 192.168.0.1`, `https://svarog.net.ua/health` → 200 directly. The week's reading starts from **508 hairpin lines and 1 direct** in the 24 hours to 12:00 24.10.2026.
+
 **The week that follows.** The Secondary DNS is the router, which answers the public address; a
 device that asks it goes through the hairpin again and still works, because `95.46.73.84/32` stays
 in `FACTORY_LAN_CIDRS` for this week. An Android phone whose Private DNS is set to a provider's
