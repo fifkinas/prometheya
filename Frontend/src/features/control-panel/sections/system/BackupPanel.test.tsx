@@ -28,7 +28,12 @@ const RULES = {
     keep_minimum: 7,
     key_set: true,
     drive: { kind: 'oauth_token' as const, email: null, key_id: null },
+    vault_copy: null,
 };
+
+// The backend's sentence (heartbeat.VAULT_COPY_NOT_CONFIGURED), as the card receives it.
+const VAULT_NOT_CONFIGURED =
+    'Копії сховища паролів не налаштовано: немає ключа VAULT_BACKUP_PUBLIC_KEY. Крок Ш-15 — ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой.';
 
 const NO_KEY =
     'BACKUP_ENCRYPTION_KEY не задано. Бекап скасовано: без ключа дамп з ПІБ, телефонами, хешами PIN і ставками поїхав би на Google Drive у відкритому вигляді.';
@@ -231,6 +236,51 @@ describe('the Drive identity («И-7a»): which credential the uploads use', () 
         });
         expect(parsed.success).toBe(false);
         expect(BackupStateSchema.safeParse(state({})).success).toBe(true);
+    });
+});
+
+describe('the vault copy line', () => {
+    it('no vault watched: no line at all', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(state({}));
+        renderPanel();
+
+        expect(await screen.findByText(/Google Диск/)).toBeInTheDocument();
+        expect(screen.queryByText(/[Сс]ховищ/)).not.toBeInTheDocument();
+    });
+
+    it('before the key: the step in the warning tone, not an outage', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(
+            state({ vault_copy: { state: 'not_configured', words: VAULT_NOT_CONFIGURED } }),
+        );
+        renderPanel();
+
+        const line = await screen.findByText(VAULT_NOT_CONFIGURED);
+        expect(line.className).toContain('bg-warning/10');
+        expect(line.className).not.toContain('danger');
+    });
+
+    it('a missed night: the danger tone with the backend words', async () => {
+        vi.mocked(directorApi.getBackupState).mockResolvedValue(
+            state({
+                vault_copy: {
+                    state: 'down',
+                    words: 'копія сховища не робилася з 22.10.2026 02:20',
+                },
+            }),
+        );
+        renderPanel();
+
+        const line = await screen.findByText(
+            'Сховище паролів: копія сховища не робилася з 22.10.2026 02:20',
+        );
+        expect(line.className).toContain('bg-danger/10');
+    });
+
+    it('the schema refuses a state the server does not send', () => {
+        const parsed = BackupStateSchema.safeParse(
+            state({ vault_copy: { state: 'stale' as 'down', words: 'x' } }),
+        );
+        expect(parsed.success).toBe(false);
     });
 });
 

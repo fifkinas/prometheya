@@ -1343,6 +1343,19 @@ export const DriveIdentitySchema = z.object({
 });
 export type DriveIdentity = z.infer<typeof DriveIdentitySchema>;
 
+/**
+ * The password vault's sealed copy as the minute pulse sees it («И-5a-fix-2»,
+ * `heartbeat.vault_copy_state`): `not_configured` before the owner's step
+ * «Ш-15» (no key yet, no sidecar), `down` for a missed night, `ok` with its
+ * time. The words are the backend's, shown as they are. Null where no vault
+ * is watched (a laptop, the tests).
+ */
+export const VaultCopyStateSchema = z.object({
+    state: z.enum(['ok', 'not_configured', 'down']),
+    words: z.string(),
+});
+export type VaultCopyState = z.infer<typeof VaultCopyStateSchema>;
+
 export const BackupStateSchema = z.object({
     running: z.object({ since: z.string(), by: z.string().nullable() }).nullable(),
     last: BackupRunSchema.nullable(),
@@ -1351,6 +1364,7 @@ export const BackupStateSchema = z.object({
     keep_minimum: z.number(),
     key_set: z.boolean(),
     drive: DriveIdentitySchema,
+    vault_copy: VaultCopyStateSchema.nullable(),
 });
 export type BackupState = z.infer<typeof BackupStateSchema>;
 

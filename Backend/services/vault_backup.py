@@ -273,6 +273,11 @@ ON_DEMAND_STAMP = "%Y%m%d-%H%M%S"
 COPY_NAME = re.compile(r"vault_(\d{8}-\d{4}(?:\d{2})?)\.(full\.enc|core\.enc|meta\.json)")
 # The longest a daemon sleeps in one go, so a moved clock is noticed within a minute.
 MAX_SLEEP_S = 60.0
+# Written by the daemon at every start («И-5a-quiet»), the Kyiv time inside.
+# The backend cannot see the key file (only the sidecar mounts it), so this is
+# how it tells «the sidecar never ran» -- not configured, no alarm
+# (heartbeat.vault_copy_state) -- from «it ran and made no copy», which is down.
+SIDECAR_STARTED = "sidecar.started"
 
 
 def _log(message: str) -> None:
@@ -480,6 +485,24 @@ def run_night(out_dir: Path, now: datetime) -> dict[str, Any] | None:
     return meta
 
 
+def mark_started(out_dir: Path, moment: datetime) -> bool:
+    """Write SIDECAR_STARTED into OUT_DIR atomically; False (logged) when it cannot be written.
+
+    A marker that cannot be written must never stop the copies: the worst it
+    costs is a missing copy read as «not configured» instead of «down».
+    """
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        _write_atomically(
+            out_dir / SIDECAR_STARTED,
+            (moment.isoformat(timespec="seconds") + "\n").encode("ascii"),
+        )
+    except OSError as exc:
+        _log(f"could not write {SIDECAR_STARTED}: {exc!r}")
+        return False
+    return True
+
+
 def daemon(
     out_dir: Path | None = None,
     *,
@@ -494,6 +517,7 @@ def daemon(
     """
     out_dir = VAULT_BACKUPS_DIR if out_dir is None else out_dir
     _log(f"started; nightly at {NIGHTLY_AT:%H:%M} Kyiv into {out_dir}")
+    mark_started(out_dir, clock())
     if nightly_due(out_dir, clock()):
         run_night(out_dir, clock())
     done = 0

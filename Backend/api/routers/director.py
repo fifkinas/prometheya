@@ -517,9 +517,16 @@ async def get_backup_state(
     account's address and the first eight characters of its key id, the legacy
     token by kind, or none -- read from the mounted file at request time, no
     call to Google, so the owner sees the switch take on the first poll.
+    `vault_copy` is the password vault's sealed copy as the minute pulse sees
+    it («И-5a-quiet», `heartbeat.vault_copy_state`): its state and the words
+    the card shows, or null where no vault is watched.
     """
+    from services.heartbeat import vault_copy_state
+
     running, last = await backup_job.read_backup_state()
     drive = await asyncio.to_thread(gdrive_service.identity)
+    vault_state = await asyncio.to_thread(vault_copy_state)
+    vault_copy = {"state": vault_state[0], "words": vault_state[1]} if vault_state else None
     return {
         "status": "success",
         "data": {
@@ -530,6 +537,7 @@ async def get_backup_state(
             "keep_days": backup_job.BACKUP_KEEP_DAYS,
             "keep_minimum": backup_job.BACKUP_KEEP_MINIMUM,
             "drive": drive,
+            "vault_copy": vault_copy,
         },
     }
 

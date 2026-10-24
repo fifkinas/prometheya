@@ -175,6 +175,30 @@ async def test_the_programmer_reads_the_card_and_an_empty_redis_is_two_nulls(
     assert data["key_set"] is bool(backup_job.BACKUP_ENCRYPTION_KEY)
     # conftest points both credential paths at nothing («И-7a»).
     assert data["drive"] == {"kind": "none", "email": None, "key_id": None}
+    # No vault watched here (no VAULT_ALIVE_URL): the card has no vault line.
+    assert data["vault_copy"] is None
+
+
+async def test_the_card_says_the_vault_copy_is_not_configured_before_its_key(
+    client, make_worker, auth_cookie, monkeypatch, tmp_path
+):
+    """«И-5a-quiet»: before «Ш-15» the card reads the step, not an outage."""
+    from services import heartbeat, vault_backup
+
+    programmer = await make_worker(role="programmer")
+    monkeypatch.setenv("VAULT_ALIVE_URL", "http://vault.invalid/alive")
+    monkeypatch.setattr(vault_backup, "VAULT_BACKUPS_DIR", tmp_path)
+
+    data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    assert data["vault_copy"] == {
+        "state": "not_configured",
+        "words": heartbeat.VAULT_COPY_NOT_CONFIGURED,
+    }
+
+    # Once the sidecar has run (its start marker is there) a missing copy is down.
+    (tmp_path / vault_backup.SIDECAR_STARTED).write_text("x\n", encoding="ascii")
+    data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
+    assert data["vault_copy"]["state"] == "down"
 
 
 async def test_the_card_names_the_drive_identity_and_never_the_key(
