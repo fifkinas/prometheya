@@ -59,8 +59,10 @@ from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.shared_accesses import (
     HIDDEN_NAME,
+    JOURNAL_ACTION,
     chip_sort_key,
     journal,
+    journal_name,
     person_chip,
     sees_hidden,
 )
@@ -282,7 +284,7 @@ async def cancel_on_restore(db: AsyncSession, worker: Worker, *, actor: Worker) 
         db,
         actor=actor,
         about=worker,
-        plant=f"{worker.full_name}: список офбордингу {CANCELLED_LINE}",
+        plant=f"{journal_name(worker)}: список офбордингу {CANCELLED_LINE}",
         person=f"Список офбордингу {CANCELLED_LINE}",
     )
     return True
@@ -368,13 +370,12 @@ async def complete_step(
     finished = await _close_if_finished(db, [offboarding.id], moment)
 
     person = await db.get(Worker, offboarding.worker_id)
-    name = person.full_name if person is not None else HIDDEN_NAME
     outcome = f"пропущено: {reason}" if skip else "виконано"
     journal(
         db,
         actor=actor,
         about=person,
-        plant=f"{name}: «{step.title}» — {outcome}",
+        plant=f"{journal_name(person)}: «{step.title}» — {outcome}",
         person=f"Офбординг: «{step.title}» — {outcome}",
     )
     await db.commit()
@@ -565,12 +566,13 @@ async def close_settled_doors(db: AsyncSession, moment: datetime) -> int:
             .execution_options(synchronize_session=False)
         )
         person = await db.get(Worker, offboarding.worker_id)
-        name = person.full_name if person is not None else HIDDEN_NAME
         db.add(
             AdminActionLog(
                 admin_name="Система",
-                action_type="Доступи",
-                description=f"{name}: прохід у Hik-Connect закрито (звірка {_short(since)})",
+                action_type=JOURNAL_ACTION,
+                description=(
+                    f"{journal_name(person)}: прохід у Hik-Connect закрито (звірка {_short(since)})"
+                ),
             )
         )
         closed_lists.append(offboarding.id)

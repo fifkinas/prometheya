@@ -84,6 +84,19 @@ def sees_hidden(viewer: Worker | None) -> bool:
     return viewer is not None and has_supervisor_authority(viewer)
 
 
+def journal_name(person: Worker | None) -> str:
+    """A person as a «Доступи» journal sentence names them: a hidden one never by name.
+
+    The sentence is written once and read by every MANAGE_ACCESSES holder — a
+    personal grant below the stealth gate included — so it is masked when it is
+    written, for every reader, rather than per reader as `person_chip` does.
+    The card above the gate still shows the name; the journal says «приховано».
+    """
+    if person is None or person.is_hidden is True:
+        return HIDDEN_NAME
+    return str(person.full_name)
+
+
 def person_chip(person: Worker | None, ranks: dict[str, int], *, visible: bool) -> dict[str, Any]:
     """One person as the card draws a chip: masked below the stealth gate.
 
@@ -286,7 +299,7 @@ async def create_access(
         about=owner,
         plant=(
             f"Додано доступ «{clean_name}» ({KIND_LABELS[kind]}); "
-            f"відповідальний — {owner.full_name}"
+            f"відповідальний — {journal_name(owner)}"
         ),
         person=f"Призначено відповідальною особою за доступ «{clean_name}»",
     )
@@ -325,7 +338,7 @@ async def add_holder(db: AsyncSession, actor: Worker, access_id: int, worker_id:
         db,
         actor=actor,
         about=person,
-        plant=f"{person.full_name}: надано доступ «{access.name}»",
+        plant=f"{journal_name(person)}: надано доступ «{access.name}»",
         person=f"Надано доступ «{access.name}»",
     )
     await db.commit()
@@ -351,12 +364,11 @@ async def close_holder(db: AsyncSession, actor: Worker, holder_id: int) -> None:
         raise ConflictError(ALREADY_CLOSED)
     access = await _access(db, holder.access_id)
     person = await db.get(Worker, holder.worker_id)
-    name = person.full_name if person is not None else HIDDEN_NAME
     journal(
         db,
         actor=actor,
         about=person,
-        plant=f"{name}: доступ «{access.name}» закрито",
+        plant=f"{journal_name(person)}: доступ «{access.name}» закрито",
         person=f"Доступ «{access.name}» закрито",
     )
     await db.commit()

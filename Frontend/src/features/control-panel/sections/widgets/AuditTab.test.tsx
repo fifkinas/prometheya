@@ -39,7 +39,7 @@ const log = (over: Partial<ActionLog> = {}): ActionLog => ({
 const manyLogs = (count: number, over: Partial<ActionLog> = {}) =>
     Array.from({ length: count }, (_, i) => log({ desc: `Дія ${i + 1}`, ...over }));
 
-function renderTab() {
+function renderTab(canManageAccesses = false) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -50,7 +50,7 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<AuditTab />, { wrapper });
+    return render(<AuditTab canManageAccesses={canManageAccesses} />, { wrapper });
 }
 
 describe('AuditTab', () => {
@@ -90,6 +90,36 @@ describe('AuditTab', () => {
         await user.click(screen.getByRole('tab', { name: /Люди/ }));
 
         expect(screen.getByText('Змінив дошку розподілу персоналу: 3 людей')).toBeInTheDocument();
+        expect(screen.queryByText('Списав брак')).not.toBeInTheDocument();
+    });
+
+    it('files «Доступи» under «Люди» only for manage_accesses («И-5b»)', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([
+            log({ action: 'Доступи', desc: 'Додано доступ «Пошта складу»' }),
+            log({ action: 'Реєстрація', desc: 'Додано працівника' }),
+        ]);
+
+        const user = userEvent.setup();
+        renderTab(false);
+        await waitFor(() => expect(screen.getByText('Додано працівника')).toBeInTheDocument());
+        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+
+        expect(screen.getByText('Додано працівника')).toBeInTheDocument();
+        expect(screen.queryByText('Додано доступ «Пошта складу»')).not.toBeInTheDocument();
+    });
+
+    it('a manage_accesses reader finds «Доступи» under «Люди»', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([
+            log({ action: 'Доступи', desc: 'Додано доступ «Пошта складу»' }),
+            log({ action: 'Якість', desc: 'Списав брак' }),
+        ]);
+
+        const user = userEvent.setup();
+        renderTab(true);
+        await waitFor(() => expect(screen.getByText('Списав брак')).toBeInTheDocument());
+        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+
+        expect(screen.getByText('Додано доступ «Пошта складу»')).toBeInTheDocument();
         expect(screen.queryByText('Списав брак')).not.toBeInTheDocument();
     });
 

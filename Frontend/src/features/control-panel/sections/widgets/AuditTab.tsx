@@ -46,8 +46,6 @@ const TAB_ACTIONS: Record<Exclude<TabId, 'all'>, readonly string[]> = {
         'Стелс',
         'Профіль',
         'Розподіл',
-        // «И-5b»: the shared accesses and the leavers' checklists.
-        'Доступи',
     ],
     attendance: ['Явка', 'Табель'],
     production: [
@@ -70,8 +68,21 @@ const TAB_LABELS: Record<TabId, string> = {
     production: 'Виробництво',
 };
 
-const inTab = (log: ActionLog, tab: TabId) =>
-    tab === 'all' || TAB_ACTIONS[tab].includes(log.action);
+/**
+ * «И-5b»: the shared accesses and the leavers' checklists. Filed under «Люди»
+ * only for `manage_accesses` — the server sends nobody else these lines
+ * (`director_journal.visible_to`), and a tab must not name a kind of line its
+ * reader can never have.
+ */
+const ACCESS_ACTION = 'Доступи';
+
+const actionsOf = (tab: Exclude<TabId, 'all'>, canManageAccesses: boolean): readonly string[] =>
+    tab === 'people' && canManageAccesses
+        ? [...TAB_ACTIONS.people, ACCESS_ACTION]
+        : TAB_ACTIONS[tab];
+
+const inTab = (log: ActionLog, tab: TabId, canManageAccesses: boolean) =>
+    tab === 'all' || actionsOf(tab, canManageAccesses).includes(log.action);
 
 /**
  * Every field one line can be found by, lowercased and joined.
@@ -115,7 +126,12 @@ const asPage = (answer: ActionLog[] | ActionLogPeriod): JournalPage =>
  * a replaced photograph, a corrected telephone number — and that is a window,
  * not a choice about a particular line.
  */
-export default function AuditTab() {
+interface AuditTabProps {
+    /** `manage_accesses`, from the viewer's permissions (view-as reads the viewed person's). */
+    canManageAccesses?: boolean;
+}
+
+export default function AuditTab({ canManageAccesses = false }: AuditTabProps = {}) {
     const [tab, setTab] = useState<TabId>('all');
     const [query, setQuery] = useState('');
     const [page, setPage] = useState(1);
@@ -219,13 +235,16 @@ export default function AuditTab() {
         };
         for (const log of found) {
             for (const id of ['people', 'attendance', 'production'] as const) {
-                if (TAB_ACTIONS[id].includes(log.action)) result[id] += 1;
+                if (actionsOf(id, canManageAccesses).includes(log.action)) result[id] += 1;
             }
         }
         return result;
-    }, [found]);
+    }, [found, canManageAccesses]);
 
-    const visible = useMemo(() => found.filter((log) => inTab(log, tab)), [found, tab]);
+    const visible = useMemo(
+        () => found.filter((log) => inTab(log, tab, canManageAccesses)),
+        [found, tab, canManageAccesses],
+    );
 
     const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
     // Clamped rather than reset: the two things that shrink the list under your

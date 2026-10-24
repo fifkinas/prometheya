@@ -119,12 +119,16 @@ def masked(log: AdminActionLog) -> str:
     return _REASON.sub(lambda _: f"причина стелсу: {REASON_HIDDEN}", text)
 
 
-async def collect(db: AsyncSession, start: date, end: date) -> Export:
-    """Count, refuse past the cap (413), then load the period newest first."""
-    total = await count_in_period(db, start, end)
+async def collect(db: AsyncSession, start: date, end: date, *, reader: Worker) -> Export:
+    """Count, refuse past the cap (413), then load the period newest first.
+
+    Both reads go through the reader («И-5b»): the file holds what the screen
+    shows that person, and its «Записів: N» counts the same lines.
+    """
+    total = await count_in_period(db, start, end, reader=reader)
     if total > MAX_EXPORT_ROWS:
         raise HTTPException(status_code=413, detail=TOO_MANY.format(total=_count(total)))
-    rows = await rows_in_period(db, start, end)
+    rows = await rows_in_period(db, start, end, reader=reader)
     lines = []
     for log in rows:
         text = masked(log)
@@ -212,7 +216,7 @@ async def record(db: AsyncSession, export: Export, actor: Worker) -> None:
 async def workbook(
     db: AsyncSession, start: date, end: date, actor: Worker
 ) -> tuple[io.BytesIO, str]:
-    export = await collect(db, start, end)
+    export = await collect(db, start, end, reader=actor)
     output = await asyncio.to_thread(build, export)
     await record(db, export, actor)
     return output, file_name(export)

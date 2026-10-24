@@ -14,17 +14,20 @@ Decisions 5–8 and 10 of the «И-5» design (23.10.2026). What these tests hol
     closes the settled doors and re-raises;
   * the right is the two owners' (the shift lead is refused), holders are masked
     below the stealth gate, and the «Доступи» lines of a person's journal never
-    reach a reader without the right.
+    reach a reader without the right; nor do the plant journal's (screen,
+    period, count, workbook), and an access line never names a hidden person.
 """
 
-from datetime import timedelta
+import io
+from datetime import date, datetime, timedelta
 
+import openpyxl
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from core import badges
-from core.timeutils import now_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv
 from core.worker_status import DISMISSED, DUPLICATE, INTERNSHIP_FAILED
 from database.models import (
     AdminActionLog,
@@ -41,6 +44,7 @@ from database.models import (
 from main import CONSTRAINT_MESSAGES
 from services import offboarding, shared_accesses
 from services.admin_archive import archive, restore_worker
+from services.director_journal import count_in_period
 
 pytestmark = pytest.mark.db
 
@@ -785,3 +789,138 @@ async def test_the_access_lines_of_a_journal_need_the_right(db, client, make_wor
 
     assert "access" in [line["action_type"] for line in for_director]
     assert "access" not in [line["action_type"] for line in for_foreman]
+
+
+# --- the plant journal: «Доступи» lines only for MANAGE_ACCESSES ---------------
+
+JOURNAL = "/api/v1/director/action-logs"
+JOURNAL_EXPORT = "/api/v1/director/action-logs/export.xlsx"
+MARCH_2009 = {"date_from": "2009-03-10", "date_to": "2009-03-14"}
+
+
+async def journal_lines(db, at, *, access_text, other_texts):
+    """One «Доступи» line and some others, a minute apart from `at`."""
+    entries = [
+        AdminActionLog(admin_name="Директор", action_type="Доступи", description=access_text)
+    ]
+    entries += [
+        AdminActionLog(admin_name="Директор", action_type="Явка", description=other)
+        for other in other_texts
+    ]
+    for minute, entry in enumerate(entries):
+        entry.timestamp = at + timedelta(minutes=minute)
+        db.add(entry)
+    await db.commit()
+
+
+def workbook_lines(content: bytes) -> tuple[str, list[str]]:
+    ws = openpyxl.load_workbook(io.BytesIO(content)).active
+    return ws["A2"].value, [row[2] for row in ws.iter_rows(min_row=4, values_only=True)]
+
+
+async def test_the_journal_screen_shows_access_lines_only_to_the_right(
+    db, client, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    lead = await make_worker("shift_lead")
+    await journal_lines(
+        db,
+        now_kyiv() + timedelta(minutes=5),
+        access_text="Тримач: надано доступ «Пошта складу (екран)»",
+        other_texts=["Відмітив зміну (екран)"],
+    )
+
+    for_lead = await client.get(JOURNAL, headers=auth_cookie(lead))
+    for_director = await client.get(JOURNAL, headers=auth_cookie(director))
+
+    assert for_lead.status_code == 200, for_lead.text
+    assert "Відмітив зміну (екран)" in [row["desc"] for row in for_lead.json()["data"]]
+    assert not [row for row in for_lead.json()["data"] if row["action"] == "Доступи"]
+    assert "Тримач: надано доступ «Пошта складу (екран)»" in [
+        row["desc"] for row in for_director.json()["data"]
+    ]
+
+
+async def test_the_journal_period_and_its_count_leave_access_lines_out(
+    db, client, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    lead = await make_worker("shift_lead")
+    await journal_lines(
+        db,
+        datetime(2009, 3, 12, 10, 0, tzinfo=KYIV_TZ),
+        access_text="Тримач: доступ «Пошта складу (період)» закрито",
+        other_texts=["Перша (період)", "Друга (період)"],
+    )
+
+    lead_page = (await client.get(JOURNAL, params=MARCH_2009, headers=auth_cookie(lead))).json()
+    boss_page = (await client.get(JOURNAL, params=MARCH_2009, headers=auth_cookie(director))).json()
+
+    assert [row["action"] for row in lead_page["data"]] == ["Явка", "Явка"]
+    assert lead_page["total"] == 2, "the total counts only what the list shows"
+    assert boss_page["total"] == 3
+    assert "Доступи" in [row["action"] for row in boss_page["data"]]
+    first, last = date(2009, 3, 10), date(2009, 3, 14)
+    assert await count_in_period(db, first, last, reader=lead) == 2
+    assert await count_in_period(db, first, last, reader=director) == 3
+    assert await count_in_period(db, first, last, reader=None) == 2
+
+
+async def test_the_journal_workbook_leaves_access_lines_out_without_the_right(
+    db, client, make_worker, auth_cookie
+):
+    director = await make_worker("super_admin")
+    lead = await make_worker("shift_lead")
+    await journal_lines(
+        db,
+        datetime(2009, 3, 13, 10, 0, tzinfo=KYIV_TZ),
+        access_text="Тримач: «Змінити пароль: Пошта складу (файл)» — виконано",
+        other_texts=["Рядок файлу"],
+    )
+
+    for_lead = await client.get(JOURNAL_EXPORT, params=MARCH_2009, headers=auth_cookie(lead))
+    for_director = await client.get(
+        JOURNAL_EXPORT, params=MARCH_2009, headers=auth_cookie(director)
+    )
+
+    assert for_lead.status_code == 200, for_lead.text
+    assert workbook_lines(for_lead.content) == ("Записів: 1.", ["Явка"])
+    summary, actions = workbook_lines(for_director.content)
+    assert summary == "Записів: 2."
+    assert sorted(actions) == ["Доступи", "Явка"]
+
+
+async def test_a_hidden_person_is_never_named_in_an_access_line(db, make_worker):
+    director = await make_worker("super_admin")
+    hidden = await make_worker(full_name="Прихований Павло", is_hidden=True)
+    await db.commit()
+
+    access_id = await shared_accesses.create_access(
+        db,
+        director,
+        name="Кабінет постачальника (стелс)",
+        kind="service",
+        rotation="manual",
+        owner_worker_id=hidden.id,
+        vault_item_hint=None,
+        notes=None,
+    )
+    await shared_accesses.add_holder(db, director, access_id, hidden.id)
+
+    lines = (
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.action_type == "Доступи",
+                    AdminActionLog.description.contains("(стелс)"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(lines) == 2
+    # Masked when written, so no reader of the plant journal -- a personal
+    # MANAGE_ACCESSES grant below the stealth gate included -- can read it.
+    assert all("Прихований Павло" not in line for line in lines)
+    assert all("приховано" in line for line in lines)

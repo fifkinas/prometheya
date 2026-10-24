@@ -2080,11 +2080,14 @@ async def get_action_logs(
     (`total`) and when the journal's first line was written (`first_at`).
     """
     first, last = director_journal.parse_day(date_from), director_journal.parse_day(date_to)
+    # «И-5b»: the «Доступи» lines only for MANAGE_ACCESSES (`visible_to`).
     if first is None and last is None:
-        data = await director_service.get_action_logs(db, limit)
+        data = await director_service.get_action_logs(db, limit, reader=current_user)
         return {"status": "success", "data": data}
     director_journal.check_period(first, last)
-    page = await director_journal.get_action_logs_for_period(db, first, last, limit)
+    page = await director_journal.get_action_logs_for_period(
+        db, first, last, limit, reader=current_user
+    )
     return {"status": "success", **page}
 
 

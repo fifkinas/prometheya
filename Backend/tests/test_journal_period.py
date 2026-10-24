@@ -124,7 +124,7 @@ async def test_total_counts_the_period_when_the_page_is_cut(client, db, make_wor
 async def test_one_open_end_is_a_period_too(db):
     await four_lines(db)
 
-    page = await get_action_logs_for_period(db, None, date(2009, 3, 12))
+    page = await get_action_logs_for_period(db, None, date(2009, 3, 12), reader=None)
 
     mine = [row["desc"] for row in page["data"] if row["admin"] == "Тест Журналу"]
     assert mine == ["Скинув пароль 'Тест' (№1)", "Перша хвилина періоду"]
@@ -140,7 +140,7 @@ async def test_without_dates_the_answer_is_todays_byte_for_byte(
 
     assert res.status_code == 200, res.text
     assert set(res.json()) == {"status", "data"}
-    assert res.json()["data"] == await get_action_logs(db)
+    assert res.json()["data"] == await get_action_logs(db, reader=boss)
 
 
 async def test_a_reversed_period_and_a_bad_day_are_refused_in_ukrainian(
@@ -169,7 +169,7 @@ async def test_the_file_is_the_period_row_for_row_and_keeps_the_password_line(
 ):
     boss = await make_worker("super_admin")
     await four_lines(db)
-    expected = await rows_in_period(db, date(2009, 3, 10), date(2009, 3, 14))
+    expected = await rows_in_period(db, date(2009, 3, 10), date(2009, 3, 14), reader=boss)
 
     res = await client.get(EXPORT, params=PERIOD, headers=auth_cookie(boss))
 

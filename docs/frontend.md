@@ -951,6 +951,11 @@ holder of the right. The archived person's card («Люди» → «Архів»
 the right, the reader's own steps otherwise. Query keys `accessKeys`
 (invariant 16); dates through `features/staff/offboardingDates.ts`.
 
+«Журнал» (`AuditTab`) files «Доступи» under «Люди» only when `ControlPanel`
+passes `canManageAccesses`: the server sends nobody else those lines
+(`director_journal.visible_to`, docs/auth.md), and a tab never names a kind of
+line its reader can never have. `AuditTab.test.tsx` holds both readers.
+
 ### Hik-Connect in «Система» and the «Прохід» line
 
 The third card is `HikConnectPanel` («ХК-3», 18.10.2026) over `/api/v1/director/hik/*`

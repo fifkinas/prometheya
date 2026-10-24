@@ -147,7 +147,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/director_cells.py` — the cell, manufacturer and material-kind dictionaries an article is built from — `create_cell`, `update_cell`
 - `Backend/services/director_common.py` — pure: the one rule that an exported day is closed — `assert_day_not_exported`
 - `Backend/services/director_day_export.py` — reopening an exported day for correction — `reopen_exported_day`
-- `Backend/services/director_journal.py` — reading the action journal back, newest first; «Ж-7»: a period of inclusive Kyiv days with its count and the journal's first stamp — `get_action_logs`, `get_action_logs_for_period`, `rows_in_period`, `count_in_period`, `parse_day`
+- `Backend/services/director_journal.py` — reading the action journal back, newest first; «Ж-7»: a period of inclusive Kyiv days with its count and the journal's first stamp; «И-5b»: the «Доступи» lines only for MANAGE_ACCESSES on every read — `get_action_logs`, `get_action_logs_for_period`, `rows_in_period`, `count_in_period`, `parse_day`, `visible_to`
 - `Backend/services/director_live.py` — the live shift and attendance boards, read-only — `get_live_shifts_status`, `get_live_attendance_board`
 - `Backend/services/director_salary.py` — the payroll workbook, built from merged hours — `generate_salary_report`
 - `Backend/services/director_service.py` — the facade that re-exports the split director modules

@@ -480,7 +480,7 @@ export default function ControlPanel() {
                 <DevicesTab />
             </TabPanel>
             <TabPanel nested id="audit" active={activeTab}>
-                <AuditTab />
+                <AuditTab canManageAccesses={permissions.includes('manage_accesses')} />
             </TabPanel>
             <VersionLine version={changes.data?.version} />
         </AppShell>

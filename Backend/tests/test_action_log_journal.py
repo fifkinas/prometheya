@@ -35,7 +35,7 @@ async def _write(db, count: int, action: str = "Явка") -> None:
 async def test_the_journal_reaches_back_five_hundred_entries(db):
     await _write(db, 120)
 
-    logs = await get_action_logs(db)
+    logs = await get_action_logs(db, reader=None)
 
     # Only the rows this test wrote. The journal is the one table a migration
     # is allowed to append to (e5b2c8a41f36 records who lost a role on deploy
@@ -49,13 +49,13 @@ async def test_the_journal_reaches_back_five_hundred_entries(db):
 async def test_the_limit_is_five_hundred_and_the_route_will_not_go_higher(db):
     await _write(db, 30)
 
-    assert len(await get_action_logs(db, limit=5)) == 5
+    assert len(await get_action_logs(db, limit=5, reader=None)) == 5
 
 
 async def test_every_row_carries_a_machine_readable_instant(db):
     await _write(db, 1)
 
-    row = (await get_action_logs(db))[0]
+    row = (await get_action_logs(db, reader=None))[0]
 
     assert row["time"], "коротка форма лишається — саме її показує екран"
     # And the ISO stamp beside it, which is what makes «2026-08» searchable.
@@ -76,7 +76,7 @@ async def test_a_row_written_without_a_timestamp_does_not_break_the_list(db):
     # holds the old value until it is expired.
     db.expire_all()
 
-    rows = await get_action_logs(db)
+    rows = await get_action_logs(db, reader=None)
 
     orphan = next(r for r in rows if r["admin"] == "Ручний запис")
     assert orphan["at"] is None
@@ -99,7 +99,11 @@ async def test_the_newest_action_is_first(db):
     db.add_all([older, newer])
     await db.flush()
 
-    logs = [row for row in await get_action_logs(db) if row["desc"] in ("Раніше", "Пізніше")]
+    logs = [
+        row
+        for row in await get_action_logs(db, reader=None)
+        if row["desc"] in ("Раніше", "Пізніше")
+    ]
 
     assert logs[0]["desc"] == "Пізніше"
     assert logs[1]["desc"] == "Раніше"

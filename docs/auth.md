@@ -1166,10 +1166,18 @@ own steps otherwise, an empty list for a stranger — so the archived card can
 ask without a 403. The tables carry names, kinds, holders, dates and the name
 of the vault item, never a password, token or key; the test suite reads the
 columns to prove it. Every write is a journal row under «Доступи»; the person
-journal shows those rows only to a reader holding the right. Holders and owners
-are people, resolved through the viewer-aware helper, so a stealth account is
-masked below the stealth gate exactly as in the warehouse rows («Ж-4a»).
-`tests/test_accesses.py`.
+journal shows those rows only to a reader holding the right, and so does the
+plant journal: its own right, `VIEW_ACTION_LOGS`, is the shift lead's too, so
+`director_journal.visible_to` drops the «Доступи» lines for a reader without
+`MANAGE_ACCESSES` from the screen, the period, its count, its first stamp and
+the «Excel за період» workbook alike — one clause, so no total counts a line
+the list does not show — and «Журнал» files «Доступи» under «Люди» only for
+that reader. A journal sentence names a hidden person «приховано» when it is
+written, for every reader (`shared_accesses.journal_name`): it is written once
+and read by every holder of the right, a personal grant below the stealth gate
+included. Holders and owners on the card are people, resolved through the
+viewer-aware helper, so a stealth account is masked below the stealth gate
+exactly as in the warehouse rows («Ж-4a»). `tests/test_accesses.py`.
 
 **A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
 two rights above decide which sections a person *may* open; the list decides
