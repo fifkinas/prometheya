@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
+from core.netpolicy import STATION_OFF_LAN_DETAIL
 from core.redis_client import redis_client
 from core.security import create_kiosk_token
 from core.timeutils import now_kyiv
@@ -397,3 +398,107 @@ async def test_the_move_is_the_device_keepers_and_shares_the_pcs_three_a_minute(
         f"{DEVICES}/agents/{agent.id}/command", json={"kind": "reboot"}, headers=headers
     )
     assert reboot.status_code == 429
+
+
+# --------------------------------------------------------------------------
+# «О-4c»: a page with no table yet, seated from «Пристрої»
+# --------------------------------------------------------------------------
+
+UNSEATED_URL = "/api/v1/production/station/pc-beat"
+WAN = {"X-Forwarded-For": "203.0.113.7"}
+
+
+async def unseated_beat(client, device: str = PAGE, headers: dict | None = None):
+    return await client.post(UNSEATED_URL, json={"device_id": device}, headers=headers or {})
+
+
+@pytest.mark.asyncio
+async def test_an_unseated_beat_needs_no_cookie_and_keeps_a_line_with_no_table(client):
+    resp = await unseated_beat(client)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"] == {"command": None}
+    assert "set-cookie" not in resp.headers, "the route never mints a credential"
+
+    line = json.loads(await redis_client.get(f"pc:{PAGE}"))
+    assert (line["code"], line["address"]) == (None, HERE)
+    assert await redis_client.get(f"pc:addr:{HERE}") == PAGE
+    ttl = await redis_client.ttl(f"pc:{PAGE}")
+    assert station_pages.PAGE_TTL_SECONDS - 5 <= ttl <= station_pages.PAGE_TTL_SECONDS
+
+
+@pytest.mark.asyncio
+async def test_an_unseated_beat_is_refused_off_the_factory_lan(client):
+    resp = await unseated_beat(client, headers=WAN)
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == STATION_OFF_LAN_DETAIL
+    assert await redis_client.get(f"pc:{PAGE}") is None
+
+
+@pytest.mark.asyncio
+async def test_an_unseated_beat_answers_only_the_move_for_its_own_id(client):
+    await unseated_beat(client)
+    await station_pages.send_move(PAGE, "pb_2")
+
+    other = await unseated_beat(client, device=OTHER_PAGE)
+    assert other.json()["data"] == {"command": None}, "another page's move is not answered"
+    mine = await unseated_beat(client)
+    assert mine.json()["data"] == {"command": {"move_to": "pb_2"}}
+    assert (await unseated_beat(client)).json()["data"] == {"command": None}, "once only"
+    assert (await unseated_beat(client, device="has:colon:1")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_the_unseated_beat_counts_per_page_in_the_pc_beat_class(client):
+    for _ in range(60):
+        assert (await unseated_beat(client)).status_code == 200
+    assert (await unseated_beat(client)).status_code == 429
+    assert (await unseated_beat(client, device=OTHER_PAGE)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_devices_says_the_pc_knows_no_table_and_seats_it_at_any_active_table(
+    db, client, make_worker, auth_cookie
+):
+    headers = await keeper(make_worker, auth_cookie, "3530013")
+    await a_table(db, "pb_1", "Пайка 1")
+    await a_table(db, "pb_2", "Пайка 2")
+    await a_table(db, "pb_off", "Вимкнений", active=False)
+    agent = await a_pc(db)
+    await unseated_beat(client)
+
+    data = (await client.get(DEVICES, headers=headers)).json()["data"]
+    page = data["pcs"][0]["page"]
+    assert (page["device_id"], page["code"], page["label_uk"]) == (PAGE, None, None)
+    assert page["state_uk"] == station_pages.PAGE_UNSEATED == "ПК ще не знає свого стола"
+    codes = [t["code"] for t in data["tables"]]
+    assert "pb_1" in codes and "pb_2" in codes and "pb_off" not in codes
+
+    resp = await client.post(
+        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_1"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {"move_to": "pb_1"}
+    assert await journal(db) == ["Поставив ПК «station-7» за стіл «Пайка 1» (ПК ще не знав стола)"]
+    assert (await unseated_beat(client)).json()["data"] == {"command": {"move_to": "pb_1"}}
+
+
+@pytest.mark.asyncio
+async def test_an_unseated_page_without_a_pc_row_is_listed_and_still_refuses_a_held_table(
+    db, client, make_worker, auth_cookie
+):
+    headers = await keeper(make_worker, auth_cookie, "3530014")
+    target = await a_table(db, "pb_1", "Пайка 1")
+    welder = await make_worker(role="worker", tg_chat_id="3530015")
+    db.add(WorkplaceBinding(workplace_id=target.id, worker_id=welder.id, bound_at=now_kyiv()))
+    await db.flush()
+    await unseated_beat(client)
+
+    data = (await client.get(DEVICES, headers=headers)).json()["data"]
+    assert [(p["device_id"], p["code"], p["state_uk"]) for p in data["pages"]["without_pc"]] == [
+        (PAGE, None, station_pages.PAGE_UNSEATED)
+    ]
+    resp = await client.post(
+        f"{DEVICES}/pages/{PAGE}/move", json={"to_code": "pb_1"}, headers=headers
+    )
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "Спершу звільніть стіл «Пайка 1», потім переносьте ПК."

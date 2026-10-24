@@ -104,6 +104,22 @@ two short rising pips for an accepted scan or a seated badge, two longer falling
 The PC plays it through a USB speaker or the PC's jack; the tablet through its own speaker, with
 «Autoplay of media» on in Fully Kiosk.
 
+**A PC that knows no table yet speaks for every scan** («О-4d», 24.10.2026; the screen «Цей ПК ще не
+знає, за яким столом стоїть.»). It was silent until then — on 24.10.2026 the owner scanned a sticker
+at station-3 and nothing happened; 70 minutes of nginx log hold no request from that PC's browser, so
+the scan never became a URL and an Enter inside the page. Now each scan leaves one sentence
+that stays until the next one (`docs/stations.md`, «The unhomed screen is never silent about a scan»):
+
+- «Сканер надрукував «…», але не надіслав Enter…» — the scanner is off the standard: the «Suffix»
+  row above. Re-program it to send CR from its manual; nothing on the page can fix it.
+- «Прочитано «…» — це не наклейка стола…» — the scanner works and sends Enter, but the code is not
+  a table sticker (a pack label, a badge). Scan the laminated sticker on the table.
+- Any other sentence is the server's answer to the sticker it read: off the factory LAN, the kiosk
+  lock, or a code no table has. Its repair is in the sentence.
+
+If nothing at all appears on that screen, the keys are not reaching the page: step 3 below. The
+other way to seat the PC needs no scanner: «Пристрої» → the PC → «Перенести на стіл…».
+
 When the scanner beeps and the station neither sounds nor changes, go in this order:
 
 1. **Look at the line under the last scan.** A refusal names its cause and its repair

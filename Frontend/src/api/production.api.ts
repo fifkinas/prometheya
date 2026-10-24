@@ -1480,6 +1480,15 @@ export const productionApi = {
         return validate(PcBeatResultSchema, res.data, 'production/station/pc-beat');
     },
 
+    /**
+     * The beat of a PC page that knows no table yet («О-4c»): the factory LAN
+     * alone, no kiosk cookie, and the same answer — the move waiting for it.
+     */
+    pcBeatUnseated: async (body: PcBeatBody): Promise<PcBeatResult> => {
+        const res = await api.post<Envelope>(`${BASE}/station/pc-beat`, body);
+        return validate(PcBeatResultSchema, res.data, 'production/station/pc-beat (unseated)');
+    },
+
     /** The page's answer to a command, sent before it acts on it. */
     ackTabletCommand: async (
         code: string,

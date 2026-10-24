@@ -54,10 +54,21 @@ export function pcDeviceId(): string {
     }
 }
 
-export function useStationBeat(kind: StationBeatKind, code: string, commandWaiting: boolean): void {
+/**
+ * `code` is null on the bare `/station` of a PC that knows no table yet
+ * («О-4c»): the page then beats to the LAN-only route, which needs no kiosk
+ * cookie — none can exist before a table — and «Пристрої» can seat it with
+ * «Перенести на стіл…». A tablet with no table does not beat at all: its row
+ * belongs to a table.
+ */
+export function useStationBeat(
+    kind: StationBeatKind,
+    code: string | null,
+    commandWaiting: boolean,
+): void {
     const navigate = useNavigate();
 
-    useTabletBeat(code, commandWaiting, kind === 'tablet');
+    useTabletBeat(code ?? '', commandWaiting, kind === 'tablet' && code !== null);
 
     useEffect(() => {
         // A tablet never beats as a page: one machine, one line on the panel.
@@ -71,10 +82,11 @@ export function useStationBeat(kind: StationBeatKind, code: string, commandWaiti
             inFlight = true;
             try {
                 // «Т-6a»: the clicks since the last beat; a lost beat loses them.
-                const answer = await productionApi.pcBeat(code, {
-                    device_id: pcDeviceId(),
-                    touches: takeTouches(),
-                });
+                const body = { device_id: pcDeviceId(), touches: takeTouches() };
+                const answer =
+                    code === null
+                        ? await productionApi.pcBeatUnseated(body)
+                        : await productionApi.pcBeat(code, body);
                 const target = answer.command?.move_to;
                 if (!stopped && target && target !== code) {
                     writeHomedCode(target);

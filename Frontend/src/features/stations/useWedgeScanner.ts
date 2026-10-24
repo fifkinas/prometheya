@@ -20,7 +20,10 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
  *   produced nothing at all. The station says «сканер повільний» instead;
  * - Enter ends it, and fewer than six characters is not a label. Two to five
  *   is a scanner that lost characters, and a station that asked for notices
- *   says so; nought or one is a stray key and an Enter, and says nothing;
+ *   says so; nought or one is a stray key and an Enter, and says nothing.
+ *   A burst that never gets its Enter is dropped, unless the caller passes
+ *   `onIncomplete` («О-4d»): the bare `/station` does, and says the scanner
+ *   sends no CR suffix;
  * - a key aimed at an editable element is the person typing there, and is
  *   left alone — the manual serial field and the unlock password among them;
  * - the same serial again inside 1.5 s is the trigger held a moment too long,
@@ -66,6 +69,14 @@ interface WedgeScannerOptions {
      * burst would be two too many.
      */
     notices?: boolean;
+    /**
+     * A burst of at least `WEDGE_MIN_LENGTH` keys that never got its Enter:
+     * nothing came for `WEDGE_SLOW_GAP_MS` after the last key («О-4d»). Left
+     * out, such a burst is dropped without a word, as it always was; only the
+     * bare `/station` asks, because a scanner with no CR suffix is the first
+     * thing a new PC meets and there is no work on that screen to protect.
+     */
+    onIncomplete?: (text: string) => void;
 }
 
 export interface WedgeScanner {
@@ -151,6 +162,7 @@ export function useWedgeScanner({
     enabled,
     onScan,
     notices = false,
+    onIncomplete,
 }: WedgeScannerOptions): WedgeScanner {
     // Kept out of the listener's effect: a caller passing a fresh arrow on
     // every render must not detach and re-attach the listener, which would
@@ -165,6 +177,10 @@ export function useWedgeScanner({
     useEffect(() => {
         noticesRef.current = notices;
     }, [notices]);
+    const onIncompleteRef = useRef(onIncomplete);
+    useEffect(() => {
+        onIncompleteRef.current = onIncomplete;
+    }, [onIncomplete]);
 
     // One repeat filter for the document and the field alike: a trigger held
     // too long is one scan whichever of the two read it.
@@ -183,12 +199,31 @@ export function useWedgeScanner({
         if (!enabled) return;
 
         const burst: Burst = { text: '', lastKeyAt: 0, maxGap: 0 };
+        // «О-4d»: the burst that ends with no Enter, told when the pause that
+        // would start the buffer over has passed. Armed only for a caller
+        // that asked, and only after a key that added to the burst.
+        let silence: ReturnType<typeof setTimeout> | undefined;
+        const endsWithoutEnter = () => {
+            silence = undefined;
+            const text = burst.text;
+            if (text.length < WEDGE_MIN_LENGTH) return;
+            burst.text = '';
+            burst.maxGap = 0;
+            onIncompleteRef.current?.(text);
+        };
 
         const onKeyDown = (event: KeyboardEvent) => {
             if (isEditableTarget(event.target)) return;
             const now = Date.now();
             const fed = feed(burst, event, now, WEDGE_SLOW_GAP_MS);
-            if (fed === null) return;
+            clearTimeout(silence);
+            silence = undefined;
+            if (fed === null) {
+                if (onIncompleteRef.current && burst.text !== '') {
+                    silence = setTimeout(endsWithoutEnter, WEDGE_SLOW_GAP_MS + 1);
+                }
+                return;
+            }
             event.preventDefault();
             if (fed.kind === 'short') {
                 if (noticesRef.current) setNotice({ kind: 'short', length: fed.length });
@@ -204,6 +239,7 @@ export function useWedgeScanner({
         document.addEventListener('keydown', onKeyDown, true);
         fieldScanListeners.add(onFieldScan);
         return () => {
+            clearTimeout(silence);
             document.removeEventListener('keydown', onKeyDown, true);
             fieldScanListeners.delete(onFieldScan);
         };

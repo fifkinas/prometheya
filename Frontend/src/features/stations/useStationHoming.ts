@@ -44,6 +44,8 @@ export interface StationHoming {
     /** One sentence about the last sticker, or null when there is nothing to say. */
     notice: string | null;
     pending: PendingMove | null;
+    /** Clears the sentence, for a screen that has a newer one of its own to say. */
+    dismiss: () => void;
 }
 
 interface StationHomingOptions {
@@ -182,14 +184,21 @@ export function useStationHoming({ code, label, occupiedBy }: StationHomingOptio
     }, [pending]);
 
     // A sentence about a sticker is about that moment. Left on the wall it
-    // would be read as the state of the table an hour later.
+    // would be read as the state of the table an hour later. The bare
+    // `/station` has no table to misdescribe, and the person who scanned may
+    // have walked off to fetch the brigadier: there it stays until the next
+    // scan («О-4d»).
     useEffect(() => {
-        if (!notice) return;
+        if (!notice || code === '') return;
         const timer = setTimeout(() => {
             setNotice((prev) => (prev?.id === notice.id ? null : prev));
         }, REHOME_WINDOW_MS);
         return () => clearTimeout(timer);
-    }, [notice]);
+    }, [notice, code]);
 
-    return { notice: notice?.text ?? null, pending };
+    // The bare `/station` says its own sentence about a burst that was not a
+    // sticker («О-4d»); this hook's last one gives way to it.
+    const dismiss = useCallback(() => setNotice(null), []);
+
+    return { notice: notice?.text ?? null, pending, dismiss };
 }

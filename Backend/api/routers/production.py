@@ -7,6 +7,8 @@ Three kinds of caller, three gates:
   authority is where it stands and what it holds: the factory LAN AND a valid
   `kiosk_token` cookie, the way the /ws `print` action has always been gated.
   The sentences are core.netpolicy's, shared with the /ws `subscribe` action.
+  One route takes the LAN half alone (`station_lan_gate`, «О-4c»): the beat of
+  a PC page that has no table, and therefore no cookie, yet.
 - **BIND** — a worker's own phone, after scanning a table's QR. The factory LAN
   AND the worker's signed cookie; the LAN is asked first, so an internet
   client learns nothing about the cookie.
@@ -447,6 +449,27 @@ async def pc_beat(
 ) -> dict:
     """The PC page's heartbeat: its table on «Пристрої», and the move waiting for it."""
     return _ok(await station_pages.beat(db, code, data.device_id, client_ip(request), data.touches))
+
+
+def station_lan_gate(request: Request) -> None:
+    """The factory LAN alone, for the one route a PC calls before it has a table («О-4c»).
+
+    No kiosk cookie is asked, because none can exist yet: the cookie is typed
+    in at a table's lock card, and a PC out of the box shows the bare
+    `/station`. What the route may do is narrow enough to need no more: it
+    keeps a three-minute page line under an id the page minted, and answers
+    only the move waiting for that id. It sets no cookie, reads no table and
+    says nothing about any other page; the kiosk password stays the only door
+    into work.
+    """
+    if not connection_on_factory_lan(request):
+        raise HTTPException(status_code=403, detail=STATION_OFF_LAN_DETAIL)
+
+
+@router.post("/station/pc-beat", dependencies=[Depends(station_lan_gate), _pc_beat_rate])
+async def unseated_pc_beat(data: PcBeat, request: Request) -> dict:
+    """The beat of a PC page that knows no table yet: seated from «Пристрої» («О-4c»)."""
+    return _ok(await station_pages.beat_unseated(data.device_id, client_ip(request), data.touches))
 
 
 @router.post(
