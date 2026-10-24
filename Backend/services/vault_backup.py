@@ -18,6 +18,12 @@ backend included -- can open a copy («В-32»). The backend reads the sealed
 files and puts them on Drive (backup_job._backup_vault); the standby opens
 them (scripts/standby/lib.sh, restore_vault) and proves the restore.
 
+Every sealed file is also signed («И-5a-fix-2»): the sidecar's own Ed25519
+key, made on its first run in the `vault_sign` volume (mounted here and
+nowhere else), writes `<file>.sig` beside each copy and `sign.pub` beside
+them all. A seal proves who can open a copy; the signature proves which box
+made it -- the public seal key is a GitHub Variable anyone may read.
+
 The database is NOT copied as a file. The vault writes it in WAL mode while it
 runs, and a file copy taken between a write and its checkpoint restores as a
 database missing its last changes, or not at all. `sqlite3.Connection.backup()`
@@ -55,10 +61,20 @@ from datetime import time as clock_time
 from pathlib import Path
 from typing import IO, Any
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
 
 from core.timeutils import KYIV_TZ, now_kyiv
-from core.vault_seal import key_id, load_public, seal_stream
+from core.vault_seal import (
+    SIGN_PUB_FILE,
+    ensure_sign_key,
+    fingerprint,
+    key_id,
+    load_public,
+    seal_stream,
+    sign_file,
+    sign_public_text,
+)
 
 # Where the sidecar sees the vault's volume (docker-compose.yml, `vault_backup`).
 VAULT_DATA_DIR = Path(os.getenv("VAULT_DATA_DIR", "/vault-data"))
@@ -270,7 +286,15 @@ ON_DEMAND_DIR = "now"
 ON_DEMAND_KEEP = timedelta(hours=24)
 NIGHTLY_STAMP = "%Y%m%d-%H%M"
 ON_DEMAND_STAMP = "%Y%m%d-%H%M%S"
-COPY_NAME = re.compile(r"vault_(\d{8}-\d{4}(?:\d{2})?)\.(full\.enc|core\.enc|meta\.json)")
+# A copy's .sig («И-5a-fix-2») lives and is pruned with its copy.
+COPY_NAME = re.compile(
+    r"vault_(\d{8}-\d{4}(?:\d{2})?)\.(full\.enc(?:\.sig)?|core\.enc(?:\.sig)?|meta\.json)"
+)
+# The signing key («И-5a-fix-2»): made on the sidecar's first run into the
+# `vault_sign` volume, which nothing else mounts (tests/test_check_compose.py).
+# Its public half goes beside the copies as sign.pub, for the backend's
+# upload and the standby's pin.
+VAULT_SIGN_DIR = Path(os.getenv("VAULT_SIGN_DIR", "/sign"))
 # The longest a daemon sleeps in one go, so a moved clock is noticed within a minute.
 MAX_SLEEP_S = 60.0
 # Written by the daemon at every start («И-5a-quiet»), the Kyiv time inside.
@@ -302,15 +326,31 @@ def _write_atomically(path: Path, data: bytes) -> None:
     partial.replace(path)
 
 
+def publish_sign_key(out_dir: Path, sign_dir: Path | None = None) -> Ed25519PrivateKey:
+    """The signing key (made on the first call), its public half kept current in OUT_DIR."""
+    signer = ensure_sign_key(VAULT_SIGN_DIR if sign_dir is None else sign_dir)
+    text = (sign_public_text(signer.public_key()) + "\n").encode("ascii")
+    target = out_dir / SIGN_PUB_FILE
+    try:
+        current = target.read_bytes()
+    except OSError:
+        current = b""
+    if current != text:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        _write_atomically(target, text)
+    return signer
+
+
 def _seal_one(
     target: Path,
     data_dir: Path,
     database: bytes,
     recipient: X25519PublicKey,
+    signer: Ed25519PrivateKey,
     *,
     with_files: bool,
 ) -> dict[str, Any]:
-    """One tar of the snapshot in /tmp, sealed into TARGET; what the meta says about it."""
+    """One tar of the snapshot in /tmp, sealed into TARGET and signed; what the meta says."""
     with tempfile.TemporaryFile() as plain:
         copy = write_vault_tar(plain, data_dir, with_files=with_files, database=database)
         if copy is None:
@@ -325,8 +365,10 @@ def _seal_one(
         except BaseException:
             partial.unlink(missing_ok=True)
             raise
+    sig = sign_file(target, signer)
     return {
         "file": target.name,
+        "sig": sig.name,
         "sha256": sha256_of(target),
         "size_bytes": target.stat().st_size,
         "tar_bytes": copy.size_bytes,
@@ -342,6 +384,7 @@ def seal_copy(
     with_full: bool = True,
     data_dir: Path | None = None,
     pub_path: Path | None = None,
+    sign_dir: Path | None = None,
 ) -> dict[str, Any] | None:
     """Seal one snapshot into OUT_DIR; the meta written beside it, or None without a vault.
 
@@ -349,6 +392,7 @@ def seal_copy(
     attachments (for Drive) and `.core.enc` without them (for the standby's
     bundle, under its 64 MB cap) -- and it becomes `latest.meta.json`. An
     on-demand copy (serve.sh) goes under now/ and never touches `latest`.
+    Every sealed file is signed beside it (`<file>.sig`, «И-5a-fix-2»).
     """
     data_dir = VAULT_DATA_DIR if data_dir is None else data_dir
     pub_path = VAULT_BACKUP_PUB if pub_path is None else pub_path
@@ -362,6 +406,7 @@ def seal_copy(
     recipient = load_public(pub_text)
     folder = out_dir if nightly else out_dir / ON_DEMAND_DIR
     folder.mkdir(parents=True, exist_ok=True)
+    signer = publish_sign_key(out_dir, sign_dir)
     stamp = moment.strftime(NIGHTLY_STAMP if nightly else ON_DEMAND_STAMP)
 
     database = _snapshot_bytes(db_path)
@@ -373,6 +418,7 @@ def seal_copy(
             data_dir,
             database,
             recipient,
+            signer,
             with_files=kind == "full",
         )
     main = copies["full"] if with_full else copies["core"]
@@ -385,6 +431,7 @@ def seal_copy(
         "files": main["files"],
         "size_bytes": main["tar_bytes"],
         "key_id": key_id(recipient).hex(),
+        "sign_fingerprint": fingerprint(signer.public_key()),
         "copies": copies,
     }
     body = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -518,6 +565,16 @@ def daemon(
     out_dir = VAULT_BACKUPS_DIR if out_dir is None else out_dir
     _log(f"started; nightly at {NIGHTLY_AT:%H:%M} Kyiv into {out_dir}")
     mark_started(out_dir, clock())
+    # The signing key at start, before any copy («И-5a-fix-2»): sign.pub in
+    # the volume is what the backend uploads beside the copy and what the
+    # standby pins. The start marker above, not this file, is how the backend
+    # tells a configured sidecar from none (heartbeat.vault_copy_state).
+    try:
+        signer = publish_sign_key(out_dir)
+    except Exception as exc:
+        _log(f"the signing key failed: {exc!r}")
+    else:
+        _log(f"signing key {fingerprint(signer.public_key())}")
     if nightly_due(out_dir, clock()):
         run_night(out_dir, clock())
     done = 0
@@ -544,6 +601,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data-dir", default=str(VAULT_DATA_DIR))
     parser.add_argument("--out-dir", default=str(VAULT_BACKUPS_DIR))
     parser.add_argument("--pub", default=str(VAULT_BACKUP_PUB))
+    parser.add_argument("--sign-dir", default=str(VAULT_SIGN_DIR))
     args = parser.parse_args(argv)
     if sum((args.daemon, args.seal_now, args.stdout)) != 1:
         parser.error("exactly one of --daemon, --seal-now, --stdout")
@@ -559,6 +617,7 @@ def _main(argv: list[str] | None = None) -> int:
                 with_full=not args.core,
                 data_dir=data_dir,
                 pub_path=Path(args.pub),
+                sign_dir=Path(args.sign_dir),
             )
         except Exception as exc:
             sys.stderr.write(f"the vault's sealed copy failed: {exc}\n")

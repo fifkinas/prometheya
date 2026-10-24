@@ -162,7 +162,12 @@ async def test_the_migration_seeds_an_empty_hall(client, db, make_worker, auth_c
 
 @pytest.mark.parametrize(
     ("method", "path", "body"),
-    [("GET", "", None), ("PUT", "", {"version": 1, "items": []}), ("POST", "/seed", None)],
+    [
+        ("GET", "", None),
+        ("PUT", "", {"version": 1, "items": []}),
+        ("POST", "/seed", None),
+        ("POST", "/mint-paper", {"version": 1}),
+    ],
 )
 async def test_the_hall_needs_a_session(client, method, path, body):
     resp = await client.request(method, API + path, json=body)
@@ -173,7 +178,12 @@ async def test_the_hall_needs_a_session(client, method, path, body):
 @pytest.mark.parametrize("role", ["senior", "worker"])
 @pytest.mark.parametrize(
     ("method", "path", "body"),
-    [("GET", "", None), ("PUT", "", {"version": 1, "items": []}), ("POST", "/seed", None)],
+    [
+        ("GET", "", None),
+        ("PUT", "", {"version": 1, "items": []}),
+        ("POST", "/seed", None),
+        ("POST", "/mint-paper", {"version": 1}),
+    ],
 )
 async def test_the_hall_refuses_a_senior_and_a_line_worker(
     client, make_worker, auth_cookie, role, method, path, body
@@ -818,3 +828,197 @@ async def test_a_zone_takes_exactly_twenty_posts(client, db, make_worker, auth_c
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["items"][0]["payload"]["posts"] == codes
+
+
+# --------------------------------------------------------------------------
+# «Створити всі заготовки» («Я-7», 24.10.2026)
+# --------------------------------------------------------------------------
+
+
+def paper(code: str, label: str | None, kind: str | None, x: int = 40) -> dict:
+    return {
+        "id": f"wp-{code}",
+        "kind": "workplace",
+        "x": x,
+        "y": 40,
+        "w": 80,
+        "h": 40,
+        "z": 2,
+        "payload": {"planned_code": code, "label_uk": label, "station_kind": kind},
+    }
+
+
+PAPER = [
+    paper("ya7_a1", "Збирання 1", "assembly", 40),
+    paper("ya7_p1", "Пакування 1", None, 200),
+    paper("ya7_r1", None, None, 360),
+]
+
+
+async def drawn(client, db, lead, auth_cookie, items: list[dict]) -> int:
+    resp = await client.put(
+        API, json={"version": await hall_version(db), "items": items}, headers=auth_cookie(lead)
+    )
+    assert resp.status_code == 200, resp.text
+    return int(resp.json()["data"]["version"])
+
+
+async def test_mint_turns_every_paper_table_into_a_row_switched_off(
+    client, db, make_worker, auth_cookie, signals
+):
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, [ZONE, *PAPER])
+
+    resp = await client.post(
+        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["version"] == version + 1
+    assert data["minted"] == {"created": 3, "linked": 0, "skipped": []}
+    rows = {
+        row.code: row
+        for row in (
+            await db.execute(select(Workplace).where(Workplace.code.like("ya7_%")))
+        ).scalars()
+    }
+    assert set(rows) == {"ya7_a1", "ya7_p1", "ya7_r1"}
+    assert not any(row.is_active for row in rows.values())
+    assert rows["ya7_a1"].station_kind == "assembly"
+    assert rows["ya7_p1"].station_kind is None
+    assert rows["ya7_p1"].label_uk == "Пакування 1"
+    # A paper table without a name takes its code, as «Створити стіл» does.
+    assert rows["ya7_r1"].label_uk == "ya7_r1"
+    items = {item["id"]: item for item in data["items"]}
+    for code, row in rows.items():
+        assert items[f"wp-{code}"]["payload"] == {"workplace_id": row.id}
+    assert items["zone-s"] == ZONE
+    journal = (
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(
+                    AdminActionLog.admin_name == lead.full_name,
+                    AdminActionLog.description.like("Створив столи із заготовок%"),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert journal == [
+        "Створив столи із заготовок схеми залу: "
+        "створено вимкнених столів 3, прив'язано наявних 0, пропущено 0"
+    ]
+    assert "production/workplaces" in signals
+
+
+async def test_mint_links_a_code_that_already_has_a_row_and_leaves_it_alone(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, PAPER)
+    # Created on «Столи» while the scheme stood open: on, with its own name and stage.
+    existing = await make_table(db, "ya7_p1", active=True)
+
+    resp = await client.post(
+        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["minted"] == {"created": 2, "linked": 1, "skipped": []}
+    items = {item["id"]: item for item in data["items"]}
+    assert items["wp-ya7_p1"]["payload"] == {"workplace_id": existing.id}
+    await db.refresh(existing)
+    assert (existing.is_active, existing.label_uk, existing.station_kind) == (
+        True,
+        "Стіл ya7_p1",
+        "soldering",
+    )
+    codes = (
+        (await db.execute(select(Workplace.code).where(Workplace.code == "ya7_p1"))).scalars().all()
+    )
+    assert codes == ["ya7_p1"]
+
+
+async def test_mint_over_an_older_version_is_refused_and_creates_nothing(
+    client, db, make_worker, auth_cookie
+):
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, PAPER)
+
+    resp = await client.post(
+        f"{API}/mint-paper", json={"version": version - 1}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "stale_version"
+    assert resp.json()["detail"].startswith("Схему вже зберіг")
+    assert await hall_version(db) == version
+    left = (await db.execute(select(Workplace.code).where(Workplace.code.like("ya7_%")))).all()
+    assert left == []
+
+
+async def test_mint_with_nothing_on_paper_writes_nothing(client, db, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, [ZONE, NOTE])
+
+    resp = await client.post(
+        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["version"] == version
+    assert data["minted"] == {"created": 0, "linked": 0, "skipped": []}
+    assert await hall_version(db) == version
+
+
+async def test_mint_re_keys_a_plan_card_standing_on_a_paper_table(
+    client, db, make_worker, auth_cookie
+):
+    """Review D3, the third path: a typical-plan card on a stub follows it to its new row."""
+    lead = await make_worker("shift_lead")
+    version = await drawn(client, db, lead, auth_cookie, PAPER)
+    card = {
+        "id": "wp-1",
+        "kind": "workplace",
+        "x": 1000,
+        "y": 1000,
+        "w": 200,
+        "h": 200,
+        "z": 0,
+        "payload": {"planned_code": "ya7_a1", "people": [], "posts": [], "note": None},
+    }
+    plan = (
+        await db.execute(select(CanvasDocument).where(CanvasDocument.doc_key == "personnel"))
+    ).scalar_one_or_none()
+    if plan is None:
+        plan = CanvasDocument(
+            doc_key="personnel", items=[card], version=1, updated_at=canvas_service.now_kyiv()
+        )
+        db.add(plan)
+    else:
+        plan.items = [card]
+        plan.version += 1
+    await db.flush()
+    plan_version = plan.version
+
+    resp = await client.post(
+        f"{API}/mint-paper", json={"version": version}, headers=auth_cookie(lead)
+    )
+
+    assert resp.status_code == 200, resp.text
+    row = (await db.execute(select(Workplace).where(Workplace.code == "ya7_a1"))).scalar_one()
+    plan = (
+        await db.execute(
+            select(CanvasDocument)
+            .where(CanvasDocument.doc_key == "personnel")
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    (moved,) = plan.items
+    assert moved["payload"]["workplace_id"] == row.id
+    assert "planned_code" not in moved["payload"]
+    assert plan.version == plan_version + 1

@@ -343,6 +343,12 @@ class SeedBody(BaseModel):
     version: int | None = None
 
 
+class MintBody(BaseModel):
+    """«Створити всі заготовки» («Я-7»): the version of the saved scheme the press was made over."""
+
+    version: int
+
+
 class LabelDiscardBody(BaseModel):
     """The panel's sweep. `worker_id` names one person, the unattributed bucket, or everyone."""
 
@@ -782,6 +788,17 @@ async def seed_hall(
     """
     seed = body or SeedBody()
     return _ok(await canvas_service.seed_hall(db, user, replace=seed.replace, version=seed.version))
+
+
+@router.post("/hall/mint-paper")
+async def mint_paper_tables(
+    body: MintBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """Every table still on paper becomes a row, switched off («Я-7»).
+
+    A press over an older version is a 409 naming who saved last, as a save is.
+    """
+    return _ok(await canvas_service.mint_paper_tables(db, user, version=body.version))
 
 
 @router.get("/seatable", dependencies=[Depends(_manage)])

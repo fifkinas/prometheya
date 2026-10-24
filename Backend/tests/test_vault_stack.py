@@ -254,6 +254,8 @@ def test_the_backend_reads_only_the_sealed_copies_and_watches_the_vault():
     """«В-32»: the vault's data is the vault's server side; the backend never mounts it."""
     backend = _service_block("backend")
     assert "vault_data" not in re.sub(r"#.*", "", backend)
+    # «И-5a-fix-2»: nor the signing key -- that volume is the sidecar's alone.
+    assert "vault_sign" not in re.sub(r"#.*", "", backend)
     assert "      - vault_backups:/vault-backups:ro\n" in backend
     assert "      - VAULT_ALIVE_URL=http://vault/vault/alive\n" in backend
 
@@ -264,6 +266,7 @@ def test_the_sidecar_holds_no_secret_and_starts_only_with_its_profile():
     assert "env_file" not in sidecar and ".env" not in sidecar
     assert "network_mode: none" in sidecar
     assert "      - vault_data:/vault-data:ro\n" in sidecar
+    assert "      - vault_sign:/sign\n" in sidecar
     assert "        create_host_path: false\n" in sidecar
 
 

@@ -2249,6 +2249,21 @@ somebody presses «Створити стіл». A plan that is not empty is refu
 the body says `{replace: true, version}` («Перезаповнити зі схеми заводу»,
 «Я-2»): then the drawing is replaced whole at that version, nothing merged.
 
+**The second button turns paper into rows.** `POST /api/v1/production/hall/mint-paper`
+(«Створити всі заготовки (N)» beside the fill, «Я-7», 24.10.2026) gives every table
+still on paper on the saved scheme its `workplaces` row in one press: the stage and
+the name from the paper (the name falls back to the code), **switched off** like the
+seed's benches — a row that is off is on no QR sheet and takes no scan, so nothing on
+the floor changes until somebody switches a table on in «Столи». The body names the
+version it was pressed over (`{version}`; an older one is the scheme save's 409);
+the hall document is locked first, so two presses run one after the other, and the
+rows go in by `INSERT … ON CONFLICT` on `uq_workplaces_code`, so a code that already
+has a row is linked and that row left as it was. A code the table rule
+(`production_service.clean_workplace`, the one «Створити стіл» obeys) refuses is
+skipped and named, never failing the rest; the plans' cards follow their stubs
+(`_rekey_plans`) and one journal row counts what was done. Nothing on paper writes
+nothing and leaves the version where it was.
+
 `scripts/check_migration_repairs.py` stage `[43/61]` is the rehearsal, before the
 final downgrade stage. It first reads the empty hall a fresh chain leaves, then
 takes the site down to `d9a4c7e2f318` and plants a table started by hand: the

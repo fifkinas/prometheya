@@ -99,7 +99,7 @@ from database.models import (
     WorkplaceBinding,
 )
 from services import day_plan
-from services.production_service import JOURNAL_ACTION
+from services.production_service import JOURNAL_ACTION, clean_workplace
 from services.ws_manager import manager
 
 HALL = "hall"
@@ -1370,6 +1370,105 @@ async def seed_hall(
         "tables": on_plan,
         "planned": on_paper,
     }
+
+    await _notify("workplaces")
+    await _scheme_saved(db, before, items)
+    return view
+
+
+async def mint_paper_tables(db: AsyncSession, actor: Worker, *, version: int) -> dict[str, Any]:
+    """«Створити всі заготовки» («Я-7», 24.10.2026): every table on paper becomes a row.
+
+    Each `planned_code` on the saved scheme gets its `workplaces` row,
+    **switched off** like the seed's benches -- a row that is off is on no QR
+    sheet and takes no scan, so nothing on the floor changes until somebody
+    switches a table on in «Столи». The stage and the name are the paper's
+    (the name falls back to the code). A code that already has a row is
+    linked and that row left exactly as it was; a code the table rule refuses
+    is skipped and named, never failing the rest.
+
+    The press names the version it was made over, as a save does: the hall
+    document is locked first, so two presses at once run one after the other
+    and the second meets the 409. The rows go in by `INSERT … ON CONFLICT` on
+    the code (invariant 8), so a table created on «Столи» in the same second
+    is linked, not duplicated. Nothing on paper is no error: the document
+    comes back as it is, its version unchanged.
+    """
+    document = await _document(db, HALL, lock=True)
+    if version != document.version:
+        raise _stale(document)
+    before = list(document.items or [])
+
+    skipped: list[str] = []
+    fields_by_code: dict[str, dict[str, Any]] = {}
+    for entry in before:
+        payload = entry.get("payload") or {}
+        code = payload.get("planned_code")
+        if entry.get("kind") != "workplace" or code is None:
+            continue
+        try:
+            fields = clean_workplace(
+                code, payload.get("station_kind"), payload.get("label_uk") or code
+            )
+        except ValidationError:
+            skipped.append(str(code))
+            continue
+        fields_by_code[code] = fields
+
+    if not fields_by_code:
+        # Nothing on paper, or nothing the rule lets through: no write at all.
+        view = document_dict(document)
+        view["minted"] = {"created": 0, "linked": 0, "skipped": skipped}
+        return view
+
+    created = len(
+        (
+            await db.execute(
+                pg_insert(Workplace)
+                .values([{**fields, "is_active": False} for fields in fields_by_code.values()])
+                .on_conflict_do_nothing(constraint="uq_workplaces_code")
+                .returning(Workplace.id)
+            )
+        ).all()
+    )
+    clean_codes = [fields["code"] for fields in fields_by_code.values()]
+    rows = await db.execute(
+        select(Workplace.code, Workplace.id).where(Workplace.code.in_(clean_codes))
+    )
+    by_clean: dict[str, int] = {row.code: row.id for row in rows}
+    ids = {code: by_clean[fields["code"]] for code, fields in fields_by_code.items()}
+    linked = len(ids) - created
+
+    minted = [
+        (
+            {**entry, "payload": {"workplace_id": ids[entry["payload"]["planned_code"]]}}
+            if entry.get("kind") == "workplace"
+            and (entry.get("payload") or {}).get("planned_code") in ids
+            else entry
+        )
+        for entry in before
+    ]
+    items = await clean_items(db, minted)
+    document.items = items
+    document.version += 1
+    document.updated_by_name = actor.full_name
+    document.updated_at = now_kyiv()
+    await _rekey_plans(db, actor, before, items)
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=(
+                "Створив столи із заготовок схеми залу: "
+                f"створено вимкнених столів {created}, прив'язано наявних {linked}, "
+                f"пропущено {len(skipped)}"
+            ),
+        )
+    )
+    await db.commit()
+    await db.refresh(document)
+    view = document_dict(document)
+    view["minted"] = {"created": created, "linked": linked, "skipped": skipped}
 
     await _notify("workplaces")
     await _scheme_saved(db, before, items)
