@@ -15,6 +15,7 @@ Every scanner on a bench is set up the same way:
 | Suffix | Enter (CR) | Only Enter ends a scan. A scanner sending Tab or nothing is a person typing to the page. |
 | Prefix | none | The one exception is the ВТК defect scanner, below. |
 | Symbologies | QR on | Every code the plant prints is a QR: the unit label, the badge, the table sticker. |
+| Read mode (XB-D30 on its stand) | «Sensing Mode», sensitivity High | Hands-free: the person holds the unit under the head and keeps both hands on the work. The recipe is below. |
 
 The model for a new bench is the wired **Syble XB-D30** on a stand («Ф-5», 03.10.2026). What the
 plant runs now:
@@ -25,6 +26,8 @@ plant runs now:
 | Combo (stationary head and handheld) | assembly | not recorded — not needed (the owner, 10.10.2026) |
 | Handheld | welding | not recorded — not needed (the owner, 10.10.2026) |
 | Spare | the brigadier | to buy |
+
+**Hands-free on the XB-D30 («СК-10»).** The booklet in the box offers «Bracket Sensing Mode»; the XB-D30 does not take it (another tone, no read on the stand, the owner's test of 12.10.2026). The family's full manual («XB-D50 full user manual», syblecode.com, «Scan mode», pp. 11–14) is the one that works: scan «Sensing Mode», then «Sensitivity High» («Extra high» only where High misses a label), then a «Delay time for reading the same barcode» of 1000–3000 ms; «Factory Default» first if the scanner refuses a code, «Manual mode» to go back. The codes do not read off a screen in a dark theme — Code 128 needs its quiet zone — so they are printed from the page «Коды настройки XB-D30» (https://claude.ai/artifact/GB7j71Gx1onj6iErkmDpXo). **The owner's test passed on 24.10.2026: the label raised under the head gives one beep and one read, with no button** (question В-30, answer «a»), so this is the standard for every XB-D30 on a stand. The same-code delay and the page's own 1.5 s drop window (below) guard the same thing from two sides: a label left under the head is not read twice.
 
 **What the page accepts.** Six characters or more, ending in Enter, no pause over 400 ms between
 two keys. A pause over 120 ms is still a scan, and the station says under the result «Сканер
