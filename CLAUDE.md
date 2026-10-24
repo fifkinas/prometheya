@@ -53,7 +53,7 @@ alembic upgrade head
 
 ## The roadmap is always current — owner rule (06.10.2026), no exceptions
 
-`docs/roadmap.md` and its artifact (https://claude.ai/artifact/XvMfxvutXUNQKMU7vzMPe3, source `roadmap.html` in the session scratchpad) are the owner's live picture of the programme. **The moment an item is done, its row says so** — in the same commit as the change (`planned` → `on dev`), and the artifact is republished in the same turn. The «Where we are» section at the top (on the plant / on dev waiting for which main-push morning / waiting on the owner / next to design) is rewritten in the same turn too. Never batch roadmap updates to the end of a pass, never leave them for «later»: a deploy flips its rows to `deployed` the moment it is green, a design lands its rows the turn it is approved.
+`docs/roadmap.md` and its artifact (https://claude.ai/artifact/XvMfxvutXUNQKMU7vzMPe3, source `roadmap.html` in the session scratchpad) are the owner's live picture of the programme. **The moment an item is done, its row says so** — in the same commit as the change (`planned` → `on dev`), and the artifact is republished in the same turn. There is no «Where we are» block since 24.10.2026 (the owner's word): the rows and their dates carry the state — never add a running log back. Never batch roadmap updates to the end of a pass, never leave them for «later»: a deploy flips its rows to `deployed` the moment it is green, a design lands its rows the turn it is approved.
 
 ## «Нововведення» — owner rule (17.10.2026)
 
