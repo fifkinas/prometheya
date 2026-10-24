@@ -611,7 +611,7 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
     # The password vault's part («И-5a»), after the database's: the dump is
     # the copy the plant cannot do without, and nothing about the vault may
     # stand in its way.
-    vault_note, vault_uploaded = await _backup_vault(date_str, BACKUP_ENCRYPTION_KEY)
+    vault_note, vault_uploaded = await _backup_vault(date_str)
 
     # Old copies are pruned only after the new one has uploaded successfully.
     removed = await asyncio.to_thread(
@@ -632,74 +632,90 @@ async def _backup_once(outcome: dict[str, Any]) -> str | None:
     return None
 
 
-# The vault's sealed copy on Drive, beside the dump: the same folder, the same
-# key, its own prefix (gdrive_service prunes by prefix).
+# The vault's sealed copy on Drive, beside the dump: the same folder, its own
+# prefix (gdrive_service prunes by prefix), sealed to the standby's key («В-32»).
 VAULT_BACKUP_NAME_PREFIX = "prometheya_vault_backup_"
 
 
-async def _backup_vault(date_str: str, key: str) -> tuple[str | None, bool]:
-    """Seal, upload and re-open the vault's copy; (the report line, uploaded).
+def _newest_night(folder: Path) -> tuple[dict[str, Any], Path] | None:
+    """The newest night's meta that names a `.full.enc`, with that file's path."""
+    from services import vault_backup
 
-    No vault on this machine -- no /vault-data mount, or no db.sqlite3 in it
-    (a laptop, the vault not yet started) -- is one log line and (None, False):
-    the database's backup is the job, and it has already succeeded.
+    best: tuple[str, dict[str, Any], Path] | None = None
+    for meta_path in folder.glob("vault_*.meta.json"):
+        meta = vault_backup.read_meta(meta_path)
+        full = (meta or {}).get("copies", {}).get("full") if meta else None
+        if not meta or not isinstance(full, dict) or not full.get("file"):
+            continue
+        stamp = str(meta.get("stamp", ""))
+        if best is None or stamp > best[0]:
+            best = (stamp, meta, folder / Path(str(full["file"])).name)
+    return (best[1], best[2]) if best else None
 
-    A vault that IS there and cannot be copied is a «⚠️» line in the very
-    message that reports the dump, and an error in the log -- not a raise. The
-    dump is on Drive and verified at this point; failing the job now would
-    tell the director «бекап не вдався» about a copy that exists. The line is
-    what makes the vault's failure loud.
+
+def _megabytes(size: Any) -> str:
+    try:
+        return f"{int(size) / 1048576:.1f} МБ".replace(".", ",")
+    except (TypeError, ValueError):
+        return "?"
+
+
+async def _backup_vault(date_str: str) -> tuple[str | None, bool]:
+    """Upload the vault's newest sealed copy beside the dump; (the report line, uploaded).
+
+    The backend no longer sees the vault's data («В-32»): the `vault_backup`
+    sidecar seals a copy at 02:20 to the standby's public key, and this reads
+    what it left in /vault-backups -- the newest `.full.enc` and its meta --
+    checks the file against the meta's sha256 and puts it on Drive under the
+    name the prune already knows. It cannot open the copy (no key on this box,
+    by design), so the restore proof is the standby's: the line says so.
+
+    No /vault-backups here (uvicorn on a laptop, the tests) is one log line and
+    (None, False). A folder with no copy in it, a copy that does not match its
+    meta, or a refused upload is a «⚠️» line in the very message that reports
+    the dump -- never a raise: the dump is on Drive and verified by now.
     """
-    from core.backup_crypto import decrypt_file, encrypt_file
     from services import vault_backup
     from services.gdrive_service import upload_backup_to_drive
 
-    data_dir = vault_backup.VAULT_DATA_DIR
-    if not vault_backup.vault_present(data_dir):
-        logger.info(f"[BACKUP] No vault database under {data_dir}; the vault's part is skipped.")
+    folder = vault_backup.VAULT_BACKUPS_DIR
+    if not folder.is_dir():
+        logger.info(f"[BACKUP] No {folder} on this machine; the vault's part is skipped.")
         return None, False
 
     file_name = f"{VAULT_BACKUP_NAME_PREFIX}{date_str}.tar.enc"
-    tar_path = Path(f"/tmp/{VAULT_BACKUP_NAME_PREFIX}{date_str}.tar")
-    enc_path = Path(f"/tmp/{file_name}")
-    check_path = Path(f"/tmp/{VAULT_BACKUP_NAME_PREFIX}{date_str}.check.tar")
     try:
-        copy = await asyncio.to_thread(vault_backup.snapshot_to_file, tar_path, data_dir)
-        if copy is None:
-            logger.info("[BACKUP] The vault database disappeared; the vault's part is skipped.")
-            return None, False
-        await asyncio.to_thread(encrypt_file, str(tar_path), str(enc_path), key)
-        # The plaintext dies before anything leaves the process, as the dump's.
-        tar_path.unlink()
-        with enc_path.open("rb") as sealed:
+        found = await asyncio.to_thread(_newest_night, folder)
+        if found is None:
+            raise RuntimeError(
+                "запечатаної копії немає — обробник копій не запущено "
+                "або не задано ключ VAULT_BACKUP_PUBLIC_KEY"
+            )
+        meta, sealed = found
+        expected = str(meta["copies"]["full"].get("sha256", ""))
+        actual = await asyncio.to_thread(vault_backup.sha256_of, sealed)
+        if actual != expected:
+            raise RuntimeError(f"{sealed.name} не збігається зі своїм описом (sha256)")
+        with sealed.open("rb") as stream:
             upload = await asyncio.to_thread(
-                upload_backup_to_drive, sealed, file_name, GDRIVE_BACKUP_FOLDER_ID
+                upload_backup_to_drive, stream, file_name, GDRIVE_BACKUP_FOLDER_ID
             )
         if not upload.link:
             raise RuntimeError(upload_failure(upload.reason))
-        # The restore check: the sealed file, decrypted, opened as a restore
-        # would open it, and the database inside proved whole.
-        await asyncio.to_thread(decrypt_file, str(enc_path), str(check_path), key)
-        checked = await asyncio.to_thread(vault_backup.verify_vault_tar, check_path)
-        if (checked.users, checked.items) != (copy.users, copy.items):
-            raise RuntimeError(
-                f"після відновлення інша кількість: {checked.users}/{checked.items} "
-                f"замість {copy.users}/{copy.items}"
-            )
     except Exception as exc:
         logger.error(f"[BACKUP] The vault's copy failed: {exc}", exc_info=True)
-        return f"⚠️ Сховище паролів: копію не створено — {exc}", False
-    finally:
-        for path in (tar_path, enc_path, check_path):
-            path.unlink(missing_ok=True)
+        return f"⚠️ Сховище паролів: копію не вивантажено — {exc}", False
 
+    moment = vault_backup.sealed_at(meta)
+    when = f"{moment:%d.%m %H:%M}" if moment else str(meta.get("stamp", "?"))
     logger.info(
-        f"[BACKUP] Vault copy {file_name}: {checked.users} users, {checked.items} items, "
-        f"{checked.files} files, {copy.size_bytes} B, restore check passed."
+        f"[BACKUP] Vault copy {file_name} (sealed {meta.get('stamp')}): {meta.get('users')} users, "
+        f"{meta.get('items')} items, {meta.get('files')} files, {meta.get('size_bytes')} B."
     )
     return (
-        f"🔐 Сховище паролів: копію перевірено відкриттям — користувачів {checked.users}, "
-        f"записів {checked.items}, файлів {checked.files}.",
+        f"🔐 Сховище паролів: копія від {when} — користувачів {meta.get('users')}, "
+        f"записів {meta.get('items')}, файлів {meta.get('files')}, "
+        f"{_megabytes(meta.get('size_bytes'))}; перевірку відкриттям робить резервний бокс.",
         True,
     )
 

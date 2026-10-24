@@ -19,9 +19,10 @@
 #   bundle     a tar of what compose needs to start the stack and nothing of
 #              what it builds: docker-compose.yml, the .env files (the vault's
 #              too), the Drive keys, db_roles.sql, the project's name, the
-#              certificate volume, the password vault's data without its files
-#              (the rehearsal's override is the standby's own -- «И-2d»; the
-#              standby's check_bundle.py refuses any other member)
+#              certificate volume, the password vault's copy without its files,
+#              SEALED to the standby's key (the rehearsal's override is the
+#              standby's own -- «И-2d»; the standby's check_bundle.py refuses
+#              any other member)
 #   image-ids  "image id" per image the stack runs, so images cross the wire
 #              only when they changed
 #   images     docker save of those images to stdout
@@ -46,6 +47,9 @@ PG_DUMP_FLAGS=(--clean --if-exists --no-owner --no-privileges)
 
 DB_CONTAINER=prometheya_postgres
 BACKEND_CONTAINER=prometheya_backend
+# The one container that reads the vault's data («В-32»); it answers with a
+# copy sealed to the standby's public key, which nothing here can open.
+VAULT_BACKUP_CONTAINER=prometheya_vault_backup
 # The nightly backup's own role since «И-8»; the superuser until it exists.
 BACKUP_ROLE=prometheya_backup
 
@@ -166,24 +170,39 @@ do_bundle() {
             "$cert_image" -c -C /v -f - . > "$work/certbot-etc.tar"
     fi
 
-    # The password vault («И-5a»): its env_file (the admin token's hash, the
-    # SMTP password -- as closed as Backend/.env), and a CONSISTENT copy of its
-    # data made by the backend's own code over the read-only mount -- sqlite's
-    # online backup, never a file copy of a database being written
-    # (services/vault_backup.py). --without-files: attachments are left to the
-    # nightly Drive copy, so one attached scan can never push the bundle past
-    # its 64 MB cap and stop every hourly pull. A vault that cannot be copied
-    # costs the bundle its vault, never the pull: the dump matters more.
+    # The password vault («И-5a», «В-32»): its env_file (the admin token's
+    # hash, the SMTP password -- as closed as Backend/.env), and a copy of its
+    # data made by the `vault_backup` sidecar -- sqlite's online backup, never
+    # a file copy of a database being written -- SEALED to the standby's
+    # public key (core/vault_seal.py), with the meta that names its sha256 and
+    # its counts. `--core`: attachments are left to the nightly Drive copy, so
+    # one attached scan can never push the bundle past its 64 MB cap. The
+    # sidecar prints the meta's name under /vault-backups; anything but that
+    # exact shape is not read. A vault that cannot be copied -- no sidecar, no
+    # key yet -- costs the bundle its vault, never the pull: the dump matters
+    # more.
     if [ -f "$dir/vault/.env" ]; then
         mkdir -p "$work/vault"
         cp -p "$dir/vault/.env" "$work/vault/.env"
     fi
-    if docker exec -w /app "$BACKEND_CONTAINER" python -m services.vault_backup --stdout \
-        --without-files > "$work/vault-data.tar" 2>/dev/null; then
-        if [ ! -s "$work/vault-data.tar" ]; then rm -f "$work/vault-data.tar"; fi
+    local meta=""
+    if meta="$(docker exec "$VAULT_BACKUP_CONTAINER" python -m services.vault_backup \
+        --seal-now --core 2>/dev/null)"; then
+        case "$meta" in
+            "") ;;
+            now/vault_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].meta.json)
+                if ! docker exec "$VAULT_BACKUP_CONTAINER" cat "/vault-backups/$meta" \
+                        > "$work/vault-meta.json" \
+                    || ! docker exec "$VAULT_BACKUP_CONTAINER" cat \
+                        "/vault-backups/${meta%.meta.json}.core.enc" > "$work/vault-data.enc"; then
+                    rm -f "$work/vault-meta.json" "$work/vault-data.enc"
+                    note "bundle: the vault's sealed copy could not be read; the bundle goes without it"
+                fi
+                ;;
+            *) note "bundle: the vault's sidecar answered an unexpected name; the bundle goes without it" ;;
+        esac
     else
-        rm -f "$work/vault-data.tar"
-        note "bundle: the vault's copy failed; the bundle goes without it"
+        note "bundle: the vault's sealed copy failed; the bundle goes without it"
     fi
 
     tar -c -C "$work" -f - .

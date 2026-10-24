@@ -11,16 +11,23 @@ directory under one of the names serve.sh writes, nothing carries a setuid,
 setgid or sticky bit, and the archive is no bigger than a bundle can be.
 
     python3 check_bundle.py BUNDLE.tar
+    python3 check_bundle.py --vault-sealed vault-data.enc vault-meta.json
     python3 check_bundle.py --vault vault-data.tar [REBUILT.tar]
+    python3 check_bundle.py --vault-counts REBUILT.tar vault-meta.json
 
-The second form reads the password vault's copy («И-5a») -- a tar inside the
-bundle, written by the primary's backend (services/vault_backup.py) and
-unpacked by root into a docker volume -- by the same rules before restore_vault
-(lib.sh) extracts it: only regular files and directories, only the names
-Vaultwarden keeps in its data directory, no `..`, no absolute path, no link,
-no special bit, no group- or world-writable mode, nothing after the archive's
-end. With REBUILT the accepted members are written there afresh, and only
-that file is ever extracted.
+The password vault's copy («И-5a», «В-32») travels in the bundle SEALED to
+this box's public key (`vault-data.enc`, made by the primary's `vault_backup`
+sidecar) beside its meta (`vault-meta.json`: the sha256, the counts). The
+second form holds the sealed file to its meta before anything opens it. The
+third reads the opened tar -- unpacked by root into a docker volume -- by the
+bundle's rules before restore_vault (lib.sh) extracts it: only regular files
+and directories, only the names Vaultwarden keeps in its data directory, no
+`..`, no absolute path, no link, no special bit, no group- or world-writable
+mode, nothing after the archive's end. With REBUILT the accepted members are
+written there afresh, and only that file is ever extracted. The fourth counts
+the users and items in the rebuilt copy's database with this python's own
+sqlite3 and holds them to the meta: the restore proof the primary cannot give,
+because it cannot open its own copies.
 
 Standard library only, run by the host's python -- never by an image the
 primary built. Exit 0: the bundle may be unpacked. Exit 1: one Ukrainian line
@@ -29,10 +36,14 @@ per refusal on stdout. Exit 2: the file is not a tar at all.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
+import sqlite3
 import sys
 import tarfile
+import tempfile
 
 PREFIX = "пакет з основного: "
 
@@ -50,9 +61,12 @@ FILES = frozenset(
         "./scripts/db_roles.sql",
         "./STANDBY_PROJECT",
         "./certbot-etc.tar",
-        # The password vault («И-5a»): its env_file and its data's copy.
+        # The password vault («И-5a»): its env_file, and its data's copy sealed
+        # to this box's key with the meta that describes it («В-32»). An
+        # unsealed ./vault-data.tar is refused like any other stranger.
         "./vault/.env",
-        "./vault-data.tar",
+        "./vault-data.enc",
+        "./vault-meta.json",
     }
 )
 DIRECTORIES = frozenset({".", "./Backend", "./Backend/secrets", "./scripts", "./vault"})
@@ -198,6 +212,96 @@ def _rebuild(archive: tarfile.TarFile, members: list[tarfile.TarInfo], rebuilt: 
             out.addfile(fresh, data)
 
 
+# A meta is a few hundred bytes; anything bigger is not one.
+VAULT_META_MAX_BYTES = 64 * 1024
+SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _vault_meta(path: str) -> dict[str, object]:
+    if os.path.getsize(path) > VAULT_META_MAX_BYTES:
+        raise ValueError("опис копії сховища завеликий")
+    with open(path, encoding="utf-8") as stream:
+        meta = json.load(stream)
+    if not isinstance(meta, dict):
+        raise ValueError("опис копії сховища — не об'єкт")
+    return meta
+
+
+def _number(meta: dict[str, object], key: str) -> int | None:
+    value = meta.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def check_vault_sealed(sealed: str, meta_path: str) -> list[str]:
+    """The sealed copy against its meta: the core copy's sha256 and the two counts."""
+    try:
+        meta = _vault_meta(meta_path)
+    except (OSError, ValueError) as error:
+        return [f"сховище паролів: опис копії не прочитано — {error}"]
+    copies = meta.get("copies")
+    core = copies.get("core") if isinstance(copies, dict) else None
+    expected = core.get("sha256") if isinstance(core, dict) else None
+    if not isinstance(expected, str) or SHA256.fullmatch(expected) is None:
+        return ["сховище паролів: в описі копії немає sha256"]
+    if _number(meta, "users") is None or _number(meta, "items") is None:
+        return ["сховище паролів: в описі копії немає кількостей"]
+    if os.path.getsize(sealed) > BUNDLE_MAX_MB * 1024 * 1024:
+        return [f"сховище паролів: понад {BUNDLE_MAX_MB} МБ — такої копії не буває"]
+    digest = hashlib.sha256()
+    with open(sealed, "rb") as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        return ["сховище паролів: запечатана копія не збігається зі своїм описом (sha256)"]
+    return []
+
+
+def vault_counts(rebuilt: str, meta_path: str) -> tuple[list[str], str]:
+    """(refusals, the line for the log): the rebuilt copy's users and items against the meta.
+
+    Read with this python's sqlite3 from a private temporary file. The
+    database's header says WAL (the vault runs it that way), and a WAL file
+    opened without its -wal and -shm needs a writable directory; the copy
+    read here gets the rollback journal's bytes instead, as vault_backup's own
+    check does. The copy that is extracted keeps its header.
+    """
+    try:
+        meta = _vault_meta(meta_path)
+    except (OSError, ValueError) as error:
+        return [f"сховище паролів: опис копії не прочитано — {error}"], ""
+    want_users, want_items = _number(meta, "users"), _number(meta, "items")
+    if want_users is None or want_items is None:
+        return ["сховище паролів: в описі копії немає кількостей"], ""
+    with tarfile.open(rebuilt, mode="r:") as archive:
+        member = archive.extractfile("db.sqlite3")
+        if member is None:
+            return ["сховище паролів: немає db.sqlite3"], ""
+        database = member.read()
+    if database[18:20] == b"\x02\x02":
+        database = database[:18] + b"\x01\x01" + database[20:]
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "check.sqlite3")
+        with open(path, "wb") as stream:
+            stream.write(database)
+        connection = sqlite3.connect(path)
+        try:
+            verdict = connection.execute("PRAGMA integrity_check").fetchone()
+            if not verdict or verdict[0] != "ok":
+                return ["сховище паролів: база в копії пошкоджена"], ""
+            users = connection.execute("SELECT count(*) FROM users").fetchone()[0]
+            items = connection.execute("SELECT count(*) FROM ciphers").fetchone()[0]
+        except sqlite3.DatabaseError as error:
+            return [f"сховище паролів: база в копії не читається — {error}"], ""
+        finally:
+            connection.close()
+    if (users, items) != (want_users, want_items):
+        return [
+            f"сховище паролів: після відкриття користувачів {users}, записів {items} — "
+            f"а в описі копії {want_users} і {want_items}"
+        ], ""
+    return [], f"сховище паролів: користувачів {users}, записів {items} — як в описі копії"
+
+
 def main(argv: list[str] | None = None) -> int:
     # A bare "\n" on every platform: the shell takes the first line as the
     # Telegram reason, and a Windows "\r" would ride along on the dev machine.
@@ -207,14 +311,23 @@ def main(argv: list[str] | None = None) -> int:
             reconfigure(encoding="utf-8", newline="\n")
     args = sys.argv[1:] if argv is None else argv
     vault = len(args) in (2, 3) and args[0] == "--vault"
-    if len(args) != 1 and not vault:
+    sealed = len(args) == 3 and args[0] == "--vault-sealed"
+    counts = len(args) == 3 and args[0] == "--vault-counts"
+    if len(args) != 1 and not (vault or sealed or counts):
         print(
-            "використання: check_bundle.py BUNDLE.tar | --vault vault-data.tar [REBUILT.tar]",
+            "використання: check_bundle.py BUNDLE.tar | --vault-sealed vault-data.enc "
+            "vault-meta.json | --vault vault-data.tar [REBUILT.tar] | --vault-counts "
+            "REBUILT.tar vault-meta.json",
             file=sys.stderr,
         )
         return 2
+    line = ""
     try:
-        if vault:
+        if sealed:
+            refusals = check_vault_sealed(args[1], args[2])
+        elif counts:
+            refusals, line = vault_counts(args[1], args[2])
+        elif vault:
             refusals = check_vault(args[1], args[2] if len(args) == 3 else None)
         else:
             refusals = check(args[0])
@@ -223,8 +336,10 @@ def main(argv: list[str] | None = None) -> int:
             os.remove(args[2])
         print(f"пакет з основного не прочитано як tar: {error}", file=sys.stderr)
         return 2
-    for line in refusals:
-        print(PREFIX + line)
+    for refusal in refusals:
+        print(PREFIX + refusal)
+    if line and not refusals:
+        print(line)
     return 1 if refusals else 0
 
 

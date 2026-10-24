@@ -28,3 +28,7 @@ node_modules/
 # from GitHub Secrets -- the admin token's hash and the SMTP password. Only the
 # names-only template is tracked.
 /vault/.env
+# The public key the vault's copies are sealed to («В-32»): deploy.yml writes it
+# from the GitHub Variable VAULT_BACKUP_PUBLIC_KEY. Not a secret, but the
+# server's, never the repository's.
+/vault/backup.pub

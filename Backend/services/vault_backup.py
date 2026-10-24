@@ -1,13 +1,22 @@
-"""The password vault's copy: one tar of what a Vaultwarden restore needs («И-5a»).
+"""The password vault's copy: one tar of what a Vaultwarden restore needs, sealed («И-5a», «В-32»).
 
-The vault (`vault` in docker-compose.yml) keeps everything in its data volume,
-mounted read-only into the backend at /vault-data. A restore needs, by the
-Vaultwarden wiki's «Backing up your vault»: `db.sqlite3` (every account, item,
-organisation and event), `rsa_key*` (the key that signs logins -- without it
-everyone is signed out, nothing is lost), `config.json` (settings saved from
-/admin, the admin token among them -- hence the copy is sealed) and the
-`attachments/` and `sends/` folders (files people attached). `icon_cache/` is a
-cache and stays behind.
+The vault (`vault` in docker-compose.yml) keeps everything in its data volume.
+A restore needs, by the Vaultwarden wiki's «Backing up your vault»:
+`db.sqlite3` (every account, item, organisation and event), `rsa_key*` (the
+key that signs logins -- without it everyone is signed out, nothing is lost),
+`config.json` (settings saved from /admin, the admin token among them) and
+the `attachments/` and `sends/` folders (files people attached). `icon_cache/`
+is a cache and stays behind.
+
+Read access to that volume IS the vault's server side: the signing key, the
+master-password hashes, the TOTP secrets. So only one container mounts it --
+`vault_backup` (docker-compose.yml), this module's `--daemon`: no network, a
+read-only root, and one thing it can write, the `vault_backups` volume. What
+lands there is sealed to the standby's PUBLIC key (core/vault_seal.py); the
+private key never comes near the primary, so nothing on this box -- the
+backend included -- can open a copy («В-32»). The backend reads the sealed
+files and puts them on Drive (backup_job._backup_vault); the standby opens
+them (scripts/standby/lib.sh, restore_vault) and proves the restore.
 
 The database is NOT copied as a file. The vault writes it in WAL mode while it
 runs, and a file copy taken between a write and its checkpoint restores as a
@@ -15,33 +24,43 @@ database missing its last changes, or not at all. `sqlite3.Connection.backup()`
 reads a consistent snapshot through SQLite's own locking, so the vault keeps
 working while the copy is taken; the snapshot is held in memory (a vault is a
 few megabytes) and serialised straight into the tar, never written beside the
-live file.
+live file. The tar itself is built in /tmp (a tmpfs in the sidecar) and sealed
+from there; no unsealed byte is written anywhere else.
 
-Two callers: the nightly backup job (`backup_job._backup_vault`), which seals
-the tar with the dump's key and puts it on Drive beside the dump, and the warm
-standby's bundle (scripts/standby/serve.sh), which reads it on stdout:
+    python -m services.vault_backup --daemon            # the sidecar: 02:20 every night
+    python -m services.vault_backup --seal-now --core   # serve.sh: a copy for the bundle
+    python -m services.vault_backup --stdout [--without-files] [--data-dir D]   # tests
 
-    python -m services.vault_backup --stdout [--without-files]
-
-No vault here -- no /vault-data, or no db.sqlite3 in it -- is not an error: the
-callers skip the vault's part and say so in one line.
+No vault here -- no /vault-data, or no db.sqlite3 in it -- is not an error:
+nothing is written and the callers say so in one line.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
+import json
 import os
+import re
 import sqlite3
 import sys
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from datetime import time as clock_time
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
-# Where the backend sees the vault's volume (docker-compose.yml, `backend`).
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PublicKey
+
+from core.timeutils import KYIV_TZ, now_kyiv
+from core.vault_seal import key_id, load_public, seal_stream
+
+# Where the sidecar sees the vault's volume (docker-compose.yml, `vault_backup`).
 VAULT_DATA_DIR = Path(os.getenv("VAULT_DATA_DIR", "/vault-data"))
 VAULT_DB = "db.sqlite3"
 # The settings saved from /admin; absent until somebody saves there.
@@ -159,20 +178,25 @@ def _regular_files(data_dir: Path, with_files: bool) -> list[Path]:
 
 
 def write_vault_tar(
-    out: IO[bytes], data_dir: Path = VAULT_DATA_DIR, *, with_files: bool = True
+    out: IO[bytes],
+    data_dir: Path = VAULT_DATA_DIR,
+    *,
+    with_files: bool = True,
+    database: bytes | None = None,
 ) -> VaultCopy | None:
     """The copy as an uncompressed tar on OUT; None (and nothing written) without a vault.
 
     Synchronous and slow by the standards of an event loop (a SQLite backup,
-    file reads): the job calls it through `asyncio.to_thread` (invariant 21).
-    A key or config file the process may not read raises -- a copy without
-    the signing key would restore a vault that signs everybody out, and that
-    must be said, not skipped.
+    file reads). A key or config file the process may not read raises -- a
+    copy without the signing key would restore a vault that signs everybody
+    out, and that must be said, not skipped. DATABASE is a snapshot already
+    taken (`_snapshot_bytes`), so the night's two tars hold one database.
     """
     db_path = data_dir / VAULT_DB
     if not db_path.is_file():
         return None
-    database = _snapshot_bytes(db_path)
+    if database is None:
+        database = _snapshot_bytes(db_path)
     users, items = _counts(database)
     others = _regular_files(data_dir, with_files)
     start = out.tell() if out.seekable() else 0
@@ -222,22 +246,312 @@ def verify_vault_tar(tar_path: Path) -> VaultCopy:
     return VaultCopy(users=users, items=items, files=files, size_bytes=tar_path.stat().st_size)
 
 
+# --- the sealed copies («В-32») -------------------------------------------------
+
+# Where the sealed copies go: the `vault_backups` volume, read-write in the
+# sidecar and read-only in the backend.
+VAULT_BACKUPS_DIR = Path(os.getenv("VAULT_BACKUPS_DIR", "/vault-backups"))
+# The standby's public key, written by deploy.yml from the GitHub Variable
+# VAULT_BACKUP_PUBLIC_KEY. Read again before every copy: a rotated key arrives
+# with a deploy, and the bind mount shows the file's new content.
+VAULT_BACKUP_PUB = Path(os.getenv("VAULT_BACKUP_PUB", "/run/vault_backup.pub"))
+# The night's copy: 02:20 Kyiv, 100 minutes before the backend's 04:00 backup
+# (backup_job.BACKUP_SCHEDULE) uploads it -- a slow night still lands first.
+NIGHTLY_AT = clock_time(2, 20)
+KEEP_DAYS = 7
+# What the backend and the heartbeat read: the newest night's meta.
+LATEST_META = "latest.meta.json"
+# A night's copy older than this is a missed night (heartbeat.vault_copy_check);
+# the daemon also makes one at start when the newest is older.
+STALE_AFTER = timedelta(hours=26)
+# serve.sh's copies for the standby's bundle, one per hourly pull, in a folder
+# of their own so they can never stand in for a night's copy; kept a day.
+ON_DEMAND_DIR = "now"
+ON_DEMAND_KEEP = timedelta(hours=24)
+NIGHTLY_STAMP = "%Y%m%d-%H%M"
+ON_DEMAND_STAMP = "%Y%m%d-%H%M%S"
+COPY_NAME = re.compile(r"vault_(\d{8}-\d{4}(?:\d{2})?)\.(full\.enc|core\.enc|meta\.json)")
+# The longest a daemon sleeps in one go, so a moved clock is noticed within a minute.
+MAX_SLEEP_S = 60.0
+
+
+def _log(message: str) -> None:
+    """One line on stderr: `docker logs prometheya_vault_backup` reads it."""
+    sys.stderr.write(f"[VAULT-BACKUP] {now_kyiv():%Y-%m-%d %H:%M:%S} {message}\n")
+    sys.stderr.flush()
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_atomically(path: Path, data: bytes) -> None:
+    partial = path.with_name(f".{path.name}.partial")
+    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
+    partial.replace(path)
+
+
+def _seal_one(
+    target: Path,
+    data_dir: Path,
+    database: bytes,
+    recipient: X25519PublicKey,
+    *,
+    with_files: bool,
+) -> dict[str, Any]:
+    """One tar of the snapshot in /tmp, sealed into TARGET; what the meta says about it."""
+    with tempfile.TemporaryFile() as plain:
+        copy = write_vault_tar(plain, data_dir, with_files=with_files, database=database)
+        if copy is None:
+            raise RuntimeError("the vault's database disappeared during the copy")
+        plain.seek(0)
+        partial = target.with_name(f".{target.name}.partial")
+        fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            with os.fdopen(fd, "wb") as sealed:
+                seal_stream(plain, sealed, recipient)
+            partial.replace(target)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+    return {
+        "file": target.name,
+        "sha256": sha256_of(target),
+        "size_bytes": target.stat().st_size,
+        "tar_bytes": copy.size_bytes,
+        "files": copy.files,
+    }
+
+
+def seal_copy(
+    out_dir: Path,
+    *,
+    moment: datetime,
+    nightly: bool,
+    with_full: bool = True,
+    data_dir: Path | None = None,
+    pub_path: Path | None = None,
+) -> dict[str, Any] | None:
+    """Seal one snapshot into OUT_DIR; the meta written beside it, or None without a vault.
+
+    A night's copy is two files of one snapshot -- `.full.enc` with the
+    attachments (for Drive) and `.core.enc` without them (for the standby's
+    bundle, under its 64 MB cap) -- and it becomes `latest.meta.json`. An
+    on-demand copy (serve.sh) goes under now/ and never touches `latest`.
+    """
+    data_dir = VAULT_DATA_DIR if data_dir is None else data_dir
+    pub_path = VAULT_BACKUP_PUB if pub_path is None else pub_path
+    db_path = data_dir / VAULT_DB
+    if not db_path.is_file():
+        return None
+    try:
+        pub_text = pub_path.read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RuntimeError(f"no public key at {pub_path}: {exc}") from exc
+    recipient = load_public(pub_text)
+    folder = out_dir if nightly else out_dir / ON_DEMAND_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = moment.strftime(NIGHTLY_STAMP if nightly else ON_DEMAND_STAMP)
+
+    database = _snapshot_bytes(db_path)
+    users, items = _counts(database)
+    copies: dict[str, dict[str, Any]] = {}
+    for kind in ("full", "core") if with_full else ("core",):
+        copies[kind] = _seal_one(
+            folder / f"vault_{stamp}.{kind}.enc",
+            data_dir,
+            database,
+            recipient,
+            with_files=kind == "full",
+        )
+    main = copies["full"] if with_full else copies["core"]
+    meta = {
+        "stamp": stamp,
+        "sealed_at": moment.isoformat(timespec="seconds"),
+        "kind": "nightly" if nightly else "on-demand",
+        "users": users,
+        "items": items,
+        "files": main["files"],
+        "size_bytes": main["tar_bytes"],
+        "key_id": key_id(recipient).hex(),
+        "copies": copies,
+    }
+    body = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    _write_atomically(folder / f"vault_{stamp}.meta.json", body)
+    if nightly:
+        _write_atomically(out_dir / LATEST_META, body)
+    return meta
+
+
+def read_meta(path: Path) -> dict[str, Any] | None:
+    """A meta file as a dict; None when it is missing or not one of ours."""
+    try:
+        meta = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return meta if isinstance(meta, dict) and "sealed_at" in meta else None
+
+
+def sealed_at(meta: dict[str, Any]) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(meta["sealed_at"]))
+    except (KeyError, ValueError):
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=KYIV_TZ)
+
+
+def _stamp_time(stamp: str) -> datetime:
+    form = ON_DEMAND_STAMP if len(stamp) == 15 else NIGHTLY_STAMP
+    return datetime.strptime(stamp, form).replace(tzinfo=KYIV_TZ)
+
+
+def prune(out_dir: Path, now: datetime) -> list[str]:
+    """Nights older than KEEP_DAYS and on-demand copies older than a day; the names removed.
+
+    The newest night is never removed, however old: a sidecar that stopped
+    sealing must not also delete the last copy there is.
+    """
+    removed: list[str] = []
+    nights = sorted(
+        {m.group(1) for p in out_dir.glob("vault_*") if (m := COPY_NAME.fullmatch(p.name))}
+    )
+    newest = nights[-1] if nights else None
+    for folder, keep, protect in (
+        (out_dir, timedelta(days=KEEP_DAYS), newest),
+        (out_dir / ON_DEMAND_DIR, ON_DEMAND_KEEP, None),
+    ):
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            match = COPY_NAME.fullmatch(path.name)
+            if match is None or match.group(1) == protect:
+                continue
+            if now - _stamp_time(match.group(1)) > keep:
+                path.unlink(missing_ok=True)
+                removed.append(path.relative_to(out_dir).as_posix())
+    return removed
+
+
+def nightly_due(out_dir: Path, now: datetime) -> bool:
+    """True when the newest night's copy is missing or older than STALE_AFTER."""
+    meta = read_meta(out_dir / LATEST_META)
+    moment = sealed_at(meta) if meta else None
+    return moment is None or now - moment > STALE_AFTER
+
+
+def next_night(now: datetime) -> datetime:
+    """The next NIGHTLY_AT on the Kyiv clock strictly after NOW."""
+    local = now.astimezone(KYIV_TZ)
+    due = datetime.combine(local.date(), NIGHTLY_AT, tzinfo=KYIV_TZ)
+    if due <= local:
+        due = datetime.combine(local.date() + timedelta(days=1), NIGHTLY_AT, tzinfo=KYIV_TZ)
+    return due
+
+
+def run_night(out_dir: Path, now: datetime) -> dict[str, Any] | None:
+    """One night: the sealed copy, then the prune. A failure is logged, never raised."""
+    try:
+        meta = seal_copy(out_dir, moment=now, nightly=True)
+    except Exception as exc:
+        # The daemon lives on to the next night; a missed night is what the
+        # backend's heartbeat alarms on after STALE_AFTER.
+        _log(f"the night's copy failed: {exc!r}")
+        return None
+    if meta is None:
+        _log(f"no vault database in {VAULT_DATA_DIR}; nothing sealed")
+    else:
+        _log(
+            f"sealed vault_{meta['stamp']}: {meta['users']} users, {meta['items']} items, "
+            f"{meta['files']} files, {meta['size_bytes']} B"
+        )
+    try:
+        removed = prune(out_dir, now)
+    except OSError as exc:
+        _log(f"the prune failed: {exc!r}")
+    else:
+        if removed:
+            _log(f"pruned {len(removed)} old files")
+    return meta
+
+
+def daemon(
+    out_dir: Path | None = None,
+    *,
+    clock: Callable[[], datetime] = now_kyiv,
+    sleep: Callable[[float], None] = time.sleep,
+    nights: int | None = None,
+) -> int:
+    """The sidecar's loop: a copy at start when the last night is missed, then one at 02:20.
+
+    NIGHTS stops the loop after that many scheduled nights (tests); the
+    container runs it with None, for ever.
+    """
+    out_dir = VAULT_BACKUPS_DIR if out_dir is None else out_dir
+    _log(f"started; nightly at {NIGHTLY_AT:%H:%M} Kyiv into {out_dir}")
+    if nightly_due(out_dir, clock()):
+        run_night(out_dir, clock())
+    done = 0
+    while nights is None or done < nights:
+        due = next_night(clock())
+        while (left := (due - clock()).total_seconds()) > 0:
+            sleep(min(left, MAX_SLEEP_S))
+        run_night(out_dir, clock())
+        done += 1
+    return 0
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser.add_argument("--daemon", action="store_true", help="the sidecar's nightly loop")
+    parser.add_argument(
+        "--seal-now", action="store_true", help="one sealed copy under now/; its meta on stdout"
+    )
+    parser.add_argument("--core", action="store_true", help="with --seal-now: no attachments")
     parser.add_argument("--stdout", action="store_true", help="write the tar to stdout")
     parser.add_argument(
         "--without-files", action="store_true", help="leave attachments/ and sends/ out"
     )
     parser.add_argument("--data-dir", default=str(VAULT_DATA_DIR))
+    parser.add_argument("--out-dir", default=str(VAULT_BACKUPS_DIR))
+    parser.add_argument("--pub", default=str(VAULT_BACKUP_PUB))
     args = parser.parse_args(argv)
-    if not args.stdout:
-        parser.error("--stdout is the only output this command has")
+    if sum((args.daemon, args.seal_now, args.stdout)) != 1:
+        parser.error("exactly one of --daemon, --seal-now, --stdout")
     data_dir = Path(args.data_dir)
+    if args.daemon:
+        return daemon(Path(args.out_dir))
+    if args.seal_now:
+        try:
+            meta = seal_copy(
+                Path(args.out_dir),
+                moment=now_kyiv(),
+                nightly=False,
+                with_full=not args.core,
+                data_dir=data_dir,
+                pub_path=Path(args.pub),
+            )
+        except Exception as exc:
+            sys.stderr.write(f"the vault's sealed copy failed: {exc}\n")
+            return 1
+        if meta is None:
+            sys.stderr.write(f"no vault database in {data_dir}; nothing written\n")
+            return 0
+        sys.stdout.write(f"{ON_DEMAND_DIR}/vault_{meta['stamp']}.meta.json\n")
+        sys.stderr.write(
+            f"vault copy: {meta['users']} users, {meta['items']} items, {meta['files']} files\n"
+        )
+        return 0
     if not vault_present(data_dir):
         sys.stderr.write(f"no vault database in {data_dir}; nothing written\n")
         return 0
     # Built in a temporary file first: a failure halfway must leave stdout
-    # empty, never a truncated tar the standby would take for a copy.
+    # empty, never a truncated tar a caller would take for a copy.
     with tempfile.TemporaryFile() as buffer:
         copy = write_vault_tar(buffer, data_dir, with_files=not args.without_files)
         buffer.seek(0)

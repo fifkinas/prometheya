@@ -236,6 +236,27 @@ The worst hour is just before 18:10: up to fourteen hours since the 04:00 copy.
 
 **Notify** — below.
 
+## E. The vault copies' key («В-32»)
+
+Every copy of the password vault — on Drive, in `vault_backups` on the plant, in the standby's
+bundles — is sealed to one X25519 key. Its private half lives in two places only: the standby's
+`/etc/prometheya-standby/vault_backup.key` and the owner's offline copy («Доступи»: «Ключ копій
+сховища»).
+
+**Lost** (the standby's disk died and the offline copy is gone). Nothing is exposed: the copies
+made so far open for nobody, and the live vault is untouched. Make a new pair on the standby
+(`scripts/standby/install.md`, «Ключ копій сховища»), put its public half into the Variable
+`VAULT_BACKUP_PUBLIC_KEY`, and deploy; the sidecar seals to the new key from its start. The
+copies sealed to the old key are dead weight until Drive's 30 days prune them — until the next
+night's copy exists, a lost live vault cannot be restored, so do this the same day.
+
+**Exposed** (the standby taken over, or the offline copy seen by someone). Whoever holds it opens
+every copy ever sealed to it — the vault's database, still encrypted by each person's master
+password, but open to an offline guess at a weak one. Order: isolate the standby (scenario A,
+for that box); a new pair, the Variable, a deploy; then ask every vault user to change a master
+password that is not long and unique, and rotate the shared items whose holders are in doubt
+(«Доступи» lists them). Whether the old copies on Drive are deleted is the owner's decision.
+
 ## Notify — the same for every scenario
 
 1. The director and the owner, by phone, not by the bot — the bot may be what was taken.

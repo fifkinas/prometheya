@@ -299,6 +299,45 @@ jobs:
             *) echo "::warning::VAULTWARDEN_ADMIN_TOKEN_HASH не схожий на хеш argon2id — Vaultwarden прийме його як відкритий пароль. Згенеруйте хеш: docs/secrets-rotation.md, «Сховище паролів»." ;;
           esac
 
+      # «В-32»: the public key the vault's copies are sealed to (docs/backups.md,
+      # «The password vault»). A GitHub VARIABLE, not a secret: it is a public
+      # key, and its private half lives only on the standby and offline. One
+      # base64 line of 32 bytes (`python -m core.vault_seal keygen` prints it).
+      # Set: ./vault/backup.pub is written and COMPOSE_PROFILES=vault-backup
+      # builds and starts the `vault_backup` sidecar below; the swap recreates
+      # it every deploy, because a file bind mount holds the inode it was
+      # started with and the checkout has just replaced this one. Blank: the file goes, the sidecar is not started
+      # (and stopped if an earlier deploy started it), and the backend's minute
+      # pulse alarms «копії сховища паролів немає».
+      - name: 🔑 Write the vault copies' public key
+        env:
+          VAULT_BACKUP_PUBLIC_KEY: ${{ vars.VAULT_BACKUP_PUBLIC_KEY }}
+        run: |
+          set -eu
+          mkdir -p ./vault
+          key=$(printf '%s' "${VAULT_BACKUP_PUBLIC_KEY:-}" | tr -d ' \r\n')
+          if [ -z "$key" ]; then
+            rm -f ./vault/backup.pub
+            echo "VAULT_BACKUP=off" >> "$GITHUB_ENV"
+            echo "::warning::VAULT_BACKUP_PUBLIC_KEY не задано — копій сховища паролів немає. Кроки: scripts/standby/install.md, «Ключ копій сховища»."
+            exit 0
+          fi
+          case "$key" in
+            *[!A-Za-z0-9+/=]*)
+              echo "❌ VAULT_BACKUP_PUBLIC_KEY — не base64. Вставте рядок з vault_backup.pub без змін."
+              exit 1
+              ;;
+          esac
+          if [ "${#key}" != 44 ]; then
+            echo "❌ VAULT_BACKUP_PUBLIC_KEY має ${#key} символів замість 44. Вставте рядок з vault_backup.pub без змін."
+            exit 1
+          fi
+          printf '%s\n' "$key" > ./vault/backup.pub
+          chmod 644 ./vault/backup.pub
+          echo "VAULT_BACKUP=on" >> "$GITHUB_ENV"
+          echo "COMPOSE_PROFILES=vault-backup" >> "$GITHUB_ENV"
+          echo "✅ vault/backup.pub записано — копії сховища запечатуються цим ключем"
+
 
       # --- Deploy -----------------------------------------------------------
       #
@@ -451,6 +490,17 @@ jobs:
           # worth one retry; it was never worth stopping the database over.
           docker compose up -d --remove-orphans \
             || docker compose up -d --remove-orphans --force-recreate
+          # «В-32»: no key this deploy, so no sidecar -- one an earlier deploy
+          # started would go on sealing to a key the owner has withdrawn.
+          # Recreated when on, so it reads the key file this deploy wrote. Never
+          # fatal: a failed step here would skip the health check and its
+          # rollback, and the plant runs without the vault's copy.
+          if [ "${VAULT_BACKUP:-off}" = on ]; then
+            docker compose up -d --no-deps --force-recreate vault_backup \
+              || echo "::warning::vault_backup не стартував — нічна копія сховища паролів не робитиметься. docker logs prometheya_vault_backup"
+          else
+            docker compose --profile vault-backup stop vault_backup 2>/dev/null || true
+          fi
 
       - name: 🩺 Health Check (rolls back if the new build is not healthy)
         env:

@@ -11,14 +11,17 @@ never checkpointed and prove the copy has them.
 import io
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import tarfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
+from core.timeutils import KYIV_TZ
 from services import vault_backup
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -202,3 +205,257 @@ def test_the_command_writes_a_tar_the_restore_check_accepts(tmp_path: Path):
     assert _members(target) == ["config.json", "db.sqlite3", "rsa_key.pem"]
     checked = vault_backup.verify_vault_tar(target)
     assert (checked.users, checked.items) == (2, 3)
+
+
+# --- the sealed copies and the sidecar's loop («В-32») ------------------------
+
+
+def _keys(tmp_path: Path) -> tuple[Path, Path]:
+    from core import vault_seal
+
+    folder = tmp_path / "keys"
+    folder.mkdir()
+    return vault_seal.keygen(folder)
+
+
+def _open_copy(sealed: Path, key: Path, into: Path) -> Path:
+    from core import vault_seal
+
+    opened = into / (sealed.name + ".tar")
+    vault_seal.open_file(str(sealed), str(opened), vault_seal.load_private(key.read_bytes()))
+    return opened
+
+
+def _at(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=KYIV_TZ)
+
+
+def test_a_night_seals_both_copies_of_one_snapshot_that_only_the_key_opens(tmp_path: Path):
+    data = tmp_path / "data"
+    out = tmp_path / "backups"
+    key, pub = _keys(tmp_path)
+    writer = _vault(data)
+    try:
+        meta = vault_backup.seal_copy(
+            out, moment=_at("2026-10-24T02:20:00"), nightly=True, data_dir=data, pub_path=pub
+        )
+    finally:
+        writer.close()
+    assert meta is not None
+    assert (meta["stamp"], meta["kind"], meta["users"], meta["items"]) == (
+        "20261024-0220",
+        "nightly",
+        2,
+        3,
+    )
+    assert sorted(p.name for p in out.iterdir()) == [
+        "latest.meta.json",
+        "vault_20261024-0220.core.enc",
+        "vault_20261024-0220.full.enc",
+        "vault_20261024-0220.meta.json",
+    ]
+    assert json.loads((out / "latest.meta.json").read_text(encoding="utf-8")) == meta
+    for kind, members in (
+        (
+            "full",
+            ["attachments/c0/scan.bin", "config.json", "db.sqlite3", "rsa_key.pem", "sends/s.bin"],
+        ),
+        ("core", ["config.json", "db.sqlite3", "rsa_key.pem"]),
+    ):
+        sealed = out / meta["copies"][kind]["file"]
+        assert vault_backup.sha256_of(sealed) == meta["copies"][kind]["sha256"]
+        assert b"SQLite format 3" not in sealed.read_bytes(), "nothing unsealed in the volume"
+        opened = _open_copy(sealed, key, tmp_path)
+        assert _members(opened) == members
+        assert _restored_counts(opened, tmp_path) == (2, 3)
+
+
+def test_an_on_demand_copy_goes_under_now_and_leaves_latest_alone(tmp_path: Path):
+    data = tmp_path / "data"
+    out = tmp_path / "backups"
+    _, pub = _keys(tmp_path)
+    _vault(data).close()
+    meta = vault_backup.seal_copy(
+        out,
+        moment=_at("2026-10-24T11:05:09"),
+        nightly=False,
+        with_full=False,
+        data_dir=data,
+        pub_path=pub,
+    )
+    assert meta is not None and set(meta["copies"]) == {"core"}
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
+        "now/vault_20261024-110509.core.enc",
+        "now/vault_20261024-110509.meta.json",
+    ]
+
+
+def test_no_vault_seals_nothing_and_no_key_is_an_error(tmp_path: Path):
+    out = tmp_path / "backups"
+    _, pub = _keys(tmp_path)
+    moment = _at("2026-10-24T02:20:00")
+    assert (
+        vault_backup.seal_copy(
+            out, moment=moment, nightly=True, data_dir=tmp_path / "missing", pub_path=pub
+        )
+        is None
+    )
+    data = tmp_path / "data"
+    _vault(data).close()
+    with pytest.raises(RuntimeError, match="no public key"):
+        vault_backup.seal_copy(
+            out, moment=moment, nightly=True, data_dir=data, pub_path=tmp_path / "none.pub"
+        )
+    assert not out.exists() or not any(out.rglob("*.enc"))
+
+
+def test_the_prune_keeps_seven_days_and_always_the_newest_night(tmp_path: Path):
+    out = tmp_path / "backups"
+    (out / "now").mkdir(parents=True)
+    for stamp in ("20261010-0220", "20261016-0220", "20261017-0220", "20261023-0220"):
+        for suffix in ("full.enc", "core.enc", "meta.json"):
+            (out / f"vault_{stamp}.{suffix}").write_bytes(b"x")
+    for stamp in ("20261022-230000", "20261024-003000"):
+        (out / "now" / f"vault_{stamp}.core.enc").write_bytes(b"x")
+    (out / "latest.meta.json").write_text("{}", encoding="utf-8")
+    (out / "notes.txt").write_text("not ours", encoding="utf-8")
+
+    removed = vault_backup.prune(out, _at("2026-10-24T01:00:00"))
+
+    assert sorted(removed) == [
+        "now/vault_20261022-230000.core.enc",
+        *(f"vault_20261010-0220.{s}" for s in ("core.enc", "full.enc", "meta.json")),
+        *(f"vault_20261016-0220.{s}" for s in ("core.enc", "full.enc", "meta.json")),
+    ]
+    assert (out / "latest.meta.json").exists() and (out / "notes.txt").exists()
+    # A sidecar that stopped sealing a month ago keeps its last night.
+    assert vault_backup.prune(out, _at("2026-11-30T10:00:00")) == [
+        *(f"vault_20261017-0220.{s}" for s in ("core.enc", "full.enc", "meta.json")),
+        "now/vault_20261024-003000.core.enc",
+    ]
+    assert (out / "vault_20261023-0220.full.enc").exists()
+
+
+class FakeClock:
+    """Kyiv time that moves only when the daemon sleeps."""
+
+    def __init__(self, start: datetime):
+        self.now = start
+        self.slept = 0.0
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        assert 0 < seconds <= vault_backup.MAX_SLEEP_S
+        self.slept += seconds
+        self.now += timedelta(seconds=seconds)
+
+
+@pytest.fixture
+def sidecar(tmp_path: Path, monkeypatch):
+    data = tmp_path / "data"
+    _vault(data).close()
+    _, pub = _keys(tmp_path)
+    monkeypatch.setattr(vault_backup, "VAULT_DATA_DIR", data)
+    monkeypatch.setattr(vault_backup, "VAULT_BACKUP_PUB", pub)
+    return tmp_path / "backups"
+
+
+def _nights(out: Path) -> list[str]:
+    return sorted(p.name.split(".")[0] for p in out.glob("vault_*.full.enc"))
+
+
+def test_the_daemon_seals_once_a_night_at_two_twenty(sidecar: Path):
+    clock = FakeClock(_at("2026-10-24T10:00:00"))
+    # A fresh night already there: no copy at start.
+    vault_backup.seal_copy(sidecar, moment=_at("2026-10-24T02:20:00"), nightly=True)
+
+    vault_backup.daemon(sidecar, clock=clock, sleep=clock.sleep, nights=3)
+
+    assert _nights(sidecar) == [
+        "vault_20261024-0220",
+        "vault_20261025-0220",
+        "vault_20261026-0220",
+        "vault_20261027-0220",
+    ]
+    assert clock.now == _at("2026-10-27T02:20:00")
+    latest = json.loads((sidecar / "latest.meta.json").read_text(encoding="utf-8"))
+    assert latest["stamp"] == "20261027-0220"
+
+
+def test_the_daemon_catches_up_a_missed_night_at_start(sidecar: Path):
+    clock = FakeClock(_at("2026-10-24T10:00:00"))
+
+    vault_backup.daemon(sidecar, clock=clock, sleep=clock.sleep, nights=0)
+
+    assert _nights(sidecar) == ["vault_20261024-1000"]
+    assert clock.slept == 0
+
+
+def test_the_daemon_prunes_past_seven_days(sidecar: Path):
+    clock = FakeClock(_at("2026-10-24T03:00:00"))
+
+    vault_backup.daemon(sidecar, clock=clock, sleep=clock.sleep, nights=9)
+
+    nights = _nights(sidecar)
+    assert nights[-1] == "vault_20261102-0220"
+    assert nights[0] == "vault_20261026-0220", "the start copy and the first night are pruned"
+    assert len(nights) == 8
+
+
+def test_a_night_that_fails_keeps_the_daemon_alive(sidecar: Path, monkeypatch):
+    clock = FakeClock(_at("2026-10-24T10:00:00"))
+    vault_backup.seal_copy(sidecar, moment=_at("2026-10-24T02:20:00"), nightly=True)
+    real = vault_backup.seal_copy
+    calls: list[datetime] = []
+
+    def flaky(out_dir, *, moment, nightly, **kwargs):
+        calls.append(moment)
+        if len(calls) == 1:
+            raise OSError("disk full")
+        return real(out_dir, moment=moment, nightly=nightly, **kwargs)
+
+    monkeypatch.setattr(vault_backup, "seal_copy", flaky)
+
+    vault_backup.daemon(sidecar, clock=clock, sleep=clock.sleep, nights=2)
+
+    assert _nights(sidecar) == ["vault_20261024-0220", "vault_20261026-0220"]
+
+
+def test_seal_now_prints_the_meta_and_the_sealed_copy_matches_it(tmp_path: Path):
+    data = tmp_path / "data"
+    out = tmp_path / "backups"
+    key, pub = _keys(tmp_path)
+    _vault(data).close()
+    done = _cli(
+        "--seal-now", "--core", "--data-dir", str(data), "--out-dir", str(out), "--pub", str(pub)
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    name = done.stdout.decode().strip()
+    assert re.fullmatch(r"now/vault_\d{8}-\d{6}\.meta\.json", name)
+    meta = json.loads((out / name).read_text(encoding="utf-8"))
+    sealed = out / "now" / meta["copies"]["core"]["file"]
+    assert vault_backup.sha256_of(sealed) == meta["copies"]["core"]["sha256"]
+    assert _restored_counts(_open_copy(sealed, key, tmp_path), tmp_path) == (2, 3)
+    assert not (out / "latest.meta.json").exists()
+
+
+def test_seal_now_without_a_vault_prints_nothing_and_without_a_key_fails(tmp_path: Path):
+    _keys(tmp_path)
+    out = str(tmp_path / "backups")
+    none = _cli("--seal-now", "--core", "--data-dir", str(tmp_path / "x"), "--out-dir", out)
+    assert (none.returncode, none.stdout) == (0, b"")
+    data = tmp_path / "data"
+    _vault(data).close()
+    keyless = _cli(
+        "--seal-now",
+        "--core",
+        "--data-dir",
+        str(data),
+        "--out-dir",
+        out,
+        "--pub",
+        str(tmp_path / "x.pub"),
+    )
+    assert keyless.returncode == 1 and keyless.stdout == b""

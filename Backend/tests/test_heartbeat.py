@@ -12,6 +12,7 @@ inside a container to say so.
 """
 
 import contextlib
+import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -52,6 +53,22 @@ def forget_what_was_reported():
     heartbeat._reset_component_watch()
     yield
     heartbeat._reset_component_watch()
+
+
+@pytest.fixture(autouse=True)
+def fresh_vault_copy(tmp_path, monkeypatch):
+    """«В-32»: a night's sealed copy an hour old, so only the tests about it hear about it."""
+    from core.timeutils import now_kyiv
+    from services import vault_backup
+
+    folder = tmp_path / "vault-backups"
+    folder.mkdir()
+    sealed = (now_kyiv() - timedelta(hours=1)).isoformat(timespec="seconds")
+    (folder / vault_backup.LATEST_META).write_text(
+        json.dumps({"stamp": "x", "sealed_at": sealed}), encoding="utf-8"
+    )
+    monkeypatch.setattr(vault_backup, "VAULT_BACKUPS_DIR", folder)
+    return folder
 
 
 class RecordingClient:
@@ -457,3 +474,49 @@ async def test_a_vault_check_that_breaks_never_stops_the_pulse(monkeypatch, plan
 
     assert client.urls == [WATCHDOG_URL]
     assert len(sent) == 1 and "сховище паролів" in sent[0]
+
+
+# --- the vault's sealed copy («В-32») -----------------------------------------
+
+
+async def test_a_missing_vault_copy_is_said_by_name(monkeypatch, plant_up, sent, fresh_vault_copy):
+    client = VaultClient(200)
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+    (fresh_vault_copy / "latest.meta.json").unlink()
+
+    await heartbeat.pulse()
+
+    assert len(sent) == 1
+    assert "копії сховища паролів немає" in sent[0]
+    assert "VAULT_BACKUP_PUBLIC_KEY" in sent[0]
+
+
+async def test_a_stale_vault_copy_names_its_last_night(
+    monkeypatch, plant_up, sent, fresh_vault_copy
+):
+    from core.timeutils import now_kyiv
+
+    client = VaultClient(200)
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+    old = (now_kyiv() - timedelta(hours=27)).replace(second=0, microsecond=0)
+    (fresh_vault_copy / "latest.meta.json").write_text(
+        json.dumps({"stamp": "x", "sealed_at": old.isoformat()}), encoding="utf-8"
+    )
+
+    await heartbeat.pulse()
+    await heartbeat.pulse()
+
+    assert len(sent) == 1, "a transition, not a message a minute"
+    assert f"копія сховища не робилася з {old:%d.%m.%Y %H:%M}" in sent[0]
+
+
+async def test_no_vault_url_never_watches_the_copy(monkeypatch, plant_up, sent, fresh_vault_copy):
+    monkeypatch.delenv("VAULT_ALIVE_URL", raising=False)
+    (fresh_vault_copy / "latest.meta.json").unlink()
+
+    assert heartbeat.vault_copy_check() is None
+    await heartbeat.pulse()
+
+    assert sent == []

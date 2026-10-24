@@ -250,10 +250,89 @@ def test_the_vault_is_pinned_closed_and_on_its_own_file():
     assert "restart: unless-stopped" in vault
 
 
-def test_the_backend_reads_the_vault_read_only_and_watches_it():
+def test_the_backend_reads_only_the_sealed_copies_and_watches_the_vault():
+    """«В-32»: the vault's data is the vault's server side; the backend never mounts it."""
     backend = _service_block("backend")
-    assert "      - vault_data:/vault-data:ro\n" in backend
+    assert "vault_data" not in re.sub(r"#.*", "", backend)
+    assert "      - vault_backups:/vault-backups:ro\n" in backend
     assert "      - VAULT_ALIVE_URL=http://vault/vault/alive\n" in backend
+
+
+def test_the_sidecar_holds_no_secret_and_starts_only_with_its_profile():
+    sidecar = re.sub(r"#.*", "", _service_block("vault_backup"))
+    assert 'profiles: ["vault-backup"]' in sidecar
+    assert "env_file" not in sidecar and ".env" not in sidecar
+    assert "network_mode: none" in sidecar
+    assert "      - vault_data:/vault-data:ro\n" in sidecar
+    assert "        create_host_path: false\n" in sidecar
+
+
+# --- deploy.yml: the step that writes vault/backup.pub («В-32») --------------
+
+PUB_STEP = "      - name: 🔑 Write the vault copies' public key"
+SAMPLE_PUB = "q83vEjRWeJq83vEjRWeJq83vEjRWeJq83vEjRWeJq8M="
+
+
+def _pub_step_script() -> str:
+    text = DEPLOY.read_text(encoding="utf-8").splitlines()
+    start = text.index(PUB_STEP)
+    run = text.index("        run: |", start)
+    body: list[str] = []
+    for line in text[run + 1 :]:
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        body.append(line[10:])
+    return "\n".join(body).rstrip() + "\n"
+
+
+def _write_pub(tmp_path: Path, key: str) -> tuple[subprocess.CompletedProcess, str]:
+    assert BASH is not None
+    script = tmp_path / "pub-step.sh"
+    script.write_bytes(_pub_step_script().encode("utf-8"))
+    github_env = tmp_path / "github.env"
+    github_env.write_text("", encoding="utf-8")
+    environ = dict(os.environ)
+    environ.update(VAULT_BACKUP_PUBLIC_KEY=key, GITHUB_ENV=str(github_env))
+    done = subprocess.run(  # noqa: S603 — fixed argv, a bash found on this machine
+        [BASH, str(script)], cwd=tmp_path, env=environ, capture_output=True, timeout=60
+    )
+    return done, github_env.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(BASH is None, reason="no bash on this machine")
+def test_a_set_key_is_written_and_switches_the_sidecar_on(tmp_path: Path):
+    done, env = _write_pub(tmp_path, f"  {SAMPLE_PUB}\r\n")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "vault" / "backup.pub").read_text(encoding="utf-8") == SAMPLE_PUB + "\n"
+    assert env.splitlines() == ["VAULT_BACKUP=on", "COMPOSE_PROFILES=vault-backup"]
+
+
+@pytest.mark.skipif(BASH is None, reason="no bash on this machine")
+def test_a_blank_key_removes_the_file_and_keeps_the_sidecar_off(tmp_path: Path):
+    (tmp_path / "vault").mkdir()
+    (tmp_path / "vault" / "backup.pub").write_text(SAMPLE_PUB + "\n", encoding="utf-8")
+    done, env = _write_pub(tmp_path, "")
+    assert done.returncode == 0, done.stderr
+    assert not (tmp_path / "vault" / "backup.pub").exists()
+    assert env.splitlines() == ["VAULT_BACKUP=off"]
+
+
+@pytest.mark.skipif(BASH is None, reason="no bash on this machine")
+@pytest.mark.parametrize("key", ["not-a-key!", SAMPLE_PUB[:-4]], ids=["junk", "short"])
+def test_a_malformed_key_fails_the_deploy_before_the_swap(tmp_path: Path, key: str):
+    done, env = _write_pub(tmp_path, key)
+    assert done.returncode == 1
+    assert not (tmp_path / "vault" / "backup.pub").exists()
+    assert env == ""
+
+
+def test_the_swap_recreates_the_sidecar_and_never_fails_on_it():
+    deploy = DEPLOY.read_text(encoding="utf-8")
+    swap = deploy[deploy.index("      - name: 🔄 Swap to the new images") :]
+    swap = swap[: swap.index("      - name: 🩺")]
+    assert "docker compose up -d --no-deps --force-recreate vault_backup \\\n" in swap
+    assert '|| echo "::warning::vault_backup' in swap
+    assert "docker compose --profile vault-backup stop vault_backup 2>/dev/null || true" in swap
 
 
 def test_the_env_file_is_ignored_and_its_template_holds_no_value():

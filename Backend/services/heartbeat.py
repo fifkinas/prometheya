@@ -33,6 +33,7 @@ import httpx
 from core import http
 from core.logger import logger
 from core.quarantine import is_quarantined
+from core.timeutils import now_kyiv
 from services.health_service import health_snapshot
 from services.telegram_service import management_chat_ids, notify_chats
 
@@ -52,10 +53,16 @@ COMPONENT_NAMES = {
     "model_worker": "обробник 3D-моделей — стискає завантажені експорти",
     # «И-5a». Watched wherever VAULT_ALIVE_URL is set (docker-compose.yml).
     "vault": "сховище паролів (Vaultwarden) — спільні паролі заводу",
+    # «В-32». The night's sealed copy, watched beside the vault itself; the
+    # words carry the stamp (`_vault_copy_words`), so this is the fallback.
+    "vault_copy": "нічна копія сховища паролів",
 }
 
 # «И-5a»: how long the vault gets to say it is alive. Shorter than the minute.
 VAULT_TIMEOUT_S = 5.0
+
+# «В-32»: what the last look at the vault's sealed copy found, for the alarm's words.
+_vault_copy_words: str | None = None
 
 # What was wrong last time this ran. `None` means «this process has not looked
 # yet», which is different from «nothing was wrong»: after a restart the first
@@ -68,6 +75,12 @@ def _reset_component_watch() -> None:
     """For tests: forget what this process has already reported."""
     global _previously_down
     _previously_down = None
+
+
+def _component_words(name: str) -> str:
+    if name == "vault_copy" and _vault_copy_words:
+        return _vault_copy_words
+    return COMPONENT_NAMES.get(name, name)
 
 
 async def report_component_changes(checks: dict[str, bool]) -> None:
@@ -92,7 +105,7 @@ async def report_component_changes(checks: dict[str, bool]) -> None:
         return
 
     if down:
-        listed = "\n".join(f"• {COMPONENT_NAMES.get(name, name)}" for name in sorted(down))
+        listed = "\n".join(f"• {_component_words(name)}" for name in sorted(down))
         message = (
             "🔴 <b>ЧАСТИНА СИСТЕМИ НЕ ВІДПОВІДАЄ</b>\n\n"
             f"{html.escape(listed)}\n\n"
@@ -163,6 +176,35 @@ async def vault_check() -> bool | None:
     return response.status_code == 200
 
 
+def vault_copy_check() -> bool | None:
+    """Was the vault's sealed copy made in the last 26 hours? None: nothing to watch here.
+
+    Watched where the vault is (VAULT_ALIVE_URL set, the plant's backend): the
+    `vault_backup` sidecar writes `latest.meta.json` into /vault-backups every
+    night at 02:20 («В-32»). Missing -- the sidecar is not running, or the
+    deploy had no VAULT_BACKUP_PUBLIC_KEY to give it -- or older than
+    STALE_AFTER is down. A stat and a small read: cheap enough for the minute.
+    """
+    global _vault_copy_words
+    if not os.getenv("VAULT_ALIVE_URL", "").strip():
+        return None
+    from services import vault_backup
+
+    meta = vault_backup.read_meta(vault_backup.VAULT_BACKUPS_DIR / vault_backup.LATEST_META)
+    moment = vault_backup.sealed_at(meta) if meta else None
+    if moment is None:
+        _vault_copy_words = (
+            "копії сховища паролів немає — обробник копій не запущено "
+            "або не задано ключ VAULT_BACKUP_PUBLIC_KEY"
+        )
+        return False
+    if now_kyiv() - moment > vault_backup.STALE_AFTER:
+        _vault_copy_words = f"копія сховища не робилася з {moment:%d.%m.%Y %H:%M}"
+        return False
+    _vault_copy_words = None
+    return True
+
+
 async def pulse() -> None:
     """
     The minute job: look once, then both things that follow from the answer.
@@ -194,6 +236,13 @@ async def pulse() -> None:
     vault = await vault_check()
     if vault is not None:
         watched["vault"] = vault
+    try:
+        vault_copy = vault_copy_check()
+    except Exception:
+        logger.exception("[HEALTH] The vault copy check failed")
+        vault_copy = None
+    if vault_copy is not None:
+        watched["vault_copy"] = vault_copy
     await report_component_changes(watched)
     await send_heartbeat(checks)
     if checks.get("database"):

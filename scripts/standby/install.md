@@ -143,6 +143,40 @@ checkers, the override and the scripts again with the `scp` lines above, and
 the next pull passes. `serve.sh` on the primary is copied again the same way
 when it changed (`install-primary.md`, step 2).
 
+## 5b. The vault key («Ключ копій сховища», «В-32»)
+
+The password vault's copies are sealed on the primary to a public key, and
+this box holds the only private key that opens them — the primary never does.
+Made once, here, after step 5 and the first deploy that carries «В-32» (the
+backend image must know `core.vault_seal`; any python with `cryptography`
+would do as well):
+
+```bash
+sudo install -d -m 700 -o root -g root /etc/prometheya-standby
+image=$(docker image ls --format '{{.Repository}}' | grep -m1 -- '-backend$')
+sudo docker run --rm --network none -v /etc/prometheya-standby:/out --user 0:0 \
+  --entrypoint python "$image" -m core.vault_seal keygen --dir /out
+sudo chmod 600 /etc/prometheya-standby/vault_backup.key
+sudo cat /etc/prometheya-standby/vault_backup.pub      # one line, 44 characters
+```
+
+1. The `.pub` line → GitHub → Settings → Secrets and variables → Actions →
+   **Variables** → `VAULT_BACKUP_PUBLIC_KEY`. A variable, not a secret: it is
+   public. The next deploy writes it to `vault/backup.pub` and starts the
+   `vault_backup` sidecar; until then the plant's pulse says «копії сховища
+   паролів немає».
+2. The private key's second copy goes offline — a USB stick in the safe, with
+   the owner — and one line in «Доступи»: kind `key`, «Ключ копій сховища
+   паролів», owner = the owner. Lost here and offline = the sealed copies are
+   unreadable (the live vault is untouched): `docs/incident-runbook.md`, «A
+   lost vault key».
+3. `VAULT_KEY_FILE` in `standby.conf` only if the key lives elsewhere; the
+   default is the path above.
+
+Rotation: keygen into a new folder, the new `.pub` into the Variable, deploy.
+The old key stays (offline too) for 30 days — the Drive copies sealed to it
+open only with it.
+
 ## 6. The first pull, by hand
 
 ```bash

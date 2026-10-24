@@ -105,6 +105,8 @@ fi
 case "$*" in
     *"config --format json"*) cat "${FAKE_COMPOSE_JSON:-/dev/null}" ;;
     *"run --rm -i --network none --read-only"*) cat ;;
+    *"services.vault_backup --seal-now --core"*) printf '%s\n' "${FAKE_VAULT_META:-}" ;;
+    *"exec prometheya_vault_backup cat /vault-backups/"*) printf 'bytes of %s' "$4" ;;
     *working_dir*) echo "${FAKE_PROJECT_DIR:-}" ;;
     *com.docker.compose.project*) echo prometheya ;;
     *"config --images"*) printf 'img-b\\nimg-a\\nimg-a\\ncertbot/certbot@sha256:0\\n' ;;
@@ -535,10 +537,25 @@ def _bundle(
     env: str = BUNDLE_ENV,
     secrets: tuple[str, ...] = (),
     vault: bytes | None = None,
+    vault_meta: dict | None = None,
 ) -> None:
-    """A bundle as serve.sh writes one; `symlink` adds that member as a link to /etc/passwd."""
+    """A bundle as serve.sh writes one; `symlink` adds that member as a link to /etc/passwd.
+
+    `vault` is the vault's tar: the bundle carries it as ./vault-data.enc with
+    its meta («В-32»). The fake docker "opens" a sealed copy with `cat`, so the
+    tar itself stands in for the sealed bytes.
+    """
     files = {
-        **({"./vault-data.tar": vault} if vault is not None else {}),
+        **(
+            {
+                "./vault-data.enc": vault,
+                "./vault-meta.json": json.dumps(
+                    vault_meta if vault_meta is not None else _vault_meta(vault)
+                ).encode(),
+            }
+            if vault is not None
+            else {}
+        ),
         "./Backend/.env": env.encode(),
         "./docker-compose.yml": b"services: {}\n",
         "./scripts/db_roles.sql": b"-- roles\n",
@@ -571,12 +588,13 @@ def _copy(
     env: str = BUNDLE_ENV,
     secrets: tuple[str, ...] = (),
     vault: bytes | None = None,
+    vault_meta: dict | None = None,
 ) -> None:
     pulls.mkdir(parents=True, exist_ok=True)
     (pulls / f"{stamp}.sql.enc").write_bytes(b"x")
     # The two tables the fake psql answers with, so a restore's count agrees.
     (pulls / f"{stamp}.counts").write_text("alpha|1\nbeta|2\n")
-    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets, vault)
+    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets, vault, vault_meta)
 
 
 def _primary(tmp_path: Path, *secrets: str) -> str:
@@ -633,6 +651,54 @@ def test_a_pull_carries_the_service_accounts_key_beside_the_token(box: Box, tmp_
         members = archive.getnames()
     assert "./Backend/secrets/service-account.json" in members
     assert "./Backend/secrets/token.json" in members
+
+
+VAULT_META_NAME = "now/vault_20261024-110509.meta.json"
+
+
+@needs_bash
+def test_a_pull_bundles_the_sidecar_s_sealed_copy_and_its_meta(box: Box, tmp_path: Path):
+    """«В-32»: the bundle reads the vault only through the sidecar, sealed."""
+    done = box.run(
+        "pull.sh",
+        FAKE_PROJECT_DIR=_primary(tmp_path),
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+        FAKE_VAULT_META=VAULT_META_NAME,
+    )
+    assert done.returncode == 0, done.out + done.err
+    (bundle,) = (p for p in box.pulls.iterdir() if p.name.endswith(".bundle.tar"))
+    with tarfile.open(bundle) as archive:
+        read = {
+            name: archive.extractfile(name).read()  # type: ignore[union-attr]
+            for name in ("./vault-data.enc", "./vault-meta.json")
+        }
+    assert read == {
+        "./vault-data.enc": b"bytes of /vault-backups/now/vault_20261024-110509.core.enc",
+        "./vault-meta.json": b"bytes of /vault-backups/" + VAULT_META_NAME.encode(),
+    }
+    calls = "\n".join(box.docker_calls())
+    assert "vault_data" not in calls, "the bundle never mounts the vault's data"
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    "answer", ["", "now/../../etc/shadow", "vault_20261024-0220.meta.json"], ids=str
+)
+def test_a_pull_goes_without_the_vault_when_the_sidecar_answers_no_copy(
+    box: Box, tmp_path: Path, answer: str
+):
+    done = box.run(
+        "pull.sh",
+        FAKE_PROJECT_DIR=_primary(tmp_path),
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+        FAKE_VAULT_META=answer,
+    )
+    assert done.returncode == 0, done.out + done.err
+    (bundle,) = (p for p in box.pulls.iterdir() if p.name.endswith(".bundle.tar"))
+    with tarfile.open(bundle) as archive:
+        members = archive.getnames()
+    assert "./vault-data.enc" not in members and "./vault-meta.json" not in members
+    assert not any(" cat /vault-backups/" in c for c in box.docker_calls())
 
 
 @needs_bash
@@ -910,11 +976,54 @@ def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path
 # --- the password vault's copy («И-5a») ----------------------------------------
 
 
+VAULT_USERS, VAULT_ITEMS = 2, 3
+
+
+def _vault_db() -> bytes:
+    """A vault database with VAULT_USERS users and VAULT_ITEMS ciphers."""
+    import sqlite3
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "db.sqlite3"
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE users (uuid TEXT)")
+        connection.execute("CREATE TABLE ciphers (uuid TEXT)")
+        connection.executemany(
+            "INSERT INTO users VALUES (?)", [(f"u{n}",) for n in range(VAULT_USERS)]
+        )
+        connection.executemany(
+            "INSERT INTO ciphers VALUES (?)", [(f"c{n}",) for n in range(VAULT_ITEMS)]
+        )
+        connection.commit()
+        connection.close()
+        return path.read_bytes()
+
+
+def _vault_meta(sealed: bytes, *, users: int = VAULT_USERS, items: int = VAULT_ITEMS) -> dict:
+    """The meta the sidecar writes beside a sealed copy («В-32»)."""
+    import hashlib
+
+    return {
+        "stamp": "20261024-110509",
+        "sealed_at": "2026-10-24T11:05:09+03:00",
+        "kind": "on-demand",
+        "users": users,
+        "items": items,
+        "copies": {
+            "core": {
+                "file": "vault_20261024-110509.core.enc",
+                "sha256": hashlib.sha256(sealed).hexdigest(),
+            }
+        },
+    }
+
+
 def _vault_tar(*, evil: bool) -> bytes:
     """The vault's copy as vault_backup.py writes it; `evil` adds a ../ member and a symlink."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for name, data in (("db.sqlite3", b"SQLite format 3\x00"), ("rsa_key.pem", b"key")):
+        for name, data in (("db.sqlite3", _vault_db()), ("rsa_key.pem", b"key")):
             member = tarfile.TarInfo(name)
             member.size = len(data)
             member.mode = 0o644
@@ -935,8 +1044,26 @@ def _vault_extracts(box: Box) -> list[str]:
     return [c for c in box.docker_calls() if "_vault_data:/v" in c]
 
 
+def _vault_key(box: Box, tmp_path: Path) -> Path:
+    """The standby's private key for the sealed copies; the fake docker never reads it."""
+    key = tmp_path / "vault_backup.key"
+    key.write_text("not a real key\n", encoding="utf-8")
+    box.set("VAULT_KEY_FILE", _bash_path(key))
+    return key
+
+
+def _rehearse(box: Box, tmp_path: Path) -> tuple[subprocess.CompletedProcess, str]:
+    done = box.run(
+        "rehearse.sh",
+        FAKE_ALL_IMAGES="1",
+        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+    )
+    return done, box.log("rehearse")
+
+
 @needs_bash
 def test_a_rehearsal_restores_the_vaults_copy_without_its_owners(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
     _copy(box.pulls, STAMP, vault=_vault_tar(evil=False))
     done = box.run(
         "rehearse.sh",
@@ -952,12 +1079,60 @@ def test_a_rehearsal_restores_the_vaults_copy_without_its_owners(box: Box, tmp_p
     assert re.search(r"_vault_data:/v --entrypoint find .*?/v -mindepth 1 -delete", calls, re.S)
     assert re.search(r"_vault_data:/v --entrypoint tar .*?-x -o --no-same-permissions", calls, re.S)
     assert "сховище паролів відновлено в том prometheya_vault_data" in log
+    # «В-32»: opened in the backend image with the key read-only and no
+    # network, and the counts after the rebuild agree with the meta.
+    assert re.search(
+        r"run --rm -i --network none --read-only --user 0:0 -v \S*vault_backup\.key:"
+        r"/run/vault_backup\.key:ro --entrypoint python \S+ -m core\.vault_seal open - - "
+        r"--key /run/vault_backup\.key",
+        calls,
+    )
+    counted = f"сховище паролів: користувачів {VAULT_USERS}, записів {VAULT_ITEMS}"
+    assert f"{counted} — як в описі копії" in log
+    assert not list(box.home.rglob("vault-data.*")), "nothing of the copy stays on the box"
+
+
+@needs_bash
+def test_a_sealed_copy_that_differs_from_its_meta_is_never_opened(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    _copy(box.pulls, STAMP, vault=_vault_tar(evil=False), vault_meta=_vault_meta(b"another"))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert "ПОМИЛКА на кроці «сховище паролів»" in log
+    assert "запечатана копія не збігається зі своїм описом (sha256)" in log
+    assert "core.vault_seal" not in box.calls.read_text(), "a swapped copy never meets the key"
+    assert _vault_extracts(box) == []
+
+
+@needs_bash
+def test_a_copy_whose_counts_differ_from_its_meta_is_refused(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    vault = _vault_tar(evil=False)
+    _copy(box.pulls, STAMP, vault=vault, vault_meta=_vault_meta(vault, items=VAULT_ITEMS + 1))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert (
+        f"після відкриття користувачів {VAULT_USERS}, записів {VAULT_ITEMS} — "
+        f"а в описі копії {VAULT_USERS} і {VAULT_ITEMS + 1}"
+    ) in log
+    assert _vault_extracts(box) == []
+
+
+@needs_bash
+def test_no_key_on_the_standby_leaves_the_volume_alone(box: Box, tmp_path: Path):
+    box.set("VAULT_KEY_FILE", _bash_path(tmp_path / "missing.key"))
+    _copy(box.pulls, STAMP, vault=_vault_tar(evil=False))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert "немає ключа копій сховища" in log and "«Ключ копій сховища»" in log
+    assert _vault_extracts(box) == []
 
 
 @needs_bash
 def test_a_rehearsal_extracts_nothing_of_a_vault_copy_with_a_dot_dot_or_a_link(
     box: Box, tmp_path: Path
 ):
+    _vault_key(box, tmp_path)
     _copy(box.pulls, STAMP, vault=_vault_tar(evil=True))
     done = box.run(
         "rehearse.sh",
@@ -974,6 +1149,7 @@ def test_a_rehearsal_extracts_nothing_of_a_vault_copy_with_a_dot_dot_or_a_link(
 
 @needs_bash
 def test_a_refused_vault_copy_never_stops_a_failover(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
     _copy(box.pulls, STAMP, vault=_vault_tar(evil=True))
     done = _failover(box, tmp_path)
     log = box.log("failover")

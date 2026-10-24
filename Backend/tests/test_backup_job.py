@@ -286,60 +286,72 @@ async def test_a_failed_night_is_remembered_in_its_own_words_and_still_raises(
     assert backup_redis.get(backup_job.BACKUP_RUNNING_KEY) is None, "a failure lets the next run in"
 
 
-# --- the password vault's part («И-5a») ---------------------------------------
+# --- the password vault's part («И-5a», «В-32») ------------------------------
+
+
+def _night(folder: Path, stamp: str, body: bytes, *, users: int = 1, items: int = 2) -> Path:
+    """A night's sealed copy as the sidecar leaves it: the .full.enc and its meta."""
+    import hashlib
+
+    full = folder / f"vault_{stamp}.full.enc"
+    full.write_bytes(body)
+    meta = {
+        "stamp": stamp,
+        "sealed_at": f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}T{stamp[9:11]}:{stamp[11:13]}:00+03:00",
+        "kind": "nightly",
+        "users": users,
+        "items": items,
+        "files": 3,
+        "size_bytes": 2 * 1048576,
+        "copies": {
+            "full": {"file": full.name, "sha256": hashlib.sha256(body).hexdigest()},
+            "core": {"file": f"vault_{stamp}.core.enc", "sha256": "0" * 64},
+        },
+    }
+    (folder / f"vault_{stamp}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    return full
 
 
 @pytest.fixture
 def vault_dir(tmp_path, monkeypatch, pipeline):
-    """A vault volume with one user and two items, and crypto that round-trips the vault's file."""
-    import sqlite3
-
-    import core.backup_crypto as crypto
+    """/vault-backups with two nights; Drive records the bytes of every upload."""
     import services.gdrive_service as gdrive
     from services import vault_backup
 
-    data = tmp_path / "vault-data"
-    data.mkdir()
-    connection = sqlite3.connect(data / "db.sqlite3")
-    connection.execute("CREATE TABLE users (uuid TEXT)")
-    connection.execute("CREATE TABLE ciphers (uuid TEXT)")
-    connection.executemany("INSERT INTO users VALUES (?)", [("u1",)])
-    connection.executemany("INSERT INTO ciphers VALUES (?)", [("c1",), ("c2",)])
-    connection.commit()
-    connection.close()
-    (data / "rsa_key.pem").write_text("key", encoding="utf-8")
-    monkeypatch.setattr(vault_backup, "VAULT_DATA_DIR", data)
+    folder = tmp_path / "vault-backups"
+    folder.mkdir()
+    _night(folder, "20261023-0220", b"older night", users=9, items=9)
+    _night(folder, "20261024-0220", b"sealed night")
+    monkeypatch.setattr(vault_backup, "VAULT_BACKUPS_DIR", folder)
 
-    def encrypt(src, dst, key):
-        pipeline["calls"].append(("encrypt", src))
-        body = Path(src).read_bytes() if src.endswith(".tar") else b"ciphertext"
-        Path(dst).write_bytes(body)
-        return len(body)
+    def upload(fileobj, name, folder_id):
+        pipeline["calls"].append(("upload", name))
+        pipeline.setdefault("bytes", {})[name] = fileobj.read()
+        return DriveUpload("https://drive.example/backup", "file-1")
 
-    def decrypt(src, dst, key):
-        Path(dst).write_bytes(Path(src).read_bytes())
-
-    def prune(folder, keep_days, keep_minimum, *, prefix=gdrive.BACKUP_NAME_PREFIX):
+    def prune(folder_id, keep_days, keep_minimum, *, prefix=gdrive.BACKUP_NAME_PREFIX):
         pipeline["calls"].append(("prune", prefix))
         return 1
 
-    monkeypatch.setattr(crypto, "encrypt_file", encrypt)
-    monkeypatch.setattr(crypto, "decrypt_file", decrypt)
+    monkeypatch.setattr(gdrive, "upload_backup_to_drive", upload)
     monkeypatch.setattr(gdrive, "prune_old_backups", prune)
-    return data
+    return folder
 
 
-async def test_no_vault_keeps_the_night_exactly_as_it_was(pipeline):
-    """A laptop, the e2e stack, a plant before the vault: nothing changes."""
+async def test_no_vault_copies_keep_the_night_exactly_as_it_was(pipeline, tmp_path, monkeypatch):
+    """A laptop, the tests, the e2e stack: no /vault-backups, nothing changes."""
+    from services import vault_backup
+
+    monkeypatch.setattr(vault_backup, "VAULT_BACKUPS_DIR", tmp_path / "missing")
+
     await backup_job.auto_backup_database()
 
     steps = [step for step, _ in pipeline["calls"]]
     assert steps == ["run", "encrypt", "upload", "verify", "prune"]
 
 
-async def test_the_vault_is_sealed_beside_the_dump_and_pruned_by_its_own_prefix(
-    pipeline, vault_dir, make_worker
-):
+async def test_the_newest_sealed_night_goes_to_drive_as_it_is(pipeline, vault_dir, make_worker):
+    """The backend uploads the sidecar's bytes unchanged: it holds no key to open them."""
     await make_worker(role="super_admin", tg_chat_id="778")
 
     await backup_job.auto_backup_database()
@@ -348,35 +360,48 @@ async def test_the_vault_is_sealed_beside_the_dump_and_pruned_by_its_own_prefix(
     assert uploads[0].startswith("prometheya_db_backup_")
     assert uploads[1].startswith(backup_job.VAULT_BACKUP_NAME_PREFIX)
     assert uploads[1].endswith(".tar.enc")
+    assert pipeline["bytes"][uploads[1]] == b"sealed night"
+    steps = [step for step, _ in pipeline["calls"]]
+    assert steps.count("encrypt") == 1, "only the dump is sealed by the backend"
     prunes = [arg for step, arg in pipeline["calls"] if step == "prune"]
     assert prunes == ["prometheya_db_backup_", backup_job.VAULT_BACKUP_NAME_PREFIX]
 
     text = pipeline["notified"][0][1]
     assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
-    assert "Сховище паролів: копію перевірено відкриттям — користувачів 1, записів 2" in text
-    assert list(Path("/tmp").glob(f"{backup_job.VAULT_BACKUP_NAME_PREFIX}*")) == []
+    assert (
+        "🔐 Сховище паролів: копія від 24.10 02:20 — користувачів 1, записів 2, файлів 3, "
+        "2,0 МБ; перевірку відкриттям робить резервний бокс." in text
+    )
 
 
-async def test_a_vault_that_cannot_be_copied_is_said_and_never_fails_the_dump(
-    pipeline, vault_dir, monkeypatch, make_worker
+async def test_a_sealed_copy_that_does_not_match_its_meta_is_said_and_not_uploaded(
+    pipeline, vault_dir, make_worker
 ):
     """The dump is on Drive and verified: the director hears «⚠️», not «бекап не вдався»."""
-    from services import vault_backup
-
     await make_worker(role="super_admin", tg_chat_id="779")
-
-    def broken(target, data_dir=None, *, with_files=True):
-        raise PermissionError("rsa_key.pem: permission denied")
-
-    monkeypatch.setattr(vault_backup, "snapshot_to_file", broken)
+    (vault_dir / "vault_20261024-0220.full.enc").write_bytes(b"tampered")
 
     await backup_job.auto_backup_database()
 
     text = pipeline["notified"][0][1]
     assert "БЕКАП СИСТЕМИ УСПІШНИЙ" in text
-    assert "⚠️ Сховище паролів: копію не створено — rsa_key.pem: permission denied" in text
+    assert "⚠️ Сховище паролів: копію не вивантажено — vault_20261024-0220.full.enc" in text
+    uploads = [name for step, name in pipeline["calls"] if step == "upload"]
+    assert len(uploads) == 1, "only the dump went up"
     prunes = [arg for step, arg in pipeline["calls"] if step == "prune"]
     assert prunes == ["prometheya_db_backup_"], "no vault copy went up, so none is pruned"
+
+
+async def test_an_empty_copies_folder_names_the_missing_sidecar(pipeline, vault_dir, make_worker):
+    await make_worker(role="super_admin", tg_chat_id="781")
+    for path in vault_dir.iterdir():
+        path.unlink()
+
+    await backup_job.auto_backup_database()
+
+    text = pipeline["notified"][0][1]
+    assert "⚠️ Сховище паролів: копію не вивантажено — запечатаної копії немає" in text
+    assert "VAULT_BACKUP_PUBLIC_KEY" in text
 
 
 async def test_a_vault_copy_drive_refused_keeps_the_old_vault_copies(
@@ -397,6 +422,6 @@ async def test_a_vault_copy_drive_refused_keeps_the_old_vault_copies(
     await backup_job.auto_backup_database()
 
     text = pipeline["notified"][0][1]
-    assert "⚠️ Сховище паролів: копію не створено" in text
+    assert "⚠️ Сховище паролів: копію не вивантажено" in text
     assert [arg for step, arg in pipeline["calls"] if step == "prune"] == ["prometheya_db_backup_"]
-    assert list(Path("/tmp").glob(f"{backup_job.VAULT_BACKUP_NAME_PREFIX}*")) == []
+    assert (vault_dir / "vault_20261024-0220.full.enc").exists(), "the backend deletes nothing"

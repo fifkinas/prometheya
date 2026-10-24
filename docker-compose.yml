@@ -174,11 +174,13 @@ services:
       # here until its job is compressed, a failed one for a day more, and the
       # nightly dump does not carry it (docs/backups.md).
       - model_spool:/var/spool/prometheya/models
-      # The password vault's data («И-5a»), READ-ONLY: the nightly backup job
-      # copies `db.sqlite3` out of it with sqlite's online backup and seals it
-      # beside the dump (services/vault_backup.py, docs/backups.md). Nothing in
-      # the backend ever writes here; the vault is the only writer.
-      - vault_data:/vault-data:ro
+      # The password vault's SEALED copies («В-32»), read-only: the nightly
+      # backup job puts the newest on Drive beside the dump. NOT the vault's
+      # data -- read access to `vault_data` is the vault's server side (the
+      # login-signing key, the master-password hashes, the TOTP secrets), and
+      # the backend is the widest door on this box. Only `vault_backup` below
+      # mounts it; tests/test_check_compose.py fails if it comes back here.
+      - vault_backups:/vault-backups:ro
     environment:
       # Where to write when the serial probe finds nothing. Read ONCE, by the
       # migration that seeds `printers.device_fallback` (f5c1e8a3b0d7); after
@@ -457,6 +459,67 @@ services:
     networks:
       - prometeya-network
 
+  # The password vault's copy («В-32», docs/backups.md): the one container
+  # that reads the vault's data, and all it can do with it is seal it to the
+  # standby's PUBLIC key into `vault_backups` -- 02:20 every night, and on
+  # demand for the standby's bundle (serve.sh). The private key never comes
+  # near this box, so neither this container nor the backend can open a copy.
+  #
+  # The backend's image (python and `cryptography` are in it; the vault's own
+  # image is root with no AEAD tool and no python). No network at all, a
+  # read-only root with /tmp the one scratch place, uid 1000 -- the uid that
+  # reads the vault's 0644 files -- and exactly three mounts.
+  #
+  # Behind the profile `vault-backup`, which deploy.yml switches on only when
+  # the GitHub Variable VAULT_BACKUP_PUBLIC_KEY is set and it has written
+  # ./vault/backup.pub: no key, no sidecar, and the backend's minute pulse
+  # says so (heartbeat.vault_copy_check). `create_host_path: false`: a missing
+  # key file is an error at `up`, never a directory docker makes in its place.
+  #
+  # Start order only, not `condition: service_healthy` (the spec asked for
+  # it): with a health condition, the deploy's `docker compose up -d` fails
+  # the moment the vault is slow or unhealthy, and the step that rolls back is
+  # skipped with it -- model_worker's note above. The daemon copies at 02:20;
+  # a vault still starting at that minute is a logged miss, and the next pulse
+  # after 26 h says so.
+  vault_backup:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_BUILT_AT: ${APP_BUILT_AT:-}
+    container_name: prometheya_vault_backup
+    profiles: ["vault-backup"]
+    depends_on:
+      - vault
+    restart: unless-stopped
+    # Not the image's entrypoint: prestart.sh runs alembic, and only the
+    # backend does that. No env_file: nothing here needs a secret.
+    entrypoint: ["python"]
+    command: ["-m", "services.vault_backup", "--daemon"]
+    user: app
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    # The snapshot is held in memory (a vault is megabytes), the tar in /tmp.
+    mem_limit: 512m
+    volumes:
+      - vault_data:/vault-data:ro
+      - vault_backups:/vault-backups
+      - type: bind
+        source: ./vault/backup.pub
+        target: /run/vault_backup.pub
+        read_only: true
+        bind:
+          create_host_path: false
+
 networks:
   prometeya-network:
     driver: bridge
@@ -468,3 +531,5 @@ volumes:
   model_spool:
   # The vault's db.sqlite3, rsa_key*, config.json and attachments/.
   vault_data:
+  # The vault's sealed copies («В-32»): written by vault_backup, read by the backend.
+  vault_backups:

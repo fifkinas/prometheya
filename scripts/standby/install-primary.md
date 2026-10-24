@@ -10,6 +10,14 @@ Everything the standby's key can do is in `serve.sh`: five verbs, each one
 read-only — `dump`, `counts`, `bundle`, `image-ids`, `images`. Nothing it can
 say stops, changes or deletes anything on this server.
 
+**The password vault's part («В-32»).** `bundle` asks the `vault_backup`
+sidecar (`docker exec prometheya_vault_backup python -m services.vault_backup
+--seal-now --core`) for a copy sealed to the standby's public key and ships it
+with its meta; nothing on this server can open it. The sidecar runs only when
+the deploy had `VAULT_BACKUP_PUBLIC_KEY` (`install.md`, step 5b); without it
+the bundle simply goes without the vault. The backend no longer mounts the
+vault's data at all.
+
 ## 1. Check the user can do what serve.sh does
 
 As the plant user (the one the runner deploys with):

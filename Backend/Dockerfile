@@ -162,9 +162,12 @@ COPY . .
 # a named volume mounted over an existing directory starts with that
 # directory's owner: the `model_spool` volume then belongs to `app` from its
 # first mount, with no root-owned directory and no deploy step to chown it.
+# /vault-backups («В-32») the same way: the `vault_backups` volume the sidecar
+# writes and the backend reads starts as `app`'s.
 RUN chmod +x /app/prestart.sh \
     && install -d -o app -g app /app/logs \
-    && install -d -o app -g app /var/spool/prometheya/models
+    && install -d -o app -g app /var/spool/prometheya/models \
+    && install -d -o app -g app /vault-backups
 
 # The site's version (docs/ci.md, "The site's version"), last so a new number
 # rebuilds only these two thin layers. The deploy job passes both; a local build

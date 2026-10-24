@@ -69,6 +69,9 @@ MIN_FREE_MB=2048
 HEALTH_WAIT_SECONDS=300
 STANDBY_PING_URL=""
 STANDBY_CHAT_IDS=""
+# The private key the vault's copies are sealed to («В-32»): made on this box
+# by `python -m core.vault_seal keygen`, root 0600, never on the primary.
+VAULT_KEY_FILE="/etc/prometheya-standby/vault_backup.key"
 # The two judges run on the host's python: the backend image is the primary's.
 PYTHON="$(command -v python3 || command -v python || true)"
 # The override the rehearsal starts under: this box's, installed with the
@@ -519,39 +522,86 @@ restore_certificate() {
     rm -f "$STACK/certbot-etc.tar"
 }
 
-# The password vault («И-5a»): its copy back into this box's own volume, the
-# way the certificate goes. The volume is EMPTIED first: a db.sqlite3-wal left
-# from an earlier restore would be replayed over the restored database and
-# corrupt it -- the copy is a whole database and needs no log beside it.
-# Attachments are not in the bundle (serve.sh); a failover's vault has every
-# item and no attached files until the nightly Drive copy is restored.
+# The password vault («И-5a», «В-32»): its copy back into this box's own
+# volume, the way the certificate goes. The copy arrives SEALED to this box's
+# public key (vault-data.enc, beside vault-meta.json): it is held to its meta's
+# sha256 first, then opened with VAULT_KEY_FILE -- in a backend-image container
+# with no network and a read-only root, the key mounted read-only, the sealed
+# bytes on stdin and the tar on stdout; uid 0 inside, because the key is root's
+# 0600 and the rehearsal runs as the plant user.
 #
-# The copy is a tar the primary wrote, and root unpacks it into a volume: it
-# is listed by check_bundle.py --vault first (only Vaultwarden's own names,
-# regular files and directories, no link, no `..`, no special bit), and the
-# owners and modes in it are not kept. A refused copy stops the step before
-# the volume is touched -- the box's previous vault stays as it was.
+# The volume is EMPTIED first: a db.sqlite3-wal left from an earlier restore
+# would be replayed over the restored database and corrupt it -- the copy is a
+# whole database and needs no log beside it. Attachments are not in the
+# bundle (serve.sh); a failover's vault has every item and no attached files
+# until the nightly Drive copy is restored.
+#
+# The opened copy is a tar the primary wrote, and root unpacks it into a
+# volume: it is listed by check_bundle.py --vault first (only Vaultwarden's own
+# names, regular files and directories, no link, no `..`, no special bit), and
+# the owners and modes in it are not kept. Then its users and items are
+# counted with the host's sqlite3 and held to the meta -- the restore proof
+# the primary cannot give, since it cannot open its own copies. A refused copy
+# stops the step before the volume is touched -- the box's previous vault
+# stays as it was.
 restore_vault() {
-    if [ ! -f "$STACK/vault-data.tar" ]; then
+    local sealed="$STACK/vault-data.enc" meta="$STACK/vault-meta.json"
+    if [ ! -f "$sealed" ]; then
+        rm -f "$meta"
         log "  сховища паролів у пакеті немає — пропущено"
         return 0
     fi
     # Explicit returns throughout: failover.sh calls this under `||`, where
     # set -e is off, and a half-done restore must not go on to the next line.
+    local verdict="$RUN/vault.verdict" opened="$RUN/vault-data.tar"
+    local rebuilt="$RUN/vault-data.rebuilt.tar" status=0 counted
+    judge_python || return 1
+    if [ ! -f "$meta" ]; then
+        rm -f "$sealed"
+        echo "у пакеті є копія сховища паролів без опису — том не змінено" >&2
+        return 1
+    fi
+    "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault-sealed "$(hp "$sealed")" "$(hp "$meta")" \
+        > "$verdict" || status=$?
+    if [ "$status" != 0 ]; then
+        cat "$verdict" >&2
+        rm -f "$sealed" "$meta" "$verdict"
+        echo "копію сховища паролів відхилено (код $status) — том не змінено" >&2
+        return 1
+    fi
+    if [ ! -e "$VAULT_KEY_FILE" ]; then
+        rm -f "$sealed" "$meta" "$verdict"
+        echo "немає ключа копій сховища $VAULT_KEY_FILE (install.md, «Ключ копій сховища») — том не змінено" >&2
+        return 1
+    fi
+    docker run --rm -i --network none --read-only --user 0:0 \
+        -v "$VAULT_KEY_FILE:/run/vault_backup.key:ro" --entrypoint python "$BACKEND_IMAGE" \
+        -m core.vault_seal open - - --key /run/vault_backup.key < "$sealed" > "$opened" \
+        || status=$?
+    rm -f "$sealed"
+    if [ "$status" != 0 ]; then
+        rm -f "$opened" "$meta" "$verdict"
+        echo "копію сховища паролів не відкрито ключем $VAULT_KEY_FILE (код $status) — том не змінено" >&2
+        return 1
+    fi
     # The checker writes the copy AGAIN from the members it accepted, and only
     # that rebuilt file reaches the volume: the db image's tar never parses a
     # byte of the primary's archive (no parser differential).
-    local verdict="$RUN/vault.verdict" rebuilt="$RUN/vault-data.rebuilt.tar" status=0
-    judge_python || return 1
-    "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault "$(hp "$STACK/vault-data.tar")" \
+    "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault "$(hp "$opened")" \
         "$(hp "$rebuilt")" > "$verdict" || status=$?
-    rm -f "$STACK/vault-data.tar"
+    rm -f "$opened"
+    if [ "$status" = 0 ]; then
+        "$PYTHON" "$(hp "$HERE/check_bundle.py")" --vault-counts "$(hp "$rebuilt")" \
+            "$(hp "$meta")" > "$verdict" || status=$?
+    fi
+    rm -f "$meta"
     if [ "$status" != 0 ]; then
         cat "$verdict" >&2
         rm -f "$rebuilt" "$verdict"
         echo "копію сховища паролів відхилено (код $status) — том не змінено" >&2
         return 1
     fi
+    counted="$(cat "$verdict")"
     rm -f "$verdict"
     local volume="${PROJECT}_vault_data" db_image
     db_image="$(compose_base config --images db)" || return 1
@@ -564,6 +614,7 @@ restore_vault() {
     docker run --rm -i --network none -v "$volume:/v" --entrypoint tar "$db_image" \
         -x -o --no-same-permissions -C /v -f - < "$rebuilt" || { rm -f "$rebuilt"; return 1; }
     rm -f "$rebuilt"
+    log "  $counted"
     log "  сховище паролів відновлено в том $volume"
 }
 

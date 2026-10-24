@@ -114,7 +114,14 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
         },
         "volumes": {
             name: {"name": f"prometheya_{name}"}
-            for name in ("pgdata", "certbot-etc", "certbot-web", "model_spool", "vault_data")
+            for name in (
+                "pgdata",
+                "certbot-etc",
+                "certbot-web",
+                "model_spool",
+                "vault_data",
+                "vault_backups",
+            )
         },
         "services": {
             "db": {
@@ -164,10 +171,50 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                     },
                     {
                         "type": "volume",
+                        "source": "vault_backups",
+                        "target": "/vault-backups",
+                        "read_only": True,
+                        "volume": {},
+                    },
+                ],
+            },
+            # The vault's copy («В-32»): no network, a read-only root, three mounts.
+            "vault_backup": {
+                "profiles": ["vault-backup"],
+                "build": {"context": str(backend_dir)},
+                "container_name": "prometheya_vault_backup",
+                "cap_drop": ["ALL"],
+                "command": ["-m", "services.vault_backup", "--daemon"],
+                "depends_on": {"vault": started},
+                "entrypoint": ["python"],
+                "mem_limit": "512m",
+                "network_mode": "none",
+                "pids_limit": 64,
+                "read_only": True,
+                "restart": "unless-stopped",
+                "security_opt": ["no-new-privileges:true"],
+                "tmpfs": ["/tmp"],
+                "user": "app",
+                "volumes": [
+                    {
+                        "type": "volume",
                         "source": "vault_data",
                         "target": "/vault-data",
                         "read_only": True,
                         "volume": {},
+                    },
+                    {
+                        "type": "volume",
+                        "source": "vault_backups",
+                        "target": "/vault-backups",
+                        "volume": {},
+                    },
+                    {
+                        "type": "bind",
+                        "source": str(stack / "vault" / "backup.pub"),
+                        "target": "/run/vault_backup.pub",
+                        "read_only": True,
+                        "bind": {"create_host_path": False},
                     },
                 ],
             },
@@ -702,10 +749,38 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
     assert [(m["type"], m["source"], m["target"]) for m in vault["volumes"]] == [
         ("volume", "vault_data", "/data")
     ]
-    backend_vault = [
-        m for m in config["services"]["backend"]["volumes"] if m.get("source") == "vault_data"
+    # «В-32»: the backend never mounts the vault's data -- read access to it is
+    # the vault's server side. It reads the sealed copies, read-only.
+    backend_mounts = config["services"]["backend"]["volumes"]
+    assert [m for m in backend_mounts if m.get("source") == "vault_data"] == [], (
+        "the vault's data is back in the backend: only vault_backup may mount it"
+    )
+    assert [
+        (m["target"], m.get("read_only"))
+        for m in backend_mounts
+        if m.get("source") == "vault_backups"
+    ] == [("/vault-backups", True)]
+    readers = sorted(
+        name
+        for name, service in config["services"].items()
+        if any(m.get("source") == "vault_data" for m in service.get("volumes", []))
+    )
+    assert readers == ["vault", "vault_backup"]
+    sidecar = config["services"]["vault_backup"]
+    assert sidecar["network_mode"] == "none"
+    assert sidecar["read_only"] is True
+    assert sidecar["user"] == "app"
+    assert "env_file" not in sidecar and "ports" not in sidecar and "networks" not in sidecar
+    assert sidecar["profiles"] == ["vault-backup"]
+    assert [
+        (m["type"], Path(m["source"]).name, m["target"], m.get("read_only", False))
+        for m in sidecar["volumes"]
+    ] == [
+        ("volume", "vault_data", "/vault-data", True),
+        ("volume", "vault_backups", "/vault-backups", False),
+        ("bind", "backup.pub", "/run/vault_backup.pub", True),
     ]
-    assert [(m["target"], m.get("read_only")) for m in backend_vault] == [("/vault-data", True)]
+    assert sidecar["volumes"][2]["bind"] == {"create_host_path": False}
     refusals = check_compose.judge(
         config, stack=str(stack), allow_sources=ALLOWED, quarantine=quarantine
     )
@@ -737,11 +812,19 @@ GOOD: list[Member] = [
     ("./scripts", DIR, b"", 0o755),
     ("./scripts/db_roles.sql", FILE, b"SELECT 1;\n", 0o644),
     ("./STANDBY_PROJECT", FILE, b"prometheya\n", 0o644),
-    # The password vault («И-5a»): its env_file and its data without attachments.
+    # The password vault («И-5a»): its env_file, and its data without
+    # attachments SEALED to the standby's key, with its meta («В-32»).
     ("./vault", DIR, b"", 0o755),
     ("./vault/.env", FILE, b"ADMIN_TOKEN=''\n", 0o600),
-    ("./vault-data.tar", FILE, b"", 0o644),
+    ("./vault-data.enc", FILE, b"", 0o644),
+    ("./vault-meta.json", FILE, b"{}", 0o644),
 ]
+
+
+def test_an_unsealed_vault_copy_in_the_bundle_is_refused(tmp_path: Path):
+    """«В-32»: the bundle carries the vault only sealed; the old tar is a stranger now."""
+    bundle = _tar(tmp_path / "b.tar", [*GOOD, ("./vault-data.tar", FILE, b"", 0o644)])
+    assert check_bundle.check(str(bundle)) == ["./vault-data.tar — такого файла пакет не містить"]
 
 
 def _tar(path: Path, members: list[Member], links: dict[str, str] | None = None) -> Path:
@@ -1086,3 +1169,103 @@ def test_the_rebuilt_copy_keeps_the_members_and_none_of_their_headers(tmp_path: 
     assert check_bundle.check_vault(str(rebuilt)) == []
     if os.name == "posix":
         assert rebuilt.stat().st_mode & 0o777 == 0o600
+
+
+# --- check_bundle.py --vault-sealed / --vault-counts («В-32») ----------------
+
+
+def _meta(path: Path, sealed: bytes, *, users: int = 1, items: int = 2) -> Path:
+    import hashlib
+
+    meta = {
+        "stamp": "20261024-110509",
+        "sealed_at": "2026-10-24T11:05:09+03:00",
+        "users": users,
+        "items": items,
+        "copies": {"core": {"file": "x.core.enc", "sha256": hashlib.sha256(sealed).hexdigest()}},
+    }
+    path.write_text(json.dumps(meta), encoding="utf-8")
+    return path
+
+
+def test_a_sealed_copy_that_matches_its_meta_passes(tmp_path: Path):
+    sealed = tmp_path / "vault-data.enc"
+    sealed.write_bytes(b"PRMVLT1\nsealed")
+    meta = _meta(tmp_path / "vault-meta.json", sealed.read_bytes())
+    assert check_bundle.check_vault_sealed(str(sealed), str(meta)) == []
+    done = _run("check_bundle.py", "--vault-sealed", str(sealed), str(meta))
+    assert (done.returncode, done.stdout) == (0, b"")
+
+
+@pytest.mark.parametrize(
+    ("meta_text", "refusal"),
+    [
+        ("not json", "опис копії не прочитано"),
+        ('{"users": 1, "items": 2}', "немає sha256"),
+        (
+            '{"copies": {"core": {"sha256": "' + "0" * 64 + '"}}}',
+            "немає кількостей",
+        ),
+    ],
+    ids=["junk", "no-sha", "no-counts"],
+)
+def test_a_meta_that_says_too_little_is_refused(tmp_path: Path, meta_text: str, refusal: str):
+    sealed = tmp_path / "vault-data.enc"
+    sealed.write_bytes(b"x")
+    meta = tmp_path / "vault-meta.json"
+    meta.write_text(meta_text, encoding="utf-8")
+    refusals = check_bundle.check_vault_sealed(str(sealed), str(meta))
+    assert len(refusals) == 1 and refusal in refusals[0]
+
+
+def test_a_sealed_copy_that_differs_from_its_meta_is_refused(tmp_path: Path):
+    sealed = tmp_path / "vault-data.enc"
+    sealed.write_bytes(b"swapped")
+    meta = _meta(tmp_path / "vault-meta.json", b"original")
+    assert check_bundle.check_vault_sealed(str(sealed), str(meta)) == [
+        "сховище паролів: запечатана копія не збігається зі своїм описом (sha256)"
+    ]
+    done = _run("check_bundle.py", "--vault-sealed", str(sealed), str(meta))
+    assert done.returncode == 1
+
+
+def _vault_db_tar(tmp_path: Path, *, users: int, items: int, wal: bool = True) -> Path:
+    import sqlite3
+
+    db = tmp_path / "vault.sqlite3"
+    connection = sqlite3.connect(db)
+    if wal:
+        connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE users (uuid TEXT)")
+    connection.execute("CREATE TABLE ciphers (uuid TEXT)")
+    connection.executemany("INSERT INTO users VALUES (?)", [(f"u{n}",) for n in range(users)])
+    connection.executemany("INSERT INTO ciphers VALUES (?)", [(f"c{n}",) for n in range(items)])
+    connection.commit()
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    connection.close()
+    data = db.read_bytes()
+    if wal:
+        assert data[18:20] == b"\x02\x02"
+    return _tar(tmp_path / "rebuilt.tar", [("db.sqlite3", FILE, data, 0o644)])
+
+
+def test_the_rebuilt_copy_s_counts_match_the_meta(tmp_path: Path):
+    rebuilt = _vault_db_tar(tmp_path, users=3, items=5)
+    meta = _meta(tmp_path / "vault-meta.json", b"", users=3, items=5)
+    refusals, line = check_bundle.vault_counts(str(rebuilt), str(meta))
+    assert refusals == []
+    assert line == "сховище паролів: користувачів 3, записів 5 — як в описі копії"
+    done = _run("check_bundle.py", "--vault-counts", str(rebuilt), str(meta))
+    assert done.returncode == 0
+    assert done.stdout.decode("utf-8").strip() == line
+
+
+def test_a_rebuilt_copy_that_lost_rows_is_refused(tmp_path: Path):
+    rebuilt = _vault_db_tar(tmp_path, users=3, items=4)
+    meta = _meta(tmp_path / "vault-meta.json", b"", users=3, items=5)
+    refusals, _ = check_bundle.vault_counts(str(rebuilt), str(meta))
+    assert refusals == [
+        "сховище паролів: після відкриття користувачів 3, записів 4 — а в описі копії 3 і 5"
+    ]
+    done = _run("check_bundle.py", "--vault-counts", str(rebuilt), str(meta))
+    assert done.returncode == 1
