@@ -411,7 +411,7 @@ asks for:
 |---|---|---|
 | STATION (`station_gate`) | factory LAN, then a kiosk cookie that still authorises | every `/station/{code}…` route, the station's reads |
 | BIND (`bind_gate`) | factory LAN, then a signed-in worker | the phone's `/workplace/{code}`, `/bind`, `/release`, the `my-table` family |
-| LAN only (`station_lan_gate`, «О-4c») | factory LAN, **no credential**; 60 in ten minutes per address on top of the per-page `pc_beat` class, and a page's line is rewritten only from the address that wrote it | `POST /station/pc-beat` alone |
+| LAN only (`station_lan_gate`, «О-4c») | factory LAN, **no credential**; 60 in ten minutes per address on top of the per-page `pc_beat` class, and a page's line is rewritten only from the address that wrote it. A page id is 128 random bits, seen only on «Пристрої» by those who hold the right to move pages anyway — so an id read there adds no power, which is why the line is bound to its address rather than to a secret on the page (first-writer-wins squatting is an accepted residual risk, Fable 24.10.2026) | `POST /station/pc-beat` alone |
 
 **Why the last row is safe without a cookie.** It is the beat of a PC page that
 knows no table yet (`docs/stations.md`, «The first seat from «Пристрої»»), and
