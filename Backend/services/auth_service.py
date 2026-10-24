@@ -617,6 +617,7 @@ async def process_login(
             worker.full_name,
             today_prints,
             await print_role_of(db, worker.specialization),
+            is_hidden=worker.is_hidden,
         ):
             raise HTTPException(status_code=409, detail=TABLET_GONE)
 

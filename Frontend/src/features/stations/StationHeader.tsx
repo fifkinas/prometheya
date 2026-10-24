@@ -1,7 +1,6 @@
 import { useState } from 'react';
 
 import type { StationView } from '@/api/production.api';
-import { productionKeys } from '@/api/queryKeys';
 import { Avatar, Button, ConnectionBadge } from '@/components/ui';
 import { clockLines } from '@/features/production/normClock';
 import { printerLine } from '@/features/production/printerLine';
@@ -9,7 +8,6 @@ import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
 import { PlanLine } from '@/features/workplace/PlanLine';
 import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal';
-import { useStationChannel } from '@/hooks/useStationChannel';
 
 import { StationCabinet } from './StationCabinet';
 import { useBadgeSeat } from './useBadgeSeat';
@@ -18,6 +16,8 @@ import { stationBeatKind, useStationBeat } from './useStationBeat';
 interface StationHeaderProps {
     code: string;
     view: StationView;
+    /** The station's `/ws` channel holds its topic (opened by StationApp, «СК-9a»). */
+    isLive: boolean;
     /** State of the station query itself, for the badge: a failed poll is «Немає зв'язку». */
     isError: boolean;
     updatedAt: number | undefined;
@@ -35,12 +35,13 @@ interface StationHeaderProps {
  * worker, and a station holds nothing but the kiosk cookie: every face would
  * be a 401 and then the initials anyway, one failed request per repaint.
  */
-export default function StationHeader({ code, view, isError, updatedAt }: StationHeaderProps) {
-    // Opened here, once the station is unlocked: the server reads the kiosk
-    // cookie from the socket's handshake, so a socket opened on the lock
-    // screen would stay refused after the password went in.
-    const isLive = useStationChannel(`station:${code}`, [productionKeys.station(code)], true);
-
+export default function StationHeader({
+    code,
+    view,
+    isLive,
+    isError,
+    updatedAt,
+}: StationHeaderProps) {
     const kind = stationKindLabel(view.workplace.station_kind);
     const bound = view.binding;
     // «З-5b»: the way in for a person whose phone is in a locker. Offered

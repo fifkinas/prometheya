@@ -31,18 +31,44 @@ function reconnectDelay(): number {
     return Math.round(RECONNECT_BASE_MS + (Math.random() * 2 - 1) * RECONNECT_JITTER_MS);
 }
 
-interface ChannelMessage {
+export interface ChannelMessage {
     type?: string;
     topic?: unknown;
+    [field: string]: unknown;
+}
+
+/** Sends one frame on the channel's socket as it is right now. */
+export type ChannelSend = (payload: Record<string, unknown>) => void;
+
+/**
+ * A second passenger on the same socket («СК-9a»: the station's login code).
+ *
+ * The channel keeps its own four frame types and hands every other one here,
+ * so a sibling hook can speak its own protocol without a second connection
+ * per station. `send` arrives with `onOpen` — on every open, so a reconnect is
+ * a fresh start for the passenger too — and is dead after `onClose`.
+ */
+export interface ChannelListener {
+    onOpen?: (send: ChannelSend) => void;
+    onMessage?: (message: ChannelMessage) => void;
+    onClose?: () => void;
 }
 
 export function useStationChannel(
     topic: string,
     keys: readonly QueryKey[],
     enabled: boolean,
+    listener?: ChannelListener,
 ): boolean {
     const queryClient = useQueryClient();
     const [isLive, setIsLive] = useState(false);
+
+    // Latest-ref, for the reason `keysRef` gives: a listener rebuilt on every
+    // render must not reopen the connection.
+    const listenerRef = useRef(listener);
+    useEffect(() => {
+        listenerRef.current = listener;
+    }, [listener]);
 
     // The keys are only read inside the socket callback, so they are kept out
     // of the effect below: a caller passing a fresh array literal on every
@@ -68,12 +94,20 @@ export function useStationChannel(
 
             const current = new WebSocket(WS_URL);
             socket = current;
+            // Per socket, for the passenger's `send` below.
+            let isOpen = false;
 
             current.onopen = () => {
                 if (closedByUs) return;
                 // Sent on every open, so a reconnect subscribes again: the
                 // server's subscription lived on the socket that died.
                 current.send(JSON.stringify({ action: 'subscribe', topic }));
+                isOpen = true;
+                // Bound to THIS socket: after a reconnect the old one's send
+                // goes nowhere instead of into a connection that is gone.
+                listenerRef.current?.onOpen?.((payload) => {
+                    if (isOpen && !closedByUs) current.send(JSON.stringify(payload));
+                });
             };
 
             current.onmessage = (event) => {
@@ -103,11 +137,16 @@ export function useStationChannel(
                             void queryClient.invalidateQueries({ queryKey });
                         }
                         break;
+                    default:
+                        // Not the channel's: the passenger's, or nobody's.
+                        listenerRef.current?.onMessage?.(message);
                 }
             };
 
             current.onclose = () => {
+                isOpen = false;
                 if (closedByUs) return;
+                listenerRef.current?.onClose?.();
                 setIsLive(false);
                 reconnectTimer = setTimeout(connect, reconnectDelay());
             };

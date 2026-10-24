@@ -473,6 +473,19 @@ class ConnectionManager:
             return None
         return session, websocket
 
+    def screen_kind(self, websocket: WebSocket) -> str:
+        """`station:<code>` for a socket a station page holds, `tablet` otherwise.
+
+        The station's own topic is the tell, and reading it costs a dictionary
+        lookup: a station page subscribes to `station:<code>` on the very
+        socket that draws its login code, and the wall kiosk subscribes to
+        nothing. Sorted only so that a socket holding two (no screen of ours
+        does) names the same one every time.
+        """
+        held = self.topics_by_socket.get(websocket, set())
+        stations = sorted(topic for topic in held if topic.startswith("station:"))
+        return stations[0] if stations else "tablet"
+
     async def spend_without_unlock(self, session_id: str) -> bool:
         """Spend a code at a live tablet and leave the tablet locked («Х-4b», 09.10.2026).
 
@@ -491,6 +504,8 @@ class ConnectionManager:
         worker_full_name: str,
         today_prints: dict | None = None,
         print_role: str | None = None,
+        *,
+        is_hidden: bool | None = False,
     ) -> bool:
         """
         Unlocks the tablet and burns the QR session.
@@ -500,11 +515,21 @@ class ConnectionManager:
         an error. The socket is looked up at THIS moment through the tablet id,
         not remembered from when the code was drawn, so a tablet that dropped and
         came back still receives its unlock.
+
+        «СК-9a» (24.10.2026): the code is drawn on the station page as well as
+        on the wall kiosk, and a station is a hall screen anybody walking past
+        reads. A hidden worker's name is therefore never sent, to either: the
+        screen says «Вхід виконано» without it. One rule for both screens is
+        simpler than a rule that has to ask which screen it is.
         """
         found = await self._spend_at_a_live_tablet(session_id)
         if found is None:
             return False
         _, websocket = found
+
+        # Which kind of screen showed the code — the proof «СК-9b» waits for:
+        # one real login from a station before the wall kiosk may go.
+        logger.info("[WS] QR login: worker %s on %s", worker_id, self.screen_kind(websocket))
 
         # The print grant is issued together with the unlock: the QR session itself is
         # burnt at that moment, so binding the print to it would not be possible.
@@ -515,7 +540,7 @@ class ConnectionManager:
                 {
                     "type": "auth_success",
                     "worker_id": worker_id,
-                    "worker_full_name": worker_full_name,
+                    "worker_full_name": "" if is_hidden else worker_full_name,
                     "today_prints": today_prints or {},
                     "print_token": print_token,
                     # Which sticker series this person's post suggests, so the

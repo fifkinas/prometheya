@@ -17,6 +17,15 @@ Either way the backend looks up **the tablet** in `ConnectionManager.tablet_to_w
 
 Label printing itself also goes over the same socket (`{action:'print'}`), not over HTTP.
 
+### The station page is a kiosk too («СК-9a», 24.10.2026)
+
+Every phone login spends a live QR session (`require_qr_session`), and until «СК-9a» the wall kiosk `/tablet` was the only screen that asked for one — retiring it would have ended phone logins. The station page `/station/<code>` now draws the same code: a «Вхід з телефону» card on every station screen (`features/stations/StationLoginQrCard.tsx`), the kiosk's exact string `${location.protocol}//${location.host}/?session=<sid>`, so the phone side (`UnifiedLogin`, `/auth/check`, `/auth/login`) did not change at all.
+
+- **No new endpoint, no new Redis shape.** The station already holds a `/ws` under its kiosk cookie (opened in `StationApp`'s unlocked screen, subscribed to `station:<code>`), and the server issues a code on any socket with a valid kiosk cookie on the factory LAN. `useStationLoginQr` rides that socket as a passenger of `useStationChannel` (the channel's optional fourth argument: `onOpen(send)`, `onMessage`, `onClose` — the channel keeps its own four frame types and hands the rest on). It sends `get_qr` on every open (a reconnect included), every `QR_REFRESH_MS` (90 s, one constant shared with the kiosk; invariant 25 against `QR_SESSION_TTL` 300 s), and at once after `auth_success`, because that code was spent.
+- **The limits are the kiosk's.** One station = one kiosk `tid` = at most `MAX_SESSIONS_PER_TABLET` (5) live codes; the LAN gate and the kiosk-cookie gate on `get_qr` stay. A refused kiosk answers `kiosk_locked`; the card hides and the page refetches its station, whose 401 puts the lock card on screen.
+- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then says only «Вхід виконано — тепер відскануйте код стола». The rule holds for the kiosk too: one rule is simpler than a rule that asks which screen it is.
+- **The log names the screen.** `send_auth_success` writes `[WS] QR login: worker <payroll> on station:<code>` — or `on tablet` — read from the socket's own topics (`ConnectionManager.screen_kind`). It is the proof «СК-9b» waits for: one real station login in the plant's log before `/tablet` may go. A log line, not a journal row: container logs do not survive a redeploy, so it is read before the next main push.
+
 ## One door: `/auth/identify`
 
 There used to be three, and the person had to know which was theirs before they had said anything: the QR screen, a «Вхід для керівництва» button beside it, and a plaque telling everybody else to find a foreman. Somebody promoted overnight met all three and could act on none. One field now — phone or email — and the server decides (owner's decision, 21.08.2026).

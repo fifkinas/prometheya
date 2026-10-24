@@ -14,6 +14,8 @@ test's rolled-back database transaction.
 
 import inspect
 import json
+import logging
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -539,3 +541,104 @@ async def test_print_with_a_real_grant_logs_and_queues_the_labels(wired, db, mak
     res = await db.execute(select(PrintLog).where(PrintLog.worker_id == worker.id))
     log = res.scalar_one()
     assert job["log_id"] == log.id
+
+
+# ---------------------------------------------------------------------------
+# The station page draws the login code too («СК-9a», 24.10.2026)
+#
+# The wall kiosk was the only screen that asked for a QR session, so retiring
+# it would have ended phone logins. The station page holds a /ws under the same
+# kiosk cookie, subscribed to its `station:<code>`, and asks for the code on
+# that very socket — no new endpoint, no new Redis shape.
+# ---------------------------------------------------------------------------
+
+
+def _phone() -> str:
+    return f"+38050{uuid.uuid4().int % 10_000_000:07d}"
+
+
+async def _station_login(client, make_worker, monkeypatch, **worker_fields):
+    """A station socket draws a code; a phone signs in with it mid-connection.
+
+    Returns the frames the station received and the login's answer.
+    """
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    phone = _phone()
+    await make_worker("worker", phone=phone, **worker_fields)
+    answers = []
+
+    async def phone_signs_in():
+        [code] = [m["session_id"] for m in ws.sent if m["type"] == "new_qr"]
+        answers.append(
+            await client.post(
+                "/api/v1/auth/login", json={"session_id": code, "contact_info": phone}
+            )
+        )
+
+    ws = _ScriptedSocket(
+        [
+            '{"action": "subscribe", "topic": "station:weld_1"}',
+            '{"action": "get_qr"}',
+            phone_signs_in,
+        ],
+        cookies={"kiosk_token": create_kiosk_token()},
+    )
+    await websocket_endpoint(ws)
+    return ws.sent, answers[0]
+
+
+async def test_a_station_socket_draws_a_code_a_phone_can_sign_in_with(
+    wired, client, make_worker, monkeypatch
+):
+    sent, answer = await _station_login(
+        client, make_worker, monkeypatch, full_name="Зварник Станційний"
+    )
+
+    assert answer.status_code == 200, answer.text
+    assert [m["type"] for m in sent] == ["subscribed", "new_qr", "auth_success"]
+    assert sent[-1]["worker_full_name"] == "Зварник Станційний"
+
+
+async def test_a_hidden_worker_is_signed_in_without_a_name_on_the_hall_screen(
+    wired, client, make_worker, monkeypatch
+):
+    sent, answer = await _station_login(
+        client, make_worker, monkeypatch, full_name="Прихований Тестовий", is_hidden=True
+    )
+
+    assert answer.status_code == 200, answer.text
+    assert sent[-1]["type"] == "auth_success"
+    assert sent[-1]["worker_full_name"] == ""
+
+
+async def test_the_log_names_the_station_that_showed_the_code(
+    wired, client, make_worker, monkeypatch, caplog
+):
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+        await _station_login(client, make_worker, monkeypatch)
+
+    [line] = [r.getMessage() for r in caplog.records if "QR login" in r.getMessage()]
+    assert line.endswith("on station:weld_1")
+
+
+async def test_the_wall_kiosk_is_logged_as_a_tablet(
+    wired, client, make_worker, monkeypatch, caplog
+):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    phone = _phone()
+    await make_worker("worker", phone=phone)
+
+    async def phone_signs_in():
+        code = ws.sent[-1]["session_id"]
+        await client.post("/api/v1/auth/login", json={"session_id": code, "contact_info": phone})
+
+    ws = _ScriptedSocket(
+        ['{"action": "get_qr"}', phone_signs_in],
+        cookies={"kiosk_token": create_kiosk_token()},
+    )
+    with caplog.at_level(logging.INFO, logger="prometheya"):
+        await websocket_endpoint(ws)
+
+    assert [m["type"] for m in ws.sent] == ["new_qr", "auth_success"]
+    [line] = [r.getMessage() for r in caplog.records if "QR login" in r.getMessage()]
+    assert line.endswith("on tablet")

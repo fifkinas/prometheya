@@ -448,7 +448,8 @@
 }
 
 /* Kiosk QR ring: drains over the QR reissue interval. Duration must equal
-   QR_REFRESH_MS in useKioskSocket.ts (90 s) — change both or neither. */
+   QR_REFRESH_MS in hooks/useStationLoginQr.ts (90 s; the session TTL is
+   300 s) — change both or neither. */
 @keyframes qr-ring-drain {
   from { stroke-dashoffset: 0; }
   to { stroke-dashoffset: 301.6; }

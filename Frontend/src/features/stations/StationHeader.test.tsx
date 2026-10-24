@@ -14,8 +14,6 @@ import { makeQueryClient, makeStationView } from './stationFixtures';
 // The tone itself is scanSound's own test's business; here it is counted.
 vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 
-// The socket is useStationChannel's own test's business; here it never opens.
-vi.mock('@/hooks/useStationChannel', () => ({ useStationChannel: () => false }));
 // The beat is useStationBeat's own test's business; here it never leaves.
 vi.mock('./useStationBeat', () => ({ useStationBeat: () => {}, stationBeatKind: () => 'pc' }));
 vi.mock('@/api/authService', () => ({
@@ -26,13 +24,25 @@ function renderHeader(view: StationView) {
     const client = makeQueryClient();
     const utils = render(
         <QueryClientProvider client={client}>
-            <StationHeader code="weld_1" view={view} isError={false} updatedAt={undefined} />
+            <StationHeader
+                code="weld_1"
+                view={view}
+                isLive={false}
+                isError={false}
+                updatedAt={undefined}
+            />
         </QueryClientProvider>,
     );
     const rerenderWith = (next: StationView) =>
         utils.rerender(
             <QueryClientProvider client={client}>
-                <StationHeader code="weld_1" view={next} isError={false} updatedAt={undefined} />
+                <StationHeader
+                    code="weld_1"
+                    view={next}
+                    isLive={false}
+                    isError={false}
+                    updatedAt={undefined}
+                />
             </QueryClientProvider>,
         );
     return { ...utils, rerenderWith };

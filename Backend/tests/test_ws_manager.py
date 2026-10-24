@@ -117,6 +117,34 @@ async def test_the_unlock_finds_the_tablet_on_whatever_socket_it_is_on_now(manag
     assert before.sent == [], "the old socket is gone; nothing may be written to it"
 
 
+async def test_a_station_socket_is_named_by_its_station_topic(manager):
+    """«СК-9a»: the login is logged with the kind of screen that showed the code."""
+    station, kiosk = FakeWS(), FakeWS()
+    await register(manager, station, tablet_id=a_wall())
+    await register(manager, kiosk, tablet_id=a_wall())
+    manager.subscribe_topic(station, "production")
+    manager.subscribe_topic(station, "station:weld_1")
+
+    assert manager.screen_kind(station) == "station:weld_1"
+    assert manager.screen_kind(kiosk) == "tablet"
+
+
+async def test_a_hidden_workers_unlock_carries_no_name(manager):
+    """The station page is a hall screen; a hidden worker's name stays off it."""
+    wall = a_wall()
+    ws = FakeWS()
+    await register(manager, ws, tablet_id=wall)
+    hidden = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
+    seen = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
+
+    assert await manager.send_auth_success(
+        hidden.session_id, "007", "Робітник Тест", is_hidden=True
+    )
+    assert await manager.send_auth_success(seen.session_id, "008", "Робітник Тест")
+
+    assert [m["worker_full_name"] for m in ws.sent] == ["", "Робітник Тест"]
+
+
 async def test_a_code_unlocks_once_and_once_only(manager):
     wall = a_wall()
     ws = FakeWS()

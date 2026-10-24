@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { QR_REFRESH_MS } from '@/hooks/useStationLoginQr';
 import type { ServerMessage, AppStep } from '../types';
 
 const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 const WS_URL = `${wsProtocol}//${location.host}/ws`;
 
-// Refresh the QR noticeably before it expires on the server
-// (QR_SESSION_TTL = 120 s), leaving room for the network and reconnects.
-const QR_REFRESH_MS = 90_000;
+// QR_REFRESH_MS (90 s) refreshes the QR noticeably before it expires on the
+// server (QR_SESSION_TTL = 300 s), leaving room for the network and
+// reconnects. One constant for the kiosk and the station page («СК-9a»).
 
 export interface KioskSocketHandlers {
     onAuthSuccess: (data: Extract<ServerMessage, { type: 'auth_success' }>) => void;
@@ -129,7 +130,7 @@ export function useKioskSocket(currentStep: AppStep, handlers: KioskSocketHandle
     }, [scheduleReset]);
 
     // Reissuing the QR code on a timer.
-    // On the server the session is single-use and lives for QR_SESSION_TTL (120 s by
+    // On the server the session is single-use and lives for QR_SESSION_TTL (300 s by
     // default), so the code on screen has to be refreshed EARLY. Otherwise the tablet
     // would display an already-invalid QR for hours, and a worker would be turned
     // away instead of signed in (invariant 25: QR_REFRESH_MS stays under the TTL).

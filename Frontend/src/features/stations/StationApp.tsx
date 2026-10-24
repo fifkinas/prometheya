@@ -9,12 +9,15 @@ import { ApiError } from '@/api/client';
 import { productionApi, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Button } from '@/components/ui';
+import { useStationChannel } from '@/hooks/useStationChannel';
+import { useStationLoginQr } from '@/hooks/useStationLoginQr';
 import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import { stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { readHomedCode } from './stationHoming';
 import StationInstructions from './StationInstructions';
+import StationLoginQrCard from './StationLoginQrCard';
 import {
     STATE_SCREEN,
     STATE_TEXT,
@@ -144,22 +147,12 @@ export default function StationApp() {
         // the header says «Немає зв'язку», and a station that blanked itself
         // on every network blip would stop the table for nothing.
         content = (
-            <>
-                <StationHeader
-                    code={code}
-                    view={station.data}
-                    isError={station.isError}
-                    updatedAt={station.dataUpdatedAt}
-                />
-                <div className={STATION_BODY}>
-                    <div className={STATION_WORK}>
-                        <StationWork code={code} view={station.data} />
-                    </div>
-                    {/* «З-11»: the instructions for the current article and
-                        this table's trade, beside the work area. */}
-                    <StationInstructions code={code} view={station.data} />
-                </div>
-            </>
+            <StationScreen
+                code={code}
+                view={station.data}
+                isError={station.isError}
+                updatedAt={station.dataUpdatedAt}
+            />
         );
     } else if (error) {
         // No answer at all and nothing to show: the backend is still booting
@@ -192,6 +185,62 @@ export default function StationApp() {
             <HomingNotice homing={homing} />
             {content}
         </div>
+    );
+}
+
+interface StationScreenProps {
+    code: string;
+    view: StationView;
+    isError: boolean;
+    updatedAt: number | undefined;
+}
+
+/**
+ * The unlocked station: the header, the work, and the phone-login card.
+ *
+ * The `/ws` is opened here, once the station is unlocked: the server reads
+ * the kiosk cookie from the socket's handshake, so a socket opened on the lock
+ * screen would stay refused after the password went in. One socket carries
+ * both the table's change signal and its login code («СК-9a»).
+ */
+function StationScreen({ code, view, isError, updatedAt }: StationScreenProps) {
+    const queryClient = useQueryClient();
+    // A refused kiosk refuses the station's own GET as well: asking it again
+    // turns the screen into the lock card that says why.
+    const loginQr = useStationLoginQr(() => {
+        void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) });
+    });
+    const isLive = useStationChannel(
+        `station:${code}`,
+        [productionKeys.station(code)],
+        true,
+        loginQr.listener,
+    );
+
+    return (
+        <>
+            <StationHeader
+                code={code}
+                view={view}
+                isLive={isLive}
+                isError={isError}
+                updatedAt={updatedAt}
+            />
+            <div className={STATION_BODY}>
+                <div className={STATION_WORK}>
+                    <StationWork code={code} view={view} />
+                </div>
+                {/* «З-11»: the instructions for the current article and
+                    this table's trade, beside the work area. */}
+                <StationInstructions code={code} view={view} />
+            </div>
+            {/* In the flow rather than fixed over the page: a corner overlay
+                would sit on whatever the work area draws there — the testing
+                bench's verdict buttons, a long instruction. */}
+            <div className="flex justify-end">
+                <StationLoginQrCard qr={loginQr} />
+            </div>
+        </>
     );
 }
 

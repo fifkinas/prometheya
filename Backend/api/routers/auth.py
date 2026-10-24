@@ -797,6 +797,7 @@ async def check_session(
                     worker.full_name,
                     today_prints,
                     await print_role_of(db, worker.specialization),
+                    is_hidden=worker.is_hidden,
                 )
             except Exception as e:
                 logger.warning(f"WS Error: {e}")

@@ -256,4 +256,35 @@ describe('useStationChannel', () => {
         expect(socket.closed).toBe(true);
         expect(FakeSocket.instances).toHaveLength(1);
     });
+
+    it('hands a passenger the frames it does not handle, and a send bound to the socket', () => {
+        // «СК-9a»: the station's login code rides this socket.
+        const seen: unknown[] = [];
+        let send: ((payload: Record<string, unknown>) => void) | undefined;
+        const onClose = vi.fn();
+        renderHook(
+            () =>
+                useStationChannel(STATION, KEYS, true, {
+                    onOpen: (s) => (send = s),
+                    onMessage: (message) => seen.push(message),
+                    onClose,
+                }),
+            { wrapper: wrapper(queryClient) },
+        );
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+
+        socket.receive({ type: 'ping' });
+        socket.receive({ type: 'subscribed', topic: STATION });
+        socket.receive({ type: 'new_qr', session_id: 'abc' });
+        send?.({ action: 'get_qr' });
+
+        expect(seen).toEqual([{ type: 'new_qr', session_id: 'abc' }]);
+        expect(socket.frames().at(-1)).toEqual({ action: 'get_qr' });
+
+        socket.drop();
+        send?.({ action: 'get_qr' });
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(socket.frames().filter((f) => JSON.stringify(f).includes('get_qr'))).toHaveLength(1);
+    });
 });
