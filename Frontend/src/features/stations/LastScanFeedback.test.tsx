@@ -55,6 +55,26 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         );
     });
 
+    it('gives the model the full card width, the serial and the phrase under it («У-4c»)', async () => {
+        render(
+            <LastScanFeedback
+                feedback={accepted('assembled', {
+                    ...CARD,
+                    media: { photo: null, model3d: 'abc', model3d_thumb: null },
+                })}
+                lastScan={null}
+            />,
+        );
+
+        const preview = screen.getByTestId('scan-preview');
+        expect(preview).toHaveClass('w-full');
+        expect(preview).not.toHaveClass('sm:w-80');
+        expect(preview.parentElement).not.toHaveClass('sm:flex-row');
+        expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
+        expect(screen.getByText('Перевірте: той самий виріб?')).toBeInTheDocument();
+        expect(screen.getByText('Присвоєно № 0000000017')).toBeInTheDocument();
+    });
+
     it('names the stage on a later scan and falls back to the photo', () => {
         render(
             <LastScanFeedback
