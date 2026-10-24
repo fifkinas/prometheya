@@ -182,7 +182,7 @@ async def test_the_programmer_reads_the_card_and_an_empty_redis_is_two_nulls(
 async def test_the_card_says_the_vault_copy_is_not_configured_before_its_key(
     client, make_worker, auth_cookie, monkeypatch, tmp_path
 ):
-    """«И-5a-fix-2»: before «Ш-15» the card reads the step, not an outage."""
+    """«И-5a-quiet»: before «Ш-15» the card reads the step, not an outage."""
     from services import heartbeat, vault_backup
 
     programmer = await make_worker(role="programmer")
@@ -195,8 +195,8 @@ async def test_the_card_says_the_vault_copy_is_not_configured_before_its_key(
         "words": heartbeat.VAULT_COPY_NOT_CONFIGURED,
     }
 
-    # Once the sidecar has run (its sign.pub is there) a missing copy is down.
-    (tmp_path / "sign.pub").write_text("x\n", encoding="ascii")
+    # Once the sidecar has run (its start marker is there) a missing copy is down.
+    (tmp_path / vault_backup.SIDECAR_STARTED).write_text("x\n", encoding="ascii")
     data = (await client.get(STATE, headers=auth_cookie(programmer))).json()["data"]
     assert data["vault_copy"]["state"] == "down"
 

@@ -125,6 +125,27 @@ describe('the model on a catalogue card', () => {
         expect(screen.getByRole('switch', { name: /Комірки 21700/ })).toBeInTheDocument();
     });
 
+    it('takes the box height it is given and keeps the compact shape («У-4c»)', () => {
+        vi.mocked(useModelScene).mockReturnValue(aScene());
+        render(<ModelViewer url="/model" compact heightClass="h-[clamp(224px,45vh,420px)]" />);
+
+        const box = screen.getByLabelText('Тривимірна модель').parentElement;
+        expect(box).toHaveClass('h-[clamp(224px,45vh,420px)]');
+        expect(box).not.toHaveClass('h-56');
+        expect(screen.queryByRole('switch')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Початковий вигляд' })).toBeNull();
+    });
+
+    it('falls back to its own heights without a height class', () => {
+        vi.mocked(useModelScene).mockReturnValue(aScene());
+        const { unmount } = render(<ModelViewer url="/model" compact />);
+        expect(screen.getByLabelText('Тривимірна модель').parentElement).toHaveClass('h-56');
+        unmount();
+
+        render(<ModelViewer url="/model" />);
+        expect(screen.getByLabelText('Тривимірна модель').parentElement).toHaveClass('h-72');
+    });
+
     it('puts the camera back where it started', async () => {
         vi.mocked(useModelScene).mockReturnValue(aScene());
         render(<ModelViewer url="/model" />);

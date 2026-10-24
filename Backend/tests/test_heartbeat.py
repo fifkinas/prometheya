@@ -480,12 +480,16 @@ async def test_a_vault_check_that_breaks_never_stops_the_pulse(monkeypatch, plan
 
 
 async def test_a_missing_vault_copy_is_said_by_name(monkeypatch, plant_up, sent, fresh_vault_copy):
-    """A sidecar that ran («sign.pub» there) and left no copy is down."""
+    """A sidecar that ran (its «sidecar.started» there) and left no copy is down."""
+    from services import vault_backup
+
     client = VaultClient(200)
     monkeypatch.setattr(http, "get_client", lambda: client)
     monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
     (fresh_vault_copy / "latest.meta.json").unlink()
-    (fresh_vault_copy / "sign.pub").write_text("key\n", encoding="utf-8")
+    (fresh_vault_copy / vault_backup.SIDECAR_STARTED).write_text(
+        "2026-10-24T15:47:00+03:00\n", encoding="ascii"
+    )
 
     await heartbeat.pulse()
 
@@ -498,16 +502,19 @@ async def test_a_missing_vault_copy_is_said_by_name(monkeypatch, plant_up, sent,
 async def test_no_key_yet_is_not_configured_and_never_an_alarm(
     monkeypatch, plant_up, sent, fresh_vault_copy
 ):
-    """«И-5a-fix-2»: before «Ш-15» the sidecar never ran -- yellow on the card, no Telegram."""
+    """«И-5a-quiet»: before «Ш-15» the sidecar never ran -- yellow on the card, no Telegram."""
     client = VaultClient(200)
     monkeypatch.setattr(http, "get_client", lambda: client)
     monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
     (fresh_vault_copy / "latest.meta.json").unlink()
+    assert list(fresh_vault_copy.iterdir()) == [], "the volume of a sidecar that never ran"
+    heartbeat._vault_copy_words = "left over from an earlier look"
 
     await heartbeat.pulse()
 
     assert sent == []
     assert heartbeat.vault_copy_check() is None
+    assert heartbeat._vault_copy_words is None
     state, words = heartbeat.vault_copy_state() or ("", "")
     assert state == "not_configured"
     assert words == heartbeat.VAULT_COPY_NOT_CONFIGURED
@@ -519,6 +526,7 @@ async def test_a_fresh_copy_is_ok_with_its_time(monkeypatch, fresh_vault_copy):
     state, words = heartbeat.vault_copy_state() or ("", "")
     assert state == "ok" and words.startswith("остання копія сховища паролів: ")
     assert heartbeat.vault_copy_check() is True
+    assert heartbeat._vault_copy_words is None
 
 
 async def test_a_stale_vault_copy_names_its_last_night(
@@ -539,12 +547,17 @@ async def test_a_stale_vault_copy_names_its_last_night(
 
     assert len(sent) == 1, "a transition, not a message a minute"
     assert f"копія сховища не робилася з {old:%d.%m.%Y %H:%M}" in sent[0]
+    assert heartbeat.vault_copy_state() == (
+        "down",
+        f"копія сховища не робилася з {old:%d.%m.%Y %H:%M}",
+    )
 
 
 async def test_no_vault_url_never_watches_the_copy(monkeypatch, plant_up, sent, fresh_vault_copy):
     monkeypatch.delenv("VAULT_ALIVE_URL", raising=False)
     (fresh_vault_copy / "latest.meta.json").unlink()
 
+    assert heartbeat.vault_copy_state() is None
     assert heartbeat.vault_copy_check() is None
     await heartbeat.pulse()
 

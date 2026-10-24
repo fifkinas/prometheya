@@ -127,7 +127,9 @@ function shortText(length: number): string {
  * the model, else the photo — with «Перевірте: той самий виріб?»: a run is one
  * article, so the picture after pack N is the reference for pack N + 1. When
  * the article differs from the scan before, a band says which two, and it
- * stays until the next scan.
+ * stays until the next scan. Since «У-4c» (24.10.2026, the owner's «b» on
+ * «В-38»: a bigger model in place, no separate window) the model fills the
+ * card's width and the serial and the phrase sit under it.
  *
  * Since «СК-6» (05.10.2026) the scanner has a word of its own here. A burst
  * of two to five characters is a scanner that lost part of a label, and the
@@ -245,9 +247,14 @@ export default function LastScanFeedback({
             </section>
 
             {accepted && card && (
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-                    <div className="min-w-0 sm:w-80 sm:shrink-0">
-                        <BatteryPreview batteryId={card.id} name={card.name} media={card.media} />
+                <div className="flex flex-col gap-3">
+                    <div className="w-full min-w-0" data-testid="scan-preview">
+                        <BatteryPreview
+                            batteryId={card.id}
+                            name={card.name}
+                            media={card.media}
+                            wide
+                        />
                     </div>
                     <div className="flex flex-col gap-2 text-xl">
                         <p className="text-ink">

@@ -518,7 +518,7 @@ async def get_backup_state(
     token by kind, or none -- read from the mounted file at request time, no
     call to Google, so the owner sees the switch take on the first poll.
     `vault_copy` is the password vault's sealed copy as the minute pulse sees
-    it («И-5a-fix-2», `heartbeat.vault_copy_state`): its state and the words
+    it («И-5a-quiet», `heartbeat.vault_copy_state`): its state and the words
     the card shows, or null where no vault is watched.
     """
     from services.heartbeat import vault_copy_state

@@ -22,6 +22,12 @@ export interface ModelViewerProps {
      * a pack against, not a drawing to take apart.
      */
     compact?: boolean | undefined;
+    /**
+     * The box's height as a Tailwind class. Separate from `compact`, which
+     * decides what is drawn around the model, not how tall it is: the scan
+     * card («У-4c») wants the compact shape at a larger size.
+     */
+    heightClass?: string | undefined;
 }
 
 /**
@@ -42,15 +48,17 @@ export default function ModelViewer({
     onSnapshot,
     autoRotate,
     compact = false,
+    heightClass,
 }: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const scene = useModelScene({ containerRef, url, onSnapshot, autoRotate });
     const { status, error, warning, groups, hidden, shown, total, unplaced } = scene;
+    const height = heightClass ?? (compact ? 'h-56' : 'h-72');
 
     return (
         <div className="flex flex-col gap-3">
             <div
-                className={`relative ${compact ? 'h-56' : 'h-72'} w-full overflow-hidden rounded-lg border border-line bg-surface`}
+                className={`relative ${height} w-full overflow-hidden rounded-lg border border-line bg-surface`}
             >
                 <div ref={containerRef} className="h-full w-full" aria-label="Тривимірна модель" />
 

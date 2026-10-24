@@ -176,10 +176,10 @@ async def vault_check() -> bool | None:
     return response.status_code == 200
 
 
-# «И-5a-fix-2»: the sealed copy before the owner's step «Ш-15» -- no key on the
-# standby, no Variable, so deploy.yml never starts the sidecar. That is the
-# inert state the plant was installed in, not an outage: yellow on the card,
-# no alarm.
+# «И-5a-fix-2», ported alone as «И-5a-quiet»: the sealed copy before the
+# owner's step «Ш-15» -- no key on the standby, no Variable, so deploy.yml
+# never starts the sidecar. That is the inert state the plant was installed
+# in, not an outage: yellow on the card, no alarm.
 VAULT_COPY_NOT_CONFIGURED = (
     "Копії сховища паролів не налаштовано: немає ключа VAULT_BACKUP_PUBLIC_KEY. "
     "Крок Ш-15 — ключ на резервному боксі, його відкритий рядок у змінну GitHub, деплой."
@@ -191,23 +191,23 @@ def vault_copy_state() -> tuple[str, str] | None:
 
     Watched where the vault is (VAULT_ALIVE_URL set, the plant's backend): the
     `vault_backup` sidecar writes `latest.meta.json` into /vault-backups every
-    night at 02:20 («В-32»), and `sign.pub` the moment it first starts
-    («И-5a-fix-2»). The backend cannot see `vault/backup.pub` itself -- only
-    the sidecar mounts it -- so a volume with neither file is a sidecar that
-    never ran, which deploy.yml means exactly when the key file is absent:
-    not configured. A sidecar that ran but has no copy, a copy older than
-    STALE_AFTER, is down. A stat and a small read: cheap enough for the minute.
+    night at 02:20 («В-32»), and `sidecar.started` every time it starts
+    («И-5a-quiet», `vault_backup.SIDECAR_STARTED`). The backend cannot see
+    `vault/backup.pub` itself -- only the sidecar mounts it -- so a volume with
+    neither file is a sidecar that never ran, which deploy.yml means exactly
+    when the key is absent: not configured. A sidecar that ran but has no
+    copy, or a copy older than STALE_AFTER, is down. A stat and a small read:
+    cheap enough for the minute.
     """
     if not os.getenv("VAULT_ALIVE_URL", "").strip():
         return None
-    from core.vault_seal import SIGN_PUB_FILE
     from services import vault_backup
 
     folder = vault_backup.VAULT_BACKUPS_DIR
     meta = vault_backup.read_meta(folder / vault_backup.LATEST_META)
     moment = vault_backup.sealed_at(meta) if meta else None
     if moment is None:
-        if not (folder / SIGN_PUB_FILE).is_file():
+        if not (folder / vault_backup.SIDECAR_STARTED).is_file():
             return "not_configured", VAULT_COPY_NOT_CONFIGURED
         return "down", (
             "копії сховища паролів немає — обробник копій запущено, але жодної копії він "

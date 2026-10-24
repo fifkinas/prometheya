@@ -265,6 +265,41 @@ async def test_an_export_is_spooled_and_queued(client, db, spool, a_cell, boss, 
     assert line.endswith("у чергу на стиснення")
 
 
+async def test_a_heavy_export_is_queued_for_the_server_to_simplify(
+    client, db, spool, a_cell, boss, auth_cookie
+):
+    """«Р-25d»: the owner's 851 183-triangle export of 24.10.2026, accepted as it is."""
+    cell_id = a_cell.id
+
+    response = await client.put(
+        pending("cell", cell_id),
+        content=make_glb(a_scene("Part", triangles=851_183)),
+        headers={**auth_cookie(boss), **GLB},
+    )
+
+    assert response.status_code == 202, response.text
+    job_view = response.json()["data"]["job"]
+    assert job_view["status"] == "queued"
+    # The worker decides the `simplify` pass on this count, never re-reading the file.
+    assert job_view["report"]["precheck"]["triangles"] == 851_183
+    assert job_view["notice"] == (
+        "Модель важка: 851 183 трикутників — сервер спростить її до 500 000; "
+        "картка оновиться за кілька хвилин"
+    )
+    assert await jobs_for_cell(db, cell_id) == 1
+
+
+async def test_a_model_under_the_ceiling_carries_no_notice(
+    client, db, spool, a_cell, boss, auth_cookie
+):
+    response = await client.put(
+        pending("cell", a_cell.id), content=A_CONNECTOR, headers={**auth_cookie(boss), **GLB}
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["data"]["job"]["notice"] is None
+
+
 async def test_a_pack_is_measured_against_the_layer_rules_at_upload(
     client, db, spool, a_battery, boss, auth_cookie
 ):
@@ -439,7 +474,11 @@ def _too_many_nodes() -> bytes:
     [
         (_external(), "Модель посилається на зовнішні файли: "),
         (_draco(), "Модель потребує розширення, яке браузер не завантажить: "),
-        (make_glb(a_scene("Part", triangles=media.MAX_TRIANGLES + 1)), "Забагато трикутників: "),
+        (
+            make_glb(a_scene("Part", triangles=media.MAX_TRIANGLES_UPLOAD + 1)),
+            "Модель завелика навіть для спрощення на сервері: 4 000 001 трикутників, "
+            "стеля 4 000 000 — спростіть деталі в CAD",
+        ),
         (_too_many_nodes(), "Забагато деталей: "),
     ],
     ids=["external", "draco", "triangles", "nodes"],
@@ -569,6 +608,7 @@ async def test_the_pending_read_says_what_is_queued_and_what_the_floor_sees(
     assert full["job"]["id"] == job_id
     assert full["job"]["status"] == "processing"
     assert set(full["job"]) == {
+        "notice",
         "id",
         "status",
         "original_name",

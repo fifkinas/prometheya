@@ -99,6 +99,13 @@ export const MODEL_TOO_LARGE =
 
 export const PHOTO_TOO_LARGE = 'Файл завеликий — оберіть фото до 10 МБ';
 
+/**
+ * The code beside the instant door's refusal of a model over 500 000 triangles
+ * («Р-25d»): the panel sends the same file through the big door, where the
+ * server simplifies it. `HEAVY_MODEL_CODE` in `catalog_media_service.py`.
+ */
+export const HEAVY_MODEL_CODE = 'model_needs_simplify';
+
 /** What the file picker offers for each kind, so two screens cannot disagree. */
 export const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp';
 export const MODEL_ACCEPT = '.glb,model/gltf-binary';
@@ -144,7 +151,7 @@ export async function looksLikeGlb(file: Blob): Promise<boolean> {
     return head.getUint32(0, true) === 0x46546c67 && head.getUint32(4, true) === 2;
 }
 
-/** The step the worker is on, written before each of the seven passes. */
+/** The step the worker is on, written before each pass — seven, or eight with «спрощення». */
 export const JobProgressSchema = z.object({
     step: z.number(),
     of: z.number(),
@@ -172,6 +179,8 @@ export const JobReportSchema = z.object({
 export type JobReport = z.infer<typeof JobReportSchema>;
 
 export const PendingJobSchema = z.object({
+    /** «Модель важка: …» while the server has yet to simplify a heavy upload. */
+    notice: z.string().nullable().optional(),
     id: z.number(),
     status: z.enum(['queued', 'processing', 'ready', 'failed']),
     original_name: z.string(),
