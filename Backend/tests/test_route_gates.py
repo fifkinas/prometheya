@@ -16,7 +16,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from api.routers.instructions import instruction_reader
 from api.routers.print_agent import agent_transport_gate, authenticated_agent
-from api.routers.production import bind_gate, station_gate
+from api.routers.production import bind_gate, station_gate, station_lan_gate
 from core.netpolicy import require_factory_lan
 from core.security import (
     RequireAnyPermission,
@@ -30,6 +30,8 @@ from main import app
 GATES: set[Callable[..., Any]] = {
     get_current_user,
     station_gate,
+    # LAN only, no cookie: answers 403 off the factory LAN (the unseated beat, «О-4c»).
+    station_lan_gate,
     bind_gate,
     agent_transport_gate,
     authenticated_agent,
