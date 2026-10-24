@@ -34,6 +34,7 @@ import struct
 import pytest
 from sqlalchemy import select
 
+from core import battery_layers
 from core.errors import ValidationError
 from core.glb import read_glb
 from core.security import create_kiosk_token
@@ -172,6 +173,60 @@ def a_pack(**kwargs) -> bytes:
         [a_part(CELL_NAME), a_part(STRIP_NAME), a_part(HOLDER_NAME)],
         **kwargs,
     )
+
+
+def an_assembly(bodies: list[tuple[str | None, str | None]]) -> dict:
+    """The SimLab shape of both owner exports, as a glTF dict.
+
+    Node 0 is unnamed and carries only the axis matrix; node 1 is the CAD's
+    root assembly; under it a named cell part (so the assembly has a named
+    part below it, which is what makes it the root and not a part) and one
+    body per `(part name or None, material name or None)`. A body with no part
+    name hangs from the assembly through an unnamed node, exactly as the 39
+    nameless bodies of `3S4P_EVE50PL.glb` do.
+    """
+    materials: list[str] = []
+    nodes: list[dict] = [
+        {"matrix": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1], "children": [1]},
+        {"name": "Assembly-424", "children": []},
+    ]
+    meshes: list[dict] = []
+
+    def body(part: str | None, material: str | None) -> int:
+        primitive: dict = {"attributes": {"POSITION": 0}, "mode": 4}
+        if material is not None:
+            if material not in materials:
+                materials.append(material)
+            primitive["material"] = materials.index(material)
+        meshes.append({"primitives": [primitive]})
+        nodes.append({"name": "Geom3D", "mesh": len(meshes) - 1})
+        leaf = len(nodes) - 1
+        nodes.append({"name": part, "children": [leaf]} if part else {"children": [leaf]})
+        return len(nodes) - 1
+
+    nodes[1]["children"].append(body(CELL_NAME, None))
+    for part, material in bodies:
+        nodes[1]["children"].append(body(part, material))
+
+    gltf: dict = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "scene": 0,
+        "nodes": nodes,
+        "meshes": meshes,
+        "accessors": [
+            {
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0.0, 0.0, 0.0],
+                "max": [0.1, 0.1, 0.1],
+            }
+        ],
+    }
+    if materials:
+        gltf["materials"] = [{"name": name} for name in materials]
+    return gltf
 
 
 def message_of(excinfo) -> str:
@@ -373,18 +428,34 @@ class TestTheClassifier:
         counts = {layer["code"]: layer["node_count"] for layer in prepared.layers or []}
         assert counts["cells"] == 1
 
-    def test_the_material_fallback_catches_the_weld_strip(self):
-        """A strip whose group name nobody set is still nickel, and nickel is a layer."""
+    def test_the_material_rule_places_a_nameless_body(self):
+        """A body under the root assembly with no part name is placed by its material.
+
+        The SimLab shape both owner exports have: an unnamed node 0 carrying
+        the axis matrix, the assembly under it, and the body hanging from the
+        assembly through an unnamed node -- no part name anywhere above it.
+        """
         prepared = media.prepare_model(
-            a_model(
-                [a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Bracket 4", material=0)],
-                materials=["Nickel"],
-            ),
+            make_glb(an_assembly([(None, "Nickel")])),
             owner_kind="battery",
         )
         counts = {layer["code"]: layer["node_count"] for layer in prepared.layers or []}
         assert counts["weld_strip"] == 1
         assert prepared.report["layers_resolved_by_material"] == 1
+
+    def test_a_named_unknown_part_is_not_rescued_by_its_material(self):
+        """`Bracket 4` is nickel, but a name the table lacks is refused, not guessed."""
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                a_model(
+                    [a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Bracket 4", material=0)],
+                    materials=["Nickel"],
+                ),
+                owner_kind="battery",
+            )
+        assert message_of(excinfo).startswith(
+            "Не вдалося визначити групу для 1 деталей: Bracket 4. "
+        )
 
     def test_an_unknown_part_is_refused_by_name(self):
         with pytest.raises(ValidationError) as excinfo:
@@ -429,6 +500,163 @@ class TestTheClassifier:
             owner_kind="material",
         )
         assert prepared.layers is None
+
+
+class TestTheSecondCadTree:
+    """«Р-25e»: the owner's second export, `3S4P_EVE50PL.glb` (24.10.2026).
+
+    Its names are reproduced here, never its file: 150 MB has no place in the
+    repository, and the shape of the JSON is the whole of what matters.
+    """
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("insulating ring 21700#1", "insulating ring 21700"),
+            ("Cell_21700_EVE 50PL_1", "cell_21700_eve 50pl"),
+            ("insulating ring 21700#1_1", "insulating ring 21700"),
+            ("insulating ring 21700_1#1", "insulating ring 21700"),
+            ("Connector XT60H-F#1", "connector xt60h-f"),
+            ("Insulating ring 21700", "insulating ring 21700"),
+            ("Aluminum1", "aluminum1"),
+        ],
+    )
+    def test_normalise_drops_the_copy_index_and_the_instance_mark(self, raw, expected):
+        assert battery_layers.normalise(raw) == expected
+
+    @pytest.mark.parametrize(
+        ("name", "code"),
+        [
+            ("Cell_21700_EVE 50PL", "cells"),
+            ("JST XH2.54 4P_1", "balancer"),
+            ("Duct tape_2x6", "insulation"),
+            ("Connector XT60H-F", "power"),
+            ("Connector XT60H-F#1", "power"),
+            ("insulating ring 21700#1_1", "insulation"),
+        ],
+    )
+    def test_the_second_trees_names_are_known(self, name, code):
+        """A name wins over the material: a named part's nickel is that part."""
+        result = battery_layers.classify(an_assembly([(name, "Nickel")]))
+        assert result.unresolved == []
+        assert result.unresolved_nameless == []
+        assert result.by_material == 0
+        layers = list(result.assignments.values())
+        assert layers.count(code) == (2 if code == "cells" else 1)
+        assert "weld_strip" not in layers
+
+    def test_the_root_assembly_is_not_a_part_name(self):
+        """`Assembly-424` names the file; a body straight under it is nameless."""
+        result = battery_layers.classify(an_assembly([(None, "Welding point")]))
+        assert result.unresolved == []
+        assert "weld_strip" in result.assignments.values()
+        assert result.by_material == 1
+
+    def test_a_single_part_model_keeps_its_one_name(self):
+        """The topmost named node with nothing named below it IS the part."""
+        gltf = an_assembly([])
+        # Drop the assembly: the unnamed node 0 holds the cell part directly.
+        gltf["nodes"][0]["children"] = [3]
+        gltf["nodes"][1]["children"] = []
+        result = battery_layers.classify(gltf)
+        assert list(result.assignments.values()) == ["cells"]
+        assert result.by_material == 0
+
+    @pytest.mark.parametrize(
+        ("material", "code"),
+        [
+            ("Welding point", "weld_strip"),
+            ("Nickel", "weld_strip"),
+            ("solder", "solder"),
+            ("Paper1", "insulation"),
+            ("Reinforced tape", "insulation"),
+            ("Reinforced Black tape", "insulation"),
+        ],
+    )
+    def test_a_nameless_body_is_placed_by_a_material_name(self, material, code):
+        result = battery_layers.classify(an_assembly([(None, material)]))
+        assert result.unresolved_nameless == []
+        assert list(result.assignments.values()).count(code) == 1
+
+    @pytest.mark.parametrize("appearance", ["[Color I05]", "[Color A05]", "*2"])
+    def test_an_appearance_is_never_evidence(self, appearance):
+        result = battery_layers.classify(an_assembly([(None, appearance), (None, appearance)]))
+        assert result.unresolved == []
+        assert result.unresolved_nameless == [appearance]
+        assert result.nameless_bodies == 2
+
+    def test_no_appearance_is_a_key_of_the_material_table(self):
+        for key in battery_layers.MATERIAL_LAYERS:
+            assert not key.startswith(("[", "*")), key
+
+    def test_a_nameless_body_without_material_says_so(self):
+        result = battery_layers.classify(an_assembly([(None, None)]))
+        assert result.unresolved_nameless == ["без матеріалу"]
+
+    def test_the_nameless_refusal_names_the_materials(self):
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                make_glb(
+                    an_assembly(
+                        [(None, "[Color I05]")] * 8
+                        + [(None, "[Color A05]")] * 4
+                        + [(None, "Welding point")]
+                    )
+                ),
+                owner_kind="battery",
+            )
+        assert message_of(excinfo) == (
+            "12 безіменних деталей просто під коренем збірки "
+            "(матеріали: [Color A05], [Color I05]) — "
+            "згрупуйте їх у CAD у деталь або дайте їм назву"
+        )
+
+    def test_both_kinds_are_named_apart(self):
+        """A named unknown and a nameless body: two sentences, two repairs."""
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(
+                make_glb(an_assembly([("Unknown part", "Nickel"), (None, "[Color I05]")])),
+                owner_kind="battery",
+            )
+        assert message_of(excinfo) == (
+            "Не вдалося визначити групу для 1 деталей: Unknown part. "
+            "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту. "
+            "1 безіменних деталей просто під коренем збірки (матеріали: [Color I05]) — "
+            "згрупуйте їх у CAD у деталь або дайте їм назву"
+        )
+
+    def test_the_first_tree_still_classifies_as_before(self):
+        """The reference names, under the SimLab assembly, land where they did."""
+        result = battery_layers.classify(
+            an_assembly(
+                [
+                    ("Kvadrat_1", "Nickel"),
+                    ("JST XH2.54 7P", None),
+                    ("od=4,6 cm id=2,4 cm", None),
+                    ("Connector XT60H-F#1", None),
+                    ("Insulating ring 21700_3", None),
+                    ("Soldering balance", None),
+                    ("Difference", "Connector cover1"),
+                    (None, "solder"),
+                ]
+            )
+        )
+        assert result.unresolved == []
+        assert result.unresolved_nameless == []
+        assert result.by_material == 1
+        assert sorted(result.assignments.values()) == sorted(
+            [
+                "cells",
+                "weld_strip",
+                "balancer",
+                "power",
+                "power",
+                "insulation",
+                "solder",
+                "holder",
+                "solder",
+            ]
+        )
 
 
 class TestTheLayoutRefusal:

@@ -18,21 +18,38 @@ ancestor whose name is not `Geom3D*` resolved 286 of 286 mesh nodes on the
 source and all 245 on the optimised pack. Nothing else was needed — no
 heuristics, no geometry inspection, no CAD rename.
 
+The second export («Р-25e», `3S4P_EVE50PL.glb`, 24.10.2026) taught two more
+facts. The same kinds of part carry other names in another CAD tree, so
+`PART_LAYERS` describes two trees now; and the CAD's root assembly
+(`Assembly-160`, `Assembly-424`) is the name of the FILE, not of a part, so
+the walk never stops on it — bodies that hang straight under it have no part
+name at all.
+
 What must never be done instead: grouping by material. The material named
 `Nickel` spans eleven distinct parts, and the holder is painted with a material
 called `Connector cover1`, so a material grouping produces checkboxes that hide
-half of something else. `MATERIAL_LAYERS` below is a last resort on two
-specific material names that places exactly one node of the reference model —
-it is not a strategy, and it must not grow into one.
+half of something else. The line is drawn by whether a body HAS a part name:
 
-An unplaced node is never guessed at. `classify` reports it in `unresolved`
-and the upload service refuses the file, naming the part: a missing checkbox
-is a gap the director can see, a checkbox that does nothing is a lie.
+- a body with a part name above it is placed by that name or not at all — a
+  name missing from the table is refused, never rescued by its material,
+  because the name is the evidence and the material is a guess;
+- a body with no part name anywhere above it may be placed by its material,
+  and only by a material name that names a material (`Nickel`, `Welding
+  point`, `Reinforced tape`) — `MATERIAL_LAYERS` below.
+
+A CAD appearance is never evidence. `[Color I05]`, `*2` — anything in square
+brackets or starting with `*` — is a swatch the exporter assigned, not what the
+body is made of, and it is never added to `MATERIAL_LAYERS`.
+
+An unplaced node is never guessed at. `classify` reports a named one in
+`unresolved` and a nameless one by its material in `unresolved_nameless`, and
+the upload service refuses the file, naming either: a missing checkbox is a gap
+the director can see, a checkbox that does nothing is a lie.
 """
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.glb import mesh_node_indices, parent_map
@@ -62,11 +79,14 @@ LAYERS: tuple[Layer, ...] = (
 )
 
 # A node name the exporter duplicated carries a `_2`, `_17` tail; the part is
-# the same part. Only a trailing underscore-plus-digits is dropped, never a
-# trailing number on its own — `Insulating ring 21700` and `Aluminum1` are the
-# names of parts, and `cell_21700 _sams_50s` would lose its meaning at the
-# first underscore if this were greedier.
-_TRAILING_COPY_INDEX = re.compile(r"_\d+$")
+# the same part. The CAD's own instance mark `#1` is the same accident written
+# by the CAD rather than by the exporter, and the two stack in either order
+# (`insulating ring 21700#1_1`), so every trailing run of them is dropped.
+# Only an underscore- or hash-plus-digits is dropped, never a trailing number
+# on its own — `Insulating ring 21700` and `Aluminum1` are the names of parts,
+# and `cell_21700 _sams_50s` would lose its meaning at the first underscore if
+# this were greedier.
+_TRAILING_COPY_INDEX = re.compile(r"(?:_\d+|#\d+)+$")
 
 # The exporter's own wrapper. Compared case-folded because it is the one name
 # in the tree written by the exporter rather than by a person, and a version
@@ -79,30 +99,38 @@ def normalise(name: str) -> str:
     """Reduce a CAD node or material name to the form the tables are keyed by.
 
     Whitespace at the ends and letter case are both accidents of how the part
-    was typed in the CAD tree; the copy index is an accident of how many of the
-    part there are. Internal spaces are kept — `od=1,7 cm id=0,7 cm` and
+    was typed in the CAD tree; the copy index (`_N`) and the instance mark
+    (`#N`) are accidents of how many of the part there are. Internal spaces are kept — `od=1,7 cm id=0,7 cm` and
     `jst xh2.54 7p` are names with spaces in them, not names with padding.
     """
     return _TRAILING_COPY_INDEX.sub("", name.strip()).strip().lower()
 
 
-# The exact ancestor names of the owner's export, normalised, and the layer
-# each one is. Read as a description of one CAD tree, because that is what it
-# is: `Difference` is a boolean-operation artefact name that the owner
-# confirmed is the two slotted plates, «Холдер»; `od=1,7 cm id=0,7 cm` is the
-# thin harness (seven colours into a JST XH2.54 7P connector) and
-# `od=4,6 cm id=2,4 cm` the thick cable (black and red silicone only), which is
-# why two names that differ by three millimetres of bore land on different
-# layers.
+# The exact ancestor names of the owner's exports, normalised, and the layer
+# each one is. Read as a description of two CAD trees, because that is what it
+# is. From the first, `6S3P_50S_STR.glb` (05.09.2026): `Difference` is a
+# boolean-operation artefact name that the owner confirmed is the two slotted
+# plates, «Холдер»; `od=1,7 cm id=0,7 cm` is the thin harness (seven colours
+# into a JST XH2.54 7P connector) and `od=4,6 cm id=2,4 cm` the thick cable
+# (black and red silicone only), which is why two names that differ by three
+# millimetres of bore land on different layers. From the second,
+# `3S4P_EVE50PL.glb` (24.10.2026, «Р-25e»): the EVE 50PL cell, the 4-pin
+# balance plug, the reinforced tape `Duct tape_2x6` (insulation, as the rings
+# are), and the `Connector XT60H-F` group, whose bodies hang directly under it
+# in this tree. That last key is the first tree's `Connector XT60H-F#1` too:
+# `normalise` drops the `#1`, so one key serves both.
 PART_LAYERS: Mapping[str, str] = {
     "cell_21700 _sams_50s": "cells",
+    "cell_21700_eve 50pl": "cells",
     "od=1,7 cm id=0,7 cm": "balancer",
     "jst xh2.54 7p": "balancer",
+    "jst xh2.54 4p": "balancer",
     "difference": "holder",
-    "connector xt60h-f#1": "power",
+    "connector xt60h-f": "power",
     "od=4,6 cm id=2,4 cm": "power",
     "xt60h-f": "power",
     "insulating ring 21700": "insulation",
+    "duct tape_2x6": "insulation",
     "soldering": "solder",
     "soldering balance": "solder",
 }
@@ -118,14 +146,29 @@ PART_LAYERS: Mapping[str, str] = {
 # widened at the end that bites.
 WELD_STRIP_PREFIX = "kvadrat_"
 
-# The last resort, and only for these two names. It exists because one node of
-# the reference pack hangs directly under an ancestor that carries no part name
-# at all; its material says what it is. Adding a third entry here means the
-# name rules have been allowed to rot — fix the name rule instead.
+# THE rule for a body with no part name above it, and never for any other. The
+# reference pack has four such bodies and the second export thirty-nine, all
+# hanging straight under the root assembly through unnamed nodes; for them
+# the material is the only thing the file says. A named body never reaches this
+# table — an unknown name is refused, because rescuing it by material is the
+# grouping-by-material the module docstring forbids.
+#
+# Every key is a material name that names a material. A CAD appearance —
+# anything in square brackets (`[Color I05]`) or starting with `*` (`*2`) — is a
+# swatch, not evidence, and is never added here, whatever it would place: a
+# nameless body that carries only an appearance is refused and named by it.
 MATERIAL_LAYERS: Mapping[str, str] = {
     "solder": "solder",
     "nickel": "weld_strip",
+    "welding point": "weld_strip",
+    "paper1": "insulation",
+    "reinforced tape": "insulation",
+    "reinforced black tape": "insulation",
 }
+
+# What `unresolved_nameless` says for a nameless body whose primitives carry no
+# material at all — shown to the director inside the refusal, so Ukrainian.
+NO_MATERIAL_UK = "без матеріалу"
 
 
 @dataclass(frozen=True)
@@ -133,21 +176,73 @@ class Classification:
     """The whole of what the upload service needs to store and to decide.
 
     `assignments` is written into each mesh node's `extras`, `manifest` is
-    stored as `catalog_media.layers` and becomes the checkbox list, and
-    `unresolved` is what the refusal names when it is not empty. `by_material`
-    is the count the material fallback placed: it is one on the reference pack,
-    and a jump in it is the signal that a new export has lost its part names —
-    worth logging even on a model that classifies completely.
+    stored as `catalog_media.layers` and becomes the checkbox list.
+    `unresolved` holds the part names no rule knows, and `unresolved_nameless`
+    the material names of the bodies that have no part name at all and whose
+    material places them nowhere (sorted, deduplicated, `NO_MATERIAL_UK` for a
+    body with no material), `nameless_bodies` how many such bodies there are —
+    the refusal says the two kinds apart, because the repair in the CAD is
+    different. `by_material` is the count the material
+    rule placed: four on the reference pack, and a jump in it is the signal
+    that a new export has lost its part names — worth logging even on a model
+    that classifies completely.
     """
 
     assignments: dict[int, str]
     manifest: list[dict[str, Any]]
     unresolved: list[str]
     by_material: int
+    unresolved_nameless: list[str] = field(default_factory=list)
+    nameless_bodies: int = 0
+
+
+def _part_name(node: Mapping[str, Any]) -> str | None:
+    """The node's name if it is one a person gave, else None.
+
+    Unnamed nodes, blank names and the exporter's `Geom3D*` wrappers all
+    answer None — none of them is the group a checkbox is about.
+    """
+    raw = node.get("name")
+    if not isinstance(raw, str):
+        return None
+    stripped = raw.strip()
+    if not stripped or stripped.lower().startswith(_EXPORTER_LEAF_PREFIX):
+        return None
+    return stripped
+
+
+def _assembly_roots(nodes: list[dict[str, Any]], parents: Mapping[int, int]) -> set[int]:
+    """The named nodes that are the CAD's root assembly rather than a part.
+
+    A root assembly is a topmost named node — nothing named above it — with
+    other named nodes below it. Found by walking up from every named node: the
+    last named node met on the way up is a topmost one that has a named
+    descendant. A single-part model, whose topmost named node has only
+    `Geom3D` wrappers below it, has no root assembly, and its one name stays
+    the part's name.
+    """
+    roots: set[int] = set()
+    for index, node in enumerate(nodes):
+        if _part_name(node) is None:
+            continue
+        topmost: int | None = None
+        current = parents.get(index)
+        seen = {index}
+        while current is not None and 0 <= current < len(nodes) and current not in seen:
+            seen.add(current)
+            if _part_name(nodes[current]) is not None:
+                topmost = current
+            current = parents.get(current)
+        if topmost is not None:
+            roots.add(topmost)
+    return roots
 
 
 def _ancestor_name(
-    index: int, nodes: list[dict[str, Any]], parents: Mapping[int, int]
+    index: int,
+    nodes: list[dict[str, Any]],
+    parents: Mapping[int, int],
+    assemblies: set[int],
 ) -> str | None:
     """Name of the nearest node at or above `index` that names a real part.
 
@@ -160,6 +255,18 @@ def _ancestor_name(
     Unnamed nodes are stepped over rather than accepted — an anonymous wrapper
     is not the group the checkbox is about.
 
+    The CAD's root assembly (`assemblies`, from `_assembly_roots`) is not a
+    part either: its name is the name of the FILE. Both exports are SimLab
+    glTF, and both have the same shape — node 0 unnamed, carrying only the
+    Y-up axis matrix, and the assembly as node 1 under it (`Assembly-160`,
+    `Assembly-424`), with the parts as its children. A body that hangs under
+    the assembly through unnamed nodes only has no part name, and None is the
+    honest answer; returning `Assembly-424` made the second export's refusal
+    list the file itself as a part it could not place. The test is «topmost
+    named node with named nodes below it», not «node without a parent», because
+    of that unnamed node 0 — and because in a single-part model the topmost
+    named node IS the part.
+
     The `seen` set is not defensive tidiness. This runs on a file a director
     uploaded, and a `children` array that points back upward would otherwise
     spin a worker forever on a request that never returns.
@@ -168,38 +275,57 @@ def _ancestor_name(
     seen: set[int] = set()
     while current is not None and 0 <= current < len(nodes) and current not in seen:
         seen.add(current)
-        raw = nodes[current].get("name")
-        if isinstance(raw, str):
-            stripped = raw.strip()
-            if stripped and not stripped.lower().startswith(_EXPORTER_LEAF_PREFIX):
-                return stripped
+        name = _part_name(nodes[current])
+        if name is not None:
+            return None if current in assemblies else name
         current = parents.get(current)
     return None
 
 
-def _material_layer(index: int, gltf: Mapping[str, Any]) -> str | None:
-    """The fallback: what the node's own material says it is made of.
+def _is_appearance(name: str) -> bool:
+    """A CAD appearance swatch (`[Color I05]`, `*2`), which is never evidence.
 
-    Only consulted after the name rules have failed, and only two material
-    names answer at all. The first primitive whose material is in
-    `MATERIAL_LAYERS` decides — a mesh split across primitives is split by
-    material, and mixing solder with nickel inside one node does not happen in
-    this tree.
+    Checked in code rather than left to the absence of such keys in
+    `MATERIAL_LAYERS`, so that a key added there by mistake still places
+    nothing: the swatch says which colour the CAD painted a face, not what the
+    body is made of.
     """
+    stripped = name.strip()
+    return stripped.startswith("*") or (stripped.startswith("[") and stripped.endswith("]"))
+
+
+def _material_names(index: int, gltf: Mapping[str, Any]) -> list[str]:
+    """The material names of the node's primitives, in primitive order."""
     nodes = gltf.get("nodes") or []
     if not 0 <= index < len(nodes):
-        return None
+        return []
     mesh_index = nodes[index].get("mesh")
     meshes = gltf.get("meshes") or []
     if not isinstance(mesh_index, int) or not 0 <= mesh_index < len(meshes):
-        return None
+        return []
     materials = gltf.get("materials") or []
+    names: list[str] = []
     for primitive in meshes[mesh_index].get("primitives") or []:
         material_index = primitive.get("material")
         if not isinstance(material_index, int) or not 0 <= material_index < len(materials):
             continue
         name = materials[material_index].get("name")
-        if not isinstance(name, str):
+        if isinstance(name, str) and name.strip():
+            names.append(name.strip())
+    return names
+
+
+def _material_layer(material_names: list[str]) -> str | None:
+    """What a NAMELESS body's own material says it is made of.
+
+    Only consulted for a body with no part name above it — never as a rescue
+    for a name the table does not know. The first primitive whose material is
+    in `MATERIAL_LAYERS` decides — a mesh split across primitives is split by
+    material, and mixing solder with nickel inside one node does not happen in
+    either tree. An appearance swatch is skipped, never looked up.
+    """
+    for name in material_names:
+        if _is_appearance(name):
             continue
         layer = MATERIAL_LAYERS.get(normalise(name))
         if layer is not None:
@@ -213,41 +339,44 @@ def classify(gltf: dict[str, Any]) -> Classification:
     Pure over the JSON chunk: no I/O, no mutation of `gltf`, and no dependency
     on the binary buffer, so the upload validator can run it before it has
     decided to keep the file at all.
+
+    Two paths, and a body takes exactly one. A body with a part name above it
+    is placed by the name or reported in `unresolved` by it. A body with no
+    part name above it is placed by its material or reported in
+    `unresolved_nameless` by its materials.
     """
     nodes: list[dict[str, Any]] = gltf.get("nodes") or []
     parents = parent_map(gltf)
+    assemblies = _assembly_roots(nodes, parents)
 
     assignments: dict[int, str] = {}
     unresolved: list[str] = []
+    nameless: list[str] = []
+    nameless_bodies = 0
     by_material = 0
 
     for index in mesh_node_indices(gltf):
-        ancestor = _ancestor_name(index, nodes, parents)
+        ancestor = _ancestor_name(index, nodes, parents, assemblies)
 
         layer: str | None = None
         if ancestor is not None:
             layer = PART_LAYERS.get(normalise(ancestor))
             if layer is None and ancestor.strip().lower().startswith(WELD_STRIP_PREFIX):
                 layer = "weld_strip"
-
-        if layer is None:
-            layer = _material_layer(index, gltf)
-            if layer is not None:
-                by_material += 1
-
-        if layer is None:
-            # What the refusal will print. The ancestor name is what the
-            # director sees in the CAD tree, so it is preferred over the
-            # `Geom3D` leaf; the index is the last resort for a node that
-            # carries no name anywhere in its chain.
-            raw_name = nodes[index].get("name") if 0 <= index < len(nodes) else None
-            if ancestor is not None:
+            if layer is None:
+                # The name is what the director sees in the CAD tree, and it
+                # is what the refusal prints. The material is not consulted:
+                # an unknown name is a gap in the table, not a nameless body.
                 unresolved.append(ancestor)
-            elif isinstance(raw_name, str) and raw_name.strip():
-                unresolved.append(raw_name.strip())
-            else:
-                unresolved.append(f"node {index}")
-            continue
+                continue
+        else:
+            material_names = _material_names(index, gltf)
+            layer = _material_layer(material_names)
+            if layer is None:
+                nameless.extend(material_names or [NO_MATERIAL_UK])
+                nameless_bodies += 1
+                continue
+            by_material += 1
 
         assignments[index] = layer
 
@@ -270,4 +399,6 @@ def classify(gltf: dict[str, Any]) -> Classification:
         manifest=manifest,
         unresolved=sorted(set(unresolved)),
         by_material=by_material,
+        unresolved_nameless=sorted(set(nameless)),
+        nameless_bodies=nameless_bodies,
     )

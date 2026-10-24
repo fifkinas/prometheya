@@ -585,7 +585,7 @@ def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
 
 
 def _refuse_by_names(gltf: dict[str, Any], classification: battery_layers.Classification) -> None:
-    """Refusals 9 and 10 — a flattened export, and a part no rule names.
+    """Refusals 9 and 10 — a flattened export, and a body no rule places.
 
     JSON only, so the big door («Р-25») asks them of a 500 MB export at upload
     time through `precheck_export`; the scene ratio after them needs the
@@ -597,12 +597,26 @@ def _refuse_by_names(gltf: dict[str, Any], classification: battery_layers.Classi
             "Не використовуйте explode або flatten"
         )
 
+    # Two kinds of unplaced body, and two repairs («Р-25e»): a named part the
+    # table does not know is renamed in CAD or added by a programmer; a body
+    # with no part name above it — straight under the root assembly — has to
+    # be grouped into a part or named, so its sentence says which materials to
+    # look for, because that is all the file says about it.
+    sentences: list[str] = []
     if classification.unresolved:
-        raise ValidationError(
+        sentences.append(
             f"Не вдалося визначити групу для {len(classification.unresolved)} деталей: "
             f"{_names(classification.unresolved)}. "
             "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту"
         )
+    if classification.unresolved_nameless:
+        sentences.append(
+            f"{classification.nameless_bodies} безіменних деталей просто під коренем збірки "
+            f"(матеріали: {_names(classification.unresolved_nameless)}) — "
+            "згрупуйте їх у CAD у деталь або дайте їм назву"
+        )
+    if sentences:
+        raise ValidationError(". ".join(sentences))
 
 
 def precheck_export(gltf: dict[str, Any], *, owner_kind: str) -> dict[str, Any]:
