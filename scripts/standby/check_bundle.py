@@ -27,7 +27,9 @@ mode, nothing after the archive's end. With REBUILT the accepted members are
 written there afresh, and only that file is ever extracted. The fourth counts
 the users and items in the rebuilt copy's database with this python's own
 sqlite3 and holds them to the meta: the restore proof the primary cannot give,
-because it cannot open its own copies.
+because it cannot open its own copies. The copy's signature
+(`vault-data.sig`, against the pinned `vault_sign.pub`) is not checked here
+but by `vault_seal.py verify` («И-5a-fix-2»), which needs `cryptography`.
 
 Standard library only, run by the host's python -- never by an image the
 primary built. Exit 0: the bundle may be unpacked. Exit 1: one Ukrainian line
@@ -68,6 +70,10 @@ FILES = frozenset(
         "./vault/.env",
         "./vault-data.enc",
         "./vault-meta.json",
+        # «И-5a-fix-2»: the copy's signature and the sidecar's signing key,
+        # checked by vault_seal.py verify before the copy is opened.
+        "./vault-data.sig",
+        "./vault-sign.pub",
     }
 )
 DIRECTORIES = frozenset({".", "./Backend", "./Backend/secrets", "./scripts", "./vault"})

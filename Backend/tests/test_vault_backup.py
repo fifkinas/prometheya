@@ -27,6 +27,16 @@ from services import vault_backup
 BACKEND = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def sign_dir(tmp_path: Path, monkeypatch) -> Path:
+    """«И-5a-fix-2»: the sidecar's signing key in tmp_path, never in a real /sign."""
+    folder = tmp_path / "sign"
+    folder.mkdir()
+    monkeypatch.setattr(vault_backup, "VAULT_SIGN_DIR", folder)
+    monkeypatch.setenv("VAULT_SIGN_DIR", str(folder))
+    return folder
+
+
 def _vault(data_dir: Path, *, users: int = 2, items: int = 3) -> sqlite3.Connection:
     """A vault-shaped data directory; the returned writer is still open, nothing checkpointed."""
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -250,8 +260,11 @@ def test_a_night_seals_both_copies_of_one_snapshot_that_only_the_key_opens(tmp_p
     )
     assert sorted(p.name for p in out.iterdir()) == [
         "latest.meta.json",
+        "sign.pub",
         "vault_20261024-0220.core.enc",
+        "vault_20261024-0220.core.enc.sig",
         "vault_20261024-0220.full.enc",
+        "vault_20261024-0220.full.enc.sig",
         "vault_20261024-0220.meta.json",
     ]
     assert json.loads((out / "latest.meta.json").read_text(encoding="utf-8")) == meta
@@ -286,8 +299,55 @@ def test_an_on_demand_copy_goes_under_now_and_leaves_latest_alone(tmp_path: Path
     assert meta is not None and set(meta["copies"]) == {"core"}
     assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()) == [
         "now/vault_20261024-110509.core.enc",
+        "now/vault_20261024-110509.core.enc.sig",
         "now/vault_20261024-110509.meta.json",
+        "sign.pub",
     ]
+
+
+def test_every_copy_is_signed_by_one_key_kept_in_the_sidecars_volume(
+    tmp_path: Path, sign_dir: Path
+):
+    """«И-5a-fix-2»: <file>.sig beside each copy, sign.pub beside them all, one key for ever."""
+    from core import vault_seal
+
+    data = tmp_path / "data"
+    out = tmp_path / "backups"
+    _, pub = _keys(tmp_path)
+    _vault(data).close()
+    first = vault_backup.seal_copy(
+        out, moment=_at("2026-10-24T02:20:00"), nightly=True, data_dir=data, pub_path=pub
+    )
+    second = vault_backup.seal_copy(
+        out, moment=_at("2026-10-25T02:20:00"), nightly=True, data_dir=data, pub_path=pub
+    )
+    assert first is not None and second is not None
+    public = vault_seal.load_sign_public((out / "sign.pub").read_text(encoding="ascii"))
+    fingerprint = vault_seal.fingerprint(public)
+    assert first["sign_fingerprint"] == second["sign_fingerprint"] == fingerprint
+    for meta in (first, second):
+        for copy in meta["copies"].values():
+            sealed = out / copy["file"]
+            assert copy["sig"] == f"{copy['file']}.sig"
+            assert vault_seal.verify_file(sealed, out / copy["sig"], public) == copy["file"]
+    assert [p.name for p in sign_dir.iterdir()] == ["vault_sign.key"]
+    assert not list(out.glob("*.key")), "the signing key never lands beside the copies"
+    if os.name == "posix":
+        assert (sign_dir / "vault_sign.key").stat().st_mode & 0o777 == 0o600
+
+
+def test_the_daemon_publishes_its_signing_key_before_any_copy(
+    tmp_path: Path, monkeypatch, sign_dir: Path
+):
+    """sign.pub at start is how the backend tells a configured sidecar from none."""
+    monkeypatch.setattr(vault_backup, "VAULT_DATA_DIR", tmp_path / "no-vault")
+    out = tmp_path / "backups"
+    clock = FakeClock(_at("2026-10-24T10:00:00"))
+
+    vault_backup.daemon(out, clock=clock, sleep=clock.sleep, nights=0)
+
+    assert (out / "sign.pub").is_file()
+    assert not list(out.glob("vault_*")), "no vault, no copy"
 
 
 def test_no_vault_seals_nothing_and_no_key_is_an_error(tmp_path: Path):
@@ -312,28 +372,36 @@ def test_no_vault_seals_nothing_and_no_key_is_an_error(tmp_path: Path):
 def test_the_prune_keeps_seven_days_and_always_the_newest_night(tmp_path: Path):
     out = tmp_path / "backups"
     (out / "now").mkdir(parents=True)
+    # Each copy's .sig («И-5a-fix-2») goes with its copy; sign.pub is never pruned.
+    suffixes = ("core.enc", "core.enc.sig", "full.enc", "full.enc.sig", "meta.json")
     for stamp in ("20261010-0220", "20261016-0220", "20261017-0220", "20261023-0220"):
-        for suffix in ("full.enc", "core.enc", "meta.json"):
+        for suffix in suffixes:
             (out / f"vault_{stamp}.{suffix}").write_bytes(b"x")
     for stamp in ("20261022-230000", "20261024-003000"):
         (out / "now" / f"vault_{stamp}.core.enc").write_bytes(b"x")
+        (out / "now" / f"vault_{stamp}.core.enc.sig").write_bytes(b"x")
     (out / "latest.meta.json").write_text("{}", encoding="utf-8")
+    (out / "sign.pub").write_text("key\n", encoding="utf-8")
     (out / "notes.txt").write_text("not ours", encoding="utf-8")
 
     removed = vault_backup.prune(out, _at("2026-10-24T01:00:00"))
 
     assert sorted(removed) == [
         "now/vault_20261022-230000.core.enc",
-        *(f"vault_20261010-0220.{s}" for s in ("core.enc", "full.enc", "meta.json")),
-        *(f"vault_20261016-0220.{s}" for s in ("core.enc", "full.enc", "meta.json")),
+        "now/vault_20261022-230000.core.enc.sig",
+        *(f"vault_20261010-0220.{s}" for s in suffixes),
+        *(f"vault_20261016-0220.{s}" for s in suffixes),
     ]
-    assert (out / "latest.meta.json").exists() and (out / "notes.txt").exists()
+    for kept in ("latest.meta.json", "notes.txt", "sign.pub"):
+        assert (out / kept).exists(), kept
     # A sidecar that stopped sealing a month ago keeps its last night.
     assert vault_backup.prune(out, _at("2026-11-30T10:00:00")) == [
-        *(f"vault_20261017-0220.{s}" for s in ("core.enc", "full.enc", "meta.json")),
+        *(f"vault_20261017-0220.{s}" for s in suffixes),
         "now/vault_20261024-003000.core.enc",
+        "now/vault_20261024-003000.core.enc.sig",
     ]
     assert (out / "vault_20261023-0220.full.enc").exists()
+    assert (out / "vault_20261023-0220.full.enc.sig").exists()
 
 
 class FakeClock:

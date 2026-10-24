@@ -180,7 +180,9 @@ do_bundle() {
     # sidecar prints the meta's name under /vault-backups; anything but that
     # exact shape is not read. A vault that cannot be copied -- no sidecar, no
     # key yet -- costs the bundle its vault, never the pull: the dump matters
-    # more.
+    # more. With the copy go its signature and the sidecar's signing key
+    # («И-5a-fix-2», ./vault-data.sig and ./vault-sign.pub): the standby pins
+    # that key the first time and refuses a copy signed by any other.
     if [ -f "$dir/vault/.env" ]; then
         mkdir -p "$work/vault"
         cp -p "$dir/vault/.env" "$work/vault/.env"
@@ -194,8 +196,13 @@ do_bundle() {
                 if ! docker exec "$VAULT_BACKUP_CONTAINER" cat "/vault-backups/$meta" \
                         > "$work/vault-meta.json" \
                     || ! docker exec "$VAULT_BACKUP_CONTAINER" cat \
-                        "/vault-backups/${meta%.meta.json}.core.enc" > "$work/vault-data.enc"; then
-                    rm -f "$work/vault-meta.json" "$work/vault-data.enc"
+                        "/vault-backups/${meta%.meta.json}.core.enc" > "$work/vault-data.enc" \
+                    || ! docker exec "$VAULT_BACKUP_CONTAINER" cat \
+                        "/vault-backups/${meta%.meta.json}.core.enc.sig" > "$work/vault-data.sig" \
+                    || ! docker exec "$VAULT_BACKUP_CONTAINER" cat \
+                        /vault-backups/sign.pub > "$work/vault-sign.pub"; then
+                    rm -f "$work/vault-meta.json" "$work/vault-data.enc" "$work/vault-data.sig" \
+                        "$work/vault-sign.pub"
                     note "bundle: the vault's sealed copy could not be read; the bundle goes without it"
                 fi
                 ;;

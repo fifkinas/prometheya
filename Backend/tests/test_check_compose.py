@@ -121,6 +121,7 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                 "model_spool",
                 "vault_data",
                 "vault_backups",
+                "vault_sign",
             )
         },
         "services": {
@@ -207,6 +208,12 @@ def _plant(stack: Path, *, quarantine: bool = False) -> dict[str, Any]:
                         "type": "volume",
                         "source": "vault_backups",
                         "target": "/vault-backups",
+                        "volume": {},
+                    },
+                    {
+                        "type": "volume",
+                        "source": "vault_sign",
+                        "target": "/sign",
                         "volume": {},
                     },
                     {
@@ -778,9 +785,23 @@ def test_the_repositorys_own_compose_files_pass(tmp_path: Path, quarantine: bool
     ] == [
         ("volume", "vault_data", "/vault-data", True),
         ("volume", "vault_backups", "/vault-backups", False),
+        ("volume", "vault_sign", "/sign", False),
         ("bind", "backup.pub", "/run/vault_backup.pub", True),
     ]
-    assert sidecar["volumes"][2]["bind"] == {"create_host_path": False}
+    assert sidecar["volumes"][3]["bind"] == {"create_host_path": False}
+    # «И-5a-fix-2»: the signing key lives in its own volume, which only the
+    # sidecar mounts; the backend still has exactly the copies, read-only.
+    signers = sorted(
+        name
+        for name, service in config["services"].items()
+        if any(m.get("source") == "vault_sign" for m in service.get("volumes", []))
+    )
+    assert signers == ["vault_backup"]
+    assert [
+        (m["type"], m["source"], m["target"], m.get("read_only", False))
+        for m in backend_mounts
+        if str(m.get("source", "")).startswith("vault")
+    ] == [("volume", "vault_backups", "/vault-backups", True)]
     refusals = check_compose.judge(
         config, stack=str(stack), allow_sources=ALLOWED, quarantine=quarantine
     )
@@ -818,6 +839,9 @@ GOOD: list[Member] = [
     ("./vault/.env", FILE, b"ADMIN_TOKEN=''\n", 0o600),
     ("./vault-data.enc", FILE, b"", 0o644),
     ("./vault-meta.json", FILE, b"{}", 0o644),
+    # «И-5a-fix-2»: the copy's signature and the sidecar's signing key.
+    ("./vault-data.sig", FILE, b"", 0o644),
+    ("./vault-sign.pub", FILE, b"", 0o644),
 ]
 
 

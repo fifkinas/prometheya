@@ -85,7 +85,8 @@ judge_stack "$STACK" quarantine
 check_images db redis backend frontend
 # The backend image must know QUARANTINE: an image built before «И-2a» would
 # start its scheduler here and send the plant's export from this box.
-if ! docker run --rm --network none --entrypoint python "$BACKEND_IMAGE" -c "import core.quarantine" >/dev/null 2>&1; then
+if ! docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+    --entrypoint python "$BACKEND_IMAGE" -c "import core.quarantine" >/dev/null 2>&1; then
     fail "образ бекенда не знає QUARANTINE — спершу треба викласти «И-2a» на завод"
 fi
 done_step

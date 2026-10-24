@@ -480,6 +480,25 @@ async def test_a_vault_check_that_breaks_never_stops_the_pulse(monkeypatch, plan
 
 
 async def test_a_missing_vault_copy_is_said_by_name(monkeypatch, plant_up, sent, fresh_vault_copy):
+    """A sidecar that ran («sign.pub» there) and left no copy is down."""
+    client = VaultClient(200)
+    monkeypatch.setattr(http, "get_client", lambda: client)
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+    (fresh_vault_copy / "latest.meta.json").unlink()
+    (fresh_vault_copy / "sign.pub").write_text("key\n", encoding="utf-8")
+
+    await heartbeat.pulse()
+
+    assert len(sent) == 1
+    assert "копії сховища паролів немає" in sent[0]
+    assert "docker logs prometheya_vault_backup" in sent[0]
+    assert heartbeat.vault_copy_state() == ("down", heartbeat._vault_copy_words)
+
+
+async def test_no_key_yet_is_not_configured_and_never_an_alarm(
+    monkeypatch, plant_up, sent, fresh_vault_copy
+):
+    """«И-5a-fix-2»: before «Ш-15» the sidecar never ran -- yellow on the card, no Telegram."""
     client = VaultClient(200)
     monkeypatch.setattr(http, "get_client", lambda: client)
     monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
@@ -487,9 +506,19 @@ async def test_a_missing_vault_copy_is_said_by_name(monkeypatch, plant_up, sent,
 
     await heartbeat.pulse()
 
-    assert len(sent) == 1
-    assert "копії сховища паролів немає" in sent[0]
-    assert "VAULT_BACKUP_PUBLIC_KEY" in sent[0]
+    assert sent == []
+    assert heartbeat.vault_copy_check() is None
+    state, words = heartbeat.vault_copy_state() or ("", "")
+    assert state == "not_configured"
+    assert words == heartbeat.VAULT_COPY_NOT_CONFIGURED
+    assert "не налаштовано" in words and "Ш-15" in words and "VAULT_BACKUP_PUBLIC_KEY" in words
+
+
+async def test_a_fresh_copy_is_ok_with_its_time(monkeypatch, fresh_vault_copy):
+    monkeypatch.setenv("VAULT_ALIVE_URL", VAULT_URL)
+    state, words = heartbeat.vault_copy_state() or ("", "")
+    assert state == "ok" and words.startswith("остання копія сховища паролів: ")
+    assert heartbeat.vault_copy_check() is True
 
 
 async def test_a_stale_vault_copy_names_its_last_night(

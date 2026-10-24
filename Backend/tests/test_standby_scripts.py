@@ -31,6 +31,8 @@ The scripts are not in the backend image, so inside the container these skip;
 CI runs them from the checkout.
 """
 
+import ast
+import hashlib
 import importlib.util
 import io
 import json
@@ -43,7 +45,9 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from core import vault_seal
 from services import backup_job
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -183,7 +187,10 @@ class Box:
             'PRIMARY_SSH=""\nSTANDBY_CHAT_IDS=""\nSTANDBY_PING_URL=""\nMIN_FREE_MB=0\n'
             f'PYTHON="{_bash_path(Path(sys.executable))}"\n'
             f'STANDBY_OVERRIDE="{_bash_path(ROOT / "docker-compose.standby.yml")}"\n'
+            # The pinned signing key in tmp, never beside the repository's scripts.
+            f'VAULT_SIGN_PUB="{_bash_path(tmp_path / "vault_sign.pub")}"\n'
         )
+        self.sign_pub = tmp_path / "vault_sign.pub"
 
     def _stubs(self, *stubs: tuple[str, str]) -> None:
         for name, body in stubs:
@@ -536,26 +543,15 @@ def _bundle(
     symlink: str | None = None,
     env: str = BUNDLE_ENV,
     secrets: tuple[str, ...] = (),
-    vault: bytes | None = None,
-    vault_meta: dict | None = None,
+    vault: dict[str, bytes] | None = None,
 ) -> None:
     """A bundle as serve.sh writes one; `symlink` adds that member as a link to /etc/passwd.
 
-    `vault` is the vault's tar: the bundle carries it as ./vault-data.enc with
-    its meta («В-32»). The fake docker "opens" a sealed copy with `cat`, so the
-    tar itself stands in for the sealed bytes.
+    `vault` is the vault's members (`_vault_files`): the sealed copy, its
+    meta, its signature and the sidecar's signing key («В-32», «И-5a-fix-2»).
     """
     files = {
-        **(
-            {
-                "./vault-data.enc": vault,
-                "./vault-meta.json": json.dumps(
-                    vault_meta if vault_meta is not None else _vault_meta(vault)
-                ).encode(),
-            }
-            if vault is not None
-            else {}
-        ),
+        **(vault or {}),
         "./Backend/.env": env.encode(),
         "./docker-compose.yml": b"services: {}\n",
         "./scripts/db_roles.sql": b"-- roles\n",
@@ -587,14 +583,13 @@ def _copy(
     symlink: str | None = None,
     env: str = BUNDLE_ENV,
     secrets: tuple[str, ...] = (),
-    vault: bytes | None = None,
-    vault_meta: dict | None = None,
+    vault: dict[str, bytes] | None = None,
 ) -> None:
     pulls.mkdir(parents=True, exist_ok=True)
     (pulls / f"{stamp}.sql.enc").write_bytes(b"x")
     # The two tables the fake psql answers with, so a restore's count agrees.
     (pulls / f"{stamp}.counts").write_text("alpha|1\nbeta|2\n")
-    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets, vault, vault_meta)
+    _bundle(pulls / f"{stamp}.bundle.tar", project, symlink, env, secrets, vault)
 
 
 def _primary(tmp_path: Path, *secrets: str) -> str:
@@ -654,6 +649,7 @@ def test_a_pull_carries_the_service_accounts_key_beside_the_token(box: Box, tmp_
 
 
 VAULT_META_NAME = "now/vault_20261024-110509.meta.json"
+VAULT_MEMBERS = ("./vault-data.enc", "./vault-meta.json", "./vault-data.sig", "./vault-sign.pub")
 
 
 @needs_bash
@@ -670,11 +666,14 @@ def test_a_pull_bundles_the_sidecar_s_sealed_copy_and_its_meta(box: Box, tmp_pat
     with tarfile.open(bundle) as archive:
         read = {
             name: archive.extractfile(name).read()  # type: ignore[union-attr]
-            for name in ("./vault-data.enc", "./vault-meta.json")
+            for name in VAULT_MEMBERS
         }
+    # «И-5a-fix-2»: the copy's signature and the sidecar's signing key ride with it.
     assert read == {
         "./vault-data.enc": b"bytes of /vault-backups/now/vault_20261024-110509.core.enc",
         "./vault-meta.json": b"bytes of /vault-backups/" + VAULT_META_NAME.encode(),
+        "./vault-data.sig": b"bytes of /vault-backups/now/vault_20261024-110509.core.enc.sig",
+        "./vault-sign.pub": b"bytes of /vault-backups/sign.pub",
     }
     calls = "\n".join(box.docker_calls())
     assert "vault_data" not in calls, "the bundle never mounts the vault's data"
@@ -697,7 +696,7 @@ def test_a_pull_goes_without_the_vault_when_the_sidecar_answers_no_copy(
     (bundle,) = (p for p in box.pulls.iterdir() if p.name.endswith(".bundle.tar"))
     with tarfile.open(bundle) as archive:
         members = archive.getnames()
-    assert "./vault-data.enc" not in members and "./vault-meta.json" not in members
+    assert not set(VAULT_MEMBERS) & set(members)
     assert not any(" cat /vault-backups/" in c for c in box.docker_calls())
 
 
@@ -973,10 +972,15 @@ def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path
     assert secret not in done.out + done.err + log + box.calls.read_text()
 
 
-# --- the password vault's copy («И-5a») ----------------------------------------
+# --- the password vault's copy («И-5a», «В-32», «И-5a-fix-2») ------------------
 
 
 VAULT_USERS, VAULT_ITEMS = 2, 3
+VAULT_COPY_NAME = "vault_20261024-110509.core.enc"
+PINNED_REFUSAL = (
+    "підпис копії не збігається із закріпленим ключем (vault_sign.pub) — "
+    "зміну ключа підтверджує власник руками"
+)
 
 
 def _vault_db() -> bytes:
@@ -1002,8 +1006,6 @@ def _vault_db() -> bytes:
 
 def _vault_meta(sealed: bytes, *, users: int = VAULT_USERS, items: int = VAULT_ITEMS) -> dict:
     """The meta the sidecar writes beside a sealed copy («В-32»)."""
-    import hashlib
-
     return {
         "stamp": "20261024-110509",
         "sealed_at": "2026-10-24T11:05:09+03:00",
@@ -1012,7 +1014,7 @@ def _vault_meta(sealed: bytes, *, users: int = VAULT_USERS, items: int = VAULT_I
         "items": items,
         "copies": {
             "core": {
-                "file": "vault_20261024-110509.core.enc",
+                "file": VAULT_COPY_NAME,
                 "sha256": hashlib.sha256(sealed).hexdigest(),
             }
         },
@@ -1040,37 +1042,87 @@ def _vault_tar(*, evil: bool) -> bytes:
     return buffer.getvalue()
 
 
+def _standby_keys(tmp_path: Path) -> Path:
+    """The standby's own pair the copies are sealed to, made here once per test."""
+    folder = tmp_path / "standby-keys"
+    if not (folder / vault_seal.KEY_FILE).exists():
+        folder.mkdir(exist_ok=True)
+        vault_seal.keygen(folder)
+    return folder
+
+
+def _signer(tmp_path: Path, name: str = "sidecar-sign") -> Ed25519PrivateKey:
+    """A sidecar's signing key, made here as the sidecar makes its own."""
+    folder = tmp_path / name
+    folder.mkdir(exist_ok=True)
+    return vault_seal.ensure_sign_key(folder)
+
+
+def _sign_pub_text(signer: Ed25519PrivateKey) -> str:
+    return vault_seal.sign_public_text(signer.public_key()) + "\n"
+
+
+def _vault_files(
+    tmp_path: Path,
+    tar: bytes,
+    *,
+    meta: dict | None = None,
+    items: int = VAULT_ITEMS,
+    signer: Ed25519PrivateKey | None = None,
+    sig: bool = True,
+) -> dict[str, bytes]:
+    """The bundle's vault members as serve.sh writes them.
+
+    The tar is sealed for real to the standby's key and signed by the sidecar's,
+    so the box's own python opens and verifies it as it would on the standby.
+    """
+    public_line = (_standby_keys(tmp_path) / vault_seal.PUB_FILE).read_text(encoding="ascii")
+    sealed = io.BytesIO()
+    vault_seal.seal_stream(io.BytesIO(tar), sealed, vault_seal.load_public(public_line))
+    signer = signer or _signer(tmp_path)
+    out = tmp_path / "sidecar-out"
+    out.mkdir(exist_ok=True)
+    copy = out / VAULT_COPY_NAME
+    copy.write_bytes(sealed.getvalue())
+    vault_seal.sign_file(copy, signer)
+    if meta is None:
+        meta = _vault_meta(sealed.getvalue(), items=items)
+    files = {
+        "./vault-data.enc": sealed.getvalue(),
+        "./vault-meta.json": json.dumps(meta).encode(),
+        "./vault-sign.pub": _sign_pub_text(signer).encode(),
+    }
+    if sig:
+        files["./vault-data.sig"] = (out / (VAULT_COPY_NAME + vault_seal.SIG_SUFFIX)).read_bytes()
+    return files
+
+
 def _vault_extracts(box: Box) -> list[str]:
     return [c for c in box.docker_calls() if "_vault_data:/v" in c]
 
 
 def _vault_key(box: Box, tmp_path: Path) -> Path:
-    """The standby's private key for the sealed copies; the fake docker never reads it."""
-    key = tmp_path / "vault_backup.key"
-    key.write_text("not a real key\n", encoding="utf-8")
+    """The standby's private key in standby.conf: read by the host's python, never by docker."""
+    key = _standby_keys(tmp_path) / vault_seal.KEY_FILE
     box.set("VAULT_KEY_FILE", _bash_path(key))
     return key
 
 
-def _rehearse(box: Box, tmp_path: Path) -> tuple[subprocess.CompletedProcess, str]:
+def _rehearse(box: Box, tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess, str]:
     done = box.run(
         "rehearse.sh",
         FAKE_ALL_IMAGES="1",
         FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
+        **env,
     )
     return done, box.log("rehearse")
 
 
 @needs_bash
 def test_a_rehearsal_restores_the_vaults_copy_without_its_owners(box: Box, tmp_path: Path):
-    _vault_key(box, tmp_path)
-    _copy(box.pulls, STAMP, vault=_vault_tar(evil=False))
-    done = box.run(
-        "rehearse.sh",
-        FAKE_ALL_IMAGES="1",
-        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
-    )
-    log = box.log("rehearse")
+    key = _vault_key(box, tmp_path)
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    done, log = _rehearse(box, tmp_path)
     # The fake box has no backend to answer /health, so the run ends later, at
     # the stack's start; the vault's step is what is under test here.
     assert "ПОМИЛКА на кроці «сховище паролів»" not in log, done.out + done.err + log
@@ -1079,36 +1131,102 @@ def test_a_rehearsal_restores_the_vaults_copy_without_its_owners(box: Box, tmp_p
     assert re.search(r"_vault_data:/v --entrypoint find .*?/v -mindepth 1 -delete", calls, re.S)
     assert re.search(r"_vault_data:/v --entrypoint tar .*?-x -o --no-same-permissions", calls, re.S)
     assert "сховище паролів відновлено в том prometheya_vault_data" in log
-    # «В-32»: opened in the backend image with the key read-only and no
-    # network, and the counts after the rebuild agree with the meta.
-    assert re.search(
-        r"run --rm -i --network none --read-only --user 0:0 -v \S*vault_backup\.key:"
-        r"/run/vault_backup\.key:ro --entrypoint python \S+ -m core\.vault_seal open - - "
-        r"--key /run/vault_backup\.key",
-        calls,
-    )
+    # «И-5a-fix-2»: opened by this box's python, so no container ever runs the
+    # opener or sees the key; the counts after the rebuild agree with the meta.
+    assert "vault_seal" not in calls and key.name not in calls
     counted = f"сховище паролів: користувачів {VAULT_USERS}, записів {VAULT_ITEMS}"
     assert f"{counted} — як в описі копії" in log
     assert not list(box.home.rglob("vault-data.*")), "nothing of the copy stays on the box"
+    assert not list(box.home.rglob("vault-sign.pub"))
+
+
+@needs_bash
+def test_the_first_copy_pins_its_signing_key_and_the_next_is_checked_by_it(
+    box: Box, tmp_path: Path
+):
+    _vault_key(box, tmp_path)
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    fingerprint = vault_seal.fingerprint(_signer(tmp_path).public_key())
+    _, first = _rehearse(box, tmp_path)
+    assert (
+        f"ключ підпису копій сховища закріплено вперше (TOFU): {_bash_path(box.sign_pub)}, "
+        f"відбиток {fingerprint}"
+    ) in first, first
+    assert box.sign_pub.read_text(encoding="ascii") == _sign_pub_text(_signer(tmp_path))
+    pinned = box.sign_pub.stat().st_mtime_ns
+    _, both = _rehearse(box, tmp_path)
+    second = both[len(first) :]
+    assert "закріплено вперше" not in second, second
+    assert (
+        f"підпис копії {VAULT_COPY_NAME} перевірено закріпленим ключем, відбиток {fingerprint}"
+    ) in second
+    assert "сховище паролів відновлено" in second
+    assert box.sign_pub.stat().st_mtime_ns == pinned, "the pin is written once"
+
+
+@needs_bash
+def test_a_copy_signed_by_another_key_is_refused_and_the_pin_stays(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    box.sign_pub.write_text(_sign_pub_text(_signer(tmp_path)), encoding="ascii")
+    pinned = box.sign_pub.read_bytes()
+    stranger = _signer(tmp_path, "stranger-sign")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False), signer=stranger))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert "ПОМИЛКА на кроці «сховище паролів»" in log
+    assert PINNED_REFUSAL in log
+    assert _vault_extracts(box) == [], "the volume is never touched by a refused copy"
+    assert box.sign_pub.read_bytes() == pinned
+    assert not list(box.home.rglob("vault-data.*"))
+
+
+@needs_bash
+def test_a_copy_without_its_signature_is_never_opened(box: Box, tmp_path: Path):
+    _vault_key(box, tmp_path)
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False), sig=False))
+    done, log = _rehearse(box, tmp_path)
+    assert done.returncode == 1
+    assert "копія сховища паролів прийшла без підпису (vault-data.sig) — том не змінено" in log
+    assert _vault_extracts(box) == []
+    assert not box.sign_pub.exists(), "nothing is pinned from a refused copy"
+
+
+@needs_bash
+def test_a_box_without_python3_cryptography_names_the_package(box: Box, tmp_path: Path):
+    """The host's python opens the copy; without `cryptography` it says what to install."""
+    _vault_key(box, tmp_path)
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
+    shadow = tmp_path / "no-cryptography" / "cryptography"
+    shadow.mkdir(parents=True)
+    (shadow / "__init__.py").write_text(
+        'raise ImportError("cryptography is not installed")\n', encoding="utf-8"
+    )
+    done, log = _rehearse(box, tmp_path, PYTHONPATH=str(shadow.parent))
+    assert done.returncode == 1
+    assert "немає python3-cryptography" in log
+    assert "sudo apt install -y python3-cryptography" in log and "том не змінено" in log
+    assert _vault_extracts(box) == []
+    assert not box.sign_pub.exists()
 
 
 @needs_bash
 def test_a_sealed_copy_that_differs_from_its_meta_is_never_opened(box: Box, tmp_path: Path):
     _vault_key(box, tmp_path)
-    _copy(box.pulls, STAMP, vault=_vault_tar(evil=False), vault_meta=_vault_meta(b"another"))
+    vault = _vault_files(tmp_path, _vault_tar(evil=False), meta=_vault_meta(b"another"))
+    _copy(box.pulls, STAMP, vault=vault)
     done, log = _rehearse(box, tmp_path)
     assert done.returncode == 1
     assert "ПОМИЛКА на кроці «сховище паролів»" in log
     assert "запечатана копія не збігається зі своїм описом (sha256)" in log
-    assert "core.vault_seal" not in box.calls.read_text(), "a swapped copy never meets the key"
+    assert not box.sign_pub.exists(), "a swapped copy never reaches the signature"
     assert _vault_extracts(box) == []
 
 
 @needs_bash
 def test_a_copy_whose_counts_differ_from_its_meta_is_refused(box: Box, tmp_path: Path):
     _vault_key(box, tmp_path)
-    vault = _vault_tar(evil=False)
-    _copy(box.pulls, STAMP, vault=vault, vault_meta=_vault_meta(vault, items=VAULT_ITEMS + 1))
+    vault = _vault_files(tmp_path, _vault_tar(evil=False), items=VAULT_ITEMS + 1)
+    _copy(box.pulls, STAMP, vault=vault)
     done, log = _rehearse(box, tmp_path)
     assert done.returncode == 1
     assert (
@@ -1121,7 +1239,7 @@ def test_a_copy_whose_counts_differ_from_its_meta_is_refused(box: Box, tmp_path:
 @needs_bash
 def test_no_key_on_the_standby_leaves_the_volume_alone(box: Box, tmp_path: Path):
     box.set("VAULT_KEY_FILE", _bash_path(tmp_path / "missing.key"))
-    _copy(box.pulls, STAMP, vault=_vault_tar(evil=False))
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
     done, log = _rehearse(box, tmp_path)
     assert done.returncode == 1
     assert "немає ключа копій сховища" in log and "«Ключ копій сховища»" in log
@@ -1133,13 +1251,8 @@ def test_a_rehearsal_extracts_nothing_of_a_vault_copy_with_a_dot_dot_or_a_link(
     box: Box, tmp_path: Path
 ):
     _vault_key(box, tmp_path)
-    _copy(box.pulls, STAMP, vault=_vault_tar(evil=True))
-    done = box.run(
-        "rehearse.sh",
-        FAKE_ALL_IMAGES="1",
-        FAKE_COMPOSE_JSON=_compose_json(tmp_path / "compose.json"),
-    )
-    log = box.log("rehearse")
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=True)))
+    done, log = _rehearse(box, tmp_path)
     assert done.returncode == 1
     assert "ПОМИЛКА на кроці «сховище паролів»" in log
     assert "../../etc/cron.d/x — такого файла сховище не містить" in log
@@ -1150,10 +1263,73 @@ def test_a_rehearsal_extracts_nothing_of_a_vault_copy_with_a_dot_dot_or_a_link(
 @needs_bash
 def test_a_refused_vault_copy_never_stops_a_failover(box: Box, tmp_path: Path):
     _vault_key(box, tmp_path)
-    _copy(box.pulls, STAMP, vault=_vault_tar(evil=True))
+    _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=True)))
     done = _failover(box, tmp_path)
     log = box.log("failover")
     assert done.returncode == 0, done.out + done.err + log
     assert "сховище паролів не відновлено — перемикання йде далі без нього" in log
     assert _vault_extracts(box) == []
     assert (box.home / "run" / "PROMOTED").is_file()
+
+
+# --- the opener and the cage: no bash needed («И-5a-fix-2») --------------------
+
+
+def test_the_standbys_opener_is_the_backends_own_byte_for_byte():
+    """The box opens copies with this file and its own python, never with an image."""
+    backend = ROOT / "Backend" / "core" / "vault_seal.py"
+    assert (STANDBY / "vault_seal.py").read_bytes() == backend.read_bytes(), (
+        "scripts/standby/vault_seal.py differs from Backend/core/vault_seal.py -- copy it over"
+    )
+
+
+def test_the_opener_imports_only_the_standard_library_and_cryptography(tmp_path: Path):
+    tree = ast.parse((ROOT / "Backend" / "core" / "vault_seal.py").read_text(encoding="utf-8"))
+    roots: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "a relative import would not resolve beside the scripts"
+            roots.add((node.module or "").split(".")[0])
+    assert roots - set(sys.stdlib_module_names) == {"cryptography"}
+    # And it runs on its own: isolated, from a folder that holds nothing else.
+    done = subprocess.run(  # noqa: S603 — this interpreter, the file under test
+        [sys.executable, "-I", str(STANDBY / "vault_seal.py"), "keygen", "--dir", str(tmp_path)],
+        capture_output=True,
+        cwd=tmp_path,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert (tmp_path / vault_seal.PUB_FILE).is_file()
+
+
+CAGED_SCRIPTS = ("lib.sh", "rehearse.sh", "failover.sh")
+# What a container of the primary's images may never see of this box.
+NEVER_MOUNTED = ("VAULT_KEY_FILE", "standby.conf", "STANDBY_CONF", "vault_sign.pub", "HERE")
+
+
+def _docker_runs(text: str) -> list[str]:
+    """Every logical line that starts a container, its continuations joined."""
+    joined = re.sub(r"\\\n[ \t]*", " ", text)
+    return [
+        line
+        for line in joined.splitlines()
+        if re.search(r"\bdocker run\b", line) and not line.lstrip().startswith("#")
+    ]
+
+
+def test_every_container_of_the_primarys_images_is_caged_and_mounts_nothing_of_the_box():
+    runs = 0
+    for name in CAGED_SCRIPTS:
+        for line in _docker_runs((STANDBY / name).read_text(encoding="utf-8")):
+            runs += 1
+            where = f"{name}: {line.strip()}"
+            assert "--cap-drop ALL" in line, where
+            assert "--security-opt no-new-privileges" in line, where
+            mounts = re.findall(r"(?:-v|--volume|--mount)[ =](\S+)", line)
+            assert not [m for m in mounts if any(word in m for word in NEVER_MOUNTED)], where
+            assert "VAULT_KEY_FILE" not in line, where
+    # seal_with, the certificate, the vault's emptying and unpacking, the roles,
+    # the quarantine probe: a run that is not seen here is not caged either.
+    assert runs >= 6

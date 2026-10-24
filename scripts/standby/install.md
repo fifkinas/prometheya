@@ -57,9 +57,10 @@ Docker Engine with the compose plugin from Docker's own apt repository
 
 ```bash
 sudo usermod -aG docker "$USER"     # log out and in
-sudo apt install -y curl iproute2 iputils-ping python3 openssl unattended-upgrades
+sudo apt install -y curl iproute2 iputils-ping python3 python3-cryptography openssl unattended-upgrades
 docker compose version              # v2
 python3 --version                   # 3.9 or newer: the two checkers
+python3 -c "import cryptography"    # the vault's opener (5b) -- Ubuntu's package, never the primary's
 ```
 
 `python3` runs the two checkers; `openssl` makes the new JWT secret of
@@ -117,7 +118,7 @@ From the dev machine, into `~/standby/` on this box:
 
 ```bash
 ssh <standby> 'mkdir -p ~/standby && chmod 700 ~/standby'
-scp scripts/standby/{lib.sh,pull.sh,rehearse.sh,failover.sh,serve.sh,check_bundle.py,check_compose.py,standby.conf.example} <standby>:standby/
+scp scripts/standby/{lib.sh,pull.sh,rehearse.sh,failover.sh,serve.sh,check_bundle.py,check_compose.py,vault_seal.py,standby.conf.example} <standby>:standby/
 scp docker-compose.standby.yml <standby>:standby/
 ssh <standby> 'chmod 700 ~/standby/*.sh && cp ~/standby/standby.conf.example ~/standby/standby.conf'
 ```
@@ -147,24 +148,27 @@ when it changed (`install-primary.md`, step 2).
 
 The password vault's copies are sealed on the primary to a public key, and
 this box holds the only private key that opens them — the primary never does.
-Made once, here, after step 5 and the first deploy that carries «В-32» (the
-backend image must know `core.vault_seal`; any python with `cryptography`
-would do as well):
+Made once, here, after step 5, with this box's own python and the
+`vault_seal.py` copied in step 5 (a byte-for-byte copy of the backend's
+`core/vault_seal.py`; `Backend/tests/test_standby_scripts.py` holds the two
+equal). Never with a container: every image on this box is the primary's, and
+the key must never be in reach of the primary's code («И-5a-fix-2»). The
+folder belongs to the user the rehearsal runs as, because that user's python
+opens the copies:
 
 ```bash
-sudo install -d -m 700 -o root -g root /etc/prometheya-standby
-image=$(docker image ls --format '{{.Repository}}' | grep -m1 -- '-backend$')
-sudo docker run --rm --network none -v /etc/prometheya-standby:/out --user 0:0 \
-  --entrypoint python "$image" -m core.vault_seal keygen --dir /out
-sudo chmod 600 /etc/prometheya-standby/vault_backup.key
-sudo cat /etc/prometheya-standby/vault_backup.pub      # one line, 44 characters
+sudo install -d -m 700 -o "$USER" -g "$USER" /etc/prometheya-standby
+python3 ~/standby/vault_seal.py keygen --dir /etc/prometheya-standby
+chmod 600 /etc/prometheya-standby/vault_backup.key
+cat /etc/prometheya-standby/vault_backup.pub      # one line, 44 characters
 ```
 
 1. The `.pub` line → GitHub → Settings → Secrets and variables → Actions →
    **Variables** → `VAULT_BACKUP_PUBLIC_KEY`. A variable, not a secret: it is
    public. The next deploy writes it to `vault/backup.pub` and starts the
-   `vault_backup` sidecar; until then the plant's pulse says «копії сховища
-   паролів немає».
+   `vault_backup` sidecar; until then the «Резервна копія» card in «Система»
+   says in yellow «Копії сховища паролів не налаштовано … Крок Ш-15», and
+   Telegram stays quiet — the inert state, not an outage.
 2. The private key's second copy goes offline — a USB stick in the safe, with
    the owner — and one line in «Доступи»: kind `key`, «Ключ копій сховища
    паролів», owner = the owner. Lost here and offline = the sealed copies are
@@ -176,6 +180,46 @@ sudo cat /etc/prometheya-standby/vault_backup.pub      # one line, 44 characters
 Rotation: keygen into a new folder, the new `.pub` into the Variable, deploy.
 The old key stays (offline too) for 30 days — the Drive copies sealed to it
 open only with it.
+
+### Закріплений ключ підпису («И-5a-fix-2»)
+
+Every sealed copy also carries a signature: the `vault_backup` sidecar makes
+its own Ed25519 key once (`/sign/vault_sign.key`, in a volume only the sidecar
+mounts), publishes its public half as `sign.pub` beside the copies, and signs
+each copy (`<copy>.sig` = Ed25519 over `sha256(file) || name`). The bundle
+brings `vault-data.sig` and `vault-sign.pub` with the copy.
+
+- **What is pinned.** The first copy this box ever restores pins the key it
+  came with to `~/standby/vault_sign.pub` (trust on first use, as SSH pins a
+  host key) and the log says «ключ підпису копій сховища закріплено вперше
+  (TOFU): …, відбиток <16 hex>». From then on every copy is verified against
+  that file before the private key goes near it, and the log says «підпис копії
+  … перевірено закріпленим ключем». A copy signed by any other key is refused
+  with «підпис копії не збігається із закріпленим ключем (vault_sign.pub) —
+  зміну ключа підтверджує власник руками», and the volume is not touched.
+- **Where the fingerprint is compared.** The nightly Telegram line of the
+  primary's backup carries «ключ підпису <16 hex>». After the first rehearsal,
+  the fingerprint in `~/standby/log/rehearse-<date>.log` must equal it; the
+  owner then writes it into «Доступи» (kind `key`, «Ключ підпису копій
+  сховища», the fingerprint only — never the key).
+- **Replacing the key.** The sidecar's key changes only when its volume
+  `prometheya_vault_sign` is lost or deliberately removed. Then the next
+  rehearsal refuses. The owner compares the new fingerprint in the nightly line
+  with what he expects, updates «Доступи», and on this box removes the pin by
+  hand: `rm ~/standby/vault_sign.pub`. The next rehearsal pins the new key and
+  says so.
+
+**The limit, said plainly.** The signature proves a copy came from the
+sidecar this box pinned; it does not make the primary trustworthy. The
+standby runs the primary's images and restores the primary's dump — by design,
+that is what a standby is. What it never does is share its own key with that
+code: the vault's copies are opened by this box's python, every container is
+started with `--cap-drop ALL --security-opt no-new-privileges`, and none
+mounts the key, `standby.conf`, the pinned key or anything of `~/standby`. A
+primary that was taken over signs its poisoned copies with the same key; the
+recovery from that is the dated copies — thirty days of nightly pulls here and
+on Drive — restored from a night before the break-in
+(`docs/incident-runbook.md`).
 
 ## 6. The first pull, by hand
 

@@ -257,6 +257,16 @@ for that box); a new pair, the Variable, a deploy; then ask every vault user to 
 password that is not long and unique, and rotate the shared items whose holders are in doubt
 («Доступи» lists them). Whether the old copies on Drive are deleted is the owner's decision.
 
+**The signing key («И-5a-fix-2»).** The sidecar signs every copy with its own Ed25519 key, kept
+in the volume `prometheya_vault_sign` that only the sidecar mounts; the standby pins its public
+half and the nightly message names its fingerprint. A standby that suddenly refuses with
+«підпис копії не збігається із закріпленим ключем» means the plant now signs with another key:
+either that volume was lost (a rebuilt server) or somebody on the plant made copies that are not
+the sidecar's. Compare the fingerprint in the nightly message with «Доступи» before anything
+else; only a change the owner can explain is accepted, by removing `~/standby/vault_sign.pub`
+by hand (`scripts/standby/install.md`, «Закріплений ключ підпису»). Otherwise it is scenario A
+for the plant, and the copies from before the change are the ones to trust.
+
 ## Notify — the same for every scenario
 
 1. The director and the owner, by phone, not by the bot — the bot may be what was taken.
