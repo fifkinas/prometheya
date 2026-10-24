@@ -451,6 +451,40 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
         expect(catalogApi.uploadPending).not.toHaveBeenCalled();
     });
 
+    it('re-sends a small file the server finds too heavy through the queue', async () => {
+        vi.mocked(catalogApi.uploadModel).mockRejectedValueOnce(
+            new ApiError(422, {
+                detail: 'Забагато трикутників для миттєвого збереження: 851 183, дозволено 500 000.',
+                code: 'model_needs_simplify',
+            }),
+        );
+        vi.mocked(catalogApi.uploadPending).mockResolvedValue(waiting(aJob({})));
+        show();
+
+        const file = aModel();
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), file);
+
+        await waitFor(() =>
+            expect(catalogApi.uploadPending).toHaveBeenCalledWith(
+                'battery',
+                12,
+                file,
+                expect.objectContaining({ signal: expect.any(AbortSignal) }),
+            ),
+        );
+        // The refusal was a routing answer, not something the person must act on.
+        expect(screen.queryByText(/Забагато трикутників/)).toBeNull();
+    });
+
+    it('says the server will simplify a heavy upload while it waits', async () => {
+        const notice =
+            'Модель важка: 851 183 трикутників — сервер спростить її до 500 000; картка оновиться за кілька хвилин';
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(aJob({ notice })));
+        show();
+
+        expect(await screen.findByText(notice)).toBeInTheDocument();
+    });
+
     it('sends a bigger file to the queue with a bar, then shows the queued job', async () => {
         let report: ((progress: UploadProgress) => void) | undefined;
         let finish: ((state: PendingState) => void) | undefined;

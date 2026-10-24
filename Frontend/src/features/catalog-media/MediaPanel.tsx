@@ -3,6 +3,7 @@ import React, { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import {
     catalogApi,
     catalogMediaUrl,
+    HEAVY_MODEL_CODE,
     MAX_MODEL_BYTES,
     MODEL_ACCEPT,
     PHOTO_ACCEPT,
@@ -162,6 +163,17 @@ export function MediaPanel({
             toast.success(kind === 'photo' ? 'Фото збережено' : 'Модель збережено');
             onChanged();
         } catch (error) {
+            // «Р-25d»: small on disk but over 500 000 triangles — the same file
+            // goes through the big door, where the server simplifies it; the
+            // queue's own line says so, so no toast.
+            if (
+                kind === 'model3d' &&
+                error instanceof ApiError &&
+                error.code === HEAVY_MODEL_CODE
+            ) {
+                queue.start(file);
+                return;
+            }
             const message =
                 error instanceof ApiError ? error.message : 'Не вдалося завантажити файл';
             toast.error(message, 6000);
@@ -173,7 +185,9 @@ export function MediaPanel({
     /**
      * The model slot's two doors (owner, 03.10.2026): a ready file up to 6 MB
      * goes up as it always has and is on the card at once; anything bigger is
-     * compressed by the server and waits for «Підтвердити».
+     * compressed by the server and waits for «Підтвердити». A small file the
+     * server finds too heavy in triangles comes back with `HEAVY_MODEL_CODE`
+     * and takes the second door after all (`send`, «Р-25d»).
      */
     const pickModel = (file: File) => {
         if (file.size <= MAX_MODEL_BYTES) void send('model3d', file);

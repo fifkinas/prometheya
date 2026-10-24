@@ -378,9 +378,32 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if value is not None else None
 
 
+def upload_triangles(report: dict[str, Any] | None) -> int:
+    """The door's triangle count of the upload, from the job's report; 0 when absent.
+
+    A job queued before «Р-25d» has a precheck too, and the door then refused
+    anything over the ceiling, so its 0-or-less-than-the-ceiling never asks
+    for `simplify`.
+    """
+    precheck = (report or {}).get("precheck")
+    triangles = precheck.get("triangles") if isinstance(precheck, dict) else None
+    if isinstance(triangles, bool) or not isinstance(triangles, int):
+        return 0
+    return triangles
+
+
+def _notice(job: CatalogMediaJob) -> str | None:
+    """«Модель важка: …» while the worker has yet to simplify the upload («Р-25d»)."""
+    if job.status not in ("queued", "processing"):
+        return None
+    triangles = upload_triangles(job.report)
+    return media.heavy_model_notice(triangles) if triangles > media.MAX_TRIANGLES else None
+
+
 def job_view(job: CatalogMediaJob) -> dict[str, Any]:
     """The job as the panel reads it. Never the bytes."""
     return {
+        "notice": _notice(job),
         "id": job.id,
         "status": job.status,
         "original_name": job.original_name,

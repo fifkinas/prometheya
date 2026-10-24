@@ -268,6 +268,7 @@ function JobLines({
                     У черзі з {sinceWords(job.created_at)}: {job.original_name},{' '}
                     {megabytes(job.size_in)} МБ
                 </p>
+                {job.notice && <p className="text-sm text-ink-muted">{job.notice}</p>}
                 {!workerAlive && (
                     <p role="alert" className="text-sm text-warning">
                         Обробник моделей не на зв'язку — завдання чекає; скажіть програмісту
@@ -294,6 +295,7 @@ function JobLines({
                     {line}
                     <span className="text-ink-muted"> · {job.original_name}</span>
                 </p>
+                {job.notice && <p className="text-sm text-ink-muted">{job.notice}</p>}
                 <div>
                     <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
                         Скасувати стиснення
