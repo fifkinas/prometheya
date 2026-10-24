@@ -75,6 +75,7 @@ import { useSpecLabels } from '@/features/staff/useSpecLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { todayKyivISO } from '@/lib/date';
+import { plural } from '@/lib/plural';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 import BoardItemView from './BoardItemView';
 import { createAutosave, type SaveStatus } from './boardAutosave';
@@ -106,11 +107,13 @@ import {
     clearedCard,
     DRAFT_DROPPED,
     hallTables,
+    mintedLine,
     modeFromAddress,
     offSchemeLine,
     keepScheme,
     keptScheme,
     overScheme,
+    paperTables,
     printPages,
     restoredDraft,
     seededLine,
@@ -824,6 +827,22 @@ function BoardScreen({
         onError: schemeError,
     });
 
+    // «Я-7»: every table still on paper on the SAVED scheme becomes a row, switched off.
+    const mint = useMutation({
+        mutationFn: (version: number) => productionApi.mintPaperTables(version),
+        onMutate: () => {
+            setSchemeFailure(null);
+            setSchemeStale(null);
+            setSeedNote(null);
+        },
+        onSuccess: (minted) => {
+            schemeSaved(minted);
+            onSchemeDraft(null);
+            setSeedNote(mintedLine(minted.minted));
+        },
+        onError: schemeError,
+    });
+
     const createTable = useMutation({
         mutationFn: (item: HallItem) =>
             productionApi.createWorkplace({
@@ -917,6 +936,18 @@ function BoardScreen({
                   },
         );
         if (yes) seed.mutate(replace);
+    };
+
+    const mintPaper = async () => {
+        const count = paperTables(savedHall);
+        const yes = await confirm({
+            title: `Створити ${count} ${plural(count, 'стіл', 'столи', 'столів')} із заготовок?`,
+            message:
+                'Усі будуть вимкнені — на станціях і в QR їх не буде, доки ви не ввімкнете їх у «Столи».',
+            confirmLabel: 'Створити столи',
+            cancelLabel: 'Не зараз',
+        });
+        if (yes) mint.mutate(schemeVersion);
     };
 
     const discardScheme = async () => {
@@ -1134,6 +1165,7 @@ function BoardScreen({
     const offLine = offSchemeLine(over.offScheme, cardLabel);
     const schemeNewer = schemeDraft !== null && schemeVersion > schemeDraft.base;
     const schemeChanges = schemeDraft?.changes ?? 0;
+    const paperCount = paperTables(savedHall);
 
     const saveLine = <SaveLine status={status} doc={doc} onRetry={() => autosave.flush()} />;
     return (
@@ -1279,6 +1311,21 @@ function BoardScreen({
                                   ? 'Перезаповнити зі схеми заводу'
                                   : 'Заповнити з книги залу'}
                         </Button>
+                        {paperCount > 0 && (
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                    mint.isPending || schemeChanges > 0 || schemeStale !== null
+                                }
+                                title={schemeChanges > 0 ? 'Спершу збережіть схему' : undefined}
+                                onClick={() => void mintPaper()}
+                            >
+                                {mint.isPending
+                                    ? 'Створюємо…'
+                                    : `Створити всі заготовки (${paperCount})`}
+                            </Button>
+                        )}
                         <span className="ml-auto flex flex-wrap items-center gap-2">
                             <span className="text-xs text-ink-muted">
                                 <SchemeLine changes={schemeChanges} scheme={savedScheme} />
