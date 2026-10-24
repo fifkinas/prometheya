@@ -62,13 +62,19 @@ mkdir -p /etc/systemd/system/systemd-time-wait-sync.service.d
 printf '[Service]\nTimeoutStartSec=90s\n' \
   > /etc/systemd/system/systemd-time-wait-sync.service.d/cap.conf
 
-mkdir -p /etc/systemd/system/station-kiosk@.service.d
-printf '[Unit]\nAfter=time-sync.target\n\n[Service]\nExecStartPre=/usr/local/bin/wait-for-server\n' \
-  > /etc/systemd/system/station-kiosk@.service.d/wait.conf
+# Both kiosk units: the instance-less station-kiosk.service («О-4») and the
+# older station-kiosk@.service, whichever this PC runs.
+for d in station-kiosk.service.d station-kiosk@.service.d; do
+  mkdir -p "/etc/systemd/system/$d"
+  printf '[Unit]\nAfter=time-sync.target\n\n[Service]\nExecStartPre=/usr/local/bin/wait-for-server\n' \
+    > "/etc/systemd/system/$d/wait.conf"
+done
 say "rows 8-9: the kiosk waits for the server and for NTP (90 s cap on the clock)"
 
 # Row 11. install.md names the 1_1 instance; the pattern restarts whichever
-# table this PC serves, so one script fits assembly, welding and soldering.
+# kiosk this PC runs -- station-kiosk.service or any station-kiosk@ instance,
+# never station-kiosk-restart.service itself -- so one script fits every PC.
+# try-restart: a kiosk that is not running is not started by the timer.
 cat > /etc/systemd/system/station-kiosk-restart.timer <<'SH'
 [Unit]
 Description=Restart the station kiosk nightly, so a replaced Chromium actually runs
@@ -86,7 +92,7 @@ Description=Restart the station kiosk
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl restart station-kiosk@*.service
+ExecStart=/usr/bin/systemctl try-restart station-kiosk[.@]*
 SH
 say "row 11: nightly restart at 03:30"
 
@@ -105,7 +111,7 @@ say "rows 6-7: a monitor plugged in later is switched on"
 systemctl daemon-reload
 systemctl enable --now station-kiosk-restart.timer
 systemctl restart systemd-logind
-systemctl restart 'station-kiosk@*.service'
+systemctl try-restart 'station-kiosk[.@]*'
 
 say "done. What is now in place:"
 grep -E '^GRUB_TIMEOUT' /etc/default/grub

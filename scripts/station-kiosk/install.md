@@ -2,6 +2,28 @@
 
 One mini-PC, one monitor, one scanner, one table. The unit in this folder, `station-kiosk@.service`, opens `https://svarog.net.ua/station/<code>` full-screen as an unprivileged user and restarts it whenever it exits. What each flag is for, what the station's refusals mean and the rules around it are in `docs/stations.md`; this file is only the install.
 
+## One command (СК-11)
+
+`setup.sh` in this folder runs sections 2 to 7c below, in their order, on a PC that has been through sections 0 and 1. Every step is a no-op when its result is already there, so running it again after a failure is the repair. The folder is built on a developer machine and copied over; the owner types the sudo password once:
+
+```bash
+bash scripts/station-kiosk/bundle.sh <dir>                       # from the repo root: <dir>/prometheya-station
+scp -r <dir>/prometheya-station svob@192.168.0.<n>:~/
+ssh -t svob@192.168.0.<n> 'sudo bash ~/prometheya-station/setup.sh'    # --enrol for the print agent
+```
+
+`--dry-run` prints every change and makes none; `--reboot` reboots at the end when every check passed; `--enrol` runs `scripts/station-agent/bootstrap.sh` from the bundle and asks for the code from «Додати ПК» at the terminal — typed, not shown, never in an argument or a log.
+
+What it decides by itself:
+
+- **It refuses before anything changes** a PC that is not Debian 12 or later, a run that is not root, a PC with no wired interface holding a `192.168.0.x` address, and a hostname not of the form `station-N` — it never renames («Do not rename the PC after the first start», below). It warns, and carries on, when `svarog.net.ua` does not answer on 443.
+- **The unit is the instance-less `station-kiosk.service`** («О-4»: the table comes from the sticker scanned on the PC), not an instance of `station-kiosk@.service` as section 5 shows. A PC that already runs an instance keeps it.
+- **It never locks the admin out.** SSH passwords go off only when the admin's `authorized_keys` holds a key sshd will accept — a key line with no BOM in front of it, the home, `~/.ssh` and the file owned by the admin and writable by nobody else; the firewall is loaded only when every open SSH session comes from `192.168.0.0/24`. Otherwise the step is skipped whole, with a line saying so. `sshd -t` and `sshd -T` check the drop-in, `nft -c` the ruleset, before either is loaded.
+- **Three places where it differs from the text, on purpose:** the power-button lines go into a logind drop-in, as `robustness.sh` writes them, not appended to `logind.conf` (an append stacks on every run); on a PC whose installer took DHCP on the cable, the installer's own `allow-hotplug <if>` becomes `auto <if>` instead of a second stanza for the same card in `interfaces.d`; logind and LightDM read their files at the reboot rather than being restarted under a live session.
+- It ends with the checks of section 8 that need no person, read-only, and names what failed.
+
+What it does not do: the BIOS (section 0), the Debian installer (section 1), the router's DHCP reservation, the tablet password at the first start (section 6), the sticker that homes the PC, and the acceptance by a person — section 8 items 2–7 and the twelve rows of 7c. The sections below stay the specification: `setup.sh` follows them, and a decision changes here first.
+
 ## Before you start
 
 - **The table exists, and you know its code.** A `workplaces` row with the code this PC will serve, created as `docs/stations.md` describes (section «Creating the tables and printing their QR codes»). The code is lower-case latin, digits and underscore, at most 16 characters, and it is **not** the table's label. Read it out of the plant database rather than guessing it — a unit named after the label opens a page that does not exist:
