@@ -137,6 +137,22 @@ and what stops working in it, 1794 wired backhaul, 1446 the signal, 3753 the old
 
 What the app showed (the bars per unit, the hops) is written back here when the owner reports it.
 
+**Done on 24.10.2026, ≈ 12:30–12:56, by the owner (card Ш-14, В-33 «a»).** The app shows the
+network «ZAKARPATTIA» — the AX53's own name and password — on three nodes in AP mode (only the
+«Сетевое» and «Подробнее» tabs are left; the router-only «Защита» and «Родительский контроль» are
+gone): «Главный» with 13 clients, `Deco_8A90` with 6–7 and a green link icon, `Deco_CA0C` with 2
+and a yellow one. Both satellites link straight to the main by air, so Deco 3 does **not** take its
+signal from Deco 2 as step 1 planned. Read from the server at 13:00: `wlp1s0` on BSSID
+`EC:B9:31:CB:8A:93` (`Deco_8A90`, 5 GHz, channel 48, signal 73 against 60 on the AX53), still
+`192.168.0.109`, `/health` 200; the AX53's BSSID `3C:78:95:1E:C5:1E` is gone from the scan, so its
+radio is off; the last hour's access log has 10 hairpin lines against 371 direct (split DNS above).
+The HomeShield / Norton 360 offer (a free year, then ₴6,599.99 a year) is declined — it does nothing
+in AP mode. Still open: which node is Deco 2 and which Deco 3 (the label's last four MAC
+characters); `Deco_CA0C`'s bars — two or more stays as it is, «Fair Signal» goes to «Connection
+Preference» → the source Deco ([TP-Link FAQ 3480](https://www.omadanetworks.com/ca/support/faq/3480/);
+absent on X50 hardware v2 by TP-Link forum reports) or to the cable Deco 2 → Deco 3 of step 7;
+steps 5 and 6 (the PCs, «Пристрої»).
+
 ## The six tests that end the pilot day
 
 | # | Test | Passes when |
