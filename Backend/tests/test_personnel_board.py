@@ -25,7 +25,8 @@ from core.timeutils import now_kyiv as canvas_now
 from database.models import AdminActionLog, CanvasDocument
 from services import canvas_service
 
-pytestmark = pytest.mark.db
+# Every hall save here spends the shared per-address budget: see `hall_save_budget`.
+pytestmark = [pytest.mark.db, pytest.mark.usefixtures("hall_save_budget")]
 
 API = "/api/v1/personnel/board"
 HALL_API = "/api/v1/production/hall"

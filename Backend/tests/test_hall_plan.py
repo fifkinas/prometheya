@@ -19,7 +19,8 @@ from database.models import AdminActionLog, CanvasDocument, Workplace
 from services import canvas_service
 from services.ws_manager import manager
 
-pytestmark = pytest.mark.db
+# Every hall save here spends the shared per-address budget: see `hall_save_budget`.
+pytestmark = [pytest.mark.db, pytest.mark.usefixtures("hall_save_budget")]
 
 API = "/api/v1/production/hall"
 

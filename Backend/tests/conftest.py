@@ -13,6 +13,7 @@ join_transaction_mode="create_savepoint" that releases a SAVEPOINT rather than
 committing the outer transaction.
 """
 
+import contextlib
 import os
 import uuid
 from datetime import timedelta
@@ -75,6 +76,31 @@ def a_fresh_rate_limit_budget():
             client.delete(key)
     finally:
         client.close()
+
+
+@pytest_asyncio.fixture
+async def hall_save_budget():
+    """A fresh `hall_save` budget before each test that asks for it.
+
+    `PUT /production/hall` counts 60 saves per address per ten minutes, the
+    whole backend gate runs inside one such window, and every hall test shares
+    127.0.0.1: once the hall and board modules together pass 60 saves, the
+    later ones collect a 429 that belongs to nobody (dev CI 384, 24.10.2026).
+    The session-wide clear above runs once, so this clears the one prefix per
+    test, the way `kiosk_budget` in test_network_policy.py does for its own;
+    the product limit stays as it is. Best-effort disconnect either side for
+    the reason `kiosk_budget` gives: the module-level pool may hold a
+    connection from a loop that has closed.
+    """
+    from core.redis_client import redis_client
+
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
+    async for key in redis_client.scan_iter("rl:hall_save:*"):
+        await redis_client.delete(key)
+    yield
+    with contextlib.suppress(RuntimeError):
+        await redis_client.connection_pool.disconnect()
 
 
 @pytest.fixture(autouse=True)
