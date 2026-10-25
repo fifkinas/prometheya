@@ -363,6 +363,8 @@ async def day_norms(
             StageEvent.scanned_at >= start,
             StageEvent.scanned_at < end,
             StageEvent.worker_id.isnot(None),
+            # «КЯ-1»: a defect found at a work table is nobody's testing task.
+            StageEvent.source != "found",
         )
         # The order `over_norm_units` walks, and the tie-break core/norms asks
         # for: two scans in the same instant go by event id.

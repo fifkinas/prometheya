@@ -88,6 +88,7 @@ from services import (
     station_tablets,
     unit_labels,
     warehouse_ledger,
+    worker_journal,
 )
 
 # One wording for «this post is out of use», shared with the post dictionary:
@@ -155,6 +156,21 @@ WORKPLACE_QR_PRINTER = "browser"
 # until somebody scans it on a filled holder, and that scan is what «зібрано»
 # counts from then on.
 _SCAN_STAGE = {"assembly": "assembled", "welding": "welded", "soldering": "soldered"}
+
+# «КЯ-1»: the stages a work table may name for a defect it finds -- its own and
+# the ones before it, because a pack reaches a bench only through those. The
+# default is the stage before this table, what the person received (assembly
+# has none before it, so its own).
+_FLOOR_DEFECT_STAGES: dict[str, tuple[str, ...]] = {
+    "assembly": (TaskType.ASSEMBLY.value,),
+    "welding": (TaskType.ASSEMBLY.value, TaskType.WELDING.value),
+    "soldering": (TaskType.ASSEMBLY.value, TaskType.WELDING.value, TaskType.SOLDERING.value),
+}
+_FLOOR_DEFECT_DEFAULT: dict[str, str] = {
+    "assembly": TaskType.ASSEMBLY.value,
+    "welding": TaskType.ASSEMBLY.value,
+    "soldering": TaskType.WELDING.value,
+}
 
 # The workplace code rule, the same regex as ck_workplaces_code. Checked here
 # first because a code past 16 characters would reach Postgres as a
@@ -267,6 +283,19 @@ UNKNOWN_STATION_KIND = "Невідомий тип робочого місця"
 TESTING_NEEDS_VERDICT = "Це стіл ВТК: відскануйте виріб і натисніть «Готово» або «Брак»."
 VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК — це стіл «{label}»."
 MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання — це стіл «{label}»."
+# Batch «КЯ-1» (25.10.2026): «Брак» at a work table. The testing bench gives
+# its defect as a verdict after the scan, so its own button is named; a stage
+# the table could not have received the pack from is refused with the ones it can.
+FLOOR_DEFECT_AT_TESTING = "На столі ВТК брак ставлять кнопкою «Брак» після сканування."
+FLOOR_DEFECT_STAGE = (
+    "На цьому столі етап браку — лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
+)
+FLOOR_DEFECT_DONE = "Брак записано: {serial}, {reason}, етап {stage}. Пакет — на полицю браку."
+FLOOR_DEFECT_NO_REASON = "без причини"
+# Batch «КЯ-7» (25.10.2026): the holder frees the table by their own badge, in
+# two scans — one beep never frees a table, so a double read cannot either.
+BADGE_HELD = "Ви вже за цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с."
+BADGE_RELEASED = "Стіл «{label}» звільнено."
 INACTIVE_BATTERY = (
     "Картку «{name}» знято з виробництва. Виберіть іншу батарею або поверніть картку в довіднику."
 )
@@ -2581,6 +2610,107 @@ async def record_test_result(
 
 
 # =============================================================================
+# A defect found at a work table («КЯ-1», 25.10.2026)
+# =============================================================================
+
+
+async def _floor_defect(
+    db: AsyncSession,
+    workplace: Workplace,
+    holder: Worker | None,
+    serial: str,
+    defect_reason: str | None,
+    defect_stage: str | None,
+) -> dict[str, Any]:
+    """Write the defect a work table found, the station's and the phone's one body.
+
+    The event is the `tested_defect` a testing verdict writes, with source
+    `found`: the table, its holder at this moment (nobody, when the table is
+    free -- written all the same, like a scan), the pack's pass, the reason and
+    the stage. `found` is what keeps it out of everybody's testing work; the
+    producer of the named stage is charged by `core.defects.producer_stage`
+    exactly as for a verdict («П-5»).
+    """
+    kind = await _effective_kind(db, workplace, holder)
+    if kind == "testing":
+        raise ConflictError(FLOOR_DEFECT_AT_TESTING)
+    if kind not in _FLOOR_DEFECT_STAGES:
+        raise ConflictError(_no_stage_refusal(workplace, holder))
+    assert kind is not None  # noqa: S101 — narrowed by the membership test above
+
+    allowed = _FLOOR_DEFECT_STAGES[kind]
+    reason, _ = await _defect_fields(db, defect_reason, None)
+    stage = clean_reason(defect_stage) or _FLOOR_DEFECT_DEFAULT[kind]
+    if stage not in allowed:
+        raise ValidationError(FLOOR_DEFECT_STAGE.format(allowed=", ".join(allowed)))
+
+    unit = await _unit_for_update(db, serial)
+    _assert_live(unit)
+    if unit.current_stage == "scrapped":
+        raise ConflictError(SCRAPPED)
+    if unit.current_stage == "printed":
+        raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
+    if unit.current_stage == "defect":
+        raise ConflictError(IN_DEFECT)
+
+    event = StageEvent(
+        unit_id=unit.id,
+        stage="tested_defect",
+        pass_no=unit.rework_pass,
+        worker_id=holder.id if holder is not None else None,
+        specialization_code=holder.specialization if holder is not None else None,
+        workplace_id=workplace.id,
+        scanned_at=now_kyiv(),
+        source="found",
+        defect_reason=reason,
+        defect_stage=stage,
+    )
+    db.add(event)
+    unit.current_stage = "defect"
+    unit.defect_reason = reason
+    unit.defect_stage = stage
+    await db.flush()
+    result = await _scan_result(db, unit, event, holder, workplace.code)
+    done = FLOOR_DEFECT_DONE.format(
+        serial=unit.serial, reason=reason or FLOOR_DEFECT_NO_REASON, stage=stage
+    )
+    result["message"] = done if holder is not None else f"{done} {UNATTRIBUTED_MESSAGE}"
+    await db.commit()
+
+    await _notify([_station_topic(workplace.code), "production"], "defect")
+    return result
+
+
+async def record_floor_defect(
+    db: AsyncSession,
+    serial: str,
+    workplace_code: str,
+    defect_reason: str | None = None,
+    defect_stage: str | None = None,
+) -> dict[str, Any]:
+    """«Брак» at an assembly, welding or soldering station: the table's holder found it.
+
+    The holder is read before the stage, as `record_scan` reads it: on a table
+    whose kind was never set, the person standing there names the trade.
+    """
+    workplace = await _active_workplace(db, workplace_code)
+    holder = await _credited_worker(db, workplace.id)
+    return await _floor_defect(db, workplace, holder, serial, defect_reason, defect_stage)
+
+
+async def my_table_defect(
+    db: AsyncSession,
+    worker: Worker,
+    serial: str,
+    defect_reason: str | None = None,
+    defect_stage: str | None = None,
+) -> dict[str, Any]:
+    """The same «Брак» from the holder's phone: the binding is the table and the holder."""
+    _, workplace = await _my_table(db, worker)
+    return await _floor_defect(db, workplace, worker, serial, defect_reason, defect_stage)
+
+
+# =============================================================================
 # The defect shelf: manual defect, rework, scrap (MANAGE_PRODUCTION)
 # =============================================================================
 
@@ -2904,6 +3034,55 @@ async def release_table(db: AsyncSession, actor: Worker, workplace_code: str) ->
 
     await _notify([_station_topic(workplace.code), "production"], "binding")
     return {"released": True, "workplace": workplace_dict(workplace)}
+
+
+async def holds_table(db: AsyncSession, worker: Worker, workplace_code: str) -> bool:
+    """Whether this person's open binding is at the table this code names («КЯ-7»)."""
+    own = await _open_binding_of(db, worker.id)
+    if own is None:
+        return False
+    workplace = await db.get(Workplace, own.workplace_id)
+    return workplace is not None and workplace.code == workplace_code
+
+
+async def release_by_badge(
+    db: AsyncSession, worker: Worker, workplace_code: str
+) -> dict[str, Any] | None:
+    """Free the table its holder's second badge scan names («КЯ-7»), or None.
+
+    None when the person no longer holds THIS table by the time the second scan
+    arrives -- somebody took it between the two beeps, or the 23:50 close ran:
+    the caller answers that scan as an ordinary badge, so nothing is freed that
+    the person was not standing at. The release is reason `badge`, the station
+    session this seat opened ends with it, and a line goes into the person's
+    journal, in one transaction.
+    """
+    own = await _open_binding_of(db, worker.id, lock=True)
+    if own is None:
+        return None
+    workplace = await db.get(Workplace, own.workplace_id)
+    if workplace is None or workplace.code != workplace_code:
+        return None
+    _release(own, "badge", now_kyiv())
+    await _end_station_sessions(db, [(worker.id, workplace.code)])
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=worker.full_name,
+        action_type="other",
+        details=f"Звільнив(ла) стіл «{workplace.label_uk}» бейджем",
+    )
+    await db.commit()
+
+    await _notify([_station_topic(workplace.code), "production"], "binding")
+    return {
+        "result": "released",
+        "binding": None,
+        "workplace": workplace_dict(workplace),
+        "occupant": None,
+        "moved_from": None,
+        "message": BADGE_RELEASED.format(label=workplace.label_uk),
+    }
 
 
 class IdleSeat(NamedTuple):

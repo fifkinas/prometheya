@@ -495,6 +495,21 @@ const StationPinEnvelope = z.object({ status: z.string(), data: StationPinStateS
 // «bound» and «occupied» exactly as the phone does.
 const StationLoginEnvelope = z.object({ status: z.string(), data: BindResultSchema });
 
+/**
+ * A badge at a station answers two more ways than the PIN («КЯ-7»): `held`
+ * — the holder's own badge at their own table, which opens the 15-second
+ * window for a second scan — and `released`, that second scan sent with
+ * `release`. `message` is the server's sentence for both.
+ */
+export const StationBadgeResultSchema = BindResultSchema.extend({
+    result: z.enum(['bound', 'occupied', 'held', 'released']),
+    release_hint: z.boolean().optional(),
+    message: z.string().optional(),
+});
+export type StationBadgeResult = z.infer<typeof StationBadgeResultSchema>;
+
+const StationBadgeEnvelope = z.object({ status: z.string(), data: StationBadgeResultSchema });
+
 export interface StationLoginPayload {
     payroll_number: string;
     pin: string;
@@ -511,6 +526,8 @@ export interface StationBadgePayload {
     /** Sent only after the person was shown who holds the table, with that person's id. */
     displace?: boolean;
     expected_occupant_id?: number;
+    /** «КЯ-7»: the second scan of the holder's own badge — free the table. */
+    release?: boolean;
 }
 
 export const authApi = {
@@ -829,9 +846,9 @@ export const authApi = {
      * answer, as for the PIN; every miss — unknown, lost, archived — is one
      * refusal sentence from the server.
      */
-    stationBadge: async (payload: StationBadgePayload): Promise<BindResult> => {
+    stationBadge: async (payload: StationBadgePayload): Promise<StationBadgeResult> => {
         const data = await api.post<unknown>('/api/v1/auth/station-badge', payload);
-        return validate(StationLoginEnvelope, data, 'auth/station-badge').data;
+        return validate(StationBadgeEnvelope, data, 'auth/station-badge').data;
     },
 
     /** Whether this account has a table PIN, and since when. */

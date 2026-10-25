@@ -51,6 +51,8 @@ STATION_ROUTES = [
         "/test-result",
         {"serial": "0000000000", "workplace_code": "any_table", "verdict": "ok"},
     ),
+    # «КЯ-1»: «Брак» at a work table.
+    ("POST", "/defect", {"serial": "0000000000", "workplace_code": "any_table"}),
 ]
 
 PANEL_ROUTES = [
@@ -358,6 +360,11 @@ def test_the_rate_limits_are_the_contracts():
             ("production_scan", 600, 600),
             ("production_scan_addr", 3000, 600),
         },
+        # «КЯ-1»: «Брак» at a work table spends the scan's own two buckets.
+        ("POST", f"{API}/defect"): {
+            ("production_scan", 600, 600),
+            ("production_scan_addr", 3000, 600),
+        },
         ("POST", f"{API}/bind"): {("production_bind", 30, 600)},
         # The plan's router table puts the bind bucket on both phone writes.
         ("POST", f"{API}/release"): {("production_bind", 30, 600)},
@@ -369,6 +376,7 @@ def test_the_rate_limits_are_the_contracts():
         ("POST", f"{API}/my-table/units"): {("my_table_units", 30, 600)},
         ("POST", f"{API}/my-table/units/{{serial}}/reprint"): {("my_table_units", 30, 600)},
         ("POST", f"{API}/my-table/runs/{{run_id}}/finish"): {("my_table_units", 30, 600)},
+        ("POST", f"{API}/my-table/defect"): {("my_table_units", 30, 600)},
     }
 
     def limiters(dependant):

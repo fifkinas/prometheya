@@ -545,6 +545,9 @@ class StationBadgeRequest(BaseModel):
     workplace_code: str
     displace: bool = False
     expected_occupant_id: int | None = None
+    # «КЯ-7»: the second scan of the holder's own badge at the table they hold,
+    # 2–15 s after the first one was answered `held`. Frees the table.
+    release: bool = False
 
 
 @router.post(
@@ -573,13 +576,34 @@ async def station_badge(
     twelve-hour «Стіл {code}» session -- or none, for a post that signs in
     with a password and Telegram. A revoked, unknown or archived badge is the
     one sentence, `worker_badges.BADGE_REFUSED`.
+
+    «КЯ-7» (25.10.2026): the holder's own badge at the table they hold is
+    answered `held` with the sentence that a second scan frees it, and is
+    otherwise the `bound` it was before: the seat stays, the station session
+    and the journal line are written as for any badge sign-in. The second
+    scan comes with `release` and frees the table (reason `badge`, the station
+    session ended, a journal line); a `release` from somebody who no longer
+    holds this table is an ordinary badge scan. Another person's badge is the
+    take-over it always was.
     """
     worker = await worker_badges.authenticate_badge(db, data.code)
+    if data.release:
+        released = await production_service.release_by_badge(db, worker, data.workplace_code)
+        if released is not None:
+            return {"status": "success", "data": released}
+    held = await production_service.holds_table(db, worker, data.workplace_code)
     result = await production_service.bind_worker(
         db, worker, data.workplace_code, data.displace, data.expected_occupant_id
     )
     if result["result"] != "bound":
         return {"status": "success", "data": result}
+    if held:
+        result = {
+            **result,
+            "result": "held",
+            "release_hint": True,
+            "message": production_service.BADGE_HELD,
+        }
     workplace = result["workplace"]
     worker_journal.record(
         db,
