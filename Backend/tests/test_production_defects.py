@@ -358,8 +358,11 @@ async def test_a_scrapped_pack_cannot_be_marked_defective_again(db, make_worker)
     assert refused.value.detail == SCRAPPED
 
 
-@pytest.mark.parametrize("role", ["senior", "worker"])
-async def test_the_defect_shelf_is_closed_to_a_senior_and_a_line_worker(
+# «Старший» left this list on 25.10.2026 («КЯ-4»): the three acts moved to
+# CORRECT_PRODUCTION, which his bundle holds — his own door test is in
+# `test_production_corrections.py`.
+@pytest.mark.parametrize("role", ["worker", "hr"])
+async def test_the_defect_shelf_is_closed_to_a_line_worker_and_hr(
     client, db, make_worker, auth_cookie, role
 ):
     person = await make_worker(role)

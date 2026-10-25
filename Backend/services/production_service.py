@@ -73,6 +73,7 @@ from database.models import (
     ProductionSettings,
     Specialization,
     StageEvent,
+    StageEventCorrection,
     TaskType,
     Worker,
     WorkerPhoto,
@@ -332,6 +333,16 @@ UNKNOWN_DEFECT_REASON = "Причини браку «{reason}» немає в д
 UNKNOWN_DEFECT_STAGE = "Етапу браку «{stage}» немає в списку. Виберіть етап зі списку."
 REWORK_ONLY_DEFECT = "На повторний прохід відкривають лише виріб у браку."
 SCRAP_ONLY_DEFECT = "Списати можна лише виріб у браку."
+# «Зарахувати іншому» («КЯ-4»).
+RECREDIT_EVENT_NOT_FOUND = "Такого сканування немає. Оновіть сторінку виробу."
+RECREDIT_NOT_WORK = "Зарахувати іншому можна лише сканування роботи. Передрук етикетки — не робота."
+RECREDIT_PERSON_NOT_FOUND = (
+    "Цю людину не можна зарахувати: її немає серед тих, хто працює зараз "
+    "(картку архівовано або вона ще не вийшла)."
+)
+RECREDIT_SAME_PERSON = "Це сканування вже зараховано цій людині."
+RECREDIT_REASON_SHORT = "Напишіть причину виправлення — щонайменше 5 символів."
+RECREDIT_REASON_LONG = "Причина виправлення — не довше 300 символів."
 WORKPLACE_LABEL_EMPTY = "Вкажіть назву столу."
 WORKPLACE_LABEL_LONG = "Назва столу — не довше 80 символів."
 WORKPLACE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
@@ -2581,7 +2592,7 @@ async def record_test_result(
 
 
 # =============================================================================
-# The defect shelf: manual defect, rework, scrap (MANAGE_PRODUCTION)
+# The defect shelf: manual defect, rework, scrap (CORRECT_PRODUCTION since «КЯ-4»)
 # =============================================================================
 
 
@@ -2686,6 +2697,136 @@ async def scrap_unit(db: AsyncSession, serial: str, actor: Worker) -> dict[str, 
 
     await _notify(["production"], "defect")
     return view
+
+
+# =============================================================================
+# «Зарахувати іншому»: a scan credited to the person who did the work («КЯ-4»)
+# =============================================================================
+
+# The scans that are work. A reprint is a label: crediting it to anybody pays
+# nobody anything, and «П-8» erases those rows with their label.
+RECREDIT_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
+REASON_MIN, REASON_MAX = 5, 300
+
+# How the journal names a stage — the words of the pack's own timeline
+# (`EVENT_STAGE_LABELS` in `features/production/stageLabels.ts`).
+STAGE_WORDS = {
+    "assembled": "Зібрано",
+    "welded": "Зварено",
+    "soldered": "Спаяно",
+    "tested_ok": "ВТК: готово",
+    "tested_defect": "ВТК: брак",
+}
+
+
+async def creditable_people(db: AsyncSession) -> list[dict[str, Any]]:
+    """Whom a scan may be credited to: everybody on the floor today, in the house order.
+
+    The same `on_the_floor_today` tuple `recredit_event` checks, so the picker
+    never offers a name the route then refuses. `production_role` is the
+    trade the post scans for, when it has one, so the dialog can offer the
+    welders for a weld.
+    """
+    workers = list((await db.execute(select(Worker).where(*on_the_floor_today()))).scalars().all())
+    trades = await post_trades(db)
+    out: list[dict[str, Any]] = []
+    for worker in await sort_workers(db, workers):
+        trade = trades.get(str(worker.specialization or ""))
+        out.append(
+            {
+                "worker_id": worker.id,
+                "full_name": worker.full_name,
+                "post_label": post_label(worker.specialization) or None,
+                "production_role": trade.production_role if trade is not None else None,
+            }
+        )
+    return out
+
+
+async def recredit_event(
+    db: AsyncSession, event_id: int, worker_id: int, reason: str | None, actor: Worker
+) -> dict[str, Any]:
+    """Credit one work scan to somebody else, on the record («КЯ-4», 25.10.2026).
+
+    One transaction: the correction row (who it said before, who now, the
+    reason, by whom), the event repointed at the new person with his post of
+    today as the snapshot, and the journal line. The event's time, stage,
+    table and pass stay as they were — the pack's history does not move, only
+    whose work it was. Every reader counts `stage_events.worker_id`, so the
+    board, the norm and the period figures follow at the next read.
+
+    Refused: an event that is not a work scan (a reprint), a person who is not
+    on the floor today (archived, hidden, not started yet, the order partner),
+    the person it is already credited to, and a reason under five characters
+    (the schema says the same, `ck_stage_event_corrections_reason`).
+    """
+    text = " ".join((reason or "").split())
+    if len(text) < REASON_MIN:
+        raise ValidationError(RECREDIT_REASON_SHORT)
+    if len(text) > REASON_MAX:
+        raise ValidationError(RECREDIT_REASON_LONG)
+
+    event = (
+        await db.execute(select(StageEvent).where(StageEvent.id == event_id).with_for_update())
+    ).scalar_one_or_none()
+    if event is None:
+        raise NotFoundError(RECREDIT_EVENT_NOT_FOUND)
+    if event.stage not in RECREDIT_STAGES:
+        raise ValidationError(RECREDIT_NOT_WORK)
+
+    person = (
+        await db.execute(select(Worker).where(Worker.id == worker_id, *on_the_floor_today()))
+    ).scalar_one_or_none()
+    if person is None:
+        raise ValidationError(RECREDIT_PERSON_NOT_FOUND)
+    if event.worker_id == person.id:
+        raise ConflictError(RECREDIT_SAME_PERSON)
+
+    before_name: str | None = None
+    if event.worker_id is not None:
+        before_name = (
+            await db.execute(select(Worker.full_name).where(Worker.id == event.worker_id))
+        ).scalar_one_or_none()
+
+    db.add(
+        StageEventCorrection(
+            event_id=event.id,
+            from_worker_id=event.worker_id,
+            from_worker_name=before_name,
+            to_worker_id=person.id,
+            to_worker_name=person.full_name,
+            from_specialization_code=event.specialization_code,
+            to_specialization_code=person.specialization,
+            reason=text,
+            corrected_at=now_kyiv(),
+            corrected_by_id=actor.id,
+            corrected_by_name=actor.full_name,
+        )
+    )
+    event.worker_id = person.id
+    event.specialization_code = person.specialization
+
+    unit = await db.get(BatteryUnit, event.unit_id)
+    assert unit is not None  # noqa: S101 — RESTRICT: a scan's pack cannot be gone
+    battery_name = await _battery_name(db, unit.battery_id)
+    _journal(
+        db,
+        actor,
+        f"Зараховано іншому: виріб {unit.serial} («{battery_name}»), "
+        f"етап «{STAGE_WORDS[event.stage]}» {to_kyiv(event.scanned_at):%d.%m.%Y %H:%M} — "
+        f"з {before_name or 'нікого'} на {person.full_name}, причина: {text}",
+    )
+    await db.flush()
+    await db.commit()
+
+    await _notify(["production"], "recredit")
+    return {
+        "event_id": event.id,
+        "serial": unit.serial,
+        "stage": event.stage,
+        "from_worker_name": before_name,
+        "to_worker_name": person.full_name,
+    }
 
 
 # =============================================================================

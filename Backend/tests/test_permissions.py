@@ -187,6 +187,11 @@ def test_running_the_shop_floor_implies_seeing_it():
     for role, perms in ROLE_PERMISSIONS.items():
         if Permission.MANAGE_PRODUCTION in perms:
             assert Permission.VIEW_PRODUCTION in perms, f"{role} керує цехом, але не бачить його"
+        # «КЯ-4»: the corrections are drawn on «Виробництво».
+        if Permission.CORRECT_PRODUCTION in perms:
+            assert Permission.VIEW_PRODUCTION in perms, (
+                f"{role} виправляє облік, але не бачить його"
+            )
 
 
 def test_the_shop_floor_is_run_by_the_four_bundles_that_run_the_floor():
@@ -195,13 +200,18 @@ def test_the_shop_floor_is_run_by_the_four_bundles_that_run_the_floor():
     not a split, so they went to a named list rather than following another
     right: the director, the programmer, the shift lead and the foreman.
 
-    «Старший» is left out on purpose — this file pins him as a line worker
-    with three named extras, and a fourth would be a management tier nobody
-    designed. HR keeps the calendar and nothing on the floor.
+    «Старший» is left out of MANAGE_PRODUCTION on purpose — the tables,
+    their QR sheets and the current article are management. Since «КЯ-4»
+    (25.10.2026, the owner: «груп лидер, управляющий и выше») he reads the
+    board and corrects the book: VIEW_PRODUCTION and CORRECT_PRODUCTION, the
+    named extras below. HR keeps the calendar and nothing on the floor.
     """
-    for right in (Permission.VIEW_PRODUCTION, Permission.MANAGE_PRODUCTION):
+    floor = {"super_admin", "programmer", "shift_lead", "sub_admin"}
+    holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.MANAGE_PRODUCTION in p}
+    assert holders == floor
+    for right in (Permission.VIEW_PRODUCTION, Permission.CORRECT_PRODUCTION):
         holders = {r for r, p in ROLE_PERMISSIONS.items() if right in p}
-        assert holders == {"super_admin", "programmer", "shift_lead", "sub_admin"}, right
+        assert holders == floor | {"senior"}, right
 
 
 def test_only_top_roles_manage_the_system():
@@ -295,10 +305,12 @@ def test_access_control_panel_holders():
     The panel itself is open to any signed-in manager by design (D-2) and
     every tab in it is gated on its own right, so reaching it grants nothing
     on its own. «Керівник зміни» held this and not that until 07.10.2026; he
-    holds both since «Х-1», and the door is still the three top bundles'.
+    holds both since «Х-1». «Старший» since «КЯ-4» (25.10.2026): he is not a
+    manager, so the D-2 door is shut to him without the right, and his bundle
+    narrows the panel to «Виробництво» (`control_panel_sections`).
     """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
-    assert holders == {"super_admin", "programmer", "shift_lead"}
+    assert holders == {"super_admin", "programmer", "shift_lead", "senior"}
 
 
 def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
@@ -446,14 +458,23 @@ def test_password_2fa_roles_is_exactly_management_plus_senior():
 # ASSIGN_TRADE_POSTS was the fourth from 24.09.2026 («Р-15») until 07.10.2026,
 # when the owner said a senior marks and prints for his trade and changes no
 # post («Х-7»). The right stays with rank 5 and up and as a personal tick.
+#
+# «КЯ-4» (25.10.2026), the owner: whoever is «груп лидер, управляющий и выше»
+# may put the production book right. CORRECT_PRODUCTION is that, and the door
+# and the section it is drawn in come with it — ACCESS_CONTROL_PANEL and
+# VIEW_PRODUCTION, narrowed by the bundle to «Виробництво» alone. Never
+# MANAGE_PRODUCTION: the tables and the current article stay the foreman's.
 SENIOR_EXTRAS = {
     Permission.PRINT_TRAINEE_LABELS,
     Permission.SUBMIT_REPORTS,
     Permission.PRINT_FOR_OTHERS,
+    Permission.ACCESS_CONTROL_PANEL,
+    Permission.VIEW_PRODUCTION,
+    Permission.CORRECT_PRODUCTION,
 }
 
 
-def test_senior_rights_are_a_workers_plus_three_named_extras():
+def test_senior_rights_are_a_workers_plus_the_named_extras():
     """
     The senior role carries the password login and nothing else that management
     has. The moment its permission list drifts further from the worker's than
@@ -462,11 +483,14 @@ def test_senior_rights_are_a_workers_plus_three_named_extras():
 
     The set went from two to three on 11.09.2026 with printing for others,
     to four on 24.09.2026 with assigning his own trade's posts, and back to
-    three on 07.10.2026 when that right left the senior («Х-7»). No extra is
-    management: without LEAD_EVERYONE each stops at the senior's own roster.
+    three on 07.10.2026 when that right left the senior («Х-7»), and to six on
+    25.10.2026 with the corrections of «Виробництво» («КЯ-4»). No extra is
+    management: without LEAD_EVERYONE each stops at the senior's own roster,
+    and the panel opens him one section.
     """
     extra = set(ROLE_PERMISSIONS["senior"]) - set(ROLE_PERMISSIONS["worker"])
     assert extra == SENIOR_EXTRAS
+    assert Permission.MANAGE_PRODUCTION not in ROLE_PERMISSIONS["senior"]
     # And nothing was taken away: a senior is still a worker first.
     assert set(ROLE_PERMISSIONS["worker"]) <= set(ROLE_PERMISSIONS["senior"])
 

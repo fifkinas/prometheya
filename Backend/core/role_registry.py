@@ -251,6 +251,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 25.10.2026, «КЯ-4»: corrections of the production book.
+            Permission.CORRECT_PRODUCTION,
             # 12.09.2026, «К-N15b». The owner's words:
             # «только у программиста и у директора».
             # Read-only, so nothing opened this way can be written under the
@@ -338,6 +340,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 25.10.2026, «КЯ-4»: corrections of the production book.
+            Permission.CORRECT_PRODUCTION,
             # 11.09.2026, f1b3c5e7a802 («К-N15»); «Директор» joined it on
             # 12.09.2026 («К-N15b», the owner's question 7). It is NOT the
             # DELETE_ACTION_LOGS case: erasing a journal line was a right the
@@ -435,6 +439,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.PRINT_FOR_OTHERS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 25.10.2026, «КЯ-4»: corrections of the production book.
+            Permission.CORRECT_PRODUCTION,
             # 24.09.2026, «Р-15» and «Р-16», the rank-5 rule above. The
             # printers one does open a screen here: «Принтери» left
             # MANAGE_SYSTEM, which this bundle did not hold then, and a shift lead
@@ -493,6 +499,10 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # a pack off the line when it fails.
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # 25.10.2026, «КЯ-4»: the foreman puts the book right where the
+            # scans got it wrong — the defect shelf's three acts and
+            # «Зарахувати іншому».
+            Permission.CORRECT_PRODUCTION,
             # 07.10.2026, «Х-6»: the roster stopped reading VIEW_ALL_LOGS, and
             # this is the right that keeps the foreman's plant-wide reach --
             # attendance and printing for everybody, management included
@@ -566,7 +576,12 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # the foreman panel and printing for his own trade — and the bundle exists
     # to carry the password login (long_session). It is deliberately NOT
     # management: seniors stay line workers everywhere else — «авто-явка»
-    # default rows, no elite, no control panel.
+    # default rows, no elite. One section of the control panel since
+    # 25.10.2026 («КЯ-4»): «Виробництво», where he marks a defect, sends a
+    # pack for rework and credits a scan to the person who did the work — the
+    # owner's «груп лидер, управляющий и выше» begins at him. The bundle lists
+    # that one section (`control_panel_sections`), so the door does not also
+    # open «Друк», which PRINT_LABELS would draw beside it.
     #
     # They ARE in the management announcement, and this line said «absent from
     # broadcasts» until 12.09.2026, which was two audits out of date: the M-7
@@ -586,6 +601,7 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
         rank=1,
         display_order=60,
         long_session=True,
+        control_panel_sections=["production"],
         permissions=[
             Permission.PRINT_LABELS,
             Permission.PRINT_TRAINEE_LABELS,
@@ -607,6 +623,13 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 07.10.2026, «Х-7»: the owner's words are that a senior does not
             # change anybody's post. The right stays a per-person tick for the
             # day one senior should.
+            #
+            # 25.10.2026, «КЯ-4»: the door, the one section it opens, and the
+            # corrections drawn in it. Never MANAGE_PRODUCTION — the tables,
+            # their QR sheets and the current article stay the foreman's.
+            Permission.ACCESS_CONTROL_PANEL,
+            Permission.VIEW_PRODUCTION,
+            Permission.CORRECT_PRODUCTION,
         ],
     ),
     "worker": RoleRecord(
@@ -829,6 +852,9 @@ def role_rank(code: str | None) -> int:
 # the checkout carries it and fails the day the two lists disagree.
 PANEL_SECTIONS: dict[str, str] = {
     "main": "Огляд",
+    # «КЯ-4»: «Виробництво» on its own, for a bundle that holds VIEW_PRODUCTION
+    # but not VIEW_ALL_LOGS (whoever holds both reads it inside «Огляд»).
+    "production": "Виробництво",
     "quality": "Якість",
     "warehouse": "Склад",
     "batteries": "Батареї",

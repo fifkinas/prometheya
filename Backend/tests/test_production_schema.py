@@ -471,9 +471,16 @@ async def test_the_bundles_that_run_the_floor_were_seeded_both_rights(db, code):
     assert await rights_of(db, code) == BOTH
 
 
-@pytest.mark.parametrize("code", ["senior", "hr", "worker"])
+@pytest.mark.parametrize("code", ["hr", "worker"])
 async def test_the_other_builtin_bundles_were_seeded_neither(db, code):
     assert await rights_of(db, code) == set()
+
+
+async def test_the_senior_reads_the_floor_and_does_not_run_it(db):
+    """Neither right from this migration; the read since c9e4a7d2f158
+    («КЯ-4», 25.10.2026), the section his corrections are drawn in. The
+    tables stay the foreman's."""
+    assert await rights_of(db, "senior") == {"view_production"}
 
 
 async def bundle(db, code: str, rights: list[str], *, is_post_base: bool = True) -> None:
@@ -485,7 +492,10 @@ async def bundle(db, code: str, rights: list[str], *, is_post_base: bool = True)
 
 
 async def test_the_post_arm_reaches_the_clones_that_run_the_floor_and_no_other(db, migration):
-    senior = [p.value for p in BUILTIN_ROLES["senior"].permissions]
+    # The senior's bundle as it stood the day this migration ran: the door,
+    # the floor's read and the corrections came with c9e4a7d2f158 («КЯ-4»).
+    since = {"access_control_panel", "view_production", "correct_production"}
+    senior = [p.value for p in BUILTIN_ROLES["senior"].permissions if p.value not in since]
     await bundle(db, "post_t_panel", ["print_labels", "access_control_panel"])
     await bundle(db, "post_t_group_lead", ["submit_reports", "view_all_logs", "print_labels"])
     await bundle(db, "post_t_senior", senior)
@@ -533,12 +543,14 @@ async def test_the_builtin_arm_passes_over_a_code_that_is_no_longer_builtin(db, 
 def test_the_migration_names_the_bundles_the_image_ships(migration):
     """The migration spells its codes out and imports nothing from `core.*`,
     which is the doctrine — and exactly the arrangement in which two copies
-    drift apart without a word."""
+    drift apart without a word. «Старший» reads the floor since c9e4a7d2f158
+    («КЯ-4», 25.10.2026), which seeds him by its own arm."""
     assert Permission.VIEW_PRODUCTION.value == migration.VIEW_PRODUCTION
     assert Permission.MANAGE_PRODUCTION.value == migration.MANAGE_PRODUCTION
-    for right in (Permission.VIEW_PRODUCTION, Permission.MANAGE_PRODUCTION):
+    later = {Permission.VIEW_PRODUCTION: ["senior"], Permission.MANAGE_PRODUCTION: []}
+    for right, added in later.items():
         holders = [code for code, record in BUILTIN_ROLES.items() if right in record.permissions]
-        assert holders == migration.BUILTIN_HOLDERS, right
+        assert holders == [*migration.BUILTIN_HOLDERS, *added], right
 
 
 async def test_the_unit_label_prints_on_the_spec_roll_after_the_box(db):

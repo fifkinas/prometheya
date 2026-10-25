@@ -180,13 +180,12 @@ async def test_the_hall_needs_a_session(client, method, path, body):
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
-        ("GET", "", None),
         ("PUT", "", {"version": 1, "items": []}),
         ("POST", "/seed", None),
         ("POST", "/mint-paper", {"version": 1}),
     ],
 )
-async def test_the_hall_refuses_a_senior_and_a_line_worker(
+async def test_the_hall_refuses_its_writes_to_a_senior_and_a_line_worker(
     client, make_worker, auth_cookie, role, method, path, body
 ):
     person = await make_worker(role)
@@ -194,6 +193,24 @@ async def test_the_hall_refuses_a_senior_and_a_line_worker(
     resp = await client.request(method, API + path, json=body, headers=auth_cookie(person))
 
     assert resp.status_code == 403, resp.text
+
+
+async def test_a_line_worker_does_not_read_the_hall(client, make_worker, auth_cookie):
+    person = await make_worker("worker")
+
+    resp = await client.get(API, headers=auth_cookie(person))
+
+    assert resp.status_code == 403, resp.text
+
+
+async def test_a_senior_reads_the_hall_since_he_reads_the_floor(client, make_worker, auth_cookie):
+    # «КЯ-4» (25.10.2026): the senior's bundle holds VIEW_PRODUCTION for the
+    # section his corrections are drawn in, and the plan is that right's read.
+    person = await make_worker("senior")
+
+    resp = await client.get(API, headers=auth_cookie(person))
+
+    assert resp.status_code == 200, resp.text
 
 
 async def test_whoever_may_read_the_floor_reads_the_plan_and_cannot_save_it(

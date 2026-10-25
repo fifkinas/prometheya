@@ -153,6 +153,10 @@ DIRECTOR_ONE_RUNG_LOWER = (
     Permission.MANAGE_DEVICES,
     Permission.LEAD_EVERYONE,
     Permission.LEAD_OUTSIDE_TRADES,
+    # 25.10.2026, c9e4a7d2f158 («КЯ-4»): the corrections of the production
+    # book, by the rank-5 rule — the shift lead puts the book right as the
+    # foreman and the director do.
+    Permission.CORRECT_PRODUCTION,
 )
 
 # What stays out of this bundle since «Х-1»: the programmer's two keys and
@@ -198,7 +202,9 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_directors_set_one_rung_lower():
-    """Thirty rights, in order, and not a thirty-first.
+    """Thirty-one rights, in order, and not a thirty-second.
+
+    Thirty-one since 25.10.2026 («КЯ-4»): `correct_production`.
 
     Since 07.10.2026 («Х-1»): every right of the enum but the programmer's two.
     The history below is the shape this replaced.
@@ -354,13 +360,17 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     «Доступи» and the leaver's checklist — this bundle and «Програміст», and,
     alone among the rights since «Х-1», not «Керівник зміни»
     (`OWNERS_ONLY_PERMISSIONS`).
+
+    Thirty-two since 25.10.2026 («КЯ-4»): `correct_production`, the
+    corrections of the production book — every builtin bundle that runs the
+    floor, and «Старший».
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 31
+    assert len(director.permissions) == 32
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -429,6 +439,17 @@ def production_migration():
 
 
 @pytest.fixture(scope="module")
+def corrections_migration():
+    """`c9e4a7d2f158`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "c9e4a7d2f158_production_corrections.py"
+    spec = importlib.util.spec_from_file_location("c9e4a7d2f158_production_corrections", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
 def supervisor_rights_migration():
     """`d4a8f2c6e917`, loaded the same way and for the same reason as above."""
     path = MIGRATION.parent / "d4a8f2c6e917_supervisor_rights.py"
@@ -445,6 +466,7 @@ def test_the_migrations_freeze_the_same_rights(
     production_migration,
     posts_and_sections_migration,
     supervisor_rights_migration,
+    corrections_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -468,7 +490,8 @@ def test_the_migrations_freeze_the_same_rights(
     of the three the batch's own rank rule names. The same file seeds
     `manage_posts` here since its in-place amendment of 25.09.2026. Five deep
     since 07.10.2026: d4a8f2c6e917 hands this bundle the director's ten and
-    the two roster rights of «Х-6», by code.
+    the two roster rights of «Х-6», by code. Six deep since 25.10.2026:
+    c9e4a7d2f158 seeds `correct_production` here by code («КЯ-4»).
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -483,6 +506,7 @@ def test_the_migrations_freeze_the_same_rights(
     assert SHIFT_LEAD in posts_and_sections_migration.FULL_AUTHORITY
     assert supervisor_rights_migration.SHIFT_LEAD == SHIFT_LEAD
     assert SHIFT_LEAD in supervisor_rights_migration.SUPERVISORS
+    assert SHIFT_LEAD in corrections_migration.BUILTIN_HOLDERS
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -494,6 +518,7 @@ def test_the_migrations_freeze_the_same_rights(
             posts_and_sections_migration.MANAGE_POSTS,
             *supervisor_rights_migration.DIRECTORS_RIGHTS,
             *supervisor_rights_migration.NEW_RIGHTS,
+            corrections_migration.CORRECT_PRODUCTION,
         ]
     )
 

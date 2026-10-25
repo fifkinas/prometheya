@@ -254,9 +254,12 @@ the `?v=` digest stays, so fifty scans of one article fetch the model once.
 so instead of counting; a soldering norm of 1 is the old placeholder and reads
 the same. Packers and feeders have no coefficient: nothing is scanned there.
 
-**What counts** (`services/norms_service.day_norms`). Welding, soldering and
-assembly count the first pass only (a rework writes no second assembly); ВТК
-counts every verdict — a retest is the tester's work. The foreman's book still
+**What counts** (`services/norms_service.day_norms`). Since «КЯ-3» (25.10.2026)
+the clock nets: it reads the lines of `core/credit` — a pack's first scan of a
+stage +1, the faulty stage redone on the next pass +1, a pass-through 0, a defect
+−1 to its maker on the day it was found (`docs/stations.md` «…and what it costs:
+the net rule»); ВТК counts every verdict given at a table — a retest is the
+tester's work. The foreman's book still
 answers for welding and soldering when the person scanned nothing; assembly and
 ВТК come from the scans alone, and «Звірка» stays on the two book tasks.
 

@@ -7,6 +7,12 @@ import { Card, Collapsible, StatCard } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { tempoText } from '@/features/production/tempo';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
+import {
+    CREDIT_TASK_WORDS,
+    creditLineText,
+    kyivDate,
+    type CreditLine,
+} from '@/features/production/credit';
 
 /**
  * The five tiles, in the order a pack passes through the shop.
@@ -47,6 +53,48 @@ const STAGE_LABELS: Record<string, string> = {
     tested_defect: 'Брак',
     reprint: 'Передрук',
 };
+
+/**
+ * The lines that make the norm's count differ from the tiles («КЯ-3»).
+ *
+ * Outside the «no scans» branch on purpose: a welder whose pack was found
+ * faulty on a day he did not scan has nothing on the tiles and a −1 on the
+ * norm, and that −1 must be readable on his own phone.
+ */
+function CreditCard({ lines }: { lines: CreditLine[] }) {
+    if (lines.length === 0) return null;
+    return (
+        <Card padding="md" className="flex flex-col gap-2">
+            <span className="overline">Зарахування за день</span>
+            <ul className="flex flex-col divide-y divide-line">
+                {lines.map((line) => (
+                    <li
+                        key={`${line.kind}-${line.serial}-${line.pass_no}-${line.at}`}
+                        className="flex flex-col gap-0.5 py-2"
+                    >
+                        <span
+                            className={`text-base font-semibold tnum ${line.delta < 0 ? 'text-danger' : 'text-ink'}`}
+                        >
+                            {creditLineText(line)}
+                        </span>
+                        <span className="text-sm text-ink-muted">
+                            {[
+                                `${CREDIT_TASK_WORDS[line.task] ?? line.task}, виріб ${line.serial}`,
+                                line.battery_name,
+                                line.kind === 'debit' &&
+                                    line.made_at &&
+                                    `зроблено ${kyivDate(line.made_at)}`,
+                                line.kind === 'redo' && `прохід ${line.pass_no}`,
+                            ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </Card>
+    );
+}
 
 interface MyProductionBlockProps {
     /** The day «Дані за день» is showing — this block follows it, like the counters above. */
@@ -107,6 +155,8 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                     Вище — за табелем бригадира, тут — за сканами.
                 </p>
             </div>
+
+            <CreditCard lines={data.credit ?? []} />
 
             {shown.length === 0 ? (
                 <Card padding="md">

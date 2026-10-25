@@ -278,10 +278,11 @@ class TestTheConstantsAreTheDecision:
         # Not what the migration copies — that is read live — but what the
         # deploy log compares against before it says the two have drifted.
         # «Бригадир» gained `lead_everyone` from d4a8f2c6e917 («Х-6», 07.10.2026)
-        # — a right that did not exist when the image was taken.
+        # — a right that did not exist when the image was taken, and
+        # `correct_production` from c9e4a7d2f158 («КЯ-4», 25.10.2026) the same way.
         assert set(MIGRATION.FOREMAN_SET_2026_09_14) == {
             permission.value for permission in BUILTIN_ROLES["sub_admin"].permissions
-        } - {"lead_everyone"}
+        } - {"lead_everyone", "correct_production"}
 
     def test_the_new_rank_ties_the_hr_manager_and_that_is_the_decision(self):
         # The price of the raise, stated in docs/auth.md rather than met as a

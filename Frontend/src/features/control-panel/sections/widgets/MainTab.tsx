@@ -62,8 +62,10 @@ interface MainTabProps {
      * answers 403. Required, so a new caller has to decide it.
      */
     canViewProduction: boolean;
-    /** manage_production — the defect shelf's exits and the «Столи» tab. */
+    /** manage_production — the «Столи» tab and the label bin. */
     canManageProduction: boolean;
+    /** correct_production («КЯ-4») — the defect shelf's exits and «Знайти виріб»'s corrections. */
+    canCorrectProduction?: boolean;
     /** erase_labels — whether the label bin offers «Стерти назавжди». */
     canEraseLabels: boolean;
     /** archive_workers — whether the dossier offers «Архівувати». */
@@ -134,6 +136,7 @@ export default function MainTab({
     canSeePay,
     canViewProduction,
     canManageProduction,
+    canCorrectProduction = false,
     canEraseLabels,
     canArchive,
     goToJournal,
@@ -354,6 +357,7 @@ export default function MainTab({
                         <ProductionPanel
                             attDate={attDate}
                             canManage={canManageProduction}
+                            canCorrect={canCorrectProduction}
                             canErase={canEraseLabels}
                             onOpenScheme={openScheme}
                         />

@@ -256,7 +256,9 @@ async def test_an_erased_label_answers_with_its_tombstone(
     assert data["events"] == []
 
 
-async def test_a_senior_opens_neither_the_rack_nor_a_pack(client, make_worker, auth_cookie):
-    senior = auth_cookie(await make_worker(role="senior"))
+async def test_a_line_worker_opens_neither_the_rack_nor_a_pack(client, make_worker, auth_cookie):
+    # Not «Старший» since 25.10.2026 («КЯ-4»): he reads the floor, and a pack's
+    # timeline is where he credits a scan to the person who did the work.
+    worker = auth_cookie(await make_worker(role="worker"))
     for path in ("/rack?stage=welded&battery_id=1", "/units/0000000000/timeline"):
-        assert (await client.get(f"{BASE}{path}", headers=senior)).status_code == 403, path
+        assert (await client.get(f"{BASE}{path}", headers=worker)).status_code == 403, path

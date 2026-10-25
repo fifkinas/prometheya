@@ -6,6 +6,13 @@ export interface NavItem {
     icon: LucideIcon;
     permission?: string; // hidden without it (server still enforces)
     /**
+     * Hidden WITH this right («КЯ-4»): the section is drawn inside another
+     * one for whoever holds it. «Виробництво» stands on its own for a reader
+     * of the floor without «Огляд» (a senior), and inside «Огляд» for
+     * everybody else — never twice.
+     */
+    withoutPermission?: string;
+    /**
      * The lowest rank the section opens for («И-6e»). A door decided by rank,
      * not by a right — «Розподіл» is the shift lead's and up, and its routes
      * refuse everybody below whatever rights they hold.

@@ -228,6 +228,9 @@ _workplace_view_rate = Depends(
 )
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
+# «КЯ-4»: the corrections of the book — the defect shelf's three acts and
+# «Зарахувати іншому». «Старший» holds this one and not `_manage`.
+_correct = RequirePermission(Permission.CORRECT_PRODUCTION)
 _erase = RequirePermission(Permission.ERASE_LABELS)
 
 
@@ -380,6 +383,11 @@ class CurrentBatteryBody(BaseModel):
 class DefectBody(BaseModel):
     defect_reason: str | None = None
     defect_stage: str | None = None
+
+
+class RecreditBody(BaseModel):
+    worker_id: int
+    reason: str | None = None
 
 
 # =============================================================================
@@ -866,7 +874,7 @@ async def mark_defect(
     serial: str,
     body: DefectBody,
     db: AsyncSession = Depends(get_db),
-    user: Worker = Depends(_manage),
+    user: Worker = Depends(_correct),
 ) -> dict:
     return _ok(
         await production.mark_defect(db, serial, body.defect_reason, body.defect_stage, user)
@@ -875,16 +883,43 @@ async def mark_defect(
 
 @router.post("/units/{serial}/rework")
 async def rework_unit(
-    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_correct)
 ) -> dict:
     return _ok(await production.rework_unit(db, serial, user))
 
 
 @router.post("/units/{serial}/scrap")
 async def scrap_unit(
-    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_correct)
 ) -> dict:
     return _ok(await production.scrap_unit(db, serial, user))
+
+
+@router.get("/defect-options", dependencies=[Depends(_correct)])
+async def get_defect_options(db: AsyncSession = Depends(get_db)) -> dict:
+    """The desk «Позначити брак» picker: the testing table's reasons and stages («КЯ-4»).
+
+    The station's own `/defect-reasons` sits behind the kiosk cookie, which a
+    desk in the office does not carry.
+    """
+    return _ok(await production.station_defect_reasons(db))
+
+
+@router.get("/creditable", dependencies=[Depends(_correct)])
+async def get_creditable(db: AsyncSession = Depends(get_db)) -> dict:
+    """Whom «Зарахувати іншому» offers -- the same people the route accepts."""
+    return _ok(await production.creditable_people(db))
+
+
+@router.post("/events/{event_id}/recredit")
+async def recredit_event(
+    event_id: int,
+    body: RecreditBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_correct),
+) -> dict:
+    """Credit one work scan to the person who actually did it («КЯ-4», 25.10.2026)."""
+    return _ok(await production.recredit_event(db, event_id, body.worker_id, body.reason, user))
 
 
 # =============================================================================

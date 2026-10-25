@@ -727,6 +727,17 @@ export const DefectShelfUnitSchema = UnitViewSchema.extend({
 });
 export type DefectShelfUnit = z.infer<typeof DefectShelfUnitSchema>;
 
+/** One person's net day per task, and how many redos and debits went into it («КЯ-3»). */
+export const DayCreditSchema = z.object({
+    assembly: z.number().int(),
+    welding: z.number().int(),
+    soldering: z.number().int(),
+    testing: z.number().int(),
+    redos: z.number().int(),
+    debits: z.number().int(),
+});
+export type DayCredit = z.infer<typeof DayCreditSchema>;
+
 export const DashboardPersonSchema = z.object({
     worker_id: z.number().int(),
     full_name: z.string(),
@@ -753,6 +764,12 @@ export const DashboardPersonSchema = z.object({
     defects_made: z.number().int().optional(),
     /** The family they scanned most, at their median («П-6»); null under two intervals. */
     tempo: TempoSchema.nullable().optional(),
+    /**
+     * «КЯ-3»: what the day is worth to the person, per task — first scans and
+     * redos, less the defects of theirs found on the day. A pass-through scan
+     * shows in `counts` and not here. Optional: a server older than «КЯ-3».
+     */
+    credit: DayCreditSchema.optional(),
 });
 export type DashboardPerson = z.infer<typeof DashboardPersonSchema>;
 
@@ -792,6 +809,16 @@ export type Rack = z.infer<typeof RackSchema>;
  * for good («П-8»); `delta_seconds` is the time since the previous step, the
  * first one counted from the print.
  */
+/** One hand correction of a scan's person («КЯ-4», `stage_event_corrections`). */
+export const EventCorrectionSchema = z.object({
+    from_worker_name: z.string().nullable(),
+    to_worker_name: z.string(),
+    reason: z.string(),
+    corrected_at: z.string().nullable(),
+    corrected_by_name: z.string(),
+});
+export type EventCorrection = z.infer<typeof EventCorrectionSchema>;
+
 export const UnitTimelineSchema = z.object({
     unit: z
         .object({
@@ -822,8 +849,11 @@ export const UnitTimelineSchema = z.object({
         .nullable(),
     events: z.array(
         z.object({
+            /** What «Зарахувати іншому» names («КЯ-4»). Optional: an older server. */
+            id: z.number().int().optional(),
             stage: z.string(),
             pass_no: z.number().int(),
+            /** The person the scan counts for now — after any correction. */
             worker_name: z.string().nullable(),
             workplace_code: z.string().nullable(),
             scanned_at: z.string().nullable(),
@@ -831,10 +861,33 @@ export const UnitTimelineSchema = z.object({
             defect_reason: z.string().nullable(),
             defect_stage: z.string().nullable(),
             delta_seconds: z.number().int(),
+            /** «КЯ-4»: the scan credited to somebody else by hand, oldest first. */
+            corrections: z.array(EventCorrectionSchema).optional(),
         }),
     ),
 });
 export type UnitTimeline = z.infer<typeof UnitTimelineSchema>;
+export type TimelineEvent = UnitTimeline['events'][number];
+
+/** Whom a scan may be credited to (GET /creditable): the floor today, in the house order. */
+export const CreditablePersonSchema = z.object({
+    worker_id: z.number().int(),
+    full_name: z.string(),
+    post_label: z.string().nullable(),
+    /** The stage the person's post scans for, when it has one — the trade filter. */
+    production_role: z.enum(['welding', 'soldering']).nullable(),
+});
+export type CreditablePerson = z.infer<typeof CreditablePersonSchema>;
+
+/** What a re-credit answers with («КЯ-4»). */
+export const RecreditResultSchema = z.object({
+    event_id: z.number().int(),
+    serial: z.string(),
+    stage: z.string(),
+    from_worker_name: z.string().nullable(),
+    to_worker_name: z.string(),
+});
+export type RecreditResult = z.infer<typeof RecreditResultSchema>;
 
 /**
  * The foreman's floor.
@@ -1182,8 +1235,10 @@ export type UpdateWorkplaceBody = Partial<{
 }>;
 
 export interface DefectBody {
-    defect_reason: string;
-    defect_stage: string;
+    /** Null: «причину не вказано» — the record is not blocked by a cause nobody can name. */
+    defect_reason: string | null;
+    /** Null: the server writes «ВТК», which charges nobody («П-5», «КЯ-3»). */
+    defect_stage: string | null;
 }
 
 /**
@@ -1730,6 +1785,30 @@ export const productionApi = {
     getUnitTimeline: async (serial: string): Promise<UnitTimeline> => {
         const res = await api.get<Envelope>(`${BASE}/units/${encodeURIComponent(serial)}/timeline`);
         return validate(UnitTimelineSchema, res.data, 'production/unit-timeline');
+    },
+
+    /** Everybody «Зарахувати іншому» may name — the same people the route accepts («КЯ-4»). */
+    getCreditable: async (): Promise<CreditablePerson[]> => {
+        const res = await api.get<Envelope>(`${BASE}/creditable`);
+        return validateList(CreditablePersonSchema, res.data ?? [], 'production/creditable');
+    },
+
+    /** The desk «Позначити брак» picker — the testing table's reasons and stages («КЯ-4»). */
+    getDeskDefectOptions: async (): Promise<DefectOptions> => {
+        const res = await api.get<Envelope>(`${BASE}/defect-options`);
+        return validate(StationDefectOptionsSchema, res.data, 'production/defect-options');
+    },
+
+    /** Credit one work scan to the person who did it, with a reason («КЯ-4»). */
+    recredit: async (
+        eventId: number,
+        body: { worker_id: number; reason: string },
+    ): Promise<RecreditResult> => {
+        const res = await api.post<Envelope>(
+            `${BASE}/events/${encodeURIComponent(String(eventId))}/recredit`,
+            body,
+        );
+        return validate(RecreditResultSchema, res.data, 'production/events/recredit');
     },
 
     /**

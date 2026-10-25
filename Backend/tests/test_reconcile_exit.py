@@ -224,8 +224,9 @@ async def test_the_route_is_the_production_read(client, make_worker, auth_cookie
         "passed",
     }
 
+    # A line worker: «Старший» reads the floor since «КЯ-4» (25.10.2026).
     refused = await client.get(
         "/api/v1/production/reconcile/exit",
-        headers=auth_cookie(await make_worker(role="senior")),
+        headers=auth_cookie(await make_worker(role="worker")),
     )
     assert refused.status_code == 403

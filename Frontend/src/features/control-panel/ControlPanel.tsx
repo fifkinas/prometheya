@@ -37,6 +37,7 @@ import AudioTab from '@/features/control-panel/sections/AudioTab';
 import PeopleTab from '@/features/control-panel/sections/people/PeopleTab';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import PrintPanel from '@/features/staff/PrintPanel';
+import ProductionSection from '@/features/control-panel/sections/production/ProductionSection';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
 import InstructionsTab from '@/features/control-panel/sections/InstructionsTab';
 import SystemTab from '@/features/control-panel/sections/SystemTab';
@@ -358,6 +359,7 @@ export default function ControlPanel() {
                         canSeePay={permissions.includes('export_salary')}
                         canViewProduction={permissions.includes('view_production')}
                         canManageProduction={permissions.includes('manage_production')}
+                        canCorrectProduction={permissions.includes('correct_production')}
                         canEraseLabels={permissions.includes('erase_labels')}
                         canArchive={permissions.includes('archive_workers')}
                         goToJournal={() => setActiveTab('audit')}
@@ -372,6 +374,18 @@ export default function ControlPanel() {
                         setShowDrafts={setShowDrafts}
                     />
                 )}
+            </TabPanel>
+            {/* «КЯ-4»: «Виробництво» on its own, for a reader of the floor
+                without «Огляд» (a senior) — the nav hides it from everybody
+                who reads it inside «Огляд». */}
+            <TabPanel nested id="production" active={activeTab}>
+                <ProductionSection
+                    attDate={attDate}
+                    setAttDate={setAttDate}
+                    canManage={permissions.includes('manage_production')}
+                    canCorrect={permissions.includes('correct_production')}
+                    canErase={permissions.includes('erase_labels')}
+                />
             </TabPanel>
             <TabPanel nested id="quality" active={activeTab}>
                 <QualityTab canManage={permissions.includes('manage_system')} />
