@@ -30,7 +30,6 @@ vi.mock('@/api/accesses.api', async (importOriginal) => {
             skipStep: vi.fn(),
             updateAccess: vi.fn(),
             rotate: vi.fn(),
-            suspend: vi.fn(),
         },
     };
 });
@@ -95,6 +94,7 @@ const step = (over: Partial<OffboardingStep>): OffboardingStep => ({
     access_id: 1,
     account: null,
     auto: null,
+    google_account: null,
     ...over,
 });
 
@@ -578,34 +578,58 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         expect(screen.getByLabelText('Новий пароль')).toHaveTextContent('Qa1!Ws2@Ed3#Rf4%Tg5+');
     });
 
-    it('«Призупинити автоматично» asks first, then closes the step on the server', async () => {
+    const googleStep = (changed: { changed_by: string | null; changed_at: string | null }) =>
+        step({
+            id: 103,
+            title: 'Призупинити акаунт Google: petro@prometeya.test',
+            kind: 'google',
+            access_id: null,
+            account: 'petro@prometeya.test',
+            google_account: {
+                address: 'petro@prometeya.test',
+                console_url: 'https://admin.google.com/ac/users?q=petro@prometeya.test',
+                ...changed,
+            },
+        });
+
+    it('the leaver’s own account is a hand step: the address, who changed it, the console link', async () => {
         vi.mocked(accessesApi.getChecklists).mockResolvedValue([
             withSteps(
-                step({
-                    id: 103,
-                    title: 'Призупинити акаунт Google: petro@prometeya.test',
-                    kind: 'google',
-                    access_id: null,
-                    account: 'petro@prometeya.test',
-                    auto: 'suspend',
-                }),
+                googleStep({ changed_by: 'Пішов Петро', changed_at: '2026-10-20T09:15:00+03:00' }),
             ),
         ]);
-        vi.mocked(accessesApi.suspend).mockResolvedValue({
-            signed_out: true,
-            step_closed: true,
+        vi.mocked(accessesApi.completeStep).mockResolvedValue({
+            status: 'done',
             checklist_closed: false,
         });
         const user = userEvent.setup();
         renderCard();
 
-        await user.click(await screen.findByRole('button', { name: 'Призупинити автоматично' }));
-        const dialog = await screen.findByRole('dialog');
-        expect(dialog).toHaveTextContent('Акаунт не видаляється');
-        expect(accessesApi.suspend).not.toHaveBeenCalled();
-        await user.click(within(dialog).getByRole('button', { name: 'Призупинити акаунт' }));
+        expect(await screen.findByText('Адреса:', { exact: false })).toHaveTextContent(
+            'Адреса: petro@prometeya.test',
+        );
+        expect(
+            screen.getByText(/Адресу в картці востаннє змінив\(ла\) Пішов Петро 20\.10/),
+        ).toBeInTheDocument();
+        const link = screen.getByRole('link', { name: 'Знайти акаунт у консолі Google' });
+        expect(link).toHaveAttribute(
+            'href',
+            'https://admin.google.com/ac/users?q=petro@prometeya.test',
+        );
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(screen.queryByRole('button', { name: 'Призупинити автоматично' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Змінити автоматично' })).toBeNull();
 
-        await waitFor(() => expect(accessesApi.suspend).toHaveBeenCalledWith(103));
-        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        await user.click(screen.getByRole('button', { name: 'Виконано' }));
+        await waitFor(() => expect(accessesApi.completeStep).toHaveBeenCalledWith(103));
+    });
+
+    it('an address nobody changed says the journal has no edit of it', async () => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([
+            withSteps(googleStep({ changed_by: null, changed_at: null })),
+        ]);
+        renderCard();
+
+        expect(await screen.findByText('Змін цієї адреси в журналі немає')).toBeInTheDocument();
     });
 });

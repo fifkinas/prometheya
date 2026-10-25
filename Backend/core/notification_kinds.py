@@ -613,16 +613,20 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
     # or a key not taken back by its due time. Important and not mutable: the
     # message is the only thing between a closed checklist and an open
     # mailbox, and silence here reads exactly like «all closed».
+    # «И-5c-fix» (24.10.2026): the same path carries the line every Workspace
+    # rotation sends — the second pair of eyes on a password changed from the
+    # site, so it is not mutable either.
     NotificationKind(
         code="offboarding_due",
         label_uk="Офбординг: прострочені кроки",
         importance=IMPORTANT,
         offered_to=Permission.MANAGE_ACCESSES,
         mutable=False,
-        sent_by="offboarding.send_overdue_reminders",
+        sent_by="offboarding.send_overdue_reminders,offboarding._tell_the_second_eyes",
         audience_note=(
             "each assignee of an overdue step (their own steps), and a summary to every "
-            "MANAGE_ACCESSES holder"
+            "MANAGE_ACCESSES holder; every MANAGE_ACCESSES holder on each Workspace "
+            "password rotation"
         ),
     ),
 )

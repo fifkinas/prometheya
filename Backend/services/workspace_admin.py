@@ -1,4 +1,4 @@
-"""Google Workspace: a shared mailbox's new password, a leaver's account suspended.
+"""Google Workspace: a shared mailbox's new password, and nothing else.
 
 «И-5c» (confirmed 24.10.2026 on Fable; the «И-5» block's decision 9 plus two
 additions). The owner's line of 03.09.2026 asked for one button that changes
@@ -6,6 +6,19 @@ the password of every mailbox a leaver knew. Google Workspace is the one
 service the plant uses that can do that by API (the Directory API's
 `users.update` + `users.signOut`); everything else stays a manual step of the
 checklist.
+
+«И-5c-fix» (designed 24.10.2026 15:15 on Fable, the owner's «a» on «В-37»):
+the boundary of what this module may touch is GOOGLE's, not this code's. The
+dedicated admin's role is scoped («Ш-16») to the organisational unit
+«Спільні скриньки», so `users.update` on a personal mailbox is refused by Google
+whatever `account_address` says -- a MANAGE_ACCESSES holder who types a
+colleague's address into an access gets a 403, said as `OUTSIDE_SCOPE`. Code
+cannot be that boundary: anybody who can change the code or read the key could
+change the check with it. The code adds a belt on top: `rotate()` refuses, before
+Google is asked, any address that is some person's `workers.email`
+(`PERSONAL`). The leaver's own account is no longer suspended from here at all
+-- that is a hand step of the checklist with the admin-console link
+(`console_url`), because a person edits `workers.email` in «Мій профіль».
 
 The credential is a SEPARATE service account from the Drive one
 (`gdrive_service.SA_FILE`): its key, `Backend/secrets/workspace.json`, is
@@ -16,7 +29,7 @@ refuses a delegated admin's change to a super admin, so the owner's account is
 out of reach by construction; the code refuses it a second time below. The
 company's domain is the subject's.
 
-Three acts and nothing else:
+Two acts and nothing else:
 
   * `ready()` -- whether the automatic buttons may be drawn at all: the key
     file, a subject that is an address, no quarantine. Reads no network.
@@ -24,14 +37,11 @@ Three acts and nothing else:
     account with `changePasswordAtNextLogin: False`, then every session of
     the account ended. The password is returned to the caller and to nobody
     else: it is never logged, journaled or stored (decision 10).
-  * `suspend(email)` -- the leaver's own account suspended (reversible, never
-    deleted) and signed out. Nothing here ever un-suspends: a person who comes
-    back is re-enabled by the owner in the admin console.
-
 Every refusal is a `WorkspaceRefusalError` with one Ukrainian sentence and a code:
-no key, Google's 403 (the delegation or the role does not allow it), 404 (no
-such account), a protected target (the subject itself, the owner's own
-address, any admin), an address outside the domain, Google not answering.
+no key, Google's 403 (the address is outside the OU the role is scoped to), 404
+(no such account), a protected target (the subject itself, the owner's own
+address, any admin), a person's own address, an address outside the domain,
+Google not answering.
 
 The client is built by `_directory()`, which calls `build` -- the tests
 replace `build` and `_load_credentials` (and the autouse guard in
@@ -43,6 +53,7 @@ import os
 import re
 import secrets
 import string
+import urllib.parse
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -79,10 +90,14 @@ NO_KEY = (
     "Автоматична зміна недоступна: ключ Workspace не налаштовано — змініть пароль "
     "вручну і натисніть «Виконано»"
 )
-FORBIDDEN = (
-    "Google відмовив: делегування або роль адміністратора не дає права — перевірте "
-    "делегування сервісного акаунта і роль адміністратора в консолі Google"
+# Google's 403. With the role scoped to the OU («Ш-16») this is what an address
+# outside it gets -- a personal mailbox above all («И-5c-fix»).
+OUTSIDE_SCOPE = (
+    "Google відмовив: адреса не в підрозділі «Спільні скриньки» — пароль особистої "
+    "скриньки ERP не змінює"
 )
+# The belt: the address is some person's `workers.email`.
+PERSONAL = "Це адреса людини, не спільної скриньки"
 NOT_FOUND = "Google: акаунт {address} не знайдено — перевірте адресу в реєстрі «Доступи»"
 PROTECTED = (
     "Акаунт {address}: цей акаунт не змінюється автоматично — змініть його вручну в консолі Google"
@@ -132,6 +147,11 @@ def in_domain(address: str | None) -> bool:
     company = domain()
     value = normalise(address)
     return bool(company and value and ADDRESS.match(value) and value.endswith("@" + company))
+
+
+def console_url(address: str) -> str:
+    """The admin console's user search for one address: the hand step's link."""
+    return "https://admin.google.com/ac/users?q=" + urllib.parse.quote(address, safe="@")
 
 
 def generate_password() -> str:
@@ -197,7 +217,7 @@ def _refusal(exc: Exception, address: str) -> WorkspaceRefusalError:
     if isinstance(exc, HttpError):
         status = _status(exc)
         if status == 403:
-            return WorkspaceRefusalError(FORBIDDEN, code="workspace_forbidden")
+            return WorkspaceRefusalError(OUTSIDE_SCOPE, code="workspace_outside_scope")
         if status == 404:
             return WorkspaceRefusalError(
                 NOT_FOUND.format(address=address), code="workspace_not_found"
@@ -233,8 +253,17 @@ async def _run(work: Callable[[], Any], target: str) -> Any:
         raise _refusal(exc, target) from None
 
 
-async def rotate(address: str | None, *, protected: Iterable[str | None] = ()) -> Rotation:
+async def rotate(
+    address: str | None,
+    *,
+    protected: Iterable[str | None] = (),
+    personal: Iterable[str | None] = (),
+) -> Rotation:
     """A new password on a shared mailbox, then every session of it ended.
+
+    `personal` is every `workers.email` the caller found for this address: one
+    match and the rotation is refused before a client is even built («И-5c-fix»,
+    the belt; Google's OU scope is the boundary).
 
     The order is Google's: the account is read (refused when it is an admin),
     the password set, the sessions ended. A failure before the password is set
@@ -245,6 +274,8 @@ async def rotate(address: str | None, *, protected: Iterable[str | None] = ()) -
     """
     _guard("Workspace: зміна пароля")
     target = _target(address, protected)
+    if target in {normalise(p) for p in personal}:
+        raise WorkspaceRefusalError(PERSONAL, code="workspace_personal")
     client = _directory()
     password = generate_password()
 
@@ -263,29 +294,3 @@ async def rotate(address: str | None, *, protected: Iterable[str | None] = ()) -
         logger.warning("[WORKSPACE] Sign-out of %s failed: %s", target, refusal.code)
         return Rotation(password, signed_out=False)
     return Rotation(password, signed_out=True)
-
-
-async def suspend(email: str | None, *, protected: Iterable[str | None] = ()) -> bool:
-    """The leaver's own account suspended, then signed out. Returns whether the sign-out held.
-
-    Suspension is what closes the account; a failed sign-out after it is
-    logged and reported, not raised -- a suspended account cannot use its
-    sessions anyway.
-    """
-    _guard("Workspace: призупинення акаунта")
-    target = _target(email, protected)
-    client = _directory()
-
-    def hold() -> None:
-        users = client.users()
-        _refuse_admin(users, target)
-        users.update(userKey=target, body={"suspended": True}).execute()
-
-    await _run(hold, target)
-    logger.info("[WORKSPACE] Account %s suspended", target)
-    try:
-        await _run(lambda: client.users().signOut(userKey=target).execute(), target)
-    except WorkspaceRefusalError as refusal:
-        logger.warning("[WORKSPACE] Sign-out of %s failed: %s", target, refusal.code)
-        return False
-    return True

@@ -145,6 +145,7 @@ describe('ArchivedWorkerCard', () => {
                         access_id: 1,
                         account: null,
                         auto: null,
+                        google_account: null,
                     },
                 ],
             },

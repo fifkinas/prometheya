@@ -1,4 +1,4 @@
-"""«И-5c»: Google Workspace rotation, the leaver's suspension, the address field, the edit.
+"""«И-5c»: Google Workspace rotation, the leaver's hand step, the address field, the edit.
 
 The design of 24.10.2026 (the «И-5» block's decision 9 and its two additions).
 What these tests hold:
@@ -7,13 +7,17 @@ What these tests hold:
     address that is not name@domain, each with its Ukrainian sentence;
   * the service asks Google in the right order with the right body, generates
     a 20-character password, never logs it, and turns every refusal into its
-    typed sentence — no key, 403, 404, a protected target (the subject, the
-    owner, an admin), an address outside the domain, quarantine;
+    typed sentence — no key, 403 (the OU scope, «И-5c-fix»), 404, a protected
+    target (the subject, the owner, an admin), a person's own address (the
+    belt, before any client is built), an address outside the domain,
+    quarantine;
   * the routes: the password once in the response (`no-store`) and nowhere in
-    the database or the journal; the step closes «змінено автоматично»; a
-    failed sign-out keeps the step open; the leaver's own account gets its
-    step and is suspended, and a restore says it stays suspended; the edit
-    closes «И-5b»'s gap; the shift lead is refused every new door.
+    the database or the journal; the step closes «змінено автоматично»; every
+    rotation sends the MANAGE_ACCESSES holders one Telegram line without the
+    password; a failed sign-out keeps the step open; the leaver's own account
+    is a hand step (the address, who last changed it, the console link; the
+    suspension route is gone), and a restore says it stays suspended; the
+    edit closes «И-5b»'s gap; the shift lead is refused every new door.
 
 No test reaches Google: `tests/conftest.py`'s `no_outbound_workspace` makes
 `build` refuse, and the tests that need a client use the fake below.
@@ -39,6 +43,7 @@ from database.models import (
 from main import CONSTRAINT_MESSAGES
 from services import offboarding, workspace_admin
 from services.admin_archive import archive, restore_worker
+from services.self_profile import update_own_contacts
 from services.workspace_admin import WorkspaceRefusalError
 
 BASE = "/api/v1/accesses"
@@ -192,10 +197,25 @@ async def test_rotate_reads_sets_and_signs_out_in_that_order(directory, caplog):
     assert result.password not in caplog.text
 
 
-async def test_suspend_suspends_and_signs_out(directory):
-    assert await workspace_admin.suspend(f"petro@{DOMAIN}") is True
-    assert directory.names() == ["get", "update", "signOut"]
-    assert directory.calls[1][1] == {"userKey": f"petro@{DOMAIN}", "body": {"suspended": True}}
+async def test_a_persons_own_address_is_refused_before_any_client(directory):
+    """The belt («И-5c-fix»): an address on a worker's card never reaches Google."""
+    with pytest.raises(WorkspaceRefusalError) as refused:
+        await workspace_admin.rotate(MAILBOX, personal=[f" Sklad@{DOMAIN.upper()} "])
+    assert refused.value.code == "workspace_personal"
+    assert refused.value.detail == "Це адреса людини, не спільної скриньки"
+    assert directory.calls == []
+    assert directory.built == [], "not even a client is built"
+
+
+def test_the_suspension_left_the_module():
+    assert not hasattr(workspace_admin, "suspend")
+    assert not hasattr(offboarding, "suspend_leaver")
+
+
+def test_the_console_link_searches_for_the_address():
+    assert workspace_admin.console_url(f"petro@{DOMAIN}") == (
+        f"https://admin.google.com/ac/users?q=petro@{DOMAIN}"
+    )
 
 
 async def test_no_key_is_refused_before_any_client(monkeypatch):
@@ -209,7 +229,8 @@ async def test_no_key_is_refused_before_any_client(monkeypatch):
 @pytest.mark.parametrize(
     ("failing", "status", "code", "words"),
     [
-        ("update", 403, "workspace_forbidden", "делегування або роль адміністратора не дає права"),
+        ("update", 403, "workspace_outside_scope", "адреса не в підрозділі «Спільні скриньки»"),
+        ("get", 403, "workspace_outside_scope", "пароль особистої скриньки ERP не змінює"),
         ("get", 404, "workspace_not_found", "акаунт sklad@prometeya.test не знайдено"),
         ("update", 500, "workspace_failed", "Google не відповів (HTTP 500)"),
     ],
@@ -242,7 +263,7 @@ async def test_targets_that_are_never_asked_about(directory, address, protected,
 async def test_an_admin_account_is_read_and_left_alone(directory):
     directory.user = {"primaryEmail": MAILBOX, "isAdmin": True}
     with pytest.raises(WorkspaceRefusalError) as refused:
-        await workspace_admin.suspend(MAILBOX)
+        await workspace_admin.rotate(MAILBOX)
     assert refused.value.code == "workspace_protected"
     assert "цей акаунт не змінюється автоматично" in refused.value.detail
     assert directory.names() == ["get"]
@@ -312,10 +333,22 @@ async def test_the_schema_refuses_a_rotation_without_its_account(db, make_worker
 # --------------------------------------------------------------------------
 
 
-async def _leaver_holding_a_mailbox(db, make_worker, *, email=None):
-    boss = await make_worker("super_admin")
+class _EmailEdit:
+    """What «Мій профіль» sends when only the e-mail changes."""
+
+    def __init__(self, email):
+        self.phone = None
+        self.email = email
+        self.model_fields_set = {"email"}
+
+
+async def _leaver_holding_a_mailbox(db, make_worker, *, email=None, edited_to=None, boss=None):
+    boss = boss or await make_worker("super_admin")
     owner = await make_worker("sub_admin", full_name="Власник Скриньки")
     leaver = await make_worker(full_name="Пішов Петро", email=email)
+    if edited_to is not None:
+        # The person's own edit in «Мій профіль», journaled as it is on the plant.
+        await update_own_contacts(db, leaver, _EmailEdit(edited_to))
     access = SharedAccess(
         name="Пошта складу",
         kind="mailbox",
@@ -406,6 +439,74 @@ async def test_rotate_hands_the_password_once_and_writes_it_nowhere(
     assert directory.names().count("update") == 1, "a closed step never asks Google again"
 
 
+@pytest.fixture
+def outbox(monkeypatch):
+    sent: list[tuple[str, str]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((chat_id, text))
+        return True
+
+    monkeypatch.setattr(offboarding, "send_message", record)
+    return sent
+
+
+@pytest.mark.db
+async def test_every_rotation_tells_the_director_without_the_password(
+    db, client, make_worker, auth_cookie, directory, outbox
+):
+    boss = await make_worker("super_admin", full_name="Директор Іван", tg_chat_id="5100001")
+    _, _, access, _, steps = await _leaver_holding_a_mailbox(db, make_worker, boss=boss)
+    step = next(s for s in steps if s.kind == "access")
+
+    response = await client.post(
+        f"{BASE}/{access.id}/rotate", json={"step_id": step.id}, headers=auth_cookie(boss)
+    )
+    assert response.status_code == 200, response.text
+    password = response.json()["data"]["password"]
+    lines = [text for chat, text in outbox if chat == "5100001"]
+    assert len(lines) == 1
+    assert lines[0].startswith(f"Пароль скриньки {MAILBOX} змінено — Директор Іван, ")
+    hhmm = lines[0].rsplit(", ", 1)[1]
+    assert len(hhmm) == 5 and hhmm[2] == ":"
+    assert not [text for _, text in outbox if password in text]
+
+
+@pytest.mark.db
+async def test_a_refused_rotation_tells_nobody(
+    db, client, make_worker, auth_cookie, directory, outbox
+):
+    boss = await make_worker("super_admin", tg_chat_id="5100002")
+    _, _, access, _, steps = await _leaver_holding_a_mailbox(db, make_worker, boss=boss)
+    step = next(s for s in steps if s.kind == "access")
+    directory.outcomes["update"] = http_error(403)
+    response = await client.post(
+        f"{BASE}/{access.id}/rotate", json={"step_id": step.id}, headers=auth_cookie(boss)
+    )
+    assert response.status_code == 409
+    assert outbox == []
+
+
+@pytest.mark.db
+async def test_the_belt_refuses_a_persons_address_before_google(
+    db, client, make_worker, auth_cookie, directory
+):
+    boss, _, access, _, steps = await _leaver_holding_a_mailbox(db, make_worker)
+    # Somebody typed a colleague's personal mailbox into a shared access.
+    await make_worker(full_name="Колега Ольга", email=f"Olha@{DOMAIN}")
+    access.account_address = f"olha@{DOMAIN}"
+    await db.commit()
+    step = next(s for s in steps if s.kind == "access")
+
+    response = await client.post(
+        f"{BASE}/{access.id}/rotate", json={"step_id": step.id}, headers=auth_cookie(boss)
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Це адреса людини, не спільної скриньки"
+    assert directory.calls == [] and directory.built == []
+    assert (await db.get(OffboardingStep, step.id, populate_existing=True)).status == "open"
+
+
 @pytest.mark.db
 async def test_without_the_key_the_step_stays_manual(db, client, make_worker, auth_cookie):
     boss, _, access, _, steps = await _leaver_holding_a_mailbox(db, make_worker)
@@ -436,7 +537,10 @@ async def test_googles_403_leaves_everything_as_it_was(
         f"{BASE}/{access.id}/rotate", json={"step_id": step.id}, headers=auth_cookie(boss)
     )
     assert response.status_code == 409
-    assert "делегування або роль адміністратора" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        "Google відмовив: адреса не в підрозділі «Спільні скриньки» — пароль особистої "
+        "скриньки ERP не змінює"
+    )
     assert (await db.get(OffboardingStep, step.id, populate_existing=True)).status == "open"
     assert (await db.get(SharedAccess, access.id, populate_existing=True)).last_rotated_at is None
 
@@ -479,30 +583,49 @@ async def test_a_step_of_another_access_is_refused(db, client, make_worker, auth
 
 
 @pytest.mark.db
-async def test_the_leavers_own_account_gets_its_step_and_is_suspended(
+async def test_the_leavers_own_account_is_a_hand_step_with_its_provenance(
     db, client, make_worker, auth_cookie, directory
 ):
     boss, leaver, _, row, steps = await _leaver_holding_a_mailbox(
-        db, make_worker, email=f"Petro@{DOMAIN}"
+        db, make_worker, email=f"old@{DOMAIN}", edited_to=f"Petro@{DOMAIN}"
     )
     google = next(s for s in steps if s.kind == "google")
     assert google.title == f"Призупинити акаунт Google: petro@{DOMAIN}"
     assert google.status == "open"
 
-    response = await client.post(f"{BASE}/steps/{google.id}/suspend", headers=auth_cookie(boss))
-    assert response.status_code == 200, response.text
-    assert response.json()["data"]["signed_out"] is True
-    assert directory.calls[1][1] == {"userKey": f"petro@{DOMAIN}", "body": {"suspended": True}}
-    closed = await db.get(OffboardingStep, google.id, populate_existing=True)
-    assert closed.status == "done" and closed.note == "призупинено автоматично"
-    assert f"Акаунт Google petro@{DOMAIN} призупинено автоматично" in await _texts(db)
+    listed = await client.get(f"{BASE}/offboardings", headers=auth_cookie(boss))
+    shown = next(s for s in listed.json()["data"][0]["steps"] if s["id"] == google.id)
+    assert shown["auto"] is None, "no automatic button, with the key in place"
+    assert shown["can_act"] is True
+    facts = shown["google_account"]
+    assert facts["address"] == f"petro@{DOMAIN}"
+    assert facts["console_url"] == f"https://admin.google.com/ac/users?q=petro@{DOMAIN}"
+    assert facts["changed_by"] == "Пішов Петро", "he changed it himself in «Мій профіль»"
+    assert facts["changed_at"]
 
-    calls = len(directory.calls)
+    gone = await client.post(f"{BASE}/steps/{google.id}/suspend", headers=auth_cookie(boss))
+    assert gone.status_code == 404
+    assert directory.calls == [] and directory.built == []
+
+    done = await client.post(f"{BASE}/steps/{google.id}/done", headers=auth_cookie(boss))
+    assert done.status_code == 200, done.text
     await restore_worker(db, leaver.id, boss)
-    assert len(directory.calls) == calls, "a restore never un-suspends"
+    assert directory.calls == [], "a restore never un-suspends"
     said = await _texts(db)
     assert any("акаунт Google лишається призупиненим" in t for t in said)
     assert (await db.get(Offboarding, row.id, populate_existing=True)).status == "cancelled"
+
+
+@pytest.mark.db
+async def test_an_address_never_edited_says_so(db, client, make_worker, auth_cookie, directory):
+    boss, _, _, _, steps = await _leaver_holding_a_mailbox(db, make_worker, email=f"petro@{DOMAIN}")
+    google = next(s for s in steps if s.kind == "google")
+    listed = await client.get(f"{BASE}/offboardings", headers=auth_cookie(boss))
+    shown = next(s for s in listed.json()["data"][0]["steps"] if s["id"] == google.id)
+    assert shown["google_account"]["changed_by"] is None
+    assert shown["google_account"]["changed_at"] is None
+    access_step = next(s for s in listed.json()["data"][0]["steps"] if s["kind"] == "access")
+    assert access_step["google_account"] is None
 
 
 @pytest.mark.db
@@ -518,7 +641,7 @@ async def test_no_subject_means_no_google_step(db, make_worker):
 
 
 @pytest.mark.db
-async def test_the_owner_is_never_suspended(db, make_worker, directory):
+async def test_the_owner_is_never_rotated(db, make_worker, directory):
     boss = await make_worker("super_admin")
     if await db.get(Worker, offboarding.OWNER_WORKER_ID) is None:
         # An empty test database has no card 1; the plant's always does.
@@ -532,13 +655,28 @@ async def test_the_owner_is_never_suspended(db, make_worker, directory):
             )
         )
         await db.flush()
-    row = Offboarding(worker_id=offboarding.OWNER_WORKER_ID, archived_at=now_kyiv())
+    owner = await db.get(Worker, offboarding.OWNER_WORKER_ID)
+    if not owner.email:
+        owner.email = f"owner@{DOMAIN}"
+        await db.flush()
+    leaver = await make_worker(full_name="Пішов Петро")
+    access = SharedAccess(
+        name="Пошта власника",
+        kind="mailbox",
+        rotation="api_google",
+        account_address=owner.email,
+        owner_worker_id=boss.id,
+    )
+    db.add(access)
+    await db.flush()
+    row = Offboarding(worker_id=leaver.id, archived_at=now_kyiv())
     db.add(row)
     await db.flush()
     step = OffboardingStep(
         offboarding_id=row.id,
-        title="Призупинити акаунт Google",
-        kind="google",
+        title="Змінити пароль: Пошта власника",
+        kind="access",
+        access_id=access.id,
         assignee_worker_id=boss.id,
         status="open",
         due_at=now_kyiv(),
@@ -546,9 +684,8 @@ async def test_the_owner_is_never_suspended(db, make_worker, directory):
     db.add(step)
     await db.flush()
     with pytest.raises(WorkspaceRefusalError):
-        await offboarding.suspend_leaver(db, boss, step.id)
+        await offboarding.rotate_access(db, boss, access.id, step.id)
     assert directory.calls == []
-    owner = await db.get(Worker, offboarding.OWNER_WORKER_ID)
     assert await offboarding._protected_addresses(db) == [owner.email]
 
 
@@ -562,13 +699,9 @@ async def test_the_shift_lead_is_refused_every_new_door(
     lead = await make_worker("shift_lead")
     headers = auth_cookie(lead)
     step = next(s for s in steps if s.kind == "access")
-    google = next(s for s in steps if s.kind == "google")
 
     assert (
         await client.post(f"{BASE}/{access.id}/rotate", json={"step_id": step.id}, headers=headers)
-    ).status_code == 403
-    assert (
-        await client.post(f"{BASE}/steps/{google.id}/suspend", headers=headers)
     ).status_code == 403
     assert (
         await client.patch(f"{BASE}/{access.id}", json={"notes": "x"}, headers=headers)
