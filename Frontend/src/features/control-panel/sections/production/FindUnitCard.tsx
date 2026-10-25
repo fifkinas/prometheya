@@ -5,6 +5,7 @@ import { Button, Card, CardHeader } from '@/components/ui';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import { readSerial } from '@/features/workplace/scannedCode';
 
+import TestUnitDelete from './TestUnitDelete';
 import UnitTimeline from './UnitTimeline';
 
 // The camera is the cabinet's («П-10»): a chunk of its own, loaded on the tap.
@@ -26,8 +27,16 @@ const canScan = () =>
  * `canCorrect` (correct_production, «КЯ-4») draws the corrections on the pack
  * found: «Позначити брак», «На переробку», «Списати» and, on each work scan,
  * «Зарахувати іншому».
+ * The programmer alone also sees «Видалити назавжди (тестовий виріб)» under a
+ * found pack («КЯ-8»); the server holds the same door.
  */
-export default function FindUnitCard({ canCorrect = false }: { canCorrect?: boolean }) {
+export default function FindUnitCard({
+    canCorrect = false,
+    isProgrammer = false,
+}: {
+    canCorrect?: boolean;
+    isProgrammer?: boolean;
+}) {
     const [text, setText] = useState('');
     const [serial, setSerial] = useState<string | null>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -112,6 +121,7 @@ export default function FindUnitCard({ canCorrect = false }: { canCorrect?: bool
             {serial && !refusal && (
                 <div className="mt-4">
                     <UnitTimeline serial={serial} canCorrect={canCorrect} />
+                    {isProgrammer && <TestUnitDelete serial={serial} />}
                 </div>
             )}
         </Card>

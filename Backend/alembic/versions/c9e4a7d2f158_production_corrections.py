@@ -1,7 +1,7 @@
 """«Зарахувати іншому»: the corrections table and the right to correct the production book
 
 Revision ID: c9e4a7d2f158
-Revises: a9d3f7c1e5b2
+Revises: c4a8e2f6d913
 Create Date: 2026-10-25
 
 Batch «КЯ», item «КЯ-4» (designed 25.10.2026 on Fable). The owner's words of
@@ -55,7 +55,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c9e4a7d2f158"
-down_revision: str | None = "a9d3f7c1e5b2"
+down_revision: str | None = "c4a8e2f6d913"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

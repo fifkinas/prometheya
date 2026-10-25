@@ -1,0 +1,580 @@
+"""
+Refusals kept («КЯ-2», 25.10.2026): every refusal of the three station doors is
+a row of `scan_refusals`, for good, with the table, whoever held it, the serial
+or the text a scanner typed, the door, the class and the sentence.
+
+The owner asked to see who keeps scanning what the line refuses; the Redis
+counter of «СК-2» forgets the person by design and the week by design. The row
+must never cost the station its answer: Redis down still keeps it, the
+database down still answers the scan exactly as before.
+"""
+
+import uuid
+from datetime import timedelta
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+from sqlalchemy import text as sa_text
+
+import core.security
+import services.production_service as production
+from api.routers import production_reads
+from api.routers.production import _scan_rate
+from core.permissions import Permission
+from core.redis_client import redis_client
+from core.security import create_kiosk_token
+from core.serials import mint_serial
+from core.timeutils import now_kyiv, today_kyiv
+from database.models import BatteryConfig, BatteryUnit, ScanRefusal, Workplace, WorkplaceBinding
+from services import scan_refusals
+from services.worker_badges import BADGE_REFUSED
+from services.ws_manager import manager
+
+pytestmark = pytest.mark.db
+
+API = "/api/v1/production"
+STATION_BADGE = "/api/v1/auth/station-badge"
+REFUSALS = f"{API}/refusals"
+KIOSK_PASSWORD = "відмови-назавжди"
+
+
+@pytest.fixture(autouse=True)
+def quiet_topics(monkeypatch):
+    async def swallow(topic: str, reason: str) -> None:
+        return None
+
+    monkeypatch.setattr(manager, "notify_topic", swallow)
+
+
+@pytest.fixture(autouse=True)
+def kiosk_password(monkeypatch):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def clean_counts():
+    """Every rate bucket these doors spend, per test: the suite shares one Redis."""
+
+    async def wipe() -> None:
+        for prefix in (
+            "scan_refusals:*",
+            "scan_refusals_kept:*",
+            "rl:production_scan*",
+            "rl:station_badge*",
+            "rl:scan_refusals_report*",
+            "rl:productivity*",
+        ):
+            async for key in redis_client.scan_iter(prefix):
+                await redis_client.delete(key)
+
+    await wipe()
+    yield
+    await wipe()
+
+
+def station() -> dict:
+    return {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+
+
+async def make_workplace(db, kind: str | None = "welding") -> Workplace:
+    workplace = Workplace(
+        code=f"k_{uuid.uuid4().hex[:10]}",
+        station_kind=kind,
+        label_uk=f"Стіл {uuid.uuid4().hex[:4]}",
+    )
+    db.add(workplace)
+    await db.flush()
+    return workplace
+
+
+async def make_unit(db, *, stage: str) -> BatteryUnit:
+    battery = BatteryConfig(name=f"PRO-KR-{uuid.uuid4().hex[:8]}", norm=1)
+    db.add(battery)
+    await db.flush()
+    n = (await db.execute(sa_text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    unit = BatteryUnit(
+        serial=mint_serial(int(n)),
+        battery_id=battery.id,
+        current_stage=stage,
+        rework_pass=1,
+        created_at=now_kyiv(),
+    )
+    db.add(unit)
+    await db.flush()
+    return unit
+
+
+async def seat(db, workplace: Workplace, worker) -> None:
+    db.add(WorkplaceBinding(workplace_id=workplace.id, worker_id=worker.id, bound_at=now_kyiv()))
+    await db.flush()
+
+
+async def rows_at(db, workplace: Workplace) -> list[ScanRefusal]:
+    # The rows were written by the refusal's own session, so nothing of them
+    # sits in this one's identity map yet.
+    code = workplace.code
+    return list(
+        (
+            await db.execute(
+                select(ScanRefusal)
+                .where(ScanRefusal.workplace_code == code)
+                .order_by(ScanRefusal.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+# --------------------------------------------------------------------------
+# The write, door by door
+# --------------------------------------------------------------------------
+
+
+async def test_a_wrong_stage_scan_is_kept_with_the_holder_the_pack_and_the_sentence(
+    client, db, make_worker
+):
+    table = await make_workplace(db, "welding")
+    welder = await make_worker(full_name="Мельник Ігор")
+    await seat(db, table, welder)
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/scan",
+        json={"serial": unit.serial, "workplace_code": table.code, "source": "handheld"},
+        headers=station(),
+    )
+
+    assert resp.status_code == 409 and resp.json()["detail"] == production.NOT_ASSEMBLED
+    [row] = await rows_at(db, table)
+    assert (row.route, row.reason, row.detail) == ("scan", "stage", production.NOT_ASSEMBLED)
+    assert (row.workplace_id, row.workplace_code) == (table.id, table.code)
+    assert (row.worker_id, row.worker_name) == (welder.id, "Мельник Ігор")
+    assert (row.unit_id, row.serial, row.scanned_text) == (unit.id, unit.serial, None)
+    assert row.source == "handheld"
+
+
+async def test_a_verdict_refused_at_testing_is_kept_on_its_door(client, db):
+    table = await make_workplace(db, "testing")
+    unit = await make_unit(db, stage="welded")
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/test-result",
+        json={"serial": unit.serial, "workplace_code": table.code, "verdict": "ok"},
+        headers=station(),
+    )
+
+    assert resp.status_code == 409
+    [row] = await rows_at(db, table)
+    assert (row.route, row.reason, row.unit_id, row.source) == (
+        "test-result",
+        "stage",
+        unit.id,
+        None,
+    )
+
+
+async def test_a_free_table_keeps_no_person(client, db):
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+
+    await client.post(
+        f"{API}/scan", json={"serial": unit.serial, "workplace_code": table.code}, headers=station()
+    )
+
+    [row] = await rows_at(db, table)
+    assert (row.worker_id, row.worker_name) == (None, None)
+    # The scan door's own default, as the body schema has it.
+    assert row.source == "station"
+
+
+async def test_a_malformed_serial_is_kept_as_the_text_and_never_as_a_serial(client, db):
+    table = await make_workplace(db, "welding")
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/scan",
+        json={"serial": "  https://svarog.net.ua/w/k_x  ", "workplace_code": table.code},
+        headers=station(),
+    )
+
+    assert resp.status_code == 422
+    [row] = await rows_at(db, table)
+    assert (row.reason, row.serial, row.unit_id) == ("label", None, None)
+    assert row.scanned_text == "https://svarog.net.ua/w/k_x"
+
+
+async def test_an_unknown_ten_digits_is_a_serial_with_no_pack(client, db):
+    table = await make_workplace(db, "welding")
+    await db.commit()
+    nobody = mint_serial(987_654_321)
+
+    await client.post(
+        f"{API}/scan", json={"serial": nobody, "workplace_code": table.code}, headers=station()
+    )
+
+    [row] = await rows_at(db, table)
+    assert (row.reason, row.serial, row.unit_id, row.scanned_text) == ("label", nobody, None, None)
+
+
+async def test_a_dead_badge_is_kept_with_no_serial_and_no_badge_text(client, db, make_worker):
+    table = await make_workplace(db, "welding")
+    holder = await make_worker(full_name="Коваль Олена")
+    await seat(db, table, holder)
+    await db.commit()
+    token = "1234567890123456789012345"
+
+    resp = await client.post(
+        STATION_BADGE, json={"code": token, "workplace_code": table.code}, headers=station()
+    )
+
+    assert resp.status_code == 401 and resp.json()["detail"] == BADGE_REFUSED
+    [row] = await rows_at(db, table)
+    assert (row.route, row.reason, row.serial, row.scanned_text) == (
+        "station-badge",
+        "badge",
+        None,
+        None,
+    )
+    assert row.worker_id == holder.id
+    assert token not in row.detail
+
+
+async def test_a_burst_the_limiter_stops_is_kept_as_rate(client, db, monkeypatch):
+    monkeypatch.setattr(_scan_rate.dependency, "limit", 1)
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+    body = {"serial": unit.serial, "workplace_code": table.code}
+
+    await client.post(f"{API}/scan", json=body, headers=station())
+    limited = await client.post(f"{API}/scan", json=body, headers=station())
+
+    assert limited.status_code == 429
+    assert [(r.reason, r.unit_id) for r in await rows_at(db, table)] == [
+        ("stage", unit.id),
+        ("rate", unit.id),
+    ]
+
+
+async def test_redis_down_still_keeps_the_row(client, db, monkeypatch):
+    def broken(*args, **kwargs):
+        raise ConnectionError("redis is gone")
+
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+    monkeypatch.setattr(scan_refusals.redis_client, "pipeline", broken)
+
+    resp = await client.post(
+        f"{API}/scan", json={"serial": unit.serial, "workplace_code": table.code}, headers=station()
+    )
+
+    assert resp.status_code == 409 and resp.json()["detail"] == production.NOT_ASSEMBLED
+    assert len(await rows_at(db, table)) == 1
+
+
+async def test_the_database_down_leaves_the_stations_answer_as_it_was(client, db, monkeypatch):
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+
+    def unreachable():
+        raise ConnectionError("the database is gone")
+
+    monkeypatch.setattr(scan_refusals, "open_session", unreachable)
+
+    resp = await client.post(
+        f"{API}/scan", json={"serial": unit.serial, "workplace_code": table.code}, headers=station()
+    )
+
+    assert resp.status_code == 409 and resp.json()["detail"] == production.NOT_ASSEMBLED
+    assert await rows_at(db, table) == []
+    # The counter beside it is untouched by the failed row.
+    assert (await scan_refusals.read([table.code]))[table.code]["by_reason"] == {"stage": 1}
+
+
+async def test_an_accepted_scan_keeps_nothing(client, db):
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="assembled")
+    await db.commit()
+
+    ok = await client.post(
+        f"{API}/scan", json={"serial": unit.serial, "workplace_code": table.code}, headers=station()
+    )
+
+    assert ok.status_code == 200, ok.text
+    assert await rows_at(db, table) == []
+
+
+@pytest.mark.parametrize(
+    "scanned, shape",
+    [
+        # A badge's token scanned at a table instead of the badge reader.
+        ("1234567890123456789012345", "25 зн.: 12…45"),
+        # The tablet's login QR, scanned by the wrong device.
+        (
+            "https://svarog.net.ua/?session=3f2a9c1e-77b0-4d5e-9a1f-0c8e2b6d4a19",
+            "67 зн.: ht…19",
+        ),
+        ("x" * 30 + "QzR8" + "y" * 166, "200 зн.: xx…yy"),
+        ("abc", "3 зн."),
+    ],
+)
+async def test_what_was_scanned_is_kept_only_as_its_shape(client, db, scanned, shape):
+    table = await make_workplace(db, "welding")
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/scan", json={"serial": scanned, "workplace_code": table.code}, headers=station()
+    )
+
+    assert resp.status_code == 422
+    [row] = await rows_at(db, table)
+    assert (row.serial, row.scanned_text) == (None, shape)
+    assert scanned not in row.detail
+
+
+async def test_fifty_throttled_hits_keep_one_rate_row(client, db, monkeypatch):
+    monkeypatch.setattr(_scan_rate.dependency, "limit", 1)
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+    body = {"serial": unit.serial, "workplace_code": table.code}
+
+    await client.post(f"{API}/scan", json=body, headers=station())
+    limited = [
+        (await client.post(f"{API}/scan", json=body, headers=station())).status_code
+        for _ in range(50)
+    ]
+
+    assert limited == [429] * 50
+    assert [r.reason for r in await rows_at(db, table)].count("rate") == 1
+    counted = await scan_refusals.read([table.code])
+    assert counted[table.code]["by_reason"]["rate"] == 50
+
+
+# --------------------------------------------------------------------------
+# The read
+# --------------------------------------------------------------------------
+
+
+async def _refusal(db, table, *, worker=None, reason="stage", at=None, serial=None, unit=None):
+    row = ScanRefusal(
+        at=at or now_kyiv(),
+        workplace_id=table.id,
+        workplace_code=table.code,
+        worker_id=worker.id if worker is not None else None,
+        worker_name=worker.full_name if worker is not None else None,
+        unit_id=unit.id if unit is not None else None,
+        serial=serial or (unit.serial if unit is not None else None),
+        route="scan",
+        reason=reason,
+        detail="Речення станції",
+        source="station",
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def test_the_period_read_has_rows_newest_first_and_totals_by_person_and_table(
+    client, db, make_worker, auth_cookie
+):
+    boss = await make_worker(role="super_admin", tg_chat_id="5420101")
+    table = await make_workplace(db, "welding")
+    other = await make_workplace(db, "soldering")
+    # Same post, so the name decides: «Андрієнко» before «Шевчук» (invariant 28),
+    # whatever their totals.
+    first = await make_worker(full_name="Андрієнко Ганна")
+    second = await make_worker(full_name="Шевчук Петро")
+    await _refusal(db, table, worker=second, reason="duplicate", at=now_kyiv() - timedelta(hours=3))
+    await _refusal(db, table, worker=second, reason="duplicate", at=now_kyiv() - timedelta(hours=2))
+    await _refusal(db, other, worker=second, reason="stage", at=now_kyiv() - timedelta(hours=1))
+    await _refusal(db, table, worker=first, reason="label", at=now_kyiv() - timedelta(minutes=30))
+    await _refusal(db, other, reason="stage", at=now_kyiv() - timedelta(minutes=10))
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    resp = await client.get(REFUSALS, params={"start": day, "end": day}, headers=auth_cookie(boss))
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    mine = [r for r in data["rows"] if r["workplace_code"] in (table.code, other.code)]
+    assert len(mine) == 5
+    assert [r["at"] for r in mine] == sorted((r["at"] for r in mine), reverse=True)
+    assert mine[0]["worker_name"] is None and mine[0]["workplace_label"] == other.label_uk
+    people = [p for p in data["by_person"] if p["worker_id"] in (first.id, second.id, None)]
+    assert [p["worker_id"] for p in people][-1] is None  # the free table, last
+    named = [p for p in people if p["worker_id"] is not None]
+    assert [p["worker_name"] for p in named] == ["Андрієнко Ганна", "Шевчук Петро"]
+    assert named[1]["total"] == 3
+    assert named[1]["by_reason"] == {"duplicate": 2, "stage": 1}
+    tables = {t["workplace_code"]: t for t in data["by_table"]}
+    assert tables[table.code]["total"] == 3 and tables[other.code]["total"] == 2
+
+
+async def test_the_filters_narrow_the_rows_and_the_totals(client, db, make_worker, auth_cookie):
+    boss = await make_worker(role="super_admin", tg_chat_id="5420102")
+    table = await make_workplace(db, "welding")
+    person = await make_worker(full_name="Бондар Іван")
+    await _refusal(db, table, worker=person, reason="duplicate")
+    await _refusal(db, table, worker=person, reason="stage")
+    await _refusal(db, table, reason="stage")
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    by_person = (
+        await client.get(
+            REFUSALS,
+            params={"start": day, "end": day, "worker_id": person.id},
+            headers=auth_cookie(boss),
+        )
+    ).json()["data"]
+    by_class = (
+        await client.get(
+            REFUSALS,
+            params={"start": day, "end": day, "workplace_id": table.id, "reason": "stage"},
+            headers=auth_cookie(boss),
+        )
+    ).json()["data"]
+
+    assert by_person["total"] == 2
+    assert [p["worker_id"] for p in by_person["by_person"]] == [person.id]
+    assert by_class["total"] == 2 and {r["reason"] for r in by_class["rows"]} == {"stage"}
+
+
+async def test_a_period_past_the_cap_reversed_or_an_unknown_class_is_refused_in_words(
+    client, make_worker, auth_cookie
+):
+    boss = await make_worker(role="super_admin", tg_chat_id="5420103")
+    today = today_kyiv()
+
+    wide = await client.get(
+        REFUSALS,
+        params={"start": (today - timedelta(days=120)).isoformat(), "end": today.isoformat()},
+        headers=auth_cookie(boss),
+    )
+    reversed_ = await client.get(
+        REFUSALS,
+        params={"start": today.isoformat(), "end": (today - timedelta(days=1)).isoformat()},
+        headers=auth_cookie(boss),
+    )
+    unknown = await client.get(
+        REFUSALS,
+        params={"start": today.isoformat(), "end": today.isoformat(), "reason": "cheat"},
+        headers=auth_cookie(boss),
+    )
+
+    assert wide.status_code == 413 and wide.json()["detail"] == scan_refusals.PERIOD_TOO_LONG
+    assert reversed_.status_code == 422
+    assert reversed_.json()["detail"] == scan_refusals.PERIOD_REVERSED
+    assert unknown.status_code == 422 and unknown.json()["detail"] == scan_refusals.UNKNOWN_REASON
+
+
+async def test_the_read_needs_view_production(client, make_worker, auth_cookie):
+    worker = await make_worker()
+
+    resp = await client.get(REFUSALS, headers=auth_cookie(worker))
+
+    assert resp.status_code in (401, 403)
+
+
+async def test_the_workbook_is_one_sheet_named_in_ukrainian(client, db, make_worker, auth_cookie):
+    import io
+
+    import openpyxl
+
+    boss = await make_worker(role="super_admin", tg_chat_id="5420104")
+    table = await make_workplace(db, "welding")
+    person = await make_worker(full_name="Гнатюк Юлія")
+    await _refusal(db, table, worker=person, reason="duplicate")
+    await _refusal(db, table, reason="label")
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    resp = await client.get(
+        f"{REFUSALS}.xlsx",
+        params={"start": day, "end": day, "workplace_id": table.id},
+        headers=auth_cookie(boss),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert "filename*=" in resp.headers["content-disposition"]
+    book = openpyxl.load_workbook(io.BytesIO(resp.content))
+    assert book.sheetnames == ["Відмови сканування"]
+    sheet = book["Відмови сканування"]
+    assert [c.value for c in sheet[1]][:5] == ["Час", "Стіл", "Людина", "Номер або текст", "Клас"]
+    people = sorted(sheet.cell(row=r, column=3).value for r in (2, 3))
+    assert people == ["Гнатюк Юлія", scan_refusals.FREE_TABLE]
+    assert {sheet.cell(row=r, column=5).value for r in (2, 3)} == {"дублікат", "хибний номер"}
+
+
+async def test_the_person_card_carries_the_refusals_line(client, db, make_worker, auth_cookie):
+    boss = await make_worker(role="super_admin", tg_chat_id="5420105")
+    table = await make_workplace(db, "welding")
+    person = await make_worker(full_name="Литвин Марко")
+    await _refusal(db, table, worker=person, reason="stage")
+    await _refusal(db, table, worker=person, reason="duplicate")
+    await _refusal(db, table, worker=person, reason="duplicate")
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    resp = await client.get(
+        f"{API}/people/{person.id}/productivity",
+        params={"start": day, "end": day},
+        headers=auth_cookie(boss),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["refusals"] == {
+        "total": 3,
+        "by_reason": {"duplicate": 2, "stage": 1},
+    }
+
+
+async def test_the_timeline_carries_the_packs_own_refusals(client, db, make_worker, auth_cookie):
+    boss = await make_worker(role="super_admin", tg_chat_id="5420106")
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    elsewhere = await make_unit(db, stage="printed")
+    await _refusal(db, table, unit=unit, reason="stage")
+    await _refusal(db, table, unit=elsewhere, reason="stage")
+    await db.commit()
+
+    data = (
+        await client.get(f"{API}/units/{unit.serial}/timeline", headers=auth_cookie(boss))
+    ).json()["data"]
+
+    assert [(r["serial"], r["reason"]) for r in data["refusals"]] == [(unit.serial, "stage")]
+    assert data["refusals"][0]["workplace_label"] == table.label_uk
+
+
+async def test_one_persons_refusals_need_view_all_logs_and_the_board_does_not(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    viewer = await make_worker(role="super_admin", tg_chat_id="5420107")
+    await db.commit()
+
+    def production_only(user):
+        return [Permission.VIEW_PRODUCTION]
+
+    monkeypatch.setattr(core.security, "permissions_for", production_only)
+    monkeypatch.setattr(production_reads, "permissions_for", production_only)
+
+    board = await client.get(REFUSALS, headers=auth_cookie(viewer))
+    person = await client.get(
+        REFUSALS, params={"worker_id": viewer.id}, headers=auth_cookie(viewer)
+    )
+    sheet = await client.get(
+        f"{REFUSALS}.xlsx", params={"worker_id": viewer.id}, headers=auth_cookie(viewer)
+    )
+
+    assert board.status_code == 200, board.text
+    assert person.status_code == 403
+    assert person.json()["detail"] == production_reads.REFUSALS_PERSON_RIGHT
+    assert sheet.status_code == 403

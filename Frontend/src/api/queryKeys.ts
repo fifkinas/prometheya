@@ -524,6 +524,14 @@ export const productionKeys = {
     rack: (stage: string, batteryId: number) => ['production', 'rack', stage, batteryId] as const,
     /** One pack's history («Знайти виріб»). */
     unitTimeline: (serial: string) => ['production', 'unit-timeline', serial] as const,
+    /** «Відмови за період» («КЯ-2»): the period and every filter, so two questions are two answers. */
+    refusals: (
+        start: string,
+        end: string,
+        workerId: number | null,
+        workplaceId: number | null,
+        reason: string | null,
+    ) => ['production', 'refusals', start, end, workerId, workplaceId, reason] as const,
     reconciliation: (date: string) => ['production', 'reconciliation', date] as const,
     /** The dual run's exit read («З-10») — the days before today, so no date in the key. */
     reconcileExit: () => ['production', 'reconcile-exit'] as const,
