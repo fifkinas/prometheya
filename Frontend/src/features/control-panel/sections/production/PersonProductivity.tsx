@@ -7,6 +7,7 @@ import { Button, Modal, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
 
+import PersonNormBalance from './PersonNormBalance';
 import ProductivityTable from './ProductivityTable';
 import { STAGE_TITLES } from './productivityWords';
 
@@ -73,9 +74,13 @@ export default function PersonProductivity({
             ) : !data ? (
                 <Skeleton lines={5} />
             ) : data.stages.length === 0 ? (
-                <p className="m-0 text-sm text-ink-muted">
-                    За ці дні ця людина нічого не сканувала.
-                </p>
+                <div className="flex flex-col gap-5">
+                    <p className="m-0 text-sm text-ink-muted">
+                        За ці дні ця людина нічого не сканувала.
+                    </p>
+                    {/* A day from the foreman's book still has a norm. */}
+                    <PersonNormBalance workerId={workerId} start={start} end={end} />
+                </div>
             ) : (
                 <div className="flex flex-col gap-5">
                     <ProductivityTable rows={[data]} withNorm />
@@ -122,6 +127,7 @@ export default function PersonProductivity({
                     <p className="m-0 text-sm text-ink">
                         Брак, який ВТК повернуло на роботу цієї людини: {data.defects_made}
                     </p>
+                    <PersonNormBalance workerId={workerId} start={start} end={end} />
                 </div>
             )}
         </Modal>

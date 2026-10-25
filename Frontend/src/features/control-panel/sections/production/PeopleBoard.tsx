@@ -1,9 +1,12 @@
 import { boardCell, clockLines } from '@/features/production/normClock';
 import type { DashboardPerson, ProductionDashboard } from '@/api/production.api';
+import type { NormBalanceSummary } from '@/api/productionCharts.api';
 import { Badge } from '@/components/ui';
 import { creditTitle, creditTotal, signed } from '@/features/production/credit';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
+import { balanceDays, balanceTone } from '@/features/production/normBalance';
 import { perPack, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
+import { formatFullDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import { idleText } from './idle';
 import NormBar from './NormBar';
@@ -64,6 +67,37 @@ interface PeopleBoardProps {
     idle?: ProductionDashboard['idle'];
     /** Defects found on the day that name nobody («П-5»). */
     defectsUnattributed?: number;
+    /**
+     * «КЯ-5»: each person's norm balance over the unpaid days of the window
+     * ending on the board's day, by worker id. Absent while it loads or when
+     * the read failed — the column then says «—», never a zero.
+     */
+    balances?: Map<number, NormBalanceSummary> | undefined;
+}
+
+const TONE_CLASS = { danger: 'text-danger', success: 'text-success', muted: 'text-ink-muted' };
+
+/** The «Баланс» cell: ± days, one decimal; the sentence and the first unpaid day on hover. */
+function BalanceCell({ balance }: { balance: NormBalanceSummary | undefined }) {
+    if (balance?.balance_days === undefined || balance.balance_days === null) {
+        return (
+            <td
+                className="tnum px-3 py-2 text-right"
+                title="За неоплачені дні місяця немає днів з нормою"
+            >
+                <span className="text-ink-subtle">—</span>
+            </td>
+        );
+    }
+    const since = balance.since ? `з ${formatFullDate(balance.since)}: ` : '';
+    return (
+        <td
+            className={`tnum px-3 py-2 text-right font-semibold ${TONE_CLASS[balanceTone(balance.balance_days)]}`}
+            title={`${since}${balance.text ?? ''}`}
+        >
+            {balanceDays(balance.balance_days)}
+        </td>
+    );
 }
 
 /**
@@ -87,6 +121,7 @@ export default function PeopleBoard({
     unattributed,
     idle,
     defectsUnattributed = 0,
+    balances,
 }: PeopleBoardProps) {
     return (
         <div className="flex flex-col gap-3">
@@ -129,6 +164,13 @@ export default function PeopleBoard({
                                 </th>
                                 <th scope="col" className="px-3 py-2 text-right font-semibold">
                                     До норми
+                                </th>
+                                <th
+                                    scope="col"
+                                    className="px-3 py-2 text-right font-semibold"
+                                    title="Недобір і перевиконання норми за неоплачені дні останнього місяця"
+                                >
+                                    Баланс
                                 </th>
                                 <th scope="col" className="px-3 py-2 text-right font-semibold">
                                     Останній скан
@@ -241,6 +283,7 @@ export default function PeopleBoard({
                                     >
                                         {boardCell(person.norm.clock)}
                                     </td>
+                                    <BalanceCell balance={balances?.get(person.worker_id)} />
                                     <td className="tnum px-3 py-2 text-right text-ink-muted">
                                         {kyivClock(person.last_scan_at)}
                                     </td>

@@ -388,4 +388,42 @@ describe('MyProductionBlock', () => {
         // still reads as a scan, not as a blank.
         expect(screen.getByText('packed · 08:12')).toBeInTheDocument();
     });
+
+    it('says the norm balance over the unpaid days in one line, on an empty day too («КЯ-5»)', async () => {
+        read.mockResolvedValue(
+            dayOf(
+                {},
+                {
+                    norm_balance: {
+                        worker_id: 4,
+                        window_start: '2026-08-19',
+                        balance_percent: -40,
+                        balance_days: -0.4,
+                        balance_units: -9,
+                        unit_article: 'PRO-6S3P',
+                        unit_task: 'welding',
+                        since: '2026-09-15',
+                        unpaid_days: 3,
+                        paid_days: 0,
+                        text: '−0,4 дня ≈ −9 шт PRO-6S3P',
+                    },
+                },
+            ),
+        );
+        renderBlock();
+
+        expect(
+            await screen.findByText('Норма за період: −0,4 дня ≈ −9 шт PRO-6S3P'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('(з 15.09)')).toBeInTheDocument();
+        expect(screen.getByText('Сканувань за цей день ще немає.')).toBeInTheDocument();
+    });
+
+    it('stays silent about the balance with no day that had a norm', async () => {
+        read.mockResolvedValue(dayOf({ welded: 3 }, { norm_balance: null }));
+        renderBlock();
+
+        await screen.findByText('Зварено');
+        expect(screen.queryByText(/Норма за період/)).not.toBeInTheDocument();
+    });
 });

@@ -153,6 +153,19 @@
   --p-zone-coral: #f2917a;
   --p-zone-mint: #62d3bd;
 
+  /* «КЯ-6», the charts: eight series hues in a fixed order, the colour
+     following the entity (a stage, a person, a cause), never its rank.
+     Checked against this surface (#131317) for lightness band, chroma,
+     colour-blind separation of neighbours and contrast: all pass. */
+  --p-chart-1: #3987e5;
+  --p-chart-2: #d95926;
+  --p-chart-3: #199e70;
+  --p-chart-4: #c98500;
+  --p-chart-5: #d55181;
+  --p-chart-6: #008300;
+  --p-chart-7: #9085e9;
+  --p-chart-8: #e66767;
+
   --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --p-shadow-2: 0 4px 16px rgb(0 0 0 / 0.35);
   --p-shadow-3: 0 16px 48px rgb(0 0 0 / 0.5);
@@ -211,6 +224,18 @@
   --p-zone-graphite: #52525b;
   --p-zone-coral: #a23a26;
   --p-zone-mint: #106b5b;
+
+  /* «КЯ-6» on white: the same order, its own steps. Three of them (3, 4, 5)
+     sit under 3 : 1 against white, so every chart card carries its numbers
+     as a table as well; the colour is never the only way to read them. */
+  --p-chart-1: #2a78d6;
+  --p-chart-2: #eb6834;
+  --p-chart-3: #1baf7a;
+  --p-chart-4: #eda100;
+  --p-chart-5: #e87ba4;
+  --p-chart-6: #008300;
+  --p-chart-7: #6250d6;
+  --p-chart-8: #e34948;
 
   --p-shadow-1: 0 1px 2px rgb(24 24 27 / 0.06);
   --p-shadow-2: 0 4px 16px rgb(24 24 27 / 0.08);

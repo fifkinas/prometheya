@@ -285,6 +285,49 @@ header: one line, never money — `production_service._seat_clock` drops
 `bonus_kopecks` and `rate_missing` before the wall reads it. Nothing is paid:
 `piece_bonus_enabled` stays off.
 
+### The balance over the unpaid days («КЯ-5»)
+
+The owner, 25.10.2026: a short day may be made up on a good one while the days
+are not yet paid. `services/norm_balance.py` carries the norm across days; it
+never changes what a day counts (`day_norms` owns that, and «КЯ-3»'s net rule
+is inherited from there).
+
+- **A day's Δ.** The day's percent is `norms_service.day_percent` — Σ count /
+  norm × 100 over every (task, article) with a norm, the board's figure — and
+  Δ = percent − 100. A day counts only with a norm and some output: a day with
+  no scan and no book line is the timesheet's (absence, day off), never −100.
+  Per article Δ is also in units, `count − norm`.
+- **Paid days are frozen.** A day named by a live `paid_days` line of a live
+  payout (both `voided_at IS NULL`, «Ш-6») is listed, marked «оплачено», and
+  left out. The balance is Σ Δ over the **unpaid** counted days; `since` is
+  the first of them. Worked: −20 % on Monday, +30 % on Tuesday, a paid −50 %
+  last week → +10 % = «+0,1 дня».
+- **Days and units.** Days = Σ Δ ÷ 100, one decimal, a real minus, the
+  Ukrainian comma («−0,4 дня»; a zero is «0 днів»). Units are counted in the
+  dominant article — the (task, article) with the most counted units that has
+  a norm — as round(Σ Δ / 100 × its norm): «−0,4 дня ≈ −9 шт PRO-6S3P».
+- **Which days.** The person card in «Люди → За період» and the «Ж-6» sheet
+  use their own range (≤ 92 days); the board's «Баланс» column and the
+  person's own phone, which have no period, use the last `WINDOW_DAYS` (31)
+  days ending on the day shown, and skip a day already paid for everybody it
+  concerns.
+- **Who reads it.** One person's days, `GET /production/people/{id}/norm-balance?start&end`,
+  are a named person's detail and sit on VIEW_ALL_LOGS, like
+  `/people/{id}/productivity` and `/norms/{id}`; the board's one figure a
+  person, `GET /production/people/norm-balance?date`, sits on VIEW_PRODUCTION
+  beside the board's other per-person totals and leaves out people in stealth
+  (`is_hidden.isnot(True)`, as the below-norm line and the charts do; their own
+  phone still reads their own line). Both share the `production_charts`
+  limit, 60 in 10 min.
+- **Where it shows.** The person card's «Баланс норми»
+  block with a row a day (date, task, done / norm, %, Δ, «оплачено») and a
+  30-day bar chart with the 100 % line; the board's «Баланс» column (± days,
+  red short, green ahead, «—» without a norm day — its own query, never in the
+  dashboard every scan refetches); one line on the phone («Норма за період:
+  …», silent with no norm day, `self_production.own_production` →
+  `norm_balance`); one line on the «Ж-6» sheet; the 17:40 Telegram line
+  (`docs/shifts-and-exports.md`). Nothing is paid by it.
+
 ## The write-off by scan («У-7»)
 
 **The switch.** `warehouse_settings.auto_spend_by_scan`, off from the migration,

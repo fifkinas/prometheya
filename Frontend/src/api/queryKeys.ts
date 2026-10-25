@@ -547,6 +547,17 @@ export const productionKeys = {
     /** One person's card across all their trades («У-3b»). */
     personProductivity: (workerId: number, start: string, end: string) =>
         ['production', 'person-productivity', workerId, start, end] as const,
+    /** One person's norm balance over a period, day by day («КЯ-5»). */
+    personNormBalance: (workerId: number, start: string, end: string) =>
+        ['production', 'norm-balance', 'person', workerId, start, end] as const,
+    /**
+     * The board's «Баланс» column («КЯ-5»): the window ending on the board's day.
+     * Its own key, not a slice of `dashboard(date)`: a scan refetches the board
+     * through the live topic, and this read costs a norm day per unpaid day.
+     */
+    boardNormBalance: (date: string) => ['production', 'norm-balance', 'board', date] as const,
+    /** «Графіки» («КЯ-6»): every series of one period. */
+    charts: (start: string, end: string) => ['production', 'charts', start, end] as const,
     /**
      * The bin and the tombstone, both under the `printed` prefix («П-8»).
      *

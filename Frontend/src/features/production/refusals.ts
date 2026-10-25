@@ -20,7 +20,7 @@ export const REFUSAL_REASONS = [
     'other',
 ] as const;
 
-const WORDS: Record<(typeof REFUSAL_REASONS)[number], string> = {
+export const REFUSAL_WORDS: Record<(typeof REFUSAL_REASONS)[number], string> = {
     duplicate: 'дублікат',
     stage: 'не той етап',
     defect: 'у браку або списаний',
@@ -43,13 +43,13 @@ export function refusalBreakdown(byReason: Record<string, number>): string {
     const merged = new Map<string, number>();
     for (const [reason, n] of Object.entries(byReason)) {
         if (n <= 0) continue;
-        const word = reason in WORDS ? reason : 'other';
+        const word = reason in REFUSAL_WORDS ? reason : 'other';
         merged.set(word, (merged.get(word) ?? 0) + n);
     }
     const rank = (reason: string) => REFUSAL_REASONS.indexOf(reason as never);
     return [...merged.entries()]
         .sort(([a, x], [b, y]) => y - x || rank(a) - rank(b))
-        .map(([reason, n]) => `${WORDS[reason as keyof typeof WORDS]} ${n}`)
+        .map(([reason, n]) => `${REFUSAL_WORDS[reason as keyof typeof REFUSAL_WORDS]} ${n}`)
         .join(', ');
 }
 

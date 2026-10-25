@@ -28,7 +28,7 @@ from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
-from services import export_settings, merge_settings
+from services import export_settings, merge_settings, norm_balance
 from services.employment_dates import had_left_before
 from services.excel_service import (
     ROW_WORKER_ID,
@@ -476,6 +476,7 @@ async def _notify_export_result(
     drive_reason=None,
     report_reason=None,
     worklog_reason=None,
+    below_norm=None,
 ):
     """Tell management how the export went; attach the file if Drive failed.
 
@@ -490,7 +491,13 @@ async def _notify_export_result(
     could not put the file on Drive and therefore carry it themselves. They are
     two audiences because they are two messages: declining the routine evening
     notice is not declining the alarm («К-N17»).
+
+    `below_norm` is one line of «КЯ-5» — the people who scanned the day under
+    100 % — added to the two messages that report the day as merged; None, and
+    the message is as it was. The Drive alarm carries the file and its cause,
+    and nothing else.
     """
+    norm_line = f"\n\n{escape_html(below_norm)}" if below_norm else ""
     conflict_warn = (
         "\n\n⚠️ <b>Увага:</b> Під час злиття були зафіксовані нерозв'язані конфлікти! Система автоматично обрала статус із <b>найсвіжішого звіту</b>, застосувавши мінімальні відмічені години."
         if conflict_flag
@@ -542,7 +549,7 @@ async def _notify_export_result(
         elif worklog_reason:
             msg += f"\nВиробіток не завантажено: {escape_html(worklog_reason)}"
 
-        await notify_chats(chat_ids, msg + supersede_note + "\n" + actor_line)
+        await notify_chats(chat_ids, msg + supersede_note + norm_line + "\n" + actor_line)
     elif skipped_reason:
         # Not a failure, and it must not read like one. Before batch «Д9» any
         # missing link fell into the branch below, so a folder the plant asked
@@ -555,7 +562,7 @@ async def _notify_export_result(
             alarm_chat_ids,
             f"{catchup_warn}📁 <b>ЗЛИТТЯ УСПІШНЕ, БЕЗ ВИВАНТАЖЕННЯ</b>\n\n"
             f"Звіт за {target_date} сформовано. Вивантаження на Google Диск пропущено: "
-            f"{skipped_reason}. Файл ⬇️{conflict_warn}\n{actor_line}",
+            f"{skipped_reason}. Файл ⬇️{conflict_warn}{norm_line}\n{actor_line}",
             document=(
                 file_name,
                 output_buffer.getvalue(),
@@ -719,6 +726,17 @@ async def execute_export_for_date(
             )
 
             chat_ids, alarm_chat_ids = await _admin_chat_ids(db)
+            # «КЯ-5»: who scanned the day and came in under the norm. A read,
+            # before the commit like the recipients above, inside a savepoint so
+            # a failed read rolls back alone and never stops the export.
+            below_norm = None
+            try:
+                async with db.begin_nested():
+                    below_norm = norm_balance.below_norm_line(
+                        await norm_balance.below_norm_today(db, target_date)
+                    )
+            except Exception as e:
+                logger.warning(f"[EXPORT] The below-norm line for {target_date} was not read: {e}")
 
             # The status flip already happened in the claim above; this commit
             # makes it durable together with everything the export produced.
@@ -745,6 +763,7 @@ async def execute_export_for_date(
                 drive_reason=report_upload.reason or worklog_upload.reason,
                 report_reason=report_upload.reason,
                 worklog_reason=worklog_upload.reason,
+                below_norm=below_norm,
             )
             return True
 

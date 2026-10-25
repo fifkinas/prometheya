@@ -12,7 +12,7 @@ one route that reads a range takes `?start=` and `?end=`, both Kyiv days and
 both inclusive.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -23,7 +23,15 @@ from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
-from services import excel_service, norms_service, production_reads, productivity, scan_refusals
+from services import (
+    excel_service,
+    norm_balance,
+    norms_service,
+    production_charts,
+    production_reads,
+    productivity,
+    scan_refusals,
+)
 from services import production_service as production
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
@@ -102,6 +110,52 @@ async def get_person_productivity(
             f"Продуктивність_{card['full_name']}_{first:%d.%m}-{last:%d.%m.%Y}",
         )
     return {"status": "success", "data": card}
+
+
+# «КЯ-5», «КЯ-6»: a norm day per counted day of a period, and the charts' six
+# series. A bucket of their own, so the board's column and the tab never eat
+# the budget of «За період».
+_charts_rate = Depends(RateLimit("production_charts", limit=60, window=600))
+
+
+@router.get("/people/norm-balance", dependencies=[_view, _charts_rate])
+async def get_board_norm_balance(
+    day: date | None = _day, db: AsyncSession = Depends(get_db)
+) -> dict[str, Any]:
+    """The «Баланс» column of «Люди» («КЯ-5»): the unpaid days of the window ending on the day."""
+    data = await norm_balance.board(db, day or today_kyiv())
+    return {"status": "success", "data": data}
+
+
+@router.get("/people/{worker_id}/norm-balance", dependencies=[_logs, _charts_rate])
+async def get_person_norm_balance(
+    worker_id: int,
+    start: date | None = _start,
+    end: date | None = _end,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """One person's norm balance over a period, day by day, paid days frozen («КЯ-5»).
+
+    A named person's days, so VIEW_ALL_LOGS like `/people/{id}/productivity`
+    and `/norms/{id}`; only the board's one figure a person sits on VIEW_PRODUCTION."""
+    if not await production_reads.worker_exists(db, worker_id):
+        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    first, last = productivity.bounded(*_period(start, end))
+    data = await norm_balance.person_balance(db, worker_id, first, last)
+    return {"status": "success", "data": data}
+
+
+@router.get("/charts", dependencies=[_view, _charts_rate])
+async def get_charts(
+    start: date | None = _start,
+    end: date | None = _end,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """«Графіки» («КЯ-6»): every series of the tab for one period, the last 30 days by default."""
+    today = today_kyiv()
+    first = start or today - timedelta(days=29)
+    data = await production_charts.charts(db, first, end or today)
+    return {"status": "success", "data": data}
 
 
 @router.get("/reconcile", dependencies=[_view])

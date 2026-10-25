@@ -13,6 +13,7 @@ import {
     kyivDate,
     type CreditLine,
 } from '@/features/production/credit';
+import { formatStartDate } from '@/lib/date';
 
 /**
  * The five tiles, in the order a pack passes through the shop.
@@ -155,6 +156,19 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                     Вище — за табелем бригадира, тут — за сканами.
                 </p>
             </div>
+
+            {/* «КЯ-5»: the balance over the month's unpaid days, one line, said
+                on an empty day too; silent with no day that had a norm. */}
+            {data.norm_balance?.text && (
+                <p className="text-sm font-semibold text-ink">
+                    {`Норма за період: ${data.norm_balance.text}`}
+                    {data.norm_balance.since && (
+                        <span className="font-normal text-ink-muted">
+                            {` (з ${formatStartDate(data.norm_balance.since)})`}
+                        </span>
+                    )}
+                </p>
+            )}
 
             <CreditCard lines={data.credit ?? []} />
 
