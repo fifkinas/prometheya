@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Map as MapIcon, ScanLine } from 'lucide-react';
 
 import { productionApi, type ProductionDashboard } from '@/api/production.api';
+import { productionChartsApi } from '@/api/productionCharts.api';
 import { productionKeys } from '@/api/queryKeys';
 import {
     Button,
@@ -17,6 +18,7 @@ import {
 } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useStationChannel } from '@/hooks/useStationChannel';
+import ChartsView from './ChartsView';
 import CurrentBatteryCard from './CurrentBatteryCard';
 import DefectShelfCard from './DefectShelfCard';
 import FindUnitCard from './FindUnitCard';
@@ -97,6 +99,7 @@ export default function ProductionPanel({
         { id: 'flow', label: 'Потік' },
         { id: 'people', label: 'Люди' },
         { id: 'reconcile', label: 'Звірка' },
+        { id: 'charts', label: 'Графіки' },
         ...(canManage ? [{ id: 'tables', label: 'Столи' }] : []),
     ];
     const tab = tabs.some((t) => t.id === storedTab) ? storedTab : 'flow';
@@ -106,6 +109,17 @@ export default function ProductionPanel({
         queryFn: () => productionApi.getDashboard(attDate),
         refetchInterval: 120_000,
         staleTime: 30_000,
+    });
+
+    // «КЯ-5»: the board's «Баланс» column is its own read — a month of norm
+    // days per person is too heavy to ride on a dashboard every scan refetches.
+    // It is read only while the day's board is on screen.
+    const balances = useQuery({
+        queryKey: productionKeys.boardNormBalance(attDate),
+        queryFn: () => productionChartsApi.boardNormBalance(attDate),
+        enabled: tab === 'people' && peopleSpan === 'day',
+        staleTime: 300_000,
+        select: (answer) => new Map(answer.people.map((person) => [person.worker_id, person])),
     });
 
     // The table list rides along: a phone taking a table is a `binding`
@@ -246,6 +260,7 @@ export default function ProductionPanel({
                                 unattributed={d.unattributed}
                                 idle={d.idle}
                                 defectsUnattributed={d.defects_unattributed ?? 0}
+                                balances={balances.data}
                             />
                         </Card>
                     ))
@@ -256,6 +271,10 @@ export default function ProductionPanel({
                 <Card padding="lg" className="min-w-0">
                     <ReconciliationView attDate={attDate} />
                 </Card>
+            </TabPanel>
+
+            <TabPanel id="charts" active={tab}>
+                {tab === 'charts' && <ChartsView />}
             </TabPanel>
 
             {canManage && (

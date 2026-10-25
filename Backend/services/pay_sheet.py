@@ -52,6 +52,7 @@ from database.models import (
     Worker,
     WorkerPayRate,
 )
+from services import norm_balance
 from services.excel_service import SAFE_STRINGS
 from services.pay_rates import JOURNAL, load_pricing
 from services.worked_days import hours_amount, load_worked_days
@@ -104,6 +105,9 @@ class PaySheet:
     start: date
     end: date
     lines: list[SheetLine]
+    # «КЯ-5»: the norm balance over the period's unpaid days, one sentence;
+    # None when no day of the period had a norm.
+    norm_balance: str | None = None
 
     @property
     def total_hours(self) -> Decimal:
@@ -216,6 +220,9 @@ async def collect(db: AsyncSession, worker: Worker, start: date, end: date) -> P
         start=start,
         end=end,
         lines=lines,
+        norm_balance=norm_balance.sheet_line(
+            await norm_balance.person_balance(db, worker.id, start, end)
+        ),
     )
 
 
@@ -298,6 +305,8 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
     ws.write_string(row, 5, f"оплачено {sheet.paid_count} з {len(sheet.lines)} дн.", total_format)
     ws.write_string(row, 6, "", total_format)
     ws.write_string(row + 1, 0, TOTAL_NOTE, note_format)
+    if sheet.norm_balance:
+        ws.write_string(row + 2, 0, sheet.norm_balance, note_format)
 
     ws.set_column(0, 0, 13)
     ws.set_column(1, 1, 24)

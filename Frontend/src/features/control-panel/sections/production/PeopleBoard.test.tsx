@@ -237,4 +237,53 @@ describe('PeopleBoard', () => {
         rerender(<PeopleBoard people={[person()]} unattributed={0} idle={null} />);
         expect(screen.queryByText(/Без сканувань/)).not.toBeInTheDocument();
     });
+
+    it('reads each person’s norm balance in days, short in red and ahead in green («КЯ-5»)', () => {
+        const balance = (workerId: number, days: number | null) => ({
+            worker_id: workerId,
+            balance_percent: days === null ? null : days * 100,
+            balance_days: days,
+            balance_units: days === null ? null : Math.round(days * 20),
+            unit_article: 'PRO-6S3P',
+            unit_task: 'welding',
+            since: '2026-10-20',
+            unpaid_days: 3,
+            paid_days: 0,
+            text: days === null ? null : `${days} дня`,
+        });
+        render(
+            <PeopleBoard
+                people={[
+                    person({ worker_id: 1, full_name: 'Коваль Марія' }),
+                    person({ worker_id: 2, full_name: 'Бондар Іван' }),
+                    person({ worker_id: 3, full_name: 'Ткач Петро' }),
+                    person({ worker_id: 4, full_name: 'Шевченко Олена' }),
+                ]}
+                unattributed={0}
+                balances={
+                    new Map([
+                        [1, balance(1, -0.4)],
+                        [2, balance(2, 1.2)],
+                        [3, balance(3, null)],
+                    ])
+                }
+            />,
+        );
+
+        expect(screen.getByRole('columnheader', { name: 'Баланс' })).toBeInTheDocument();
+        const short = screen.getByText('−0,4 дня');
+        expect(short).toHaveClass('text-danger');
+        expect(short).toHaveAttribute('title', 'з 20.10.2026: -0.4 дня');
+        expect(screen.getByText('+1,2 дня')).toHaveClass('text-success');
+        // No norm day and no answer at all both read «—», never a zero.
+        const row = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+        expect(within(row('Ткач Петро')).getAllByText('—').length).toBeGreaterThan(0);
+        expect(within(row('Шевченко Олена')).queryByText(/дня|днів/)).not.toBeInTheDocument();
+    });
+
+    it('draws «—» in the balance column while the balance is not read', () => {
+        render(<PeopleBoard people={[person()]} unattributed={0} />);
+        const cells = screen.getByText('Коваль Марія').closest('tr') as HTMLElement;
+        expect(within(cells).queryByText(/дня|днів/)).not.toBeInTheDocument();
+    });
 });
