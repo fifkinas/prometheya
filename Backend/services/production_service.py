@@ -47,7 +47,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.defects import DEFECT_STAGES, QC_STAGE, clean_reason
+from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.plural import plural
@@ -158,7 +158,9 @@ WORKPLACE_QR_PRINTER = "browser"
 _SCAN_STAGE = {"assembly": "assembled", "welding": "welded", "soldering": "soldered"}
 
 # «КЯ-1»: the stages a work table may name for a defect it finds -- its own and
-# the ones before it, because a pack reaches a bench only through those. The
+# the ones before it, because a pack reaches a bench only through those. That
+# premise holds only for a pack the table can hold, so `_floor_defect` refuses
+# one already past it and a stage the pack has not reached yet. The
 # default is the stage before this table, what the person received (assembly
 # has none before it, so its own).
 _FLOOR_DEFECT_STAGES: dict[str, tuple[str, ...]] = {
@@ -171,6 +173,9 @@ _FLOOR_DEFECT_DEFAULT: dict[str, str] = {
     "welding": TaskType.ASSEMBLY.value,
     "soldering": TaskType.WELDING.value,
 }
+# The work stages of one pass in line order, read off `_SCAN_STAGE` so the line
+# is written once: what «reached» and «past this table» are measured against.
+_PASS_ORDER: tuple[str, ...] = tuple(_SCAN_STAGE.values())
 
 # The workplace code rule, the same regex as ck_workplaces_code. Checked here
 # first because a code past 16 characters would reach Postgres as a
@@ -289,6 +294,13 @@ MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише �
 FLOOR_DEFECT_AT_TESTING = "На столі ВТК брак ставлять кнопкою «Брак» після сканування."
 FLOOR_DEFECT_STAGE = (
     "На цьому столі етап браку — лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
+)
+FLOOR_DEFECT_PAST_TABLE = (
+    "Пакет {serial} уже пройшов цей стіл — брак ставить стіл, на якому пакет зараз, "
+    "а після ВТК — ВТК або панель «Виробництво»."
+)
+FLOOR_DEFECT_NOT_REACHED = (
+    "Пакет {serial} ще не пройшов етап «{stage}» — виберіть етап, який він уже пройшов."
 )
 FLOOR_DEFECT_DONE = "Брак записано: {serial}, {reason}, етап {stage}. Пакет — на полицю браку."
 FLOOR_DEFECT_NO_REASON = "без причини"
@@ -2614,6 +2626,30 @@ async def record_test_result(
 # =============================================================================
 
 
+def _assert_floor_holdable(unit: BatteryUnit, kind: str) -> None:
+    """Refuse a pack this table cannot be holding: past it, or not yet at it.
+
+    `_next_stage` is the line's table: a pack it would move on is the one this
+    table receives, and its same-pass refusal is a pack at this table's own
+    stage -- but welding answers that for a soldered pack too, so the stage is
+    compared. A pack short of the table keeps the scan's own refusal
+    (NOT_WELDED); anything later, `ready` included, gets the past-table one.
+    """
+    own = _SCAN_STAGE[kind]
+    current = unit.current_stage
+    try:
+        _next_stage(current, kind)
+    except _SamePassError:
+        if current == own:
+            return
+    except ConflictError:
+        if current in _PASS_ORDER and _PASS_ORDER.index(current) < _PASS_ORDER.index(own):
+            raise
+    else:
+        return
+    raise ConflictError(FLOOR_DEFECT_PAST_TABLE.format(serial=unit.serial))
+
+
 async def _floor_defect(
     db: AsyncSession,
     workplace: Workplace,
@@ -2630,6 +2666,12 @@ async def _floor_defect(
     the stage. `found` is what keeps it out of everybody's testing work; the
     producer of the named stage is charged by `core.defects.producer_stage`
     exactly as for a verdict («П-5»).
+
+    Only a pack this table can hold is accepted -- the stage it receives or its
+    own, as `_next_stage` reads them -- and only a stage the pack has reached on
+    its current pass: otherwise a table could charge the welder or the assembler
+    for a pack it never had, a `ready` one included, which is the testing
+    bench's («П-3»).
     """
     kind = await _effective_kind(db, workplace, holder)
     if kind == "testing":
@@ -2652,6 +2694,10 @@ async def _floor_defect(
         raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
     if unit.current_stage == "defect":
         raise ConflictError(IN_DEFECT)
+    _assert_floor_holdable(unit, kind)
+    reached = PRODUCER_EVENT[stage]
+    if _PASS_ORDER.index(reached) > _PASS_ORDER.index(unit.current_stage):
+        raise ConflictError(FLOOR_DEFECT_NOT_REACHED.format(serial=unit.serial, stage=stage))
 
     event = StageEvent(
         unit_id=unit.id,
