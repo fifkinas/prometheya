@@ -272,6 +272,23 @@ class TestResultBody(BaseModel):
     defect_stage: str | None = None
 
 
+class FloorDefectBody(BaseModel):
+    """«Брак» at a work table («КЯ-1»): the pack, the table, and the two optional fields."""
+
+    serial: str
+    workplace_code: str
+    defect_reason: str | None = None
+    defect_stage: str | None = None
+
+
+class MyTableDefectBody(BaseModel):
+    """The phone's «Брак». No `workplace_code`: the caller's binding is the table."""
+
+    serial: str
+    defect_reason: str | None = None
+    defect_stage: str | None = None
+
+
 class MyUnitsBody(BaseModel):
     """The phone's mint. No `workplace_code`: the caller's binding is the table."""
 
@@ -591,6 +608,20 @@ async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) 
     )
 
 
+@router.post("/defect", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
+async def floor_defect(body: FloorDefectBody, db: AsyncSession = Depends(get_db)) -> dict:
+    """«Брак» at an assembly, welding or soldering table («КЯ-1», 25.10.2026).
+
+    The scan's own doors -- the STATION gate, the refusal counter and the two
+    rate limits -- because it is a scan of a pack in somebody's hand, at a table.
+    """
+    return _ok(
+        await production.record_floor_defect(
+            db, body.serial, body.workplace_code, body.defect_reason, body.defect_stage
+        )
+    )
+
+
 # =============================================================================
 # BIND (a worker's phone)
 # =============================================================================
@@ -625,6 +656,18 @@ async def release(db: AsyncSession = Depends(get_db), user: Worker = Depends(bin
 # --- The phone's own table («М-5», 17.09.2026). Same BIND gate, and the
 # binding itself is the authorisation: no table travels in a body, so no
 # request can name a table the caller is not standing at. ---
+
+
+@router.post("/my-table/defect", dependencies=[_my_table_rate])
+async def my_table_defect(
+    body: MyTableDefectBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+) -> dict:
+    """The holder's «Брак» from the phone, for their own table only («КЯ-1»)."""
+    return _ok(
+        await production.my_table_defect(
+            db, user, body.serial, body.defect_reason, body.defect_stage
+        )
+    )
 
 
 @router.get("/my-table/batteries")

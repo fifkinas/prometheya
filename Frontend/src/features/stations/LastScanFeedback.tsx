@@ -29,7 +29,9 @@ export type StationFeedback =
           /** The first pack scanned of the run this table has just printed. */
           firstOfRun?: boolean | undefined;
       }
-    | { kind: 'refusal'; serial: string; message: string; at: number };
+    | { kind: 'refusal'; serial: string; message: string; at: number }
+    /** «КЯ-1»: «Брак» pressed at this table and written. */
+    | { kind: 'defect'; result: ScanResult; at: number };
 
 // Long enough to be seen from the next table, short enough that the colour
 // belongs to the scan that caused it and not to the one after.
@@ -70,6 +72,20 @@ function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): 
             // warning that nobody holds the table.
             message,
             tone: credited ? 'credited' : 'unbound',
+        };
+    }
+    if (feedback?.kind === 'defect') {
+        const { unit, event } = feedback.result;
+        return {
+            serial: unit.serial,
+            article: unit.battery_name,
+            verdict: eventStageLabel(event.stage),
+            time: timeOf(event.scanned_at),
+            dateTime: event.scanned_at,
+            // The sentence is the band below, which stays until the next
+            // scan: the pack has to reach the defect shelf, not a green tick.
+            message: null,
+            tone: 'idle',
         };
     }
     if (feedback?.kind === 'refusal') {
@@ -160,7 +176,7 @@ export default function LastScanFeedback({
     // Each answer and each burst is a new object, so the same refusal twice in
     // a row is heard twice — as it is shown twice.
     useEffect(() => {
-        if (feedback) playScanSound(feedback.kind === 'result' ? 'accepted' : 'refused');
+        if (feedback) playScanSound(feedback.kind === 'refusal' ? 'refused' : 'accepted');
     }, [feedback]);
 
     useEffect(() => {
@@ -171,6 +187,7 @@ export default function LastScanFeedback({
     const held = feedback !== null && fadedAt !== feedback.at;
     const accepted = feedback?.kind === 'result' ? feedback : null;
     const card = accepted?.result.battery ?? null;
+    const defect = feedback?.kind === 'defect' ? feedback.result : null;
 
     return (
         <Card padding="lg" className="flex flex-col gap-3">
@@ -210,6 +227,14 @@ export default function LastScanFeedback({
                         {shown.message && (
                             <p className={`text-2xl font-semibold ${TONE_TEXT[shown.tone]}`}>
                                 {shown.message}
+                            </p>
+                        )}
+                        {/* «КЯ-1»: the server's own sentence, «Брак записано: …»,
+                            and the warning after it when nobody holds the
+                            table. */}
+                        {defect && (
+                            <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
+                                {defect.message}
                             </p>
                         )}
                         {notice?.kind === 'slow' && (

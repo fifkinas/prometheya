@@ -106,6 +106,11 @@ function TimelineBody({ data }: { data: Timeline }) {
                         {event.workplace_code && (
                             <span className="font-mono text-ink-muted">{event.workplace_code}</span>
                         )}
+                        {event.source === 'found' && (
+                            <span className="text-danger">
+                                {`знайшов(ла) на столі «${event.workplace_label ?? event.workplace_code ?? '—'}»`}
+                            </span>
+                        )}
                         {event.source === 'manual' && !event.workplace_code && (
                             <span className="text-ink-muted">з панелі</span>
                         )}

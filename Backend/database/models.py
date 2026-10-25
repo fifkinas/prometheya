@@ -3759,7 +3759,8 @@ class WorkplaceBinding(Base):
     `moved` (he bound to another table), `displaced` (somebody took this one),
     `shift_end` (the 23:50 job closes every open binding), `retired` (the
     table itself was switched off in the panel while he stood at it -- the
-    panel's act, which none of the other four describes). `worker_id` is SET
+    panel's act, which none of the other four describes), `badge` (he freed it
+    at the station by scanning his own badge twice, «КЯ-7»). `worker_id` is SET
     NULL like every pointer at a person here: a deleted card keeps the fact that
     the table was occupied, and the table CASCADEs because a binding to a table
     that no longer exists says nothing.
@@ -3796,7 +3797,7 @@ class WorkplaceBinding(Base):
     __table_args__ = (
         CheckConstraint(
             "release_reason IS NULL OR release_reason IN "
-            "('left', 'moved', 'displaced', 'shift_end', 'retired')",
+            "('left', 'moved', 'displaced', 'shift_end', 'retired', 'badge')",
             name="ck_workplace_bindings_reason",
         ),
         # Both halves or neither: a closed binding with no reason is a table
@@ -3972,7 +3973,9 @@ class StageEvent(Base):
     seen. The partial unique allows one welded and one soldered scan per pass;
     test results and reprints may repeat. A manual defect from the panel is a
     `tested_defect` event with source `manual`, which is why the defect columns
-    belong to that stage alone.
+    belong to that stage alone. A defect a welder or a solderer finds at their
+    own table («КЯ-1») is a `tested_defect` with source `found`, the table and
+    the holder: a fact about the pack that counts as nobody's testing work.
     """
 
     __tablename__ = "stage_events"
@@ -4011,7 +4014,7 @@ class StageEvent(Base):
             name="ck_stage_events_stage",
         ),
         CheckConstraint(
-            "source IN ('station', 'handheld', 'manual')", name="ck_stage_events_source"
+            "source IN ('station', 'handheld', 'manual', 'found')", name="ck_stage_events_source"
         ),
         CheckConstraint("pass_no BETWEEN 1 AND 9", name="ck_stage_events_pass"),
         CheckConstraint(

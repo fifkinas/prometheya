@@ -136,6 +136,10 @@ def test_a_gate_is_found_through_a_permission_class_and_through_a_wrapper():
 
     assert found[("GET", "/api/v1/orders")] is True
     assert found[("POST", "/api/v1/production/scan")] is True
+    # «КЯ-1»: «Брак» at a work table behind the STATION gate, and the phone's
+    # own behind the BIND gate.
+    assert found[("POST", "/api/v1/production/defect")] is True
+    assert found[("POST", "/api/v1/production/my-table/defect")] is True
 
 
 def test_the_schema_pages_are_off_in_production():

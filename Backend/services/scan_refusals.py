@@ -79,6 +79,10 @@ _SENTENCES: dict[str, tuple[str, ...]] = {
         production.TABLE_KIND_UNSET_UNBOUND,
         production.POST_HAS_NO_STAGE,
         production.DEFECT_ON_A_BLANK,
+        # «КЯ-1»: «Брак» pressed at the testing bench, or a stage the table
+        # could not have received the pack from.
+        production.FLOOR_DEFECT_AT_TESTING,
+        production.FLOOR_DEFECT_STAGE,
     ),
     DEFECT: (production.IN_DEFECT, production.DEFECT_AT_ASSEMBLY, production.SCRAPPED),
     LABEL: (

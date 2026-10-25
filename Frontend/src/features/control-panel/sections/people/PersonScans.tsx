@@ -168,6 +168,13 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                                 {event.source === 'manual' && (
                                     <span className="text-xs text-ink-subtle"> вручну</span>
                                 )}
+                                {/* «КЯ-1»: listed, and counted for nobody. */}
+                                {event.source === 'found' && (
+                                    <span className="text-xs text-ink-subtle">
+                                        {' '}
+                                        знайдений брак, не зараховується
+                                    </span>
+                                )}
                             </span>
                             {event.workplace_code && (
                                 <span className="shrink-0 font-mono text-xs text-ink-subtle">

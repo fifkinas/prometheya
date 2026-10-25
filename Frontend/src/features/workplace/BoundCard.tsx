@@ -3,6 +3,7 @@ import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { Avatar, Button, Card } from '@/components/ui';
 
 import { formatKyivMoment } from './kyivTime';
+import { PhoneFloorDefect } from './PhoneFloorDefect';
 
 interface BoundCardProps {
     workplace: Workplace;
@@ -113,6 +114,10 @@ export function BoundCard({
                         Відкрити кабінет
                     </Button>
                 )}
+
+                {/* «КЯ-1»: a bad pack picked up at this table is put
+                    aside from the phone too. */}
+                <PhoneFloorDefect kind={workplace.station_kind} />
 
                 <Button
                     variant="secondary"

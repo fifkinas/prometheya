@@ -33,6 +33,7 @@ from database.models import (
     WorkerJournalEntry,
     WorkerSession,
     Workplace,
+    WorkplaceBinding,
 )
 from main import CONSTRAINT_MESSAGES
 from services import admin_archive, norms_service, printer_service, worker_badges
@@ -529,6 +530,120 @@ async def test_the_table_session_ends_with_the_seat_by_its_code(client, db, make
     assert session.revoked_at is not None
     mine = await client.get(PRODUCTION, headers=table_cookie(resp.cookies.get("worker_code")))
     assert mine.status_code == 401
+
+
+# --------------------------------------------------------------------------
+# Freeing the table by one's own badge, twice («КЯ-7»)
+# --------------------------------------------------------------------------
+
+BADGE_HELD = "Ви вже за цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с."
+
+
+async def bindings_at(db, table: Workplace) -> list[WorkplaceBinding]:
+    return list(
+        (
+            await db.execute(
+                select(WorkplaceBinding)
+                .where(WorkplaceBinding.workplace_id == table.id)
+                .order_by(WorkplaceBinding.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def test_the_holders_own_badge_says_held_and_frees_nothing(client, db, make_worker):
+    worker = await make_worker("worker")
+    await give_badge(db, worker)
+    table = await make_workplace(db)
+    await production.bind_worker(db, worker, table.code)
+
+    resp = await client.post(
+        STATION_BADGE, json={"code": CODE, "workplace_code": table.code}, headers=station()
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["result"] == "held" and data["release_hint"] is True
+    assert data["message"] == BADGE_HELD
+    assert data["binding"]["worker_id"] == worker.id
+    [binding] = await bindings_at(db, table)
+    assert binding.released_at is None
+
+
+async def test_the_second_scan_with_release_frees_the_table_and_ends_the_session(
+    client, db, make_worker
+):
+    worker = await make_worker("worker")
+    await give_badge(db, worker)
+    table = await make_workplace(db)
+    seated = await client.post(
+        STATION_BADGE, json={"code": CODE, "workplace_code": table.code}, headers=station()
+    )
+    assert seated.json()["data"]["result"] == "bound"
+
+    resp = await client.post(
+        STATION_BADGE,
+        json={"code": CODE, "workplace_code": table.code, "release": True},
+        headers=station(),
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["result"] == "released" and data["binding"] is None
+    assert data["message"] == f"Стіл «{table.label_uk}» звільнено."
+    [binding] = await bindings_at(db, table)
+    assert binding.released_at is not None and binding.release_reason == "badge"
+    sessions = await sessions_of(db, worker)
+    assert sessions and all(session.revoked_at is not None for session in sessions)
+    details = (
+        (
+            await db.execute(
+                select(WorkerJournalEntry.details).where(WorkerJournalEntry.worker_id == worker.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert f"Звільнив(ла) стіл «{table.label_uk}» бейджем" in details
+    assert all(CODE not in line for line in details)
+
+
+async def test_release_from_somebody_else_frees_nothing_and_asks_as_before(client, db, make_worker):
+    holder = await make_worker("worker")
+    stranger = await make_worker("worker")
+    await give_badge(db, stranger)
+    table = await make_workplace(db)
+    await production.bind_worker(db, holder, table.code)
+
+    resp = await client.post(
+        STATION_BADGE,
+        json={"code": CODE, "workplace_code": table.code, "release": True},
+        headers=station(),
+    )
+
+    data = resp.json()["data"]
+    assert data["result"] == "occupied" and data["occupant"]["worker_id"] == holder.id
+    [binding] = await bindings_at(db, table)
+    assert binding.released_at is None and binding.worker_id == holder.id
+
+
+async def test_release_by_somebody_free_seats_them_as_an_ordinary_scan(client, db, make_worker):
+    worker = await make_worker("worker")
+    await give_badge(db, worker)
+    table = await make_workplace(db)
+
+    resp = await client.post(
+        STATION_BADGE,
+        json={"code": CODE, "workplace_code": table.code, "release": True},
+        headers=station(),
+    )
+
+    assert resp.json()["data"]["result"] == "bound"
+    [binding] = await bindings_at(db, table)
+    assert binding.worker_id == worker.id and binding.released_at is None
 
 
 # --------------------------------------------------------------------------

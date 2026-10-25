@@ -74,7 +74,8 @@ export type EventStage = z.infer<typeof EventStageSchema>;
 export const StationKindSchema = z.enum(['assembly', 'welding', 'soldering', 'testing']);
 export type StationKind = z.infer<typeof StationKindSchema>;
 
-export const ScanSourceSchema = z.enum(['station', 'handheld', 'manual']);
+/** `found` («КЯ-1»): a defect put aside at a work table — nobody's testing work. */
+export const ScanSourceSchema = z.enum(['station', 'handheld', 'manual', 'found']);
 export type ScanSource = z.infer<typeof ScanSourceSchema>;
 
 /** The two tasks norms and the reconciliation are counted in. */
@@ -721,6 +722,9 @@ export type PickMode = 'both' | 'order';
 export const DefectShelfUnitSchema = UnitViewSchema.extend({
     defect_at: z.string(),
     found_by_name: z.string().nullable(),
+    /** «КЯ-1»: the sign of the work table the defect was found at; null for a
+        testing verdict or a desk decision. Optional for an older server. */
+    found_at_table: z.string().nullable().optional(),
     /** Who did the work the defect names («П-5»); null for «ВТК» or an unbound scan. */
     made_by_name: z.string().nullable().optional(),
     made_stage: z.string().nullable().optional(),
@@ -826,6 +830,8 @@ export const UnitTimelineSchema = z.object({
             pass_no: z.number().int(),
             worker_name: z.string().nullable(),
             workplace_code: z.string().nullable(),
+            /** «КЯ-1»: the table's sign, for «знайшов(ла) на столі …». */
+            workplace_label: z.string().nullable().optional(),
             scanned_at: z.string().nullable(),
             source: z.string(),
             defect_reason: z.string().nullable(),
@@ -1151,6 +1157,20 @@ export interface TestResultBody {
     defect_reason?: string;
     defect_stage?: string;
 }
+
+/**
+ * «Брак» at a work table («КЯ-1»). The stage may be the table's own or one
+ * before it; left out, the server takes the stage before the table.
+ */
+export interface FloorDefectBody {
+    serial: string;
+    workplace_code: string;
+    defect_reason?: string;
+    defect_stage?: string;
+}
+
+/** The same from the holder's phone: the open binding is the table. */
+export type MyTableDefectBody = Omit<FloorDefectBody, 'workplace_code'>;
 
 export interface CreateWorkplaceBody {
     code: string;
@@ -1552,6 +1572,12 @@ export const productionApi = {
         return validate(ScanResultSchema, res.data, 'production/test-result');
     },
 
+    /** «Брак» at a welding, soldering or assembly table («КЯ-1»). */
+    floorDefect: async (body: FloorDefectBody): Promise<ScanResult> => {
+        const res = await api.post<Envelope>(`${BASE}/defect`, body);
+        return validate(ScanResultSchema, res.data, 'production/defect');
+    },
+
     /**
      * Take a table from a phone. `displace` is sent only when the worker has
      * already been shown who holds it and chose to take it anyway, and then
@@ -1909,6 +1935,12 @@ export const productionApi = {
     getMyTableBatteries: async (): Promise<StationBattery[]> => {
         const res = await api.get<Envelope>(`${BASE}/my-table/batteries`);
         return validateList(StationBatterySchema, res.data ?? [], 'production/my-table/batteries');
+    },
+
+    /** «Брак» from the holder's phone, at the table they hold («КЯ-1»). */
+    myTableDefect: async (body: MyTableDefectBody): Promise<ScanResult> => {
+        const res = await api.post<Envelope>(`${BASE}/my-table/defect`, body);
+        return validate(ScanResultSchema, res.data, 'production/my-table/defect');
     },
 
     createMyTableUnits: async (

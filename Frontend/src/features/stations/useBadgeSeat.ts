@@ -18,6 +18,26 @@ import { useWedgeScanner } from './useWedgeScanner';
  */
 export const BADGE_NOTICE_MS = 10_000;
 
+/** «КЯ-7»: how long the second badge scan that frees the table is waited for. */
+export const RELEASE_WINDOW_MS = 15_000;
+
+/**
+ * «КЯ-7»: a second scan sooner than this after the `held` answer is the
+ * same badge still in front of the scanner, not a decision, and is ignored.
+ */
+export const RELEASE_FLOOR_MS = 2_000;
+
+/** The open release window: what opened it, and when. */
+export interface ReleaseWindow {
+    /** `button`: «Звільнити стіл» pressed. `held`: the holder's own badge scanned. */
+    source: 'button' | 'held';
+    /** The sentence the wall shows while it waits. */
+    text: string;
+    since: number;
+}
+
+const RELEASE_ASK = 'Відскануйте свій бейдж, щоб звільнити стіл';
+
 export interface BadgeSeat {
     /** The server's refusal of the last badge, word for word, or null. */
     notice: string | null;
@@ -30,6 +50,12 @@ export interface BadgeSeat {
     displace: () => void;
     /** «Скасувати»: the held badge is forgotten. */
     cancel: () => void;
+    /** «КЯ-7»: the window in which the next badge scan frees the table, or null. */
+    release: ReleaseWindow | null;
+    /** «Звільнити стіл» on the wall: the next badge scan, within 15 s, frees the table. */
+    askRelease: () => void;
+    /** Close the window without freeing anything. */
+    cancelRelease: () => void;
 }
 
 interface BadgeSeatOptions {
@@ -55,6 +81,16 @@ interface BadgeSeatOptions {
  * forgotten after a minute on the occupied step — the PIN modal's rule for a
  * shared screen. Every refusal is the server's one sentence; the wall adds no
  * hint the server withheld.
+ *
+ * Since «КЯ-7» (25.10.2026) the holder frees the table with the same badge,
+ * in two steps and never one. Their badge at their own table answers `held`
+ * and opens a 15-second window; a second scan 2–15 s later is sent with
+ * `release` and frees it. A scan under 2 s is the same badge still under
+ * the scanner and is ignored; after 15 s the window closes silently.
+ * «Звільнити стіл» on the wall opens the same window, and there the next
+ * scan frees it at once — the button already was the first step. The
+ * `held` answer does not open the cabinet: the window's sentence has to be
+ * seen, and «Мій кабінет» is one press away.
  */
 export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
     const queryClient = useQueryClient();
@@ -62,12 +98,21 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
     const [occupant, setOccupant] = useState<BoundWorker | null>(null);
     const [occupantChanged, setOccupantChanged] = useState(false);
     const heldBadge = useRef<string | null>(null);
+    const [release, setRelease] = useState<ReleaseWindow | null>(null);
+    // The scan handler reads the window from a ref: the burst can land
+    // between a state update and the render that would pass it in.
+    const releaseRef = useRef<ReleaseWindow | null>(null);
     const noticeId = useRef(0);
 
     const onSeatedRef = useRef(onSeated);
     useEffect(() => {
         onSeatedRef.current = onSeated;
     }, [onSeated]);
+
+    const openRelease = useCallback((next: ReleaseWindow | null) => {
+        releaseRef.current = next;
+        setRelease(next);
+    }, []);
 
     const forget = useCallback(() => {
         heldBadge.current = null;
@@ -77,16 +122,28 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
 
     const seat = useMutation({
         /** `displaceFor` null: take a free table. A worker id: displace that person only. */
-        mutationFn: ({ badge, displaceFor }: { badge: string; displaceFor: number | null }) =>
+        mutationFn: ({
+            badge,
+            displaceFor,
+            freeTable = false,
+        }: {
+            badge: string;
+            displaceFor: number | null;
+            freeTable?: boolean;
+        }) =>
             authApi.stationBadge({
                 code: badge,
                 workplace_code: code,
                 ...(displaceFor === null
                     ? {}
                     : { displace: true, expected_occupant_id: displaceFor }),
+                ...(freeTable ? { release: true } : {}),
             }),
         onMutate: () => setNotice(null),
         onSuccess: (result, { displaceFor }) => {
+            // Whatever came back answers the window: it is closed, and a
+            // `held` answer opens a fresh one below.
+            openRelease(null);
             // The occupied answer is a question on the screen, not a verdict,
             // so it plays nothing; the tone comes with the seat or the refusal.
             if (result.result === 'occupied' && result.occupant) {
@@ -105,9 +162,19 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
             void queryClient.invalidateQueries({ queryKey: authKeys.myTable() });
             forget();
             playScanSound('accepted');
+            if (result.result === 'held') {
+                openRelease({
+                    source: 'held',
+                    text: result.message ?? RELEASE_ASK,
+                    since: Date.now(),
+                });
+                return;
+            }
+            if (result.result === 'released') return;
             if (result.binding) onSeatedRef.current(result.binding.worker_id);
         },
         onError: (refusal) => {
+            openRelease(null);
             playScanSound('refused');
             forget();
             noticeId.current += 1;
@@ -121,6 +188,18 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
         (text: string) => {
             const scanned = classifyScan(text);
             if (scanned.kind !== 'badge' || isPending) return;
+            const armed = releaseRef.current;
+            if (armed !== null) {
+                const waited = Date.now() - armed.since;
+                if (armed.source === 'held' && waited < RELEASE_FLOOR_MS) return;
+                if (waited <= RELEASE_WINDOW_MS) {
+                    setOccupant(null);
+                    setOccupantChanged(false);
+                    mutate({ badge: scanned.code, displaceFor: null, freeTable: true });
+                    return;
+                }
+                openRelease(null);
+            }
             // A second badge on the occupied step is a new question about the
             // table, not an answer to the first one.
             heldBadge.current = scanned.code;
@@ -128,7 +207,7 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
             setOccupantChanged(false);
             mutate({ badge: scanned.code, displaceFor: null });
         },
-        [isPending, mutate],
+        [isPending, mutate, openRelease],
     );
 
     useWedgeScanner({ enabled: true, onScan });
@@ -148,6 +227,27 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
         return () => window.clearTimeout(timer);
     }, [notice]);
 
+    // The window closes by itself, saying nothing: nothing was asked of the
+    // server, so there is nothing to report.
+    useEffect(() => {
+        if (!release) return;
+        const left = RELEASE_WINDOW_MS - (Date.now() - release.since);
+        const timer = window.setTimeout(
+            () => {
+                if (releaseRef.current === release) openRelease(null);
+            },
+            Math.max(0, left),
+        );
+        return () => window.clearTimeout(timer);
+    }, [release, openRelease]);
+
+    const askRelease = useCallback(() => {
+        setNotice(null);
+        openRelease({ source: 'button', text: RELEASE_ASK, since: Date.now() });
+    }, [openRelease]);
+
+    const cancelRelease = useCallback(() => openRelease(null), [openRelease]);
+
     const displace = useCallback(() => {
         const badge = heldBadge.current;
         if (badge === null || occupant === null) return;
@@ -161,5 +261,8 @@ export function useBadgeSeat({ code, onSeated }: BadgeSeatOptions): BadgeSeat {
         pending: isPending,
         displace,
         cancel: forget,
+        release,
+        askRelease,
+        cancelRelease,
     };
 }

@@ -5,10 +5,13 @@ import { productionApi, type ScanSource, type StationView } from '@/api/producti
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Input, StatCard } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
+import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
+import { VERDICT_DEFECT } from './stationStyles';
+import { useFloorDefect } from './useFloorDefect';
 import { useWedgeScanner } from './useWedgeScanner';
 
 type ScanTask = 'welding' | 'soldering';
@@ -97,6 +100,13 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
         scan.mutate({ serial, source, seq: lastSent.current });
     };
 
+    const defect = useFloorDefect({
+        code,
+        kind,
+        lastSerial: lastSerialOf(feedback, view.last_scan),
+        setFeedback,
+    });
+
     const { fieldKeyDown, notice } = useWedgeScanner({
         enabled: true,
         notices: true,
@@ -107,6 +117,13 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
             // passing it on would come back as the server's malformed-serial
             // refusal over a table that is working.
             if (isStationGesture(serial)) return;
+            // «КЯ-1»: while «Брак» is open a scan names the pack in the
+            // form; recording a stage on it would be the opposite of what
+            // the person is doing.
+            if (defect.isOpen) {
+                defect.takeScan(serial);
+                return;
+            }
             send(serial, 'station');
         },
     });
@@ -166,6 +183,13 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                         {`Записати «${stageWord}»`}
                     </Button>
                 </form>
+
+                {/* «КЯ-1»: a bad pack picked up here is put aside here, with
+                    the same weight as the testing bench's «Брак». */}
+                <button type="button" className={VERDICT_DEFECT} onClick={defect.open}>
+                    Брак
+                </button>
+                {defect.dialog}
             </div>
         </div>
     );
