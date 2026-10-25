@@ -47,7 +47,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason
+from core.credit import charged_scan, debit_times
+from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason, producer_stage
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.plural import plural
@@ -85,9 +86,9 @@ from database.models import (
 )
 from services import (
     catalog_media_service,
+    credit_reads,
     day_plan,
     norms_service,
-    production_reads,
     scan_write_off,
     station_tablets,
     unit_labels,
@@ -2795,25 +2796,41 @@ async def _assert_reached(db: AsyncSession, actor: Worker, people: list[Worker])
             raise ForbiddenError(CORRECTION_OFF_SECTION.format(name=name))
 
 
-async def _assert_producer_reached(
-    db: AsyncSession, actor: Worker, unit: BatteryUnit, defect_stage: str | None
+async def _assert_charges_reached(
+    db: AsyncSession, actor: Worker, unit: BatteryUnit, new_stage: str | None = None
 ) -> None:
-    """The defect shelf's three acts touch the pay of whoever made the named stage.
+    """The defect shelf's three acts touch the pay of whoever the defects charge.
 
-    The charged producer on the pack's current pass (`core.defects.producer_stage`,
-    the same rule the board and the net count use) must be one of the actor's
-    people. A defect that charges nobody -- «ВТК», no stage, a scan nobody was
-    bound for -- stays open to every corrector. No paid-day check here: the
-    debit lands on the day the defect is found, which is today.
+    The stages read are `new_stage`, the one a new mark would charge, and --
+    while the pack is in defect -- every stage its current pass's
+    `tested_defect` events name. Those come from the events, never from
+    `battery_units.defect_stage`, which «Позначити брак» overwrites: a senior
+    cannot re-mark another trade's defect under his own and then reopen or
+    scrap it. The field is read only for a pack in defect whose pass has no
+    such event at all (a repair, an import), a state no mark can produce. The
+    maker of each stage (`core.credit.charged_scan`, the scan the net count
+    charges) must be one of the actor's people; a defect that charges nobody
+    («ВТК», no stage, a scan nobody was bound for) stays open to every
+    corrector. No paid-day check here: the debit lands on the day the defect
+    is found, which is today.
     """
-    producer_id = await production_reads.charged_producer(
-        db, unit.id, unit.rework_pass, defect_stage
-    )
-    if producer_id is None:
-        return
-    producer = await db.get(Worker, producer_id)
-    if producer is not None:
-        await _assert_reached(db, actor, [producer])
+    history = await credit_reads.unit_history(db, unit.id)
+    stages = [new_stage]
+    if unit.current_stage == "defect":
+        found = [
+            event.defect_stage
+            for event in history
+            if event.stage == "tested_defect" and event.pass_no == unit.rework_pass
+        ]
+        stages += found or [unit.defect_stage]
+    makers = [
+        charged_scan(history, unit.rework_pass, made)
+        for made in dict.fromkeys(producer_stage(stage) for stage in stages)
+        if made is not None
+    ]
+    ids = list(dict.fromkeys(m.worker_id for m in makers if m and m.worker_id is not None))
+    people = [person for person in [await db.get(Worker, i) for i in ids] if person is not None]
+    await _assert_reached(db, actor, people)
 
 
 async def mark_defect(
@@ -2839,7 +2856,7 @@ async def mark_defect(
     # the label was printed and nobody scanned it on a holder («П-1»).
     if unit.current_stage == "printed":
         raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
-    await _assert_producer_reached(db, actor, unit, stage)
+    await _assert_charges_reached(db, actor, unit, stage)
 
     db.add(
         StageEvent(
@@ -2884,7 +2901,7 @@ async def rework_unit(db: AsyncSession, serial: str, actor: Worker) -> dict[str,
     unit = await _unit_for_update(db, serial)
     if unit.current_stage != "defect":
         raise ConflictError(REWORK_ONLY_DEFECT)
-    await _assert_producer_reached(db, actor, unit, unit.defect_stage)
+    await _assert_charges_reached(db, actor, unit)
     unit.current_stage = "assembled"
     unit.rework_pass = unit.rework_pass + 1
     unit.defect_reason = None
@@ -2909,7 +2926,7 @@ async def scrap_unit(db: AsyncSession, serial: str, actor: Worker) -> dict[str, 
     unit = await _unit_for_update(db, serial)
     if unit.current_stage != "defect":
         raise ConflictError(SCRAP_ONLY_DEFECT)
-    await _assert_producer_reached(db, actor, unit, unit.defect_stage)
+    await _assert_charges_reached(db, actor, unit)
     unit.current_stage = "scrapped"
     await db.flush()
 
@@ -2972,33 +2989,35 @@ async def creditable_people(db: AsyncSession, actor: Worker) -> list[dict[str, A
     return out
 
 
-async def _assert_day_unpaid(
-    db: AsyncSession, actor: Worker, day: date, people: list[Worker]
+async def _assert_days_unpaid(
+    db: AsyncSession, actor: Worker, days: set[date], people: list[Worker]
 ) -> None:
     """A paid day is frozen: no correction moves credit on or off it.
 
     Paid is a `paid_days` line of a payout neither of which is voided -- the
     reading the payments panel and the norm balance share. A void returns the
-    day to the debt, and with it to the corrections.
+    day to the debt, and with it to the corrections. The earliest paid day is
+    named, for the first person who has one.
     """
     for person in people:
         paid = (
             await db.execute(
-                select(PaidDay.id)
+                select(PaidDay.work_date)
                 .join(Payout, Payout.id == PaidDay.payout_id)
                 .where(
                     PaidDay.worker_id == person.id,
-                    PaidDay.work_date == day,
+                    PaidDay.work_date.in_(sorted(days)),
                     PaidDay.voided_at.is_(None),
                     Payout.voided_at.is_(None),
                 )
+                .order_by(PaidDay.work_date)
                 .limit(1)
             )
-        ).first()
+        ).scalar_one_or_none()
         if paid is not None:
             raise ConflictError(
                 RECREDIT_PAID_DAY.format(
-                    day=f"{day:%d.%m.%Y}", name=mask_person(actor, person)["full_name"]
+                    day=f"{paid:%d.%m.%Y}", name=mask_person(actor, person)["full_name"]
                 )
             )
 
@@ -3022,7 +3041,8 @@ async def recredit_event(
     refusals about whose pay this is: the actor himself as the new person, at
     any rank; a person on either side who is not one of the actor's people
     (`_assert_reached`); and a scan whose Kyiv day is already paid to either
-    side (`_assert_day_unpaid`) -- a paid day is frozen.
+    side (`_assert_days_unpaid`), the scan's own day or the find day of a
+    defect charged to it, whose −1 moves with it -- a paid day is frozen.
     """
     text = " ".join((reason or "").split())
     if len(text) < REASON_MIN:
@@ -3052,7 +3072,12 @@ async def recredit_event(
     before_name = before.full_name if before is not None else None
     sides = [p for p in (before, person) if p is not None]
     await _assert_reached(db, actor, sides)
-    await _assert_day_unpaid(db, actor, to_kyiv(event.scanned_at).date(), sides)
+    # The days this moves credit on: the scan's own, and the find day of every
+    # defect charged to it -- its −1 moves with the scan («core.credit»).
+    history = await credit_reads.unit_history(db, event.unit_id)
+    days = {to_kyiv(event.scanned_at).date()}
+    days |= {to_kyiv(found).date() for found in debit_times(history, event.id)}
+    await _assert_days_unpaid(db, actor, days, sides)
 
     db.add(
         StageEventCorrection(

@@ -638,6 +638,115 @@ async def test_a_defect_that_charges_nobody_is_open_to_every_corrector(
     assert scrapped.status_code == 200, scrapped.text
 
 
+# The two gaps the second review found: a scan's −1 lives on the day its
+# fault was found, and the defect shelf read a field a re-mark overwrites.
+
+
+async def find_defect(db, unit, stage: str, when: datetime) -> StageEvent:
+    """A fault «ВТК» found at the testing table, naming the stage that made it."""
+    event = StageEvent(
+        unit_id=unit.id,
+        stage="tested_defect",
+        pass_no=1,
+        worker_id=None,
+        specialization_code=None,
+        scanned_at=when,
+        source="station",
+        defect_stage=stage,
+    )
+    db.add(event)
+    await db.flush()
+    return event
+
+
+@pytest.mark.parametrize("side", ["scanned_as", "did_it"])
+async def test_a_paid_find_day_freezes_the_scan_its_fault_is_charged_to(
+    client, db, make_worker, auth_cookie, weld, side
+):
+    """The weld's own day is a debt, but its −1 lands on the day the fault was found."""
+    lead = await make_worker("shift_lead")
+    found = DAY + timedelta(days=1)
+    await find_defect(db, weld["unit"], "Зварювання", at(30, found))
+    await pay(db, weld[side], found)
+
+    resp = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == production.RECREDIT_PAID_DAY.format(
+        day="10.09.2026", name=weld[side].full_name
+    )
+    await assert_untouched(db, weld)
+
+
+async def test_a_paid_find_day_of_another_stages_fault_leaves_the_scan_free(
+    client, db, make_worker, auth_cookie, weld
+):
+    lead = await make_worker("shift_lead")
+    found = DAY + timedelta(days=1)
+    await find_defect(db, weld["unit"], "Паяння", at(30, found))
+    await pay(db, weld["scanned_as"], found)
+
+    resp = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_senior_cannot_re_mark_a_welders_defect_as_his_own_trades(
+    client, db, make_worker, auth_cookie, solder
+):
+    lead = await make_worker("shift_lead")
+    senior = await make_worker("senior", specialization="senior_solderer")
+    serial = solder["unit"].serial
+    marked = await mark(client, auth_cookie(lead), serial, "Зварювання")
+
+    remarked = await mark(client, auth_cookie(senior), serial, "Паяння")
+    reopened = await client.post(f"{API}/units/{serial}/rework", headers=auth_cookie(senior))
+
+    assert marked.status_code == 200, marked.text
+    expected = production.CORRECTION_OFF_SECTION.format(name=solder["welder"].full_name)
+    assert (remarked.status_code, remarked.json()["detail"]) == (403, expected)
+    assert (reopened.status_code, reopened.json()["detail"]) == (403, expected)
+    await db.refresh(solder["unit"])
+    unit = solder["unit"]
+    assert (unit.current_stage, unit.defect_stage, unit.rework_pass) == ("defect", "Зварювання", 1)
+
+
+async def test_the_shelf_reads_the_defect_events_and_not_the_packs_field(
+    client, db, make_worker, auth_cookie, solder
+):
+    """Whatever `battery_units.defect_stage` says, the pass's events name whose pay it is."""
+    lead = await make_worker("shift_lead")
+    senior = await make_worker("senior", specialization="senior_solderer")
+    serial = solder["unit"].serial
+    marked = await mark(client, auth_cookie(lead), serial, "Зварювання")
+    await db.refresh(solder["unit"])
+    solder["unit"].defect_stage = "Паяння"
+    await db.flush()
+
+    reopened = await client.post(f"{API}/units/{serial}/rework", headers=auth_cookie(senior))
+    scrapped = await client.post(f"{API}/units/{serial}/scrap", headers=auth_cookie(senior))
+
+    assert marked.status_code == 200, marked.text
+    expected = production.CORRECTION_OFF_SECTION.format(name=solder["welder"].full_name)
+    assert (reopened.status_code, reopened.json()["detail"]) == (403, expected)
+    assert (scrapped.status_code, scrapped.json()["detail"]) == (403, expected)
+
+
+async def test_a_pack_in_defect_with_no_defect_event_is_read_from_its_field(
+    client, db, make_worker, auth_cookie, solder
+):
+    """A repair or an import, not a mark: the field is all there is to go by."""
+    senior = await make_worker("senior", specialization="senior_solderer")
+    unit = solder["unit"]
+    unit.current_stage, unit.defect_stage = "defect", "Зварювання"
+    await db.flush()
+
+    reopened = await client.post(f"{API}/units/{unit.serial}/rework", headers=auth_cookie(senior))
+
+    expected = production.CORRECTION_OFF_SECTION.format(name=solder["welder"].full_name)
+    assert (reopened.status_code, reopened.json()["detail"]) == (403, expected)
+
+
 # --------------------------------------------------------------------------
 # The seed: a running plant's bundles receive the right (c9e4a7d2f158)
 # --------------------------------------------------------------------------

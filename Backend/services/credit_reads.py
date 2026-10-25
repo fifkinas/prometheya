@@ -28,6 +28,49 @@ from core.credit import CREDIT_STAGES, CreditLine, PackEvent, credit_lines
 from database.models import BatteryConfig, BatteryUnit, StageEvent
 
 
+def _history_columns() -> Any:
+    """The columns a `PackEvent` is made of, joined to the pack for its article."""
+    return select(
+        StageEvent.id,
+        StageEvent.unit_id,
+        BatteryUnit.battery_id,
+        StageEvent.stage,
+        StageEvent.pass_no,
+        StageEvent.worker_id,
+        StageEvent.specialization_code,
+        StageEvent.scanned_at,
+        StageEvent.source,
+        StageEvent.workplace_id,
+        StageEvent.defect_stage,
+    ).join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+
+
+def _pack_event(row: Any) -> PackEvent:
+    return PackEvent(
+        event_id=int(row.id),
+        unit_id=int(row.unit_id),
+        battery_id=int(row.battery_id),
+        stage=row.stage,
+        pass_no=int(row.pass_no),
+        worker_id=row.worker_id,
+        specialization_code=row.specialization_code,
+        scanned_at=row.scanned_at,
+        source=row.source,
+        workplace_id=row.workplace_id,
+        defect_stage=row.defect_stage,
+    )
+
+
+async def unit_history(db: AsyncSession, unit_id: int) -> list[PackEvent]:
+    """One pack's whole recorded history, every pass, as the rule reads it («КЯ-4»)."""
+    stmt = (
+        _history_columns()
+        .where(StageEvent.unit_id == unit_id, StageEvent.stage.in_(CREDIT_STAGES))
+        .order_by(StageEvent.scanned_at, StageEvent.id)
+    )
+    return [_pack_event(row) for row in (await db.execute(stmt)).all()]
+
+
 async def pack_histories(
     db: AsyncSession,
     start: datetime,
@@ -49,20 +92,7 @@ async def pack_histories(
             )
         )
     stmt = (
-        select(
-            StageEvent.id,
-            StageEvent.unit_id,
-            BatteryUnit.battery_id,
-            StageEvent.stage,
-            StageEvent.pass_no,
-            StageEvent.worker_id,
-            StageEvent.specialization_code,
-            StageEvent.scanned_at,
-            StageEvent.source,
-            StageEvent.workplace_id,
-            StageEvent.defect_stage,
-        )
-        .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+        _history_columns()
         .where(
             StageEvent.unit_id.in_(touched.scalar_subquery()),
             StageEvent.stage.in_(CREDIT_STAGES),
@@ -74,21 +104,7 @@ async def pack_histories(
 
     histories: dict[int, list[PackEvent]] = defaultdict(list)
     for row in (await db.execute(stmt)).all():
-        histories[int(row.unit_id)].append(
-            PackEvent(
-                event_id=int(row.id),
-                unit_id=int(row.unit_id),
-                battery_id=int(row.battery_id),
-                stage=row.stage,
-                pass_no=int(row.pass_no),
-                worker_id=row.worker_id,
-                specialization_code=row.specialization_code,
-                scanned_at=row.scanned_at,
-                source=row.source,
-                workplace_id=row.workplace_id,
-                defect_stage=row.defect_stage,
-            )
-        )
+        histories[int(row.unit_id)].append(_pack_event(row))
     return list(histories.values())
 
 

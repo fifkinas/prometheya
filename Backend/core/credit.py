@@ -165,12 +165,22 @@ def charged_scan(history: Sequence[PackEvent], pass_no: int, stage: str) -> Pack
     return found
 
 
-def pack_lines(history: Iterable[PackEvent]) -> list[CreditLine]:
-    """Every line one pack's whole history earns, whatever the day, in the order they land."""
-    ordered = _ordered(history)
-    lines: list[CreditLine] = []
+@dataclass(frozen=True, slots=True)
+class Charge:
+    """One −1 a defect costs: the defect, the stage it names, the scan it lands on."""
 
-    # The stages each pass was found at fault at, and the −1 each first charge costs.
+    defect: PackEvent
+    stage: str
+    maker: PackEvent | None
+
+
+def _charges(ordered: Sequence[PackEvent]) -> tuple[list[Charge], dict[int, set[str]]]:
+    """Every charge in one pack's ordered history, and the stages each pass was charged at.
+
+    The first defect per pass and named stage charges `charged_scan`; a second
+    defect naming the same stage on the same pass charges nobody again.
+    """
+    charges: list[Charge] = []
     charged: dict[int, set[str]] = defaultdict(set)
     for event in ordered:
         if event.stage != "tested_defect":
@@ -179,7 +189,29 @@ def pack_lines(history: Iterable[PackEvent]) -> list[CreditLine]:
         if stage is None or stage in charged[event.pass_no]:
             continue
         charged[event.pass_no].add(stage)
-        maker = charged_scan(ordered, event.pass_no, stage)
+        charges.append(Charge(event, stage, charged_scan(ordered, event.pass_no, stage)))
+    return charges, charged
+
+
+def debit_times(history: Iterable[PackEvent], event_id: int) -> list[datetime]:
+    """When each −1 charged to this one scan lands: the find times of its defects.
+
+    A correction that moves the scan to somebody else («КЯ-4») moves these
+    debits with it, so it must know every day it changes, not only the scan's.
+    """
+    charges, _ = _charges(_ordered(history))
+    return [c.defect.scanned_at for c in charges if c.maker and c.maker.event_id == event_id]
+
+
+def pack_lines(history: Iterable[PackEvent]) -> list[CreditLine]:
+    """Every line one pack's whole history earns, whatever the day, in the order they land."""
+    ordered = _ordered(history)
+    lines: list[CreditLine] = []
+
+    # The stages each pass was found at fault at, and the −1 each first charge costs.
+    charges, charged = _charges(ordered)
+    for charge in charges:
+        event, stage, maker = charge.defect, charge.stage, charge.maker
         if maker is None or maker.worker_id is None:
             continue
         lines.append(

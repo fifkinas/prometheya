@@ -18,6 +18,7 @@ from core.credit import (
     PackEvent,
     charged_scan,
     credit_lines,
+    debit_times,
     net_by_task,
     pack_lines,
 )
@@ -303,3 +304,20 @@ def test_the_premium_walk_follows_the_net_count():
     assert len(over_norm_units(ticks, 105, [debit])) == 1
     # Two found faulty: ten net, 100 %, nothing over.
     assert over_norm_units(ticks, 105, [debit, debit]) == []
+
+
+def test_a_scans_debits_land_on_the_days_its_faults_were_found():
+    """What «Зарахувати іншому» moves with a scan («КЯ-4»): one find time per charge."""
+    pack = Pack()
+    pack.step("assembled", P1, DAY1)
+    pack.step("welded", P2, DAY1 + timedelta(minutes=5))
+    pack.step("tested_defect", TESTER, DAY2, defect_stage="Збірка")
+    pack.step("tested_defect", TESTER, DAY2 + timedelta(minutes=5), defect_stage="Збірка")
+    pack.step("welded", P2, DAY2 + timedelta(hours=1), pass_no=2)
+    pack.step("tested_defect", TESTER, DAY3, pass_no=2, defect_stage="Збірка")
+    assembled, weld = pack.events[0], pack.events[1]
+
+    # The retest on pass 1 charges nobody again; pass 2's fault falls on the
+    # same assembly, since a rework never re-assembles.
+    assert debit_times(pack.events, assembled.event_id) == [DAY2, DAY3]
+    assert debit_times(pack.events, weld.event_id) == []
