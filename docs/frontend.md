@@ -965,9 +965,15 @@ waits for it and a manual access sends no address. The registry prints the
 address under the access name. «Змінити» on every row opens the same form
 filled in, sends only the fields that differ (`PATCH`), keeps an archived or
 masked owner unless a new one is chosen, and stays disabled with «Поля такі
-самі, як були» until something changes. A step the server marks `auto` gains
-«Змінити автоматично» or «Призупинити автоматично», each opening a `Modal` that
-says what Google will do before anything is sent. **The new password is shown
+самі, як були» until something changes. A step the server marks `auto`
+(`rotate`, the only value since «И-5c-fix») gains «Змінити автоматично», opening
+a `Modal` that says what Google will do before anything is sent. The leaver's
+own account («Призупинити акаунт Google: …») is a hand step since «И-5c-fix»:
+under the open step `GoogleAccountFacts` prints the address, «Адресу в картці
+востаннє змінив(ла) {who} {when}» from `google_account` (or «Змін цієї адреси в
+журналі немає») and the link «Знайти акаунт у консолі Google» (a new tab, the
+console's search for the address); there is no automatic button, and the step
+closes with «Виконано» like any manual one. **The new password is shown
 once**: in `RotateDialog`'s state only, in a selectable `output` with
 «Копіювати пароль» (a refused clipboard says to copy by hand) and «Скопіюйте у
 сховище паролів зараз — більше його ніхто не покаже»; the dialog is not

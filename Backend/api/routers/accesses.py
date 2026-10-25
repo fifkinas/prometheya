@@ -10,11 +10,12 @@ plant's keys), with two exceptions that decision 6 names:
     it opens; a holder of the right reads the checklist whole, anybody else
     only the steps assigned to them (an empty list when none).
 
-«И-5c» adds three doors, all behind MANAGE_ACCESSES: `PATCH /{id}` (the edit
-«И-5b» left out), `POST /{id}/rotate` (a Workspace mailbox's new password,
+«И-5c» adds two doors, both behind MANAGE_ACCESSES: `PATCH /{id}` (the edit
+«И-5b» left out) and `POST /{id}/rotate` (a Workspace mailbox's new password,
 from its offboarding step, returned in that one response with
-`Cache-Control: no-store` and never again) and `POST /steps/{id}/suspend`
-(the leaver's own Workspace account).
+`Cache-Control: no-store` and never again). The third, `POST
+/steps/{id}/suspend`, left with «И-5c-fix»: the leaver's own account is a hand
+step suspended in the admin console.
 
 The work and the commits are the services' (`services/shared_accesses.py`,
 `services/offboarding.py`, Google in `services/workspace_admin.py`); this file
@@ -128,17 +129,6 @@ async def rotate_access(
     """«Змінити автоматично» — the new password, this once, and never cached."""
     response.headers["Cache-Control"] = "no-store"
     data = await offboarding.rotate_access(db, current_user, access_id, body.step_id)
-    return {"status": "success", "data": data}
-
-
-@router.post("/steps/{step_id}/suspend")
-async def suspend_leaver(
-    step_id: int,
-    db: AsyncSession = Depends(get_db),
-    current_user: Worker = Depends(_may_manage),
-) -> dict:
-    """«Призупинити автоматично» — the leaver's own Workspace account, never deleted."""
-    data = await offboarding.suspend_leaver(db, current_user, step_id)
     return {"status": "success", "data": data}
 
 

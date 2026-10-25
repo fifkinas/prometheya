@@ -15,9 +15,11 @@ import { validate } from '@/api/validate';
  * reading a person's checklist (filtered to their own steps on the server).
  *
  * «И-5c» (24.10.2026): a Workspace access names its Google account, an access
- * can be edited, and two steps can be closed by Google itself — a shared
- * mailbox's new password (returned once by `rotate`, never stored or cached
- * anywhere here) and the leaver's own account suspended.
+ * can be edited, and a shared mailbox's step can be closed by Google itself —
+ * the new password returned once by `rotate`, never stored or cached anywhere
+ * here. «И-5c-fix»: the leaver's own account is a hand step; the server sends
+ * its address, who last changed it and the admin-console link
+ * (`google_account`), and nothing suspends it automatically any more.
  */
 
 export const ACCESS_KINDS = ['mailbox', 'service', 'device', 'key', 'site_account'] as const;
@@ -68,6 +70,16 @@ const RegistrySchema = z.object({
 });
 export type AccessRegistry = z.infer<typeof RegistrySchema>;
 
+const GoogleAccountSchema = z.object({
+    address: z.string(),
+    /** The admin console's search for this address. */
+    console_url: z.string(),
+    /** Who last changed the address on the person's card, from the journal; null if nobody did. */
+    changed_by: z.string().nullable(),
+    changed_at: z.string().nullable(),
+});
+export type GoogleAccount = z.infer<typeof GoogleAccountSchema>;
+
 const StepSchema = z.object({
     id: z.number(),
     title: z.string(),
@@ -82,10 +94,12 @@ const StepSchema = z.object({
     /** The server's answer to «may this reader press the two buttons». */
     can_act: z.boolean(),
     access_id: z.number().nullable(),
-    /** The Google account the automatic button acts on. */
+    /** The Google account the step names. */
     account: z.string().nullable(),
-    /** Which automatic button the server offers: only with the key and the right. */
-    auto: z.enum(['rotate', 'suspend']).nullable(),
+    /** The automatic button the server offers: only with the key and the right. */
+    auto: z.enum(['rotate']).nullable(),
+    /** «И-5c-fix»: the leaver's own account on a `google` hand step; null elsewhere. */
+    google_account: GoogleAccountSchema.nullable(),
 });
 export type OffboardingStep = z.infer<typeof StepSchema>;
 
@@ -116,13 +130,6 @@ const RotationResultSchema = z.object({
     last_rotated_at: z.string(),
 });
 export type RotationResult = z.infer<typeof RotationResultSchema>;
-
-const SuspensionResultSchema = z.object({
-    signed_out: z.boolean(),
-    step_closed: z.boolean(),
-    checklist_closed: z.boolean(),
-});
-export type SuspensionResult = z.infer<typeof SuspensionResultSchema>;
 
 export interface NewAccess {
     name: string;
@@ -168,12 +175,6 @@ export const accessesApi = {
             step_id: stepId,
         });
         return validate(RotationResultSchema, res.data, 'accesses rotate');
-    },
-
-    /** «Призупинити автоматично»: the leaver's own Workspace account, never deleted. */
-    suspend: async (stepId: number): Promise<SuspensionResult> => {
-        const res = await api.post<Envelope>(`/api/v1/accesses/steps/${stepId}/suspend`);
-        return validate(SuspensionResultSchema, res.data, 'accesses suspend');
     },
 
     addHolder: async (accessId: number, workerId: number): Promise<number> => {

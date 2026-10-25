@@ -3,11 +3,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import {
     accessesApi,
+    type GoogleAccount,
     type OffboardingChecklist,
     type OffboardingStep,
     type RotationResult,
     type StepResult,
-    type SuspensionResult,
 } from '@/api/accesses.api';
 import { accessKeys } from '@/api/queryKeys';
 import { Badge, Button, Input, Modal, useToast } from '@/components/ui';
@@ -27,15 +27,49 @@ import { day, stamp } from '@/features/staff/offboardingDates';
  * not a dialog, because the reason is the one field and the step stays in view.
  *
  * «И-5c»: where the server offers `auto` (the Workspace key is in place and the
- * reader holds MANAGE_ACCESSES), a third button lets Google close the step — a
- * shared mailbox gets a new password, the leaver's own account is suspended.
- * Both cannot be taken back from here, so both open a dialog that says what
- * will happen. The new password is shown in that dialog once: it lives in this
- * component's state only, the dialog cannot be dismissed by a stray click
+ * reader holds MANAGE_ACCESSES), a third button lets Google close a shared
+ * mailbox's step with a new password. It cannot be taken back from here, so it
+ * opens a dialog that says what will happen. The new password is shown in that
+ * dialog once: it lives in this component's state only, the dialog cannot be
+ * dismissed by a stray click
  * while it is on screen, and the checklists are re-read only after it closes —
  * the registry's card lists open checklists only, and re-reading earlier would
  * unmount the row together with the one copy of the password.
+ *
+ * «И-5c-fix»: the leaver's own Google account is a hand step. Its row says the
+ * address, who last changed it on the person's card and when — the person
+ * edits it in «Мій профіль», so that line is what the director checks before
+ * suspending anything — and links to the admin console's search for it. The
+ * director suspends the account there and presses «Виконано» like any manual
+ * step; no button here acts on it.
  */
+
+/** The hand step's three facts, drawn under an open «Призупинити акаунт Google» step. */
+function GoogleAccountFacts({ account }: { account: GoogleAccount }) {
+    return (
+        <div className="mt-1 flex flex-col gap-0.5 text-xs text-ink-muted">
+            <p className="m-0">
+                Адреса: <span className="break-all text-ink">{account.address}</span>
+            </p>
+            <p className="m-0 tabular-nums">
+                {account.changed_by
+                    ? `Адресу в картці востаннє змінив(ла) ${account.changed_by} ${stamp(account.changed_at)}`
+                    : 'Змін цієї адреси в журналі немає'}
+            </p>
+            <p className="m-0">
+                <a
+                    href={account.console_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-accent-text underline"
+                >
+                    Знайти акаунт у консолі Google
+                </a>{' '}
+                — відкрийте його, натисніть «Призупинити», потім тут «Виконано»
+            </p>
+        </div>
+    );
+}
 
 function stepLine(step: OffboardingStep): string {
     if (step.status === 'open') {
@@ -106,6 +140,9 @@ function StepRow({
                         {step.title}
                     </p>
                     <p className="m-0 text-xs text-ink-muted tabular-nums">{stepLine(step)}</p>
+                    {step.status === 'open' && step.google_account && (
+                        <GoogleAccountFacts account={step.google_account} />
+                    )}
                 </div>
                 {step.overdue && (
                     <Badge tone="danger" size="sm">
@@ -120,9 +157,7 @@ function StepRow({
                                 disabled={busy}
                                 onClick={() => onAuto({ step, person })}
                             >
-                                {step.auto === 'rotate'
-                                    ? 'Змінити автоматично'
-                                    : 'Призупинити автоматично'}
+                                Змінити автоматично
                             </Button>
                         )}
                         <Button
@@ -302,65 +337,6 @@ function RotateDialog({ target, onClose }: { target: AutoTarget; onClose: () => 
     );
 }
 
-function SuspendDialog({ target, onClose }: { target: AutoTarget; onClose: () => void }) {
-    const { step } = target;
-    const queryClient = useQueryClient();
-    const toast = useToast();
-    const [answer, setAnswer] = useState<SuspensionResult | null>(null);
-    const suspend = useMutation({
-        mutationFn: () => accessesApi.suspend(step.id),
-        onSuccess: (result) => {
-            void queryClient.invalidateQueries({ queryKey: accessKeys.all });
-            if (result.checklist_closed) {
-                toast.info(
-                    `Список офбордингу «${target.person}» закрито: відкритих кроків не лишилося`,
-                );
-            }
-            // A closed step is the visible result; a half-done one stays on screen to say so.
-            if (result.step_closed) onClose();
-            else setAnswer(result);
-        },
-    });
-
-    return (
-        <Modal
-            isOpen
-            onClose={suspend.isPending ? () => undefined : onClose}
-            dismissible={!suspend.isPending}
-            title={`Призупинити акаунт: ${step.account ?? ''}`}
-            description="Google призупинить акаунт і вийде з нього на всіх пристроях. Акаунт не видаляється: якщо людина повернеться, його вмикають у консолі адміністратора Google — сайт сам цього не робить."
-            footer={
-                answer ? (
-                    <Button onClick={onClose}>Закрити</Button>
-                ) : (
-                    <>
-                        <Button variant="ghost" onClick={onClose} disabled={suspend.isPending}>
-                            Скасувати
-                        </Button>
-                        <Button
-                            variant="danger"
-                            isLoading={suspend.isPending}
-                            onClick={() => suspend.mutate()}
-                        >
-                            Призупинити акаунт
-                        </Button>
-                    </>
-                )
-            }
-        >
-            {answer ? (
-                <p className="m-0 text-sm text-ink">
-                    Акаунт призупинено, але Google не вийшов з нього на пристроях. Крок лишається
-                    відкритим: вийдіть з усіх пристроїв у консолі адміністратора Google і натисніть
-                    «Виконано».
-                </p>
-            ) : (
-                <ErrorText error={suspend.error} />
-            )}
-        </Modal>
-    );
-}
-
 function ErrorText({ error }: { error: Error | null }) {
     if (!error) return null;
     return (
@@ -392,7 +368,6 @@ export default function OffboardingSteps({ checklists, showPerson }: Offboarding
     return (
         <div className="flex flex-col gap-4">
             {auto?.step.auto === 'rotate' && <RotateDialog target={auto} onClose={closeAuto} />}
-            {auto?.step.auto === 'suspend' && <SuspendDialog target={auto} onClose={closeAuto} />}
             {checklists.map((list) => (
                 <section
                     key={list.id}
