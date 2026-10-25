@@ -19,7 +19,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
 
 const UNIT = shelfUnit();
 
-function renderShelf(canManage = true, units: DefectShelfUnit[] = [UNIT]) {
+function renderShelf(canCorrect = true, units: DefectShelfUnit[] = [UNIT]) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -30,7 +30,7 @@ function renderShelf(canManage = true, units: DefectShelfUnit[] = [UNIT]) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<DefectShelfCard units={units} canManage={canManage} />, { wrapper });
+    return render(<DefectShelfCard units={units} canCorrect={canCorrect} />, { wrapper });
 }
 
 beforeEach(() => {
@@ -93,7 +93,7 @@ describe('DefectShelfCard', () => {
         ).toBeInTheDocument();
     });
 
-    it('draws no exits for a viewer without manage_production', () => {
+    it('draws no exits for a viewer without correct_production («КЯ-4»)', () => {
         renderShelf(false);
 
         expect(screen.getByText(UNIT.serial)).toBeInTheDocument();

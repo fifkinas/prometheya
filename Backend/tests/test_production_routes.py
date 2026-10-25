@@ -4,8 +4,11 @@ panel's settings and tables, and when the station channels are signalled.
 
 The STATION gate is the tablet's: the factory LAN and a kiosk cookie that still
 authorises, with three different sentences because the three repairs differ.
-The panel's routes are permissions; a senior is a line worker here and holds
-neither (test_permissions.py pins why).
+The panel's routes are permissions. The tables, their QR sheets and the
+current article are MANAGE_PRODUCTION, which a senior never holds; the
+corrections of the book — the defect shelf's three acts and
+«Зарахувати іншому» — are CORRECT_PRODUCTION since «КЯ-4» (25.10.2026),
+which he does (test_permissions.py pins why).
 """
 
 import uuid
@@ -55,18 +58,29 @@ STATION_ROUTES = [
     ("POST", "/defect", {"serial": "0000000000", "workplace_code": "any_table"}),
 ]
 
-PANEL_ROUTES = [
+# VIEW_PRODUCTION: the floor's read, which a senior holds since «КЯ-4».
+READ_ROUTES = [
     ("GET", "/workplaces", None),
+    ("GET", "/settings", None),
+]
+MANAGE_ROUTES = [
     ("POST", "/workplaces", {"code": "x", "station_kind": None, "label_uk": "x"}),
     ("PUT", "/workplaces/1", {"label_uk": "x"}),
     ("GET", "/workplaces/qr-sheet.png", None),
     ("GET", "/workplaces/1/qr.png", None),
-    ("GET", "/settings", None),
     ("PUT", "/current-battery", {"battery_id": None}),
+]
+# «КЯ-4»: moved off MANAGE_PRODUCTION onto CORRECT_PRODUCTION, plus the three
+# routes the corrections draw from.
+CORRECTION_ROUTES = [
     ("POST", "/units/0000000000/defect", {}),
     ("POST", "/units/0000000000/rework", None),
     ("POST", "/units/0000000000/scrap", None),
+    ("GET", "/defect-options", None),
+    ("GET", "/creditable", None),
+    ("POST", "/events/0/recredit", {"worker_id": 0, "reason": "не той стіл"}),
 ]
+PANEL_ROUTES = READ_ROUTES + MANAGE_ROUTES + CORRECTION_ROUTES
 
 
 class Signals:
@@ -287,19 +301,40 @@ async def test_the_panel_routes_need_a_session(client, method, path, body):
     assert resp.status_code == 401
 
 
-@pytest.mark.parametrize("role", ["senior", "worker"])
-async def test_a_senior_and_a_line_worker_hold_neither_right(make_worker, role):
-    person = await make_worker(role)
-
-    held = permissions_for(person)
+async def test_a_line_worker_holds_none_of_the_three_rights(make_worker):
+    held = permissions_for(await make_worker("worker"))
 
     assert Permission.VIEW_PRODUCTION not in held
     assert Permission.MANAGE_PRODUCTION not in held
+    assert Permission.CORRECT_PRODUCTION not in held
+
+
+async def test_a_senior_corrects_the_book_and_does_not_manage_the_tables(make_worker):
+    held = permissions_for(await make_worker("senior"))
+
+    assert Permission.VIEW_PRODUCTION in held
+    assert Permission.CORRECT_PRODUCTION in held
+    assert Permission.MANAGE_PRODUCTION not in held
+
+
+@pytest.mark.parametrize(("method", "path", "body"), READ_ROUTES)
+async def test_the_read_routes_refuse_a_line_worker_and_let_a_senior_read(
+    client, make_worker, auth_cookie, method, path, body
+):
+    refused = await client.request(
+        method, API + path, json=body, headers=auth_cookie(await make_worker("worker"))
+    )
+    read = await client.request(
+        method, API + path, json=body, headers=auth_cookie(await make_worker("senior"))
+    )
+
+    assert refused.status_code == 403, refused.text
+    assert read.status_code == 200, read.text
 
 
 @pytest.mark.parametrize("role", ["senior", "worker"])
-@pytest.mark.parametrize(("method", "path", "body"), PANEL_ROUTES)
-async def test_the_panel_routes_refuse_a_senior_and_a_line_worker(
+@pytest.mark.parametrize(("method", "path", "body"), MANAGE_ROUTES)
+async def test_the_manage_routes_refuse_a_senior_and_a_line_worker(
     client, make_worker, auth_cookie, role, method, path, body
 ):
     person = await make_worker(role)
@@ -307,6 +342,31 @@ async def test_the_panel_routes_refuse_a_senior_and_a_line_worker(
     resp = await client.request(method, API + path, json=body, headers=auth_cookie(person))
 
     assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.parametrize("role", ["worker", "hr"])
+@pytest.mark.parametrize(("method", "path", "body"), CORRECTION_ROUTES)
+async def test_the_correction_routes_refuse_a_line_worker_and_hr(
+    client, make_worker, auth_cookie, role, method, path, body
+):
+    person = await make_worker(role)
+
+    resp = await client.request(method, API + path, json=body, headers=auth_cookie(person))
+
+    assert resp.status_code == 403, resp.text
+
+
+@pytest.mark.parametrize(("method", "path", "body"), CORRECTION_ROUTES)
+async def test_the_correction_routes_let_a_senior_through_the_door(
+    client, make_worker, auth_cookie, method, path, body
+):
+    """Past the gate the route answers on its own terms: an unknown serial or scan is
+    a 404, a person nobody can be credited to a 400 — never a 401 or a 403."""
+    senior = await make_worker("senior")
+
+    resp = await client.request(method, API + path, json=body, headers=auth_cookie(senior))
+
+    assert resp.status_code not in (401, 403), resp.text
 
 
 async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_cookie):

@@ -33,8 +33,14 @@ import WorkplacesCard from './WorkplacesCard';
 interface ProductionPanelProps {
     /** The day the whole screen is showing — «Дані за день» above the tabs. */
     attDate: string;
-    /** manage_production — the defect shelf's exits and the «Столи» tab. */
+    /** manage_production — the «Столи» tab and the bin. */
     canManage: boolean;
+    /**
+     * correct_production («КЯ-4», 25.10.2026) — the defect shelf's exits and
+     * the corrections on «Знайти виріб». Its own right: «Старший» holds it
+     * and not `canManage`. Optional, false, for a caller older than the right.
+     */
+    canCorrect?: boolean;
     /**
      * «Схема залу» («Я»): opens «Розподіл» in its «Схема» mode in place, the
      * way the panel switches sections. Given only to whoever may open
@@ -86,6 +92,7 @@ function isEmptyDay(d: ProductionDashboard): boolean {
 export default function ProductionPanel({
     attDate,
     canManage,
+    canCorrect = false,
     canErase,
     onOpenScheme,
 }: ProductionPanelProps) {
@@ -201,7 +208,7 @@ export default function ProductionPanel({
                 {/* Outside the board's own states: a pack can be looked up while
                     the board is still loading or has failed («О-8», «П-2»). */}
                 <div className="mb-6">
-                    <FindUnitCard />
+                    <FindUnitCard canCorrect={canCorrect} />
                 </div>
                 {dashboardBody((d) => (
                     <div className="flex flex-col gap-6">
@@ -209,7 +216,7 @@ export default function ProductionPanel({
                         <TempoByArticleCard rows={d.tempo_by_article ?? []} />
                         <div className="grid gap-6 lg:grid-cols-2">
                             <ReadyTodayCard rows={d.ready_today} />
-                            <DefectShelfCard units={d.defect_shelf} canManage={canManage} />
+                            <DefectShelfCard units={d.defect_shelf} canCorrect={canCorrect} />
                         </div>
                     </div>
                 ))}

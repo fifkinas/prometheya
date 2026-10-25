@@ -48,6 +48,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from core import tempo
+from core.credit import CreditLine, PackEvent, charged_scan
 from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
@@ -61,13 +62,14 @@ from database.models import (
     ProductionSettings,
     Shift,
     StageEvent,
+    StageEventCorrection,
     Worker,
     WorkerPhoto,
     WorkLog,
     Workplace,
     WorkplaceBinding,
 )
-from services import norms_service
+from services import credit_reads, norms_service
 from services.norms_service import (
     BOOK_STAGE_TASK,
     BOOK_TASKS,
@@ -109,6 +111,9 @@ WIP_STAGES: tuple[str, ...] = (
     "ready",
     "defect",
 )
+
+# The tasks a person's credited day is told in («КЯ-3»), the line's order.
+CREDIT_TASKS: tuple[str, ...] = ("assembly", "welding", "soldering", "testing")
 
 # The name a reconciliation row carries once SET NULL has erased whose it was.
 DELETED_CARD = "картку видалено"
@@ -287,9 +292,12 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
     is not one, see the module docstring), plus — on today's board only —
     everybody holding a table now; `workplace_code` is that open binding, and
     a past day has none (a binding is a present-tense fact). Counts are every
-    scan of the four stages, every pass: they are what the person scanned. `norm` is `norms_service.day_percent`, the whole
-    day across BOTH tasks, pass 1 only — the pay rule, not the scan count, so
-    a rework weld shows in `counts.welded` and not in the bar.
+    scan of the four stages, every pass: they are what the person scanned.
+    `credit` is what the day is worth to them («КЯ-3», `core/credit.py`):
+    first scans and redos, less the defects of theirs found on the day, per
+    task — so a pass-through weld shows in `counts.welded` and not in
+    `credit.welding`. `norm` is `norms_service.day_percent` over that net
+    count, the whole day across every task.
     """
     start, end = day_bounds(day)
     is_today = day == today_kyiv()
@@ -346,6 +354,7 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
             made_counts[int(defect["made_by_id"])] += 1
 
     tempo_of, tempo_by_article = await _tempo(db, start, end)
+    lines = await credit_reads.window_lines(db, start, end)
 
     # How long the oldest pack has stood on each rack («П-2»). A fact about
     # NOW, like the counts beside it, whatever day the board is opened on.
@@ -362,7 +371,7 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
         "wip": sorted(wip.values(), key=lambda r: (r["battery_name"], r["battery_id"])),
         "ready_today": ready_today,
         "defect_shelf": await _defect_shelf(db),
-        "people": await _people(db, day, start, end, is_today, made_counts, tempo_of),
+        "people": await _people(db, day, start, end, is_today, made_counts, tempo_of, lines),
         "unattributed": unattributed,
         "defects_unattributed": defects_unattributed,
         "tempo_by_article": tempo_by_article,
@@ -459,6 +468,23 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
     return shelf
 
 
+def _empty_credit() -> dict[str, int]:
+    return {**dict.fromkeys(CREDIT_TASKS, 0), "redos": 0, "debits": 0}
+
+
+def _credit_of(lines: list[CreditLine]) -> dict[int, dict[str, int]]:
+    """worker → the net count per task, and how many redos and debits went into it."""
+    out: dict[int, dict[str, int]] = defaultdict(_empty_credit)
+    for line in lines:
+        row = out[line.worker_id]
+        row[line.task] += line.delta
+        if line.kind == "redo":
+            row["redos"] += 1
+        elif line.kind == "debit":
+            row["debits"] += 1
+    return out
+
+
 async def _people(
     db: AsyncSession,
     day: date,
@@ -467,9 +493,13 @@ async def _people(
     is_today: bool,
     made_counts: dict[int, int] | None = None,
     tempo_of: dict[int, dict[str, Any]] | None = None,
+    lines: list[CreditLine] | None = None,
 ) -> list[dict[str, Any]]:
     defects_of = made_counts or {}
     tempos = tempo_of or {}
+    if lines is None:
+        lines = await credit_reads.window_lines(db, start, end)
+    credit_of = _credit_of(lines)
     counts: dict[int, dict[str, int]] = defaultdict(_event_counts)
     last_scan: dict[int, datetime] = {}
     for worker_id, stage, count, latest in (
@@ -511,8 +541,8 @@ async def _people(
             tables[worker_id] = code
 
     # A person whose defect was found today is on today's board even with no
-    # scan of their own on it: that defect is theirs to see.
-    ids = sorted(set(counts) | set(tables) | set(defects_of))
+    # scan of their own on it: that defect is theirs to see — and so is its −1.
+    ids = sorted(set(counts) | set(tables) | set(defects_of) | set(credit_of))
     if not ids:
         return []
 
@@ -528,12 +558,15 @@ async def _people(
         workers[worker.id] = worker
         photos[worker.id] = version
 
-    norms = await norms_service.day_norms(db, day, list(workers), now_kyiv())
+    norms = await norms_service.day_norms(db, day, list(workers), now_kyiv(), lines)
     ranks = await spec_priority_map(db)
     people: list[dict[str, Any]] = []
     # «Посада → прізвище → id» (invariant 28): output never enters the order.
     for worker in sorted(workers.values(), key=lambda w: worker_sort_key(ranks, w)):
         percent, without_norm = day_percent(norms[worker.id])
+        # The board is a shared screen and draws no hryvnia (`clockLines(_, false)`);
+        # since «КЯ-4» a senior reads it too, so the premium is not sent at all.
+        clock = norms[worker.id]["clock"]
         people.append(
             {
                 "worker_id": worker.id,
@@ -542,6 +575,9 @@ async def _people(
                 "photo_version": photos.get(worker.id),
                 "workplace_code": tables.get(worker.id),
                 "counts": counts.get(worker.id, _event_counts()),
+                # «КЯ-3»: what the day is worth to the person — first scans and
+                # redos, less the defects of theirs found on it.
+                "credit": credit_of.get(worker.id, _empty_credit()),
                 "defects_made": defects_of.get(worker.id, 0),
                 "tempo": tempos.get(worker.id),
                 "last_scan_at": _iso(last_scan.get(worker.id)),
@@ -549,7 +585,7 @@ async def _people(
                 "norm": {
                     "percent": percent,
                     "without_norm": without_norm,
-                    "clock": norms[worker.id]["clock"],
+                    "clock": norms_service.clock_without_money(clock) if clock else None,
                 },
             }
         )
@@ -1717,6 +1753,11 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
     Raises ValueError with the sentence for a serial that is not ten digits or
     that nobody ever printed. An erased label answers with its tombstone: the
     row is gone, the fact that it existed is not («П-8»).
+
+    Each event carries its `id` — what «Зарахувати іншому» names («КЯ-4») —
+    and its `corrections`, oldest first: who it was credited to before, who
+    since, by whom, when and why. `worker_name` is the person it counts for
+    now.
     """
     serial = serial.strip()
     if not SERIAL_RE.fullmatch(serial):
@@ -1757,6 +1798,25 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
             await db.execute(select(Worker.full_name).where(Worker.id == row.created_by_id))
         ).scalar_one_or_none()
 
+    corrections: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for correction in (
+        await db.execute(
+            select(StageEventCorrection)
+            .join(StageEvent, StageEvent.id == StageEventCorrection.event_id)
+            .where(StageEvent.unit_id == row.id)
+            .order_by(StageEventCorrection.corrected_at, StageEventCorrection.id)
+        )
+    ).scalars():
+        corrections[correction.event_id].append(
+            {
+                "from_worker_name": correction.from_worker_name,
+                "to_worker_name": correction.to_worker_name,
+                "reason": correction.reason,
+                "corrected_at": _iso(correction.corrected_at),
+                "corrected_by_name": correction.corrected_by_name,
+            }
+        )
+
     events: list[dict[str, Any]] = []
     previous: datetime = row.created_at
     for event, full_name, code, label in (
@@ -1770,6 +1830,7 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
     ).all():
         events.append(
             {
+                "id": event.id,
                 "stage": event.stage,
                 "pass_no": event.pass_no,
                 "worker_name": full_name,
@@ -1781,6 +1842,7 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
                 "defect_reason": event.defect_reason,
                 "defect_stage": event.defect_stage,
                 "delta_seconds": max(0, int((event.scanned_at - previous).total_seconds())),
+                "corrections": corrections.get(event.id, []),
             }
         )
         previous = event.scanned_at
@@ -1826,14 +1888,17 @@ async def _producers(
     keys = list(dict.fromkeys(wanted))
     if not keys:
         return {}
-    events: dict[int, list[tuple[str, int, int | None, str | None]]] = defaultdict(list)
-    for unit_id, stage, pass_no, worker_id, full_name in (
+    events: dict[int, list[PackEvent]] = defaultdict(list)
+    names: dict[int, str | None] = {}
+    for event_id, unit_id, stage, pass_no, worker_id, scanned_at, full_name in (
         await db.execute(
             select(
+                StageEvent.id,
                 StageEvent.unit_id,
                 StageEvent.stage,
                 StageEvent.pass_no,
                 StageEvent.worker_id,
+                StageEvent.scanned_at,
                 Worker.full_name,
             )
             .outerjoin(Worker, Worker.id == StageEvent.worker_id)
@@ -1844,20 +1909,28 @@ async def _producers(
             .order_by(StageEvent.unit_id, StageEvent.scanned_at, StageEvent.id)
         )
     ).all():
-        events[int(unit_id)].append((stage, int(pass_no), worker_id, full_name))
+        # The rule reads the steps only; the battery is not its business here.
+        events[int(unit_id)].append(
+            PackEvent(
+                event_id=int(event_id),
+                unit_id=int(unit_id),
+                battery_id=0,
+                stage=stage,
+                pass_no=int(pass_no),
+                worker_id=worker_id,
+                specialization_code=None,
+                scanned_at=scanned_at,
+            )
+        )
+        names[int(event_id)] = full_name
 
     found: dict[ProducerKey, tuple[int | None, str | None]] = {}
     for unit_id, pass_no, stage in keys:
-        person: tuple[int | None, str | None] = (None, None)
-        for event_stage, event_pass, worker_id, full_name in events.get(unit_id, []):
-            if event_stage != stage:
-                continue
-            if stage == "assembled":
-                if event_pass <= pass_no:
-                    person = (worker_id, full_name)
-            elif event_pass == pass_no:
-                person = (worker_id, full_name)
-        found[(unit_id, pass_no, stage)] = person
+        # One rule for whose a defect is, shared with the net count («КЯ-3»).
+        maker = charged_scan(events.get(unit_id, []), pass_no, stage)
+        found[(unit_id, pass_no, stage)] = (
+            (None, None) if maker is None else (maker.worker_id, names.get(maker.event_id))
+        )
     return found
 
 

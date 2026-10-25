@@ -3962,7 +3962,13 @@ class StageEvent(Base):
     object, and deleting the object may not erase it. One exception, «П-8»
     (20.09.2026): a label erased for good takes its `reprint` rows with it,
     because a reprint is a fact about paper and the paper is being thrown
-    away. The count survives on `erased_labels.reprints`; no scan ever does. `specialization_code` is
+    away. The count survives on `erased_labels.reprints`; no scan ever does.
+    One column moves after the fact, by hand and on the record:
+    «Зарахувати іншому» («КЯ-4», 25.10.2026) repoints `worker_id` and
+    `specialization_code` at the person who actually did the work, and writes
+    what they said before into `stage_event_corrections` in the same
+    transaction. The row is never deleted and its time, stage and table never
+    change. `specialization_code` is
     copied at scan time and is not a key: `battery_role_bonuses` is priced per
     post, and a promotion next month must not reprice last month's scans (the
     `work_logs.defect_reason` precedent). `worker_id` is NULL when nobody was
@@ -4039,6 +4045,71 @@ class StageEvent(Base):
             unique=True,
             postgresql_where=sa_text("stage IN ('assembled', 'welded', 'soldered')"),
         ),
+    )
+
+
+class StageEventCorrection(Base):
+    """One scan credited to somebody else by hand («КЯ-4», «Зарахувати іншому», 25.10.2026).
+
+    The owner (25.10.2026): whoever is «груп лидер, управляющий и выше» may
+    put the book right when the scan landed on the wrong person — a pack
+    scanned at a table somebody else was still bound to, a redo done by a man
+    who was not signed in. The event's own `worker_id` is repointed (that is
+    what every reader counts); this row keeps what it said before, who changed
+    it, when and why, so the change can be read back and argued with.
+
+    `event_id` is RESTRICT: a correction is evidence about a scan, and the
+    scan may not disappear from under it. The three people are SET NULL with a
+    text copy of each name, the `work_logs.defect_reason` rule — a card deleted
+    next year must not rewrite who was credited in October.
+    `to_specialization_code` is the new person's post at the moment of the
+    correction: the premium is priced by the post the work is credited under.
+    A reason is required and is at least five characters
+    (`ck_stage_event_corrections_reason`), because «.» explains nothing.
+    """
+
+    __tablename__ = "stage_event_corrections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("stage_events.id", name="fk_stage_event_corrections_event", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    from_worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "workers.id", name="fk_stage_event_corrections_from_worker", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    from_worker_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    to_worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_stage_event_corrections_to_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    to_worker_name: Mapped[str] = mapped_column(String, nullable=False)
+    from_specialization_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    to_specialization_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    corrected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    corrected_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "workers.id", name="fk_stage_event_corrections_corrected_by", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    corrected_by_name: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(btrim(reason)) >= 5", name="ck_stage_event_corrections_reason"
+        ),
+        Index("ix_stage_event_corrections_event", "event_id"),
     )
 
 

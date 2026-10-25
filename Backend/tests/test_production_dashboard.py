@@ -2,8 +2,9 @@
 
 The board counts units by where they stand now and events by the chosen Kyiv
 day; the two per-person reads sit behind VIEW_ALL_LOGS and the board behind
-VIEW_PRODUCTION, and a senior holds neither. Events land on a fixed past day
-unless the subject is «today».
+VIEW_PRODUCTION. A senior holds the board's right since «КЯ-4» (25.10.2026,
+the one section he corrects the book in) and still not the per-person one.
+Events land on a fixed past day unless the subject is «today».
 """
 
 import uuid
@@ -77,9 +78,14 @@ async def read(client, headers, path: str, day: date | None = DAY):
     return await client.get(f"{BASE}{path}{query}", headers=headers)
 
 
-async def test_a_senior_is_refused_every_read_here(client, make_worker, auth_cookie):
+async def test_a_senior_reads_the_board_and_not_a_named_persons_day(
+    client, make_worker, auth_cookie
+):
     senior = await make_worker(role="senior")
-    for path in ("/dashboard", "/reconcile", f"/worker/{senior.id}", f"/norms/{senior.id}"):
+    for path in ("/dashboard", "/reconcile"):
+        resp = await read(client, auth_cookie(senior), path)
+        assert resp.status_code == 200, path
+    for path in (f"/worker/{senior.id}", f"/norms/{senior.id}"):
         resp = await read(client, auth_cookie(senior), path)
         assert resp.status_code == 403, path
 
@@ -171,16 +177,21 @@ async def test_ready_today_and_unattributed_read_the_chosen_day(
 async def test_a_person_carries_counts_the_whole_day_norm_and_the_last_scan(
     client, make_worker, auth_cookie, make_card, make_unit, make_event
 ):
-    """Counts are every pass; the bar is pass 1 across both tasks — 2/4 + 1/2 is 100 %."""
-    worker = await make_worker()
+    """Counts are every pass; the bar is the net credit across both tasks — 2/4 + 1/2 is 100 %.
+
+    The pass-2 weld is a pass-through («КЯ-3»): its pack was welded on pass 1
+    by somebody else the day before and no defect named welding, so it shows
+    in `counts.welded` and is worth nothing.
+    """
+    worker, earlier = await make_worker(), await make_worker()
     weld_card = await make_card(norm_weld=4)
     solder_card = await make_card(norm=2)
     for minute in (0, 1):
         await make_event(await make_unit(weld_card, "welded"), "welded", worker, at(minute))
     await make_event(await make_unit(solder_card, "soldered"), "soldered", worker, at(30))
-    await make_event(
-        await make_unit(weld_card, "welded", rework_pass=2), "welded", worker, at(40), pass_no=2
-    )
+    reworked = await make_unit(weld_card, "welded", rework_pass=2)
+    await make_event(reworked, "welded", earlier, at(0, DAY - timedelta(days=1)))
+    await make_event(reworked, "welded", worker, at(40), pass_no=2)
 
     data = (
         await read(client, auth_cookie(await make_worker(role="sub_admin")), "/dashboard")
@@ -203,10 +214,15 @@ async def test_a_person_carries_counts_the_whole_day_norm_and_the_last_scan(
         "percent": 100.0,
         "without_norm": 0,
     }
+    assert person["credit"]["welding"] == 2
+    assert person["credit"]["soldering"] == 1
     # «У-5»: the clock rides the row and follows the last counted unit — the
     # solder at minute 30 (the pass-2 weld is not counted): one of two is left.
     assert person["norm"]["clock"]["task"] == "soldering"
     assert person["norm"]["clock"]["packs_left"] == 1
+    # A shared screen draws no hryvnia, and a senior reads the board since «КЯ-4».
+    assert "bonus_kopecks" not in person["norm"]["clock"]
+    assert "rate_missing" not in person["norm"]["clock"]
     assert datetime.fromisoformat(person["last_scan_at"]) == at(40)
 
 

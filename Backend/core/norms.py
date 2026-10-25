@@ -151,7 +151,9 @@ class UnitTick:
     norm: int | None
 
 
-def over_norm_units(units: Sequence[UnitTick], threshold: int) -> list[UnitTick]:
+def over_norm_units(
+    units: Sequence[UnitTick], threshold: int, debits: Sequence[UnitTick] = ()
+) -> list[UnitTick]:
     """The units made after the running percentage passed `threshold`, in scan order.
 
     Units without a norm add nothing and are never over. Units scanned at the
@@ -159,9 +161,19 @@ def over_norm_units(units: Sequence[UnitTick], threshold: int) -> list[UnitTick]
     that order decides which article's unit, and so which rate, lands in the
     tail — the caller hands them over in a deterministic order (scan time,
     then event id).
+
+    `debits` are the day's defects charged to the person («КЯ-3»,
+    `core/credit.py`), each taken off its own article's share before the walk
+    starts: the premium tail is what stands above the threshold once the
+    faulty packs are out, so a day's premium follows its net count, and the
+    walk never pays a unit the same day took back.
     """
     limit = Fraction(threshold)
     running = Fraction(0)
+    for debit in debits:
+        debit_norm = _usable(debit.norm)
+        if debit_norm is not None:
+            running -= Fraction(100, debit_norm)
     over: list[UnitTick] = []
     for unit in sorted(units, key=lambda tick: tick.scanned_at):
         norm = _usable(unit.norm)
@@ -266,7 +278,10 @@ def _segments(ordered: Sequence[ClockScan]) -> list[ClockSegment]:
 
 
 def norm_clock(
-    scans: Sequence[ClockScan], median_seconds: float | None, threshold: int
+    scans: Sequence[ClockScan],
+    median_seconds: float | None,
+    threshold: int,
+    debits: Sequence[ClockScan] = (),
 ) -> NormClock | None:
     """«Сколько ещё до нормы» for the task the person is on now («У-5», 02.10.2026).
 
@@ -283,6 +298,11 @@ def norm_clock(
     first one the premium walk counts (strictly above the threshold, as
     `over_norm_units` decides it). Nothing here is money: the caller attaches
     the premium the task block already priced.
+
+    `debits` («КЯ-3») are the day's defects charged to the person; those of
+    the task in hand come off `done`, so the clock counts down from the net
+    day the percentage reads. They draw no segment — a segment is time spent
+    at the table, and a debit is not.
     """
     if not scans:
         return None
@@ -296,6 +316,12 @@ def norm_clock(
         norm = clock_norm(task, scan.norm)
         if norm is not None:
             done += Fraction(1, norm)
+    for debit in debits:
+        if debit.task != task:
+            continue
+        norm = clock_norm(task, debit.norm)
+        if norm is not None:
+            done -= Fraction(1, norm)
     norm = clock_norm(task, current.norm)
     packs_left: int | None = None
     seconds_left: int | None = None

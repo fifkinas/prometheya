@@ -216,7 +216,7 @@ describe('ControlPanel with no section open', () => {
         ).toBeInTheDocument();
         // The sections are named, so the person can ask for the one they came
         // for instead of asking why the screen is empty.
-        expect(screen.getByText(/Огляд, Якість, Склад/)).toBeInTheDocument();
+        expect(screen.getByText(/Огляд, Виробництво, Якість, Склад/)).toBeInTheDocument();
         expect(screen.getByText(/Попросіть директора/)).toBeInTheDocument();
     });
 

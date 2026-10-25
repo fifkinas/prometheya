@@ -277,6 +277,15 @@ class Permission(str, Enum):
     # the shift lead's equal-rights rule («Х-1») stops at the map of the
     # plant's keys (`OWNERS_ONLY_PERMISSIONS`).
     MANAGE_ACCESSES = "manage_accesses"
+    # «КЯ-4» (owner, 25.10.2026: whoever is «груп лидер, управляющий и выше»
+    # may change or add): putting the production book right by hand — marking
+    # a pack defective, reopening it for rework, scrapping it, and crediting a
+    # scan to the person who actually did the work («Зарахувати іншому»).
+    # Its own right rather than MANAGE_PRODUCTION, because «Старший» holds
+    # this one and must not hold the tables, the QR sheets and the current
+    # article. Every correction is a journal line and, for a re-credit, a row
+    # in `stage_event_corrections` — the scan itself is never deleted.
+    CORRECT_PRODUCTION = "correct_production"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -334,6 +343,9 @@ PERMISSION_LABELS = {
         "Веде всіх поза ділянками старших: різноробочі, фідери й посади без старшого"
     ),
     Permission.MANAGE_ACCESSES: "Веде реєстр спільних доступів і офбординг",
+    Permission.CORRECT_PRODUCTION: (
+        "Виправляє облік виробництва: брак, переробка, списання, зарахування іншому"
+    ),
 }
 
 
@@ -424,6 +436,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             Permission.VIEW_ALL_LOGS,
             Permission.VIEW_PRODUCTION,
             Permission.MANAGE_PRODUCTION,
+            # «КЯ-4»: the corrections of «Виробництво», beside its two rights.
+            Permission.CORRECT_PRODUCTION,
             Permission.VIEW_WAREHOUSE,
             # Not named by the owner: the write of «Склад», beside its read.
             Permission.MANAGE_WAREHOUSE,
@@ -496,6 +510,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
 PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.VIEW_ALL_LOGS: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.VIEW_PRODUCTION: (Permission.ACCESS_CONTROL_PANEL,),
+    # «КЯ-4»: the buttons are drawn on «Знайти виріб» and the defect shelf.
+    Permission.CORRECT_PRODUCTION: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_PRODUCTION),
     Permission.VIEW_WAREHOUSE: (Permission.ACCESS_CONTROL_PANEL,),
     Permission.MANAGE_WAREHOUSE: (Permission.VIEW_WAREHOUSE,),
     Permission.MANAGE_ORDERS: (Permission.ACCESS_CONTROL_PANEL,),

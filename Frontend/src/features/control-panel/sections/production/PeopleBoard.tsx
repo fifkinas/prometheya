@@ -1,6 +1,7 @@
 import { boardCell, clockLines } from '@/features/production/normClock';
 import type { DashboardPerson, ProductionDashboard } from '@/api/production.api';
 import { Badge } from '@/components/ui';
+import { creditTitle, creditTotal, signed } from '@/features/production/credit';
 import { EVENT_STAGE_LABELS } from '@/features/production/stageLabels';
 import { perPack, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
 import { plural } from '@/lib/plural';
@@ -95,7 +96,7 @@ export default function PeopleBoard({
                 </p>
             ) : (
                 <div className="max-h-[480px] overflow-auto rounded-md border border-line">
-                    <table className="w-full min-w-[800px] border-collapse text-sm">
+                    <table className="w-full min-w-[880px] border-collapse text-sm">
                         <thead className="sticky top-0 z-10 bg-surface-raised">
                             <tr className="text-left text-xs uppercase tracking-wide text-ink-muted">
                                 <th scope="col" className="px-3 py-2 font-semibold">
@@ -110,6 +111,16 @@ export default function PeopleBoard({
                                         {COLUMN_LABELS[stage]}
                                     </th>
                                 ))}
+                                {/* «КЯ-3»: the scans above are what the person
+                                    scanned; this is what the day is worth — a
+                                    pass-through weld is a scan and no credit. */}
+                                <th
+                                    scope="col"
+                                    className="px-3 py-2 text-right font-semibold"
+                                    title="Перші сканування і переробки, мінус брак у роботі цієї людини, знайдений за день"
+                                >
+                                    Зараховано
+                                </th>
                                 <th scope="col" className="px-3 py-2 text-right font-semibold">
                                     Темп
                                 </th>
@@ -169,6 +180,27 @@ export default function PeopleBoard({
                                             </td>
                                         );
                                     })}
+                                    {person.credit ? (
+                                        <td
+                                            className={`tnum px-3 py-2 text-right ${
+                                                creditTotal(person.credit) < 0
+                                                    ? 'font-semibold text-danger'
+                                                    : 'text-ink'
+                                            }`}
+                                            title={creditTitle(person.credit)}
+                                        >
+                                            {creditTotal(person.credit) !== 0 ||
+                                            person.credit.debits > 0 ? (
+                                                signed(creditTotal(person.credit))
+                                            ) : (
+                                                <span className="text-ink-subtle">—</span>
+                                            )}
+                                        </td>
+                                    ) : (
+                                        <td className="px-3 py-2 text-right">
+                                            <span className="text-ink-subtle">—</span>
+                                        </td>
+                                    )}
                                     {/* «П-6»: the median, never a mean — a lunch
                                         moves it by nothing. Under two intervals the
                                         server sends null and the cell says why. */}

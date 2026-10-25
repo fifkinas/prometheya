@@ -241,10 +241,12 @@ async def test_a_run_whose_worker_card_is_gone_is_credited_to_nobody(db, make_ru
 async def test_the_card_needs_view_production_and_answers_today_by_default(
     client, make_worker, auth_cookie
 ):
-    senior = await make_worker(role="senior")
+    # A line worker, not «Старший»: the senior reads the floor since «КЯ-4»
+    # (25.10.2026), VIEW_PRODUCTION in his bundle.
+    line_worker = await make_worker(role="worker")
     foreman = await make_worker(role="sub_admin")
 
-    assert (await client.get(BASE, headers=auth_cookie(senior))).status_code == 403
+    assert (await client.get(BASE, headers=auth_cookie(line_worker))).status_code == 403
 
     resp = await client.get(BASE, headers=auth_cookie(foreman))
 

@@ -416,6 +416,26 @@ export const MyProductionSchema = z.object({
             }),
         )
         .optional(),
+    /**
+     * «КЯ-3»: why the norm's count is not the scan count. Each pack of theirs
+     * found faulty on the day (−1, `at` the finding, `made_at` the scan), and
+     * each pack they redid (+1). The ordinary first scan is the tiles above
+     * and is not listed. Optional for an older server.
+     */
+    credit: z
+        .array(
+            z.object({
+                kind: z.enum(['redo', 'debit']),
+                delta: z.number().int(),
+                task: z.string(),
+                serial: z.string(),
+                battery_name: z.string(),
+                pass_no: z.number().int(),
+                at: z.string(),
+                made_at: z.string().nullable(),
+            }),
+        )
+        .optional(),
     /** The median between their own scans («П-6»); null under two intervals. */
     tempo: TempoSchema.nullable().optional(),
     /**

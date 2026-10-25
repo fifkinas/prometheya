@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, Worker
-from services import norms_service, production_reads, production_service
+from services import credit_reads, norms_service, production_reads, production_service
 
 # What a scan says to the person who made it.
 EVENT_FIELDS = (
@@ -138,8 +138,15 @@ async def own_production(
 
     `at_table` is a session opened at a table by the PIN or the badge («Т-1»):
     the clock comes without its premium, as the station's wall reads it.
+
+    `credit` («КЯ-3») is why the norm's count is not the scan count: each pack
+    of theirs found faulty on the day, −1 and the day it was found, and each
+    pack they redid, +1 (`core/credit.py`). The ordinary first scan is not
+    listed — it is the tiles above.
     """
     day_view = await production_reads.worker_day(db, worker.id, day)
+    bounds = norms_service.day_bounds(day)
+    lines = await credit_reads.window_lines(db, *bounds, [worker.id])
     assert day_view is not None  # noqa: S101 — the caller's own card, just read by the session
     return {
         "date": day.isoformat(),
@@ -148,13 +155,13 @@ async def own_production(
         "labels": day_view["labels"],
         "events": [{field: event[field] for field in EVENT_FIELDS} for event in day_view["events"]],
         "norm": _norm_view(
-            await norms_service.worker_norms(db, worker.id, day, now_kyiv()), at_table
+            (await norms_service.day_norms(db, day, [worker.id], now_kyiv(), lines))[worker.id],
+            at_table,
         ),
+        "credit": await credit_reads.adjustments(db, lines),
         # «П-5»: the defects this person MADE that were found on the day — not
         # the ones they found, which `counts.tested_defect` already carries.
-        "defects_made": await production_reads.defects_made_by(
-            db, worker.id, *norms_service.day_bounds(day)
-        ),
+        "defects_made": await production_reads.defects_made_by(db, worker.id, *bounds),
         # «П-6»: the median between their own scans, or None under two intervals.
         "tempo": day_view["tempo"],
         "latest": await _latest_card(db, day_view["events"]),

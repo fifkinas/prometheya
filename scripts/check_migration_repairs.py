@@ -7572,11 +7572,18 @@ def verify_production_floor(conn: psycopg.Connection) -> None:
         and one(
             "SELECT count(*) FROM role_permissions WHERE permission_code IN "
             "('view_production', 'manage_production') AND role_code IN "
-            "('senior', 'hr', 'worker')"
+            "('hr', 'worker')"
         )
-        == 0,
-        "the four builtin bundles that run the floor hold both rights, and the other "
-        "three builtins hold neither",
+        == 0
+        and one(
+            "SELECT array_agg(permission_code ORDER BY permission_code) FROM role_permissions "
+            "WHERE permission_code IN ('view_production', 'manage_production') "
+            "AND role_code = 'senior'"
+        )
+        == ["view_production"],
+        "the four builtin bundles that run the floor hold both rights, «Старший» holds the "
+        "read alone -- c9e4a7d2f158 («КЯ-4») opens him the one section he corrects in, "
+        "never the right to run it -- and HR and the line worker hold neither",
     )
     check(
         one(
@@ -7584,7 +7591,8 @@ def verify_production_floor(conn: psycopg.Connection) -> None:
             "('view_production', 'manage_production') AND NOT EXISTS ("
             "SELECT 1 FROM roles r WHERE r.code = f.role_code AND ("
             "(r.is_builtin AND r.code IN ('super_admin', 'programmer', 'shift_lead', "
-            "'sub_admin')) OR (r.is_post_base AND (EXISTS (SELECT 1 FROM role_permissions "
+            "'sub_admin')) OR (r.code = 'senior' AND f.permission_code = 'view_production') "
+            "OR (r.is_post_base AND (EXISTS (SELECT 1 FROM role_permissions "
             "a WHERE a.role_code = r.code AND a.permission_code = 'access_control_panel') "
             "OR (EXISTS (SELECT 1 FROM role_permissions s WHERE s.role_code = r.code AND "
             "s.permission_code = 'submit_reports') AND EXISTS (SELECT 1 FROM "
@@ -7593,7 +7601,8 @@ def verify_production_floor(conn: psycopg.Connection) -> None:
         )
         == 0,
         "and nobody holds them for any other reason: these are new rights, so a bundle "
-        "the director invented -- manage_system and all -- was left exactly as found",
+        "the director invented -- manage_system and all -- was left exactly as found. "
+        "The one later grant is «Старший»'s read, which c9e4a7d2f158 seeds by code",
     )
     check(
         one(
@@ -8656,10 +8665,11 @@ def verify_ranks_follow_the_post(conn: psycopg.Connection, log: str) -> None:
     )
     check(
         one("SELECT rank FROM roles WHERE code = 'sub_admin'") == 3
-        and one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin'") == 14,
+        and one("SELECT count(*) FROM role_permissions WHERE role_code = 'sub_admin'") == 15,
         "«Бригадир» itself is untouched -- the group leader was raised beside him, not "
-        "out of him. Fourteen at head: +1 lead_everyone from d4a8f2c6e917, which every "
-        "holder of view_all_logs gains so the foreman's roster still reaches everybody",
+        "out of him. Fifteen at head: +1 lead_everyone from d4a8f2c6e917, which every "
+        "holder of view_all_logs gains so the foreman's roster still reaches everybody, "
+        "+1 correct_production from c9e4a7d2f158 («КЯ-4»), seeded on him by code",
     )
     check(
         one(
@@ -9920,9 +9930,11 @@ def verify_posts_and_sections(conn: psycopg.Connection, log: str) -> None:
         "her bundle names the three sections the owner named, in his order",
     )
     check(
-        one("SELECT control_panel_sections FROM roles WHERE code = 'senior'") == ["main", "audit"],
+        one("SELECT control_panel_sections FROM roles WHERE code = 'senior'")
+        == ["main", "audit", "production"],
         "a list somebody had already typed by hand is left exactly as typed -- the file seeds "
-        "one bundle, it does not rewrite the panel for the rest",
+        "one bundle, it does not rewrite the panel for the rest; c9e4a7d2f158 («КЯ-4») later "
+        "appends «production» and nothing else, the one section the senior corrects in",
     )
     check(
         one("SELECT count(*) FROM roles WHERE cardinality(control_panel_sections) = 0") == 0
@@ -12365,7 +12377,7 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'director'"
         )
-        == 25,
+        == 26,
         "the director's post bundle is a clone of «Директор»: rank 6 and all nineteen "
         "rights, +1 print_for_others from e3a9f6c1b724, whose post arm reaches every "
         "post bundle carrying the trainee series, +2 shop-floor rights from "
@@ -12374,7 +12386,9 @@ def verify(conn: psycopg.Connection) -> None:
         "arms reach every bundle holding manage_system — a post clone of «Директор» "
         "holds it, so both splits follow him onto his own row; +1 lead_everyone from "
         "d4a8f2c6e917 (Batch Х, 07.10.2026), whose holders arm reaches every bundle with "
-        "view_all_logs, the clone included. The clone source is the whole safety "
+        "view_all_logs, the clone included; +1 correct_production from c9e4a7d2f158 "
+        "(«КЯ-4»), whose holders arm reaches every bundle with manage_production. "
+        "The clone source is the whole safety "
         "of this — cut from «Працівник», which is what seed_post_bundle defaults to, "
         "the first ordinary save in his dossier would drop the director to rank 0",
     )
@@ -12388,13 +12402,14 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'shift_supervisor'"
         )
-        == 15,
+        == 16,
         "and the shift's post bundle is a clone of «Керівник зміни»: rank 5 and the "
         "eleven rights of «Операційний день», the shape the owner chose on 05.09.2026, "
         "+1 print_for_others from e3a9f6c1b724 — the same post arm, the same split — "
         "and +2 shop-floor rights from a3f7d1c5e982, whose post arm reaches the clone "
         "through the control panel it holds, +1 lead_everyone from d4a8f2c6e917 through "
-        "the view_all_logs it holds. The director's ten rights of the same file reached the "
+        "the view_all_logs it holds, +1 correct_production from c9e4a7d2f158 through the "
+        "manage_production it holds. The director's ten rights of the same file reached the "
         "builtin «Керівник зміни» by code and not this clone: that arm is guarded on "
         "is_builtin, and a post's own bundle is the director's to tick",
     )
@@ -12494,7 +12509,7 @@ def verify(conn: psycopg.Connection) -> None:
     # a right cannot untick it either, which is how he switches it off.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 31,
+        == 32,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, the "
@@ -12509,7 +12524,9 @@ def verify(conn: psycopg.Connection) -> None:
         "«Програміст» and nowhere else, and the two narrow rights of who leads whom "
         "d4a8f2c6e917 (Batch Х, 07.10.2026) seeds onto every bundle of rank 5 and up, "
         "and the registry of shared accesses e3b7c9d2a614 («И-5b», 23.10.2026) seeds "
-        "onto this bundle and «Програміст» and nowhere else. "
+        "onto this bundle and «Програміст» and nowhere else, and the right to correct the "
+        "production book c9e4a7d2f158 («КЯ-4», 25.10.2026) seeds onto every bundle holding "
+        "manage_production. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )
@@ -13394,9 +13411,9 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 33,
+        == 34,
         "every right «Директор» holds, plus delete_action_logs and "
-        "assign_external_posts — thirty-three since "
+        "assign_external_posts — thirty-four since "
         "e3a9f6c1b724 put print_for_others (+1) and a3f7d1c5e982 the two shop-floor "
         "rights (+2) into both bundles, f1b3c5e7a802 the view-as key (+1), "
         "e4c9a7b2f150 the right to erase a label for good (+1) — those two sit "
@@ -13405,7 +13422,9 @@ def verify(conn: psycopg.Connection) -> None:
         "c6e2a9d4f871 the device page (+1), on the two rank-6 bundles only, and "
         "e5b8c2f7a931 the key to the order partner's post (+1), on this bundle alone, and "
         "d4a8f2c6e917 the two rights of who leads whom (+2), on every bundle of rank 5 and up, "
-        "and e3b7c9d2a614 the registry of shared accesses (+1), on the two rank-6 bundles only",
+        "and e3b7c9d2a614 the registry of shared accesses (+1), on the two rank-6 bundles only, "
+        "and c9e4a7d2f158 the right to correct the production book (+1), on every bundle "
+        "holding manage_production",
     )
     check(
         one(
@@ -14845,7 +14864,7 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
-        == 30,
+        == 31,
         "and it carries the eleven rights of «Операційний день», the shape the owner "
         "picked on 05.09.2026, +1 print_for_others from e3a9f6c1b724 — split off the "
         "view_all_logs it already held, so the shape did not widen — +2 shop-floor "
@@ -14857,7 +14876,8 @@ def verify(conn: psycopg.Connection) -> None:
         "owner answered that only rank 5 and above retire a post or answer a request for "
         "it, and +12 from d4a8f2c6e917 (Batch Х, 07.10.2026): the ten rights «Директор» "
         "held and this bundle lacked, and the two narrow rights of who leads whom "
-        "(lead_everyone, lead_outside_trades). The number is "
+        "(lead_everyone, lead_outside_trades), and +1 correct_production from "
+        "c9e4a7d2f158 («КЯ-4», 25.10.2026), seeded on him by code. The number is "
         "spelled out for the same reason «Директор» has one: a bundle that silently "
         "gains a right during a deploy is the thing this file exists to catch",
     )

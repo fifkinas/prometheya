@@ -5,6 +5,7 @@ import {
     ClipboardList,
     Computer,
     DoorOpen,
+    Factory,
     Headphones,
     History,
     LayoutDashboard,
@@ -36,6 +37,17 @@ import { FULL_AUTHORITY_RANK, SUPERVISOR_RANK } from '@/lib/roles';
 // so reading it back out of ControlPanel would be a cycle.
 export const NAV = [
     { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
+    // «КЯ-4» (25.10.2026): the floor on its own, for whoever reads it without
+    // «Огляд» — «Старший», whose bundle opens this one section to mark a
+    // defect and credit a scan. A holder of view_all_logs reads the same panel
+    // inside «Огляд», so it is not drawn twice.
+    {
+        id: 'production',
+        label: 'Виробництво',
+        icon: Factory,
+        permission: 'view_production',
+        withoutPermission: 'view_all_logs',
+    },
     { id: 'quality', label: 'Якість', icon: AlertTriangle, permission: 'view_all_logs' },
     { id: 'warehouse', label: 'Склад', icon: Package, permission: 'view_warehouse' },
     { id: 'batteries', label: 'Батареї', icon: BatteryCharging, permission: 'view_all_logs' },
@@ -96,8 +108,9 @@ export const sectionLabel = (id: TabId): string =>
  * Does a section open for these rights, this bundle list and this rank?
  *
  * The panel and the dossier ask the same three questions: the section's own
- * right, its id on the bundle's list when the bundle was narrowed («Р-16»),
- * and — for a section behind a rank («И-6e») — the rank. An unknown rank opens
+ * right (and, for «Виробництво», the right that draws it inside «Огляд»
+ * instead, «КЯ-4»), its id on the bundle's list when the bundle was narrowed
+ * («Р-16»), and — for a section behind a rank («И-6e») — the rank. An unknown rank opens
  * no rank-gated section: never listed for somebody it would refuse.
  */
 export const opensSection = (
@@ -107,6 +120,7 @@ export const opensSection = (
     rank?: number,
 ): boolean =>
     (!item.permission || permissions.includes(item.permission)) &&
+    (!item.withoutPermission || !permissions.includes(item.withoutPermission)) &&
     (!allowed || allowed.includes(item.id)) &&
     (item.minRank === undefined || (rank !== undefined && rank >= item.minRank));
 

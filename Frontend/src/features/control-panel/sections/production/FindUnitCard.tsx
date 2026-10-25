@@ -22,8 +22,12 @@ const canScan = () =>
  * Enter itself; on a phone «Сканувати етикетку» reads the label with the
  * camera. Either way the text goes through `readSerial`, and the page never
  * follows what a QR says.
+ *
+ * `canCorrect` (correct_production, «КЯ-4») draws the corrections on the pack
+ * found: «Позначити брак», «На переробку», «Списати» and, on each work scan,
+ * «Зарахувати іншому».
  */
-export default function FindUnitCard() {
+export default function FindUnitCard({ canCorrect = false }: { canCorrect?: boolean }) {
     const [text, setText] = useState('');
     const [serial, setSerial] = useState<string | null>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -107,7 +111,7 @@ export default function FindUnitCard() {
             )}
             {serial && !refusal && (
                 <div className="mt-4">
-                    <UnitTimeline serial={serial} />
+                    <UnitTimeline serial={serial} canCorrect={canCorrect} />
                 </div>
             )}
         </Card>

@@ -1,73 +1,34 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { RotateCcw, ShieldAlert, Trash2 } from 'lucide-react';
 
-import { productionApi, type DefectShelfUnit } from '@/api/production.api';
-import { productionKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
-import { stationErrorText } from '@/features/stations/stationErrors';
+import { type DefectShelfUnit } from '@/api/production.api';
+import { Button, Card, CardHeader } from '@/components/ui';
 import { kyivDayClock } from './kyivClock';
+import { useDefectExit } from './useDefectExit';
 
 interface DefectShelfCardProps {
     units: DefectShelfUnit[];
-    /** manage_production — whether the two ways off the shelf are drawn. */
-    canManage: boolean;
+    /**
+     * correct_production — whether the two ways off the shelf are drawn.
+     * MANAGE_PRODUCTION until «КЯ-4» (25.10.2026); «Старший» holds this one.
+     */
+    canCorrect: boolean;
 }
-
-type Exit = 'rework' | 'scrap';
 
 /**
  * The packs the testing table or a desk marked defective, waiting for somebody to decide («З-8»).
  *
- * Two ways off the shelf, and only one of them asks first. «На переробку»
- * opens another pass and the pack comes back to the welding table — nothing
- * is lost, and a confirmation on it would teach the foreman to click through
- * the one that matters. «Списати» is final: a scrapped serial never scans
- * again. So that one asks, in red, for the serial typed back from the line
- * above, the kit's gesture for what no screen can undo.
- *
- * Success is the row leaving the shelf, not the toast: the mutation refreshes
- * the whole production branch, because a rework also moves the stage table and
- * the station that will see the pack next.
+ * Two ways off the shelf, and only one of them asks first — `useDefectExit`
+ * says why; «Знайти виріб» draws the same two through the same hook.
+ * Success is the row leaving the shelf, not the toast.
  *
  * NOT scoped to the day on screen, like the stage table: the server returns
  * every pack in `defect` now. So the subtitle says so and each row carries its
  * date as well as its time — beside «Готово за день», a bare «о 08:30» under
  * last Tuesday read as a failure on last Tuesday (review, 11.09.2026).
  */
-export default function DefectShelfCard({ units, canManage }: DefectShelfCardProps) {
-    const queryClient = useQueryClient();
-    const confirm = useConfirm();
-    const toast = useToast();
-
-    const exit = useMutation({
-        mutationFn: ({ serial, to }: { serial: string; to: Exit }) =>
-            to === 'rework' ? productionApi.rework(serial) : productionApi.scrap(serial),
-        onSuccess: (unit, { to }) => {
-            toast.success(
-                to === 'rework'
-                    ? `Виріб ${unit.serial} відкрито на повторний прохід.`
-                    : `Виріб ${unit.serial} списано.`,
-            );
-        },
-        // The server's own sentence: «only a defect may be reworked» and the
-        // like name the cause, and a pack somebody else already moved is the
-        // likeliest reason to land here.
-        onError: (error) => toast.error(stationErrorText(error)),
-        onSettled: () => queryClient.invalidateQueries({ queryKey: productionKeys.all }),
-    });
-
-    const scrap = async (unit: DefectShelfUnit) => {
-        const agreed = await confirm({
-            title: `Списати виріб ${unit.serial}?`,
-            message: `«${unit.battery_name}» зникне з полиці браку назавжди: списаний номер більше не сканується і на переробку не повертається.`,
-            confirmLabel: 'Списати',
-            danger: true,
-            requireText: unit.serial,
-        });
-        if (agreed) exit.mutate({ serial: unit.serial, to: 'scrap' });
-    };
-
-    const busySerial = exit.isPending ? exit.variables?.serial : undefined;
+export default function DefectShelfCard({ units, canCorrect }: DefectShelfCardProps) {
+    const { rework, scrap, busy } = useDefectExit();
+    const busySerial = busy?.serial;
 
     return (
         <Card padding="lg" className="min-w-0">
@@ -123,19 +84,16 @@ export default function DefectShelfCard({ units, canManage }: DefectShelfCardPro
                                 </p>
                             </div>
 
-                            {canManage && (
+                            {canCorrect && (
                                 <div className="flex shrink-0 gap-2">
                                     <Button
                                         size="sm"
                                         variant="secondary"
                                         disabled={busySerial !== undefined}
                                         isLoading={
-                                            busySerial === unit.serial &&
-                                            exit.variables?.to === 'rework'
+                                            busySerial === unit.serial && busy?.to === 'rework'
                                         }
-                                        onClick={() =>
-                                            exit.mutate({ serial: unit.serial, to: 'rework' })
-                                        }
+                                        onClick={() => rework(unit.serial)}
                                     >
                                         <RotateCcw size={14} aria-hidden="true" />
                                         На переробку
@@ -145,8 +103,7 @@ export default function DefectShelfCard({ units, canManage }: DefectShelfCardPro
                                         variant="danger"
                                         disabled={busySerial !== undefined}
                                         isLoading={
-                                            busySerial === unit.serial &&
-                                            exit.variables?.to === 'scrap'
+                                            busySerial === unit.serial && busy?.to === 'scrap'
                                         }
                                         onClick={() => void scrap(unit)}
                                     >

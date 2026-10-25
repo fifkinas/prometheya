@@ -520,6 +520,14 @@ CONSTRAINT_MESSAGES = {
         "Виріб зі сканами не можна видалити — сканування зберігаються назавжди"
     ),
     "fk_stage_events_workplace": "Такого столу немає — перевірте код на наклейці",
+    # «КЯ-4»: a scan credited to somebody else by hand.
+    "ck_stage_event_corrections_reason": "Причина виправлення — щонайменше 5 символів",
+    "fk_stage_event_corrections_event": (
+        "Сканування з виправленням обліку не можна видалити — виправлення зберігаються назавжди"
+    ),
+    "fk_stage_event_corrections_from_worker": "Такої людини немає",
+    "fk_stage_event_corrections_to_worker": "Такої людини немає",
+    "fk_stage_event_corrections_corrected_by": "Такої людини немає",
     # Batch «П»: a printed label is a blank until somebody scans it on a pack
     # («П-1»), and one nobody used is thrown away and later erased («П-8»).
     "ck_battery_units_discarded_fields": (

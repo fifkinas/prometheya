@@ -46,6 +46,7 @@ from core.role_registry import (
     FULL_AUTHORITY_RANK,
     PANEL_SECTIONS,
     SUPERVISOR_RANK,
+    get_role,
     management_roles,
     permissions_for_role,
     refresh_roles,
@@ -842,6 +843,16 @@ def runs_a_brigade(role_code: str | None) -> bool:
     would drop her off the warehouse list because of a right that has nothing
     to do with materials. A right ticked onto somebody's card changes what they
     may open; it does not change whose brigade they run.
+
+    **The panel counts only on a management bundle** since 25.10.2026
+    («КЯ-4»): «Старший» holds the door for the one section his corrections
+    are drawn in, and he still receives his trade's material in person — he
+    is a line worker with a login, not management (`is_management` off), and
+    owner decision 28 names him. Every other bundle answers as it did.
     """
     held = set(permissions_for_role(role_code))
-    return Permission.SUBMIT_REPORTS in held and Permission.ACCESS_CONTROL_PANEL not in held
+    record = get_role(role_code)
+    manages = record is not None and record.is_management
+    return Permission.SUBMIT_REPORTS in held and not (
+        Permission.ACCESS_CONTROL_PANEL in held and manages
+    )

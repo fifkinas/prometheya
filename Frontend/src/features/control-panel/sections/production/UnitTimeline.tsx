@@ -1,17 +1,39 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { RotateCcw, ShieldAlert, Trash2, UserRoundPen } from 'lucide-react';
 
-import { productionApi, type UnitTimeline as Timeline } from '@/api/production.api';
+import {
+    productionApi,
+    type TimelineEvent,
+    type UnitTimeline as Timeline,
+} from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Badge, Button, Skeleton } from '@/components/ui';
 import { eventStageLabel, unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import { kyivDayClock } from './kyivClock';
+import MarkDefectModal from './MarkDefectModal';
 import { stepText } from './rackAge';
+import RecreditModal from './RecreditModal';
+import { useDefectExit } from './useDefectExit';
 
 interface UnitTimelineProps {
     serial: string;
+    /**
+     * correct_production («КЯ-4»): the four corrections are drawn —
+     * «Позначити брак», «На переробку», «Списати» on the pack,
+     * «Зарахувати іншому» on each work scan. Off by default: a rack list opens the same timeline to
+     * read it.
+     */
+    canCorrect?: boolean;
 }
+
+/** The scans that are somebody's work; a reprint is a label, credited to nobody. */
+const WORK_STAGES = new Set(['assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect']);
+
+/** Where a pack may still be marked defective by hand: it was scanned and is not off the floor. */
+const MARKABLE = new Set(['assembled', 'welded', 'soldered', 'ready']);
 
 /**
  * One pack's whole history, oldest first («Знайти виріб», «О-8», built with «П-2»).
@@ -21,7 +43,7 @@ interface UnitTimelineProps {
  * search card and a serial tapped in a rack list, so the two can never
  * disagree about a pack.
  */
-export default function UnitTimeline({ serial }: UnitTimelineProps) {
+export default function UnitTimeline({ serial, canCorrect = false }: UnitTimelineProps) {
     const timeline = useQuery({
         queryKey: productionKeys.unitTimeline(serial),
         queryFn: () => productionApi.getUnitTimeline(serial),
@@ -39,10 +61,85 @@ export default function UnitTimeline({ serial }: UnitTimelineProps) {
             </div>
         );
     }
-    return <TimelineBody data={timeline.data} />;
+    return <TimelineBody data={timeline.data} canCorrect={canCorrect} />;
 }
 
-function TimelineBody({ data }: { data: Timeline }) {
+/**
+ * The pack's own corrections («КЯ-4»): a defect marked by hand, and the two
+ * ways off the shelf once it is there. Mounted only for a holder of the right,
+ * so the confirm and the toast it needs are never asked of a reading screen.
+ */
+function UnitActions({ unit }: { unit: NonNullable<Timeline['unit']> }) {
+    const [marking, setMarking] = useState(false);
+    const { rework, scrap, busy } = useDefectExit();
+
+    if (!MARKABLE.has(unit.current_stage) && unit.current_stage !== 'defect') return null;
+    return (
+        <div className="flex flex-wrap gap-2">
+            {MARKABLE.has(unit.current_stage) && (
+                <Button size="sm" variant="secondary" onClick={() => setMarking(true)}>
+                    <ShieldAlert size={14} aria-hidden="true" />
+                    Позначити брак
+                </Button>
+            )}
+            {unit.current_stage === 'defect' && (
+                <>
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy !== undefined}
+                        isLoading={busy?.to === 'rework'}
+                        onClick={() => rework(unit.serial)}
+                    >
+                        <RotateCcw size={14} aria-hidden="true" />
+                        На переробку
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={busy !== undefined}
+                        isLoading={busy?.to === 'scrap'}
+                        onClick={() => void scrap(unit)}
+                    >
+                        <Trash2 size={14} aria-hidden="true" />
+                        Списати
+                    </Button>
+                </>
+            )}
+            {marking && (
+                <MarkDefectModal
+                    serial={unit.serial}
+                    batteryName={unit.battery_name}
+                    onClose={() => setMarking(false)}
+                />
+            )}
+        </div>
+    );
+}
+
+/** «з Іваненка на Петренка, 26.09 10:15, Бойко: причина» — one hand correction of a scan. */
+function CorrectionLines({ event }: { event: TimelineEvent }) {
+    if (!event.corrections?.length) return null;
+    return (
+        <ul className="w-full text-xs text-ink-muted">
+            {event.corrections.map((c, i) => (
+                <li key={`${c.corrected_at ?? ''}:${i}`}>
+                    {`Зараховано іншому ${kyivDayClock(c.corrected_at)}: з ${c.from_worker_name ?? 'нікого'} на ${c.to_worker_name} (${c.corrected_by_name}) — ${c.reason}`}
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+/** A scan the server sent with its id; the button is drawn only for one. */
+function withId(event: TimelineEvent): TimelineEvent & { id: number } {
+    if (event.id === undefined) throw new Error('a scan without an id cannot be corrected');
+    return { ...event, id: event.id };
+}
+
+function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolean }) {
+    const [recrediting, setRecrediting] = useState<(TimelineEvent & { id: number }) | null>(null);
+
     if (data.erased) {
         const e = data.erased;
         return (
@@ -75,6 +172,7 @@ function TimelineBody({ data }: { data: Timeline }) {
                     {unit.defect_stage ? `, етап: ${unit.defect_stage}` : ''}
                 </p>
             ) : null}
+            {canCorrect && <UnitActions unit={unit} />}
 
             <ol className="flex flex-col divide-y divide-line rounded-md border border-line">
                 <li className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm">
@@ -120,6 +218,18 @@ function TimelineBody({ data }: { data: Timeline }) {
                         {event.defect_reason && (
                             <span className="w-full text-danger">{event.defect_reason}</span>
                         )}
+                        <CorrectionLines event={event} />
+                        {canCorrect && event.id !== undefined && WORK_STAGES.has(event.stage) && (
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                className="-ml-2"
+                                onClick={() => setRecrediting(withId(event))}
+                            >
+                                <UserRoundPen size={14} aria-hidden="true" />
+                                Зарахувати іншому
+                            </Button>
+                        )}
                     </li>
                 ))}
                 {unit.discarded_at && (
@@ -136,6 +246,13 @@ function TimelineBody({ data }: { data: Timeline }) {
                 <p className="text-sm text-ink-muted">
                     Етикетку надруковано, але її ще ніде не сканували.
                 </p>
+            )}
+            {recrediting && (
+                <RecreditModal
+                    serial={unit.serial}
+                    event={recrediting}
+                    onClose={() => setRecrediting(null)}
+                />
             )}
         </div>
     );

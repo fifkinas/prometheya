@@ -154,3 +154,30 @@ describe('the «Система» section', () => {
         expect(screen.getByRole('button', { name: 'Огляд' })).toBeInTheDocument();
     });
 });
+
+describe('the «Виробництво» section («КЯ-4»)', () => {
+    // «Старший»: the door, the floor's read and the corrections — his bundle
+    // narrows the panel to this one section.
+    const SENIOR = [
+        'access_control_panel',
+        'view_production',
+        'correct_production',
+        'print_labels',
+    ];
+
+    it('is the one section a senior opens', () => {
+        expect(sectionsFor(SENIOR, ['production'], 1)).toEqual(['Виробництво']);
+    });
+
+    it('is not drawn twice for whoever reads the floor inside «Огляд»', () => {
+        const rights = ['view_all_logs', 'view_production'];
+        expect(sectionsFor(rights)).toContain('Огляд');
+        expect(sectionsFor(rights)).not.toContain('Виробництво');
+    });
+
+    it('stays shut without the floor’s read', () => {
+        expect(sectionsFor(['access_control_panel', 'correct_production'])).not.toContain(
+            'Виробництво',
+        );
+    });
+});

@@ -12,6 +12,12 @@ and the person's breaks of that day left out), and for welding and soldering
 the norm fraction summed over the days (`norms_service.day_norms`, the plant's
 own rule). Assembly and «ВТК» carry no norm until the cards have one («У-5a»).
 
+The packs are net («КЯ-3», `core/credit.py`): a pack's first scan of a stage
+and the redo of a stage a defect named are +1, a pass-through is 0, and a
+defect of the person's own work is −1 on the day it was found — so a range
+can hold a debit for work done before it. The days and the tempo stay the
+scans' own: they say when the person stood at the table.
+
 A desk decision (the panel's «Позначити брак») is not a scan and counts
 nowhere here, the rule of `services/production_reads`.
 """
@@ -26,11 +32,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core import tempo
+from core.credit import CreditLine
 from core.errors import NotFoundError, ValidationError
 from core.schemas import post_label
 from core.timeutils import start_of_day_kyiv, to_kyiv
 from database.models import BatteryUnit, StageEvent, Worker
-from services import norms_service
+from services import credit_reads, norms_service
 from services.production_reads import defects_made_by
 from services.production_service import MAX_RANGE_DAYS, RANGE_TOO_LONG
 from services.spec_order import spec_priority_map, worker_sort_key
@@ -45,6 +52,8 @@ NORM_TASK_OF_FAMILY = {
     "soldered": "soldering",
     "testing": "testing",
 }
+
+FAMILY_OF_TASK = {task: family for family, task in NORM_TASK_OF_FAMILY.items()}
 
 FAMILY_WORDS = {
     "assembled": "Збирання",
@@ -64,20 +73,28 @@ def bounded(start: date, end: date) -> tuple[date, date]:
 
 
 class _Tally:
-    """One person's scans of the range, cut into days for the tempo."""
+    """One person's range: the scans cut into days for the tempo, the credit lines for the packs."""
 
     def __init__(self) -> None:
         self.packs: dict[str, int] = defaultdict(int)
+        self.scanned: dict[str, int] = defaultdict(int)
         self.days: dict[str, set[date]] = defaultdict(set)
         self.by_day: dict[date, list[tempo.TempoEvent]] = defaultdict(list)
         self.day_packs: dict[date, dict[str, int]] = defaultdict(lambda: defaultdict(int))
 
     def add(self, event: tempo.TempoEvent, family: str) -> None:
         day = to_kyiv(event.scanned_at).date()
-        self.packs[family] += 1
+        self.scanned[family] += 1
         self.days[family].add(day)
         self.by_day[day].append(event)
-        self.day_packs[day][family] += 1
+
+    def credit(self, line: CreditLine) -> None:
+        """One +1 or −1 of `core/credit.py`, on the day it lands."""
+        family = FAMILY_OF_TASK[line.task]
+        day = to_kyiv(line.at).date()
+        self.packs[family] += line.delta
+        self.days[family].add(day)
+        self.day_packs[day][family] += line.delta
 
     def medians(self) -> dict[str, dict[str, Any] | None]:
         """Each family's tempo over the range, breaks of each day left out first."""
@@ -90,7 +107,7 @@ class _Tally:
                         continue
                     seconds[family].append(interval.seconds)
         out: dict[str, dict[str, Any] | None] = {}
-        for family in self.packs:
+        for family in self.days:
             summary = tempo.summarise(seconds.get(family, []))
             out[family] = (
                 None
@@ -130,6 +147,11 @@ async def _tallies(
     if order_id is not None:
         query = query.where(BatteryUnit.order_id == order_id)
     tallies: dict[int, _Tally] = defaultdict(_Tally)
+    window = (start_of_day_kyiv(start), start_of_day_kyiv(end + timedelta(days=1)))
+    for line in await credit_reads.window_lines(
+        db, *window, None if worker_id is None else [worker_id], order_id
+    ):
+        tallies[line.worker_id].credit(line)
     for row in (await db.execute(query)).all():
         event = tempo.TempoEvent(
             key=row.id,
@@ -167,9 +189,10 @@ def _rows(tally: _Tally, norm_days: dict[str, float] | None) -> list[dict[str, A
     medians = tally.medians()
     rows = []
     for family in tempo.FAMILY_ORDER:
-        packs = tally.packs.get(family, 0)
-        if packs == 0:
+        # A stage the person scanned, or was credited or charged at.
+        if not tally.days.get(family):
             continue
+        packs = tally.packs.get(family, 0)
         days = len(tally.days[family])
         norm = None if norm_days is None else norm_days.get(family)
         rows.append(
