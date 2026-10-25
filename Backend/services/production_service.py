@@ -48,7 +48,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason
-from core.errors import ConflictError, NotFoundError, ValidationError
+from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.plural import plural
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
@@ -67,6 +67,8 @@ from database.models import (
     DefectReason,
     ErasedLabel,
     LabelRun,
+    PaidDay,
+    Payout,
     Printer,
     ProductionOrder,
     ProductionOrderItem,
@@ -85,6 +87,7 @@ from services import (
     catalog_media_service,
     day_plan,
     norms_service,
+    production_reads,
     scan_write_off,
     station_tablets,
     unit_labels,
@@ -97,7 +100,7 @@ from services import (
 # HR reads when assigning it to a person.
 from services.admin_posts import RETIRED_POST
 from services.defect_service import get_defect_reasons
-from services.foreman_service import on_the_floor_today
+from services.foreman_service import on_the_floor_today, print_reach_of, reaches
 from services.post_roles import post_trade, post_trades
 from services.print_agent_service import agent_and_state, not_ready_detail
 from services.printer_service import (
@@ -384,6 +387,11 @@ RECREDIT_PERSON_NOT_FOUND = (
 RECREDIT_SAME_PERSON = "Це сканування вже зараховано цій людині."
 RECREDIT_REASON_SHORT = "Напишіть причину виправлення — щонайменше 5 символів."
 RECREDIT_REASON_LONG = "Причина виправлення — не довше 300 символів."
+RECREDIT_SELF = "Зарахувати скан собі не можна — попросіть іншого, хто виправляє облік."
+RECREDIT_PAID_DAY = "{day} у {name} вже оплачено — виправлення змінило б оплачений день."
+CORRECTION_OFF_SECTION = (
+    "{name} — не ваша дільниця; виправлення робить бригадир або керівник зміни."
+)
 WORKPLACE_LABEL_EMPTY = "Вкажіть назву столу."
 WORKPLACE_LABEL_LONG = "Назва столу — не довше 80 символів."
 WORKPLACE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
@@ -2772,6 +2780,42 @@ async def my_table_defect(
 # =============================================================================
 
 
+async def _assert_reached(db: AsyncSession, actor: Worker, people: list[Worker]) -> None:
+    """A correction acts on somebody else's pay, so it asks `foreman_service.reaches`.
+
+    The one answer to «чиї це люди»: a holder of LEAD_EVERYONE reaches the
+    plant and is never refused here; a senior reaches his trade and its
+    trainees; anybody else reaches only himself. The refusal names the person
+    and who can make the correction instead.
+    """
+    reach, own_posts = await print_reach_of(db, actor)
+    for person in people:
+        if not reaches(actor, person, reach, own_posts):
+            name = mask_person(actor, person)["full_name"]
+            raise ForbiddenError(CORRECTION_OFF_SECTION.format(name=name))
+
+
+async def _assert_producer_reached(
+    db: AsyncSession, actor: Worker, unit: BatteryUnit, defect_stage: str | None
+) -> None:
+    """The defect shelf's three acts touch the pay of whoever made the named stage.
+
+    The charged producer on the pack's current pass (`core.defects.producer_stage`,
+    the same rule the board and the net count use) must be one of the actor's
+    people. A defect that charges nobody -- «ВТК», no stage, a scan nobody was
+    bound for -- stays open to every corrector. No paid-day check here: the
+    debit lands on the day the defect is found, which is today.
+    """
+    producer_id = await production_reads.charged_producer(
+        db, unit.id, unit.rework_pass, defect_stage
+    )
+    if producer_id is None:
+        return
+    producer = await db.get(Worker, producer_id)
+    if producer is not None:
+        await _assert_reached(db, actor, [producer])
+
+
 async def mark_defect(
     db: AsyncSession,
     serial: str,
@@ -2795,6 +2839,7 @@ async def mark_defect(
     # the label was printed and nobody scanned it on a holder («П-1»).
     if unit.current_stage == "printed":
         raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
+    await _assert_producer_reached(db, actor, unit, stage)
 
     db.add(
         StageEvent(
@@ -2839,6 +2884,7 @@ async def rework_unit(db: AsyncSession, serial: str, actor: Worker) -> dict[str,
     unit = await _unit_for_update(db, serial)
     if unit.current_stage != "defect":
         raise ConflictError(REWORK_ONLY_DEFECT)
+    await _assert_producer_reached(db, actor, unit, unit.defect_stage)
     unit.current_stage = "assembled"
     unit.rework_pass = unit.rework_pass + 1
     unit.defect_reason = None
@@ -2863,6 +2909,7 @@ async def scrap_unit(db: AsyncSession, serial: str, actor: Worker) -> dict[str, 
     unit = await _unit_for_update(db, serial)
     if unit.current_stage != "defect":
         raise ConflictError(SCRAP_ONLY_DEFECT)
+    await _assert_producer_reached(db, actor, unit, unit.defect_stage)
     unit.current_stage = "scrapped"
     await db.flush()
 
@@ -2895,15 +2942,21 @@ STAGE_WORDS = {
 }
 
 
-async def creditable_people(db: AsyncSession) -> list[dict[str, Any]]:
-    """Whom a scan may be credited to: everybody on the floor today, in the house order.
+async def creditable_people(db: AsyncSession, actor: Worker) -> list[dict[str, Any]]:
+    """Whom this corrector may credit a scan to, in the house order.
 
-    The same `on_the_floor_today` tuple `recredit_event` checks, so the picker
-    never offers a name the route then refuses. `production_role` is the
-    trade the post scans for, when it has one, so the dialog can offer the
-    welders for a weld.
+    The same three filters `recredit_event` applies, so the picker never
+    offers a name the route then refuses: on the floor today, one of the
+    actor's people (`foreman_service.reaches`), and never the actor himself.
+    `production_role` is the trade the post scans for, when it has one, so the
+    dialog can offer the welders for a weld.
     """
-    workers = list((await db.execute(select(Worker).where(*on_the_floor_today()))).scalars().all())
+    reach, own_posts = await print_reach_of(db, actor)
+    workers = [
+        worker
+        for worker in (await db.execute(select(Worker).where(*on_the_floor_today()))).scalars()
+        if worker.id != actor.id and reaches(actor, worker, reach, own_posts)
+    ]
     trades = await post_trades(db)
     out: list[dict[str, Any]] = []
     for worker in await sort_workers(db, workers):
@@ -2917,6 +2970,37 @@ async def creditable_people(db: AsyncSession) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+async def _assert_day_unpaid(
+    db: AsyncSession, actor: Worker, day: date, people: list[Worker]
+) -> None:
+    """A paid day is frozen: no correction moves credit on or off it.
+
+    Paid is a `paid_days` line of a payout neither of which is voided -- the
+    reading the payments panel and the norm balance share. A void returns the
+    day to the debt, and with it to the corrections.
+    """
+    for person in people:
+        paid = (
+            await db.execute(
+                select(PaidDay.id)
+                .join(Payout, Payout.id == PaidDay.payout_id)
+                .where(
+                    PaidDay.worker_id == person.id,
+                    PaidDay.work_date == day,
+                    PaidDay.voided_at.is_(None),
+                    Payout.voided_at.is_(None),
+                )
+                .limit(1)
+            )
+        ).first()
+        if paid is not None:
+            raise ConflictError(
+                RECREDIT_PAID_DAY.format(
+                    day=f"{day:%d.%m.%Y}", name=mask_person(actor, person)["full_name"]
+                )
+            )
 
 
 async def recredit_event(
@@ -2934,7 +3018,11 @@ async def recredit_event(
     Refused: an event that is not a work scan (a reprint), a person who is not
     on the floor today (archived, hidden, not started yet, the order partner),
     the person it is already credited to, and a reason under five characters
-    (the schema says the same, `ck_stage_event_corrections_reason`).
+    (the schema says the same, `ck_stage_event_corrections_reason`). And three
+    refusals about whose pay this is: the actor himself as the new person, at
+    any rank; a person on either side who is not one of the actor's people
+    (`_assert_reached`); and a scan whose Kyiv day is already paid to either
+    side (`_assert_day_unpaid`) -- a paid day is frozen.
     """
     text = " ".join((reason or "").split())
     if len(text) < REASON_MIN:
@@ -2949,6 +3037,8 @@ async def recredit_event(
         raise NotFoundError(RECREDIT_EVENT_NOT_FOUND)
     if event.stage not in RECREDIT_STAGES:
         raise ValidationError(RECREDIT_NOT_WORK)
+    if worker_id == actor.id:
+        raise ConflictError(RECREDIT_SELF)
 
     person = (
         await db.execute(select(Worker).where(Worker.id == worker_id, *on_the_floor_today()))
@@ -2958,11 +3048,11 @@ async def recredit_event(
     if event.worker_id == person.id:
         raise ConflictError(RECREDIT_SAME_PERSON)
 
-    before_name: str | None = None
-    if event.worker_id is not None:
-        before_name = (
-            await db.execute(select(Worker.full_name).where(Worker.id == event.worker_id))
-        ).scalar_one_or_none()
+    before = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
+    before_name = before.full_name if before is not None else None
+    sides = [p for p in (before, person) if p is not None]
+    await _assert_reached(db, actor, sides)
+    await _assert_day_unpaid(db, actor, to_kyiv(event.scanned_at).date(), sides)
 
     db.add(
         StageEventCorrection(

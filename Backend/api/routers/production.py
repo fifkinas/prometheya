@@ -948,10 +948,12 @@ async def get_defect_options(db: AsyncSession = Depends(get_db)) -> dict:
     return _ok(await production.station_defect_reasons(db))
 
 
-@router.get("/creditable", dependencies=[Depends(_correct)])
-async def get_creditable(db: AsyncSession = Depends(get_db)) -> dict:
-    """Whom «Зарахувати іншому» offers -- the same people the route accepts."""
-    return _ok(await production.creditable_people(db))
+@router.get("/creditable")
+async def get_creditable(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(_correct)
+) -> dict:
+    """Whom «Зарахувати іншому» offers this corrector -- the same people the route accepts."""
+    return _ok(await production.creditable_people(db, user))
 
 
 @router.post("/events/{event_id}/recredit")

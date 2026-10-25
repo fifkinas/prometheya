@@ -1934,6 +1934,23 @@ async def _producers(
     return found
 
 
+async def charged_producer(
+    db: AsyncSession, unit_id: int, pass_no: int, defect_stage: str | None
+) -> int | None:
+    """The person a defect at this stage, on this pass, is charged to -- or None.
+
+    `_producers` for one pack, for the corrections that must know whose pay
+    they touch before they write («КЯ-4»): None for «ВТК», no stage, no such
+    scan, or a scan nobody was bound for.
+    """
+    made_stage = producer_stage(defect_stage)
+    if made_stage is None:
+        return None
+    key = (unit_id, pass_no, made_stage)
+    worker_id, _ = (await _producers(db, [key])).get(key, (None, None))
+    return worker_id
+
+
 async def defects_made(db: AsyncSession, start: datetime, end: datetime) -> list[dict[str, Any]]:
     """Every defect found in the window, each with who found it and who made it.
 

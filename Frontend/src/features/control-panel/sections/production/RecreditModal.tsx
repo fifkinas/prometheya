@@ -40,7 +40,8 @@ interface RecreditModalProps {
  * «Зарахувати іншому»: one scan credited to the person who actually did the work («КЯ-4»).
  *
  * The list is the server's (`GET /production/creditable`, the same people the
- * route accepts), filtered here by trade — a weld opens on the welders, since
+ * route accepts: this corrector's own people, never himself), filtered here by
+ * trade — a weld opens on the welders, since
  * that is where the right name almost always is — and by a typed surname. The
  * reason is required: the correction is a journal line and a row under the
  * scan that somebody will read back in a pay talk, and «.» explains nothing.

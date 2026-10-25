@@ -10,6 +10,7 @@ line, and the pack's timeline lists it under its scan.
 import importlib.util
 import uuid
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,8 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 
 import services.production_service as production
+from core.permissions import Permission
+from core.security import permissions_for
 from core.serials import mint_serial
 from core.timeutils import now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
@@ -25,6 +28,8 @@ from database.models import (
     BatteryConfig,
     BatteryUnit,
     DefectReason,
+    PaidDay,
+    Payout,
     Role,
     RolePermission,
     StageEvent,
@@ -97,7 +102,7 @@ async def recredit(client, headers, event_id: int, worker_id: int, reason: str =
 async def test_a_senior_credits_a_weld_to_the_person_who_did_it(
     client, db, make_worker, auth_cookie, weld
 ):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
 
     resp = await recredit(client, auth_cookie(senior), weld["event"].id, weld["did_it"].id)
 
@@ -185,7 +190,7 @@ async def test_an_unbound_scan_is_credited_from_nobody(client, db, make_worker, 
 async def test_the_timeline_lists_the_correction_under_its_scan(
     client, db, make_worker, auth_cookie, weld
 ):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
     await recredit(client, auth_cookie(senior), weld["event"].id, weld["did_it"].id)
 
     resp = await client.get(
@@ -206,7 +211,7 @@ async def test_the_timeline_lists_the_correction_under_its_scan(
 
 async def test_the_norm_follows_the_correction(client, db, make_worker, auth_cookie, weld):
     """Every reader counts `stage_events.worker_id`: the pack moves with it («КЯ-3»)."""
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
     who = [weld["scanned_as"].id, weld["did_it"].id]
 
     before = await norms_service.day_norms(db, DAY, who)
@@ -244,7 +249,7 @@ async def test_a_line_worker_and_hr_are_refused_and_nothing_moves(
 async def test_a_reason_is_five_to_three_hundred_characters(
     client, db, make_worker, auth_cookie, weld, reason
 ):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
 
     resp = await recredit(client, auth_cookie(senior), weld["event"].id, weld["did_it"].id, reason)
 
@@ -273,7 +278,7 @@ async def test_the_schema_refuses_a_reason_under_five_characters(db, weld):
 
 
 async def test_a_reprint_is_not_work_and_is_refused(client, db, make_worker, auth_cookie, weld):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
     reprint = await make_event(db, weld["unit"], "reprint", weld["scanned_as"], at(30))
 
     resp = await recredit(client, auth_cookie(senior), reprint.id, weld["did_it"].id)
@@ -283,7 +288,7 @@ async def test_a_reprint_is_not_work_and_is_refused(client, db, make_worker, aut
 
 
 async def test_an_unknown_scan_is_a_404(client, make_worker, auth_cookie, weld):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
 
     resp = await recredit(client, auth_cookie(senior), 2_000_000_000, weld["did_it"].id)
 
@@ -302,7 +307,7 @@ async def test_an_unknown_scan_is_a_404(client, make_worker, auth_cookie, weld):
 async def test_a_person_off_the_floor_cannot_be_credited(
     client, db, make_worker, auth_cookie, weld, card
 ):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
     fields = {
         key: now_kyiv()
         if value == "now"
@@ -320,7 +325,7 @@ async def test_a_person_off_the_floor_cannot_be_credited(
 
 
 async def test_the_person_it_already_counts_for_is_refused(client, make_worker, auth_cookie, weld):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
 
     resp = await recredit(client, auth_cookie(senior), weld["event"].id, weld["scanned_as"].id)
 
@@ -331,7 +336,7 @@ async def test_the_person_it_already_counts_for_is_refused(client, make_worker, 
 async def test_the_picker_offers_the_floor_with_the_trade_and_not_the_archived(
     client, db, make_worker, auth_cookie
 ):
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
     welder = await make_worker(specialization="welder")
     archived = await make_worker(archived_at=now_kyiv())
 
@@ -348,7 +353,7 @@ async def test_a_senior_marks_a_defect_and_sends_it_for_rework_at_the_desk(
     client, db, make_worker, auth_cookie, weld
 ):
     """The defect shelf's acts moved off MANAGE_PRODUCTION: a senior holds them now."""
-    senior = await make_worker("senior")
+    senior = await make_worker("senior", specialization="senior_welder")
     reason = DefectReason(code=f"Обрив {uuid.uuid4().hex[:6]}")
     db.add(reason)
     await db.flush()
@@ -370,6 +375,267 @@ async def test_a_senior_marks_a_defect_and_sends_it_for_rework_at_the_desk(
     assert reopened.status_code == 200, reopened.text
     await db.refresh(weld["unit"])
     assert weld["unit"].rework_pass == 2
+
+
+# --------------------------------------------------------------------------
+# Whose pay a correction touches (the security review of 25.10.2026)
+#
+# Three refusals, each one about pay: nobody credits a scan to himself; a
+# corrector acts only on his own people (`foreman_service.reaches`, the one
+# answer to «чиї це люди»); and a paid day is frozen («В-43»).
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def solder(db, make_worker):
+    """A pack welded by a welder and soldered under the wrong solderer."""
+    welder = await make_worker(specialization="welder")
+    scanned_as = await make_worker(specialization="solderer")
+    did_it = await make_worker(specialization="solderer")
+    card = await make_card(db)
+    unit = await make_unit(db, card, stage="soldered")
+    await make_event(db, unit, "welded", welder, at(5))
+    event = await make_event(db, unit, "soldered", scanned_as, at(20))
+    return {
+        "welder": welder,
+        "scanned_as": scanned_as,
+        "did_it": did_it,
+        "unit": unit,
+        "event": event,
+    }
+
+
+async def pay(db, worker, day: date, voided: bool = False) -> None:
+    """One receipt line for `day`, live or voided («Ш-6»: a void is a stamp)."""
+    stamp = now_kyiv() if voided else None
+    payout = Payout(
+        worker_id=worker.id,
+        worker_name=worker.full_name,
+        total_amount=Decimal("800"),
+        voided_at=stamp,
+    )
+    db.add(payout)
+    await db.flush()
+    db.add(
+        PaidDay(
+            payout_id=payout.id,
+            worker_id=worker.id,
+            work_date=day,
+            hours=Decimal("8"),
+            amount=Decimal("800"),
+            voided_at=stamp,
+        )
+    )
+    await db.flush()
+
+
+async def assert_untouched(db, case) -> None:
+    await db.refresh(case["event"])
+    assert case["event"].worker_id == case["scanned_as"].id
+    assert (
+        await db.execute(
+            select(StageEventCorrection).where(StageEventCorrection.event_id == case["event"].id)
+        )
+    ).first() is None
+
+
+@pytest.mark.parametrize("role", ["senior", "sub_admin", "shift_lead", "super_admin"])
+async def test_nobody_credits_a_scan_to_himself_at_any_rank(
+    client, db, make_worker, auth_cookie, weld, role
+):
+    actor = await make_worker(role, specialization="senior_welder")
+
+    resp = await recredit(client, auth_cookie(actor), weld["event"].id, actor.id)
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == production.RECREDIT_SELF
+    await assert_untouched(db, weld)
+
+
+async def test_the_picker_never_offers_the_corrector_himself(client, make_worker, auth_cookie):
+    lead = await make_worker("shift_lead")
+
+    resp = await client.get(f"{API}/creditable", headers=auth_cookie(lead))
+
+    assert resp.status_code == 200, resp.text
+    assert lead.id not in {row["worker_id"] for row in resp.json()["data"]}
+
+
+async def test_a_paid_day_of_the_person_it_counts_for_is_frozen(
+    client, db, make_worker, auth_cookie, weld
+):
+    lead = await make_worker("shift_lead")
+    await pay(db, weld["scanned_as"], DAY)
+
+    resp = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == production.RECREDIT_PAID_DAY.format(
+        day="09.09.2026", name=weld["scanned_as"].full_name
+    )
+    await assert_untouched(db, weld)
+
+
+async def test_a_paid_day_of_the_person_it_would_count_for_is_frozen(
+    client, db, make_worker, auth_cookie, weld
+):
+    lead = await make_worker("shift_lead")
+    await pay(db, weld["did_it"], DAY)
+
+    resp = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == production.RECREDIT_PAID_DAY.format(
+        day="09.09.2026", name=weld["did_it"].full_name
+    )
+    await assert_untouched(db, weld)
+
+
+async def test_an_unpaid_day_moves_whatever_else_was_paid(
+    client, db, make_worker, auth_cookie, weld
+):
+    """Another day paid, and this day's receipt voided: the scan's own day is a debt."""
+    lead = await make_worker("shift_lead")
+    await pay(db, weld["scanned_as"], DAY - timedelta(days=1))
+    await pay(db, weld["did_it"], DAY, voided=True)
+
+    resp = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 200, resp.text
+    await db.refresh(weld["event"])
+    assert weld["event"].worker_id == weld["did_it"].id
+
+
+async def test_a_senior_solderer_corrects_a_solder_between_his_solderers(
+    client, db, make_worker, auth_cookie, solder
+):
+    senior = await make_worker("senior", specialization="senior_solderer")
+
+    resp = await recredit(client, auth_cookie(senior), solder["event"].id, solder["did_it"].id)
+
+    assert resp.status_code == 200, resp.text
+    await db.refresh(solder["event"])
+    assert solder["event"].worker_id == solder["did_it"].id
+
+
+async def test_a_senior_solderer_is_refused_a_welders_scan(
+    client, db, make_worker, auth_cookie, weld
+):
+    senior = await make_worker("senior", specialization="senior_solderer")
+
+    resp = await recredit(client, auth_cookie(senior), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == production.CORRECTION_OFF_SECTION.format(
+        name=weld["scanned_as"].full_name
+    )
+    await assert_untouched(db, weld)
+
+
+async def test_a_senior_solderer_cannot_hand_a_solder_to_a_welder(
+    client, db, make_worker, auth_cookie, solder
+):
+    senior = await make_worker("senior", specialization="senior_solderer")
+
+    resp = await recredit(client, auth_cookie(senior), solder["event"].id, solder["welder"].id)
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == production.CORRECTION_OFF_SECTION.format(
+        name=solder["welder"].full_name
+    )
+    await assert_untouched(db, solder)
+
+
+async def test_a_lead_everyone_holder_corrects_every_trade(
+    client, db, make_worker, auth_cookie, weld, solder
+):
+    lead = await make_worker("shift_lead")
+    assert Permission.LEAD_EVERYONE in permissions_for(lead)
+
+    welded = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+    soldered = await recredit(client, auth_cookie(lead), solder["event"].id, solder["did_it"].id)
+
+    assert (welded.status_code, soldered.status_code) == (200, 200), (welded.text, soldered.text)
+
+
+async def test_the_picker_offers_a_senior_his_own_people_only(client, make_worker, auth_cookie):
+    senior = await make_worker("senior", specialization="senior_solderer")
+    solderer = await make_worker(specialization="solderer")
+    welder = await make_worker(specialization="welder")
+    lead = await make_worker("shift_lead")
+
+    mine = await client.get(f"{API}/creditable", headers=auth_cookie(senior))
+    plant = await client.get(f"{API}/creditable", headers=auth_cookie(lead))
+
+    assert mine.status_code == 200, mine.text
+    offered = {row["worker_id"] for row in mine.json()["data"]}
+    assert solderer.id in offered
+    assert welder.id not in offered
+    assert senior.id not in offered
+    everyone = {row["worker_id"] for row in plant.json()["data"]}
+    assert {solderer.id, welder.id, senior.id} <= everyone
+
+
+async def mark(client, headers, serial: str, stage: str):
+    return await client.post(
+        f"{API}/units/{serial}/defect",
+        json={"defect_reason": None, "defect_stage": stage},
+        headers=headers,
+    )
+
+
+async def test_a_senior_solderer_charges_his_solderer_and_not_the_welder(
+    client, db, make_worker, auth_cookie, solder
+):
+    senior = await make_worker("senior", specialization="senior_solderer")
+    serial = solder["unit"].serial
+
+    welding = await mark(client, auth_cookie(senior), serial, "Зварювання")
+    await db.refresh(solder["unit"])
+    stage_after_refusal = solder["unit"].current_stage
+    soldering = await mark(client, auth_cookie(senior), serial, "Паяння")
+    reopened = await client.post(f"{API}/units/{serial}/rework", headers=auth_cookie(senior))
+
+    assert welding.status_code == 403, welding.text
+    assert welding.json()["detail"] == production.CORRECTION_OFF_SECTION.format(
+        name=solder["welder"].full_name
+    )
+    assert stage_after_refusal == "soldered"
+    assert soldering.status_code == 200, soldering.text
+    assert reopened.status_code == 200, reopened.text
+
+
+async def test_a_welders_defect_is_not_a_senior_solderers_to_reopen_or_scrap(
+    client, db, make_worker, auth_cookie, weld
+):
+    lead = await make_worker("shift_lead")
+    senior = await make_worker("senior", specialization="senior_solderer")
+    serial = weld["unit"].serial
+    marked = await mark(client, auth_cookie(lead), serial, "Зварювання")
+
+    reopened = await client.post(f"{API}/units/{serial}/rework", headers=auth_cookie(senior))
+    scrapped = await client.post(f"{API}/units/{serial}/scrap", headers=auth_cookie(senior))
+
+    assert marked.status_code == 200, marked.text
+    expected = production.CORRECTION_OFF_SECTION.format(name=weld["scanned_as"].full_name)
+    assert (reopened.status_code, reopened.json()["detail"]) == (403, expected)
+    assert (scrapped.status_code, scrapped.json()["detail"]) == (403, expected)
+    await db.refresh(weld["unit"])
+    assert (weld["unit"].current_stage, weld["unit"].rework_pass) == ("defect", 1)
+
+
+async def test_a_defect_that_charges_nobody_is_open_to_every_corrector(
+    client, db, make_worker, auth_cookie, weld
+):
+    """«ВТК» names no producer: there is nobody's pay to be outside of."""
+    senior = await make_worker("senior", specialization="senior_solderer")
+    serial = weld["unit"].serial
+
+    marked = await mark(client, auth_cookie(senior), serial, "ВТК")
+    scrapped = await client.post(f"{API}/units/{serial}/scrap", headers=auth_cookie(senior))
+
+    assert marked.status_code == 200, marked.text
+    assert scrapped.status_code == 200, scrapped.text
 
 
 # --------------------------------------------------------------------------
