@@ -96,8 +96,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/personnel.py` — «Розподіл персоналу»: the board read and save, its days, its tables and its workbook, behind rank 5 — `get_board`, `save_board`, `get_days`, `get_tables`, `export_board`
 - `Backend/api/routers/print.py` — creating a label job and previewing one — `create_mobile_print_job`, `create_battery_print_job`, `preview_label`
 - `Backend/api/routers/print_agent.py` — the three routes a station's print agent speaks, and nothing else — `enroll`, `poll`, `ack_job`
-- `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table — `create_units`, `scan`, `bind`
-- `Backend/api/routers/production_reads.py` — the floor's reads: the board, the reconciliation, one person's day, a rack, one pack — `get_dashboard`, `get_reconcile`, `get_worker_day`, `get_rack`, `get_unit_timeline`
+- `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table, the programmer's delete of a test pack — `create_units`, `scan`, `bind`, `delete_test_unit`
+- `Backend/api/routers/production_reads.py` — the floor's reads: the board, the reconciliation, one person's day, a rack, one pack — `get_dashboard`, `get_reconcile`, `get_worker_day`, `get_rack`, `get_unit_timeline`, `get_refusals`, `export_refusals`
 - `Backend/api/routers/public.py` — the shop-floor TV, the only routes with no cookie — `public_leaderboard`, `public_shifts_live`, `public_production_today`
 - `Backend/api/routers/stats.py` — one worker's own counters — `get_worker_stats`
 - `Backend/api/routers/view_as.py` — entering and leaving the read-only «очима іншого» mode — `enter_view_as`, `leave_view_as`
@@ -196,7 +196,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/printer_service.py` — the print queue, the drain task per printer, and the write to the device — `submit_mobile_print_job`, `send_to_hardware`, `queue_test_print`, the network transport `send_to_network` / `query_condition_network` / `network_probe`
 - `Backend/services/productivity.py` — «У-3»: productivity over a range, per person × stage family, and one person's card with the days — `people`, `person`, `sheet_rows`, `person_sheet_rows`
 - `Backend/services/production_reads.py` — the floor read-only: the board, the reconciliation, one person's day, the racks by age, one pack's history, whose defect it is, the tempo — `dashboard`, `rack_ages`, `rack_units`, `unit_timeline`, `defects_made`, `defects_made_by`
-- `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables — `create_units`, `record_scan`, `bind_worker`, `tables_for`
+- `Backend/services/production_service.py` — the floor's writes: units, scans, bindings, defects, tables, a test pack deleted — `create_units`, `record_scan`, `bind_worker`, `tables_for`, `delete_test_unit`
 - `Backend/services/radio_service.py` — talking to the music daemon about the station and the volume
 - `Backend/services/retention_job.py` — «Ш-5»: the 03:10 pass, every kind purged by its window, «назавжди» skipped, one journal line for the business kinds — `apply_retention_windows`
 - `Backend/services/retention_windows.py` — «Ш-5»: how long each kind of record is kept, a row per choice, «назавжди» a value, rank 5 and up; the registry with one predicate per kind for its count and its purge — `RETENTION_KINDS`, `effective_windows`, `as_payload`, `preview`, `set_windows`
@@ -217,7 +217,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/station_tablets.py` — «Т-2b»: the table tablet's beat, its row on «Пристрої», «не заряджається», and the two acts it does for itself, carried on the beat's answer — `record_beat`, `list_tablets`, `send`, `answer`, `command_waiting`, `forget_tablet`
 - `Backend/services/station_touches.py` — «Т-6a»: the pilot's two numbers per table and Kyiv day in Redis — touches the station page counted, carried on both beats, and opens from a phone — `add_touches`, `add_phone_open`, `read_today`, `read_days`
 - `Backend/services/pilot_meter.py` — «СК-3»: the pilot's instrument — a tablet's bursts and beats in Redis for a day, read as the last ten scans, the charge from first to last and the beats missed — `clean_bursts`, `record`, `read`, `summarise_bursts`, `summarise_beats`, `missed_in`, `forget`
-- `Backend/services/scan_refusals.py` — «СК-2»: the scans a table turned away, counted per table and class in Redis for a week — the class, never the sentence or the serial — `classify`, `count`, `read`, `readable`, `for_day`
+- `Backend/services/scan_refusals.py` — «СК-2»: the scans a table turned away, counted per table and class in Redis for a week; «КЯ-2»: each one also kept for good in its own table and read by period, person and pack — `classify`, `count`, `read`, `readable`, `for_day`, `keep`, `period`, `person_summary`, `sheet`, `unit_rows`
 - `Backend/services/power_watch.py` — new power said out loud: the minute census of rank ≥ 4 and the watched keys, and the acts told by their writers — `census`, `gains`, `announce`, `audience`
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date

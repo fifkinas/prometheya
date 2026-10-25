@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi } from '@/api/production.api';
+import { ToastProvider } from '@/components/ui';
 import ReconciliationView from './ReconciliationView';
 import { DAY, foremanLine, reconRow, scanEvent } from './productionFixtures';
 
@@ -18,6 +19,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             getWorkerScans: vi.fn(),
             getForemanLines: vi.fn(),
             getReconcileExit: vi.fn(),
+            getRefusals: vi.fn(),
         },
     };
 });
@@ -27,7 +29,9 @@ const totals = { scanned: 0, foreman: 0, unattributed: 0, bind_rate: null };
 function renderView() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        <QueryClientProvider client={client}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
     );
     return render(<ReconciliationView attDate={DAY} />, { wrapper });
 }
@@ -40,6 +44,15 @@ const rowNames = () =>
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(productionApi.getForemanLines).mockResolvedValue([]);
+    vi.mocked(productionApi.getRefusals).mockResolvedValue({
+        start: DAY,
+        end: DAY,
+        total: 0,
+        capped: false,
+        rows: [],
+        by_person: [],
+        by_table: [],
+    });
     vi.mocked(productionApi.getReconcileExit).mockResolvedValue({
         needed: 5,
         bind_percent: 95,

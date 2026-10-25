@@ -415,7 +415,28 @@ async def client(db: AsyncSession) -> AsyncClient:
         """
         ac.cookies.clear()
 
+    @contextlib.asynccontextmanager
+    async def refusal_session():
+        """«КЯ-2»: the refusal row's own session, on the test's connection.
+
+        In the application it is a fresh session from the pool; here a commit
+        on a second connection would outlive the rollback and could not see
+        the table or the pack the test created, so the row goes into the same
+        transaction under a savepoint of its own.
+        """
+        session = AsyncSession(
+            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+        try:
+            yield session
+        finally:
+            await session.close()
+
+    from services import scan_refusals
+
     app.dependency_overrides[get_db] = override_get_db
+    kept_session = scan_refusals.open_session
+    scan_refusals.open_session = refusal_session  # type: ignore[assignment]
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app),
@@ -424,6 +445,7 @@ async def client(db: AsyncSession) -> AsyncClient:
             ac.event_hooks["response"] = [forget_the_cookie_jar]
             yield ac
     finally:
+        scan_refusals.open_session = kept_session
         app.dependency_overrides.pop(get_db, None)
 
 

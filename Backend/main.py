@@ -532,6 +532,16 @@ CONSTRAINT_MESSAGES = {
     "fk_erased_labels_battery": (
         "У цієї батареї є стерті етикетки — картку не можна видалити, лише зняти з виробництва"
     ),
+    # «КЯ-2»: every refused scan, kept. The service writes these rows itself
+    # and never raises, so a person reads these only if that rule is broken.
+    "ck_scan_refusals_route": "Невідомі двері сканування для запису відмови",
+    "ck_scan_refusals_reason": "Невідомий клас відмови сканування",
+    "ck_scan_refusals_serial": "Номер виробу у відмові — рівно 10 цифр",
+    "ck_scan_refusals_one_text": "Відмова зберігає або номер виробу, або відсканований текст",
+    "ck_scan_refusals_source": "Невідоме джерело сканування у відмові",
+    "fk_scan_refusals_workplace": "Такого столу немає — відмову не записано",
+    "fk_scan_refusals_worker": "Такої людини немає — відмову не записано",
+    "fk_scan_refusals_unit": "Такого виробу немає — відмову не записано",
     # «З-11», the instructions. The five CHECK sentences are the plan's; the
     # foreign keys are what a race with a deleted post, card or instruction
     # trips over.

@@ -1723,6 +1723,9 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
                 "discarded_by_name": erased.discarded_by_name,
                 "erased_at": _iso(erased.erased_at),
                 "erased_by_name": erased.erased_by_name,
+                # «КЯ-8»: a test pack the programmer deleted is binned and
+                # erased in one act; «Стерти назавжди» needs a week between.
+                "deleted_whole": erased.discarded_at == erased.erased_at,
             },
             "events": [],
         }

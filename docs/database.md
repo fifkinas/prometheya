@@ -2869,6 +2869,15 @@ Item «И-5c» (24.10.2026; `down_revision` `e3b7c9d2a614`). `users.update` need
 
 `scripts/check_migration_repairs.py` stage `[60/61]` is the rehearsal, before the final downgrade stage: down to `e3b7c9d2a614` (`BEFORE_ACCOUNT_ADDRESS`) over an empty registry, two `api_google` rows with no account and a manual one planted (`WORKSPACE_ROWS_WITHOUT_ADDRESS`), up — both repaired and counted, nothing lost, the CHECKs bite; then an address and an open suspension step at head (`ADDRESS_AT_HEAD`), down — counted, the step folded into `drive` and `google` refused — and up again, where the automatic row whose address the way down dropped is made manual once more and counted. `verify_account_address_downgrade` runs in the final block.
 
+## Every refused scan, kept (`scan_refusals`, `c4a8e2f6d913`)
+
+Item «КЯ-2» (25.10.2026; `down_revision` `f7c2a9d4b815`). The Redis counters of «СК-2» live a week and keep only the class; this table keeps each refusal for good — the Ш rule, no purge.
+
+- **Columns**: `at` (timestamptz, `now()`), `workplace_id` → `workplaces` SET NULL (`fk_scan_refusals_workplace`) with `workplace_code String(16)` copied, `worker_id` → `workers` SET NULL (`fk_scan_refusals_worker`) with `worker_name String(120)` copied — the holder at that moment, NULL for a free table — `unit_id` → `battery_units` SET NULL (`fk_scan_refusals_unit`), `serial String(10)`, `scanned_text String(64)`, `route`, `reason`, `detail String(400) NOT NULL` (the station's sentence), `source`. Copies, because a deleted card or a deleted test pack («КЯ-8») must not take its refusals with it.
+- **CHECKs**, each in `CONSTRAINT_MESSAGES`: `ck_scan_refusals_route` (scan / test-result / station-badge), `ck_scan_refusals_reason` (the eight classes of `scan_refusals.REASONS`), `ck_scan_refusals_serial` (NULL or ten digits), `ck_scan_refusals_one_text` (a serial or a text, never both), `ck_scan_refusals_source` (NULL or station / handheld / manual).
+- **Indexes**: `ix_scan_refusals_at`, `(worker_id, at)`, `(workplace_id, at)`, `(unit_id, at)` — the period read, the person's card, the table filter, the pack's timeline.
+- **The write** is `scan_refusals.keep`, in its own session after the request's rolled back, `SET LOCAL lock_timeout = '2s'`, and it never raises. A new table, so there is nothing to repair; the downgrade counts the rows it drops («Буде втрачено записаних відмов сканування: N»).
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

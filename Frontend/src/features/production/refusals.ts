@@ -31,6 +31,11 @@ const WORDS: Record<(typeof REFUSAL_REASONS)[number], string> = {
     other: 'інше',
 };
 
+/** One class in the floor's words; a class this file does not know yet is «інше». */
+export function refusalWord(reason: string): string {
+    return reason in WORDS ? WORDS[reason as keyof typeof WORDS] : WORDS.other;
+}
+
 /** Said where the count would stand when Redis cannot answer — never a zero. */
 export const REFUSALS_UNAVAILABLE =
     'Відмови не прочитано: лічильник (Redis) не відповідає. Сканування працюють як завжди.';

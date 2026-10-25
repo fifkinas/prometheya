@@ -8,6 +8,7 @@ import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import ReconciliationDrilldown, { type DrilldownSubject } from './ReconciliationDrilldown';
 import ReconciliationExit from './ReconciliationExit';
+import ReconciliationPeriodRefusals from './ReconciliationPeriodRefusals';
 import ReconciliationRefusals from './ReconciliationRefusals';
 
 /** From this far apart the row is worth a look… */
@@ -209,6 +210,8 @@ export default function ReconciliationView({ attDate }: ReconciliationViewProps)
             </dl>
 
             <ReconciliationRefusals refusals={data.refusals} />
+
+            <ReconciliationPeriodRefusals attDate={attDate} />
 
             <ReconciliationDrilldown
                 subject={subject}

@@ -356,6 +356,7 @@ export default function MainTab({
                             canManage={canManageProduction}
                             canErase={canEraseLabels}
                             onOpenScheme={openScheme}
+                            isProgrammer={viewerRole === 'programmer'}
                         />
                     )}
                 </div>

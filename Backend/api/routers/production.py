@@ -41,7 +41,12 @@ from core.netpolicy import (
 )
 from core.permissions import Permission
 from core.ratelimit import RateLimit, client_ip
-from core.security import RequirePermission, get_current_user, kiosk_token_is_valid
+from core.security import (
+    RequirePermission,
+    RequireProgrammer,
+    get_current_user,
+    kiosk_token_is_valid,
+)
 from database.config import get_db
 from database.models import Worker
 from services import (
@@ -113,6 +118,12 @@ async def workplace_scan_subject(request: Request) -> str:
 
 
 async def _refused(request: Request, status: int, detail: object) -> None:
+    """Count the refusal for its table and keep it as a row («СК-2», «КЯ-2»).
+
+    Two writes, each of which swallows its own failure: Redis down still keeps
+    the row, the database down still counts it, and neither changes what the
+    station is answered.
+    """
     reason = scan_refusals.classify(status, detail)
     if reason is None:
         return
@@ -123,6 +134,9 @@ async def _refused(request: Request, status: int, detail: object) -> None:
     code = body.get("workplace_code") if isinstance(body, dict) else None
     if isinstance(code, str):
         await scan_refusals.count(code, reason)
+    route = scan_refusals.route_of(request.url.path)
+    if route is not None:
+        await scan_refusals.keep(route, reason, detail, body)
 
 
 async def count_refusals(request: Request) -> AsyncIterator[None]:
@@ -229,6 +243,14 @@ _workplace_view_rate = Depends(
 _view = RequirePermission(Permission.VIEW_PRODUCTION)
 _manage = RequirePermission(Permission.MANAGE_PRODUCTION)
 _erase = RequirePermission(Permission.ERASE_LABELS)
+# «КЯ-8» (25.10.2026): a test pack is deleted by the programmer alone -- the
+# «И-1» role door, not a right. The director meets this sentence by typing
+# the URL; the button is not drawn for anybody else.
+TEST_UNIT_DELETE_REFUSAL = "Тестовий виріб видаляє назавжди лише програміст"
+_programmer = RequireProgrammer(TEST_UNIT_DELETE_REFUSAL)
+# Ten an hour: one pack at a time, typed twice, is minutes per pack; more is
+# a loop, and nothing here can be undone.
+_unit_delete_rate = Depends(RateLimit("test_unit_delete", limit=10, window=3600))
 
 
 def _ok(data: object) -> dict:
@@ -371,6 +393,12 @@ class LabelEraseBody(BaseModel):
     discarded_to: date
     worker_id: int | Literal["unattributed"] | None = None
     expected: int
+
+
+class TestUnitDeleteBody(BaseModel):
+    """«КЯ-8»: the ten digits typed again, so a slip of the path deletes nothing."""
+
+    confirm_serial: str = ""
 
 
 class CurrentBatteryBody(BaseModel):
@@ -885,6 +913,22 @@ async def scrap_unit(
     serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
 ) -> dict:
     return _ok(await production.scrap_unit(db, serial, user))
+
+
+@router.delete("/units/{serial}")
+async def delete_test_unit(
+    serial: str,
+    body: TestUnitDeleteBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_programmer),
+    _limit: None = _unit_delete_rate,
+) -> dict:
+    """Delete one test pack for good, at any stage, leaving its tombstone («КЯ-8»).
+
+    The bucket comes after the door, so nobody else's refused calls spend the
+    programmer's ten an hour.
+    """
+    return _ok(await production.delete_test_unit(db, user, serial, body.confirm_serial))
 
 
 # =============================================================================

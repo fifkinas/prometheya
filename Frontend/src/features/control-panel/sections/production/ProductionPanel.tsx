@@ -50,6 +50,13 @@ interface ProductionPanelProps {
      * row for good, which is why it sits on rank 6 alone.
      */
     canErase: boolean;
+    /**
+     * The viewer wears the programmer's role — «Знайти виріб» then offers
+     * «Видалити назавжди (тестовий виріб)» («КЯ-8»). A role, not a right: the
+     * owner gave the delete to the programmer alone, and the server checks the
+     * same thing.
+     */
+    isProgrammer?: boolean;
 }
 
 /**
@@ -88,6 +95,7 @@ export default function ProductionPanel({
     canManage,
     canErase,
     onOpenScheme,
+    isProgrammer = false,
 }: ProductionPanelProps) {
     const [storedTab, setTab] = useState('flow');
     // «Люди»: the day above the tabs, or any range up to 92 days («У-3»).
@@ -201,7 +209,7 @@ export default function ProductionPanel({
                 {/* Outside the board's own states: a pack can be looked up while
                     the board is still loading or has failed («О-8», «П-2»). */}
                 <div className="mb-6">
-                    <FindUnitCard />
+                    <FindUnitCard isProgrammer={isProgrammer} />
                 </div>
                 {dashboardBody((d) => (
                     <div className="flex flex-col gap-6">
