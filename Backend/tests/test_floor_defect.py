@@ -39,11 +39,23 @@ UNATTRIBUTED = (
 AT_TESTING = "На столі ВТК брак ставлять кнопкою «Брак» після сканування."
 IN_DEFECT = "Виріб у браку. Бригадир відкриває його на повторний прохід."
 SCRAPPED = "Виріб списаний — сканування не зараховується."
+NOT_WELDED = "Цей виріб ще не зварений. Спершу зварювання."
 NOT_BOUND = "Ви не закріплені за жодним столом. Відскануйте QR стола своїм телефоном."
 
 
 def wrong_stage(allowed: str) -> str:
     return f"На цьому столі етап браку — лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
+
+
+def past_table(serial: str) -> str:
+    return (
+        f"Пакет {serial} уже пройшов цей стіл — брак ставить стіл, на якому пакет зараз, "
+        "а після ВТК — ВТК або панель «Виробництво»."
+    )
+
+
+def not_reached(serial: str, stage: str) -> str:
+    return f"Пакет {serial} ще не пройшов етап «{stage}» — виберіть етап, який він уже пройшов."
 
 
 def blank(serial: str) -> str:
@@ -154,12 +166,18 @@ async def test_a_welder_records_a_defect_with_the_table_the_holder_and_the_pass(
 
 
 @pytest.mark.parametrize(
-    ("kind", "default"),
-    [("assembly", "Збірка"), ("welding", "Збірка"), ("soldering", "Зварювання")],
+    ("kind", "held", "default"),
+    [
+        ("assembly", "assembled", "Збірка"),
+        ("welding", "assembled", "Збірка"),
+        ("welding", "welded", "Збірка"),
+        ("soldering", "welded", "Зварювання"),
+        ("soldering", "soldered", "Зварювання"),
+    ],
 )
-async def test_the_stage_defaults_to_the_one_before_the_table(db, kind, default):
+async def test_the_stage_defaults_to_the_one_before_the_table(db, kind, held, default):
     table = await make_workplace(db, kind)
-    unit = await make_unit(db, stage="welded")
+    unit = await make_unit(db, stage=held)
 
     result = await production.record_floor_defect(db, unit.serial, table.code)
 
@@ -188,11 +206,16 @@ async def test_a_stage_after_the_table_is_refused_with_the_allowed_ones(db, kind
 
 
 @pytest.mark.parametrize(
-    ("kind", "stage"), [("soldering", "Паяння"), ("soldering", "Збірка"), ("welding", "Зварювання")]
+    ("kind", "held", "stage"),
+    [
+        ("soldering", "soldered", "Паяння"),
+        ("soldering", "welded", "Збірка"),
+        ("welding", "welded", "Зварювання"),
+    ],
 )
-async def test_the_tables_own_stage_and_those_before_it_are_accepted(db, kind, stage):
+async def test_the_tables_own_stage_and_those_before_it_are_accepted(db, kind, held, stage):
     table = await make_workplace(db, kind)
-    unit = await make_unit(db)
+    unit = await make_unit(db, stage=held)
 
     result = await production.record_floor_defect(db, unit.serial, table.code, None, stage)
 
@@ -234,6 +257,75 @@ async def test_a_pack_that_cannot_be_put_aside_is_refused(db, stage, sentence):
         await production.record_floor_defect(db, unit.serial, table.code)
 
     assert refused.value.detail == (sentence or blank(unit.serial))
+
+
+@pytest.mark.parametrize("kind", ["assembly", "welding", "soldering"])
+async def test_a_ready_pack_is_vtks_and_no_work_table_puts_it_aside(db, kind):
+    table = await make_workplace(db, kind)
+    unit = await make_unit(db, stage="ready")
+
+    with pytest.raises(ConflictError) as refused:
+        await production.record_floor_defect(db, unit.serial, table.code)
+
+    assert refused.value.detail == past_table(unit.serial)
+    assert (await found_event_or_none(db, unit)) is None
+    assert unit.current_stage == "ready"
+
+
+@pytest.mark.parametrize(
+    ("kind", "held"),
+    [
+        ("assembly", "welded"),
+        ("assembly", "soldered"),
+        ("welding", "soldered"),
+    ],
+)
+async def test_a_pack_already_past_the_table_is_refused(db, make_worker, kind, held):
+    # The holder of an earlier table must not charge anybody for a pack that
+    # has left it -- held or free, the refusal is the same.
+    holder = await make_worker("worker", specialization="welder")
+    table = await make_workplace(db, kind)
+    if kind == "welding":
+        await production.bind_worker(db, holder, table.code)
+    unit = await make_unit(db, stage=held)
+
+    with pytest.raises(ConflictError) as refused:
+        await production.record_floor_defect(db, unit.serial, table.code)
+
+    assert refused.value.detail == past_table(unit.serial)
+    assert (await found_event_or_none(db, unit)) is None
+
+
+async def test_a_pack_short_of_the_table_keeps_the_scans_refusal(db):
+    table = await make_workplace(db, "soldering")
+    unit = await make_unit(db, stage="assembled")
+
+    with pytest.raises(ConflictError) as refused:
+        await production.record_floor_defect(db, unit.serial, table.code)
+
+    assert refused.value.detail == NOT_WELDED
+    assert (await found_event_or_none(db, unit)) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "held", "rework_pass", "stage"),
+    [
+        ("welding", "assembled", 1, "Зварювання"),
+        # A second pass starts over: the first pass's weld is not this one's.
+        ("welding", "assembled", 2, "Зварювання"),
+        ("soldering", "welded", 1, "Паяння"),
+    ],
+)
+async def test_a_stage_the_pack_has_not_reached_is_refused(db, kind, held, rework_pass, stage):
+    table = await make_workplace(db, kind)
+    unit = await make_unit(db, stage=held, rework_pass=rework_pass)
+
+    with pytest.raises(ConflictError) as refused:
+        await production.record_floor_defect(db, unit.serial, table.code, None, stage)
+
+    assert refused.value.detail == not_reached(unit.serial, stage)
+    assert (await found_event_or_none(db, unit)) is None
+    assert unit.current_stage == held
 
 
 async def test_an_unknown_reason_is_refused_and_nothing_is_written(db):
@@ -359,7 +451,7 @@ async def test_a_testing_verdict_on_the_shelf_names_no_table(db, make_worker):
 
 async def test_the_station_door_answers_the_scan_shape(client, db):
     table = await make_workplace(db, "welding")
-    unit = await make_unit(db)
+    unit = await make_unit(db, stage="welded")
     await db.commit()
 
     resp = await client.post(

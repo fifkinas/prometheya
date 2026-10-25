@@ -79,10 +79,13 @@ _SENTENCES: dict[str, tuple[str, ...]] = {
         production.TABLE_KIND_UNSET_UNBOUND,
         production.POST_HAS_NO_STAGE,
         production.DEFECT_ON_A_BLANK,
-        # «КЯ-1»: «Брак» pressed at the testing bench, or a stage the table
-        # could not have received the pack from.
+        # «КЯ-1»: «Брак» pressed at the testing bench, a stage the table could
+        # not have received the pack from, a pack already past the table, or a
+        # stage the pack has not reached yet.
         production.FLOOR_DEFECT_AT_TESTING,
         production.FLOOR_DEFECT_STAGE,
+        production.FLOOR_DEFECT_PAST_TABLE,
+        production.FLOOR_DEFECT_NOT_REACHED,
     ),
     DEFECT: (production.IN_DEFECT, production.DEFECT_AT_ASSEMBLY, production.SCRAPPED),
     LABEL: (
