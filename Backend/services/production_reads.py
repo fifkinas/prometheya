@@ -42,7 +42,7 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any
 
-from sqlalchemy import Date, cast, func, or_, select
+from sqlalchemy import Date, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -114,8 +114,21 @@ WIP_STAGES: tuple[str, ...] = (
 DELETED_CARD = "картку видалено"
 
 # Every event but a desk decision (the module docstring): a table was involved,
-# or the event did not come from the panel at all.
-_AT_A_TABLE = or_(StageEvent.source != "manual", StageEvent.workplace_id.isnot(None))
+# or the event did not come from the panel at all. A defect a work table found
+# («КЯ-1», source `found`) is left out too: it happened at a table, but it is a
+# pack put aside, not a pack tested -- counted, it would be the holder's testing
+# work and the table's «scan» nobody was bound for.
+_AT_A_TABLE = and_(
+    or_(StageEvent.source != "manual", StageEvent.workplace_id.isnot(None)),
+    StageEvent.source != "found",
+)
+
+
+def _is_work(source: str, workplace_id: int | None) -> bool:
+    """`_AT_A_TABLE` for one row already read: the same two exclusions in Python."""
+    if source == "found":
+        return False
+    return source != "manual" or workplace_id is not None
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -384,11 +397,18 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
     if not units:
         return []
 
-    found: dict[int, tuple[datetime, str | None]] = {}
-    for unit_id, scanned_at, full_name in (
+    found: dict[int, tuple[datetime, str | None, str | None]] = {}
+    for unit_id, scanned_at, full_name, source, table in (
         await db.execute(
-            select(StageEvent.unit_id, StageEvent.scanned_at, Worker.full_name)
+            select(
+                StageEvent.unit_id,
+                StageEvent.scanned_at,
+                Worker.full_name,
+                StageEvent.source,
+                Workplace.label_uk,
+            )
             .outerjoin(Worker, Worker.id == StageEvent.worker_id)
+            .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
             .where(
                 StageEvent.unit_id.in_([u.id for u in units]),
                 StageEvent.stage == "tested_defect",
@@ -397,7 +417,9 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
             .distinct(StageEvent.unit_id)
         )
     ).all():
-        found[unit_id] = (scanned_at, full_name)
+        # «КЯ-1»: a defect found at a work table names that table, so the
+        # shelf can say «знайшов(ла) на столі …» rather than a tester's word.
+        found[unit_id] = (scanned_at, full_name, table if source == "found" else None)
 
     made = await _producers(
         db,
@@ -410,7 +432,7 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
 
     shelf: list[dict[str, Any]] = []
     for u in units:
-        defect_at, found_by = found.get(u.id, (u.created_at, None))
+        defect_at, found_by, found_at_table = found.get(u.id, (u.created_at, None, None))
         made_stage = producer_stage(u.defect_stage)
         made_by = made.get((u.id, u.rework_pass, made_stage), (None, None)) if made_stage else None
         shelf.append(
@@ -426,6 +448,7 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
                 "created_at": _iso(u.created_at),
                 "defect_at": defect_at,
                 "found_by_name": found_by,
+                "found_at_table": found_at_table,
                 "made_stage": made_stage,
                 "made_by_name": made_by[1] if made_by else None,
             }
@@ -898,7 +921,7 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
     ).all():
         # A desk decision is listed but not counted (the module docstring); a
         # serial typed in at a table is counted like the scan it stands for.
-        if row.stage in counts and (row.source != "manual" or row.workplace_id is not None):
+        if row.stage in counts and _is_work(row.source, row.workplace_id):
             counts[row.stage] += 1
         timed.append(
             tempo.TempoEvent(
@@ -1736,9 +1759,9 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
 
     events: list[dict[str, Any]] = []
     previous: datetime = row.created_at
-    for event, full_name, code in (
+    for event, full_name, code, label in (
         await db.execute(
-            select(StageEvent, Worker.full_name, Workplace.code)
+            select(StageEvent, Worker.full_name, Workplace.code, Workplace.label_uk)
             .outerjoin(Worker, Worker.id == StageEvent.worker_id)
             .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
             .where(StageEvent.unit_id == row.id)
@@ -1751,6 +1774,8 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
                 "pass_no": event.pass_no,
                 "worker_name": full_name,
                 "workplace_code": code,
+                # «КЯ-1»: the table's name, for «знайшов(ла) на столі …».
+                "workplace_label": label,
                 "scanned_at": _iso(event.scanned_at),
                 "source": event.source,
                 "defect_reason": event.defect_reason,

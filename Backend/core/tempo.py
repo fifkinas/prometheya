@@ -95,6 +95,10 @@ def family_of(event: TempoEvent) -> str | None:
     # A desk decision: the panel's «Позначити брак», no table, not a scan.
     if event.source == "manual" and event.workplace_id is None:
         return None
+    # A defect found at a work table («КЯ-1»): a pack put aside, not a pack
+    # tested -- nobody's testing work, so nothing to time and nothing to count.
+    if event.source == "found":
+        return None
     return family
 
 

@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
@@ -350,5 +350,142 @@ describe('StationHeader and the day plan', () => {
 
         expect(await screen.findByRole('alert')).toHaveTextContent(sentence);
         expect(screen.queryByRole('button', { name: 'Пересісти сюди' })).not.toBeInTheDocument();
+    });
+});
+
+/** «КЯ-7»: the holder frees the table with their own badge, in two steps. */
+describe('StationHeader «Звільнити стіл» by badge', () => {
+    const HELD = 'Ви вже за цим столом. Щоб звільнити стіл — скануйте бейдж ще раз протягом 15 с.';
+    const ASK = 'Відскануйте свій бейдж, щоб звільнити стіл';
+    const WITHOUT = 'Без бейджа: «Звільнити стіл» на телефоні або в панелі';
+
+    // The module mock outlives restoreAllMocks: the calls of the cases above
+    // would otherwise be counted here.
+    beforeEach(() => {
+        vi.mocked(authApi.stationBadge).mockReset();
+    });
+
+    function heldAnswer() {
+        return {
+            ...boundAnswer(51, 'Коваленко Олег'),
+            result: 'held' as const,
+            release_hint: true,
+            message: HELD,
+        };
+    }
+
+    function releasedAnswer() {
+        return {
+            ...boundAnswer(51, 'Коваленко Олег'),
+            result: 'released' as const,
+            binding: null,
+            message: 'Стіл «Зварювання 1» звільнено.',
+        };
+    }
+
+    it('the holder’s badge opens the window and not the cabinet', async () => {
+        vi.mocked(authApi.stationBadge).mockResolvedValue(heldAnswer());
+        renderHeader(seatedView(51, 'Коваленко Олег'));
+
+        await scan(BADGE);
+
+        expect(await screen.findByText(HELD)).toBeInTheDocument();
+        expect(screen.getByText(WITHOUT)).toBeInTheDocument();
+        expect(screen.queryByRole('complementary', { name: 'Мій кабінет' })).toBeNull();
+    });
+
+    it('a second scan 2–15 s later frees the table; the free line shows', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        vi.mocked(authApi.stationBadge)
+            .mockResolvedValueOnce(heldAnswer())
+            .mockResolvedValueOnce(releasedAnswer());
+        const { rerenderWith } = renderHeader(seatedView(51, 'Коваленко Олег'));
+
+        await scan(BADGE);
+        await screen.findByText(HELD);
+        clock.mockReturnValue(1_003_000);
+        await scan(BADGE);
+
+        expect(vi.mocked(authApi.stationBadge).mock.calls.map(([payload]) => payload)).toEqual([
+            { code: BADGE, workplace_code: 'weld_1' },
+            { code: BADGE, workplace_code: 'weld_1', release: true },
+        ]);
+        rerenderWith(makeStationView());
+        expect(
+            await screen.findByText('Стіл вільний — відскануйте свій бейдж або QR стола телефоном'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(HELD)).toBeNull();
+    });
+
+    it('a second scan under 2 s is the same badge still there and is ignored', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(2_000_000);
+        vi.mocked(authApi.stationBadge).mockResolvedValue(heldAnswer());
+        renderHeader(seatedView(51, 'Коваленко Олег'));
+
+        await scan(BADGE);
+        await screen.findByText(HELD);
+        clock.mockReturnValue(2_001_500);
+        await scan(BADGE);
+
+        expect(authApi.stationBadge).toHaveBeenCalledTimes(1);
+        expect(screen.getByText(HELD)).toBeInTheDocument();
+    });
+
+    it('after 15 s a scan is an ordinary one again', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(3_000_000);
+        vi.mocked(authApi.stationBadge).mockResolvedValue(heldAnswer());
+        renderHeader(seatedView(51, 'Коваленко Олег'));
+
+        await scan(BADGE);
+        await screen.findByText(HELD);
+        clock.mockReturnValue(3_016_000);
+        await scan(BADGE);
+
+        expect(vi.mocked(authApi.stationBadge).mock.calls[1]?.[0]).toEqual({
+            code: BADGE,
+            workplace_code: 'weld_1',
+        });
+    });
+
+    it('the wall button asks for the badge, and the next scan frees at once', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.stationBadge).mockResolvedValue(releasedAnswer());
+        renderHeader(seatedView(51, 'Коваленко Олег'));
+
+        await user.click(screen.getByRole('button', { name: 'Звільнити стіл' }));
+        expect(screen.getByText(ASK)).toBeInTheDocument();
+        expect(screen.getByText(WITHOUT)).toBeInTheDocument();
+        await scan(BADGE);
+
+        expect(authApi.stationBadge).toHaveBeenCalledWith({
+            code: BADGE,
+            workplace_code: 'weld_1',
+            release: true,
+        });
+    });
+
+    it('is not offered at a free table', () => {
+        renderHeader(makeStationView());
+
+        expect(screen.queryByRole('button', { name: 'Звільнити стіл' })).toBeNull();
+    });
+
+    it('the window closes by itself after 15 s, saying nothing', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            renderHeader(seatedView(51, 'Коваленко Олег'));
+
+            fireEvent.click(screen.getByRole('button', { name: 'Звільнити стіл' }));
+            expect(screen.getByText(ASK)).toBeInTheDocument();
+            act(() => {
+                vi.advanceTimersByTime(15_000);
+            });
+
+            expect(screen.queryByText(ASK)).toBeNull();
+            expect(screen.queryByRole('alert')).toBeNull();
+            expect(authApi.stationBadge).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

@@ -111,7 +111,11 @@ export default function DefectShelfCard({ units, canManage }: DefectShelfCardPro
                                         unit.defect_reason,
                                         unit.defect_stage && `етап: ${unit.defect_stage}`,
                                         unit.made_by_name && `зробив: ${unit.made_by_name}`,
-                                        unit.found_by_name && `виявив: ${unit.found_by_name}`,
+                                        // «КЯ-1»: put aside at a work table, not
+                                        // caught at «ВТК» — the table says where.
+                                        unit.found_at_table
+                                            ? `знайшов(ла) на столі «${unit.found_at_table}»: ${unit.found_by_name ?? 'стіл не закріплений'}`
+                                            : unit.found_by_name && `виявив: ${unit.found_by_name}`,
                                         kyivDayClock(unit.defect_at),
                                     ]
                                         .filter(Boolean)

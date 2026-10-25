@@ -7,6 +7,7 @@ import { Button, Card, StatCard, TabPanel, Tabs } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
+import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
 import RunConfirmCard from './RunConfirmCard';
@@ -19,6 +20,8 @@ import {
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
+import { VERDICT_DEFECT } from './stationStyles';
+import { useFloorDefect } from './useFloorDefect';
 import { useWedgeScanner } from './useWedgeScanner';
 
 interface ReprintState {
@@ -192,6 +195,13 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         },
     });
 
+    const defect = useFloorDefect({
+        code,
+        kind: 'assembly',
+        lastSerial: lastSerialOf(feedback, view.last_scan),
+        setFeedback,
+    });
+
     const { fieldKeyDown, notice } = useWedgeScanner({
         enabled: true,
         notices: true,
@@ -201,6 +211,13 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             // and passing this one on would come back as the server's
             // malformed-serial refusal over a table that is working.
             if (isStationGesture(serial)) return;
+            // «КЯ-1»: while «Брак» is open a scan names the pack in the
+            // form; recording a stage on it would be the opposite of what
+            // the person is doing.
+            if (defect.isOpen) {
+                defect.takeScan(serial);
+                return;
+            }
             lastSent.current += 1;
             scan.mutate({ serial, seq: lastSent.current });
         },
@@ -294,6 +311,12 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                         size="lg"
                     />
                     <StatCard label="Надруковано етикеток сьогодні" value={view.today.printed} />
+                    {/* «КЯ-1»: a bad pack picked up here is put aside here, with
+                        the same weight as the testing bench's «Брак». */}
+                    <button type="button" className={VERDICT_DEFECT} onClick={defect.open}>
+                        Брак
+                    </button>
+                    {defect.dialog}
                 </div>
             </div>
 

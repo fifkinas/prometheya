@@ -119,6 +119,14 @@ export default function StationHeader({
                 </Button>
             )}
 
+            {/* «КЯ-7»: the first of the two steps; the holder's badge is
+                the second, so a passer-by's tap frees nothing. */}
+            {bound && (
+                <Button variant="secondary" size="lg" onClick={badge.askRelease}>
+                    Звільнити стіл
+                </Button>
+            )}
+
             <Button variant="secondary" size="lg" onClick={() => setLoginOpen(true)}>
                 Увійти паролем
             </Button>
@@ -135,6 +143,23 @@ export default function StationHeader({
                 >
                     {printerLine(view.printer)}
                 </p>
+            )}
+
+            {badge.release && (
+                <div
+                    role="status"
+                    className="flex basis-full flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl bg-warning/10 px-4 py-3"
+                >
+                    <div className="min-w-0 flex-1">
+                        <p className="text-2xl font-semibold text-warning">{badge.release.text}</p>
+                        <p className="text-lg text-ink-muted">
+                            Без бейджа: «Звільнити стіл» на телефоні або в панелі
+                        </p>
+                    </div>
+                    <Button variant="secondary" size="lg" onClick={badge.cancelRelease}>
+                        Не звільняти
+                    </Button>
+                </div>
             )}
 
             {badge.notice && (

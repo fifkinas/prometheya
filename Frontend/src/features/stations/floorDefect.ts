@@ -1,0 +1,37 @@
+import type { ScanEvent } from '@/api/production.api';
+import type { StationFeedback } from './LastScanFeedback';
+
+/** The three work tables «Брак» is pressed at; the testing bench has its own. */
+export type FloorDefectKind = 'assembly' | 'welding' | 'soldering';
+
+/**
+ * The stages a pack can have been spoiled at, seen from each table
+ * («КЯ-1»): the table's own and the ones before it — the server's
+ * `_FLOOR_DEFECT_STAGES`, and it refuses anything else with a sentence.
+ */
+export const FLOOR_DEFECT_STAGES: Record<FloorDefectKind, readonly string[]> = {
+    assembly: ['Збірка'],
+    welding: ['Збірка', 'Зварювання'],
+    soldering: ['Збірка', 'Зварювання', 'Паяння'],
+};
+
+/** The stage chosen when the dialog opens: the one before this table. */
+export const FLOOR_DEFECT_DEFAULT: Record<FloorDefectKind, string> = {
+    assembly: 'Збірка',
+    welding: 'Збірка',
+    soldering: 'Зварювання',
+};
+
+/**
+ * The serial «Брак» opens with: the last pack this screen heard about — an
+ * answer in this session, a refused one included, else the table's last
+ * recorded event after a reload.
+ */
+export function lastSerialOf(
+    feedback: StationFeedback | null,
+    lastScan: ScanEvent | null,
+): string | null {
+    if (feedback?.kind === 'refusal') return feedback.serial;
+    if (feedback) return feedback.result.unit.serial;
+    return lastScan?.serial ?? null;
+}
