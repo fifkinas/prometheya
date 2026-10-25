@@ -629,6 +629,47 @@ async def test_an_address_never_edited_says_so(db, client, make_worker, auth_coo
 
 
 @pytest.mark.db
+async def test_a_hidden_leavers_own_edit_is_masked_below_the_stealth_gate(db, make_worker):
+    leaver = await make_worker(full_name="Прихований Петро", is_hidden=True, email=f"a@{DOMAIN}")
+    await update_own_contacts(db, leaver, _EmailEdit(f"b@{DOMAIN}"))
+
+    below = await offboarding._email_provenance(db, leaver, visible=False)
+    assert below["changed_by"] == offboarding.HIDDEN_NAME
+    assert below["changed_at"], "the time is never masked"
+    above = await offboarding._email_provenance(db, leaver, visible=True)
+    assert above["changed_by"] == "Прихований Петро"
+
+
+@pytest.mark.db
+async def test_a_hidden_actor_named_in_the_line_is_masked_too(db, make_worker):
+    leaver = await make_worker(full_name="Видимий Петро", email=f"a@{DOMAIN}")
+    await make_worker("super_admin", full_name="Прихований Директор", is_hidden=True)
+    db.add(
+        WorkerJournalEntry(
+            worker_id=leaver.id,
+            actor_name="Прихований Директор",
+            action_type="profile",
+            details=f"Змінено картку: пошту: 'a@{DOMAIN}' на 'b@{DOMAIN}'",
+        )
+    )
+    await db.flush()
+
+    below = await offboarding._email_provenance(db, leaver, visible=False)
+    assert below["changed_by"] == offboarding.HIDDEN_NAME
+    above = await offboarding._email_provenance(db, leaver, visible=True)
+    assert above["changed_by"] == "Прихований Директор"
+
+
+@pytest.mark.db
+async def test_a_visible_actor_is_named_to_every_reader(db, make_worker):
+    leaver = await make_worker(full_name="Видимий Петро", email=f"a@{DOMAIN}")
+    await update_own_contacts(db, leaver, _EmailEdit(f"b@{DOMAIN}"))
+
+    below = await offboarding._email_provenance(db, leaver, visible=False)
+    assert below["changed_by"] == "Видимий Петро"
+
+
+@pytest.mark.db
 async def test_an_address_outside_the_domain_gets_no_step(db, make_worker, directory):
     *_, steps = await _leaver_holding_a_mailbox(db, make_worker, email="petro@gmail.com")
     assert "google" not in [s.kind for s in steps]
