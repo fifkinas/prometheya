@@ -33,7 +33,9 @@ export const REFUSAL_WORDS: Record<(typeof REFUSAL_REASONS)[number], string> = {
 
 /** One class in the floor's words; a class this file does not know yet is «інше». */
 export function refusalWord(reason: string): string {
-    return reason in WORDS ? WORDS[reason as keyof typeof WORDS] : WORDS.other;
+    return reason in REFUSAL_WORDS
+        ? REFUSAL_WORDS[reason as keyof typeof REFUSAL_WORDS]
+        : REFUSAL_WORDS.other;
 }
 
 /** Said where the count would stand when Redis cannot answer — never a zero. */
