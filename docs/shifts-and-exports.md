@@ -300,6 +300,12 @@ hand. Both are bounded at **92 days**: past that the server answers 413
   день» — and `tests/test_pay_sheet.py` holds the two totals within half a
   kopiyka per line (hours and the run's total hours round `ROUND_HALF_UP`, as
   the workbook's do).
+- **The norm balance is one line under the total** («КЯ-5», 25.10.2026):
+  «Баланс норми за неоплачені дні з {dd.mm.yyyy}: −0,4 дня ≈ −9 шт PRO-6S3P»,
+  or «Баланс норми: усі дні з нормою оплачено», and no line for a person with
+  no norm day in the period (`norm_balance.sheet_line`, the arithmetic in
+  `docs/orders.md` «The balance over the unpaid days»). It is a read beside
+  the pay, never part of it.
 - **Every person sheet is a run.** One person's pay is the most sensitive read
   here, so each download writes a `salary_report_runs` row of `kind` 'person'
   with `worker_id` set (`b3e8d1f4a627`, `docs/database.md`) and the journal
@@ -357,6 +363,8 @@ APScheduler (`Europe/Kyiv`), all registered in `start_scheduler()`: draft remind
 Every job is wrapped in `job_guard("name")` at registration: an escaping exception is logged with a traceback, sent to Sentry, and Telegrammed to `super_admin`/`director`. **A job that swallows its own exception defeats this** — the export and backup deliberately re-raise after logging, and new jobs should too. A silent nightly failure used to be indistinguishable from success.
 
 Sentry (`core/observability.py`, and `Sentry.init` in `main.tsx`) is a no-op unless `SENTRY_DSN` / `VITE_SENTRY_DSN` is set; both scrub cookies and headers so the `worker_code` session token never leaves the plant.
+
+**The 17:40 notice names who fell short today** («КЯ-5», 25.10.2026). The export's Telegram message — the plain one and «ЗЛИТТЯ УСПІШНЕ, БЕЗ ВИВАНТАЖЕННЯ» (a day the plant keeps off Drive); not the Drive alarm, which carries the file and its cause only — gets one more line, «Нижче норми сьогодні: Шевченко О. 72 %, Бондар І. 85 %», from `norm_balance.below_norm_today`: the day's scanners whose day percent is under 100, in the plant's order of people (invariant 28, never by the percent), stealth people left out, thirty names at most and « і ще N» after them. Nobody under the norm, or no scan day at all, is no line. The read runs in its own savepoint after the uploads and before the commit, and a failure there is a warning in the log, never a failed export.
 
 Structural check: `scheduler_service` must not contain a Telegram URL — that would mean it had gone back to sending notifications without retries. Everything goes through `telegram_service.send_message`.
 
