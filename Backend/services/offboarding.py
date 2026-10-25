@@ -641,19 +641,26 @@ def _automatic(
     return None, None
 
 
-async def _email_provenance(db: AsyncSession, worker_id: int) -> dict[str, Any]:
+async def _email_provenance(db: AsyncSession, leaver: Worker, *, visible: bool) -> dict[str, Any]:
     """Who last changed this person's e-mail and when — the newest journal line, or nothing.
 
     A person edits their own address in «Мій профіль»: the director reads this
     before suspending the account it names («И-5c-fix»). The actor and the
     time only; the line itself also carries the phone, which this card's
     reader may not hold the right to read.
+
+    A reader below the stealth gate (`visible=False`) reads a hidden actor as
+    `HIDDEN_NAME`, as the rest of the card and the Telegram line do. The
+    journal stores the actor's NAME only, no id, so a hidden actor is
+    recognised by that name: the hidden leaver's own edit (the line names
+    them), or any worker with `is_hidden IS TRUE` carrying that `full_name`.
+    `changed_at` is never masked.
     """
     row = (
         await db.execute(
             select(WorkerJournalEntry.actor_name, WorkerJournalEntry.created_at)
             .where(
-                WorkerJournalEntry.worker_id == worker_id,
+                WorkerJournalEntry.worker_id == leaver.id,
                 WorkerJournalEntry.details.contains(EMAIL_EDIT_MARK),
             )
             .order_by(WorkerJournalEntry.created_at.desc(), WorkerJournalEntry.id.desc())
@@ -662,7 +669,24 @@ async def _email_provenance(db: AsyncSession, worker_id: int) -> dict[str, Any]:
     ).first()
     if row is None:
         return {"changed_by": None, "changed_at": None}
-    return {"changed_by": row.actor_name, "changed_at": _iso(row.created_at)}
+    changed_by = row.actor_name
+    if not visible:
+        hidden_self = leaver.is_hidden is True and row.actor_name == leaver.full_name
+        hidden_other = (
+            hidden_self
+            or (
+                await db.execute(
+                    select(
+                        exists().where(
+                            Worker.full_name == row.actor_name, Worker.is_hidden.is_(True)
+                        )
+                    )
+                )
+            ).scalar()
+        )
+        if hidden_self or hidden_other:
+            changed_by = HIDDEN_NAME
+    return {"changed_by": changed_by, "changed_at": _iso(row.created_at)}
 
 
 # --------------------------------------------------------------------------
@@ -727,7 +751,7 @@ async def _shape(
             google_account = {
                 "address": account,
                 "console_url": workspace_admin.console_url(account),
-                **await _email_provenance(db, leaver.id),
+                **await _email_provenance(db, leaver, visible=visible),
             }
         by_list.setdefault(step.offboarding_id, []).append(
             {

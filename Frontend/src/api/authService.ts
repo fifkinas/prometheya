@@ -28,6 +28,7 @@ import {
     type NotificationMode,
     type NotificationPrefsAnswer,
 } from '@/api/notificationPrefs.schema';
+import { OwnNormBalanceSchema } from '@/api/productionCharts.api';
 import { validate } from '@/api/validate';
 import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
@@ -454,6 +455,8 @@ export const MyProductionSchema = z.object({
             }),
         ),
     }),
+    /** «КЯ-5»: the unpaid days of the last month; null when none had a norm. */
+    norm_balance: OwnNormBalanceSchema.nullable().optional(),
 });
 export type MyProduction = z.infer<typeof MyProductionSchema>;
 
