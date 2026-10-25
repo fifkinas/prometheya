@@ -63,13 +63,14 @@ REPAIR_REASONS = (
 )
 FOLD_FOUND = f"UPDATE {EVENTS} SET source = 'station' WHERE source = 'found'"
 FOLD_BADGE = f"UPDATE {BINDINGS} SET release_reason = 'left' WHERE release_reason = 'badge'"
+# IF EXISTS: the only database that holds a value outside the list is one where
+# somebody dropped the CHECK by hand, and the upgrade must still run there.
+DROP_SOURCE = f"ALTER TABLE {EVENTS} DROP CONSTRAINT IF EXISTS {SOURCE_NAME}"
+DROP_REASON = f"ALTER TABLE {BINDINGS} DROP CONSTRAINT IF EXISTS {REASON_NAME}"
 
 
-def _swap(name: str, table: str, condition: str) -> None:
-    # IF EXISTS: the only database that holds a value outside the list is one
-    # where somebody dropped the CHECK by hand, and the upgrade must still run
-    # there. Both names are constants of this file.
-    op.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}")
+def _swap(drop: str, name: str, table: str, condition: str) -> None:
+    op.execute(drop)
     op.create_check_constraint(name, table, condition)
 
 
@@ -80,7 +81,7 @@ def upgrade() -> None:
     for event_id in sources:
         print(f"[МІГРАЦІЯ] Подія сканування #{event_id}: невідоме джерело читаємо як «manual»")
     print(f"[МІГРАЦІЯ] stage_events.source: невідомих джерел виправлено: {len(sources)}")
-    _swap(SOURCE_NAME, EVENTS, f"source IN {SOURCES_AFTER}")
+    _swap(DROP_SOURCE, SOURCE_NAME, EVENTS, f"source IN {SOURCES_AFTER}")
     print("[МІГРАЦІЯ] stage_events.source: додано джерело «found» (брак, знайдений на столі)")
 
     reasons = [row[0] for row in conn.execute(sa.text(REPAIR_REASONS))]
@@ -89,7 +90,12 @@ def upgrade() -> None:
     print(
         f"[МІГРАЦІЯ] workplace_bindings.release_reason: невідомих причин виправлено: {len(reasons)}"
     )
-    _swap(REASON_NAME, BINDINGS, f"release_reason IS NULL OR release_reason IN {REASONS_AFTER}")
+    _swap(
+        DROP_REASON,
+        REASON_NAME,
+        BINDINGS,
+        f"release_reason IS NULL OR release_reason IN {REASONS_AFTER}",
+    )
     print("[МІГРАЦІЯ] workplace_bindings.release_reason: додано причину «badge»")
 
 
@@ -101,8 +107,13 @@ def downgrade() -> None:
         "[МІГРАЦІЯ] Брак, знайдений на столі, перечитано як перевірку на станції "
         f"(стара версія зарахує його тримачеві стола): {found}"
     )
-    _swap(SOURCE_NAME, EVENTS, f"source IN {SOURCES_BEFORE}")
+    _swap(DROP_SOURCE, SOURCE_NAME, EVENTS, f"source IN {SOURCES_BEFORE}")
 
     badge = conn.execute(sa.text(FOLD_BADGE)).rowcount
     print(f"[МІГРАЦІЯ] Звільнень стола бейджем перечитано як «left»: {badge}")
-    _swap(REASON_NAME, BINDINGS, f"release_reason IS NULL OR release_reason IN {REASONS_BEFORE}")
+    _swap(
+        DROP_REASON,
+        REASON_NAME,
+        BINDINGS,
+        f"release_reason IS NULL OR release_reason IN {REASONS_BEFORE}",
+    )
