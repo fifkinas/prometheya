@@ -37,6 +37,8 @@ function rowKey(row: ReconciliationRow): string {
 
 interface ReconciliationViewProps {
     attDate: string;
+    /** view_all_logs — the refusals block may be narrowed to one person. */
+    canViewPersonLogs?: boolean;
 }
 
 /**
@@ -54,7 +56,10 @@ interface ReconciliationViewProps {
  * answer is the top of the table. The sort is stable, so equal gaps keep the
  * server's name order.
  */
-export default function ReconciliationView({ attDate }: ReconciliationViewProps) {
+export default function ReconciliationView({
+    attDate,
+    canViewPersonLogs = false,
+}: ReconciliationViewProps) {
     const [subject, setSubject] = useState<DrilldownSubject | null>(null);
 
     const { data, isPending, isError, error, refetch } = useQuery({
@@ -211,7 +216,7 @@ export default function ReconciliationView({ attDate }: ReconciliationViewProps)
 
             <ReconciliationRefusals refusals={data.refusals} />
 
-            <ReconciliationPeriodRefusals attDate={attDate} />
+            <ReconciliationPeriodRefusals attDate={attDate} canFilterPerson={canViewPersonLogs} />
 
             <ReconciliationDrilldown
                 subject={subject}

@@ -66,6 +66,8 @@ interface MainTabProps {
     canManageProduction: boolean;
     /** erase_labels — whether the label bin offers «Стерти назавжди». */
     canEraseLabels: boolean;
+    /** view_all_logs — «Відмови за період» may be narrowed to one person («КЯ-2»). */
+    canViewPersonLogs?: boolean;
     /** archive_workers — whether the dossier offers «Архівувати». */
     canArchive: boolean;
     /**
@@ -135,6 +137,7 @@ export default function MainTab({
     canViewProduction,
     canManageProduction,
     canEraseLabels,
+    canViewPersonLogs = false,
     canArchive,
     goToJournal,
     openScheme,
@@ -357,6 +360,7 @@ export default function MainTab({
                             canErase={canEraseLabels}
                             onOpenScheme={openScheme}
                             isProgrammer={viewerRole === 'programmer'}
+                            canViewPersonLogs={canViewPersonLogs}
                         />
                     )}
                 </div>

@@ -17,8 +17,11 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
 
+import core.security
 import services.production_service as production
+from api.routers import production_reads
 from api.routers.production import _scan_rate
+from core.permissions import Permission
 from core.redis_client import redis_client
 from core.security import create_kiosk_token
 from core.serials import mint_serial
@@ -56,6 +59,7 @@ async def clean_counts():
     async def wipe() -> None:
         for prefix in (
             "scan_refusals:*",
+            "scan_refusals_kept:*",
             "rl:production_scan*",
             "rl:station_badge*",
             "rl:scan_refusals_report*",
@@ -307,6 +311,53 @@ async def test_an_accepted_scan_keeps_nothing(client, db):
     assert await rows_at(db, table) == []
 
 
+@pytest.mark.parametrize(
+    "scanned, shape",
+    [
+        # A badge's token scanned at a table instead of the badge reader.
+        ("1234567890123456789012345", "25 зн.: 12…45"),
+        # The tablet's login QR, scanned by the wrong device.
+        (
+            "https://svarog.net.ua/?session=3f2a9c1e-77b0-4d5e-9a1f-0c8e2b6d4a19",
+            "67 зн.: ht…19",
+        ),
+        ("x" * 30 + "QzR8" + "y" * 166, "200 зн.: xx…yy"),
+        ("abc", "3 зн."),
+    ],
+)
+async def test_what_was_scanned_is_kept_only_as_its_shape(client, db, scanned, shape):
+    table = await make_workplace(db, "welding")
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/scan", json={"serial": scanned, "workplace_code": table.code}, headers=station()
+    )
+
+    assert resp.status_code == 422
+    [row] = await rows_at(db, table)
+    assert (row.serial, row.scanned_text) == (None, shape)
+    assert scanned not in row.detail
+
+
+async def test_fifty_throttled_hits_keep_one_rate_row(client, db, monkeypatch):
+    monkeypatch.setattr(_scan_rate.dependency, "limit", 1)
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+    body = {"serial": unit.serial, "workplace_code": table.code}
+
+    await client.post(f"{API}/scan", json=body, headers=station())
+    limited = [
+        (await client.post(f"{API}/scan", json=body, headers=station())).status_code
+        for _ in range(50)
+    ]
+
+    assert limited == [429] * 50
+    assert [r.reason for r in await rows_at(db, table)].count("rate") == 1
+    counted = await scan_refusals.read([table.code])
+    assert counted[table.code]["by_reason"]["rate"] == 50
+
+
 # --------------------------------------------------------------------------
 # The read
 # --------------------------------------------------------------------------
@@ -501,3 +552,29 @@ async def test_the_timeline_carries_the_packs_own_refusals(client, db, make_work
 
     assert [(r["serial"], r["reason"]) for r in data["refusals"]] == [(unit.serial, "stage")]
     assert data["refusals"][0]["workplace_label"] == table.label_uk
+
+
+async def test_one_persons_refusals_need_view_all_logs_and_the_board_does_not(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    viewer = await make_worker(role="super_admin", tg_chat_id="5420107")
+    await db.commit()
+
+    def production_only(user):
+        return [Permission.VIEW_PRODUCTION]
+
+    monkeypatch.setattr(core.security, "permissions_for", production_only)
+    monkeypatch.setattr(production_reads, "permissions_for", production_only)
+
+    board = await client.get(REFUSALS, headers=auth_cookie(viewer))
+    person = await client.get(
+        REFUSALS, params={"worker_id": viewer.id}, headers=auth_cookie(viewer)
+    )
+    sheet = await client.get(
+        f"{REFUSALS}.xlsx", params={"worker_id": viewer.id}, headers=auth_cookie(viewer)
+    )
+
+    assert board.status_code == 200, board.text
+    assert person.status_code == 403
+    assert person.json()["detail"] == production_reads.REFUSALS_PERSON_RIGHT
+    assert sheet.status_code == 403

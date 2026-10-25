@@ -34,6 +34,21 @@ scanning what the line refuses, and the counter forgets the person by design.
 The row is written in a session of its own -- the request's may be the one
 whose transaction just failed -- and a failure to write it is a log line,
 never a different answer at the station. A badge refusal keeps no badge text.
+
+What was scanned is kept verbatim only when it is harmless: ten digits (the
+serial column) or a table sticker's address (`…/w/<code>`). Anything else is
+kept as its shape -- the length and two characters at each end
+(«37 зн.: ab…9f») -- because a string scanned at the wrong screen may be a badge token
+or a login QR, and the ERP never stores a secret value. A burst the limiter
+stops (`rate`) is counted every time but kept as at most one row per table --
+per address when no table is named -- per limiter window (`RATE_ROW_SECONDS`,
+a Redis `SET NX EX` marker), so a flood cannot fill the table.
+
+The row names whoever holds the table the station named, exactly as a scan
+would credit them: `/scan`, `/test-result` and `/station-badge` all trust the
+body's `workplace_code` behind the same STATION gate (factory LAN and a live
+kiosk cookie), and nothing ties the code to the device that sent it, so the
+refusal is attributed by the same rule the accepted scan is.
 The read is `period` (the panel's «Відмови за період» and its workbook),
 `person_summary` (the person's card) and `unit_rows` (one pack's timeline).
 """
@@ -250,6 +265,23 @@ _LOCK_TIMEOUT = "SET LOCAL lock_timeout = '2s'"
 # outlive the rolled-back test, and could not see the table the test made.
 open_session = AsyncSessionLocal
 
+# The window of the limiters in front of the three doors (`production_scan`,
+# `production_scan_addr`, `station_badge` are all 600 s): one `rate` row per
+# table, or per address, per window.
+RATE_ROW_SECONDS = 600
+_RATE_MARK = "scan_refusals_kept:rate:{route}:{who}"
+
+# A table sticker's address, `<base>/w/<code>` (`services/workplace_qr.py`):
+# public, printed on the bench, safe to keep as it was scanned.
+_STICKER_RE = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?/w/[0-9a-z_]{1,16}/?")
+
+
+def _shape(text: str) -> str:
+    """What was scanned, without the value: «37 зн.: ab…9f», or the length alone when short."""
+    if len(text) <= 6:
+        return f"{len(text)} зн."
+    return f"{len(text)} зн.: {text[:2]}…{text[-2:]}"
+
 
 def route_of(path: str) -> str | None:
     """The door a request path names, or None for a path that is none of the three."""
@@ -275,7 +307,11 @@ def _scanned(route: str, body: dict[str, Any]) -> tuple[str | None, str | None]:
     text = raw.strip()
     if SERIAL_RE.fullmatch(text):
         return text, None
-    return None, (text[:64] or None)
+    if not text:
+        return None, None
+    if _STICKER_RE.fullmatch(text) and len(text) <= 64:
+        return None, text
+    return None, _shape(text)
 
 
 def _detail_text(detail: object) -> str:
@@ -283,7 +319,25 @@ def _detail_text(detail: object) -> str:
     return text[:400]
 
 
-async def keep(route: str, reason: str, detail: object, body: object) -> None:
+async def _first_rate_row(route: str, who: str) -> bool:
+    """True for the first `rate` refusal of this table (or address) in the window.
+
+    Redis that cannot answer keeps no row: the counter is the record of a
+    burst, and a row per hit is what this marker exists to prevent.
+    """
+    try:
+        marked = await redis_client.set(
+            _RATE_MARK.format(route=route, who=who), "1", nx=True, ex=RATE_ROW_SECONDS
+        )
+    except Exception as exc:
+        logger.warning(f"[ВІДМОВИ] Мітку відмови «rate» не поставлено: {exc}")
+        return False
+    return bool(marked)
+
+
+async def keep(
+    route: str, reason: str, detail: object, body: object, address: str | None = None
+) -> None:
     """Write one refusal row. Never raises -- the station's answer comes first.
 
     Its own session (`open_session`): the request's session has been rolled
@@ -295,6 +349,8 @@ async def keep(route: str, reason: str, detail: object, body: object) -> None:
         return
     raw_code = body.get("workplace_code")
     code = raw_code if isinstance(raw_code, str) and CODE_RE.fullmatch(raw_code) else None
+    if reason == RATE and not await _first_rate_row(route, code or f"ip:{address}"):
+        return
     serial, scanned_text = _scanned(route, body)
     source = None
     if route == ROUTE_SCAN:

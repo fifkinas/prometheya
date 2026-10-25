@@ -20,9 +20,10 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
-from core.security import Permission, RequirePermission
+from core.security import Permission, RequirePermission, get_current_user, permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
+from database.models import Worker
 from services import excel_service, norms_service, production_reads, productivity, scan_refusals
 from services import production_service as production
 
@@ -127,6 +128,22 @@ _worker = Query(None, alias="worker_id")
 _workplace = Query(None, alias="workplace_id")
 
 
+REFUSALS_PERSON_RIGHT = (
+    "Відмови однієї людини показуються лише з правом "
+    f"{Permission.VIEW_ALL_LOGS.value} — без вибраної людини звіт відкривається як завжди"
+)
+
+
+def _person_filter(user: Worker, worker_id: int | None) -> None:
+    """One person's refusals are that person's detail: VIEW_ALL_LOGS, as `/worker/{id}`.
+
+    Without `worker_id` the report is the board's parity -- every table, every
+    holder -- and stays on VIEW_PRODUCTION.
+    """
+    if worker_id is not None and Permission.VIEW_ALL_LOGS not in permissions_for(user):
+        raise HTTPException(status_code=403, detail=REFUSALS_PERSON_RIGHT)
+
+
 def _refusal_period(start: date | None, end: date | None) -> tuple[date, date]:
     """Absent bounds mean the last seven days to today -- the week the counter kept."""
     today = today_kyiv()
@@ -141,12 +158,14 @@ async def get_refusals(
     workplace_id: int | None = _workplace,
     reason: str | None = _reason,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
     """«Звірка» → «Відмови за період» («КЯ-2»): the rows newest first and the totals.
 
     Bounded at the panel's 92 days (413 past it, 422 reversed); the list is
     cut at `scan_refusals.ROW_CAP` and says so, the totals never are.
     """
+    _person_filter(user, worker_id)
     first, last = _refusal_period(start, end)
     data = await scan_refusals.period(
         db, first, last, worker_id=worker_id, workplace_id=workplace_id, reason=reason
@@ -162,8 +181,10 @@ async def export_refusals(
     workplace_id: int | None = _workplace,
     reason: str | None = _reason,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> StreamingResponse:
     """«Завантажити Excel»: «Відмови сканування», one sheet, one line a refusal, bounded."""
+    _person_filter(user, worker_id)
     first, last = _refusal_period(start, end)
     headers, lines = await scan_refusals.sheet(
         db, first, last, worker_id=worker_id, workplace_id=workplace_id, reason=reason

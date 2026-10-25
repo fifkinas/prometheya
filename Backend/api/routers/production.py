@@ -136,7 +136,7 @@ async def _refused(request: Request, status: int, detail: object) -> None:
         await scan_refusals.count(code, reason)
     route = scan_refusals.route_of(request.url.path)
     if route is not None:
-        await scan_refusals.keep(route, reason, detail, body)
+        await scan_refusals.keep(route, reason, detail, body, client_ip(request))
 
 
 async def count_refusals(request: Request) -> AsyncIterator[None]:

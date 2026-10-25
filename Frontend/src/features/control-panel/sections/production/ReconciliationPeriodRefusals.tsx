@@ -48,8 +48,17 @@ const idOrNull = (value: string): number | null => (value === '' ? null : Number
  * sentence the station said. The filters narrow both; their choices come from
  * the whole period, so a filter never hides the other names. A refusal is a
  * fact about a scan, not a verdict on a person, and the words stay plain.
+ *
+ * The person filter is drawn only for view_all_logs: one person's refusals
+ * are that person's detail, and the server answers 403 to it without the right.
  */
-export default function ReconciliationPeriodRefusals({ attDate }: { attDate: string }) {
+export default function ReconciliationPeriodRefusals({
+    attDate,
+    canFilterPerson = false,
+}: {
+    attDate: string;
+    canFilterPerson?: boolean;
+}) {
     const today = todayKyivISO();
     const [start, setStart] = useState(daysBeforeISO(attDate, 6));
     const [end, setEnd] = useState(attDate);
@@ -208,15 +217,17 @@ export default function ReconciliationPeriodRefusals({ attDate }: { attDate: str
                         onChange={(e) => setEnd(e.target.value)}
                     />
                 </div>
-                <div className="w-48">
-                    <Select
-                        selectSize="sm"
-                        label="Людина"
-                        options={personOptions(whole.data)}
-                        value={workerId}
-                        onChange={(e) => setWorkerId(e.target.value)}
-                    />
-                </div>
+                {canFilterPerson && (
+                    <div className="w-48">
+                        <Select
+                            selectSize="sm"
+                            label="Людина"
+                            options={personOptions(whole.data)}
+                            value={workerId}
+                            onChange={(e) => setWorkerId(e.target.value)}
+                        />
+                    </div>
+                )}
                 <div className="w-48">
                     <Select
                         selectSize="sm"

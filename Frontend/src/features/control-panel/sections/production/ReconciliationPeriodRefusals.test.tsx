@@ -102,12 +102,12 @@ const EMPTY: PeriodRefusals = {
     by_table: [],
 };
 
-function renderBlock() {
+function renderBlock(canFilterPerson = true) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
             <ToastProvider>
-                <ReconciliationPeriodRefusals attDate={DAY} />
+                <ReconciliationPeriodRefusals attDate={DAY} canFilterPerson={canFilterPerson} />
             </ToastProvider>
         </QueryClientProvider>,
     );
@@ -160,6 +160,15 @@ describe('ReconciliationPeriodRefusals', () => {
             .getAllByRole('option')
             .map((o) => o.textContent);
         expect(options).toEqual(['Усі', 'Бойко Олег']);
+    });
+
+    it('offers no person filter without view_all_logs', async () => {
+        vi.mocked(productionApi.getRefusals).mockResolvedValue(PERIOD);
+        renderBlock(false);
+        await screen.findByText('Відмови за людиною');
+
+        expect(screen.queryByLabelText('Людина')).not.toBeInTheDocument();
+        expect(screen.getByLabelText('Стіл')).toBeInTheDocument();
     });
 
     it('says a quiet period in words', async () => {
