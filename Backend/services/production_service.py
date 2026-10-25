@@ -2458,6 +2458,101 @@ async def erase_labels(
 
 
 # =============================================================================
+# A test pack deleted for good: «КЯ-8», 25.10.2026
+# =============================================================================
+
+TEST_UNIT_CONFIRM_MISMATCH = "Введіть номер виробу ще раз — цифри не збігаються"
+
+# The journal says the stage in the panel's words (`features/production/stageLabels.ts`).
+_UNIT_STAGE_WORDS = {
+    "printed": "Надруковано",
+    "assembled": "Зібрано",
+    "welded": "Зварено",
+    "soldered": "Спаяно",
+    "ready": "Готово",
+    "defect": "Брак",
+    "scrapped": "Списано",
+    "discarded": "Викинуто",
+}
+
+
+async def delete_test_unit(
+    db: AsyncSession, actor: Worker, serial: str, confirm_serial: str
+) -> dict[str, Any]:
+    """Delete one test pack completely, at any stage, leaving its tombstone.
+
+    The owner, 25.10.2026: the pilot's packs were tests, and the programmer --
+    only the programmer, the route's door -- deletes one «точечно». One pack a
+    call, and its ten digits typed twice: the path and `confirm_serial`.
+
+    What goes, in one transaction: the pack's `stage_events` (deleted by name,
+    because their key is RESTRICT -- the one place besides «П-8» a scan row is
+    deleted, and the reason is the same: the object never existed for real)
+    and the `battery_units` row. What stays: an `erased_labels` tombstone
+    filled as «Стерти назавжди» fills it, with the bin and the erase both now
+    and both by the programmer, so «надруковано» for that day keeps its number
+    and a later scan of the number answers ERASED_SERIAL; the refusals that
+    named the pack (their key goes NULL); and a warehouse write-off the pack
+    made (`material_transactions.unit_id` goes NULL -- the stock really moved).
+    """
+    clean = _clean_serial(serial)
+    if (confirm_serial or "").strip() != clean:
+        raise ValidationError(TEST_UNIT_CONFIRM_MISMATCH)
+    unit = await _unit_for_update(db, clean)
+
+    counts = {
+        stage: int(n)
+        for stage, n in (
+            await db.execute(
+                select(StageEvent.stage, func.count())
+                .where(StageEvent.unit_id == unit.id)
+                .group_by(StageEvent.stage)
+            )
+        ).all()
+    }
+    events = sum(counts.values())
+    battery_name = (await _battery_names(db, [unit.battery_id]))[unit.battery_id]
+    printed_by = await _worker_names(db, [unit.created_by_id])
+    moment = now_kyiv()
+    stage = unit.current_stage
+    db.add(
+        ErasedLabel(
+            serial=unit.serial,
+            battery_id=unit.battery_id,
+            battery_name=battery_name,
+            printed_at=unit.created_at,
+            printed_by_id=unit.created_by_id,
+            printed_by_name=printed_by.get(unit.created_by_id or -1),
+            discarded_at=moment,
+            discarded_by_name=actor.full_name,
+            erased_at=moment,
+            erased_by_name=actor.full_name,
+            reprints=counts.get("reprint", 0),
+        )
+    )
+    await db.flush()
+    await db.execute(
+        delete(StageEvent)
+        .where(StageEvent.unit_id == unit.id)
+        .execution_options(synchronize_session=False)
+    )
+    await db.execute(
+        delete(BatteryUnit)
+        .where(BatteryUnit.id == unit.id)
+        .execution_options(synchronize_session=False)
+    )
+    _journal(
+        db,
+        actor,
+        f"Видалено тестовий виріб {clean} («{battery_name}»), етап "
+        f"«{_UNIT_STAGE_WORDS.get(stage, stage)}», подій {events} — за словом власника",
+    )
+    await db.commit()
+    await _notify(["production"], "printed")
+    return {"serial": clean, "battery_name": battery_name, "stage": stage, "events": events}
+
+
+# =============================================================================
 # Scans and test results
 # =============================================================================
 

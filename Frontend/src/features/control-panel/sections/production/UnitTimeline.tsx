@@ -13,6 +13,28 @@ interface UnitTimelineProps {
     serial: string;
 }
 
+type TimelineEvent = Timeline['events'][number];
+type TimelineRefusal = NonNullable<Timeline['refusals']>[number];
+type TimelineRow =
+    { kind: 'event'; event: TimelineEvent } | { kind: 'refusal'; refusal: TimelineRefusal };
+
+/**
+ * The steps and the pack's refused scans («КЯ-2») in one list by time. Both
+ * come oldest first; a refusal at the same instant as a step stands after it.
+ */
+function byTime(events: TimelineEvent[], refusals: TimelineRefusal[]): TimelineRow[] {
+    const at = (iso: string | null) => (iso ? Date.parse(iso) : Number.NEGATIVE_INFINITY);
+    const rows: TimelineRow[] = events.map((event) => ({ kind: 'event', event }));
+    for (const refusal of refusals) {
+        const t = at(refusal.at);
+        const later = rows.findIndex((row) => row.kind === 'event' && at(row.event.scanned_at) > t);
+        const item: TimelineRow = { kind: 'refusal', refusal };
+        if (later === -1) rows.push(item);
+        else rows.splice(later, 0, item);
+    }
+    return rows;
+}
+
 /**
  * One pack's whole history, oldest first («Знайти виріб», «О-8», built with «П-2»).
  *
@@ -43,6 +65,17 @@ export default function UnitTimeline({ serial }: UnitTimelineProps) {
 }
 
 function TimelineBody({ data }: { data: Timeline }) {
+    if (data.erased?.deleted_whole) {
+        const e = data.erased;
+        return (
+            <p className="text-sm text-ink">
+                Виріб <span className="tnum font-mono">{e.serial}</span> («{e.battery_name}»)
+                видалено назавжди як тестовий {kyivDayClock(e.erased_at)} (
+                {e.erased_by_name ?? 'невідомо'}). Надрукував {e.printed_by_name ?? 'невідомо'}{' '}
+                {kyivDayClock(e.printed_at)}. Номер більше не діє — станція відхилить його скан.
+            </p>
+        );
+    }
     if (data.erased) {
         const e = data.erased;
         return (
@@ -56,6 +89,7 @@ function TimelineBody({ data }: { data: Timeline }) {
     }
     const unit = data.unit;
     if (!unit) return null;
+    const rows = byTime(data.events, data.refusals ?? []);
 
     return (
         <div className="flex flex-col gap-4">
@@ -82,46 +116,67 @@ function TimelineBody({ data }: { data: Timeline }) {
                     <span className="font-semibold text-ink">Надруковано</span>
                     <span className="text-ink-muted">{unit.printed_by_name ?? ''}</span>
                 </li>
-                {data.events.map((event, i) => (
-                    <li
-                        key={`${event.scanned_at ?? ''}:${i}`}
-                        className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm"
-                    >
-                        <span className="tnum text-ink-muted">
-                            {kyivDayClock(event.scanned_at)}
-                        </span>
-                        <span
-                            className={
-                                event.stage === 'tested_defect'
-                                    ? 'font-semibold text-danger'
-                                    : 'font-semibold text-ink'
-                            }
+                {rows.map((row, i) => {
+                    if (row.kind === 'refusal') {
+                        const r = row.refusal;
+                        return (
+                            <li
+                                key={`refusal:${r.id}`}
+                                className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm text-ink-muted"
+                            >
+                                <span className="tnum">{kyivDayClock(r.at)}</span>
+                                <span>
+                                    відмова · {r.detail} ·{' '}
+                                    {r.workplace_label ?? r.workplace_code ?? '—'} ·{' '}
+                                    {r.worker_name ?? 'стіл вільний'}
+                                </span>
+                            </li>
+                        );
+                    }
+                    const event = row.event;
+                    return (
+                        <li
+                            key={`${event.scanned_at ?? ''}:${i}`}
+                            className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm"
                         >
-                            {eventStageLabel(event.stage)}
-                            {event.pass_no > 1 ? ` · прохід ${event.pass_no}` : ''}
-                        </span>
-                        <span className="text-ink">
-                            {event.worker_name ?? 'стіл не закріплений'}
-                        </span>
-                        {event.workplace_code && (
-                            <span className="font-mono text-ink-muted">{event.workplace_code}</span>
-                        )}
-                        {event.source === 'found' && (
-                            <span className="text-danger">
-                                {`знайшов(ла) на столі «${event.workplace_label ?? event.workplace_code ?? '—'}»`}
+                            <span className="tnum text-ink-muted">
+                                {kyivDayClock(event.scanned_at)}
                             </span>
-                        )}
-                        {event.source === 'manual' && !event.workplace_code && (
-                            <span className="text-ink-muted">з панелі</span>
-                        )}
-                        <span className="tnum ml-auto text-ink-muted">
-                            {stepText(event.delta_seconds)}
-                        </span>
-                        {event.defect_reason && (
-                            <span className="w-full text-danger">{event.defect_reason}</span>
-                        )}
-                    </li>
-                ))}
+                            <span
+                                className={
+                                    event.stage === 'tested_defect'
+                                        ? 'font-semibold text-danger'
+                                        : 'font-semibold text-ink'
+                                }
+                            >
+                                {eventStageLabel(event.stage)}
+                                {event.pass_no > 1 ? ` · прохід ${event.pass_no}` : ''}
+                            </span>
+                            <span className="text-ink">
+                                {event.worker_name ?? 'стіл не закріплений'}
+                            </span>
+                            {event.workplace_code && (
+                                <span className="font-mono text-ink-muted">
+                                    {event.workplace_code}
+                                </span>
+                            )}
+                            {event.source === 'found' && (
+                                <span className="text-danger">
+                                    {`знайшов(ла) на столі «${event.workplace_label ?? event.workplace_code ?? '—'}»`}
+                                </span>
+                            )}
+                            {event.source === 'manual' && !event.workplace_code && (
+                                <span className="text-ink-muted">з панелі</span>
+                            )}
+                            <span className="tnum ml-auto text-ink-muted">
+                                {stepText(event.delta_seconds)}
+                            </span>
+                            {event.defect_reason && (
+                                <span className="w-full text-danger">{event.defect_reason}</span>
+                            )}
+                        </li>
+                    );
+                })}
                 {unit.discarded_at && (
                     <li className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm">
                         <span className="tnum text-ink-muted">

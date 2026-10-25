@@ -8,6 +8,7 @@ import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import ReconciliationDrilldown, { type DrilldownSubject } from './ReconciliationDrilldown';
 import ReconciliationExit from './ReconciliationExit';
+import ReconciliationPeriodRefusals from './ReconciliationPeriodRefusals';
 import ReconciliationRefusals from './ReconciliationRefusals';
 
 /** From this far apart the row is worth a look… */
@@ -36,6 +37,8 @@ function rowKey(row: ReconciliationRow): string {
 
 interface ReconciliationViewProps {
     attDate: string;
+    /** view_all_logs — the refusals block may be narrowed to one person. */
+    canViewPersonLogs?: boolean;
 }
 
 /**
@@ -53,7 +56,10 @@ interface ReconciliationViewProps {
  * answer is the top of the table. The sort is stable, so equal gaps keep the
  * server's name order.
  */
-export default function ReconciliationView({ attDate }: ReconciliationViewProps) {
+export default function ReconciliationView({
+    attDate,
+    canViewPersonLogs = false,
+}: ReconciliationViewProps) {
     const [subject, setSubject] = useState<DrilldownSubject | null>(null);
 
     const { data, isPending, isError, error, refetch } = useQuery({
@@ -209,6 +215,8 @@ export default function ReconciliationView({ attDate }: ReconciliationViewProps)
             </dl>
 
             <ReconciliationRefusals refusals={data.refusals} />
+
+            <ReconciliationPeriodRefusals attDate={attDate} canFilterPerson={canViewPersonLogs} />
 
             <ReconciliationDrilldown
                 subject={subject}

@@ -5,6 +5,7 @@ import { Button, Card, CardHeader } from '@/components/ui';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import { readSerial } from '@/features/workplace/scannedCode';
 
+import TestUnitDelete from './TestUnitDelete';
 import UnitTimeline from './UnitTimeline';
 
 // The camera is the cabinet's («П-10»): a chunk of its own, loaded on the tap.
@@ -22,8 +23,11 @@ const canScan = () =>
  * Enter itself; on a phone «Сканувати етикетку» reads the label with the
  * camera. Either way the text goes through `readSerial`, and the page never
  * follows what a QR says.
+ *
+ * The programmer alone also sees «Видалити назавжди (тестовий виріб)» under a
+ * found pack («КЯ-8»); the server holds the same door.
  */
-export default function FindUnitCard() {
+export default function FindUnitCard({ isProgrammer = false }: { isProgrammer?: boolean }) {
     const [text, setText] = useState('');
     const [serial, setSerial] = useState<string | null>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -108,6 +112,7 @@ export default function FindUnitCard() {
             {serial && !refusal && (
                 <div className="mt-4">
                     <UnitTimeline serial={serial} />
+                    {isProgrammer && <TestUnitDelete serial={serial} />}
                 </div>
             )}
         </Card>

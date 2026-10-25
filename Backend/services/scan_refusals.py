@@ -25,22 +25,55 @@ on. A 5xx is the server's fault and the error tracker's business.
 days -- what «Пристрої» and «Звірка» show is today, and a week is enough to
 compare. Redis down: the scan answers exactly as it would, and the panel says
 the count is unavailable rather than showing zeros.
+
+**And kept («КЯ-2», 25.10.2026).** Beside the counter every refusal is a row
+of `scan_refusals`, for good: the table, whoever held it at that moment, the
+serial (or what the scanner typed when it was not ten digits), the door, the
+class and the sentence the station showed. The owner wants to see who keeps
+scanning what the line refuses, and the counter forgets the person by design.
+The row is written in a session of its own -- the request's may be the one
+whose transaction just failed -- and a failure to write it is a log line,
+never a different answer at the station. A badge refusal keeps no badge text.
+
+What was scanned is kept verbatim only when it is harmless: ten digits (the
+serial column) or a table sticker's address (`…/w/<code>`). Anything else is
+kept as its shape -- the length and two characters at each end
+(«37 зн.: ab…9f») -- because a string scanned at the wrong screen may be a badge token
+or a login QR, and the ERP never stores a secret value. A burst the limiter
+stops (`rate`) is counted every time but kept as at most one row per table --
+per address when no table is named -- per limiter window (`RATE_ROW_SECONDS`,
+a Redis `SET NX EX` marker), so a flood cannot fill the table.
+
+The row names whoever holds the table the station named, exactly as a scan
+would credit them: `/scan`, `/test-result` and `/station-badge` all trust the
+body's `workplace_code` behind the same STATION gate (factory LAN and a live
+kiosk cookie), and nothing ties the code to the device that sent it, so the
+refusal is attributed by the same rule the accepted scan is.
+The read is `period` (the panel's «Відмови за період» and its workbook),
+`person_summary` (the person's card) and `unit_rows` (one pack's timeline).
 """
 
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.errors import DomainError, ValidationError
 from core.logger import logger
 from core.redis_client import redis_client
-from core.timeutils import KYIV_TZ
-from database.models import Workplace
+from core.serials import SERIAL_RE
+from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
+from database.config import AsyncSessionLocal
+from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
 from services import production_service as production
+from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
 from services.worker_badges import BADGE_REFUSED
 
 # A week: «сьогодні» on the panel, and the same days of last week on «Звірка».
@@ -217,3 +250,460 @@ async def for_day(db: AsyncSession, day: date, now: datetime | None = None) -> d
     ]
     tables.sort(key=lambda t: (-t["total"], t["code"]))
     return {"kept": True, "available": True, "tables": tables}
+
+
+# =============================================================================
+# Kept for good («КЯ-2», 25.10.2026)
+# =============================================================================
+
+# The three doors a row names, by the path the station called.
+ROUTE_SCAN = "scan"
+ROUTE_TEST = "test-result"
+ROUTE_BADGE = "station-badge"
+ROUTES = (ROUTE_SCAN, ROUTE_TEST, ROUTE_BADGE)
+_SOURCES = ("station", "handheld", "manual")
+
+# A row is about a refusal, never about the station waiting: a lock held by
+# somebody else's transaction makes the write give up rather than the answer.
+_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '2s'"
+
+# Where the write takes its own session. A module attribute so the suite can
+# hand it the test's connection: a row committed by a separate session would
+# outlive the rolled-back test, and could not see the table the test made.
+open_session = AsyncSessionLocal
+
+# The window of the limiters in front of the three doors (`production_scan`,
+# `production_scan_addr`, `station_badge` are all 600 s): one `rate` row per
+# table, or per address, per window.
+RATE_ROW_SECONDS = 600
+_RATE_MARK = "scan_refusals_kept:rate:{route}:{who}"
+
+# A table sticker's address, `<base>/w/<code>` (`services/workplace_qr.py`):
+# public, printed on the bench, safe to keep as it was scanned.
+_STICKER_RE = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?/w/[0-9a-z_]{1,16}/?")
+
+
+def _shape(text: str) -> str:
+    """What was scanned, without the value: «37 зн.: ab…9f», or the length alone when short."""
+    if len(text) <= 6:
+        return f"{len(text)} зн."
+    return f"{len(text)} зн.: {text[:2]}…{text[-2:]}"
+
+
+def route_of(path: str) -> str | None:
+    """The door a request path names, or None for a path that is none of the three."""
+    if path.endswith("/station-badge"):
+        return ROUTE_BADGE
+    if path.endswith("/test-result"):
+        return ROUTE_TEST
+    if path.endswith("/scan"):
+        return ROUTE_SCAN
+    return None
+
+
+def _scanned(route: str, body: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(serial, scanned_text): ten digits go to the first, anything else typed to the second.
+
+    A badge refusal keeps neither: what was scanned there is a badge's token.
+    """
+    if route == ROUTE_BADGE:
+        return None, None
+    raw = body.get("serial")
+    if not isinstance(raw, str):
+        return None, None
+    text = raw.strip()
+    if SERIAL_RE.fullmatch(text):
+        return text, None
+    if not text:
+        return None, None
+    if _STICKER_RE.fullmatch(text) and len(text) <= 64:
+        return None, text
+    return None, _shape(text)
+
+
+def _detail_text(detail: object) -> str:
+    text = detail if isinstance(detail, str) else str(detail)
+    return text[:400]
+
+
+async def _first_rate_row(route: str, who: str) -> bool:
+    """True for the first `rate` refusal of this table (or address) in the window.
+
+    Redis that cannot answer keeps no row: the counter is the record of a
+    burst, and a row per hit is what this marker exists to prevent.
+    """
+    try:
+        marked = await redis_client.set(
+            _RATE_MARK.format(route=route, who=who), "1", nx=True, ex=RATE_ROW_SECONDS
+        )
+    except Exception as exc:
+        logger.warning(f"[ВІДМОВИ] Мітку відмови «rate» не поставлено: {exc}")
+        return False
+    return bool(marked)
+
+
+async def keep(
+    route: str, reason: str, detail: object, body: object, address: str | None = None
+) -> None:
+    """Write one refusal row. Never raises -- the station's answer comes first.
+
+    Its own session (`open_session`): the request's session has been rolled
+    back by `get_db` on the way out, and may have been the one that failed.
+    The table, its holder and the pack are read here, at the moment of the
+    refusal, so the row says who held the table then.
+    """
+    if route not in ROUTES or reason not in REASONS or not isinstance(body, dict):
+        return
+    raw_code = body.get("workplace_code")
+    code = raw_code if isinstance(raw_code, str) and CODE_RE.fullmatch(raw_code) else None
+    if reason == RATE and not await _first_rate_row(route, code or f"ip:{address}"):
+        return
+    serial, scanned_text = _scanned(route, body)
+    source = None
+    if route == ROUTE_SCAN:
+        raw_source = body.get("source")
+        source = raw_source if raw_source in _SOURCES else "station"
+    try:
+        async with open_session() as session:
+            await session.execute(sa_text(_LOCK_TIMEOUT))
+            workplace_id = None
+            worker: Worker | None = None
+            if code is not None:
+                workplace_id = (
+                    await session.execute(select(Workplace.id).where(Workplace.code == code))
+                ).scalar_one_or_none()
+                if workplace_id is not None:
+                    worker = await production._credited_worker(session, workplace_id)
+            unit_id = None
+            if serial is not None:
+                unit_id = (
+                    await session.execute(
+                        select(BatteryUnit.id).where(BatteryUnit.serial == serial)
+                    )
+                ).scalar_one_or_none()
+            session.add(
+                ScanRefusal(
+                    workplace_id=workplace_id,
+                    workplace_code=code,
+                    worker_id=worker.id if worker is not None else None,
+                    worker_name=(worker.full_name or "")[:120] if worker is not None else None,
+                    unit_id=unit_id,
+                    serial=serial,
+                    scanned_text=scanned_text,
+                    route=route,
+                    reason=reason,
+                    detail=_detail_text(detail),
+                    source=source,
+                )
+            )
+            await session.commit()
+    except Exception as exc:
+        logger.warning(f"[ВІДМОВИ] Відмову столу «{code}» не записано в журнал відмов: {exc}")
+
+
+# --- The reads -------------------------------------------------------------
+
+# The panel's own bound, the one every period read here has («Ж-6», «Р-21»).
+PERIOD_MAX_DAYS = production.MAX_RANGE_DAYS
+PERIOD_TOO_LONG = (
+    f"Період не більше {PERIOD_MAX_DAYS} днів — оберіть коротший проміжок "
+    "або вивантажте кілька файлів"
+)
+PERIOD_REVERSED = "Початкова дата пізніша за кінцеву"
+UNKNOWN_REASON = "Такого класу відмов немає — оберіть клас зі списку"
+# The rows the panel draws at most; the totals always cover the whole period.
+ROW_CAP = 500
+# The workbook's ceiling: past it the period is too wide for one file.
+EXPORT_CAP = 20_000
+EXPORT_TOO_MANY = "За цей період понад {cap} відмов — оберіть коротший проміжок або звузьте фільтр"
+
+# The class and the door in the floor's words, for the workbook. The panel
+# keeps its own copy in `features/production/refusals.ts`.
+REASON_WORDS = {
+    DUPLICATE: "дублікат",
+    STAGE: "не той етап",
+    DEFECT: "у браку або списаний",
+    LABEL: "хибний номер",
+    TABLE: "стіл недоступний",
+    BADGE: "бейдж не діє",
+    RATE: "забагато сканів",
+    OTHER: "інше",
+}
+ROUTE_WORDS = {ROUTE_SCAN: "сканування", ROUTE_TEST: "результат ВТК", ROUTE_BADGE: "бейдж"}
+FREE_TABLE = "стіл вільний"
+
+
+class PeriodTooWideError(DomainError):
+    """A period, or a workbook, wider than one read answers (invariant 20)."""
+
+    status_code = 413
+
+
+def check_period(start: date, end: date, reason: str | None = None) -> None:
+    """Refuse a reversed period (422), one past the cap (413) and an unknown class (422)."""
+    if start > end:
+        raise ValidationError(PERIOD_REVERSED)
+    if (end - start).days + 1 > PERIOD_MAX_DAYS:
+        raise PeriodTooWideError(PERIOD_TOO_LONG)
+    if reason is not None and reason not in REASONS:
+        raise ValidationError(UNKNOWN_REASON)
+
+
+def _filters(
+    start: date,
+    end: date,
+    worker_id: int | None,
+    workplace_id: int | None,
+    reason: str | None,
+) -> list[Any]:
+    # Column order follows `ix_scan_refusals_worker_at` / `_workplace_at` (invariant 20).
+    clauses: list[Any] = []
+    if worker_id is not None:
+        clauses.append(ScanRefusal.worker_id == worker_id)
+    if workplace_id is not None:
+        clauses.append(ScanRefusal.workplace_id == workplace_id)
+    clauses.append(ScanRefusal.at >= start_of_day_kyiv(start))
+    clauses.append(ScanRefusal.at < start_of_day_kyiv(end + timedelta(days=1)))
+    if reason is not None:
+        clauses.append(ScanRefusal.reason == reason)
+    return clauses
+
+
+def _iso(value: datetime | None) -> str | None:
+    return to_kyiv(value).isoformat() if value is not None else None
+
+
+def _ordered_reasons(by_reason: dict[str, int]) -> dict[str, int]:
+    """The classes, the most first and a tie in the panel's order."""
+    return dict(sorted(by_reason.items(), key=lambda item: (-item[1], REASONS.index(item[0]))))
+
+
+async def _people(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
+    """The totals per person in «посада → прізвище → id» (invariant 28), then the rest.
+
+    A card deleted since keeps its copied name and stands after the living, by
+    name; the refusals at a free table are one line at the very end.
+    """
+    counts: dict[tuple[int | None, str | None], dict[str, int]] = defaultdict(dict)
+    for worker_id, worker_name, reason, n in (
+        await db.execute(
+            select(ScanRefusal.worker_id, ScanRefusal.worker_name, ScanRefusal.reason, func.count())
+            .where(*clauses)
+            .group_by(ScanRefusal.worker_id, ScanRefusal.worker_name, ScanRefusal.reason)
+        )
+    ).all():
+        key = (worker_id, None if worker_id is not None else worker_name)
+        bucket = counts[key]
+        bucket[reason] = bucket.get(reason, 0) + int(n)
+    if not counts:
+        return []
+    ids = [key[0] for key in counts if key[0] is not None]
+    workers = {
+        w.id: w
+        for w in (await db.execute(select(Worker).where(Worker.id.in_(ids)))).scalars().all()
+    }
+    ranks = await spec_priority_map(db)
+
+    def line(worker_id: int | None, name: str | None, by_reason: dict[str, int]) -> dict:
+        return {
+            "worker_id": worker_id,
+            "worker_name": name,
+            "total": sum(by_reason.values()),
+            "by_reason": _ordered_reasons(by_reason),
+        }
+
+    living = sorted(
+        (workers[key[0]] for key in counts if key[0] is not None and key[0] in workers),
+        key=lambda w: worker_sort_key(ranks, w),
+    )
+    out = [line(w.id, w.full_name, counts[(w.id, None)]) for w in living]
+    gone = sorted(
+        (key for key in counts if key[0] is None and key[1] is not None),
+        key=lambda key: name_sort_key(key[1]),
+    )
+    out.extend(line(None, key[1], counts[key]) for key in gone)
+    if (None, None) in counts:
+        out.append(line(None, None, counts[(None, None)]))
+    return out
+
+
+async def _tables(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
+    """The totals per table, the most refused first -- tables are not people."""
+    counts: dict[tuple[int | None, str | None], dict[str, int]] = defaultdict(dict)
+    labels: dict[tuple[int | None, str | None], str | None] = {}
+    for workplace_id, code, label, reason, n in (
+        await db.execute(
+            select(
+                ScanRefusal.workplace_id,
+                ScanRefusal.workplace_code,
+                Workplace.label_uk,
+                ScanRefusal.reason,
+                func.count(),
+            )
+            .outerjoin(Workplace, Workplace.id == ScanRefusal.workplace_id)
+            .where(*clauses)
+            .group_by(
+                ScanRefusal.workplace_id,
+                ScanRefusal.workplace_code,
+                Workplace.label_uk,
+                ScanRefusal.reason,
+            )
+        )
+    ).all():
+        key = (workplace_id, code)
+        counts[key][reason] = counts[key].get(reason, 0) + int(n)
+        labels[key] = label
+    out: list[dict[str, Any]] = [
+        {
+            "workplace_id": key[0],
+            "workplace_code": key[1],
+            "label_uk": labels[key] or key[1],
+            "total": sum(by_reason.values()),
+            "by_reason": _ordered_reasons(by_reason),
+        }
+        for key, by_reason in counts.items()
+    ]
+    out.sort(key=lambda t: (-t["total"], t["workplace_code"] or ""))
+    return out
+
+
+def _row(refusal: ScanRefusal, label: str | None) -> dict[str, Any]:
+    return {
+        "id": refusal.id,
+        "at": _iso(refusal.at),
+        "workplace_code": refusal.workplace_code,
+        "workplace_label": label or refusal.workplace_code,
+        "worker_id": refusal.worker_id,
+        "worker_name": refusal.worker_name,
+        "serial": refusal.serial,
+        "scanned_text": refusal.scanned_text,
+        "route": refusal.route,
+        "reason": refusal.reason,
+        "detail": refusal.detail,
+        "source": refusal.source,
+    }
+
+
+async def _found(
+    db: AsyncSession, clauses: list[Any], limit: int
+) -> list[tuple[ScanRefusal, str | None]]:
+    """The rows newest first, each with its table's name today."""
+    return [
+        (refusal, label)
+        for refusal, label in (
+            await db.execute(
+                select(ScanRefusal, Workplace.label_uk)
+                .outerjoin(Workplace, Workplace.id == ScanRefusal.workplace_id)
+                .where(*clauses)
+                .order_by(ScanRefusal.at.desc(), ScanRefusal.id.desc())
+                .limit(limit)
+            )
+        ).all()
+    ]
+
+
+async def _rows(db: AsyncSession, clauses: list[Any], limit: int) -> list[dict[str, Any]]:
+    return [_row(refusal, label) for refusal, label in await _found(db, clauses, limit)]
+
+
+async def period(
+    db: AsyncSession,
+    start: date,
+    end: date,
+    *,
+    worker_id: int | None = None,
+    workplace_id: int | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """«Відмови за період»: the rows newest first (at most `ROW_CAP`), and the totals.
+
+    The totals per person and per table cover the whole filtered period, so a
+    capped list never makes a count smaller than it is; `capped` says the list
+    was cut and `total` how many there are.
+    """
+    check_period(start, end, reason)
+    clauses = _filters(start, end, worker_id, workplace_id, reason)
+    total = int(
+        (
+            await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
+        ).scalar_one()
+    )
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "total": total,
+        "capped": total > ROW_CAP,
+        "rows": await _rows(db, clauses, ROW_CAP),
+        "by_person": await _people(db, clauses),
+        "by_table": await _tables(db, clauses),
+    }
+
+
+async def person_summary(db: AsyncSession, worker_id: int, start: date, end: date) -> dict:
+    """One line on the person's card: how many refusals at the tables they held, by class."""
+    by_reason: dict[str, int] = {}
+    for reason, n in (
+        await db.execute(
+            select(ScanRefusal.reason, func.count())
+            .where(*_filters(start, end, worker_id, None, None))
+            .group_by(ScanRefusal.reason)
+        )
+    ).all():
+        by_reason[reason] = int(n)
+    return {"total": sum(by_reason.values()), "by_reason": _ordered_reasons(by_reason)}
+
+
+async def sheet(
+    db: AsyncSession,
+    start: date,
+    end: date,
+    *,
+    worker_id: int | None = None,
+    workplace_id: int | None = None,
+    reason: str | None = None,
+) -> tuple[list[str], list[list[Any]]]:
+    """The workbook «Відмови сканування»: one line a refusal, newest first, bounded."""
+    check_period(start, end, reason)
+    clauses = _filters(start, end, worker_id, workplace_id, reason)
+    total = int(
+        (
+            await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
+        ).scalar_one()
+    )
+    if total > EXPORT_CAP:
+        raise PeriodTooWideError(EXPORT_TOO_MANY.format(cap=f"{EXPORT_CAP:,}".replace(",", " ")))
+    headers = ["Час", "Стіл", "Людина", "Номер або текст", "Клас", "Двері", "Що сказала станція"]
+    lines = [
+        [
+            to_kyiv(refusal.at).strftime("%d.%m.%Y %H:%M:%S"),
+            label or refusal.workplace_code or "",
+            refusal.worker_name or FREE_TABLE,
+            refusal.serial or refusal.scanned_text or "",
+            REASON_WORDS.get(refusal.reason, refusal.reason),
+            ROUTE_WORDS.get(refusal.route, refusal.route),
+            refusal.detail,
+        ]
+        for refusal, label in await _found(db, clauses, EXPORT_CAP)
+    ]
+    return headers, lines
+
+
+async def unit_rows(db: AsyncSession, serial: str) -> list[dict[str, Any]]:
+    """One pack's own refusals, oldest first, for its timeline.
+
+    By the pack's key, not the text: a refusal is the pack's only once the
+    serial named a pack that existed, and a deleted test pack («КЯ-8») takes
+    its refusals' link with it (SET NULL) while the rows stay in the report.
+    """
+    return [
+        _row(refusal, label)
+        for refusal, label in (
+            await db.execute(
+                select(ScanRefusal, Workplace.label_uk)
+                .join(BatteryUnit, BatteryUnit.id == ScanRefusal.unit_id)
+                .outerjoin(Workplace, Workplace.id == ScanRefusal.workplace_id)
+                .where(BatteryUnit.serial == serial)
+                .order_by(ScanRefusal.at, ScanRefusal.id)
+            )
+        ).all()
+    ]

@@ -4106,6 +4106,78 @@ class ErasedLabel(Base):
     )
 
 
+class ScanRefusal(Base):
+    """One scan a station door turned away, kept for good («КЯ-2», 25.10.2026).
+
+    The Redis counter of «СК-2» keeps the class per table for a week and never
+    the serial or the person; this row keeps both, because the owner asked to
+    see who keeps scanning what the line refuses, and «це теж має зберігатися»
+    -- so there is no purge job (the «Ш» rule: history is never deleted).
+
+    `worker_id` is whoever held the table at that moment (the person a scan
+    there would have paid), NULL for a free table; `worker_name` and
+    `workplace_code` are text copies, the `work_logs.defect_reason` rule. Every
+    key is SET NULL: a row about a refusal must never stop a table being
+    retired, a card archived or a test pack deleted («КЯ-8»). `serial` holds ten
+    digits when the scan had them -- `unit_id` then names the pack if it exists
+    -- and `scanned_text` what a scanner typed that was not ten digits; a badge
+    refusal carries neither, never the badge's token. `detail` is the sentence
+    the station showed.
+    """
+
+    __tablename__ = "scan_refusals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_scan_refusals_workplace", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workplace_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_scan_refusals_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    worker_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    unit_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_units.id", name="fk_scan_refusals_unit", ondelete="SET NULL"),
+        nullable=True,
+    )
+    serial: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    scanned_text: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    route: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[str] = mapped_column(String(400), nullable=False)
+    source: Mapped[str | None] = mapped_column(String(12), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "route IN ('scan', 'test-result', 'station-badge')", name="ck_scan_refusals_route"
+        ),
+        CheckConstraint(
+            "reason IN ('duplicate', 'stage', 'defect', 'label', 'table', 'badge', 'rate', "
+            "'other')",
+            name="ck_scan_refusals_reason",
+        ),
+        CheckConstraint("serial IS NULL OR serial ~ '^[0-9]{10}$'", name="ck_scan_refusals_serial"),
+        CheckConstraint("serial IS NULL OR scanned_text IS NULL", name="ck_scan_refusals_one_text"),
+        CheckConstraint(
+            "source IS NULL OR source IN ('station', 'handheld', 'manual')",
+            name="ck_scan_refusals_source",
+        ),
+        # The period report, one person's, one table's, one pack's.
+        Index("ix_scan_refusals_at", "at"),
+        Index("ix_scan_refusals_worker_at", "worker_id", "at"),
+        Index("ix_scan_refusals_workplace_at", "workplace_id", "at"),
+        Index("ix_scan_refusals_unit_at", "unit_id", "at"),
+    )
+
+
 class LabelRun(Base):
     """One press of a print button: who asked, where, how many, on what machine.
 

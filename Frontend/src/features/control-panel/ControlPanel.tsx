@@ -359,6 +359,7 @@ export default function ControlPanel() {
                         canViewProduction={permissions.includes('view_production')}
                         canManageProduction={permissions.includes('manage_production')}
                         canEraseLabels={permissions.includes('erase_labels')}
+                        canViewPersonLogs={permissions.includes('view_all_logs')}
                         canArchive={permissions.includes('archive_workers')}
                         goToJournal={() => setActiveTab('audit')}
                         openScheme={canOpenBoard ? openScheme : undefined}

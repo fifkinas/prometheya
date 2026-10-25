@@ -4,6 +4,7 @@ import { Download } from 'lucide-react';
 import { productivityApi } from '@/api/productivity.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal, Skeleton, useToast } from '@/components/ui';
+import { refusalBreakdown } from '@/features/production/refusals';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
 
@@ -122,6 +123,14 @@ export default function PersonProductivity({
                     <p className="m-0 text-sm text-ink">
                         Брак, який ВТК повернуло на роботу цієї людини: {data.defects_made}
                     </p>
+                    {data.refusals && (
+                        <p className="m-0 text-sm text-ink">
+                            Відмов за період: {data.refusals.total}
+                            {data.refusals.total > 0
+                                ? ` (${refusalBreakdown(data.refusals.by_reason)})`
+                                : ''}
+                        </p>
+                    )}
                 </div>
             )}
         </Modal>

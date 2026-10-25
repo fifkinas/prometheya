@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
-import { DayRefusalsSchema } from '@/api/refusals.schema';
+import { DayRefusalsSchema, PeriodRefusalsSchema, RefusalRowSchema } from '@/api/refusals.schema';
+import type { PeriodRefusals } from '@/api/refusals.schema';
 import { validate, validateList } from '@/api/validate';
 import type { DefectOptions } from '@/types';
 
@@ -822,8 +823,12 @@ export const UnitTimelineSchema = z.object({
             discarded_by_name: z.string().nullable(),
             erased_at: z.string().nullable(),
             erased_by_name: z.string().nullable(),
+            /** The programmer deleted the whole test pack («КЯ-8»), not an unused label. */
+            deleted_whole: z.boolean().optional(),
         })
         .nullable(),
+    /** The pack's own refused scans, oldest first («КЯ-2»). */
+    refusals: z.array(RefusalRowSchema).optional(),
     events: z.array(
         z.object({
             stage: z.string(),
@@ -841,6 +846,32 @@ export const UnitTimelineSchema = z.object({
     ),
 });
 export type UnitTimeline = z.infer<typeof UnitTimelineSchema>;
+
+/** What `DELETE /production/units/{serial}` took away («КЯ-8»). */
+export const TestUnitDeletedSchema = z.object({
+    serial: z.string(),
+    battery_name: z.string(),
+    stage: z.string(),
+    events: z.number().int(),
+});
+export type TestUnitDeleted = z.infer<typeof TestUnitDeletedSchema>;
+
+/** «Відмови за період»'s question: both days, and the filters a person set. */
+export interface RefusalsQuery {
+    start: string;
+    end: string;
+    workerId?: number | null;
+    workplaceId?: number | null;
+    reason?: string | null;
+}
+
+const refusalsParams = (q: RefusalsQuery): Record<string, string | number> => {
+    const params: Record<string, string | number> = { start: q.start, end: q.end };
+    if (q.workerId != null) params.worker_id = q.workerId;
+    if (q.workplaceId != null) params.workplace_id = q.workplaceId;
+    if (q.reason) params.reason = q.reason;
+    return params;
+};
 
 /**
  * The foreman's floor.
@@ -1759,6 +1790,18 @@ export const productionApi = {
     },
 
     /**
+     * «Видалити назавжди (тестовий виріб)» («КЯ-8»): the programmer's alone.
+     * `confirm` is the ten digits typed again; a mismatch is the server's 422
+     * sentence, a second delete its 409 — both shown verbatim.
+     */
+    deleteTestUnit: async (serial: string, confirm: string): Promise<TestUnitDeleted> => {
+        const res = await api.delete<Envelope>(`${BASE}/units/${encodeURIComponent(serial)}`, {
+            body: JSON.stringify({ confirm_serial: confirm }),
+        });
+        return validate(TestUnitDeletedSchema, res.data, 'production/units/delete');
+    },
+
+    /**
      * The printed-label card's range («П-0»). Both ends are Kyiv days and both
      * are inclusive; a range past the server's ceiling comes back as its own
      * Ukrainian sentence on a 422, which the card shows verbatim.
@@ -1834,6 +1877,21 @@ export const productionApi = {
         const res = await api.post<Envelope>(`${BASE}/printed/erase`, body);
         return validate(LabelSweepResultSchema, res.data, 'production/printed/erase');
     },
+
+    /**
+     * «Відмови за період» on «Звірка» («КЯ-2»): kept rows, totals per person
+     * and per table. A period past the ceiling is the server's 413 sentence.
+     */
+    getRefusals: async (q: RefusalsQuery): Promise<PeriodRefusals> => {
+        const res = await api.get<Envelope>(`${BASE}/refusals`, { params: refusalsParams(q) });
+        return validate(PeriodRefusalsSchema, res.data, 'production/refusals');
+    },
+
+    /** The same rows as a sheet, with the same filters. */
+    downloadRefusals: (q: RefusalsQuery) =>
+        api.download(`${BASE}/refusals.xlsx`, `Відмови_сканування_${q.start}_${q.end}.xlsx`, {
+            params: refusalsParams(q),
+        }),
 
     getReconciliation: async (date?: string): Promise<Reconciliation> => {
         const res = await api.get<Envelope>(`${BASE}/reconcile${dayQuery(date)}`);

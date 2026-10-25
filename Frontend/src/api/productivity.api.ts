@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import { PersonRefusalsSchema } from '@/api/refusals.schema';
 import { validate, validateList } from '@/api/validate';
 
 /**
@@ -38,6 +39,8 @@ export const PersonProductivitySchema = ProductivityPersonSchema.extend({
     /** A day without a scan is absent, never a row of zeros. */
     days: z.array(z.object({ date: z.string(), packs: z.record(z.string(), z.number().int()) })),
     defects_made: z.number().int(),
+    /** The scans the stations refused this person over the period («КЯ-2»). */
+    refusals: PersonRefusalsSchema.optional(),
 });
 export type PersonProductivity = z.infer<typeof PersonProductivitySchema>;
 
