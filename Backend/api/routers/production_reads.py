@@ -127,14 +127,17 @@ async def get_board_norm_balance(
     return {"status": "success", "data": data}
 
 
-@router.get("/people/{worker_id}/norm-balance", dependencies=[_view, _charts_rate])
+@router.get("/people/{worker_id}/norm-balance", dependencies=[_logs, _charts_rate])
 async def get_person_norm_balance(
     worker_id: int,
     start: date | None = _start,
     end: date | None = _end,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """One person's norm balance over a period, day by day, paid days frozen («КЯ-5»)."""
+    """One person's norm balance over a period, day by day, paid days frozen («КЯ-5»).
+
+    A named person's days, so VIEW_ALL_LOGS like `/people/{id}/productivity`
+    and `/norms/{id}`; only the board's one figure a person sits on VIEW_PRODUCTION."""
     if not await production_reads.worker_exists(db, worker_id):
         raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
     first, last = productivity.bounded(*_period(start, end))

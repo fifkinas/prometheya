@@ -257,7 +257,7 @@ def window(day: date) -> tuple[date, date]:
 
 
 async def window_balances(
-    db: AsyncSession, day: date, worker_ids: list[int] | None = None
+    db: AsyncSession, day: date, worker_ids: list[int] | None = None, visible_only: bool = False
 ) -> dict[int, dict[str, Any]]:
     """Everybody's balance over the window ending on `day` — the board's column.
 
@@ -265,9 +265,27 @@ async def window_balances(
     a day paid for everybody adds nothing to any balance, so it costs no
     `day_norms`. The dominant article is therefore read from the unpaid days
     here, which is the work the balance is about.
+
+    `visible_only` leaves out people in stealth (`is_hidden`, `.isnot(True)`,
+    invariant 4) before anything is counted — the board is a list of people,
+    and stealth hides a person from every list, as the below-norm line and
+    the charts do. A person's own phone reads their own figure without it.
     """
     start, end = window(day)
     active = await _active_days(db, start, end, worker_ids)
+    if visible_only and active:
+        visible = set(
+            (
+                await db.execute(
+                    select(Worker.id).where(
+                        Worker.id.in_(list(active)), Worker.is_hidden.isnot(True)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        active = {worker_id: days for worker_id, days in active.items() if worker_id in visible}
     paid = await paid_days(db, active, start, end)
     owed: dict[date, list[int]] = defaultdict(list)
     for worker_id, days in active.items():
@@ -295,7 +313,7 @@ async def window_balances(
 async def board(db: AsyncSession, day: date) -> dict[str, Any]:
     """The people board's «Баланс» column: the window and everybody's figure in it."""
     start, end = window(day)
-    balances = await window_balances(db, day)
+    balances = await window_balances(db, day, visible_only=True)
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),

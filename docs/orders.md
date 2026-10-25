@@ -308,9 +308,15 @@ is inherited from there).
   person's own phone, which have no period, use the last `WINDOW_DAYS` (31)
   days ending on the day shown, and skip a day already paid for everybody it
   concerns.
-- **Where it shows.** `GET /production/people/{id}/norm-balance?start&end`
-  and `GET /production/people/norm-balance?date` (VIEW_PRODUCTION, the
-  `production_charts` limit, 60 in 10 min): the person card's «Баланс норми»
+- **Who reads it.** One person's days, `GET /production/people/{id}/norm-balance?start&end`,
+  are a named person's detail and sit on VIEW_ALL_LOGS, like
+  `/people/{id}/productivity` and `/norms/{id}`; the board's one figure a
+  person, `GET /production/people/norm-balance?date`, sits on VIEW_PRODUCTION
+  beside the board's other per-person totals and leaves out people in stealth
+  (`is_hidden.isnot(True)`, as the below-norm line and the charts do; their own
+  phone still reads their own line). Both share the `production_charts`
+  limit, 60 in 10 min.
+- **Where it shows.** The person card's «Баланс норми»
   block with a row a day (date, task, done / norm, %, Δ, «оплачено») and a
   30-day bar chart with the 100 % line; the board's «Баланс» column (± days,
   red short, green ahead, «—» without a norm day — its own query, never in the

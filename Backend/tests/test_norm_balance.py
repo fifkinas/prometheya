@@ -17,9 +17,19 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
+from core.permissions import Permission
+from core.role_registry import refresh_roles
 from core.serials import mint_serial
 from core.timeutils import start_of_day_kyiv, today_kyiv
-from database.models import BatteryConfig, BatteryUnit, PaidDay, Payout, StageEvent
+from database.models import (
+    BatteryConfig,
+    BatteryUnit,
+    PaidDay,
+    Payout,
+    Role,
+    RolePermission,
+    StageEvent,
+)
 from services import export_job, norm_balance
 from services.gdrive_service import DriveUpload
 
@@ -219,6 +229,64 @@ async def test_the_read_needs_the_production_right_and_a_card(db, client, auth_c
     )
     assert too_long.status_code == 422
     assert "92 днів" in too_long.json()["detail"]
+
+
+async def test_one_person_s_days_need_the_logs_right_and_the_board_does_not(
+    db, client, auth_cookie, make_worker
+):
+    """A person's day-by-day balance is a named person's days (VIEW_ALL_LOGS, as
+    `/people/{id}/productivity`); the board's one figure a person stays on
+    VIEW_PRODUCTION, beside the board's other per-person totals."""
+    code = "post_kya_production_only"
+    db.add(
+        Role(
+            code=code,
+            label_uk="Посада лише з виробництвом",
+            rank=4,
+            display_order=914,
+            is_builtin=False,
+            is_management=True,
+            long_session=True,
+            is_post_base=True,
+        )
+    )
+    for right in (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_PRODUCTION):
+        db.add(RolePermission(role_code=code, permission_code=right.value))
+    await db.flush()
+    await refresh_roles(db)
+    viewer = await make_worker(code)
+    _, person = await a_week(db, make_worker)
+
+    refused = await client.get(f"{PEOPLE}/{person.id}/norm-balance", headers=auth_cookie(viewer))
+    assert refused.status_code == 403, refused.text
+    board = await client.get(
+        f"{PEOPLE}/norm-balance", params={"date": ago(0)}, headers=auth_cookie(viewer)
+    )
+    assert board.status_code == 200, board.text
+    charts = await client.get("/api/v1/production/charts", headers=auth_cookie(viewer))
+    assert charts.status_code == 200, charts.text
+
+
+async def test_a_hidden_person_is_not_on_the_board_but_reads_their_own_line(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520005")
+    card, person = await a_week(db, make_worker)
+    hidden = await make_worker("worker", full_name="Прихований Ігор", is_hidden=True)
+    await scans(db, card, hidden, "welded", 3, days_ago=1)
+
+    board = await client.get(
+        f"{PEOPLE}/norm-balance", params={"date": ago(0)}, headers=auth_cookie(director)
+    )
+    assert board.status_code == 200, board.text
+    people = {p["worker_id"]: p for p in board.json()["data"]["people"]}
+    assert hidden.id not in people
+    assert people[person.id]["balance_days"] == 0.1
+
+    # Stealth hides a person from the lists, not from their own phone.
+    phone = await client.get(PRODUCTION, headers=auth_cookie(hidden))
+    assert phone.status_code == 200, phone.text
+    assert phone.json()["data"]["norm_balance"]["balance_days"] == -0.7
 
 
 def test_the_words_of_the_balance():
