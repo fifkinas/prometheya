@@ -1393,7 +1393,9 @@ def test_a_newer_copy_moves_the_stamp_through_a_rename(box: Box, tmp_path: Path,
     if last is not None:
         box.last_stamp.write_text(f"{last}\n", encoding="ascii")
     _copy(box.pulls, STAMP, vault=_vault_files(tmp_path, _vault_tar(evil=False)))
-    done, log = _rehearse(box, tmp_path)
+    # The clock is pinned a day after VAULT_STAMP: on the real clock the copy ages past
+    # VAULT_STALE_DAYS and the «УВАГА» check below fails on the calendar alone (26.10.2026).
+    done, log = _rehearse(box, tmp_path, STANDBY_NOW="2026-10-25 12:00")
     assert "ПОМИЛКА на кроці «сховище паролів»" not in log, done.out + done.err + log
     assert "сховище паролів відновлено в том prometheya_vault_data" in log
     assert box.last_stamp.read_text(encoding="ascii") == f"{VAULT_STAMP}\n"
