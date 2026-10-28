@@ -25,3 +25,18 @@ export function stationErrorText(error: unknown): string {
     if (error instanceof Error && error.message) return error.message;
     return "Немає зв'язку із сервером.";
 }
+
+/** How much of a scan a sentence quotes: enough to recognise, never a wall of text. */
+const QUOTE_LENGTH = 24;
+
+export function quotedScan(text: string): string {
+    return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
+}
+
+/**
+ * A burst with no Enter — the scanner's CR suffix is off. Said by the bare
+ * `/station` («О-4d») and, since «СК-12», by every work screen.
+ */
+export function noEnterScanText(text: string): string {
+    return `Сканер надрукував «${quotedScan(text)}», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».`;
+}

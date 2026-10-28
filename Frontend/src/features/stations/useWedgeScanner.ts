@@ -22,8 +22,9 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
  *   is a scanner that lost characters, and a station that asked for notices
  *   says so; nought or one is a stray key and an Enter, and says nothing.
  *   A burst that never gets its Enter is dropped, unless the caller passes
- *   `onIncomplete` («О-4d»): the bare `/station` does, and says the scanner
- *   sends no CR suffix;
+ *   `onIncomplete` («О-4d»: the bare `/station`) or asks for notices («СК-12»:
+ *   every work screen); either way the screen says the scanner sends no CR
+ *   suffix;
  * - a key aimed at an editable element is the person typing there, and is
  *   left alone — the manual serial field and the unlock password among them;
  * - the same serial again inside 1.5 s is the trigger held a moment too long,
@@ -58,7 +59,11 @@ export interface ScanInfo {
 }
 
 /** What a station says about the scanner itself, above what the server said about the pack. */
-export type ScannerNotice = { kind: 'slow' } | { kind: 'short'; length: number };
+export type ScannerNotice =
+    | { kind: 'slow' }
+    | { kind: 'short'; length: number }
+    /** «СК-12»: a burst of a label's length that never got its Enter, as it was typed. */
+    | { kind: 'no-enter'; text: string };
 
 interface WedgeScannerOptions {
     enabled: boolean;
@@ -71,10 +76,10 @@ interface WedgeScannerOptions {
     notices?: boolean;
     /**
      * A burst of at least `WEDGE_MIN_LENGTH` keys that never got its Enter:
-     * nothing came for `WEDGE_SLOW_GAP_MS` after the last key («О-4d»). Left
-     * out, such a burst is dropped without a word, as it always was; only the
-     * bare `/station` asks, because a scanner with no CR suffix is the first
-     * thing a new PC meets and there is no work on that screen to protect.
+     * nothing came for `WEDGE_SLOW_GAP_MS` after the last key («О-4d»). The
+     * bare `/station` asks, because it has no notice of its own; a caller
+     * with `notices` gets the same burst as a `no-enter` notice instead
+     * («СК-12»), and a caller with neither drops it without a word.
      */
     onIncomplete?: (text: string) => void;
 }
@@ -201,7 +206,9 @@ export function useWedgeScanner({
         const burst: Burst = { text: '', lastKeyAt: 0, maxGap: 0 };
         // «О-4d»: the burst that ends with no Enter, told when the pause that
         // would start the buffer over has passed. Armed only for a caller
-        // that asked, and only after a key that added to the burst.
+        // that asked — by `onIncomplete` or, since «СК-12», by `notices` (the
+        // owner 28.10.2026: a scanner that beeped at a work table and a screen
+        // that changed nothing) — and only after a key that added to the burst.
         let silence: ReturnType<typeof setTimeout> | undefined;
         const endsWithoutEnter = () => {
             silence = undefined;
@@ -210,6 +217,7 @@ export function useWedgeScanner({
             burst.text = '';
             burst.maxGap = 0;
             onIncompleteRef.current?.(text);
+            if (noticesRef.current) setNotice({ kind: 'no-enter', text });
         };
 
         const onKeyDown = (event: KeyboardEvent) => {
@@ -219,7 +227,7 @@ export function useWedgeScanner({
             clearTimeout(silence);
             silence = undefined;
             if (fed === null) {
-                if (onIncompleteRef.current && burst.text !== '') {
+                if ((onIncompleteRef.current || noticesRef.current) && burst.text !== '') {
                     silence = setTimeout(endsWithoutEnter, WEDGE_SLOW_GAP_MS + 1);
                 }
                 return;

@@ -237,6 +237,27 @@ describe('useWedgeScanner: a burst that never gets its Enter («О-4d»)', () =>
         expect(onIncomplete).not.toHaveBeenCalled();
     });
 
+    it('names it as a notice on a work screen, until the next scan («СК-12»)', () => {
+        const onScan = vi.fn();
+        const { result } = renderHook(() =>
+            useWedgeScanner({ enabled: true, onScan, notices: true }),
+        );
+
+        act(() => {
+            keys('0000000017');
+            vi.advanceTimersByTime(WEDGE_SLOW_GAP_MS + 50);
+        });
+        expect(result.current.notice).toEqual({ kind: 'no-enter', text: '0000000017' });
+        expect(onScan).not.toHaveBeenCalled();
+
+        act(() => {
+            vi.advanceTimersByTime(WEDGE_REPEAT_MS);
+            burst('0000000018');
+        });
+        expect(onScan).toHaveBeenCalledExactlyOnceWith('0000000018', { slow: false });
+        expect(result.current.notice).toBeNull();
+    });
+
     it('drops it without a word for a caller that did not ask, as before', () => {
         const onScan = vi.fn();
         renderHook(() => useWedgeScanner({ enabled: true, onScan }));

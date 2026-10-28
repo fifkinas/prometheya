@@ -205,6 +205,22 @@ describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
         ).toBeInTheDocument();
     });
 
+    it('names a burst without Enter above the scan before it («СК-12»)', () => {
+        render(
+            <LastScanFeedback
+                feedback={accepted('welded', CARD)}
+                lastScan={null}
+                notice={{ kind: 'no-enter', text: '0000000017' }}
+            />,
+        );
+
+        expect(
+            screen.getByText(
+                'Сканер надрукував «0000000017», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».',
+            ),
+        ).toBeInTheDocument();
+    });
+
     it('says nothing of the scanner without a notice', () => {
         render(<LastScanFeedback feedback={accepted('welded', CARD)} lastScan={null} />);
 
@@ -269,6 +285,15 @@ describe('LastScanFeedback — every answer is heard («СК-1»)', () => {
             />,
         );
         expect(sound.mock.calls).toEqual([['accepted'], ['refused']]);
+
+        rerender(
+            <LastScanFeedback
+                feedback={feedback}
+                lastScan={null}
+                notice={{ kind: 'no-enter', text: '0000000017' }}
+            />,
+        );
+        expect(sound.mock.calls).toEqual([['accepted'], ['refused'], ['refused']]);
     });
 
     it('stays silent on a reload, where the table only shows its last event', () => {

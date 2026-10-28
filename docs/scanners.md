@@ -33,7 +33,10 @@ plant runs now:
 two keys. A pause over 120 ms is still a scan, and the station says under the result «Сканер
 повільний — перевірте кабель або USB-хаб» («СК-6»). Two to five characters and Enter are a label
 read in part: nothing is sent, and the station says «Код закороткий: 4 символи, не 10 — відскануйте
-етикетку ще раз». The same code again within 1.5 s is the trigger held too long and is dropped.
+етикетку ще раз». Six characters or more with no Enter after them are a scanner off the «Suffix» row,
+and every station screen says «Сканер надрукував «…», але не надіслав Enter…» («СК-12», 28.10.2026;
+before, only a PC that knew no table said it, and a work screen stayed exactly as it was). The same
+code again within 1.5 s is the trigger held too long and is dropped.
 
 **Codes are digits on purpose.** A wedge types through the keyboard layout, so a letter can arrive as
 another letter; a digit arrives as itself on every layout. A unit label is ten digits, a badge
@@ -124,7 +127,8 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
 
 1. **Look at the line under the last scan.** A refusal names its cause and its repair
    («Цей виріб ще не зварений. Спершу зварювання.», «Бейдж не діє. Новий видає бригадир або відділ
-   кадрів.»). A slow or partial read says so in its own line.
+   кадрів.»). A slow or partial read says so in its own line, and so does a scan with no Enter
+   («Сканер надрукував «…», але не надіслав Enter…» — re-program the scanner's CR suffix).
 2. **No tone, but the screen answers** — the sound is off: the speaker's cable or volume on a PC; on a
    tablet «Autoplay of media» in Fully, or the tablet's volume. The scans are recorded; only the tone
    is missing.

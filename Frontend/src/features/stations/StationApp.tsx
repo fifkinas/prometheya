@@ -13,7 +13,7 @@ import { useStationChannel } from '@/hooks/useStationChannel';
 import { useStationLoginQr } from '@/hooks/useStationLoginQr';
 import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
-import { stationErrorText } from './stationErrors';
+import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { readHomedCode, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
@@ -180,21 +180,9 @@ export default function StationApp() {
     );
 }
 
-/** How much of a scan a sentence quotes: enough to recognise, never a wall of text. */
-const QUOTE_LENGTH = 24;
-
-function quoted(text: string): string {
-    return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
-}
-
-/** «О-4d»: a burst with no Enter — the scanner's CR suffix is off. */
-function incompleteScanText(text: string): string {
-    return `Сканер надрукував «${quoted(text)}», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».`;
-}
-
 /** «О-4d»: a whole scan that is not a table sticker. */
 function notAStickerText(text: string): string {
-    return `Прочитано «${quoted(text)}» — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>`;
+    return `Прочитано «${quotedScan(text)}» — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>`;
 }
 
 /**
@@ -211,7 +199,8 @@ function notAStickerText(text: string): string {
  * 24.10.2026: a scanner that beeped and a screen that said nothing). A burst
  * without Enter and a scan that is not a sticker each leave a sentence here,
  * and a sticker the server refused leaves the homing hook's; each stays until
- * the next scan. The work screens keep their silence: a serial is theirs.
+ * the next scan. The work screens name a burst without Enter too («СК-12»,
+ * through their scanner notice); a whole scan is theirs to answer.
  */
 function UnhomedScreen({ homing }: { homing: StationHoming }) {
     const [said, setSaid] = useState<string | null>(null);
@@ -234,7 +223,7 @@ function UnhomedScreen({ homing }: { homing: StationHoming }) {
     const onIncomplete = useCallback(
         (text: string) => {
             dismiss();
-            setSaid(incompleteScanText(text));
+            setSaid(noEnterScanText(text));
         },
         [dismiss],
     );

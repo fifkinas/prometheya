@@ -6,6 +6,7 @@ import { plural } from '@/lib/plural';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import BatteryPreview from './BatteryPreview';
 import { playScanSound } from './scanSound';
+import { noEnterScanText } from './stationErrors';
 import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
 import type { ScannerNotice } from './useWedgeScanner';
 
@@ -152,11 +153,14 @@ function shortText(length: number): string {
  * band that says so stands first, because the serial under it is the scan
  * before; a burst with a pause over 120 ms is accepted and named slow under
  * the server's sentence, because the pack went through and the cable or the
- * hub is what needs a look. Either stays until the next scan.
+ * hub is what needs a look. Since «СК-12» (28.10.2026) a burst of a label's
+ * length that never got its Enter stands first the same way: the scanner beeped,
+ * nothing was sent, and before this the screen did not change at all. Each
+ * stays until the next scan.
  *
  * Since «СК-1» (05.10.2026) every answer is also heard: the accepting tone on
  * a recorded scan — credited or not, the pack went through — and the refusing
- * one on a refusal and on a short burst, so a person whose eyes are on the
+ * one on a refusal, a short burst and a burst without Enter, so a person whose eyes are on the
  * pack knows without turning to the screen. A slow burst plays nothing of its
  * own: it arrives with the scan's answer, which already has its tone.
  */
@@ -180,7 +184,7 @@ export default function LastScanFeedback({
     }, [feedback]);
 
     useEffect(() => {
-        if (notice?.kind === 'short') playScanSound('refused');
+        if (notice?.kind === 'short' || notice?.kind === 'no-enter') playScanSound('refused');
     }, [notice]);
 
     const shown = shownOf(feedback, lastScan);
@@ -196,6 +200,11 @@ export default function LastScanFeedback({
                 {notice?.kind === 'short' && (
                     <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
                         {shortText(notice.length)}
+                    </p>
+                )}
+                {notice?.kind === 'no-enter' && (
+                    <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
+                        {noEnterScanText(notice.text)}
                     </p>
                 )}
                 {shown ? (
