@@ -1,0 +1,125 @@
+# =============================================================================
+# The load-test stack: the plant's own backend and nginx images, pointed at the
+# STAGING database, behind one LAN port. Started and stopped by
+# scripts/loadtest/setup.sh only; docs/network-100.md, «Load test of the server
+# and its uplink», says what it is for.
+#
+# Why it exists beside docker-compose.staging.yml instead of inside it: the
+# staging file is a migration rehearsal and must hold one Postgres and nothing
+# else (Backend/tests/test_staging_stack.py). A load test needs HTTP, so it
+# needs a backend, and a backend on the plant's data is exactly what that file
+# forbids for good reasons. The reasons are answered here, three times over:
+#
+#   1. QUARANTINE=1 (Backend/core/quarantine.py): no scheduler, no Telegram, no
+#      Drive, no watchdog ping, no Sentry -- the warm standby's switch.
+#   2. No env_file. Backend/.env is never read: no production token, no
+#      production JWT key, no Drive folder exists inside this container. The
+#      JWT key is minted for the run by setup.sh, so a staging cookie is
+#      worthless against production and the other way round.
+#   3. The backend sits on an `internal: true` network only. It reaches the
+#      staging Postgres, its own Redis and the nginx in front of it, and
+#      nothing else -- not the LAN (no network printer on 9100, no station
+#      agent), not the internet (no Telegram, no Drive, no ElevenLabs).
+#
+# The one door in is the nginx below, published on the server's LAN address
+# (setup.sh passes LT_BIND / LT_PORT; 192.168.0.109:8180 by default). The
+# production stack keeps 80/443/3000 and 127.0.0.1:8000; nothing here binds
+# any of them.
+#
+# Its own compose project, for the reason the staging file gives: a project
+# named after the directory would see the plant's containers as orphans.
+# =============================================================================
+
+name: prometheya-loadtest
+
+services:
+  lt-redis:
+    image: redis:7-alpine
+    container_name: prometheya_lt_redis
+    # No `restart:` anywhere in this file: the stack is up for one test and
+    # down again, and one that came back after a reboot would compete with the
+    # plant for RAM all night.
+    mem_limit: 256m
+    networks:
+      - lt-internal
+
+  lt-backend:
+    # The image the plant runs right now -- the code under test is the code on
+    # the floor, not whatever a checkout happens to hold.
+    image: ${LT_BACKEND_IMAGE:-prometheya-backend:latest}
+    container_name: prometheya_lt_backend
+    # The production command line, so the process under load is shaped like
+    # the one it stands for: one uvicorn worker (the scheduler rule), the same
+    # socket frame cap.
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "262144"]
+    environment:
+      QUARANTINE: "1"
+      HEARTBEAT_URL: ""
+      SENTRY_DSN: ""
+      AUTH_BOT_TOKEN: ""
+      GOOGLE_DRIVE_FOLDER_ID: ""
+      GDRIVE_WORKLOG_FOLDER_ID: ""
+      GDRIVE_BACKUP_FOLDER_ID: ""
+      HIK_APP_KEY: ""
+      HIK_SECRET_KEY: ""
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://staging:staging@staging-db:5432/prometheya_staging
+      REDIS_URL: redis://lt-redis:6379/0
+      JWT_SECRET_KEY: ${LT_JWT_SECRET:?setup.sh mints the JWT key for the run}
+      # Plain http on a LAN port: a Secure cookie would never be stored.
+      COOKIE_SECURE: "false"
+      CORS_ORIGINS: http://${LT_BIND:-192.168.0.109}:${LT_PORT:-8180}
+      # The nginx below is on the compose network (172.16/12), the station
+      # PC is on the plant LAN; the plant's own two values.
+      TRUSTED_PROXY_CIDRS: 127.0.0.0/8,::1/128,172.16.0.0/12
+      FACTORY_LAN_CIDRS: 127.0.0.0/8,::1/128,192.168.0.0/24
+      # setup.sh sets every printer row on the staging copy to `usb` + MOCK;
+      # this flag lets a run into MOCK answer instead of being refused («С-2»).
+      # /dev is not mounted, so no USB printer can be found by serial either.
+      PRINTER_DEVICE: MOCK
+      PRINTER_BATTERIES: MOCK
+      PRINTER_SPEC: MOCK
+      PRINT_EMULATION_ALLOWED: "true"
+      # The harness drives every virtual station from ONE address (the load
+      # PC). The per-address ceilings below would then be one bucket for the
+      # whole hall, which is an artefact of the harness, not of the hall --
+      # each real PC has its own address once split DNS is on. The per-table
+      # and per-page limits stay at the plant's values. See network-100.md.
+      RATE_LIMIT_PRODUCTION_UNITS: "0"
+      RATE_LIMIT_PRODUCTION_SCAN_ADDR: "0"
+      RATE_LIMIT_INSTRUCTIONS_READ: "0"
+      WS_MAX_CONNECTIONS_PER_IP: "1000"
+      WS_MAX_CONNECTIONS: "1000"
+    depends_on:
+      - lt-redis
+    # Production's own ceiling, so a leak shows up the way it would there.
+    mem_limit: 3g
+    networks:
+      lt-internal:
+        # The production nginx config proxies to `backend:8000`.
+        aliases:
+          - backend
+
+  lt-frontend:
+    # The plant's nginx and the plant's built pages. With no certificate
+    # mounted, start-nginx.sh serves plain http only, from the same
+    # default_server block the bare-IP bookmarks use.
+    image: ${LT_FRONTEND_IMAGE:-prometheya-frontend:latest}
+    container_name: prometheya_lt_frontend
+    ports:
+      - "${LT_BIND:-192.168.0.109}:${LT_PORT:-8180}:80"
+    depends_on:
+      - lt-backend
+    mem_limit: 256m
+    networks:
+      - lt-internal
+      - lt-edge
+
+networks:
+  # No route out. setup.sh connects prometheya_staging_postgres to this
+  # network under the alias `staging-db`, and disconnects it on `down`.
+  lt-internal:
+    internal: true
+  # The published port lives here; only nginx is on it.
+  lt-edge:
+    driver: bridge

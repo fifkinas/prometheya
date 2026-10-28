@@ -125,6 +125,24 @@ being true, because none of them fail visibly:
   machine can reach the socket. The data behind it is exactly as sensitive as
   production's, because it *is* production's.
 
+### The load test's door onto the LAN (28.10.2026)
+
+The staging stack has no HTTP at all, so a load test cannot reach it as it
+stands, and the database port stays on loopback for the test too. The load
+test (`scripts/loadtest/`, `docs/network-100.md`) adds a second compose project
+beside it, `prometheya-loadtest`: the plant's backend image under `QUARANTINE=1`
+with no `.env` and a JWT key of its own, its own Redis, and the plant's nginx
+image published on **`192.168.0.109:8180`** — the one LAN door, and only nginx
+stands in it. The backend's network is `internal: true`, and the staging
+Postgres is attached to it with `docker network connect --alias staging-db`
+for the test. Every bullet above still holds for this file; each one is
+answered in `scripts/loadtest/docker-compose.loadtest.yml`'s header rather than
+broken. Undoing it is one command, which also removes this stack's volume:
+`scripts/loadtest/setup.sh down` (it disconnects the network, downs both
+projects with `-v`, untags `prometheya-staging-migrate` and deletes the run's
+minted secrets). `setup.sh up` also feeds the restore from a dump taken with
+the `--from-dump` command above, never from the runner's workspace.
+
 ## Where it fits
 
 Before pushing `dev` → `main` with a migration in it. The deploy itself is

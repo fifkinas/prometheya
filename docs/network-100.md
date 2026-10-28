@@ -169,6 +169,54 @@ by measurement. Every price is a listing of 18.09.2026 and is re-read on the day
 Stated as **+X**: nothing in this document saves money. What it buys is a hall where a hundred
 tables are reachable, addressable and diagnosable from the control panel.
 
+## Load test of the server and its uplink: how to run, what it can and cannot tell
+
+Asked by the owner on 28.10.2026, with the hundred-place purchase on the table: put the load of two
+hundred workplaces on the network and see whether the network and the server hold. The harness is
+`scripts/loadtest/` (procedure, flags and safety walls in its `README.md`): `setup.sh up` on the
+plant server brings up a fresh staging copy of the live data with the plant's own backend and nginx
+images in front of it, quarantined and walled off, on `192.168.0.109:8180`; `stations_load.py` on
+station-1 drives N virtual station pages; `server_probe.sh` samples the server every 10 s;
+`report.py` folds both into one Markdown report.
+
+**What one virtual station is** — read from the code, not assumed: the view polled every 30 s, a PC
+beat every 60 s, one `/ws` subscribed to `station:<code>` that asks for a login code every 90 s,
+answers the server's `ping` and refetches the view on a push; the assembly bench also polls its orders
+and its run every 30 s and prints a label run (MOCK) whenever its labels run out; a scan per pack at
+assembly, welding and soldering, a verdict at testing, against packs that really exist on the copy. The
+default mix is 60 assembly, 60 welding, 60 soldering, 20 testing; the default rhythm is the plant's,
+and `--speed` multiplies the work (never the polls) for a headroom run.
+
+**What it can tell.** Whether the server — one i3-7100T, four threads, 8 GB, one uvicorn worker by
+the scheduler rule, Postgres and Redis beside it — answers two hundred stations' polls, beats,
+sockets and scans in time, burst and steady, with the plant's own code; how much of the server's CPU
+and memory that costs while production runs beside it; and how many bytes the server's single uplink
+carries for it, with the link's signal and bit rate measured at the same moment. The load PC
+(station-1, on the cable) sits behind the Deco mesh exactly where a table's traffic comes from, so
+the path a request takes — switch, mesh, the server's Wi-Fi — is the real one.
+
+**What it cannot tell.** It is one machine with one radio-less cable, not two hundred radios: it says
+nothing about two hundred clients contending for air on the Deco nodes, roaming, a node's client
+ceiling (the «about 30 clients» rule above stays a rule to be read from the mesh app), interference
+in the welding zone, or a tablet's own Wi-Fi. Those are the pilot's ping tests at the benches
+(`docs/network-pilot.md`), a test per node, not a server test. It also drives every station from one
+address, so the staging backend lifts the four per-address ceilings (`production_units`,
+`production_scan_addr`, `instructions_read`, sockets per address) — per-table and per-page limits stay
+at the plant's values.
+
+**What the per-address ceilings mean for the real hall.** Until split DNS is on the plant, every
+station and tablet reaches the server through the router's hairpin as the one WAN address
+(`docs/stations.md`, «The kiosk-password rule»). Then the whole hall shares the per-address budgets
+the harness lifts: **40 open sockets** (`WS_MAX_CONNECTIONS_PER_IP`) for every station, tablet and
+phone together, 60 label runs per 10 minutes (`production_units`) for every assembly bench together,
+120 instruction reads a minute, 3 000 scans per 10 minutes. At a hundred places the socket ceiling is
+crossed on the first morning — screens would show «Немає зв'язку» with nothing wrong on the network.
+Split DNS (each PC its own address) removes the problem; raising the variables is the stopgap.
+
+The dry run on 28.10.2026 (5 stations, 60 s, both phases, work at ×10) proved the chain — the
+staging cookie, the `lt_*` tables, scans and verdicts accepted, every socket open — before any
+full-size run.
+
 ## What the owner owes before this is ordered
 
 1. Three laser measurements: rack → soldering switch, rack → welding switch, rack → second hall.
