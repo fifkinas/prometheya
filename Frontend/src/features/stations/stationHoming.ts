@@ -79,3 +79,18 @@ export function writeHomedCode(code: string): void {
         log.error(`Failed to write localStorage key ${STATION_CODE_KEY}`, error);
     }
 }
+
+/**
+ * Forget the table, but only when it is `code` — the one the server has just
+ * said does not exist («СК-13»). A PC remembered at another table keeps it: a
+ * hand-typed URL naming a dead code must not unseat the PC's real bench.
+ */
+export function forgetHomedCode(code: string): void {
+    try {
+        if (window.localStorage.getItem(STATION_CODE_KEY) === code) {
+            window.localStorage.removeItem(STATION_CODE_KEY);
+        }
+    } catch (error) {
+        log.error(`Failed to clear localStorage key ${STATION_CODE_KEY}`, error);
+    }
+}

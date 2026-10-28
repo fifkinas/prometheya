@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +15,7 @@ import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
-import { readHomedCode, tableCodeFromScan } from './stationHoming';
+import { forgetHomedCode, readHomedCode, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import StationLoginQrCard from './StationLoginQrCard';
 import {
@@ -75,14 +75,30 @@ export default function StationApp() {
             failureCount < 3 && !(error instanceof ApiError && error.status < 500),
     });
 
+    // «СК-13»: a code the server says no table has — a table renamed or
+    // retired under a PC that still opens the old one. There is no bench here
+    // to leave, so the page is treated as unseated: the first sticker homes it
+    // at once, and it beats as a PC that knows no table, which is what lets
+    // «Пристрої» move it.
+    const missing =
+        code !== '' && station.error instanceof ApiError && station.error.status === 404;
+
     // The bench's own sticker moves this PC («О-4»). Armed on every station
     // screen, the locked one included: a PC carried to another table is
     // carried before anyone signs in.
     const homing = useStationHoming({
-        code,
-        label: station.data?.workplace.label_uk ?? null,
-        occupiedBy: station.data?.binding?.full_name ?? null,
+        // A missing table counts as none: with its code here the hook would
+        // take it for a working bench and ask for the sticker twice.
+        code: missing ? '' : code,
+        label: missing ? null : (station.data?.workplace.label_uk ?? null),
+        occupiedBy: missing ? null : (station.data?.binding?.full_name ?? null),
     });
+
+    // The next boot must not open the dead code again. Only the code that is
+    // missing is forgotten: a hand-typed URL must not unseat the PC's bench.
+    useEffect(() => {
+        if (missing) forgetHomedCode(code);
+    }, [missing, code]);
 
     // Read once, at mount: where this PC was left. The homing hook navigates
     // by itself when a sticker moves it, so nothing here has to watch the key
@@ -110,6 +126,10 @@ export default function StationApp() {
 
     if (code === '') {
         content = <UnhomedScreen homing={homing} />;
+    } else if (missing) {
+        // The server's sentence first — it names the code that is gone —
+        // then the way out, exactly as the bare `/station` gives it.
+        content = <UnhomedScreen homing={homing} reason={stationErrorText(error)} />;
     } else if (error instanceof ApiError && error.status === 401) {
         content = (
             <div className={STATE_SCREEN}>
@@ -124,9 +144,9 @@ export default function StationApp() {
             </div>
         );
     } else if (error instanceof ApiError && error.status < 500) {
-        // Off the factory LAN (403), a table code nobody created (404): the
-        // server's sentence names the repair, and the poll keeps asking, so a
-        // cable plugged back in brings the station back without a touch.
+        // Off the factory LAN (403): the server's sentence names the repair,
+        // and the poll keeps asking, so a cable plugged back in brings the
+        // station back without a touch.
         content = (
             <div className={STATE_SCREEN}>
                 <p role="alert" className={STATE_TITLE}>
@@ -201,8 +221,13 @@ function notAStickerText(text: string): string {
  * and a sticker the server refused leaves the homing hook's; each stays until
  * the next scan. The work screens name a burst without Enter too («СК-12»,
  * through their scanner notice); a whole scan is theirs to answer.
+ *
+ * Since «СК-13» (28.10.2026) it is also what `/station/<code>` shows when the
+ * server answers 404 — a table renamed under the PC — with the server's
+ * sentence (`reason`) above it: before, that page said the sentence and
+ * nothing else, mounted no beat, and wanted the sticker scanned twice.
  */
-function UnhomedScreen({ homing }: { homing: StationHoming }) {
+function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: string }) {
     const [said, setSaid] = useState<string | null>(null);
     const { dismiss } = homing;
 
@@ -231,6 +256,11 @@ function UnhomedScreen({ homing }: { homing: StationHoming }) {
 
     return (
         <div className={STATE_SCREEN}>
+            {reason && (
+                <p role="alert" className="max-w-[40ch] text-xl font-semibold text-warning">
+                    {reason}
+                </p>
+            )}
             <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
             <p className={STATE_TEXT}>
                 Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.

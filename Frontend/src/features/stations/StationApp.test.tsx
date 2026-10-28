@@ -509,3 +509,70 @@ describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', ()
         ).toBeInTheDocument();
     });
 });
+
+describe('StationApp: a table the server no longer has («СК-13»)', () => {
+    const GONE = 'Стіл «weld_old» не знайдено. Перевірте QR на столі.';
+
+    beforeEach(() => {
+        window.localStorage.clear();
+        channel.listener = undefined;
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null });
+        vi.spyOn(productionApi, 'pcBeatUnseated').mockResolvedValue({ command: null });
+        vi.spyOn(productionApi, 'getStation').mockImplementation((code: string) =>
+            code === 'sold_1'
+                ? Promise.resolve(SOLDER)
+                : Promise.reject(new ApiError(404, { detail: GONE })),
+        );
+    });
+
+    it('shows the unhomed screen under the server’s sentence and beats as a PC with no table', async () => {
+        renderAt('/station/weld_old');
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(GONE);
+        expect(screen.getByText('Цей ПК ще не знає, за яким столом стоїть.')).toBeInTheDocument();
+        expect(
+            screen.getByText('Або попросіть керівника: «Пристрої» → цей ПК → «Перенести на стіл…»'),
+        ).toBeInTheDocument();
+        // The unseated beat is what lets «Пристрої» move the page; the
+        // table's own beat would be refused for a code nobody has.
+        expect(productionApi.pcBeatUnseated).toHaveBeenCalled();
+        expect(productionApi.pcBeat).not.toHaveBeenCalled();
+    });
+
+    it('homes on the first sticker it reads, with no second scan', async () => {
+        renderAt('/station/weld_old');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+        expect(screen.queryByText(/Відскануйте наклейку ще раз/)).toBeNull();
+    });
+
+    it('goes where a move from «Пристрої» sends it', async () => {
+        vi.mocked(productionApi.pcBeatUnseated).mockResolvedValue({
+            command: { move_to: 'sold_1' },
+        });
+        renderAt('/station/weld_old');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+
+    it('forgets the remembered table when it is the missing one', async () => {
+        window.localStorage.setItem(STATION_CODE_KEY, 'weld_old');
+        renderAt('/station/weld_old');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
+    });
+
+    it('keeps a remembered table that is another one', async () => {
+        window.localStorage.setItem(STATION_CODE_KEY, 'sold_1');
+        renderAt('/station/weld_old');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+});
