@@ -82,7 +82,15 @@ StateDirectoryMode=0700
 # sound only after a gesture; the scanner's key presses already count as one,
 # so the flag is the guarantee rather than the mechanism - the tone does not
 # hang on which event a later Chromium counts, in a kiosk nobody touches.
-ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/default --noerrdialogs --disable-session-crashed-bubble --password-store=basic --autoplay-policy=no-user-gesture-required https://svarog.net.ua/station
+# The touch flags («СК-16», 28.10.2026; install.md section 7d), for a table
+# with a touch monitor and harmless at one without: --touch-events=enabled
+# gives the page touch events whatever Chromium guesses at startup about the
+# panel; --disable-pinch stops a two-finger brush zooming the station out of
+# shape; --disable-features=OverscrollHistoryNavigation stops a horizontal
+# swipe navigating back off the page (the --overscroll-history-navigation=0
+# switch is gone from current Chromium; the feature is what remains). A second
+# --disable-features on this line would override this one: merge into it.
+ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/default --noerrdialogs --disable-session-crashed-bubble --password-store=basic --autoplay-policy=no-user-gesture-required --touch-events=enabled --disable-pinch --disable-features=OverscrollHistoryNavigation https://svarog.net.ua/station
 Restart=always
 RestartSec=5
 

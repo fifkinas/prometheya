@@ -64,7 +64,9 @@ StateDirectoryMode=0700
 # sound only after a gesture; the scanner's key presses already count as one,
 # so the flag is the guarantee rather than the mechanism - the tone does not
 # hang on which event a later Chromium counts, in a kiosk nobody touches.
-ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/%i --noerrdialogs --disable-session-crashed-bubble --password-store=basic --autoplay-policy=no-user-gesture-required https://svarog.net.ua/station/%i
+# The touch flags («СК-16», 28.10.2026): the same three as station-kiosk.service,
+# whose comment says what each is for (install.md section 7d).
+ExecStart=/usr/bin/chromium --kiosk --user-data-dir=/var/lib/station-kiosk/%i --noerrdialogs --disable-session-crashed-bubble --password-store=basic --autoplay-policy=no-user-gesture-required --touch-events=enabled --disable-pinch --disable-features=OverscrollHistoryNavigation https://svarog.net.ua/station/%i
 Restart=always
 RestartSec=5
 

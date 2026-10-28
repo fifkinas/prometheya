@@ -4,7 +4,7 @@ One mini-PC, one monitor, one scanner, one table. The unit in this folder, `stat
 
 ## One command (СК-11)
 
-`setup.sh` in this folder runs sections 2 to 7c below, in their order, on a PC that has been through sections 0 and 1. Every step is a no-op when its result is already there, so running it again after a failure is the repair. The folder is built on a developer machine and copied over; the owner types the sudo password once:
+`setup.sh` in this folder runs sections 2 to 7d below, in their order, on a PC that has been through sections 0 and 1. Every step is a no-op when its result is already there, so running it again after a failure is the repair. The folder is built on a developer machine and copied over; the owner types the sudo password once:
 
 ```bash
 bash scripts/station-kiosk/bundle.sh <dir>                       # from the repo root: <dir>/prometheya-station
@@ -23,7 +23,7 @@ What it decides by itself:
 - **A planted symlink steers nothing.** The script is re-run by design, so it refuses a target that is a symlink, writes beside a target under a `mktemp` name rather than a fixed one, and writes a file under `/home/station` (the kiosk user's own directory) as `station`, not as root.
 - It ends with the checks of section 8 that need no person, read-only, and names what failed.
 
-What it does not do: the BIOS (section 0), the Debian installer (section 1), the router's DHCP reservation, the tablet password at the first start (section 6), the sticker that homes the PC, and the acceptance by a person — section 8 items 2–7 and the twelve rows of 7c. The sections below stay the specification: `setup.sh` follows them, and a decision changes here first.
+What it does not do: the BIOS (section 0), the Debian installer (section 1), the router's DHCP reservation, the tablet password at the first start (section 6), the sticker that homes the PC, and the acceptance by a person — section 8 items 2–8 and the twelve rows of 7c. The sections below stay the specification: `setup.sh` follows them, and a decision changes here first.
 
 ## Before you start
 
@@ -837,6 +837,97 @@ line, the UPS named in `docs/ups-runbook.md` shuts the stack down cleanly at low
 compose service carries a restart policy. Two things deliberately not built and recorded in
 `docs/future-ideas.md`: a read-only overlay root for stations, and a hardware watchdog.
 
+## 7d. A touch monitor: one touch device, not three («СК-16»)
+
+The assembly table a1_0 (station-1, an HP t520) has a VGA touch monitor whose controller is an
+**eGalax `0eef:0001`** («D-WAV Scientific Co., Ltd Titan6001», a resistive panel). The owner, 28.10.2026:
+the touch lagged, missed taps and did not always register a press. The PC was not the cause — load
+≈ 1.1 on two cores, Chromium 14 % and Xorg 3 % CPU. The input stack was.
+
+**Why one controller became three devices.** The controller has one USB interface, class 03 (HID),
+and its report descriptor carries two top-level collections: report ID 2, a Digitizer / Touch Screen
+(tip switch, in range, X/Y 0..4095), and report ID 1, a Generic Desktop / Pointer with two buttons — a
+mouse that emulates the touch. The kernel's quirk table gives this VID:PID `HID_QUIRK_MULTI_INPUT`, so
+`usbhid` made three input nodes out of it, all in one `LIBINPUT_DEVICE_GROUP`:
+
+| Node | Name | udev tag | What X did with it (`/var/log/Xorg.0.log`, read 28.10.2026 17:05–17:12) |
+|---|---|---|---|
+| event0 | «eGalax Inc. USB TouchController Touchscreen» | `ID_INPUT_TABLET=1` (it claims a pen) | rejected: «libinput bug: missing tablet capabilities: resolution. Ignoring this device», PreInit returned 2 |
+| event1 | «eGalax Inc. USB TouchController UNKNOWN» | `ID_INPUT_MOUSE=1` (absolute X/Y + left/right) | added as `type: MOUSE, id 8`, by the libinput pointer catchall |
+| event2 | «eGalax Inc. USB TouchController» | `ID_INPUT_TOUCHSCREEN=1` | added as `type: TOUCHSCREEN, id 9`, by the libinput touchscreen catchall |
+
+So every finger reached X **twice**: as a touch, and as an absolute mouse click. Chromium cancels a
+touch gesture when a mouse event lands inside the touch sequence, which on the floor reads as a tap
+that did nothing, a tap that clicked twice, and lag. The kernel's own driver for the panel,
+`usbtouchscreen` (`CONFIG_TOUCHSCREEN_USB_EGALAX=y`), was loaded and bound to nothing: `usbhid` claims
+a HID-class interface first.
+
+**The repair is one command**, `sudo touch-egalax` (`scripts/station-kiosk/touch-egalax.sh`, which
+`setup.sh` installs in `/usr/local/sbin`). It needs a person at the screen for twelve seconds and never
+restarts anything: X takes the new node by hotplug, the kiosk keeps running, Chromium needs no restart.
+
+- **Route A, tried first — `usbtouchscreen`, one node.** It unbinds the one interface from `usbhid`
+  (never the whole module: `usbhid` also drives the scanner, `248d:8012`) and binds it to
+  `usbtouchscreen`. A plain bind does not work, and this is why the script exists rather than a line
+  in this page: `usbtouchscreen`'s id table lists `0eef:0001` on a HID-class interface **as ignored**
+  (`driver_info = 0`, «ignore the HID capable devices, handled by usbhid», Linux 6.12), and the first
+  matching entry wins, so the bind answers `ENODEV`. A dynamic id that borrows the driver data of the
+  eGalax entry `3823:0001` — `echo '0eef 0001 3 3823 0001' > /sys/bus/usb/drivers/usbtouchscreen/new_id`
+  — is matched before the static table, and binds it. Exactly one event node must appear within 3 s,
+  tagged `ID_INPUT_TOUCHSCREEN=1`.
+- **The tap test.** «Tap the screen five times, anywhere, in the next 12 seconds» — on an empty part of
+  the page, because the taps reach the kiosk as well. The script counts `BTN_TOUCH` presses on that node
+  with a few lines of `python3` reading the raw evdev events, and prints each tap as it lands. Whether
+  this firmware speaks the eGalax protocol once `usbtouchscreen` sends it the «check active» packet is
+  exactly what nobody can know off the hardware, and the count is the answer.
+- **Three taps or more → permanent.** `/etc/modprobe.d/egalax-touch.conf` holds two lines:
+  `options usbhid quirks=0x0eef:0x0001:0x0004` (`HID_QUIRK_IGNORE`, so `usbhid` lets go at boot), and an
+  `install usbtouchscreen` line that adds the same dynamic id the moment udev loads the module at boot —
+  without it the next boot leaves the controller on no driver at all. `usbhid` loads from the initramfs
+  on Debian, so the script runs `update-initramfs -u`. No reboot is needed now; the next boot uses the
+  same driver.
+- **Fewer than three → route B.** The interface goes back to `usbhid`, the modprobe file is removed,
+  and `/etc/udev/rules.d/71-egalax-touch.rules` (after `60-input-id.rules`, which sets the tags) gives
+  every eGalax event node **not** tagged touchscreen `LIBINPUT_IGNORE_DEVICE=1`. The two other nodes
+  are announced again (`udevadm trigger --action=remove`, then `add`) so X drops them and, under the
+  rule, does not take them back; then the same tap test runs on the touchscreen node. When `usbhid`
+  was itself loaded with the ignore quirk at this boot, it cannot take the controller back before the
+  next one: the script says so, writes the rule, and leaves the controller on `usbtouchscreen` until
+  then rather than on nothing.
+- **Fewer than three on route B as well** is the panel or its cable, not the driver: the script exits 1
+  and says so.
+
+The summary at the end names the route, the node, the driver before and after, the tap counts and the
+files written. `touch-egalax --status` (no root needed) prints the nodes, their drivers and udev tags,
+which route is in place, and the eGalax lines of the Xorg log; `--dry-run` prints the plan and changes
+nothing. On a PC without the controller every mode says «no eGalax 0eef:0001 controller on this PC»
+and exits 0.
+
+`setup.sh` writes the same modprobe file on every PC (on one without the controller it names a VID:PID
+that is not there and nothing reads it) and runs `update-initramfs -u` only when the file changed — so
+a new PC with this monitor boots on route A without the tap test, and the test is still run once at
+the table. A PC where the test chose route B keeps its rule, and `setup.sh` does not write the file
+there. Its acceptance step reports a controller still on `usbhid` without the rule as a note, not a
+refusal: the touch works, only badly.
+
+**Where the finger lands.** `usbtouchscreen` reports 0..2047 on each axis instead of `usbhid`'s 0..4095,
+and an older resistive panel is rarely mounted true. After route A, touch a button: if the press lands
+somewhere else, `sudo touch-egalax --calibrate` installs `xinput-calibrator` when it is missing (a clear
+line when apt cannot), runs it on the kiosk's display (`DISPLAY=:0`, `XAUTHORITY=/var/run/lightdm/root/:0`)
+with `--output-type xorg.conf.d`, and writes the `Section … EndSection` it prints to
+`/etc/X11/xorg.conf.d/99-calibration.conf`. When the calibrator prints no section, nothing is written.
+X reads the file at its next start — `systemctl restart lightdm` between shifts is the admin's choice;
+the script never restarts it.
+
+**Undoing it.** `sudo touch-egalax --revert` removes both files, puts the interface back on `usbhid`,
+drops the dynamic id, re-announces the hidden nodes and runs `update-initramfs -u`. The calibration
+file is kept; remove it by hand if the calibration goes too.
+
+**The kiosk's touch flags**, in both unit files since «СК-16»: `--touch-events=enabled`,
+`--disable-pinch`, `--disable-features=OverscrollHistoryNavigation` — what each is for is in
+`docs/stations.md`. On station-1 they arrive with the switch to `station-kiosk.service` (`setup.sh`
+copies that unit); the instance unit already installed there is not rewritten.
+
 ## 8. Acceptance, before the PC goes to its table
 
 Each of these is part of the pilot's hardware acceptance (plan, «Hardware acceptance (З)»). The
@@ -853,6 +944,7 @@ both lists has not been accepted.
 5. Unplug the network cable: the header badge says «Немає зв'язку» and the last screen stays up. Plug it back: the station recovers within half a minute without a touch.
 6. **Pull the PC's power plug** — not `reboot`: a clean shutdown is not what is being tested — and plug it back in. The station comes back without the password, and no bar or bubble offering to restore pages covers any part of it. The unit carries `--disable-session-crashed-bubble` for exactly this, but current Chromium is reported to ignore that flag in kiosk mode (Chromium issue 41150021), so this step is where it is found out. If such a bar appears, the PC does not go to its table: record it for the owner, because the plan fixes the command line and replacing the flag (for example with `--hide-crash-restore-bubble`) is the owner's decision.
 7. The hardening of step 7, from the programmer's laptop: `ssh <admin>@<ip>` lands with the key, `ssh -o PreferredAuthentications=password <admin>@<ip>` is refused, and `nmap` (or a plain `telnet <ip> 5900`) finds nothing open but 22. On the PC: `systemctl is-enabled nftables unattended-upgrades` answers `enabled` twice, `systemctl is-enabled sleep.target` answers `masked`, and `Ctrl+Alt+F2` at the keyboard does not leave the kiosk. A station that fails any of these goes to its table anyway if the shop needs it — but the line is written down and repaired over SSH, not forgotten.
+8. **A touch monitor, at a table that has one** (section 7d): a tap registers once, nothing lags; the scanner still types. `sudo touch-egalax` has counted its taps and named its route, a button pressed with a finger reacts once and under the finger, a swipe sideways does not leave the page, and a label scanned right after still arrives as ten digits and an Enter.
 
 ## Day-to-day
 

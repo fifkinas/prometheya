@@ -39,6 +39,7 @@ FILES=(
     "setup.sh:scripts/station-kiosk/setup.sh"
     "station-kiosk.service:scripts/station-kiosk/station-kiosk.service"
     "robustness.sh:scripts/station-kiosk/robustness.sh"
+    "touch-egalax.sh:scripts/station-kiosk/touch-egalax.sh"
     "install.md:scripts/station-kiosk/install.md"
     "station-agent/bootstrap.sh:scripts/station-agent/bootstrap.sh"
     "station-agent/agent.py:Backend/station_agent/agent.py"

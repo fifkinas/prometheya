@@ -1,5 +1,5 @@
 #!/bin/bash
-# setup.sh -- install.md sections 2 to 7c on a table's PC, in one command
+# setup.sh -- install.md sections 2 to 7d on a table's PC, in one command
 # (item «СК-11», 24.10.2026).
 #
 #     ssh -t svob@192.168.0.<n> 'sudo bash ~/prometheya-station/setup.sh'
@@ -53,8 +53,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-TOTAL=22
-[ "$ENROL" = 1 ] && TOTAL=23
+TOTAL=23
+[ "$ENROL" = 1 ] && TOTAL=24
 STEP=0
 BOOT_NEEDED=0
 SSH_SKIPPED=0
@@ -211,6 +211,8 @@ preflight() {
 
     [ -f "$HERE/station-kiosk.service" ] \
         || refusals+=("station-kiosk.service is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh and copy all of it")
+    [ -f "$HERE/touch-egalax.sh" ] \
+        || refusals+=("touch-egalax.sh is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh and copy all of it")
     if [ "$ENROL" = 1 ] && [ ! -f "$HERE/station-agent/bootstrap.sh" ]; then
         refusals+=("--enrol, but station-agent/bootstrap.sh is not beside setup.sh -- build the folder with scripts/station-kiosk/bundle.sh")
     fi
@@ -594,6 +596,54 @@ EOF
     then BOOT_NEEDED=1; else note "in place already"; fi
 }
 
+# ----------------------------------------------------------------- section 7d
+# The eGalax 0eef:0001 controller's interface directory, when there is one.
+egalax_iface() {
+    local d i
+    for d in /sys/bus/usb/devices/*; do
+        [ "$(cat "$d/idVendor" 2>/dev/null)" = 0eef ] || continue
+        [ "$(cat "$d/idProduct" 2>/dev/null)" = 0001 ] || continue
+        for i in "$d":*; do
+            [ -e "$i" ] && { printf '%s\n' "$i"; return 0; }
+        done
+    done
+    return 1
+}
+# The driver that interface is on now: usbhid, usbtouchscreen, or none.
+egalax_driver() {
+    local i
+    i="$(egalax_iface)" || return 1
+    if [ -L "$i/driver" ]; then basename "$(readlink -f "$i/driver")"; else printf 'none\n'; fi
+}
+
+step_touch() {
+    local conf=/etc/modprobe.d/egalax-touch.conf
+    step "an eGalax touch controller: one touch device, not three (section 7d)"
+    # By name, so the admin runs the tap test as `sudo touch-egalax`.
+    if put /usr/local/sbin/touch-egalax 0755 < "$HERE/touch-egalax.sh"; then
+        note "touch-egalax is in /usr/local/sbin"
+    fi
+    # A PC where the tap test chose route B keeps usbhid: the file would undo it.
+    if [ -f /etc/udev/rules.d/71-egalax-touch.rules ]; then
+        note "route B is in place on this PC (71-egalax-touch.rules) -- $conf is not written"
+        return 0
+    fi
+    # Always: on a PC without the controller the quirk and the install line
+    # name a VID:PID that is not there, and nothing ever reads them. The text
+    # comes from touch-egalax itself, so the two never disagree.
+    if bash "$HERE/touch-egalax.sh" --print-modprobe | put "$conf" 0644; then
+        # usbhid loads from the initramfs on Debian and reads its options there.
+        run update-initramfs -u
+        if egalax_iface >/dev/null; then
+            note "the next boot puts the eGalax controller on usbtouchscreen; sudo touch-egalax does it now, with the tap test"
+        else
+            note "inert here: no eGalax controller on this PC"
+        fi
+    else
+        note "$conf is in place already"
+    fi
+}
+
 # ----------------------------------------------------------------- section 7c
 step_grub() {
     local f=/etc/default/grub want
@@ -761,6 +811,22 @@ step_acceptance() {
     check "wait-for-server is in place" test -x /usr/local/bin/wait-for-server
     check "systemd-time-wait-sync is enabled" is_enabled systemd-time-wait-sync
     check "the 03:30 restart timer is enabled" is_enabled station-kiosk-restart.timer
+    check "touch-egalax is in place" test -x /usr/local/sbin/touch-egalax
+    # A note, never a refusal: the PC works with the old touch, only worse.
+    case "$(egalax_driver || true)" in
+        "") ;;
+        usbtouchscreen)
+            printf '      ok    the eGalax controller is on usbtouchscreen, one touch device\n' ;;
+        usbhid)
+            if [ -f /etc/udev/rules.d/71-egalax-touch.rules ]; then
+                printf '      ok    the eGalax controller is on usbhid, its mouse node ignored (route B)\n'
+            else
+                note "note  eGalax controller still on usbhid -- run touch-egalax"
+            fi
+            ;;
+        *)
+            note "note  the eGalax controller is on no driver, so there is no touch -- run touch-egalax" ;;
+    esac
     if ! command -v xrandr >/dev/null 2>&1; then
         note "note  xrandr is not installed (x11-xserver-utils): the hotplug rule of rows 6-7 does nothing until it is -- test the monitor first, as install.md says"
     fi
@@ -829,6 +895,7 @@ step_sleep
 step_journal
 step_admin_groups
 step_vt_lock
+step_touch
 step_grub
 step_power_button
 step_wait_for_server
@@ -840,7 +907,7 @@ step_acceptance
 printf '\nWhat is left for a person (install.md):\n'
 printf '  - reboot; the brigadier types the tablet password at the screen once (section 6)\n'
 printf '  - the table sticker scanned on this PC tells it which table it is («О-4»)\n'
-printf '  - section 8, items 2-7, and the twelve rows of 7c, at the PC\n'
+printf '  - section 8, items 2-8, and the twelve rows of 7c, at the PC\n'
 
 if [ "$DRY" = 1 ]; then
     printf '\nDry run: nothing was changed.\n'
