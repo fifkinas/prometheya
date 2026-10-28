@@ -382,9 +382,12 @@ describe('StationApp', () => {
 
         await scan('https://svarog.net.ua/w/sold_1');
 
+        // The strip and the red flash («СК-14») say it both.
         expect(
-            await screen.findByText('Спершу звільніть стіл «Зварювання 1», потім переносьте ПК.'),
-        ).toBeInTheDocument();
+            await screen.findAllByText(
+                'Спершу звільніть стіл «Зварювання 1», потім переносьте ПК.',
+            ),
+        ).toHaveLength(2);
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
 
@@ -399,9 +402,12 @@ describe('StationApp', () => {
 
         await scan('https://svarog.net.ua/w/sold_9');
 
+        // Twice: the strip above the table, and the red flash over the whole
+        // screen («СК-14»), which a refused sticker raises on a work screen too.
         expect(
-            await screen.findByText('Стіл «sold_9» не знайдено — перевірте наклейку.'),
-        ).toBeInTheDocument();
+            await screen.findAllByText('Стіл «sold_9» не знайдено — перевірте наклейку.'),
+        ).toHaveLength(2);
+        expect(screen.getByTestId('scan-flash')).toHaveAttribute('data-tone', 'refused');
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
 });
@@ -489,7 +495,8 @@ describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', ()
 
         await scan('https://svarog.net.ua/w/sold_1');
 
-        expect(await screen.findByText(offLan)).toBeInTheDocument();
+        // The strip and the red flash («СК-14») say it both.
+        expect(await screen.findAllByText(offLan)).toHaveLength(2);
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
 
@@ -574,5 +581,64 @@ describe('StationApp: a table the server no longer has («СК-13»)', () => {
         await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
 
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+});
+
+describe('StationApp: the whole screen flashes on every scan («СК-14»)', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+        channel.listener = undefined;
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null });
+        vi.spyOn(productionApi, 'pcBeatUnseated').mockResolvedValue({ command: null });
+    });
+
+    it('flashes red with the sentence for a refused pack at a work table', async () => {
+        const sentence = 'Цей виріб ще не зварений. Спершу зварювання.';
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(new ApiError(409, { detail: sentence }));
+        renderAt('/station/weld_1');
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+
+        await scan('0000000017');
+
+        const overlay = await screen.findByTestId('scan-flash');
+        expect(overlay).toHaveAttribute('data-tone', 'refused');
+        expect(within(overlay).getByText(sentence)).toBeInTheDocument();
+    });
+
+    it('flashes green when a sticker homes the bare /station', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('https://svarog.net.ua/w/sold_1');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(screen.getByTestId('scan-flash')).toHaveAttribute('data-tone', 'accepted');
+    });
+
+    it('flashes red with the sentence for a scan on the bare /station that is not a sticker', async () => {
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('0000000018');
+
+        const overlay = screen.getByTestId('scan-flash');
+        expect(overlay).toHaveAttribute('data-tone', 'refused');
+        expect(overlay).toHaveTextContent('Прочитано «0000000018» — це не наклейка стола.');
+    });
+
+    it('flashes red when the bare /station’s sticker names no table', async () => {
+        vi.spyOn(productionApi, 'getStation').mockRejectedValue(
+            new ApiError(404, { detail: 'Стіл не знайдено' }),
+        );
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('https://svarog.net.ua/w/sold_9');
+
+        const overlay = await screen.findByTestId('scan-flash');
+        expect(overlay).toHaveAttribute('data-tone', 'refused');
+        expect(overlay).toHaveTextContent('Стіл «sold_9» не знайдено — перевірте наклейку.');
     });
 });

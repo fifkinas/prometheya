@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,6 +13,13 @@ import { useStationChannel } from '@/hooks/useStationChannel';
 import { useStationLoginQr } from '@/hooks/useStationLoginQr';
 import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
+import ScanFlash from './ScanFlash';
+import {
+    ScanFlashContext,
+    useScanFlash,
+    type RaiseScanFlash,
+    type ScanFlashEvent,
+} from './scanFlashCue';
 import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { forgetHomedCode, readHomedCode, tableCodeFromScan } from './stationHoming';
@@ -83,6 +90,17 @@ export default function StationApp() {
     const missing =
         code !== '' && station.error instanceof ApiError && station.error.status === 404;
 
+    // «СК-14»: the whole-screen flash, raised by whatever answers a scan and
+    // drawn once, below. Kept here rather than in a work screen so the bare
+    // `/station` flashes too, and so a flash outlives the navigation a sticker
+    // starts. Numbered here, so the same refusal twice is two flashes.
+    const [flashEvent, setFlashEvent] = useState<ScanFlashEvent | null>(null);
+    const flashSeq = useRef(0);
+    const raiseFlash = useCallback<RaiseScanFlash>((cue) => {
+        flashSeq.current += 1;
+        setFlashEvent({ ...cue, id: flashSeq.current });
+    }, []);
+
     // The bench's own sticker moves this PC («О-4»). Armed on every station
     // screen, the locked one included: a PC carried to another table is
     // carried before anyone signs in.
@@ -92,6 +110,7 @@ export default function StationApp() {
         code: missing ? '' : code,
         label: missing ? null : (station.data?.workplace.label_uk ?? null),
         occupiedBy: missing ? null : (station.data?.binding?.full_name ?? null),
+        flash: raiseFlash,
     });
 
     // The next boot must not open the dead code again. Only the code that is
@@ -193,10 +212,13 @@ export default function StationApp() {
     // LAN: the root below is the box that will hold it, as App.tsx's
     // RouteFallback is — a spinner would be a layout shift in waiting.
     return (
-        <div className={STATION_ROOT}>
-            <HomingNotice homing={homing} />
-            {content}
-        </div>
+        <ScanFlashContext.Provider value={raiseFlash}>
+            <div className={STATION_ROOT}>
+                <HomingNotice homing={homing} />
+                {content}
+            </div>
+            <ScanFlash event={flashEvent} />
+        </ScanFlashContext.Provider>
     );
 }
 
@@ -230,9 +252,12 @@ function notAStickerText(text: string): string {
 function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: string }) {
     const [said, setSaid] = useState<string | null>(null);
     const { dismiss } = homing;
+    const flash = useScanFlash();
 
     useStationBeat(stationBeatKind(), null, false);
 
+    // Each sentence is also the red flash's («СК-14»); a sticker's flash is
+    // the homing hook's, green when it homes and red when it is refused.
     const onScan = useCallback(
         (text: string) => {
             if (tableCodeFromScan(text) !== null) {
@@ -241,16 +266,20 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
                 return;
             }
             dismiss();
-            setSaid(notAStickerText(text));
+            const sentence = notAStickerText(text);
+            setSaid(sentence);
+            flash({ tone: 'refused', text: sentence });
         },
-        [dismiss],
+        [dismiss, flash],
     );
     const onIncomplete = useCallback(
         (text: string) => {
             dismiss();
-            setSaid(noEnterScanText(text));
+            const sentence = noEnterScanText(text);
+            setSaid(sentence);
+            flash({ tone: 'refused', text: sentence });
         },
-        [dismiss],
+        [dismiss, flash],
     );
     useWedgeScanner({ enabled: true, onScan, onIncomplete });
 

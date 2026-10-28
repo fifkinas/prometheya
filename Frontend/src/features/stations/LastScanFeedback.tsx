@@ -5,6 +5,7 @@ import { Card } from '@/components/ui';
 import { plural } from '@/lib/plural';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import BatteryPreview from './BatteryPreview';
+import { useScanFlash, type ScanFlashCue } from './scanFlashCue';
 import { playScanSound } from './scanSound';
 import { noEnterScanText } from './stationErrors';
 import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
@@ -119,6 +120,19 @@ function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): 
     return null;
 }
 
+/** What the whole screen flashes for an answer («СК-14»): the card's own tone, in two colours. */
+function cueOf(feedback: StationFeedback): ScanFlashCue {
+    switch (feedback.kind) {
+        case 'result':
+            // Credited or not, the pack went through — the sound's rule.
+            return { tone: 'accepted', text: null };
+        case 'refusal':
+            return { tone: 'refused', text: feedback.message };
+        case 'defect':
+            return { tone: 'refused', text: feedback.result.message };
+    }
+}
+
 interface LastScanFeedbackProps {
     feedback: StationFeedback | null;
     lastScan: ScanEvent | null;
@@ -163,6 +177,13 @@ function shortText(length: number): string {
  * one on a refusal, a short burst and a burst without Enter, so a person whose eyes are on the
  * pack knows without turning to the screen. A slow burst plays nothing of its
  * own: it arrives with the scan's answer, which already has its tone.
+ *
+ * Since «СК-14» (28.10.2026) every answer and every refusing burst is also
+ * seen from the side: the card hands what it was given to the station's
+ * whole-screen flash (`ScanFlash`) — green for a recorded scan, red with the
+ * sentence for a refusal, a defect written, a short burst and a burst
+ * without Enter. The card is the one place that receives every answer, so
+ * the flash answers the very object the card shows and the sound plays for.
  */
 export default function LastScanFeedback({
     feedback,
@@ -170,6 +191,7 @@ export default function LastScanFeedback({
     notice = null,
 }: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
+    const flash = useScanFlash();
 
     useEffect(() => {
         if (!feedback) return;
@@ -186,6 +208,18 @@ export default function LastScanFeedback({
     useEffect(() => {
         if (notice?.kind === 'short' || notice?.kind === 'no-enter') playScanSound('refused');
     }, [notice]);
+
+    // «СК-14»: the same objects again, for the whole screen.
+    useEffect(() => {
+        if (feedback) flash(cueOf(feedback));
+    }, [feedback, flash]);
+
+    useEffect(() => {
+        if (notice?.kind === 'short') flash({ tone: 'refused', text: shortText(notice.length) });
+        if (notice?.kind === 'no-enter') {
+            flash({ tone: 'refused', text: noEnterScanText(notice.text) });
+        }
+    }, [notice, flash]);
 
     const shown = shownOf(feedback, lastScan);
     const held = feedback !== null && fadedAt !== feedback.at;

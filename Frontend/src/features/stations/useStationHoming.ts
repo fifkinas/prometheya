@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client';
 import { productionApi } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
+import type { RaiseScanFlash } from './scanFlashCue';
 import { stationErrorText } from './stationErrors';
 import { REHOME_WINDOW_MS, tableCodeFromScan, writeHomedCode } from './stationHoming';
 import { useWedgeScanner } from './useWedgeScanner';
@@ -55,9 +56,21 @@ interface StationHomingOptions {
     label: string | null;
     /** Whoever holds the current table, when anybody does. */
     occupiedBy: string | null;
+    /**
+     * The station's whole-screen flash («СК-14»): green when a sticker homes
+     * the page, red with the sentence when a sticker is refused. The prompt
+     * for a second scan and «this table's own sticker» flash nothing — the
+     * first is half a move, the second moved nothing.
+     */
+    flash?: RaiseScanFlash | undefined;
 }
 
-export function useStationHoming({ code, label, occupiedBy }: StationHomingOptions): StationHoming {
+export function useStationHoming({
+    code,
+    label,
+    occupiedBy,
+    flash,
+}: StationHomingOptions): StationHoming {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
 
@@ -72,6 +85,11 @@ export function useStationHoming({ code, label, occupiedBy }: StationHomingOptio
         table.current = { code, label, occupiedBy };
     }, [code, label, occupiedBy]);
 
+    const flashRef = useRef(flash);
+    useEffect(() => {
+        flashRef.current = flash;
+    }, [flash]);
+
     const noticeId = useRef(0);
     const pendingCode = useRef<string | null>(null);
 
@@ -80,8 +98,17 @@ export function useStationHoming({ code, label, occupiedBy }: StationHomingOptio
         setNotice({ text, id: noticeId.current });
     }, []);
 
+    const refuse = useCallback(
+        (text: string) => {
+            say(text);
+            flashRef.current?.({ tone: 'refused', text });
+        },
+        [say],
+    );
+
     const home = useCallback(
         (target: string) => {
+            flashRef.current?.({ tone: 'accepted', text: null });
             writeHomedCode(target);
             pendingCode.current = null;
             setPending(null);
@@ -120,7 +147,7 @@ export function useStationHoming({ code, label, occupiedBy }: StationHomingOptio
                 } catch (error) {
                     pendingCode.current = null;
                     setPending(null);
-                    say(
+                    refuse(
                         error instanceof ApiError && error.status === 404
                             ? `Стіл «${target}» не знайдено — перевірте наклейку.`
                             : stationErrorText(error),
@@ -138,7 +165,9 @@ export function useStationHoming({ code, label, occupiedBy }: StationHomingOptio
                 if (here.occupiedBy) {
                     pendingCode.current = null;
                     setPending(null);
-                    say(`Спершу звільніть стіл «${here.label ?? here.code}», потім переносьте ПК.`);
+                    refuse(
+                        `Спершу звільніть стіл «${here.label ?? here.code}», потім переносьте ПК.`,
+                    );
                     return;
                 }
 
@@ -156,7 +185,7 @@ export function useStationHoming({ code, label, occupiedBy }: StationHomingOptio
                 });
             })();
         },
-        [home, queryClient, say],
+        [home, queryClient, refuse, say],
     );
 
     useWedgeScanner({ enabled: true, onScan });

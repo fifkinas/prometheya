@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BatteryCard } from '@/api/production.api';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { ScanFlashContext, type RaiseScanFlash } from './scanFlashCue';
 import { playScanSound } from './scanSound';
 import { makeScanResult } from './stationFixtures';
+import type { ScannerNotice } from './useWedgeScanner';
 
 vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 
@@ -300,5 +302,80 @@ describe('LastScanFeedback — every answer is heard («СК-1»)', () => {
         render(<LastScanFeedback feedback={null} lastScan={makeScanResult('0000000017').event} />);
 
         expect(sound).not.toHaveBeenCalled();
+    });
+});
+
+describe('LastScanFeedback — the whole-screen flash it raises («СК-14»)', () => {
+    function renderWithFlash(
+        feedback: StationFeedback | null,
+        notice: ScannerNotice | null = null,
+    ) {
+        const raise = vi.fn<RaiseScanFlash>();
+        const view = (f: StationFeedback | null, n: ScannerNotice | null) => (
+            <ScanFlashContext.Provider value={raise}>
+                <LastScanFeedback feedback={f} lastScan={null} notice={n} />
+            </ScanFlashContext.Provider>
+        );
+        const { rerender } = render(view(feedback, notice));
+        return {
+            raise,
+            rerender: (f: StationFeedback | null, n: ScannerNotice | null = null) =>
+                rerender(view(f, n)),
+        };
+    }
+
+    it('flashes green for a recorded scan, credited or not', () => {
+        const { raise } = renderWithFlash(accepted('welded', null));
+        expect(raise).toHaveBeenCalledWith({ tone: 'accepted', text: null });
+    });
+
+    it('flashes red with the server’s sentence for a refusal', () => {
+        const message = 'Цей виріб ще не зварений. Спершу зварювання.';
+        const { raise } = renderWithFlash({
+            kind: 'refusal',
+            serial: '0000000017',
+            message,
+            at: 1,
+        });
+        expect(raise).toHaveBeenCalledWith({ tone: 'refused', text: message });
+    });
+
+    it('flashes red with the sentence for a defect written', () => {
+        const message = 'Брак записано: 0000000017';
+        const { raise } = renderWithFlash({
+            kind: 'defect',
+            result: { ...makeScanResult('0000000017', 'tested_defect'), message },
+            at: 1,
+        });
+        expect(raise).toHaveBeenCalledWith({ tone: 'refused', text: message });
+    });
+
+    it('flashes red for a burst without Enter and for a short one, never for a slow one', () => {
+        const { raise, rerender } = renderWithFlash(null, { kind: 'slow' });
+        expect(raise).not.toHaveBeenCalled();
+
+        rerender(null, { kind: 'no-enter', text: '0000000017' });
+        expect(raise).toHaveBeenLastCalledWith({
+            tone: 'refused',
+            text: expect.stringContaining('не надіслав Enter') as string,
+        });
+
+        rerender(null, { kind: 'short', length: 4 });
+        expect(raise).toHaveBeenLastCalledWith({
+            tone: 'refused',
+            text: 'Код закороткий: 4 символи, не 10 — відскануйте етикетку ще раз',
+        });
+    });
+
+    it('flashes again for the same refusal answered twice', () => {
+        const message = 'Виріб списаний — сканування не зараховується.';
+        const { raise, rerender } = renderWithFlash({
+            kind: 'refusal',
+            serial: '0000000017',
+            message,
+            at: 1,
+        });
+        rerender({ kind: 'refusal', serial: '0000000017', message, at: 2 });
+        expect(raise).toHaveBeenCalledTimes(2);
     });
 });
