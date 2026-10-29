@@ -89,15 +89,25 @@ async def test_a_foremans_own_shift_is_not_submitted_out_from_under_him(
     foreman = await make_worker("sub_admin", can_mark_self=True)
     worker = await make_worker("worker")
     shift = await make_shift(foreman)
-    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9))
+    # A row he actually marked («Х-10»: an untouched prefill is not a crew).
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            is_present=True,
+            hours=9,
+            edited_by_id=foreman.id,
+        )
+    )
     await db.flush()
 
-    await self_attendance.mark_own_attendance(db, foreman, mark())
+    state = await self_attendance.mark_own_attendance(db, foreman, mark())
 
     await db.refresh(shift)
     assert shift.status == "draft"
     row = await own_row(db, foreman)
     assert row is not None and row.shift_id == shift.id
+    assert state["crew_count"] == 1
 
 
 async def test_a_self_marked_shift_takes_a_crew_only_through_reopen(db, make_worker):
@@ -171,10 +181,19 @@ async def test_the_widget_is_told_when_the_mark_sits_in_a_draft(db, make_worker,
     foreman = await make_worker("sub_admin", can_mark_self=True)
     shift = await make_shift(foreman)
     worker = await make_worker("worker")
-    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9))
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=worker.id,
+            is_present=False,
+            hours=0,
+            absence_reason="sick",
+        )
+    )
     await db.flush()
     state = await self_attendance.mark_own_attendance(db, foreman, mark())
     assert state["shift_status"] == "draft"
+    assert state["crew_count"] == 1
 
     unmarked = await make_worker("super_admin", can_mark_self=True)
     assert (await self_attendance.own_attendance(db, unmarked))["shift_status"] is None
@@ -364,6 +383,7 @@ async def test_the_route_writes_for_the_cookie_and_for_today(client, make_worker
         "locked": False,
         "marked_at": None,
         "shift_status": None,
+        "crew_count": 0,
     }
 
     wrote = await client.put(

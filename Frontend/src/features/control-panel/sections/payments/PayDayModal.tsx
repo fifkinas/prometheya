@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Banknote, Undo2 } from 'lucide-react';
 
-import { directorApi, type PayDay } from '@/api/director.api';
+import { dayExportedFrom, directorApi, type DayExported, type PayDay } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Input, Modal, Select, useConfirm, useToast } from '@/components/ui';
 import { REASON_LABELS } from '@/features/control-panel/sections/director.utils';
 import { REASON_OPTIONS } from '@/features/control-panel/sections/dossier/attendance.utils';
+import ExportedDayConfirm from '@/features/control-panel/sections/payments/ExportedDayConfirm';
 import {
     hours,
     markedByLine,
@@ -89,28 +90,56 @@ export default function PayDayModal({
     onClose,
 }: PayDayModalProps) {
     const [draft, setDraft] = useState<DayDraft>(() => draftFor(day, absenceReason));
+    // «Х-9»: what the last refused write said — the consequences of a shipped
+    // day, or one sentence — rendered inside the modal, never as a toast.
+    const [exported, setExported] = useState<DayExported | null>(null);
+    const [refusal, setRefusal] = useState<string | null>(null);
+    // The server's sentence after a confirmed correction: the modal stays open
+    // and says it, because «файл з'явиться за хвилину» is a state, not a toast.
+    const [corrected, setCorrected] = useState<string | null>(null);
     const confirm = useConfirm();
     const toast = useToast();
     const queryClient = useQueryClient();
 
+    // A changed form makes the consequences on screen stale: the «after» and
+    // the money line were the server's answer about the previous values.
+    const edit = (next: DayDraft) => {
+        setDraft(next);
+        setExported(null);
+        setRefusal(null);
+        setCorrected(null);
+    };
+
     const override = useMutation({
-        mutationFn: () =>
+        mutationFn: (correction?: { reason: string }) =>
             directorApi.overrideDayAttendance(workerId, date, {
                 is_present: draft.is_present,
                 hours: draft.is_present ? draft.hours || 0 : 0,
                 minutes: draft.is_present ? draft.minutes || 0 : 0,
                 absence_reason: draft.is_present ? null : draft.absence_reason || 'sick',
+                ...(correction ? { confirm_correction: true, reason: correction.reason } : {}),
             }),
-        onSuccess: (res) => {
-            toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
+        onSuccess: (res, correction) => {
             // The whole director branch: the day just changed for the payments
             // calendar, the dashboard and the dossier alike.
             void queryClient.invalidateQueries({ queryKey: directorKeys.all });
+            setExported(null);
+            setRefusal(null);
+            if (correction) {
+                setCorrected(res.message);
+                return;
+            }
+            toast.success(res.message || 'Явку перезаписано в усіх бригадирів');
             onClose();
         },
-        // The server's own words - an exported day and a date without shifts
-        // each have a sentence, and both are better than anything made up here.
-        onError: (error: Error) => toast.error(error.message),
+        // The server's own words, once (invariant 29): a shipped day comes back
+        // with its consequences and is answered here; anything else is said as
+        // one sentence inside the modal.
+        onError: (error: Error) => {
+            const facts = dayExportedFrom(error);
+            setExported(facts);
+            setRefusal(facts ? null : error.message);
+        },
     });
 
     const voidPayout = useMutation({
@@ -223,7 +252,7 @@ export default function PayDayModal({
                                 className="flex-1"
                                 aria-pressed={draft.is_present}
                                 onClick={() =>
-                                    setDraft({ ...draft, is_present: true, absence_reason: '' })
+                                    edit({ ...draft, is_present: true, absence_reason: '' })
                                 }
                             >
                                 Присутній
@@ -234,7 +263,7 @@ export default function PayDayModal({
                                 className="flex-1"
                                 aria-pressed={!draft.is_present}
                                 onClick={() =>
-                                    setDraft({ ...draft, is_present: false, hours: 0, minutes: 0 })
+                                    edit({ ...draft, is_present: false, hours: 0, minutes: 0 })
                                 }
                             >
                                 Відсутній
@@ -249,7 +278,7 @@ export default function PayDayModal({
                                     className="font-semibold"
                                     value={draft.hours === 0 ? '' : draft.hours}
                                     onChange={(e) =>
-                                        setDraft({ ...draft, hours: Number(e.target.value) })
+                                        edit({ ...draft, hours: Number(e.target.value) })
                                     }
                                 />
                                 <Input
@@ -259,7 +288,7 @@ export default function PayDayModal({
                                     className="font-semibold"
                                     value={draft.minutes === 0 ? '' : draft.minutes}
                                     onChange={(e) =>
-                                        setDraft({ ...draft, minutes: Number(e.target.value) })
+                                        edit({ ...draft, minutes: Number(e.target.value) })
                                     }
                                 />
                             </div>
@@ -270,18 +299,35 @@ export default function PayDayModal({
                                 className="font-semibold"
                                 options={REASON_OPTIONS}
                                 value={draft.absence_reason || 'sick'}
-                                onChange={(e) =>
-                                    setDraft({ ...draft, absence_reason: e.target.value })
-                                }
+                                onChange={(e) => edit({ ...draft, absence_reason: e.target.value })}
                             />
                         )}
-                        <Button
-                            variant="outline"
-                            onClick={() => override.mutate()}
-                            isLoading={override.isPending}
-                        >
-                            Перезаписати явку в усіх бригадирів
-                        </Button>
+                        {corrected ? (
+                            <p role="status" className="text-sm font-semibold text-success">
+                                {corrected}
+                            </p>
+                        ) : exported ? (
+                            <ExportedDayConfirm
+                                facts={exported}
+                                pending={override.isPending}
+                                onConfirm={(reason) => override.mutate({ reason })}
+                            />
+                        ) : (
+                            <>
+                                {refusal && (
+                                    <p role="alert" className="text-sm text-danger">
+                                        {refusal}
+                                    </p>
+                                )}
+                                <Button
+                                    variant="outline"
+                                    onClick={() => override.mutate(undefined)}
+                                    isLoading={override.isPending}
+                                >
+                                    Перезаписати явку в усіх бригадирів
+                                </Button>
+                            </>
+                        )}
                     </div>
                 )}
             </div>

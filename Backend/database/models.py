@@ -1050,10 +1050,32 @@ class Shift(Base):
     # places across six modules, and every one of them would have to learn the
     # new name. A nullable column changes two queries.
     reopened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # «Х-10» (29.10.2026): the date's management correction — the one shift a
+    # director's, shift lead's or programmer's override lands in when no shift
+    # holds the person and the actor's own is a draft with a crew in it. No
+    # foreman (nobody hands it in), born `closed` so the export takes it, one
+    # per date (`uq_shifts_management_date`). The foreman panel never opens it:
+    # `get_or_insert_shift` looks a shift up by foreman_id, and NULL matches
+    # nobody. Its rows are locked overrides, which the merge treats as settled.
+    is_management: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
 
     __table_args__ = (
         # The evening export and the catch-up for missed ones: WHERE date = ? AND status = ?
         Index("ix_shifts_date_status", "date", "status"),
+        # One management correction per date; the writer inserts against it
+        # with ON CONFLICT (services/own_shift.py).
+        Index(
+            "uq_shifts_management_date",
+            "date",
+            unique=True,
+            postgresql_where=sa_text("is_management"),
+        ),
+        CheckConstraint(
+            "NOT is_management OR (foreman_id IS NULL AND status IN ('closed', 'exported'))",
+            name="ck_shifts_management_shape",
+        ),
         # get_or_create_shift -- the hottest query in the foreman panel:
         # WHERE date = ? AND foreman_id = ?
         Index("ix_shifts_foreman_date", "foreman_id", "date"),

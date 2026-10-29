@@ -26,7 +26,7 @@ from database.models import (
     Worker,
 )
 from services import merge_settings
-from services.director_common import KYIV_TZ
+from services.director_common import KYIV_TZ, MANAGEMENT_SHIFT_LABEL
 from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 
@@ -202,7 +202,11 @@ async def get_live_attendance_board(
                 "_priority": spec_priority.get(spec_ua, UNKNOWN_ORDER),
             }
 
-        foreman_name = foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
+        foreman_name = (
+            MANAGEMENT_SHIFT_LABEL
+            if shift.is_management
+            else foremen_dict.get(shift.foreman_id, "Невідомий адміністратор")
+        )
         # Ordering stamp for the marks: a closed statement carries submitted_at;
         # a draft falls back to its last autosave. Closed statements therefore
         # always outrank drafts only via the merge's pool rule, not this sort --
@@ -258,6 +262,14 @@ async def get_live_attendance_board(
                 # overwrote it, so the director can see the button took,
                 # which is the whole complaint it was written to answer.
                 "locked_at": to_kyiv(att.locked_at) if att.locked_at else None,
+                # «Х-10»: the date's management correction, drawn as such with
+                # its author (the row's `edited_by_id`) instead of a foreman.
+                "is_management": shift.is_management,
+                "corrected_by_name": (
+                    foremen_dict.get(att.edited_by_id)
+                    if shift.is_management and att.edited_by_id
+                    else None
+                ),
                 "locked_by_id": att.locked_by_id,
                 "locked_by_name": (
                     foremen_dict.get(att.locked_by_id) if att.locked_by_id else None

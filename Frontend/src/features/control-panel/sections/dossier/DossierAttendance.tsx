@@ -6,6 +6,7 @@ import { Badge, Button, Input, Select } from '@/components/ui';
 import {
     REASON_LABELS,
     formatTime,
+    markAuthor,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
 import {
@@ -134,9 +135,7 @@ export default function DossierAttendance({
                                 >
                                     <div className="flex justify-between items-center gap-2">
                                         <span className="min-w-0 text-ink-muted text-sm font-semibold">
-                                            {group.marks
-                                                .map((mark) => shortenName(mark.foreman))
-                                                .join(', ')}
+                                            {group.marks.map((mark) => markAuthor(mark)).join(', ')}
                                         </span>
                                         <span className="flex shrink-0 items-center gap-2 whitespace-nowrap font-semibold text-sm">
                                             {group.wins && (
@@ -160,7 +159,7 @@ export default function DossierAttendance({
                                                     className="mt-0.5 shrink-0"
                                                 />
                                                 <span>
-                                                    {many ? `${shortenName(mark.foreman)}: ` : ''}
+                                                    {many ? `${markAuthor(mark)}: ` : ''}
                                                     {mark.comment}
                                                 </span>
                                             </div>
@@ -199,7 +198,7 @@ export default function DossierAttendance({
                                             onClick={() => onPickVariant(draftFromMark(m))}
                                             disabled={isSubmitting}
                                             aria-label={`Закріпити варіант «${b.text}» — ${group.marks
-                                                .map((mark) => shortenName(mark.foreman))
+                                                .map((mark) => markAuthor(mark))
                                                 .join(', ')}`}
                                         >
                                             <Lock size={14} aria-hidden="true" />

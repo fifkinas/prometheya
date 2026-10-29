@@ -14,6 +14,16 @@ const MINUTE_OPTIONS = [
 ];
 
 /**
+ * «Х-10»: the one case where a saved mark is not yet on the board — the person
+ * runs a draft with a real crew in it, and the crew goes in together.
+ */
+function crewSentence(count: number): string {
+    return count > 0
+        ? `Ви ведете зміну з бригадою (${count} відмічено): ваша явка піде разом із нею після «Зберегти зміну».`
+        : 'Ви ведете зміну з бригадою: ваша явка піде разом із нею після «Зберегти зміну».';
+}
+
+/**
  * «Моя явка сьогодні»: the reader's own hours, recorded from the panel.
  *
  * A foreman answers this on the tablet, where he is already ticking off his
@@ -194,14 +204,14 @@ export default function MyAttendanceCard() {
                 </p>
             )}
 
-            {/* «ДФ-1b»: saved, and still not on the board. The mark went into
-                the person's own shift while their crew is in it as a draft;
-                the board and the export read handed-in shifts only, so «saved»
-                alone would contradict the board's «без відмітки». */}
+            {/* «ДФ-1b», narrowed by «Х-10» (29.10.2026): saved, and still not
+                on the board — but only when the person really runs a crew in
+                that draft. A draft of untouched prefills is collapsed by the
+                server and reads as a plain saved mark; the sentence names the
+                crew and the act that hands it in. */}
             {data.marked && data.shift_status === 'draft' && (
                 <p className="mt-3 mb-0 text-xs text-warning">
-                    Відмітку записано у вашу чернетку зміни разом із бригадою. На дошці та у
-                    зведенні вона з’явиться після «Зберегти зміну» в панелі бригадира.
+                    {crewSentence(data.crew_count ?? 0)}
                 </p>
             )}
 

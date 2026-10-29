@@ -2899,6 +2899,16 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 - **No repair.** The table is new and the seed only adds.
 - **The downgrade** counts the corrections it drops (the scans keep the person they were repointed to — what goes is the history of the repoint), drops the table, takes the right off every bundle and both per-person arrays, and takes the door, the read and the section back off the senior bundles, which held none of the three before this file.
 
+## The management shift (`shifts.is_management`, `e7b3d9f2a614`)
+
+«Х-10» (29.10.2026). A manager's override of a person no shift of the date holds, written while the manager's own shift is a draft with a real crew, has nowhere honest to go: the crew's draft would carry it into a statement the foreman has not handed in, and a new shift of the manager's own is impossible beside the draft (`uq_shifts_foreman_date`). So each date may have **one management shift**: `is_management = true`, `foreman_id NULL`, `closed`, `submitted_at NULL`.
+
+- `uq_shifts_management_date` — a **partial** unique index on `(date) WHERE is_management`, so `services/own_shift.management_shift` creates it with `INSERT … ON CONFLICT (date) WHERE is_management DO NOTHING` and two concurrent overrides land in the same row (invariant 8). `uq_shifts_foreman_date` does not cover it: its `foreman_id` is NULL, and NULLs are distinct.
+- `ck_shifts_management_shape` — `NOT is_management OR (foreman_id IS NULL AND status IN ('closed', 'exported'))`: a management shift is never a draft and never anybody's, so no panel opens it and the 17:40 claim takes it like any closed shift.
+- The column is `NOT NULL DEFAULT false`, so every existing row is an ordinary shift and nothing needed repairing. The downgrade counts the management shifts it turns into ordinary foreman-less ones and says so; their rows stay.
+
+The same migration seeds `correct_exported_day` (`docs/auth.md`). `tests/test_own_shift.py`.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

@@ -32,11 +32,12 @@ from core.errors import ForbiddenError
 from core.logger import logger
 from core.role_registry import role_rank
 from core.schemas import AttendanceUpdate
-from core.timeutils import now_kyiv, to_kyiv, today_kyiv
+from core.timeutils import to_kyiv, today_kyiv
 from database.models import AdminActionLog, Attendance, Shift, Worker
 from services import worker_journal
-from services.director_common import assert_day_not_exported
-from services.foreman_service import get_or_insert_shift, write_attendance_row
+from services.exported_day import refuse_exported_day
+from services.foreman_service import write_attendance_row
+from services.own_shift import crew_count, target_shift_for
 
 # The floor under the per-person switch: `senior` and up.
 #
@@ -136,7 +137,7 @@ def may_mark_self(worker: Worker) -> bool:
     return self_mark_is_offered(worker) and worker.can_mark_self is True
 
 
-async def _own_row(db: AsyncSession, worker: Worker) -> tuple[Attendance | None, str | None]:
+async def _own_row(db: AsyncSession, worker: Worker) -> tuple[Attendance | None, str | None, int]:
     """This person's mark in this person's own shift for today, and that shift's status.
 
     Deliberately not «any mark for today»: a foreman who marked the director
@@ -144,7 +145,9 @@ async def _own_row(db: AsyncSession, worker: Worker) -> tuple[Attendance | None,
     else, not something this widget may edit away.
 
     The status rides along because a mark inside a draft is saved and still
-    absent from the board and the export until the draft is handed in («ДФ-1b»).
+    absent from the board and the export until the draft is handed in («ДФ-1b»),
+    and with it how many people the crew of that draft holds («Х-10»): since
+    29.10.2026 a self-mark stays in a draft only when somebody runs a crew in it.
     """
     res = await db.execute(
         select(Attendance, Shift.status)
@@ -156,10 +159,16 @@ async def _own_row(db: AsyncSession, worker: Worker) -> tuple[Attendance | None,
         )
     )
     found = res.one_or_none()
-    return (found[0], found[1]) if found else (None, None)
+    if not found:
+        return None, None, 0
+    row, status = found[0], found[1]
+    crew = await crew_count(db, row.shift_id, [worker.id]) if status == "draft" else 0
+    return row, status, crew
 
 
-def _state(worker: Worker, row: Attendance | None, shift_status: str | None) -> dict[str, Any]:
+def _state(
+    worker: Worker, row: Attendance | None, shift_status: str | None, crew: int = 0
+) -> dict[str, Any]:
     """What the widget renders, whether or not the day has been marked yet."""
     return {
         "date": today_kyiv().isoformat(),
@@ -177,8 +186,10 @@ def _state(worker: Worker, row: Attendance | None, shift_status: str | None) -> 
         ),
         # «draft» means the mark sits in a shift the person's crew is still
         # filling: saved, and not on the board or in the 17:40 export until
-        # that shift is handed in. The card says so instead of «saved» alone.
+        # that shift is handed in. The card says so instead of «saved» alone,
+        # naming how many people that crew holds («Х-10»).
         "shift_status": shift_status,
+        "crew_count": crew,
     }
 
 
@@ -190,29 +201,6 @@ async def own_attendance(db: AsyncSession, worker: Worker) -> dict[str, Any]:
     it as a sentence instead of a form.
     """
     return _state(worker, *await _own_row(db, worker))
-
-
-async def _shift_holds_nobody_else(db: AsyncSession, shift: Shift, worker_id: int) -> bool:
-    """Is this shift empty of everyone but the person about to mark themselves?
-
-    Asked before the write, and by content rather than by who created the row:
-    «did this endpoint make the shift» is a fact the next request cannot see,
-    and a foreman who self-marks at 08:00 and opens his tablet at 08:05 must not
-    end up with a day that was quietly submitted behind him.
-
-    `is_distinct_from`, not `!=`: a row whose worker was deleted carries NULL,
-    and `NULL != 5` is NULL, so plain inequality would read a shift full of
-    former employees as empty and close somebody's working day.
-    """
-    res = await db.execute(
-        select(Attendance.id)
-        .where(
-            Attendance.shift_id == shift.id,
-            Attendance.worker_id.is_distinct_from(worker_id),
-        )
-        .limit(1)
-    )
-    return res.scalar_one_or_none() is None
 
 
 async def mark_own_attendance(
@@ -228,27 +216,25 @@ async def mark_own_attendance(
         raise ForbiddenError("Відмічати власну явку вам не дозволено — зверніться до керівництва")
 
     today = today_kyiv()
-    await assert_day_not_exported(db, today)
+    # «Х-9»: after 17:40 the day is on Drive. The card has no confirmation of
+    # its own, so a holder of CORRECT_EXPORTED_DAY is sent to the person's card
+    # by the refusal's sentence, and everybody else is told who can.
+    await refuse_exported_day(db, today, worker)
 
-    shift = await get_or_insert_shift(db, worker.id, today)
-    created_empty = await _shift_holds_nobody_else(db, shift, worker.id)
+    # «Х-10»: the one rule for where the row goes (services/own_shift.py) —
+    # created closed, written into closed, a look-draft collapsed, or left in a
+    # draft whose crew somebody is actually marking.
+    target = await target_shift_for(db, worker, today, subject_id=worker.id, for_override=False)
 
-    await write_attendance_row(db, shift.id, worker.id, data, edited_by_id=worker.id)
+    await write_attendance_row(db, target.shift.id, worker.id, data, edited_by_id=worker.id)
 
     # A shift holding nothing but this one mark is finished the moment it is
     # written: nobody is going to press «Здати зміну» on a director's day, and
-    # the 17:40 export claims `closed` shifts only (services/export_job.py) — so
-    # left in draft these hours would never reach payroll at all.
-    #
-    # A shift holding anybody else is somebody's working day. Closing it here
-    # would hand in their crew's timesheet hours before it is finished, so its
-    # status is left exactly as it was. Opening the foreman panel on a shift
-    # closed this way changes nothing («ДФ-1», 02.10.2026): a crew comes in only
-    # through «Відкрити зміну для бригади» (foreman_service.reopen_shift).
-    if created_empty and shift.status == "draft":
-        shift.status = "closed"
-
-    shift.last_activity_at = now_kyiv()
+    # the 17:40 export claims `closed` shifts only (services/export_job.py).
+    # `target_shift_for` closed it already; a shift with a crew in it keeps its
+    # status, and opening the foreman panel on a closed one changes nothing
+    # («ДФ-1», 02.10.2026): a crew comes in only through the reopen button,
+    # «Відкрити зміну для бригади» (foreman_service.reopen_shift).
 
     spent = f"{data.hours} год {data.minutes} хв" if data.is_present else "відсутній"
     db.add(

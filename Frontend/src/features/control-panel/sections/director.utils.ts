@@ -255,6 +255,23 @@ export const shortenName = (fullName: string) => {
 };
 
 /**
+ * Who a mark is from, as a line names it. A mark in the management shift
+ * («Х-10») has no foreman: it reads «корекція керівництва» and the manager
+ * who wrote it — shortening the label as if it were a name would print
+ * «Корекція к.».
+ */
+export const markAuthor = (mark: {
+    foreman: string;
+    is_management?: boolean | undefined;
+    corrected_by_name?: string | null | undefined;
+}): string => {
+    if (!mark.is_management) return shortenName(mark.foreman);
+    return mark.corrected_by_name
+        ? `корекція керівництва (${shortenName(mark.corrected_by_name)})`
+        : 'корекція керівництва';
+};
+
+/**
  * How sharp a disagreement is, for the «Конфлікти» band's ordering.
  *
  * Three kinds, and they are not equally urgent. Two foremen who disagree about

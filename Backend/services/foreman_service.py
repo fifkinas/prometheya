@@ -118,13 +118,16 @@ async def assert_can_edit_shift(db: AsyncSession, shift_id: int, user: Worker) -
         # The shift's own status rather than the day's, which is the sharper
         # question and the one this function can ask: a draft nobody exported
         # is still editable even if a colleague's shift on that date went out.
-        # `reopen_exported_day` remains the documented way past it, and the
-        # message says so by naming the same act the director's does.
+        #
+        # «Х-9» (29.10.2026): the refusal is the shared one. Without
+        # CORRECT_EXPORTED_DAY it names who can; with it, it sends the holder to
+        # the person's card, where the consequences are shown and one confirmed
+        # press unlocks, rewrites and re-exports — this panel has no screen to
+        # show them on.
         if shift.status == "exported":
-            raise ShiftStateError(
-                f"Табель за {shift.date.strftime('%d.%m.%Y')} вже експортовано — "
-                "спершу розблокуйте день"
-            )
+            from services.exported_day import refuse_exported_day
+
+            await refuse_exported_day(db, shift.date, user)
         return shift
 
     if shift.foreman_id != user.id:
@@ -1736,6 +1739,9 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
             # moment the Wi-Fi came back, and there is no honest offline time to
             # use — the payload has never carried one.
             "marked_at": now_kyiv(),
+            # «Х-10»: a synced row is the foreman's answer, not a prefill — the
+            # sign `services/own_shift.py` reads to leave a crew's draft alone.
+            "edited_by_id": foreman.id,
         }
         for a in by_worker.values()
     ]
@@ -1755,6 +1761,7 @@ async def _upsert_attendance(db: AsyncSession, shift: Shift, attendances, forema
                 # this line a re-marked person would keep the time of the first
                 # decision anybody ever made about them.
                 "marked_at": stmt.excluded.marked_at,
+                "edited_by_id": stmt.excluded.edited_by_id,
             },
             # A day the director locked is not this panel's to rewrite. THIS is
             # what made «Перезаписати явку в усіх бригадирів» look broken: the
@@ -2093,15 +2100,22 @@ async def _touch_shift_activity(db: AsyncSession, shift_id: int) -> None:
     await db.execute(update(Shift).where(Shift.id == shift_id).values(last_activity_at=now_kyiv()))
 
 
-async def upsert_attendance(db: AsyncSession, shift_id: int, worker_id: int, data) -> None:
+async def upsert_attendance(
+    db: AsyncSession, shift_id: int, worker_id: int, data, *, edited_by_id: int | None = None
+) -> None:
     """Writes one worker's mark for one shift, idempotently, and commits.
 
     The foreman panel's write path. The row itself is written by
     `write_attendance_row` below, which the self-mark path shares -- one copy of
     the upsert, because a second one would be a second set of rules about
     `marked_at`, the lock and the tombstone, and they would drift.
+
+    `edited_by_id` is whoever flipped the switch («Х-10», 29.10.2026). It is
+    what tells a crew the foreman is actually marking from the nine-hour rows
+    the panel prefills on a look (`services/own_shift.py`): a self-mark may
+    collapse a shift of untouched prefills, never one somebody worked in.
     """
-    await write_attendance_row(db, shift_id, worker_id, data)
+    await write_attendance_row(db, shift_id, worker_id, data, edited_by_id=edited_by_id)
     await _touch_shift_activity(db, shift_id)
     await db.commit()
 

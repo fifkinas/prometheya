@@ -9,7 +9,10 @@ import { directorApi, type WorkerPayments } from '@/api/director.api';
 import { staffApi, type WorkerPayRate } from '@/api/staff.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
-vi.mock('@/api/director.api', () => ({
+// The schemas and `dayExportedFrom` stay real: the day modal reads a refusal
+// through them («Х-9»).
+vi.mock('@/api/director.api', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/director.api')>()),
     directorApi: {
         getWorkerPayments: vi.fn(),
         payWorkerDays: vi.fn(),
@@ -18,7 +21,8 @@ vi.mock('@/api/director.api', () => ({
     },
 }));
 
-vi.mock('@/api/staff.api', () => ({
+vi.mock('@/api/staff.api', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/staff.api')>()),
     staffApi: {
         getWorkerPayRate: vi.fn(),
         setWorkerPayRate: vi.fn(),

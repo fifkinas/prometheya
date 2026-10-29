@@ -3,6 +3,7 @@ import {
     REASON_LABELS,
     formatMarkClock,
     formatTime,
+    markAuthor,
     shortenName,
 } from '@/features/control-panel/sections/director.utils';
 import { formatFullDate } from '@/lib/date';
@@ -69,7 +70,7 @@ export default function DayMarksModal({
                         >
                             <span className="flex flex-wrap items-center gap-2">
                                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
-                                    {shortenName(mark.foreman) || 'Невідомо хто'}
+                                    {markAuthor(mark) || 'Невідомо хто'}
                                 </span>
                                 {/* The hour is dropped, not faked, for marks
                                     made before the column existed — see

@@ -253,6 +253,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_PRODUCTION,
             # 25.10.2026, «КЯ-4»: corrections of the production book.
             Permission.CORRECT_PRODUCTION,
+            # 29.10.2026, «Х-9»: a mark rewritten after the day went to Drive.
+            Permission.CORRECT_EXPORTED_DAY,
             # 12.09.2026, «К-N15b». The owner's words:
             # «только у программиста и у директора».
             # Read-only, so nothing opened this way can be written under the
@@ -342,6 +344,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_PRODUCTION,
             # 25.10.2026, «КЯ-4»: corrections of the production book.
             Permission.CORRECT_PRODUCTION,
+            # 29.10.2026, «Х-9»: a mark rewritten after the day went to Drive.
+            Permission.CORRECT_EXPORTED_DAY,
             # 11.09.2026, f1b3c5e7a802 («К-N15»); «Директор» joined it on
             # 12.09.2026 («К-N15b», the owner's question 7). It is NOT the
             # DELETE_ACTION_LOGS case: erasing a journal line was a right the
@@ -441,6 +445,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.MANAGE_PRODUCTION,
             # 25.10.2026, «КЯ-4»: corrections of the production book.
             Permission.CORRECT_PRODUCTION,
+            # 29.10.2026, «Х-9»: a mark rewritten after the day went to Drive.
+            Permission.CORRECT_EXPORTED_DAY,
             # 24.09.2026, «Р-15» and «Р-16», the rank-5 rule above. The
             # printers one does open a screen here: «Принтери» left
             # MANAGE_SYSTEM, which this bundle did not hold then, and a shift lead

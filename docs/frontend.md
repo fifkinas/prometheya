@@ -1340,6 +1340,23 @@ happened until the server says it did.**
 
 Pinned by `WorkLogsTab.test.tsx` and `useForemanCloseShift.test.tsx`.
 
+**A refusal that carries its consequences is answered where it was made**
+(«Х-9», 29.10.2026). A write on a day already on Drive comes back 409 with
+`code: day_exported` and the facts of the press that would get past it;
+`dayExportedFrom(error)` (`director.api.ts`) reads them through zod, and
+`PayDayModal` swaps its button for `ExportedDayConfirm`: when the day was
+shipped and as which file, «Що станеться:», a required «Причина», and one
+danger button that names the correction it will make. No `useConfirm` after
+it, no toast — the block is the confirmation, and the owner's screenshot was
+four toasts saying the same refusal once per shift. Any other refusal is one
+sentence inside the modal; the server's answer to the confirmed press stays on
+screen as a state, because «файл з’явиться за хвилину» is not over when a
+toast would fade. A changed field clears all three, since the money line was
+the server's answer about the previous values. A mark from the management
+shift («Х-10») is named by `markAuthor` — «корекція керівництва (ПІБ)» —
+never shortened like a foreman's name. `PayDayModal.test.tsx`,
+`MyAttendanceCard.test.tsx`.
+
 ## «Огляд» is five sections, not a page with a cellar
 
 Everything below the roster used to live in a `Collapsible` footer — «Виробіток»,

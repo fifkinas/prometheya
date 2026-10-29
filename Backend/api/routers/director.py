@@ -37,7 +37,7 @@ from core.security import (
 )
 from core.timeutils import content_disposition, now_kyiv, today_kyiv
 from database.config import get_db
-from database.models import AdminActionLog, Shift, Worker
+from database.models import AdminActionLog, Attendance, Shift, Worker
 from services import (
     admin_service,
     backup_job,
@@ -49,6 +49,7 @@ from services import (
     director_service,
     export_job,
     export_settings,
+    exported_day,
     gdrive_service,
     host_metrics,
     journal_export,
@@ -63,6 +64,7 @@ from services import (
 )
 from services.announce_service import speak_text
 from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
+from services.director_attendance import OVERRIDE_FUTURE_REFUSAL
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.scheduler_service import job_guard
 from services.spec_order import spec_priority_map
@@ -85,6 +87,12 @@ class DirectorAttendanceUpdate(BaseModel):
     # Same convention as the foreman schema: absent = leave the stored note
     # alone, "" = clear it, text = set it.
     comment: str | None = Field(default=None, max_length=500)
+    # «Х-9»: the answer to a `day_exported` refusal — the day is unlocked, the
+    # mark written and the correction started in one press. The reason goes
+    # into the journal verbatim; its length is checked by the gate, so the
+    # refusal names it in words rather than as a schema error.
+    confirm_correction: bool = False
+    reason: str | None = Field(default=None, max_length=300)
 
 
 class DefectReasonPayload(BaseModel):
@@ -1413,9 +1421,10 @@ async def reopen_exported_timesheet(
     work_date: date,
     payload: ReopenDayRequest,
     db: AsyncSession = Depends(get_db),
-    # MANAGE_SYSTEM, like the day-wide attendance reset: the whole day's
-    # payroll document is being reopened, not one person's row.
-    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+    # CORRECT_EXPORTED_DAY since «Х-9» (29.10.2026; MANAGE_SYSTEM before):
+    # the same people who may rewrite a shipped mark in one press may also
+    # open the day on its own.
+    current_user: Worker = Depends(RequirePermission(Permission.CORRECT_EXPORTED_DAY)),
 ):
     unlocked = await director_service.reopen_exported_day(
         db, work_date, payload.reason, current_user
@@ -1445,10 +1454,44 @@ async def override_attendance(
     # every foreman holds.
     current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
+    row = (
+        await db.execute(
+            select(Shift.date, Attendance.worker_id)
+            .join(Shift, Shift.id == Attendance.shift_id)
+            .where(Attendance.id == att_id)
+        )
+    ).one_or_none()
+    correction = None
+    if row is not None:
+        correction = await exported_day.pass_exported_day(
+            db,
+            row.date,
+            current_user,
+            confirm=data.confirm_correction,
+            reason=data.reason,
+            subject=await _worker_or_none(db, row.worker_id),
+            after=exported_day.Mark(data.is_present, data.hours, data.minutes),
+        )
     await director_service.override_attendance(db, att_id, data, current_user)
     # The dashboard is open to more people than whoever just edited the timesheet.
     await manager.notify_dashboard("attendance_override")
+    if correction is not None:
+        await exported_day.after_commit(db, correction, current_user)
+        return {"status": "success", "message": correction.message()}
     return {"status": "success", "message": "Табель перезаписано"}
+
+
+async def _worker_or_none(db: AsyncSession, worker_id: int | None) -> Worker | None:
+    if worker_id is None:
+        return None
+    return (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
+
+
+async def _worker_or_404(db: AsyncSession, worker_id: int) -> Worker:
+    worker = await _worker_or_none(db, worker_id)
+    if worker is None:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    return worker
 
 
 class OverrideDayRequest(DirectorAttendanceUpdate):
@@ -1466,10 +1509,25 @@ async def override_day_attendance(
     person — the single-row override left the others standing and the merge
     re-opened the argument the director had just settled. A person no shift
     holds gets the mark in the actor's own shift («Х-8», 07.10.2026)."""
+    worker = await _worker_or_404(db, payload.worker_id)
+    if payload.target_date > today_kyiv():
+        raise HTTPException(status_code=409, detail=OVERRIDE_FUTURE_REFUSAL)
+    correction = await exported_day.pass_exported_day(
+        db,
+        payload.target_date,
+        current_user,
+        confirm=payload.confirm_correction,
+        reason=payload.reason,
+        subject=worker,
+        after=exported_day.Mark(payload.is_present, payload.hours, payload.minutes),
+    )
     shifts = await director_service.override_day_attendance(
         db, payload.worker_id, payload.target_date, payload, current_user
     )
     await manager.notify_dashboard("attendance_override")
+    if correction is not None:
+        await exported_day.after_commit(db, correction, current_user)
+        return {"status": "success", "message": correction.message()}
     return {
         "status": "success",
         "message": f"Явку перезаписано (змін: {shifts})",
@@ -1490,10 +1548,15 @@ async def get_worker_attendance_history(
 class AttendanceResetRequest(BaseModel):
     worker_id: int
     target_date: date
+    # «Х-9»: the same confirmation as the override's.
+    confirm_correction: bool = False
+    reason: str | None = Field(default=None, max_length=300)
 
 
 class AttendanceDayResetRequest(BaseModel):
     target_date: date
+    confirm_correction: bool = False
+    reason: str | None = Field(default=None, max_length=300)
 
 
 @router.post("/attendance/reset")
@@ -1505,10 +1568,23 @@ async def reset_worker_attendance(
     current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
     """«Скинути явку» for one person: every foreman sees them unmarked again."""
+    worker = await _worker_or_404(db, payload.worker_id)
+    correction = await exported_day.pass_exported_day(
+        db,
+        payload.target_date,
+        current_user,
+        confirm=payload.confirm_correction,
+        reason=payload.reason,
+        subject=worker,
+        after=None,
+    )
     removed = await director_service.reset_worker_attendance(
         db, payload.worker_id, payload.target_date, current_user
     )
     await manager.notify_dashboard("attendance_reset")
+    if correction is not None:
+        await exported_day.after_commit(db, correction, current_user)
+        return {"status": "success", "message": correction.message()}
     return {
         "status": "success",
         "message": f"Явку скинуто. Видалено відміток: {removed}",
@@ -1523,8 +1599,18 @@ async def reset_day_attendance(
     # timesheet is a top-role action, not a supervisor's correction.
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ):
+    correction = await exported_day.pass_exported_day(
+        db,
+        payload.target_date,
+        current_user,
+        confirm=payload.confirm_correction,
+        reason=payload.reason,
+    )
     removed = await director_service.reset_day_attendance(db, payload.target_date, current_user)
     await manager.notify_dashboard("attendance_reset")
+    if correction is not None:
+        await exported_day.after_commit(db, correction, current_user)
+        return {"status": "success", "message": correction.message()}
     return {
         "status": "success",
         "message": f"Явку скинуто всім за день. Видалено відміток: {removed}",

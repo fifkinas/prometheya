@@ -286,6 +286,14 @@ class Permission(str, Enum):
     # article. Every correction is a journal line and, for a re-credit, a row
     # in `stage_event_corrections` — the scan itself is never deleted.
     CORRECT_PRODUCTION = "correct_production"
+    # «Х-9» (owner, 29.10.2026: the programmer, the director and the shift lead
+    # may change everything, but the consequences are written out and a
+    # confirmation is asked): a mark rewritten on a day that has already gone to
+    # Drive. One confirmed press unlocks the day, writes the mark and starts
+    # the next numbered correction (services/exported_day.py). The unlock
+    # route on its own moved here from MANAGE_SYSTEM the same day. Seeded to
+    # «Програміст», «Директор» and «Керівник зміни»; never HR or a foreman.
+    CORRECT_EXPORTED_DAY = "correct_exported_day"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -345,6 +353,9 @@ PERMISSION_LABELS = {
     Permission.MANAGE_ACCESSES: "Веде реєстр спільних доступів і офбординг",
     Permission.CORRECT_PRODUCTION: (
         "Виправляє облік виробництва: брак, переробка, списання, зарахування іншому"
+    ),
+    Permission.CORRECT_EXPORTED_DAY: (
+        "Виправляє явку після зведення дня: розблоковує, переписує, формує корекцію"
     ),
 }
 
@@ -479,6 +490,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             Permission.ARCHIVE_WORKERS,
             # Not named by the owner: rewriting somebody else's attendance.
             Permission.OVERRIDE_ATTENDANCE,
+            # «Х-9»: the same correction on a day already on Drive.
+            Permission.CORRECT_EXPORTED_DAY,
             Permission.VIEW_AS_OTHER,
             Permission.ERASE_LABELS,
         ),
@@ -523,6 +536,12 @@ PERMISSION_REQUIRES: dict[Permission, tuple[Permission, ...]] = {
     Permission.VIEW_ACTION_LOGS: (Permission.ACCESS_CONTROL_PANEL, Permission.VIEW_ALL_LOGS),
     # The card «Доступи та офбординг» is drawn on «Система».
     Permission.MANAGE_ACCESSES: (Permission.ACCESS_CONTROL_PANEL, Permission.MANAGE_SYSTEM),
+    # «Х-9»: the press is drawn in the person's card, on a mark the holder
+    # could already rewrite on an ordinary day.
+    Permission.CORRECT_EXPORTED_DAY: (
+        Permission.ACCESS_CONTROL_PANEL,
+        Permission.OVERRIDE_ATTENDANCE,
+    ),
 }
 
 # A requirement that holds back one part of what a right opens, not all of it:

@@ -37,3 +37,9 @@ async def assert_day_not_exported(db: AsyncSession, work_date: date) -> None:
         raise ShiftStateError(
             f"Табель за {work_date.strftime('%d.%m.%Y')} вже експортовано — зміни неможливі"
         )
+
+
+# «Х-10»: what every timesheet view calls the date's management correction —
+# the foreman-less shift a manager's override lands in (services/own_shift.py).
+# The author is the row's `edited_by_id`, said beside it, never in its place.
+MANAGEMENT_SHIFT_LABEL = "Корекція керівництва"

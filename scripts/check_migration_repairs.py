@@ -12598,7 +12598,7 @@ def verify(conn: psycopg.Connection) -> None:
             "SELECT count(*) FROM role_permissions rp JOIN specializations s "
             "ON rp.role_code = s.default_role_code WHERE s.code = 'director'"
         )
-        == 26,
+        == 27,
         "the director's post bundle is a clone of «Директор»: rank 6 and all nineteen "
         "rights, +1 print_for_others from e3a9f6c1b724, whose post arm reaches every "
         "post bundle carrying the trainee series, +2 shop-floor rights from "
@@ -12608,7 +12608,9 @@ def verify(conn: psycopg.Connection) -> None:
         "holds it, so both splits follow him onto his own row; +1 lead_everyone from "
         "d4a8f2c6e917 (Batch Х, 07.10.2026), whose holders arm reaches every bundle with "
         "view_all_logs, the clone included; +1 correct_production from c9e4a7d2f158 "
-        "(«КЯ-4»), whose holders arm reaches every bundle with manage_production. "
+        "(«КЯ-4»), whose holders arm reaches every bundle with manage_production; +1 "
+        "correct_exported_day from e7b3d9f2a614 («Х-9», 29.10.2026), whose holders arm "
+        "reaches every bundle with manage_system — the clone holds it. "
         "The clone source is the whole safety "
         "of this — cut from «Працівник», which is what seed_post_bundle defaults to, "
         "the first ordinary save in his dossier would drop the director to rank 0",
@@ -12730,7 +12732,7 @@ def verify(conn: psycopg.Connection) -> None:
     # a right cannot untick it either, which is how he switches it off.
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'super_admin'")
-        == 32,
+        == 33,
         "«Директор» kept every right it held in the hardcoded map, and gained only the "
         "trainee labels, the warehouse read, the posts dictionary, the attendance "
         "correction, the payroll export, the archive door split out of it, the "
@@ -12747,7 +12749,9 @@ def verify(conn: psycopg.Connection) -> None:
         "and the registry of shared accesses e3b7c9d2a614 («И-5b», 23.10.2026) seeds "
         "onto this bundle and «Програміст» and nowhere else, and the right to correct the "
         "production book c9e4a7d2f158 («КЯ-4», 25.10.2026) seeds onto every bundle holding "
-        "manage_production. "
+        "manage_production, and the right to correct a day after its export e7b3d9f2a614 "
+        "(«Х-9», 29.10.2026) seeds onto this bundle, «Програміст», «Керівник зміни» and "
+        "every bundle holding manage_system. "
         "b6e4d9a2c751 changed the word over this bundle and nothing inside it — this "
         "number is where a relabel that had quietly become a re-permission would show",
     )
@@ -13632,7 +13636,7 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'programmer'")
-        == 34,
+        == 35,
         "every right «Директор» holds, plus delete_action_logs and "
         "assign_external_posts — thirty-four since "
         "e3a9f6c1b724 put print_for_others (+1) and a3f7d1c5e982 the two shop-floor "
@@ -13645,7 +13649,9 @@ def verify(conn: psycopg.Connection) -> None:
         "d4a8f2c6e917 the two rights of who leads whom (+2), on every bundle of rank 5 and up, "
         "and e3b7c9d2a614 the registry of shared accesses (+1), on the two rank-6 bundles only, "
         "and c9e4a7d2f158 the right to correct the production book (+1), on every bundle "
-        "holding manage_production",
+        "holding manage_production, and e7b3d9f2a614 the right to correct a day after its "
+        "export (+1), on the three builtin bundles that run a day and every holder of "
+        "manage_system",
     )
     check(
         one(
@@ -15088,7 +15094,7 @@ def verify(conn: psycopg.Connection) -> None:
     )
     check(
         one("SELECT count(*) FROM role_permissions WHERE role_code = 'shift_lead'")
-        == 31,
+        == 32,
         "and it carries the eleven rights of «Операційний день», the shape the owner "
         "picked on 05.09.2026, +1 print_for_others from e3a9f6c1b724 — split off the "
         "view_all_logs it already held, so the shape did not widen — +2 shop-floor "
@@ -15101,7 +15107,9 @@ def verify(conn: psycopg.Connection) -> None:
         "it, and +12 from d4a8f2c6e917 (Batch Х, 07.10.2026): the ten rights «Директор» "
         "held and this bundle lacked, and the two narrow rights of who leads whom "
         "(lead_everyone, lead_outside_trades), and +1 correct_production from "
-        "c9e4a7d2f158 («КЯ-4», 25.10.2026), seeded on him by code. The number is "
+        "c9e4a7d2f158 («КЯ-4», 25.10.2026), seeded on him by code, and +1 "
+        "correct_exported_day from e7b3d9f2a614 («Х-9», 29.10.2026), seeded the same way. "
+        "The number is "
         "spelled out for the same reason «Директор» has one: a bundle that silently "
         "gains a right during a deploy is the thing this file exists to catch",
     )

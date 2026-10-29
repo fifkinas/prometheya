@@ -71,17 +71,15 @@ async def get_day_export_state(db: AsyncSession, work_date: date) -> dict:
     }
 
 
-async def reopen_exported_day(
+async def unlock_exported_day(
     db: AsyncSession, work_date: date, reason: str, director: Worker
 ) -> int:
-    """Unfreeze a whole exported day so the timesheet can be corrected.
+    """Flip the date's exported shifts back to `closed` and journal why. No commit.
 
-    Until this existed an exported day was final: `assert_day_not_exported`
-    refused every director write path and reopen_shift refused the foremen, so
-    a mistake spotted after 17:40 could only be undone with an UPDATE typed
-    into the database by hand. It is not a small act — the figures have already
-    been paid from — hence MANAGE_SYSTEM, a written reason, an entry in the
-    action log and a message to the other supervisors.
+    The half of `reopen_exported_day` that belongs inside a transaction, so the
+    one-press correction («Х-9», services/exported_day.py) unlocks the day and
+    writes the mark in ONE commit: a refused mark leaves the day exactly as
+    frozen as it was. Raises 409 when the date holds nothing exported.
 
     Back to `closed`, not `draft`: the data was submitted and only needs
     correcting through the director's own paths, and those ask for nothing more
@@ -110,12 +108,23 @@ async def reopen_exported_day(
             ),
         )
     )
-    try:
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise
+    return unlocked
 
+
+async def notify_day_unlocked(
+    db: AsyncSession,
+    work_date: date,
+    reason: str,
+    director: Worker,
+    unlocked: int,
+    *,
+    correction_started: bool = False,
+) -> None:
+    """Tell the other supervisors a shipped day was opened. After the commit.
+
+    `correction_started` is the one-press path: the correction is already on
+    its way, so the last line says so instead of sending them to the button.
+    """
     res_chats = await db.execute(
         select(Worker.tg_chat_id).where(
             # Every bundle at or above SUPERVISOR_RANK, not management_roles():
@@ -126,6 +135,13 @@ async def reopen_exported_day(
             Worker.tg_chat_id.isnot(None),
         )
     )
+    tail = (
+        "<i>Явку перезаписано, корекцію формує система: новий файл з’явиться на Drive, "
+        "а попередній у теці буде позначено застарілим.</i>"
+        if correction_started
+        else "<i>Після правок натисніть «Фінальне зведення дня» — буде створено новий файл "
+        "(корекцію), а попередній у теці позначено застарілим.</i>"
+    )
     await notify_chats(
         await filter_chat_ids(db, "day_unlocked", {row[0] for row in res_chats.all()}),
         f"🔓 <b>ТАБЕЛЬ РОЗБЛОКОВАНО</b>\n\n"
@@ -135,8 +151,28 @@ async def reopen_exported_day(
         # count of shifts are the server's own.
         f"<b>{escape_html(director.full_name)}</b> відкрив для виправлення табель за "
         f"{work_date.strftime('%d.%m.%Y')} (змін: {unlocked}).\n"
-        f"Причина: {escape_html(reason)}\n\n"
-        f"<i>Після правок натисніть «Фінальне зведення дня» — буде створено новий файл "
-        f"(корекцію), а попередній у теці позначено застарілим.</i>",
+        f"Причина: {escape_html(reason)}\n\n" + tail,
     )
+
+
+async def reopen_exported_day(
+    db: AsyncSession, work_date: date, reason: str, director: Worker
+) -> int:
+    """Unfreeze a whole exported day so the timesheet can be corrected.
+
+    Until this existed an exported day was final: `assert_day_not_exported`
+    refused every director write path and reopen_shift refused the foremen, so
+    a mistake spotted after 17:40 could only be undone with an UPDATE typed
+    into the database by hand. It is not a small act — the figures have already
+    been paid from — hence CORRECT_EXPORTED_DAY (MANAGE_SYSTEM until «Х-9»,
+    29.10.2026), a written reason, an entry in the action log and a message to
+    the other supervisors.
+    """
+    unlocked = await unlock_exported_day(db, work_date, reason, director)
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    await notify_day_unlocked(db, work_date, reason, director, unlocked)
     return unlocked

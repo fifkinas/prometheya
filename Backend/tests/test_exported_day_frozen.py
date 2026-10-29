@@ -12,7 +12,7 @@ The guard is one query (`_assert_day_not_exported`) placed in all four; these
 tests pin each of them, and pin that an ordinary closed day is still editable —
 correcting yesterday's mark before the 17:40 export is normal work.
 
-The freeze is no longer permanent: MANAGE_SYSTEM can unlock the day, with a
+The freeze is no longer permanent: CORRECT_EXPORTED_DAY can unlock the day, with a
 written reason, and re-export it afterwards as a numbered correction. The tests
 for that live here too, because "frozen" and "how it thaws" are one rule.
 """
@@ -25,7 +25,7 @@ from database.models import Attendance
 
 pytestmark = pytest.mark.asyncio
 
-EXPORTED_DETAIL_FRAGMENT = "вже експортовано"
+EXPORTED_DETAIL_FRAGMENT = "вже зведено"
 
 
 async def _open_panel(client, headers):
@@ -217,7 +217,7 @@ async def test_unlocking_a_day_that_was_never_exported_is_refused(
 
 
 async def test_a_foreman_cannot_unlock_a_day(db, client, make_worker, auth_cookie):
-    """MANAGE_SYSTEM only. A foreman's own shift is a different endpoint."""
+    """CORRECT_EXPORTED_DAY only («Х-9»). A foreman's own shift is a different endpoint."""
     foreman = await make_worker("sub_admin")
     state = await _open_panel(client, auth_cookie(foreman))
     await _export_the_day(db, state["shift_id"])
@@ -271,3 +271,225 @@ async def test_one_exported_shift_freezes_the_whole_date(db, client, make_worker
         },
     )
     assert resp.status_code == 409, resp.text
+
+
+# --- «Х-9»: one confirmed press after the day has gone to Drive -------------
+
+
+def _day_override(worker_id: int, **extra) -> dict:
+    return {
+        "worker_id": worker_id,
+        "target_date": today_kyiv().isoformat(),
+        "is_present": True,
+        "hours": 6,
+        "minutes": 30,
+        **extra,
+    }
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """The background re-export, recorded instead of run: it opens its own
+    session, which cannot see this test's transaction."""
+    from services import exported_day
+
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        exported_day,
+        "start_correction_export",
+        lambda work_date, actor_name, revision: calls.append((work_date, actor_name, revision)),
+    )
+    return calls
+
+
+async def test_somebody_without_the_right_is_told_who_can(db, client, make_worker, auth_cookie):
+    """HR rewrites marks on an ordinary day and never a shipped one."""
+    foreman = await make_worker("sub_admin")
+    hr = await make_worker("hr")
+    worker = await make_worker("worker")
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+
+    resp = await client.put(
+        "/api/v1/director/attendance/override-day",
+        headers=auth_cookie(hr),
+        json=_day_override(worker.id, confirm_correction=True, reason="помилка в годинах"),
+    )
+    assert resp.status_code == 409, resp.text
+    body = resp.json()
+    assert "code" not in body
+    assert body["detail"] == (
+        f"Табель за {today_kyiv():%d.%m.%Y} вже зведено. Зміну після зведення вносить "
+        "директор, керівник зміни або програміст з картки людини"
+    )
+
+
+async def test_a_holder_without_confirmation_gets_the_consequences(
+    db, client, make_worker, auth_cookie, started
+):
+    from database.models import DayExport, Shift
+
+    foreman = await make_worker("sub_admin")
+    lead = await make_worker("shift_lead")
+    worker = await make_worker("worker")
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+    db.add(
+        DayExport(
+            work_date=today_kyiv(),
+            revision=1,
+            file_name="Табель.xlsx",
+            drive_link="https://drive.example/1",
+        )
+    )
+    await db.flush()
+
+    resp = await client.put(
+        "/api/v1/director/attendance/override-day",
+        headers=auth_cookie(lead),
+        json=_day_override(worker.id),
+    )
+    assert resp.status_code == 409, resp.text
+    body = resp.json()
+    assert body["code"] == "day_exported"
+    assert EXPORTED_DETAIL_FRAGMENT in body["detail"]
+    assert body["revision"] == 1 and body["next_revision"] == 2
+    assert body["triggered_by_name"] is None
+    assert body["exported_at"] is not None
+    assert body["files"] == [{"name": "Табель.xlsx", "link": "https://drive.example/1"}]
+    assert body["before"] == {"is_present": True, "hours": 9, "minutes": 0}
+    assert body["after"] == {"is_present": True, "hours": 6, "minutes": 30}
+    assert started == [], "nothing may start before the press is confirmed"
+
+    shift = (await db.execute(select(Shift).where(Shift.id == state["shift_id"]))).scalar_one()
+    await db.refresh(shift)
+    assert shift.status == "exported"
+
+
+async def test_a_short_reason_is_refused_in_words(db, client, make_worker, auth_cookie, started):
+    foreman = await make_worker("sub_admin")
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+
+    resp = await client.put(
+        "/api/v1/director/attendance/override-day",
+        headers=auth_cookie(director),
+        json=_day_override(worker.id, confirm_correction=True, reason="ой"),
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == "Вкажіть причину зміни після зведення"
+    assert started == []
+
+
+async def test_the_confirmed_press_unlocks_writes_and_starts_the_correction(
+    db, client, make_worker, auth_cookie, started
+):
+    from database.models import AdminActionLog, Shift
+
+    foreman = await make_worker("sub_admin")
+    programmer = await make_worker("programmer")
+    worker = await make_worker("worker")
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+
+    resp = await client.put(
+        "/api/v1/director/attendance/override-day",
+        headers=auth_cookie(programmer),
+        json=_day_override(
+            worker.id, confirm_correction=True, reason="переплутано години у двох людей"
+        ),
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["message"] == (
+        "Явку перезаписано; корекція №1 формується — файл з’явиться на Drive за хвилину, "
+        "керівники отримають повідомлення"
+    )
+
+    shift = (await db.execute(select(Shift).where(Shift.id == state["shift_id"]))).scalar_one()
+    await db.refresh(shift)
+    assert shift.status == "closed"
+    assert shift.reopened_at is not None
+
+    mark = await _mark_row_for(db, worker.id)
+    await db.refresh(mark)
+    assert (mark.hours, mark.minutes, mark.locked_at is not None) == (6, 30, True)
+
+    journal = (
+        (
+            await db.execute(
+                select(AdminActionLog.action_type, AdminActionLog.description).where(
+                    AdminActionLog.admin_name == programmer.full_name
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    kinds = [kind for kind, _ in journal]
+    assert "Табель" in kinds and "Явка" in kinds
+    assert any("Причина: переплутано години у двох людей" in text for _, text in journal)
+    assert started == [(today_kyiv(), programmer.full_name, 1)]
+
+
+async def test_the_single_row_override_confirms_the_same_way(
+    db, client, make_worker, auth_cookie, started
+):
+    foreman = await make_worker("sub_admin")
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+    state = await _open_panel(client, auth_cookie(foreman))
+    mark = await _mark_row_for(db, worker.id)
+    await _export_the_day(db, state["shift_id"])
+
+    resp = await client.put(
+        f"/api/v1/director/attendance/{mark.id}/override",
+        headers=auth_cookie(director),
+        json={
+            "is_present": False,
+            "hours": 0,
+            "minutes": 0,
+            "absence_reason": "sick",
+            "confirm_correction": True,
+            "reason": "лікарняний приніс пізніше",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    await db.refresh(mark)
+    assert mark.is_present is False
+    assert len(started) == 1
+
+
+async def test_a_supervisor_in_the_foreman_panel_is_sent_to_the_card(
+    db, client, make_worker, auth_cookie
+):
+    """The panel has no screen for the consequences, so it names the one that does."""
+    foreman = await make_worker("sub_admin")
+    director = await make_worker("super_admin")
+    worker = await make_worker("worker")
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+
+    resp = await client.put(
+        f"/api/v1/foreman/shift/{state['shift_id']}/attendance/{worker.id}",
+        headers=auth_cookie(director),
+        json={"is_present": False, "hours": 0, "minutes": 0},
+    )
+    assert resp.status_code == 409, resp.text
+    assert "з картки людини" in resp.json()["detail"]
+
+
+async def test_a_shift_lead_may_unlock_a_day_and_hr_may_not(db, client, make_worker, auth_cookie):
+    """The unlock route moved from MANAGE_SYSTEM to CORRECT_EXPORTED_DAY («Х-9»)."""
+    foreman = await make_worker("sub_admin")
+    hr = await make_worker("hr")
+    lead = await make_worker("shift_lead")
+    state = await _open_panel(client, auth_cookie(foreman))
+    await _export_the_day(db, state["shift_id"])
+    url = f"/api/v1/director/timesheet/{today_kyiv().isoformat()}/reopen"
+
+    refused = await client.post(url, headers=auth_cookie(hr), json={"reason": "хочу виправити"})
+    assert refused.status_code == 403, refused.text
+    allowed = await client.post(url, headers=auth_cookie(lead), json={"reason": "хочу виправити"})
+    assert allowed.status_code == 200, allowed.text

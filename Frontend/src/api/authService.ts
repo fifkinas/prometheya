@@ -217,6 +217,12 @@ export const SelfAttendanceSchema = z.object({
     locked: z.boolean(),
     marked_at: z.string().nullable(),
     shift_status: z.enum(['draft', 'closed', 'exported']).nullable().optional(),
+    /**
+     * «Х-10»: how many people somebody actually marked in that draft. Since
+     * 29.10.2026 a self-mark stays in a draft only when a crew is being run in
+     * it — a draft of untouched prefills is collapsed and closed instead.
+     */
+    crew_count: z.number().optional(),
 });
 export type SelfAttendance = z.infer<typeof SelfAttendanceSchema>;
 

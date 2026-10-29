@@ -63,28 +63,35 @@ describe('MyAttendanceCard', () => {
         );
     });
 
-    // «ДФ-1b» (02.10.2026): the mark went into the person's own shift while the
-    // crew is in it as a draft. «Saved» alone contradicted the board.
-    it('says a mark inside a crew draft reaches the board only when the shift is handed in', async () => {
+    // «ДФ-1b» (02.10.2026), narrowed by «Х-10» (29.10.2026): the mark sits in
+    // a draft with a real crew, so it reaches the board with that crew.
+    it('names the crew a mark waits for when the draft holds one', async () => {
         vi.mocked(authApi.getMyAttendance).mockResolvedValue(
-            state({ marked: true, marked_at: '2026-10-02T08:00:00+03:00', shift_status: 'draft' }),
+            state({
+                marked: true,
+                marked_at: '2026-10-29T08:00:00+03:00',
+                shift_status: 'draft',
+                crew_count: 4,
+            }),
         );
         renderCard();
 
         expect(
-            await screen.findByText(/Відмітку записано у вашу чернетку зміни разом із бригадою/),
+            await screen.findByText(
+                'Ви ведете зміну з бригадою (4 відмічено): ваша явка піде разом із нею після «Зберегти зміну».',
+            ),
         ).toBeInTheDocument();
-        expect(screen.getByText(/після «Зберегти зміну» в панелі бригадира/)).toBeInTheDocument();
     });
 
+    // A collapsed look-draft comes back closed: a plain saved mark, no warning.
     it('draws no such line once the shift holding the mark is closed', async () => {
         vi.mocked(authApi.getMyAttendance).mockResolvedValue(
-            state({ marked: true, marked_at: '2026-10-02T08:00:00+03:00', shift_status: 'closed' }),
+            state({ marked: true, marked_at: '2026-10-29T08:00:00+03:00', shift_status: 'closed' }),
         );
         renderCard();
 
         expect(await screen.findByText('Моя явка сьогодні')).toBeInTheDocument();
-        expect(screen.queryByText(/чернетку зміни/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/зміну з бригадою/)).not.toBeInTheDocument();
     });
 
     it('says what was recorded, not merely that something was', async () => {

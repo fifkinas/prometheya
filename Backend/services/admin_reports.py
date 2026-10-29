@@ -29,6 +29,7 @@ from database.models import (
     Worker,
 )
 from services import merge_settings
+from services.director_common import MANAGEMENT_SHIFT_LABEL
 from services.employment_dates import had_left_before, on_the_books, on_the_staff
 from services.excel_service import ROW_WORKER_ID
 
@@ -225,7 +226,15 @@ async def _gather_consolidated_attendance(
         )
     )
     foreman_names = dict(f_res.tuples().all())
-    shift_foreman_map = {s.id: foreman_names.get(s.foreman_id, "Невідомо") for s in shifts}
+    shift_foreman_map = {
+        # «Х-10»: the management correction has no foreman, and says what it is.
+        s.id: (
+            MANAGEMENT_SHIFT_LABEL
+            if s.is_management
+            else foreman_names.get(s.foreman_id, "Невідомо")
+        )
+        for s in shifts
+    }
 
     worker_attendances: dict[int | str, dict[str, Any]] = {}
     for att, worker in attendances:

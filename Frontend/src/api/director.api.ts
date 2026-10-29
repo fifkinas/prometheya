@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { CatalogMediaSchema, UploadResultSchema } from '@/api/catalog.api';
-import { API_BASE_URL, api } from '@/api/client';
+import { API_BASE_URL, ApiError, api } from '@/api/client';
 import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList, validateStrict } from '@/api/validate';
@@ -855,6 +855,11 @@ export const LiveAttendanceMarkSchema = z.object({
     locked_at: z.string().nullable().optional(),
     locked_by_id: z.number().nullable().optional(),
     locked_by_name: z.string().nullable().optional(),
+    // «Х-10»: the row lives in the per-date management shift — a manager
+    // marked somebody no foreman holds. `foreman` then reads the label, and
+    // the author is `corrected_by_name`.
+    is_management: z.boolean().optional(),
+    corrected_by_name: z.string().nullable().optional(),
 });
 export type LiveAttendanceMark = z.infer<typeof LiveAttendanceMarkSchema>;
 
@@ -943,6 +948,44 @@ export interface DirectorAttendanceUpdate {
     hours: number;
     minutes: number;
     absence_reason: string | null;
+    /** «Х-9»: the answer to a `day_exported` refusal, with its written reason. */
+    confirm_correction?: boolean;
+    reason?: string;
+}
+
+const DayMarkSchema = z.object({
+    is_present: z.boolean(),
+    hours: z.number(),
+    minutes: z.number(),
+});
+
+/**
+ * «Х-9»: the 409 a holder of `correct_exported_day` gets for a write on a day
+ * already on Drive — the facts the modal renders as its own confirmation. The
+ * money pair is absent when the person has no rate the payroll can price.
+ */
+export const DayExportedSchema = z.object({
+    code: z.literal('day_exported'),
+    detail: z.string(),
+    work_date: z.string(),
+    exported_at: z.string().nullable(),
+    triggered_by_name: z.string().nullable(),
+    revision: z.number().nullable(),
+    next_revision: z.number(),
+    files: z.array(z.object({ name: z.string().nullable(), link: z.string().nullable() })),
+    worker_name: z.string().optional(),
+    before: DayMarkSchema.nullable().optional(),
+    after: DayMarkSchema.nullable().optional(),
+    pay_before: z.number().optional(),
+    pay_after: z.number().optional(),
+});
+export type DayExported = z.infer<typeof DayExportedSchema>;
+
+/** The `day_exported` facts out of a refused write, or null for any other error. */
+export function dayExportedFrom(error: unknown): DayExported | null {
+    if (!(error instanceof ApiError) || error.code !== 'day_exported') return null;
+    const parsed = DayExportedSchema.safeParse(error.data);
+    return parsed.success ? parsed.data : null;
 }
 
 /** One row of the dossier's «Історія змін явки» — who rewrote whose day. */

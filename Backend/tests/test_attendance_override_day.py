@@ -180,11 +180,11 @@ async def test_a_person_nobody_marked_lands_in_the_actors_own_closed_shift(
     assert own.last_activity_at is not None
 
 
-async def test_the_actors_shift_with_a_crew_stays_draft(
+async def test_the_actors_draft_of_untouched_prefills_collapses(
     db, client, make_worker, make_shift, auth_cookie
 ):
-    """A shift that holds people of its own waits for its own submit; the
-    locked row waits with them instead of closing somebody's draft."""
+    """«Х-10»: a draft whose only other row is a prefill nobody touched is a
+    look at the panel, not a crew — it is closed with the locked row alone."""
     director = await make_worker("super_admin")
     other = await make_worker("worker")
     worker = await make_worker("worker")
@@ -197,6 +197,40 @@ async def test_the_actors_shift_with_a_crew_stays_draft(
 
     rows = await _rows_for(db, worker.id)
     assert [row.shift_id for row in rows] == [own.id]
+    assert (await _shift(db, own.id)).status == "closed"
+    assert await _rows_for(db, other.id) == []
+
+
+async def test_the_actors_draft_with_a_real_crew_stays_and_the_row_goes_to_management(
+    db, client, make_worker, make_shift, auth_cookie
+):
+    """A draft with a crew somebody marked waits for its own submit; a person
+    none of its rows holds is written into the date's management shift."""
+    director = await make_worker("super_admin")
+    other = await make_worker("worker")
+    worker = await make_worker("worker")
+    own = await make_shift(director, "draft")
+    db.add(
+        Attendance(
+            shift_id=own.id,
+            worker_id=other.id,
+            is_present=True,
+            hours=9,
+            minutes=0,
+            edited_by_id=director.id,
+        )
+    )
+    await db.flush()
+
+    resp = await _override_day(client, auth_cookie(director), worker.id, today_kyiv())
+    assert resp.status_code == 200, resp.text
+
+    rows = await _rows_for(db, worker.id)
+    assert len(rows) == 1
+    target = await _shift(db, rows[0].shift_id)
+    assert target.is_management is True
+    assert target.foreman_id is None
+    assert target.status == "closed"
     assert (await _shift(db, own.id)).status == "draft"
 
 

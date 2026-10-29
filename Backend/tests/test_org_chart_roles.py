@@ -157,6 +157,9 @@ DIRECTOR_ONE_RUNG_LOWER = (
     # book, by the rank-5 rule — the shift lead puts the book right as the
     # foreman and the director do.
     Permission.CORRECT_PRODUCTION,
+    # 29.10.2026, e7b3d9f2a614 («Х-9»): a day corrected after its export,
+    # in one confirmed press — the director, the programmer and this bundle.
+    Permission.CORRECT_EXPORTED_DAY,
 )
 
 # What stays out of this bundle since «Х-1»: the programmer's two keys and
@@ -364,13 +367,16 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
     Thirty-two since 25.10.2026 («КЯ-4»): `correct_production`, the
     corrections of the production book — every builtin bundle that runs the
     floor, and «Старший».
+
+    Thirty-three since 29.10.2026 («Х-9»): `correct_exported_day`, the
+    confirmed correction of a day already on Drive.
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 32
+    assert len(director.permissions) == 33
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -450,6 +456,17 @@ def corrections_migration():
 
 
 @pytest.fixture(scope="module")
+def exported_day_migration():
+    """`e7b3d9f2a614`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "e7b3d9f2a614_management_shift_and_exported_day_right.py"
+    spec = importlib.util.spec_from_file_location("e7b3d9f2a614_exported_day", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
 def supervisor_rights_migration():
     """`d4a8f2c6e917`, loaded the same way and for the same reason as above."""
     path = MIGRATION.parent / "d4a8f2c6e917_supervisor_rights.py"
@@ -467,6 +484,7 @@ def test_the_migrations_freeze_the_same_rights(
     posts_and_sections_migration,
     supervisor_rights_migration,
     corrections_migration,
+    exported_day_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -491,7 +509,9 @@ def test_the_migrations_freeze_the_same_rights(
     `manage_posts` here since its in-place amendment of 25.09.2026. Five deep
     since 07.10.2026: d4a8f2c6e917 hands this bundle the director's ten and
     the two roster rights of «Х-6», by code. Six deep since 25.10.2026:
-    c9e4a7d2f158 seeds `correct_production` here by code («КЯ-4»).
+    c9e4a7d2f158 seeds `correct_production` here by code («КЯ-4»). Seven deep
+    since 29.10.2026: e7b3d9f2a614 seeds `correct_exported_day` the same way
+    («Х-9»).
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -507,6 +527,7 @@ def test_the_migrations_freeze_the_same_rights(
     assert supervisor_rights_migration.SHIFT_LEAD == SHIFT_LEAD
     assert SHIFT_LEAD in supervisor_rights_migration.SUPERVISORS
     assert SHIFT_LEAD in corrections_migration.BUILTIN_HOLDERS
+    assert SHIFT_LEAD in exported_day_migration.BUILTIN_HOLDERS
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -519,6 +540,7 @@ def test_the_migrations_freeze_the_same_rights(
             *supervisor_rights_migration.DIRECTORS_RIGHTS,
             *supervisor_rights_migration.NEW_RIGHTS,
             corrections_migration.CORRECT_PRODUCTION,
+            exported_day_migration.CORRECT_EXPORTED_DAY,
         ]
     )
 

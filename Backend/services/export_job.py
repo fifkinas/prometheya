@@ -29,6 +29,7 @@ from core.timeutils import EPOCH, as_aware, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Attendance, DayExport, ProductionOrder, Shift, Worker, WorkLog
 from services import export_settings, merge_settings, norm_balance
+from services.director_common import MANAGEMENT_SHIFT_LABEL
 from services.employment_dates import had_left_before
 from services.excel_service import (
     ROW_WORKER_ID,
@@ -115,7 +116,15 @@ async def _consolidate_shift_attendance(db, shift_ids, work_date: date):
         )
     )
     foreman_names = dict(res_foremen.all())
-    shift_foreman_map = {s.id: foreman_names.get(s.foreman_id, "Невідомо") for s in closed_shifts}
+    shift_foreman_map = {
+        # «Х-10»: the management correction has no foreman, and says what it is.
+        s.id: (
+            MANAGEMENT_SHIFT_LABEL
+            if s.is_management
+            else foreman_names.get(s.foreman_id, "Невідомо")
+        )
+        for s in closed_shifts
+    }
 
     worker_attendances = {}
     for att, worker in attendances:

@@ -151,7 +151,8 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/director_batteries.py` — the battery cards: creating, editing, their label lines, which card a recorded name stands for («Ж-4e») — `create_battery_config`, `update_battery_config`, `card_ids_for_names`
 - `Backend/services/director_cells.py` — the cell, manufacturer and material-kind dictionaries an article is built from — `create_cell`, `update_cell`
 - `Backend/services/director_common.py` — pure: the one rule that an exported day is closed — `assert_day_not_exported`
-- `Backend/services/director_day_export.py` — reopening an exported day for correction — `reopen_exported_day`
+- `Backend/services/director_day_export.py` — reopening an exported day for correction — `reopen_exported_day`, its two halves `unlock_exported_day` (no commit) and `notify_day_unlocked`
+- `Backend/services/exported_day.py` — «Х-9»: a write on a day already on Drive — refused in words, or answered with its consequences, or unlocked and re-exported in one confirmed press — `pass_exported_day`, `consequences`, `refuse_exported_day`, `after_commit`
 - `Backend/services/director_journal.py` — reading the action journal back, newest first; «Ж-7»: a period of inclusive Kyiv days with its count and the journal's first stamp; «И-5b»: the «Доступи» lines only for MANAGE_ACCESSES on every read — `get_action_logs`, `get_action_logs_for_period`, `rows_in_period`, `count_in_period`, `parse_day`, `visible_to`
 - `Backend/services/director_live.py` — the live shift and attendance boards, read-only — `get_live_shifts_status`, `get_live_attendance_board`
 - `Backend/services/director_salary.py` — the payroll workbook, built from merged hours — `generate_salary_report`
@@ -210,6 +211,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/retention_windows.py` — «Ш-5»: how long each kind of record is kept, a row per choice, «назавжди» a value, rank 5 and up; the registry with one predicate per kind for its count and its purge — `RETENTION_KINDS`, `effective_windows`, `as_payload`, `preview`, `set_windows`
 - `Backend/services/role_service.py` — the permission bundles themselves, and who may edit one — `create_role`, `update_role`, `list_roles`
 - `Backend/services/scheduler_service.py` — every background job, registered and guarded in one place — `start_scheduler`, `job_guard`
+- `Backend/services/own_shift.py` — «Х-10»: the one rule for which shift a self-mark or a manager's override lands in — create closed, write into closed, collapse a draft of untouched prefills, or the per-date management shift — `target_shift_for`, `management_shift`, `crew_count`
 - `Backend/services/self_attendance.py` — marking one's own day, and who is allowed to — `may_mark_self`; where the switch starts by post and the repair for the cards before it («Ч-1», run by hand through `scripts/apply_self_mark_defaults.py`) — `SELF_MARK_DEFAULT_POSTS`, `default_can_mark_self`, `follow_post_default`, `cards_below_post_default`, `apply_post_defaults`; HR never marks herself, by bundle or by post (16.10.2026) — `SELF_MARK_EXCLUDED_ROLES`, `SELF_MARK_EXCLUDED_POSTS`, `self_mark_is_offered`
 - `Backend/services/self_mark_repair.py` — closing the drafts «ДФ-1» left behind, run by hand through `scripts/repair_self_marked_drafts.py` — `plan_repair`, `apply_repair`
 - `Backend/services/self_production.py` — what a person may see about their own scanned day — `own_production`

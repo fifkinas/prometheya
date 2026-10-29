@@ -94,9 +94,9 @@ async def test_a_supervisor_cannot_edit_an_exported_shift(db, make_worker, make_
         await assert_can_edit_shift(db, shift.id, boss)
 
     assert exc.value.status_code == 409
-    # The message names the way out, because there is one: MANAGE_SYSTEM plus a
-    # written reason unfreezes the day (`reopen_exported_day`).
-    assert "розблокуйте" in exc.value.detail
+    # The message names the way out, because there is one («Х-9»): the
+    # person's card, where a holder of CORRECT_EXPORTED_DAY confirms the change.
+    assert "з картки людини" in exc.value.detail
 
 
 async def test_a_supervisor_still_corrects_a_closed_shift(db, make_worker, make_shift):

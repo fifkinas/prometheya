@@ -256,6 +256,11 @@ CONSTRAINT_MESSAGES = {
         "переміщення або списання"
     ),
     "ck_shifts_status": "Невідомий статус зміни",
+    # «Х-10»: the date's management correction.
+    "uq_shifts_management_date": (
+        "Корекція керівництва на цю дату вже існує — оновіть сторінку і повторіть"
+    ),
+    "ck_shifts_management_shape": ("Корекція керівництва не має бригадира і не буває чернеткою"),
     "ck_workers_employment_kind": ("Оформлення має бути «офіційно», «неофіційно» або «стажер»"),
     "ck_workers_internship_dates": "Стажування не може закінчитися раніше, ніж почалося",
     "ck_workers_permission_overlap": "Право не може бути водночас наданим і знятим",

@@ -10,8 +10,9 @@ Two kinds of correction, and they are not the same act:
   are copied first, with their audit trail, into `voided_attendances` — the
   owner's rule of 16.10.2026 is that nothing is deleted from history.
 
-Both refuse a day that has already gone to Drive: that is
-`assert_day_not_exported`, and the way past it is `reopen_exported_day`.
+Both refuse a day that has already gone to Drive unless the caller holds
+CORRECT_EXPORTED_DAY and confirmed: that is `exported_day.pass_exported_day`
+(«Х-9»), which the routes run first with the confirmation.
 """
 
 from datetime import date, timedelta
@@ -26,7 +27,6 @@ from sqlalchemy import (
     func,
     literal,
     literal_column,
-    or_,
     select,
 )
 from sqlalchemy.dialects.postgresql import aggregate_order_by
@@ -46,8 +46,8 @@ from database.models import (
     VoidedAttendance,
     Worker,
 )
-from services.director_common import assert_day_not_exported
-from services.foreman_service import get_or_insert_shift
+from services.exported_day import pass_exported_day
+from services.own_shift import target_shift_for
 
 OVERRIDE_FUTURE_REFUSAL = (
     "Явку на майбутню дату перезаписати не можна — відмітьте її в той день, коли він настане"
@@ -195,41 +195,17 @@ def _what_was_there(rows: list[Any]) -> str:
 async def _actor_shift_for(
     db: AsyncSession, actor: Worker, worker_id: int, work_date: date
 ) -> Shift:
-    """The actor's own shift of the date, for a person no shift holds yet.
+    """The shift a mark for a person no shift holds yet goes into.
 
-    Read by the rule «Моя явка сьогодні» follows («ДФ-1»): a shift that holds
-    nobody but the target and the actor is closed, so the 17:40 export claims
-    it; one with a crew of its own keeps its status and the locked row waits
-    for that shift's submit like every other row in it. NULL-safe for the same
-    reason as `self_attendance._shift_holds_nobody_else` — a row whose worker
-    was deleted is somebody, not nobody.
-
-    A day unlocked for a correction carries `reopened_at` on its shifts, and
-    the hourly catch-up exports any date with a closed shift that does not:
-    without the same stamp here the new shift would ship a correction nobody
-    asked for, in the middle of the fix.
+    One rule with «Моя явка сьогодні» since «Х-10» (29.10.2026),
+    `own_shift.target_shift_for`: the actor's own shift, created closed when
+    there is none; a look-draft of untouched prefills collapsed; and — the
+    override's own case — the date's management correction when the actor's
+    draft has a crew in it, so a locked row never waits for somebody else's
+    «Зберегти зміну». Stamps `reopened_at` on a day unlocked for a correction.
     """
-    shift = await get_or_insert_shift(db, actor.id, work_date)
-    others = await db.execute(
-        select(Attendance.id)
-        .where(
-            Attendance.shift_id == shift.id,
-            or_(
-                Attendance.worker_id.is_(None),
-                Attendance.worker_id.notin_([worker_id, actor.id]),
-            ),
-        )
-        .limit(1)
-    )
-    if others.scalar_one_or_none() is None and shift.status == "draft":
-        shift.status = "closed"
-    shift.last_activity_at = now_kyiv()
-    if shift.reopened_at is None:
-        reopened = await db.execute(
-            select(func.max(Shift.reopened_at)).where(Shift.date == work_date)
-        )
-        shift.reopened_at = reopened.scalar_one_or_none()
-    return shift
+    target = await target_shift_for(db, actor, work_date, subject_id=worker_id, for_override=True)
+    return target.shift
 
 
 async def override_day_attendance(
@@ -271,7 +247,9 @@ async def override_day_attendance(
     if work_date > today_kyiv():
         raise HTTPException(status_code=409, detail=OVERRIDE_FUTURE_REFUSAL)
 
-    await assert_day_not_exported(db, work_date)
+    # «Х-9»: the route has already run the gate with the caller's confirmation
+    # and unlocked the day if it was asked to; reached directly, it refuses.
+    await pass_exported_day(db, work_date, director)
 
     held_res = await db.execute(
         select(Attendance.shift_id, Worker.full_name)
@@ -284,9 +262,11 @@ async def override_day_attendance(
     held = held_res.all()
     shift_ids = [row.shift_id for row in held]
     overwritten = [row.full_name for row in held if row.full_name]
+    landed_in_management = False
     if not shift_ids:
         own = await _actor_shift_for(db, director, worker_id, work_date)
         shift_ids = [own.id]
+        landed_in_management = own.is_management
 
     new_hours = data.hours if data.is_present else 0
     new_minutes = data.minutes if data.is_present else 0
@@ -354,9 +334,12 @@ async def override_day_attendance(
     desc = _describe_mark(data.is_present, new_hours, new_minutes, new_reason)
     # Whose marks the lock now stands over — or, when nobody had marked the
     # person, the plain fact that the row went into the actor's own shift.
-    where = (
-        f"у бригадирів: {', '.join(overwritten)}" if held else "у своїй зміні — ніхто не відмічав"
-    )
+    if held:
+        where = f"у бригадирів: {', '.join(overwritten)}"
+    elif landed_in_management:
+        where = "у корекції керівництва — ніхто не відмічав"
+    else:
+        where = "у своїй зміні — ніхто не відмічав"
     db.add(
         AttendanceHistory(
             worker_id=worker_id,
@@ -429,7 +412,7 @@ async def override_attendance(db: AsyncSession, att_id: int, data, director: Wor
     shift_res = await db.execute(select(Shift).where(Shift.id == att.shift_id))
     shift = shift_res.scalar_one_or_none()
     if shift is not None:
-        await assert_day_not_exported(db, shift.date)
+        await pass_exported_day(db, shift.date, director)
 
     new_hours = data.hours if data.is_present else 0
     new_minutes = data.minutes if data.is_present else 0
@@ -513,7 +496,7 @@ async def reset_worker_attendance(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    await assert_day_not_exported(db, work_date)
+    await pass_exported_day(db, work_date, director)
 
     # «Ш-6»: kept before it goes — the marks, their audit, who and when.
     voided = await _void_marks(db, work_date, director, "reset_worker", worker_id=worker_id)
@@ -575,7 +558,7 @@ async def reset_day_attendance(db: AsyncSession, work_date: date, director: Work
     and the whole line-worker roster is tombstoned, so each foreman starts
     the day's marking again from a clean sheet.
     """
-    await assert_day_not_exported(db, work_date)
+    await pass_exported_day(db, work_date, director)
 
     marked_res = await db.execute(
         select(Attendance.worker_id)
