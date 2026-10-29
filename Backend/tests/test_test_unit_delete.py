@@ -178,7 +178,9 @@ async def test_the_programmer_deletes_the_pack_its_events_and_leaves_the_tombsto
             )
         )
     ).scalar_one()
-    assert "етап «Спаяно», подій 4 — за словом власника" in line
+    # «КЯ-10»: the line names who deleted it, never «за словом власника».
+    assert "етап «Спаяно», подій 4; видалив(ла): Стас Програміст" in line
+    assert "власника" not in line
 
 
 async def test_the_timeline_answers_the_tombstone_and_a_second_delete_the_erased_sentence(

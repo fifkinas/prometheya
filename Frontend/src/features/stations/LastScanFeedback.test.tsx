@@ -389,6 +389,26 @@ describe('LastScanFeedback — the whole-screen flash it raises («СК-14»)', 
         expect(raise).toHaveBeenCalledWith({ tone: 'refused', text: message });
     });
 
+    it('flashes red with the sentence for a defect the testing bench recorded («ВТК-1»)', () => {
+        const message = 'Брак записано: 0000000017, без причини, етап ВТК.';
+        const { raise } = renderWithFlash({
+            kind: 'result',
+            result: { ...makeScanResult('0000000017', 'tested_defect'), message },
+            at: 1,
+        });
+        expect(raise).toHaveBeenCalledWith({ tone: 'refused', text: message });
+        expect(raise).not.toHaveBeenCalledWith({ tone: 'accepted', text: null });
+    });
+
+    it('flashes green for «ВТК: готово»', () => {
+        const { raise } = renderWithFlash({
+            kind: 'result',
+            result: makeScanResult('0000000017', 'tested_ok'),
+            at: 1,
+        });
+        expect(raise).toHaveBeenCalledWith({ tone: 'accepted', text: null });
+    });
+
     it('flashes red for a burst without Enter and for a short one, never for a slow one', () => {
         const { raise, rerender } = renderWithFlash(null, { kind: 'slow' });
         expect(raise).not.toHaveBeenCalled();
@@ -416,5 +436,28 @@ describe('LastScanFeedback — the whole-screen flash it raises («СК-14»)', 
         });
         rerender({ kind: 'refusal', serial: '0000000017', message, at: 2 });
         expect(raise).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('LastScanFeedback — a defect named by the table that found it («КЯ-10»)', () => {
+    const lastDefect = makeScanResult('0000000017', 'tested_defect').event;
+
+    it('says the work table’s stage, not «ВТК: брак», at assembly, welding and soldering', () => {
+        const { rerender } = render(
+            <LastScanFeedback feedback={null} lastScan={lastDefect} foundAt="assembly" />,
+        );
+        expect(screen.getByText('Збірка: брак')).toBeInTheDocument();
+
+        rerender(<LastScanFeedback feedback={null} lastScan={lastDefect} foundAt="welding" />);
+        expect(screen.getByText('Зварювання: брак')).toBeInTheDocument();
+
+        rerender(<LastScanFeedback feedback={null} lastScan={lastDefect} foundAt="soldering" />);
+        expect(screen.getByText('Паяння: брак')).toBeInTheDocument();
+        expect(screen.queryByText('ВТК: брак')).toBeNull();
+    });
+
+    it('keeps «ВТК: брак» at the testing bench', () => {
+        render(<LastScanFeedback feedback={null} lastScan={lastDefect} />);
+        expect(screen.getByText('ВТК: брак')).toBeInTheDocument();
     });
 });

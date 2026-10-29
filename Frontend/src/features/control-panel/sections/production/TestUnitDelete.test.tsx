@@ -168,6 +168,22 @@ describe('«Видалити назавжди (тестовий виріб)»', 
         expect(productionApi.deleteTestUnit).not.toHaveBeenCalled();
     });
 
+    it('says «1 подія», not «1 подію», for a pack scanned once («КЯ-10»)', async () => {
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue({
+            ...TIMELINE,
+            events: TIMELINE.events.slice(0, 1),
+        });
+        renderCard(true);
+        await find();
+
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Видалити назавжди (тестовий виріб)' }),
+        );
+
+        expect(screen.getByText(/1 подія сканування/)).toBeInTheDocument();
+        expect(screen.queryByText(/1 подію/)).not.toBeInTheDocument();
+    });
+
     it('deletes on the matching digits and the card answers the tombstone', async () => {
         vi.mocked(productionApi.getUnitTimeline)
             .mockResolvedValueOnce(TIMELINE)

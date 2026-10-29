@@ -5,7 +5,12 @@ import { productionApi, type MyTableDefectBody } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Input, Modal } from '@/components/ui';
 import { stationErrorText } from './stationErrors';
-import { FLOOR_DEFECT_DEFAULT, FLOOR_DEFECT_STAGES, type FloorDefectKind } from './floorDefect';
+import {
+    FLOOR_DEFECT_DEFAULT,
+    FLOOR_DEFECT_STAGES,
+    reasonsAt,
+    type FloorDefectKind,
+} from './floorDefect';
 import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON } from './stationStyles';
 
 interface FloorDefectDialogProps {
@@ -18,6 +23,12 @@ interface FloorDefectDialogProps {
     isPending: boolean;
     /** A failure that is not the server's answer (no network): said inside, the form kept. */
     error?: string | null | undefined;
+    /**
+     * Who is asking for the reasons («КЯ-10»): the station behind its kiosk
+     * cookie, or the holder's phone behind its own — the station's route
+     * answers a phone 401, and that threw the worker out of the cabinet.
+     */
+    source?: 'station' | 'phone';
 }
 
 /**
@@ -39,16 +50,23 @@ export default function FloorDefectDialog({
     onSubmit,
     isPending,
     error = null,
+    source = 'station',
 }: FloorDefectDialogProps) {
     const [reason, setReason] = useState<string | null>(null);
     const [stage, setStage] = useState<string>(FLOOR_DEFECT_DEFAULT[kind]);
 
     const options = useQuery({
-        queryKey: productionKeys.defectReasons(),
-        queryFn: () => productionApi.getDefectReasons(),
+        queryKey:
+            source === 'phone'
+                ? productionKeys.myTableDefectReasons()
+                : productionKeys.defectReasons(),
+        queryFn: () =>
+            source === 'phone'
+                ? productionApi.getMyTableDefectReasons()
+                : productionApi.getDefectReasons(),
         staleTime: 5 * 60_000,
     });
-    const reasons = options.data?.reasons ?? [];
+    const reasons = reasonsAt(kind, options.data?.reasons ?? []);
     const trimmed = serial.trim();
 
     const submit = () => {

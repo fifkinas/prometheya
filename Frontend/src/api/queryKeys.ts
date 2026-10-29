@@ -521,6 +521,8 @@ export const productionKeys = {
     stationOrders: (code: string) => ['production', 'station-orders', code] as const,
     /** The testing station's defect picker (GET /production/defect-reasons). */
     defectReasons: () => ['production', 'defect-reasons'] as const,
+    /** «КЯ-10»: the same list on the phone (GET /production/my-table/defect-reasons). */
+    myTableDefectReasons: () => ['production', 'my-table', 'defect-reasons'] as const,
     /** «КЯ-4»: the desk «Позначити брак» picker (GET /production/defect-options). */
     deskDefectOptions: () => ['production', 'defect-options'] as const,
     /** «КЯ-4»: whom «Зарахувати іншому» offers (GET /production/creditable). */

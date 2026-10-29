@@ -2575,7 +2575,7 @@ async def delete_test_unit(
         db,
         actor,
         f"Видалено тестовий виріб {clean} («{battery_name}»), етап "
-        f"«{_UNIT_STAGE_WORDS.get(stage, stage)}», подій {events} — за словом власника",
+        f"«{_UNIT_STAGE_WORDS.get(stage, stage)}», подій {events}; видалив(ла): {actor.full_name}",
     )
     await db.commit()
     await _notify(["production"], "printed")

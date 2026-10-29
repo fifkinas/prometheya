@@ -56,6 +56,23 @@ export function valueText(value: number, unit: ChartSpec['unit']): string {
     return String(value);
 }
 
+/**
+ * An axis tick: «84 %» on a percent axis, and a number in Ukrainian otherwise —
+ * a decimal comma, «0,5», never «0.5» («КЯ-10»: the tempo axis printed «0.0012»).
+ */
+export function axisTick(value: unknown, unit: ChartSpec['unit']): string {
+    if (typeof value !== 'number') return String(value);
+    if (unit === 'percent') return `${value} %`;
+    return String(value).replace('.', ',');
+}
+
+/**
+ * Where the 100 % line is drawn («КЯ-10»): recharts drops a reference line
+ * that falls outside the axis it computed from the data, so a month under the
+ * norm drew no line at all. `extendDomain` stretches the axis to reach it.
+ */
+export const REFERENCE_OVERFLOW = 'extendDomain' as const;
+
 const OUTPUT_KEYS = ['assembled', 'welded', 'soldered', 'tested_ok'] as const;
 
 /** (1) Output per day, stacked by stage — every day of the period, a quiet day a zero. */

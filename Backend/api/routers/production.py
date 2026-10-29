@@ -706,6 +706,19 @@ async def my_table_defect(
     )
 
 
+@router.get("/my-table/defect-reasons")
+async def get_my_table_defect_reasons(
+    db: AsyncSession = Depends(get_db), _user: Worker = Depends(bind_gate)
+) -> dict:
+    """The reasons «Брак» offers on the holder's phone («КЯ-10»): the station's list.
+
+    The station's own `/defect-reasons` sits behind the kiosk cookie, which a
+    phone never carries -- the phone's dialog read it, got a 401, and the
+    worker was thrown out of the cabinet. The same list behind the BIND gate.
+    """
+    return _ok(await production.station_defect_reasons(db))
+
+
 @router.get("/my-table/batteries")
 async def get_my_table_batteries(
     db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)

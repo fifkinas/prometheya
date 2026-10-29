@@ -222,7 +222,13 @@ async def get_refusals(
     _person_filter(user, worker_id)
     first, last = _refusal_period(start, end)
     data = await scan_refusals.period(
-        db, first, last, worker_id=worker_id, workplace_id=workplace_id, reason=reason
+        db,
+        first,
+        last,
+        viewer=user,
+        worker_id=worker_id,
+        workplace_id=workplace_id,
+        reason=reason,
     )
     return {"status": "success", "data": data}
 
@@ -241,7 +247,13 @@ async def export_refusals(
     _person_filter(user, worker_id)
     first, last = _refusal_period(start, end)
     headers, lines = await scan_refusals.sheet(
-        db, first, last, worker_id=worker_id, workplace_id=workplace_id, reason=reason
+        db,
+        first,
+        last,
+        viewer=user,
+        worker_id=worker_id,
+        workplace_id=workplace_id,
+        reason=reason,
     )
     return await excel_service.table_response(
         "Відмови сканування", headers, lines, f"Відмови_сканування_{first:%d.%m}-{last:%d.%m.%Y}"
@@ -370,7 +382,9 @@ async def get_rack(
 
 
 @router.get("/units/{serial}/timeline", dependencies=[_view])
-async def get_unit_timeline(serial: str, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def get_unit_timeline(
+    serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(get_current_user)
+) -> dict[str, Any]:
     """«Знайти виріб»: one pack's whole history by its serial («О-8», built with «П-2»)."""
     try:
         data = await production_reads.unit_timeline(db, serial)
@@ -381,5 +395,6 @@ async def get_unit_timeline(serial: str, db: AsyncSession = Depends(get_db)) -> 
     # Composed here for the reconciliation's reason: the reads import nothing
     # from the production service, and the refusals do.
     unit = data.get("unit")
-    data["refusals"] = await scan_refusals.unit_rows(db, unit["serial"]) if unit else []
+    # «КЯ-10»: a person in stealth is «приховано» below the stealth gate.
+    data["refusals"] = await scan_refusals.unit_rows(db, unit["serial"], user) if unit else []
     return {"status": "success", "data": data}

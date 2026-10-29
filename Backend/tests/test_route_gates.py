@@ -140,6 +140,8 @@ def test_a_gate_is_found_through_a_permission_class_and_through_a_wrapper():
     # own behind the BIND gate.
     assert found[("POST", "/api/v1/production/defect")] is True
     assert found[("POST", "/api/v1/production/my-table/defect")] is True
+    # «КЯ-10»: the phone's reasons list, behind the same BIND gate.
+    assert found[("GET", "/api/v1/production/my-table/defect-reasons")] is True
 
 
 def test_the_schema_pages_are_off_in_production():

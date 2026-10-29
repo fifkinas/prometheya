@@ -81,6 +81,7 @@ export function PhoneFloorDefect({ kind }: PhoneFloorDefectProps) {
             </Button>
             {isOpen && (
                 <FloorDefectDialog
+                    source="phone"
                     kind={kind as FloorDefectKind}
                     serial={serial}
                     onSerialChange={setSerial}

@@ -51,6 +51,17 @@ kiosk cookie), and nothing ties the code to the device that sent it, so the
 refusal is attributed by the same rule the accepted scan is.
 The read is `period` (the panel's «Відмови за період» and its workbook),
 `person_summary` (the person's card) and `unit_rows` (one pack's timeline).
+
+**Stealth («КЯ-10»).** A person in stealth (`workers.is_hidden`, read at
+request time) is «приховано» with no id in every read that names people --
+the rows, the totals per person, the workbook and the pack's timeline -- for
+a reader below the stealth gate (`core.stealth.sees_hidden`), as the other
+production reads hide them; the reader's own name is never masked from
+himself. The station's sentence a row keeps may name a hidden person too
+(«…о 10:14, {name}»), so their names are replaced in it as well. The totals
+per person put every hidden person in one «приховано» line: a line each
+would still say how many there are. `person_summary` and `for_day` name
+nobody.
 """
 
 from __future__ import annotations
@@ -58,6 +69,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -69,6 +81,7 @@ from core.errors import DomainError, ValidationError
 from core.logger import logger
 from core.redis_client import redis_client
 from core.serials import SERIAL_RE
+from core.stealth import HIDDEN_NAME, sees_hidden
 from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
@@ -291,12 +304,20 @@ def _shape(text: str) -> str:
 
 
 def route_of(path: str) -> str | None:
-    """The door a request path names, or None for a path that is none of the three."""
+    """The door a request path names, or None for a path that is none of the three.
+
+    «Брак» at a work table (`/production/defect`, «КЯ-1») is the scan's own
+    door -- the same gate, counter and budget, a pack in somebody's hand at a
+    table -- so its refusal is kept as a `scan` row. Without this the counter
+    took it and the row did not, and the chart said 4 where «Звірка» kept 2
+    («КЯ-10»). The phone's `/my-table/defect` never reaches here: it carries
+    no refusal counter.
+    """
     if path.endswith("/station-badge"):
         return ROUTE_BADGE
     if path.endswith("/test-result"):
         return ROUTE_TEST
-    if path.endswith("/scan"):
+    if path.endswith("/scan") or path.endswith("/production/defect"):
         return ROUTE_SCAN
     return None
 
@@ -473,16 +494,58 @@ def _iso(value: datetime | None) -> str | None:
     return to_kyiv(value).isoformat() if value is not None else None
 
 
+@dataclass(frozen=True)
+class _Mask:
+    """Who a reader may not read by name: the hidden people's ids and names."""
+
+    ids: frozenset[int] = frozenset()
+    # Longest first, so a name that contains another is replaced whole.
+    names: tuple[str, ...] = ()
+
+    def hides(self, worker_id: int | None) -> bool:
+        return worker_id is not None and worker_id in self.ids
+
+    def scrub(self, value: str) -> str:
+        for name in self.names:
+            value = value.replace(name, HIDDEN_NAME)
+        return value
+
+
+_NO_MASK = _Mask()
+
+
+async def _mask_for(db: AsyncSession, viewer: Worker | None) -> _Mask:
+    """The mask for this reader: nothing above the stealth gate, every hidden card below it.
+
+    `is_(True)`: a legacy NULL is a visible card (invariant 4). The reader is
+    never masked from himself.
+    """
+    if sees_hidden(viewer):
+        return _NO_MASK
+    hidden = (
+        await db.execute(select(Worker.id, Worker.full_name).where(Worker.is_hidden.is_(True)))
+    ).all()
+    own = viewer.id if viewer is not None else None
+    people = [(worker_id, name) for worker_id, name in hidden if worker_id != own]
+    return _Mask(
+        ids=frozenset(worker_id for worker_id, _ in people),
+        names=tuple(sorted({name for _, name in people if name}, key=len, reverse=True)),
+    )
+
+
 def _ordered_reasons(by_reason: dict[str, int]) -> dict[str, int]:
     """The classes, the most first and a tie in the panel's order."""
     return dict(sorted(by_reason.items(), key=lambda item: (-item[1], REASONS.index(item[0]))))
 
 
-async def _people(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
+async def _people(
+    db: AsyncSession, clauses: list[Any], mask: _Mask = _NO_MASK
+) -> list[dict[str, Any]]:
     """The totals per person in «посада → прізвище → id» (invariant 28), then the rest.
 
     A card deleted since keeps its copied name and stands after the living, by
-    name; the refusals at a free table are one line at the very end.
+    name; the people the reader may not name are one «приховано» line after
+    them; the refusals at a free table are one line at the very end.
     """
     counts: dict[tuple[int | None, str | None], dict[str, int]] = defaultdict(dict)
     for worker_id, worker_name, reason, n in (
@@ -512,8 +575,9 @@ async def _people(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
             "by_reason": _ordered_reasons(by_reason),
         }
 
+    present = [workers[key[0]] for key in counts if key[0] is not None and key[0] in workers]
     living = sorted(
-        (workers[key[0]] for key in counts if key[0] is not None and key[0] in workers),
+        (w for w in present if not mask.hides(w.id)),
         key=lambda w: worker_sort_key(ranks, w),
     )
     out = [line(w.id, w.full_name, counts[(w.id, None)]) for w in living]
@@ -521,7 +585,15 @@ async def _people(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
         (key for key in counts if key[0] is None and key[1] is not None),
         key=lambda key: name_sort_key(key[1]),
     )
+    # A deleted card is nobody's stealth any more: its copied name stands as it is.
     out.extend(line(None, key[1], counts[key]) for key in gone)
+    hidden: dict[str, int] = {}
+    for w in present:
+        if mask.hides(w.id):
+            for reason, n in counts[(w.id, None)].items():
+                hidden[reason] = hidden.get(reason, 0) + n
+    if hidden:
+        out.append(line(None, HIDDEN_NAME, hidden))
     if (None, None) in counts:
         out.append(line(None, None, counts[(None, None)]))
     return out
@@ -567,19 +639,28 @@ async def _tables(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _row(refusal: ScanRefusal, label: str | None) -> dict[str, Any]:
+def _holder(refusal: ScanRefusal, mask: _Mask) -> tuple[int | None, str | None]:
+    """(worker_id, worker_name) of the row as this reader may read them."""
+    if mask.hides(refusal.worker_id):
+        return None, HIDDEN_NAME
+    name = refusal.worker_name
+    return refusal.worker_id, mask.scrub(name) if name is not None else None
+
+
+def _row(refusal: ScanRefusal, label: str | None, mask: _Mask = _NO_MASK) -> dict[str, Any]:
+    worker_id, worker_name = _holder(refusal, mask)
     return {
         "id": refusal.id,
         "at": _iso(refusal.at),
         "workplace_code": refusal.workplace_code,
         "workplace_label": label or refusal.workplace_code,
-        "worker_id": refusal.worker_id,
-        "worker_name": refusal.worker_name,
+        "worker_id": worker_id,
+        "worker_name": worker_name,
         "serial": refusal.serial,
         "scanned_text": refusal.scanned_text,
         "route": refusal.route,
         "reason": refusal.reason,
-        "detail": refusal.detail,
+        "detail": mask.scrub(refusal.detail),
         "source": refusal.source,
     }
 
@@ -602,8 +683,10 @@ async def _found(
     ]
 
 
-async def _rows(db: AsyncSession, clauses: list[Any], limit: int) -> list[dict[str, Any]]:
-    return [_row(refusal, label) for refusal, label in await _found(db, clauses, limit)]
+async def _rows(
+    db: AsyncSession, clauses: list[Any], limit: int, mask: _Mask
+) -> list[dict[str, Any]]:
+    return [_row(refusal, label, mask) for refusal, label in await _found(db, clauses, limit)]
 
 
 async def period(
@@ -611,6 +694,7 @@ async def period(
     start: date,
     end: date,
     *,
+    viewer: Worker | None = None,
     worker_id: int | None = None,
     workplace_id: int | None = None,
     reason: str | None = None,
@@ -619,10 +703,12 @@ async def period(
 
     The totals per person and per table cover the whole filtered period, so a
     capped list never makes a count smaller than it is; `capped` says the list
-    was cut and `total` how many there are.
+    was cut and `total` how many there are. `viewer` decides the stealth mask;
+    none is the mask for everybody.
     """
     check_period(start, end, reason)
     clauses = _filters(start, end, worker_id, workplace_id, reason)
+    mask = await _mask_for(db, viewer)
     total = int(
         (
             await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
@@ -633,8 +719,8 @@ async def period(
         "end": end.isoformat(),
         "total": total,
         "capped": total > ROW_CAP,
-        "rows": await _rows(db, clauses, ROW_CAP),
-        "by_person": await _people(db, clauses),
+        "rows": await _rows(db, clauses, ROW_CAP, mask),
+        "by_person": await _people(db, clauses, mask),
         "by_table": await _tables(db, clauses),
     }
 
@@ -658,6 +744,7 @@ async def sheet(
     start: date,
     end: date,
     *,
+    viewer: Worker | None = None,
     worker_id: int | None = None,
     workplace_id: int | None = None,
     reason: str | None = None,
@@ -672,31 +759,35 @@ async def sheet(
     )
     if total > EXPORT_CAP:
         raise PeriodTooWideError(EXPORT_TOO_MANY.format(cap=f"{EXPORT_CAP:,}".replace(",", " ")))
+    mask = await _mask_for(db, viewer)
     headers = ["Час", "Стіл", "Людина", "Номер або текст", "Клас", "Двері", "Що сказала станція"]
     lines = [
         [
             to_kyiv(refusal.at).strftime("%d.%m.%Y %H:%M:%S"),
             label or refusal.workplace_code or "",
-            refusal.worker_name or FREE_TABLE,
+            _holder(refusal, mask)[1] or FREE_TABLE,
             refusal.serial or refusal.scanned_text or "",
             REASON_WORDS.get(refusal.reason, refusal.reason),
             ROUTE_WORDS.get(refusal.route, refusal.route),
-            refusal.detail,
+            mask.scrub(refusal.detail),
         ]
         for refusal, label in await _found(db, clauses, EXPORT_CAP)
     ]
     return headers, lines
 
 
-async def unit_rows(db: AsyncSession, serial: str) -> list[dict[str, Any]]:
+async def unit_rows(
+    db: AsyncSession, serial: str, viewer: Worker | None = None
+) -> list[dict[str, Any]]:
     """One pack's own refusals, oldest first, for its timeline.
 
     By the pack's key, not the text: a refusal is the pack's only once the
     serial named a pack that existed, and a deleted test pack («КЯ-8») takes
     its refusals' link with it (SET NULL) while the rows stay in the report.
     """
+    mask = await _mask_for(db, viewer)
     return [
-        _row(refusal, label)
+        _row(refusal, label, mask)
         for refusal, label in (
             await db.execute(
                 select(ScanRefusal, Workplace.label_uk)

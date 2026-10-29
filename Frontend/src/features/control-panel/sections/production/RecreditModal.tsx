@@ -79,7 +79,9 @@ export default function RecreditModal({ serial, event, onClose }: RecreditModalP
         },
     });
 
-    const all = people.data ?? [];
+    // «КЯ-10»: never the person the scan already counts for — the server
+    // refuses that choice, so offering it is offering a refusal.
+    const all = (people.data ?? []).filter((person) => person.worker_id !== event.worker_id);
     const needle = normalise(query);
     const shown = all.filter(
         (person) =>

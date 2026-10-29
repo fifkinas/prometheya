@@ -155,6 +155,9 @@ describe('«Брак» at a work table («КЯ-1»)', () => {
             ),
         ).toBeInTheDocument();
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        // «КЯ-10»: the tile names the table that found it, never «ВТК: брак».
+        expect(screen.getByText('Зварювання: брак')).toBeInTheDocument();
+        expect(screen.queryByText('ВТК: брак')).toBeNull();
     });
 
     it('records without a reason when the dictionary is empty', async () => {
@@ -216,6 +219,27 @@ describe('«Брак» at a work table («КЯ-1»)', () => {
         expect(record).not.toHaveBeenCalled();
     });
 
+    it('«Погана пайка» is offered at soldering and not before it («КЯ-10»)', async () => {
+        vi.spyOn(productionApi, 'getDefectReasons').mockResolvedValue({
+            reasons: [
+                { id: 1, code: 'Пробій' },
+                { id: 2, code: 'Погана пайка' },
+            ],
+            stages: [],
+        });
+        const user = userEvent.setup();
+        const welding = renderWeld('welding');
+
+        await user.click(screen.getByRole('button', { name: 'Брак' }));
+        expect(await within(dialog()).findByRole('button', { name: 'Пробій' })).toBeVisible();
+        expect(within(dialog()).queryByRole('button', { name: 'Погана пайка' })).toBeNull();
+        welding.unmount();
+
+        renderWeld('soldering');
+        await user.click(screen.getByRole('button', { name: 'Брак' }));
+        expect(await within(dialog()).findByRole('button', { name: 'Погана пайка' })).toBeVisible();
+    });
+
     it('the assembly table offers its own stage only', async () => {
         vi.spyOn(productionApi, 'getStationBatteries').mockResolvedValue([]);
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
@@ -270,7 +294,19 @@ describe('«Брак» on the holder’s phone («КЯ-1»)', () => {
     }
 
     beforeEach(() => {
-        vi.spyOn(productionApi, 'getDefectReasons').mockResolvedValue(REASONS);
+        vi.spyOn(productionApi, 'getMyTableDefectReasons').mockResolvedValue(REASONS);
+    });
+
+    it('reads the reasons through the phone’s own door, never the station’s («КЯ-10»)', async () => {
+        const station = vi.spyOn(productionApi, 'getDefectReasons');
+        const user = userEvent.setup();
+        renderCard('welding');
+
+        await user.click(screen.getByRole('button', { name: 'Брак' }));
+
+        expect(await within(dialog()).findByRole('button', { name: 'Пробій' })).toBeVisible();
+        expect(productionApi.getMyTableDefectReasons).toHaveBeenCalled();
+        expect(station).not.toHaveBeenCalled();
     });
 
     it('records through the phone’s own door and shows the server’s sentence', async () => {

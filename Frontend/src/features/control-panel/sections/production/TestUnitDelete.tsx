@@ -11,7 +11,10 @@ import { plural } from '@/lib/plural';
 
 const SERIAL_DIGITS = /^\d{10}$/;
 
-const eventsWord = (n: number) => plural(n, 'подію', 'події', 'подій');
+// «Зникне … 1 подія сканування» and «разом із 1 подією»: the two cases the
+// sentences need («КЯ-10» — the dialog said «1 подію»).
+const eventsWord = (n: number) => plural(n, 'подія', 'події', 'подій');
+const eventsWith = (n: number) => plural(n, 'подією', 'подіями', 'подіями');
 
 /**
  * «Видалити назавжди (тестовий виріб)» — the programmer's alone («КЯ-8», 25.10.2026).
@@ -41,7 +44,7 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
             setOpen(false);
             setTyped('');
             toast.success(
-                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWord(result.events)} сканування.`,
+                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування.`,
                 6000,
             );
             void queryClient.invalidateQueries({ queryKey: productionKeys.all });

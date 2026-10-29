@@ -141,6 +141,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                         { label: `${stageWord} на цьому столі сьогодні`, value: view.today[stage] },
                     ]}
                     idle={freeTile ? <LoginQrTile /> : undefined}
+                    foundAt={kind}
                 />
             </div>
 

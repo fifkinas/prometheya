@@ -199,6 +199,31 @@ describe('«Зарахувати іншому»', () => {
         expect(within(dialog).getByText('Мельник Іван')).toBeInTheDocument();
     });
 
+    it('never offers the person the scan already counts for («КЯ-10»)', async () => {
+        vi.mocked(productionApi.getCreditable).mockResolvedValue([
+            ...PEOPLE,
+            {
+                worker_id: 9,
+                full_name: 'Іваненко Петро',
+                post_label: 'Зварник',
+                production_role: 'welding',
+            },
+        ]);
+        const base = timeline('welded');
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue({
+            ...base,
+            events: base.events.map((event) => ({ ...event, worker_id: 9 })),
+        });
+        renderCard(true);
+        await find();
+        await userEvent.click(await screen.findByRole('button', { name: /Зарахувати іншому/ }));
+        const dialog = await screen.findByRole('dialog');
+        const list = await within(dialog).findByRole('list', { name: 'Кому зарахувати' });
+
+        expect(within(list).getByText('Петренко Олег')).toBeInTheDocument();
+        expect(within(list).queryByText('Іваненко Петро')).not.toBeInTheDocument();
+    });
+
     it('waits for a person and a five-character reason, counting as it goes', async () => {
         const dialog = await openDialog();
         const submit = within(dialog).getByRole('button', { name: 'Зарахувати' });

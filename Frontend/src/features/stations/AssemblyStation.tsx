@@ -342,6 +342,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             },
                         ]}
                         idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
+                        foundAt="assembly"
                     />
                 </div>
 

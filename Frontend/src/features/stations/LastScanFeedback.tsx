@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import type { ScanEvent, ScanResult } from '@/api/production.api';
 import { plural } from '@/lib/plural';
-import { eventStageLabel } from '@/features/production/stageLabels';
+import { eventStageLabel, STATION_KIND_LABELS } from '@/features/production/stageLabels';
+import type { FloorDefectKind } from './floorDefect';
 import BatteryPreview from './BatteryPreview';
 import ScanTile from './ScanTile';
 import { useScanFlash, type ScanFlashCue } from './scanFlashCue';
@@ -61,13 +62,30 @@ interface Shown {
     tone: FeedbackTone;
 }
 
-function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): Shown | null {
+/**
+ * The word for a recorded stage, said by the table that recorded it («КЯ-10»).
+ *
+ * A defect found at a work table is stored as the testing bench's
+ * `tested_defect` («КЯ-1»), whose word is «ВТК: брак» — which a welder never
+ * said. `foundAt` is the work table this screen is; there the word names it,
+ * «Зварювання: брак». The testing bench passes nothing and keeps «ВТК: брак».
+ */
+function verdictOf(stage: ScanEvent['stage'], foundAt: FloorDefectKind | undefined): string {
+    if (stage === 'tested_defect' && foundAt) return `${STATION_KIND_LABELS[foundAt]}: брак`;
+    return eventStageLabel(stage);
+}
+
+function shownOf(
+    feedback: StationFeedback | null,
+    lastScan: ScanEvent | null,
+    foundAt: FloorDefectKind | undefined,
+): Shown | null {
     if (feedback?.kind === 'result') {
         const { unit, event, credited, message } = feedback.result;
         return {
             serial: unit.serial,
             article: unit.battery_name,
-            verdict: eventStageLabel(event.stage),
+            verdict: verdictOf(event.stage, foundAt),
             time: timeOf(event.scanned_at),
             dateTime: event.scanned_at,
             // The server's own sentence, verbatim: «Зараховано: …» or the
@@ -81,7 +99,7 @@ function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): 
         return {
             serial: unit.serial,
             article: unit.battery_name,
-            verdict: eventStageLabel(event.stage),
+            verdict: verdictOf(event.stage, foundAt),
             time: timeOf(event.scanned_at),
             dateTime: event.scanned_at,
             // The sentence is the band below, which stays until the next
@@ -110,7 +128,7 @@ function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): 
         return {
             serial: lastScan.serial,
             article: lastScan.battery_name,
-            verdict: eventStageLabel(lastScan.stage),
+            verdict: verdictOf(lastScan.stage, foundAt),
             time: timeOf(lastScan.scanned_at),
             dateTime: lastScan.scanned_at,
             message: lastScan.worker_name,
@@ -124,6 +142,12 @@ function shownOf(feedback: StationFeedback | null, lastScan: ScanEvent | null): 
 function cueOf(feedback: StationFeedback): ScanFlashCue {
     switch (feedback.kind) {
         case 'result':
+            // «ВТК-1» (29.10.2026): a defect the testing bench recorded is red
+            // with its sentence, as a defect written at a work table is since
+            // «КЯ-1» — the pack goes to the defect shelf, not down the line.
+            if (feedback.result.event.stage === 'tested_defect') {
+                return { tone: 'refused', text: feedback.result.message };
+            }
             // Credited or not, the pack went through — the sound's rule.
             return { tone: 'accepted', text: null };
         case 'refusal':
@@ -154,6 +178,8 @@ interface LastScanFeedbackProps {
      * or pack under test replaces it.
      */
     idle?: ReactNode;
+    /** The work table this screen is, which names a defect found here («КЯ-10»). */
+    foundAt?: FloorDefectKind | undefined;
 }
 
 function shortText(length: number): string {
@@ -212,8 +238,8 @@ const STRIP_DANGER = `${STRIP} bg-danger/10 text-danger`;
  * Since «СК-14» (28.10.2026) every answer and every refusing burst is also
  * seen from the side: the card hands what it was given to the station's
  * whole-screen flash (`ScanFlash`) — green for a recorded scan, red with the
- * sentence for a refusal, a defect written, a short burst and a burst
- * without Enter. The card is the one place that receives every answer, so
+ * sentence for a refusal, a defect written (at a work table, and since
+ * «ВТК-1» at the testing bench), a short burst and a burst without Enter. The card is the one place that receives every answer, so
  * the flash answers the very object the card shows and the sound plays for.
  */
 export default function LastScanFeedback({
@@ -223,6 +249,7 @@ export default function LastScanFeedback({
     counters = [],
     lead,
     idle,
+    foundAt,
 }: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
     const flash = useScanFlash();
@@ -271,7 +298,7 @@ export default function LastScanFeedback({
     const refusal = refusalOf(feedback, notice);
     // The tile is the answer itself, or — under a refusal — the pack before it.
     const tileSource = feedback && feedback.kind !== 'refusal' ? feedback : kept;
-    const shown = shownOf(tileSource, lastScan);
+    const shown = shownOf(tileSource, lastScan, foundAt);
     const held = refusal === null && feedback !== null && fadedAt !== feedback.at;
     const accepted = feedback?.kind === 'result' ? feedback : null;
     const pictured = tileSource?.kind === 'result' ? tileSource : null;

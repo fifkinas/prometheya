@@ -12,7 +12,7 @@ import {
     YAxis,
 } from 'recharts';
 
-import { valueText, type ChartSpec } from './chartSeries';
+import { axisTick, REFERENCE_OVERFLOW, valueText, type ChartSpec } from './chartSeries';
 
 // Read once at module load: the animation is recharts' own JavaScript, which
 // the global CSS reduced-motion switch cannot reach («PhasesChart» does the same).
@@ -75,13 +75,13 @@ export default function ProductionChart({ spec }: { spec: ChartSpec }) {
             : typeof value === 'string'
               ? value
               : '—';
-    const tick = (value: unknown) =>
-        typeof value === 'number' && spec.unit === 'percent' ? `${value} %` : String(value);
+    const tick = (value: unknown) => axisTick(value, spec.unit);
     const legend = spec.series.length >= 2;
     const reference =
         spec.reference === undefined ? null : (
             <ReferenceLine
                 {...(spec.horizontal ? { x: spec.reference } : { y: spec.reference })}
+                ifOverflow={REFERENCE_OVERFLOW}
                 stroke="var(--p-ink-muted)"
                 strokeWidth={1}
                 label={{

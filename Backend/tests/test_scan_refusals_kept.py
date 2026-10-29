@@ -25,6 +25,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client
 from core.security import create_kiosk_token
 from core.serials import mint_serial
+from core.stealth import HIDDEN_NAME
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryUnit, ScanRefusal, Workplace, WorkplaceBinding
 from services import scan_refusals
@@ -175,6 +176,33 @@ async def test_a_verdict_refused_at_testing_is_kept_on_its_door(client, db):
         unit.id,
         None,
     )
+
+
+async def test_a_floor_defect_refused_is_kept_as_well_as_counted(client, db):
+    """«КЯ-10» (F4): `/production/defect` was counted and not kept -- 4 against 2."""
+    table = await make_workplace(db, "testing")
+    unit = await make_unit(db, stage="soldered")
+    await db.commit()
+
+    resp = await client.post(
+        f"{API}/defect",
+        json={"serial": unit.serial, "workplace_code": table.code},
+        headers=station(),
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == production.FLOOR_DEFECT_AT_TESTING
+    [row] = await rows_at(db, table)
+    assert (row.route, row.reason, row.unit_id) == ("scan", "stage", unit.id)
+    counted = (await scan_refusals.read([table.code]))[table.code]
+    assert counted["total"] == 1
+
+
+def test_the_floor_defect_door_is_named_and_the_phones_is_not_a_station_door():
+    assert scan_refusals.route_of("/api/v1/production/defect") == scan_refusals.ROUTE_SCAN
+    assert scan_refusals.route_of("/api/v1/production/scan") == scan_refusals.ROUTE_SCAN
+    assert scan_refusals.route_of("/api/v1/production/test-result") == scan_refusals.ROUTE_TEST
+    assert scan_refusals.route_of("/api/v1/production/units") is None
 
 
 async def test_a_free_table_keeps_no_person(client, db):
@@ -578,3 +606,101 @@ async def test_one_persons_refusals_need_view_all_logs_and_the_board_does_not(
     assert person.status_code == 403
     assert person.json()["detail"] == production_reads.REFUSALS_PERSON_RIGHT
     assert sheet.status_code == 403
+
+
+# --------------------------------------------------------------------------
+# Stealth («КЯ-10»): a hidden person is «приховано» below the stealth gate
+# --------------------------------------------------------------------------
+
+
+async def _stealth_case(db, make_worker):
+    """A hidden welder and a visible one at one table today, and the two readers."""
+    stranger = await make_worker(role="sub_admin", tg_chat_id="5420201")
+    boss = await make_worker(role="shift_lead", tg_chat_id="5420202")
+    table = await make_workplace(db, "welding")
+    hidden = await make_worker(full_name="Тихий Остап", is_hidden=True)
+    seen = await make_worker(full_name="Видний Павло")
+    unit = await make_unit(db, stage="printed")
+    row = await _refusal(db, table, worker=hidden, reason="duplicate", unit=unit)
+    row.detail = "Цей номер уже відсканований на цьому етапі о 10:14, Тихий Остап."
+    await _refusal(db, table, worker=hidden, reason="stage")
+    await _refusal(db, table, worker=seen, reason="stage")
+    await db.commit()
+    return stranger, boss, table, hidden, seen, unit
+
+
+async def test_the_period_read_masks_a_hidden_person_below_the_gate(
+    client, db, make_worker, auth_cookie
+):
+    stranger, boss, table, hidden, seen, _ = await _stealth_case(db, make_worker)
+    day = today_kyiv().isoformat()
+    params = {"start": day, "end": day, "workplace_id": table.id}
+
+    masked = (await client.get(REFUSALS, params=params, headers=auth_cookie(stranger))).json()
+    shown = (await client.get(REFUSALS, params=params, headers=auth_cookie(boss))).json()
+
+    rows = masked["data"]["rows"]
+    assert {r["worker_name"] for r in rows} == {HIDDEN_NAME, "Видний Павло"}
+    assert hidden.id not in {r["worker_id"] for r in rows}
+    assert all("Тихий" not in r["detail"] for r in rows)
+    people = masked["data"]["by_person"]
+    assert [(p["worker_id"], p["worker_name"], p["total"]) for p in people] == [
+        (seen.id, "Видний Павло", 1),
+        (None, HIDDEN_NAME, 2),
+    ]
+    assert "Тихий Остап" not in str(masked)
+    # The supervisor reads the names as they are.
+    assert {r["worker_name"] for r in shown["data"]["rows"]} == {"Тихий Остап", "Видний Павло"}
+    assert hidden.id in {p["worker_id"] for p in shown["data"]["by_person"]}
+
+
+async def test_the_workbook_masks_a_hidden_person_below_the_gate(
+    client, db, make_worker, auth_cookie
+):
+    import io
+
+    import openpyxl
+
+    stranger, _, table, _, _, _ = await _stealth_case(db, make_worker)
+    day = today_kyiv().isoformat()
+
+    resp = await client.get(
+        f"{REFUSALS}.xlsx",
+        params={"start": day, "end": day, "workplace_id": table.id},
+        headers=auth_cookie(stranger),
+    )
+
+    assert resp.status_code == 200, resp.text
+    sheet = openpyxl.load_workbook(io.BytesIO(resp.content))["Відмови сканування"]
+    cells = [str(c.value) for line in sheet.iter_rows(min_row=2) for c in line]
+    assert not any("Тихий" in cell for cell in cells)
+    people = sorted(sheet.cell(row=r, column=3).value for r in (2, 3, 4))
+    assert people == ["Видний Павло", HIDDEN_NAME, HIDDEN_NAME]
+
+
+async def test_the_timeline_masks_a_hidden_person_below_the_gate(
+    client, db, make_worker, auth_cookie
+):
+    stranger, boss, _, hidden, _, unit = await _stealth_case(db, make_worker)
+    url = f"{API}/units/{unit.serial}/timeline"
+
+    [masked] = (await client.get(url, headers=auth_cookie(stranger))).json()["data"]["refusals"]
+    [shown] = (await client.get(url, headers=auth_cookie(boss))).json()["data"]["refusals"]
+
+    assert (masked["worker_id"], masked["worker_name"]) == (None, HIDDEN_NAME)
+    assert "Тихий" not in masked["detail"] and HIDDEN_NAME in masked["detail"]
+    assert (shown["worker_id"], shown["worker_name"]) == (hidden.id, "Тихий Остап")
+
+
+async def test_a_hidden_reader_reads_his_own_name(db, make_worker):
+    reader = await make_worker(role="sub_admin", tg_chat_id="5420203", is_hidden=True)
+    table = await make_workplace(db, "welding")
+    await _refusal(db, table, worker=reader, reason="stage")
+    await db.flush()
+    day = today_kyiv()
+
+    data = await scan_refusals.period(db, day, day, viewer=reader, workplace_id=table.id)
+    nobody = await scan_refusals.period(db, day, day, workplace_id=table.id)
+
+    assert [r["worker_name"] for r in data["rows"]] == [reader.full_name]
+    assert [r["worker_name"] for r in nobody["rows"]] == [HIDDEN_NAME]

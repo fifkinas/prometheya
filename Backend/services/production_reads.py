@@ -1844,6 +1844,9 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
                 "id": event.id,
                 "stage": event.stage,
                 "pass_no": event.pass_no,
+                # «КЯ-10»: whom it counts for now, by id, so the recredit
+                # picker («Зарахувати іншому») leaves out that very person.
+                "worker_id": event.worker_id,
                 "worker_name": full_name,
                 "workplace_code": code,
                 # «КЯ-1»: the table's name, for «знайшов(ла) на столі …».

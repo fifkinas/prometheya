@@ -875,6 +875,8 @@ export const UnitTimelineSchema = z.object({
             id: z.number().int().optional(),
             stage: z.string(),
             pass_no: z.number().int(),
+            /** «КЯ-10»: who it counts for now, by id. Optional: an older server. */
+            worker_id: z.number().int().nullable().optional(),
             /** The person the scan counts for now — after any correction. */
             worker_name: z.string().nullable(),
             workplace_code: z.string().nullable(),
@@ -2086,6 +2088,16 @@ export const productionApi = {
     getMyTableBatteries: async (): Promise<StationBattery[]> => {
         const res = await api.get<Envelope>(`${BASE}/my-table/batteries`);
         return validateList(StationBatterySchema, res.data ?? [], 'production/my-table/batteries');
+    },
+
+    /**
+     * «Брак»'s reasons on the holder's phone («КЯ-10»): the station's list
+     * behind the phone's own gate. The station's `/defect-reasons` asks for the
+     * kiosk cookie, and its 401 threw the worker out of the cabinet.
+     */
+    getMyTableDefectReasons: async (): Promise<DefectOptions> => {
+        const res = await api.get<Envelope>(`${BASE}/my-table/defect-reasons`);
+        return validate(StationDefectOptionsSchema, res.data, 'production/my-table/defect-reasons');
     },
 
     /** «Брак» from the holder's phone, at the table they hold («КЯ-1»). */

@@ -429,6 +429,8 @@ async def test_the_shelf_and_the_timeline_name_the_table(db, make_worker):
     assert event["source"] == "found"
     assert event["workplace_label"] == table.label_uk
     assert event["worker_name"] == welder.full_name
+    # «КЯ-10»: by id too, so «Зарахувати іншому» leaves this person out.
+    assert event["worker_id"] == welder.id
 
 
 async def test_a_testing_verdict_on_the_shelf_names_no_table(db, make_worker):
@@ -539,6 +541,44 @@ async def test_the_phone_needs_a_table_and_the_plant_network(client, db, make_wo
     assert unbound.status_code == 409 and unbound.json()["detail"] == NOT_BOUND
     assert outside.status_code == 403
     assert (await found_event_or_none(db, unit)) is None
+
+
+async def test_the_phone_reads_the_reasons_with_its_own_cookie(
+    client, db, make_worker, auth_cookie
+):
+    """«КЯ-10» (F1): the phone's «Брак» read the station's list and got a 401."""
+    worker = await make_worker("worker", specialization="welder")
+    reason = DefectReason(code=f"Причина {uuid.uuid4().hex[:6]}", display_order=1)
+    db.add(reason)
+    await db.commit()
+
+    signed_in = await client.get(f"{API}/my-table/defect-reasons", headers=auth_cookie(worker))
+    anonymous = await client.get(f"{API}/my-table/defect-reasons")
+    outside = await client.get(
+        f"{API}/my-table/defect-reasons", headers={**auth_cookie(worker), **WAN}
+    )
+    kiosk_only = await client.get(f"{API}/my-table/defect-reasons", headers=station())
+
+    assert signed_in.status_code == 200, signed_in.text
+    codes = [r["code"] for r in signed_in.json()["data"]["reasons"]]
+    assert reason.code in codes
+    assert anonymous.status_code == 401
+    assert outside.status_code == 403
+    assert kiosk_only.status_code == 401
+
+
+async def test_the_station_list_keeps_its_kiosk_gate(
+    client, db, monkeypatch, make_worker, auth_cookie
+):
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    worker = await make_worker("worker")
+    await db.commit()
+
+    by_cookie = await client.get(f"{API}/defect-reasons", headers=auth_cookie(worker))
+    by_kiosk = await client.get(f"{API}/defect-reasons", headers=station())
+
+    assert by_cookie.status_code == 401
+    assert by_kiosk.status_code == 200, by_kiosk.text
 
 
 async def test_the_new_source_is_a_schema_value_and_a_stranger_is_not(db):
