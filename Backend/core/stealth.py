@@ -12,11 +12,20 @@ with yet -- reads as «приховано» with no post and no photo to everybo
 himself and a supervisor. `worker_id` is always kept: the phone recognises its
 own seat by it («И-6h»), and the id names nobody without a read the stranger
 is not allowed.
+
+`stealth_mask` is the reports' half (the scan refusals and a pack's timeline,
+«КЯ-10»): a read that lists who did what drops the id and the name of every
+hidden card for a reader below the gate, and replaces those names inside the
+kept sentences too. The reader is never masked from himself.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.schemas import post_label
 from database.models import Worker
@@ -73,3 +82,56 @@ def mask_person(
         "post_label": post_label(worker.specialization) or None,
         "photo_version": photo_version,
     }
+
+
+@dataclass(frozen=True)
+class StealthMask:
+    """Who a reader may not read by name: the hidden people's ids and names."""
+
+    ids: frozenset[int] = frozenset()
+    # Longest first, so a name that contains another is replaced whole.
+    names: tuple[str, ...] = ()
+
+    def hides(self, worker_id: int | None) -> bool:
+        return worker_id is not None and worker_id in self.ids
+
+    def scrub(self, value: str) -> str:
+        for name in self.names:
+            value = value.replace(name, HIDDEN_NAME)
+        return value
+
+    def person(self, worker_id: int | None, name: str | None) -> tuple[int | None, str | None]:
+        """(worker_id, name) as this reader may read them: (None, «приховано») for a hidden id.
+
+        A name kept without an id (a copied name, a deleted card) is scrubbed,
+        so a hidden person's copied name is masked as well.
+        """
+        if self.hides(worker_id):
+            return None, HIDDEN_NAME
+        return worker_id, self.scrub(name) if name is not None else None
+
+    def name(self, worker_id: int | None, name: str | None) -> str | None:
+        """Only the name half of `person`."""
+        return self.person(worker_id, name)[1]
+
+
+NO_MASK = StealthMask()
+
+
+async def stealth_mask(db: AsyncSession, viewer: Worker | None) -> StealthMask:
+    """The mask for this reader: nothing above the stealth gate, every hidden card below it.
+
+    `is_(True)`: a legacy NULL is a visible card (invariant 4). The reader is
+    never masked from himself.
+    """
+    if sees_hidden(viewer):
+        return NO_MASK
+    hidden = (
+        await db.execute(select(Worker.id, Worker.full_name).where(Worker.is_hidden.is_(True)))
+    ).all()
+    own = viewer.id if viewer is not None else None
+    people = [(worker_id, name) for worker_id, name in hidden if worker_id != own]
+    return StealthMask(
+        ids=frozenset(worker_id for worker_id, _ in people),
+        names=tuple(sorted({name for _, name in people if name}, key=len, reverse=True)),
+    )

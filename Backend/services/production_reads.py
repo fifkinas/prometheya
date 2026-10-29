@@ -54,6 +54,7 @@ from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
 from core.serials import SERIAL_RE
+from core.stealth import stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     BatteryColorGroup,
@@ -1755,7 +1756,9 @@ async def rack_units(db: AsyncSession, stage: str, battery_id: int) -> dict[str,
     }
 
 
-async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
+async def unit_timeline(
+    db: AsyncSession, serial: str, viewer: Worker | None = None
+) -> dict[str, Any]:
     """Everything the scan log knows about one pack, oldest first («Знайти виріб», «О-8»).
 
     Raises ValueError with the sentence for a serial that is not ten digits or
@@ -1766,10 +1769,17 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
     and its `corrections`, oldest first: who it was credited to before, who
     since, by whom, when and why. `worker_name` is the person it counts for
     now.
+
+    Stealth («КЯ-10»): for a reader below the stealth gate every hidden person
+    -- the event's, a correction's from/to/by, who printed, binned or erased
+    the label -- is «приховано» with no id, and their names are scrubbed out
+    of a correction's reason, by the mask the refusal rows use
+    (`core.stealth.stealth_mask`). `viewer=None` is the mask for everybody.
     """
     serial = serial.strip()
     if not SERIAL_RE.fullmatch(serial):
         raise ValueError(NOT_A_SERIAL)
+    mask = await stealth_mask(db, viewer)
 
     unit = (
         await db.execute(
@@ -1790,11 +1800,11 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
                 "serial": erased.serial,
                 "battery_name": erased.battery_name,
                 "printed_at": _iso(erased.printed_at),
-                "printed_by_name": erased.printed_by_name,
+                "printed_by_name": mask.name(erased.printed_by_id, erased.printed_by_name),
                 "discarded_at": _iso(erased.discarded_at),
-                "discarded_by_name": erased.discarded_by_name,
+                "discarded_by_name": mask.name(None, erased.discarded_by_name),
                 "erased_at": _iso(erased.erased_at),
-                "erased_by_name": erased.erased_by_name,
+                "erased_by_name": mask.name(None, erased.erased_by_name),
                 # «КЯ-8»: a test pack the programmer deleted is binned and
                 # erased in one act; «Стерти назавжди» needs a week between.
                 "deleted_whole": erased.discarded_at == erased.erased_at,
@@ -1820,11 +1830,15 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
     ).scalars():
         corrections[correction.event_id].append(
             {
-                "from_worker_name": correction.from_worker_name,
-                "to_worker_name": correction.to_worker_name,
-                "reason": correction.reason,
+                "from_worker_name": mask.name(
+                    correction.from_worker_id, correction.from_worker_name
+                ),
+                "to_worker_name": mask.name(correction.to_worker_id, correction.to_worker_name),
+                "reason": mask.scrub(correction.reason),
                 "corrected_at": _iso(correction.corrected_at),
-                "corrected_by_name": correction.corrected_by_name,
+                "corrected_by_name": mask.name(
+                    correction.corrected_by_id, correction.corrected_by_name
+                ),
             }
         )
 
@@ -1839,6 +1853,7 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
             .order_by(StageEvent.scanned_at, StageEvent.id)
         )
     ).all():
+        worker_id, worker_name = mask.person(event.worker_id, full_name)
         events.append(
             {
                 "id": event.id,
@@ -1846,8 +1861,8 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
                 "pass_no": event.pass_no,
                 # «КЯ-10»: whom it counts for now, by id, so the recredit
                 # picker («Зарахувати іншому») leaves out that very person.
-                "worker_id": event.worker_id,
-                "worker_name": full_name,
+                "worker_id": worker_id,
+                "worker_name": worker_name,
                 "workplace_code": code,
                 # «КЯ-1»: the table's name, for «знайшов(ла) на столі …».
                 "workplace_label": label,
@@ -1871,9 +1886,9 @@ async def unit_timeline(db: AsyncSession, serial: str) -> dict[str, Any]:
             "defect_reason": row.defect_reason,
             "defect_stage": row.defect_stage,
             "printed_at": _iso(row.created_at),
-            "printed_by_name": printed_by,
+            "printed_by_name": mask.name(row.created_by_id, printed_by),
             "discarded_at": _iso(row.discarded_at),
-            "discarded_by_name": row.discarded_by_name,
+            "discarded_by_name": mask.name(None, row.discarded_by_name),
         },
         "erased": None,
         "events": events,

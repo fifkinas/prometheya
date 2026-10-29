@@ -387,7 +387,7 @@ async def get_unit_timeline(
 ) -> dict[str, Any]:
     """«Знайти виріб»: one pack's whole history by its serial («О-8», built with «П-2»)."""
     try:
-        data = await production_reads.unit_timeline(db, serial)
+        data = await production_reads.unit_timeline(db, serial, user)
     except ValueError as refusal:
         status = 422 if str(refusal) == production_reads.NOT_A_SERIAL else 404
         raise HTTPException(status_code=status, detail=str(refusal)) from refusal

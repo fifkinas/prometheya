@@ -27,7 +27,17 @@ from core.security import create_kiosk_token
 from core.serials import mint_serial
 from core.stealth import HIDDEN_NAME
 from core.timeutils import now_kyiv, today_kyiv
-from database.models import BatteryConfig, BatteryUnit, ScanRefusal, Workplace, WorkplaceBinding
+from database.models import (
+    BatteryConfig,
+    BatteryUnit,
+    ErasedLabel,
+    ScanRefusal,
+    StageEvent,
+    StageEventCorrection,
+    Workplace,
+    WorkplaceBinding,
+)
+from services import production_reads as production_reads_service
 from services import scan_refusals
 from services.worker_badges import BADGE_REFUSED
 from services.ws_manager import manager
@@ -690,6 +700,104 @@ async def test_the_timeline_masks_a_hidden_person_below_the_gate(
     assert (masked["worker_id"], masked["worker_name"]) == (None, HIDDEN_NAME)
     assert "Тихий" not in masked["detail"] and HIDDEN_NAME in masked["detail"]
     assert (shown["worker_id"], shown["worker_name"]) == (hidden.id, "Тихий Остап")
+
+
+async def test_the_timelines_events_corrections_and_label_mask_a_hidden_person(
+    client, db, make_worker, auth_cookie
+):
+    """Every person the pack's history names, not only its refusals («КЯ-10»).
+
+    The event a hidden welder holds, a correction from, to and by him with
+    his name in its reason, who printed and who binned the label: below the
+    gate none of his ids or his name comes back; above it all of them do.
+    """
+    stranger, boss, table, hidden, seen, unit = await _stealth_case(db, make_worker)
+    unit.created_by_id = hidden.id
+    unit.current_stage = "discarded"
+    unit.discarded_at = now_kyiv()
+    unit.discarded_by_name = hidden.full_name
+    event = StageEvent(
+        unit_id=unit.id,
+        stage="welded",
+        worker_id=hidden.id,
+        workplace_id=table.id,
+        scanned_at=now_kyiv(),
+        source="station",
+    )
+    db.add(event)
+    await db.flush()
+    db.add(
+        StageEventCorrection(
+            event_id=event.id,
+            from_worker_id=seen.id,
+            from_worker_name=seen.full_name,
+            to_worker_id=hidden.id,
+            to_worker_name=hidden.full_name,
+            reason="Варив Тихий Остап, не Павло",
+            corrected_at=now_kyiv(),
+            corrected_by_id=hidden.id,
+            corrected_by_name=hidden.full_name,
+        )
+    )
+    await db.commit()
+    url = f"{API}/units/{unit.serial}/timeline"
+
+    masked_resp = await client.get(url, headers=auth_cookie(stranger))
+    shown_resp = await client.get(url, headers=auth_cookie(boss))
+
+    assert masked_resp.status_code == 200, masked_resp.text
+    masked = masked_resp.json()["data"]
+    [step] = masked["events"]
+    assert (step["worker_id"], step["worker_name"]) == (None, HIDDEN_NAME)
+    [fix] = step["corrections"]
+    assert fix["from_worker_name"] == "Видний Павло"
+    assert fix["to_worker_name"] == HIDDEN_NAME
+    assert fix["corrected_by_name"] == HIDDEN_NAME
+    assert fix["reason"] == f"Варив {HIDDEN_NAME}, не Павло"
+    assert masked["unit"]["printed_by_name"] == HIDDEN_NAME
+    assert masked["unit"]["discarded_by_name"] == HIDDEN_NAME
+    assert "Тихий" not in str(masked)
+    assert hidden.id not in [step["worker_id"]] + [r["worker_id"] for r in masked["refusals"]]
+
+    assert shown_resp.status_code == 200, shown_resp.text
+    shown = shown_resp.json()["data"]
+    [step] = shown["events"]
+    assert (step["worker_id"], step["worker_name"]) == (hidden.id, "Тихий Остап")
+    [fix] = step["corrections"]
+    assert (fix["to_worker_name"], fix["corrected_by_name"]) == ("Тихий Остап", "Тихий Остап")
+    assert fix["reason"] == "Варив Тихий Остап, не Павло"
+    assert shown["unit"]["printed_by_name"] == "Тихий Остап"
+    assert shown["unit"]["discarded_by_name"] == "Тихий Остап"
+
+
+async def test_an_erased_labels_tombstone_masks_a_hidden_person(db, make_worker):
+    stranger, boss, _, hidden, _, unit = await _stealth_case(db, make_worker)
+    serial = mint_serial(
+        int((await db.execute(sa_text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one())
+    )
+    at = now_kyiv()
+    db.add(
+        ErasedLabel(
+            serial=serial,
+            battery_id=unit.battery_id,
+            battery_name="PRO-KR-test",
+            printed_at=at,
+            printed_by_id=hidden.id,
+            printed_by_name=hidden.full_name,
+            discarded_at=at,
+            discarded_by_name=hidden.full_name,
+            erased_at=at,
+            erased_by_name=hidden.full_name,
+        )
+    )
+    await db.flush()
+
+    masked = await production_reads_service.unit_timeline(db, serial, stranger)
+    shown = await production_reads_service.unit_timeline(db, serial, boss)
+
+    names = ("printed_by_name", "discarded_by_name", "erased_by_name")
+    assert [masked["erased"][key] for key in names] == [HIDDEN_NAME] * 3
+    assert [shown["erased"][key] for key in names] == ["Тихий Остап"] * 3
 
 
 async def test_a_hidden_reader_reads_his_own_name(db, make_worker):

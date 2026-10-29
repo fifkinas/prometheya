@@ -69,7 +69,6 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -81,7 +80,7 @@ from core.errors import DomainError, ValidationError
 from core.logger import logger
 from core.redis_client import redis_client
 from core.serials import SERIAL_RE
-from core.stealth import HIDDEN_NAME, sees_hidden
+from core.stealth import HIDDEN_NAME, NO_MASK, StealthMask, stealth_mask
 from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
@@ -494,52 +493,13 @@ def _iso(value: datetime | None) -> str | None:
     return to_kyiv(value).isoformat() if value is not None else None
 
 
-@dataclass(frozen=True)
-class _Mask:
-    """Who a reader may not read by name: the hidden people's ids and names."""
-
-    ids: frozenset[int] = frozenset()
-    # Longest first, so a name that contains another is replaced whole.
-    names: tuple[str, ...] = ()
-
-    def hides(self, worker_id: int | None) -> bool:
-        return worker_id is not None and worker_id in self.ids
-
-    def scrub(self, value: str) -> str:
-        for name in self.names:
-            value = value.replace(name, HIDDEN_NAME)
-        return value
-
-
-_NO_MASK = _Mask()
-
-
-async def _mask_for(db: AsyncSession, viewer: Worker | None) -> _Mask:
-    """The mask for this reader: nothing above the stealth gate, every hidden card below it.
-
-    `is_(True)`: a legacy NULL is a visible card (invariant 4). The reader is
-    never masked from himself.
-    """
-    if sees_hidden(viewer):
-        return _NO_MASK
-    hidden = (
-        await db.execute(select(Worker.id, Worker.full_name).where(Worker.is_hidden.is_(True)))
-    ).all()
-    own = viewer.id if viewer is not None else None
-    people = [(worker_id, name) for worker_id, name in hidden if worker_id != own]
-    return _Mask(
-        ids=frozenset(worker_id for worker_id, _ in people),
-        names=tuple(sorted({name for _, name in people if name}, key=len, reverse=True)),
-    )
-
-
 def _ordered_reasons(by_reason: dict[str, int]) -> dict[str, int]:
     """The classes, the most first and a tie in the panel's order."""
     return dict(sorted(by_reason.items(), key=lambda item: (-item[1], REASONS.index(item[0]))))
 
 
 async def _people(
-    db: AsyncSession, clauses: list[Any], mask: _Mask = _NO_MASK
+    db: AsyncSession, clauses: list[Any], mask: StealthMask = NO_MASK
 ) -> list[dict[str, Any]]:
     """The totals per person in «посада → прізвище → id» (invariant 28), then the rest.
 
@@ -639,15 +599,12 @@ async def _tables(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _holder(refusal: ScanRefusal, mask: _Mask) -> tuple[int | None, str | None]:
+def _holder(refusal: ScanRefusal, mask: StealthMask) -> tuple[int | None, str | None]:
     """(worker_id, worker_name) of the row as this reader may read them."""
-    if mask.hides(refusal.worker_id):
-        return None, HIDDEN_NAME
-    name = refusal.worker_name
-    return refusal.worker_id, mask.scrub(name) if name is not None else None
+    return mask.person(refusal.worker_id, refusal.worker_name)
 
 
-def _row(refusal: ScanRefusal, label: str | None, mask: _Mask = _NO_MASK) -> dict[str, Any]:
+def _row(refusal: ScanRefusal, label: str | None, mask: StealthMask = NO_MASK) -> dict[str, Any]:
     worker_id, worker_name = _holder(refusal, mask)
     return {
         "id": refusal.id,
@@ -684,7 +641,7 @@ async def _found(
 
 
 async def _rows(
-    db: AsyncSession, clauses: list[Any], limit: int, mask: _Mask
+    db: AsyncSession, clauses: list[Any], limit: int, mask: StealthMask
 ) -> list[dict[str, Any]]:
     return [_row(refusal, label, mask) for refusal, label in await _found(db, clauses, limit)]
 
@@ -708,7 +665,7 @@ async def period(
     """
     check_period(start, end, reason)
     clauses = _filters(start, end, worker_id, workplace_id, reason)
-    mask = await _mask_for(db, viewer)
+    mask = await stealth_mask(db, viewer)
     total = int(
         (
             await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
@@ -759,7 +716,7 @@ async def sheet(
     )
     if total > EXPORT_CAP:
         raise PeriodTooWideError(EXPORT_TOO_MANY.format(cap=f"{EXPORT_CAP:,}".replace(",", " ")))
-    mask = await _mask_for(db, viewer)
+    mask = await stealth_mask(db, viewer)
     headers = ["Час", "Стіл", "Людина", "Номер або текст", "Клас", "Двері", "Що сказала станція"]
     lines = [
         [
@@ -785,7 +742,7 @@ async def unit_rows(
     serial named a pack that existed, and a deleted test pack («КЯ-8») takes
     its refusals' link with it (SET NULL) while the rows stay in the report.
     """
-    mask = await _mask_for(db, viewer)
+    mask = await stealth_mask(db, viewer)
     return [
         _row(refusal, label, mask)
         for refusal, label in (
