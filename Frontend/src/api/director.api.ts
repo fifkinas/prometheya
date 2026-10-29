@@ -191,6 +191,10 @@ export type BatteryLabelLine = z.infer<typeof BatteryLabelLineSchema>;
 export const BatteryConfigSchema = z.object({
     id: z.number(),
     name: z.string(),
+    // «Ж-1e»: whether the name is spelled by the scheme and is what the parts
+    // spell — «За схемою» on the card, otherwise «Не за схемою — дозволено».
+    // Optional for a reply from before the field.
+    by_scheme: z.boolean().optional(),
     norm: z.number(),
     // The welding norm beside the soldering one, and deliberately NOT defaulted
     // to 1: `norm` reads 1 on all twelve live cards because that is what the
@@ -223,7 +227,7 @@ export const BatteryConfigSchema = z.object({
     // of the cell, the cell's code out of the directory, and the revision.
     //
     // **All five are null together or all five are set**, which the schema
-    // cannot state and `ck_battery_configs_article_parts` does. Five nulls is a
+    // cannot state and `ck_battery_configs_parts_together` does. Five nulls is a
     // legal and frequent answer — the card was named by hand, or it names a
     // cell the directory has never heard of — and the panel says so rather than
     // drawing a builder over five empty fields. Such a card prints, counts and
@@ -393,6 +397,28 @@ export type BatteryUsage = z.infer<typeof BatteryUsageSchema>;
  * four round trips on open is the shape that made the print screen slow before
  * the catalogue list was rewritten into two queries.
  */
+/**
+ * How a name prints on the four stickers, before anybody saves it («Ж-1e»).
+ *
+ * Laid out on the server by the label builders themselves, so the note under
+ * the article field and the print cannot disagree: per label kind, how many
+ * lines the name takes on the roll that kind goes to today, and the sentence
+ * that says so. `problem` is the sentence a save would be refused with.
+ */
+export const TitleFitLabelSchema = z.object({
+    kind: z.string(),
+    caption: z.string(),
+    lines: z.number().nullable(),
+    note: z.string(),
+});
+export const TitleFitSchema = z.object({
+    chars: z.number(),
+    by_scheme: z.boolean(),
+    problem: z.string().nullable(),
+    labels: z.array(TitleFitLabelSchema),
+});
+export type TitleFit = z.infer<typeof TitleFitSchema>;
+
 export const BatteryDetailsSchema = z.object({
     components: z.array(BatteryComponentSchema),
     bonuses: z.array(BatteryRoleBonusSchema),
@@ -953,8 +979,17 @@ export type WeightUnit = z.infer<typeof WeightUnitSchema>;
 export interface BatteryConfigPayload {
     // The article, and the whole of the card's identity. The edit route refuses
     // a name that differs from the stored one with `code="article_immutable"`:
-    // a typo is «Перейменувати», a variant is «Нова ревізія».
+    // a typo is «Перейменувати», a variant is «Нова ревізія». Any one line of
+    // text up to 48 characters since «Ж-1e».
     name: string;
+    // The card's own parts, all four or none («Ж-1e»). Sent, they are kept as
+    // given whatever the name says; left out, the server reads them off a name
+    // spelled by the scheme, or keeps what the card already has. The form
+    // factor is never sent: it comes off the cell.
+    cells_series?: number;
+    cells_parallel?: number;
+    cell_code?: string;
+    revision?: number;
     norm: number;
     // «не задана» is a real answer and the only honest default: `norm` reads 1
     // on all twelve live cards because that is what the form shipped with, not
@@ -1935,6 +1970,15 @@ export const directorApi = {
      * that list slow before it was rewritten into two queries. This is the
      * per-card answer, fetched when a modal opens.
      */
+    /** «Ж-1e»: the notes under the article field — how this name prints. */
+    getBatteryTitleFit: async (name: string): Promise<TitleFit> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/batteries/title-fit',
+            { params: { name } },
+        );
+        return validate(TitleFitSchema, res.data, 'director/battery-title-fit');
+    },
+
     getBatteryDetails: async (batteryId: number): Promise<BatteryDetails> => {
         const res = await api.get<{ status: string; data: unknown }>(
             `/api/v1/director/batteries/${batteryId}/details`,

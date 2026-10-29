@@ -23,6 +23,7 @@ import type {
     BatteryRoleBonusInput,
 } from '@/api/director.api';
 import type { BatteryLabelKind } from '@/api/staff.api';
+import type { ArticleParts } from '@/features/control-panel/sections/batteries/article';
 import { kopecksFromInput } from '@/lib/money';
 
 /** What the plant weighs batteries in, and what an empty card starts on. */
@@ -196,6 +197,7 @@ export function buildPayload(
     draft: CardDraft,
     name: string,
     isActive: boolean,
+    parts: ArticleParts | null = null,
 ): BatteryConfigPayload {
     // One unit serves all three weights, so it is cleared only when net, gross
     // and box are all empty — `ck_battery_configs_weight_unit` says the same
@@ -207,6 +209,17 @@ export function buildPayload(
 
     return {
         name,
+        // «Ж-1e»: the card's own parts, kept as given whatever the name says.
+        // The form factor stays behind — it is the cell's, and the server takes
+        // it off the directory.
+        ...(parts
+            ? {
+                  cells_series: parts.cells_series,
+                  cells_parallel: parts.cells_parallel,
+                  cell_code: parts.cell_code,
+                  revision: parts.revision,
+              }
+            : {}),
         // The save button is disabled while this field is empty, so the fallback
         // is unreachable; it is here because a payload may not carry NaN, and
         // `norm` is NOT NULL with a `> 0` CHECK behind it.

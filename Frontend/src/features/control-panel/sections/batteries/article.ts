@@ -22,8 +22,12 @@
  * a director can add to rather than out of formats written into the code.
  * Nothing on the print path may import it.
  *
- * `TITLE_MAX` is the one number here that came from measuring a label rather
- * than from the grammar.
+ * Since «Ж-1e» (the owner, 28.10.2026) the grammar no longer bounds what a
+ * card may be called. A name is any one line of text up to `NAME_MAX`, unique
+ * ignoring case, and the scheme only suggests: `byTheScheme` decides the note
+ * beside the field, never whether the save goes through. How a name fits the
+ * stickers is not counted here at all — the server lays it out with the label
+ * builders themselves (`GET /director/batteries/title-fit`).
  */
 
 import type { BatteryCell, BatteryLabelLine } from '@/api/director.api';
@@ -33,44 +37,37 @@ import type { BatteryCell, BatteryLabelLine } from '@/api/director.api';
  *
  * The two patterns below keep the three letters as a literal instead of
  * interpolating this constant: their text is frozen byte for byte against
- * `core/battery_article.py`, the migration and `ck_battery_configs_article_parts`,
+ * `core/battery_article.py` and the migrations that wrote it into the schema,
  * and a template string would make that comparison a reconstruction. The test
  * asserts the constant and the patterns still say the same thing.
  */
 export const PREFIX = 'PRO';
 
 /**
- * The longest title the 58×40 spec label accepts — measured, not chosen.
+ * The longest name a card may carry — the owner's number (28.10.2026), not a
+ * measurement.
  *
- * That roll is 464 dots wide, the 2 mm the head cannot burn takes 16 dots off
- * each side, and the title prints in internal font D, a 16-dot cell at
- * multiplier 1: 432 / 16 = 27, and 28 raises `LabelOverflowError` on the
- * server. `SPEC_TITLE_MAX` is the same number on the other side, recomputed
- * there from the printer card rather than trusted.
- *
- * The guard is needed for a COMPOSED article and not only for a typed one.
- * Until 05.09.2026 the parts CHECKs bounded a composed name at twenty-seven
- * characters by arithmetic; widening the form factor to three-to-eight
- * characters for the prismatic cards took that away, and the worst case the
- * grammar now allows is «PRO-99S99P-ABCDEFGH-ABCDEFG-99» at thirty. So the
- * builder counts characters beside the article before anybody presses save.
+ * `NAME_MAX` in `core/battery_article.py` and `ck_battery_configs_name_shape`
+ * say the same. Forty-eight is two lines of the spec label's title with room
+ * to spare; a name that takes two lines prints on two (`label_render.title_lines`),
+ * so the length of one line refuses nothing any more. That one-line limit (27
+ * on the 58×40 roll) lives on the server only, where the roll is.
  */
-export const TITLE_MAX = 27;
+export const NAME_MAX = 48;
 
 /**
- * The room the small battery sticker leaves for a name.
+ * The room one line of the small battery sticker and the box label leaves for
+ * a name: 65×20 from x = 40 is 480 dots, thirty font-D cells.
  *
- * Nothing refuses a name at thirty today: the small sticker and the box label
- * are `A` commands at fixed coordinates, so a name too long for them runs off
- * the edge of the paper rather than raising. `TITLE_MAX` is the tighter of the
- * two limits and is the one the card editor enforces; this number is written
- * down so that whoever adds the second check does not measure it again.
+ * Not a limit either since «Ж-1e»: a longer name goes on a second line there
+ * too. Kept because the shared fixture records it and both sides assert it.
  */
 export const SMALL_LABEL_MAX = 30;
 
 /**
- * The grammar, frozen in four places that have to agree byte for byte: here,
- * `core/battery_article.py`, the migration, and `ck_battery_configs_article_parts`.
+ * The grammar, frozen in the places that have to agree byte for byte: here,
+ * `core/battery_article.py` and the migrations that wrote it into the schema.
+ * Since «Ж-1e» it is the scheme a name is offered in, not a rule a name obeys.
  *
  * Group by group:
  *   ([1-9][0-9]?)S    S — series groups, 1..99, never spelled with a leading zero
@@ -240,19 +237,47 @@ export function resolve(name: string): ArticleParts | null {
 }
 
 /**
- * Whether this article can be the title of the 58×40 spec label.
+ * Whether this name is spelled by the scheme — what «За схемою» says.
  *
- * Characters and not dots, which is exact rather than approximate: the head
- * prints the title in internal font D, a fixed-width bitmap face, so one
- * character is one cell and counting them is measuring the roll.
- *
- * It answers the catalogue editor's question — will this article fit — and not
- * the printer's. The server refuses a name it will not print in its own
- * Ukrainian sentence; this is what lets the builder say so first, beside the
- * field, before anything is sent.
+ * `parse`, the strict reader, as on the server: «-001» is legible to `resolve`
+ * and still not the scheme's spelling. A name off the scheme is legal; this
+ * decides which of two notes the card shows and nothing else.
  */
-export function titleFits(name: string): boolean {
-    return name.length <= TITLE_MAX;
+export function byTheScheme(name: string): boolean {
+    return parse(name) !== null;
+}
+
+/**
+ * The name as it is stored: trimmed, every inner run of whitespace one space.
+ *
+ * `normalise_name` on the server, case for case through the shared fixture's
+ * `names` list. The server also refuses a line break rather than joining it;
+ * the field here is a single-line input, which drops a pasted break before
+ * this function sees the text, so that branch has no twin.
+ */
+export function normaliseName(text: string): string {
+    return text.split(/\s+/).filter(Boolean).join(' ');
+}
+
+/**
+ * What is wrong with a normalised name, in the server's own sentence, or null.
+ *
+ * Empty, longer than `NAME_MAX`, or carrying a character nobody can see on a
+ * label. `name_problem` on the server says the same words, so the note beside
+ * the field and the refusal after «Зберегти» cannot disagree. Uniqueness is
+ * not here: it needs the catalogue, and the builder checks it against that.
+ */
+export function nameProblem(name: string): string | null {
+    if (name === '') return 'Введіть артикул батареї';
+    if (name.length > NAME_MAX) {
+        return `Артикул — не довше ${NAME_MAX} символів, а тут ${name.length}. Скоротіть його`;
+    }
+    // Python's `str.isprintable`: control, format and private-use characters,
+    // and any separator but the plain space, are invisible on a sticker.
+    if (/[\p{C}\p{Zl}\p{Zp}]|[^\P{Zs} ]/u.test(name)) {
+        return 'В артикулі є невидимий символ — введіть його заново з клавіатури';
+    }
+    return null;
 }
 
 /**

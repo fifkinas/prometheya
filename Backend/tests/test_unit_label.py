@@ -308,16 +308,28 @@ def test_no_text_sits_on_the_symbol():
             assert beside or below, item
 
 
-def test_an_article_past_the_spec_title_limit_is_left_off_rather_than_run_off_the_edge():
-    longest = "PRO-99S99P-ABCDEFGH-ABCDEFG-99"  # thirty characters, the grammar's worst case
+def test_an_article_past_one_line_goes_on_two_under_the_symbol():
+    """«Ж-1e»: the owner's 32-character article prints, broken at its space."""
+    starlink = "PRO-6S3P-21700-EVE50E-01 (стрлк)"
 
-    items = unit_qr_items(SERIAL, longest, DAY, SPEC, UNIT_QR_NATIVE)
+    items = unit_qr_items(SERIAL, starlink, DAY, SPEC, UNIT_QR_NATIVE)
     texts = [item.text for item in items if isinstance(item, TextItem)]
 
-    assert longest not in texts
-    assert texts == [SERIAL, DAY]
+    assert texts == [SERIAL, DAY, "PRO-6S3P-21700-EVE50E-01", "(стрлк)"]
+    first, second = items[-2], items[-1]
+    assert (first.x, first.mult) == (second.x, second.mult) == (first.x, 1)
+    assert second.y - first.y == 30
     # The roll decides the symbol's size, never the article.
     assert items[0].mul == unit_qr_items(SERIAL, ARTICLE, DAY, SPEC, UNIT_QR_NATIVE)[0].mul
+    _inside(items, SPEC)
+
+
+def test_an_article_two_lines_cannot_hold_is_left_off_rather_than_run_off_the_edge():
+    # 58 x 40 holds 27 a line; 55 characters with no space is past two of them.
+    items = unit_qr_items(SERIAL, "X" * 55, DAY, SPEC, UNIT_QR_NATIVE)
+    texts = [item.text for item in items if isinstance(item, TextItem)]
+
+    assert texts == [SERIAL, DAY]
     _inside(items, SPEC)
 
 

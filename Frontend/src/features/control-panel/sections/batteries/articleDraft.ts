@@ -16,8 +16,10 @@
  */
 
 import {
+    byTheScheme,
     compose,
     nextFreeRevision,
+    normaliseName,
     parse,
     type ArticleParts,
 } from '@/features/control-panel/sections/batteries/article';
@@ -41,9 +43,25 @@ export interface ArticleDraft {
      * the director typed on purpose.
      */
     revisionTouched: boolean;
-    /** «Ввести артикул вручну» — the builder is put away and one field replaces it. */
-    manual: boolean;
-    manualName: string;
+    /**
+     * The article field as typed, read only while `nameTouched`.
+     *
+     * Since «Ж-1e» (the owner, 28.10.2026) the article is any text and the
+     * parts are the card's own fields beside it:
+     * «PRO-6S3P-21700-EVE50E-01 (стрлк)»
+     * is a card whose parts are those of -01. Carried raw, spaces and all, so
+     * the field never jumps under the cursor; `normaliseName` settles it when
+     * it is read.
+     */
+    name: string;
+    /**
+     * Whether the article was typed or follows the parts.
+     *
+     * The same pattern as `revisionTouched`: untouched, the field shows what S,
+     * P, the cell and the revision compose, and keeps up while they change.
+     * «Скласти за схемою» clears it.
+     */
+    nameTouched: boolean;
 }
 
 /** A blank identity: what «Нова батарея» opens on. */
@@ -53,8 +71,8 @@ export const emptyArticleDraft = (): ArticleDraft => ({
     cellCode: '',
     revision: '',
     revisionTouched: false,
-    manual: false,
-    manualName: '',
+    name: '',
+    nameTouched: false,
 });
 
 /** What the draft spells, and what the rest of the card reads off it. */
@@ -72,6 +90,13 @@ export interface DraftArticle {
     parts: ArticleParts | null;
     /** The directory row the parts name, when there is one. */
     cell: BatteryCell | null;
+    /** What the parts compose — what «Скласти за схемою» would write; «» while incomplete. */
+    composed: string;
+    /**
+     * «За схемою»: the name is spelled by the scheme and is what the parts
+     * spell. False is «Не за схемою — дозволено», a note and never a refusal.
+     */
+    byScheme: boolean;
 }
 
 /** Digits only, at most two, never a leading zero — «PRO-06S3P-…» is not one. */
@@ -113,40 +138,55 @@ export function revisionOf(
  * `names` is the catalogue, and it is here for the revision alone: an untouched
  * revision box is an offer, and the offer is «the lowest one this combination
  * has not used».
+ *
+ * The parts are what the four builder fields hold, whatever the name says —
+ * they travel in the payload and the server keeps them as given. Only when the
+ * fields are incomplete does a typed name spelled by the scheme supply them,
+ * which is exactly what `_apply_article` does with a request that carries none.
  */
 export function draftArticle(
     draft: ArticleDraft,
     cells: BatteryCell[],
     names: readonly string[],
 ): DraftArticle {
-    if (draft.manual) {
-        const name = draft.manualName.trim();
-        // `parse` and not `resolve`: this is what will be STORED, and the strict
-        // reader is the one the server links a stored name with. A name ending
-        // «-001» is legible — the paste path in the builder reads it — and is
-        // still not the canonical spelling, so it saves with five NULL parts.
-        const parts = parse(name);
-        const cell = (parts && cells.find((row) => row.code === parts.cell_code)) || null;
-        return { name, parts: cell ? parts : null, cell };
-    }
-
     const cell = cells.find((row) => row.code === draft.cellCode) ?? null;
     const series = Number(draft.series);
     const parallel = Number(draft.parallel);
     const revision = revisionOf(draft, cell, names);
-    if (cell === null || !series || !parallel || revision === null) {
-        return { name: '', parts: null, cell };
+    const parts: ArticleParts | null =
+        cell === null || !series || !parallel || revision === null
+            ? null
+            : {
+                  cells_series: series,
+                  cells_parallel: parallel,
+                  // The form factor is a property of the CELL, snapshotted onto
+                  // the card: nobody types it here, so two cards built on one
+                  // cell cannot disagree about what shape it is.
+                  form_factor: cell.form_factor,
+                  cell_code: cell.code,
+                  revision,
+              };
+    const composed = parts ? compose(parts) : '';
+
+    if (!draft.nameTouched) {
+        return { name: composed, parts, cell, composed, byScheme: composed !== '' };
     }
 
-    const parts: ArticleParts = {
-        cells_series: series,
-        cells_parallel: parallel,
-        // The form factor is a property of the CELL, snapshotted onto the card:
-        // nobody types it here, so two cards built on one cell cannot disagree
-        // about what shape it is.
-        form_factor: cell.form_factor,
-        cell_code: cell.code,
-        revision,
+    const name = normaliseName(draft.name);
+    if (parts !== null) {
+        return { name, parts, cell, composed, byScheme: name === composed };
+    }
+    // `parse` and not `resolve`: this is what will be STORED, and the strict
+    // reader is the one the server links a stored name with. A name ending
+    // «-001» is legible — the builder offers to read it — and is still not the
+    // scheme's spelling, so it saves with five NULL parts.
+    const read = parse(name);
+    const readCell = (read && cells.find((row) => row.code === read.cell_code)) || null;
+    return {
+        name,
+        parts: readCell ? read : null,
+        cell: readCell,
+        composed,
+        byScheme: byTheScheme(name),
     };
-    return { name: compose(parts), parts, cell };
 }

@@ -1,40 +1,38 @@
-"""The battery article: spelled from its parts, and read back into them.
+"""The battery article: free text, with a scheme that only suggests.
 
-An article names one battery card and nothing else. «PRO-6S3P-21700-EVE50E-01»
-is the prefix, six groups in series, three cells in parallel, the form factor of
-the cell, the cell's code out of the `battery_cells` directory, and the
-revision. A director types S, P and a cell; this module spells the name; the
-name is stored in `battery_configs.name` and is never recomputed afterwards.
+An article names one battery card and nothing else. Since «Ж-1e» (the owner,
+28.10.2026) it is ANY text a director types — «PRO-6S3P-21700-EVE50E-01 (стрлк)»
+is the same pack built for a different customer, and the system refusing it was
+the defect: it is to be possible to add it, full stop. What
+the name must be is now four rules and no grammar: one line, no space at either
+end, no run of spaces inside, at most `NAME_MAX` characters — `normalise_name`
+below, `ck_battery_configs_name_shape` in the schema — and unique without regard
+to case (`director_batteries._name_clash`; the schema keeps its exact-match index
+only, because a lower-case twin the plant may already hold could be made unique
+only by rewriting a `name`, which no migration may do).
+
+The scheme `PRO-<S>S<P>P-<form>-<cell>-<rev>` stays, demoted to a suggestion: a
+PARSER (`parse`, `resolve`) that reads a name written that way into its five
+parts, and a COMPOSER (`compose`) behind «Скласти за схемою». The five part
+columns are the card's own fields now. A name that parses prefills them; a name
+that does not keeps whatever parts the director gave, and the two may disagree
+— the card then says «Не за схемою — дозволено» and nothing is refused.
 
 **This is not the article building that was removed on 20.08.2026.** Until then
 the small battery sticker assembled its own title at print time — a format
 string `PRO-{тип}-21700-EVE50E-01` filled from a request field, beside a
-two-branch `if/elif` over «6s3p» and «3s9p» that picked the weight. Every
-battery the plant added after those two therefore printed «Вага: --- кг» under a
-name built from a cell format that might not have been its own, and the
-frontend's matching `BATTERY_TYPES` literal meant such a card could not even be
-selected. Both are gone (`docs/printing.md`, «The small sticker stopped being
-hardcoded»): the sticker reads `name`, `weight` and `weight_unit` off the card.
+two-branch `if/elif` over «6s3p» and «3s9p» that picked the weight. Both are
+gone (`docs/printing.md`, «The small sticker stopped being hardcoded»): the
+sticker reads `name`, `weight` and `weight_unit` off the card.
 
-Three properties keep this module from growing back into that:
-
-- **It belongs to the catalog editor, not to the printer.** Its callers are the
-  battery routes and their service layer; the migration carries a frozen copy of
-  this grammar rather than importing it, the way every data migration here does.
-  Nothing in `services/printer_service.py` or `services/label_render.py` imports
-  it and nothing there may start to — what reaches a roll is the stored column.
+- **It belongs to the catalog editor, not to the printer.** Nothing in
+  `services/printer_service.py` or `services/label_render.py` imports it — what
+  reaches a roll is the stored column, and how a long one fits the roll is
+  `label_render.title_lines`, decided there against the printer's own card.
 - **It spells a name once**, when a card is created or renamed. A label printed
-  a month later is that stored string, so widening the grammar here cannot
-  quietly rename what is already on a pallet.
+  a month later is that stored string.
 - **The parts come out of a directory.** The form factor and the cell code are a
-  row in `battery_cells` that a director can add, not a pair of formats written
-  into the code — which is the exact thing that once made two batteries
-  printable and every later one not.
-
-What lives here: `compose()`, the strict `parse()` carrying the round-trip law,
-the forgiving `resolve()` for a name typed off a shop-floor sheet, and
-`title_fits()` — the one number below that came from measuring a label rather
-than from the grammar. No session, no label formatting, no logging.
+  row in `battery_cells`, not a pair of formats written into the code.
 """
 
 from __future__ import annotations
@@ -42,43 +40,37 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-# «PRO» is the only prefix there is (owner, 05.09.2026), and `compose()` is the
-# only place a name is written, so the three letters live here once. The two
-# patterns below keep them as a literal instead: their text is frozen byte for
-# byte against the migration, the CHECK and the frontend mirror, and an
-# f-string would make that comparison a reconstruction. A test asserts the
-# constant and the patterns still say the same thing — a prefix that disagreed
-# with `ck_battery_configs_article_parts` would refuse every card with a
-# constraint violation instead of a sentence anybody can act on.
+# «PRO» is the scheme's only prefix (owner, 05.09.2026), and `compose()` is the
+# only place a scheme name is spelled, so the three letters live here once. The
+# two patterns below keep them as a literal instead: their text is frozen byte
+# for byte against the migration and the frontend mirror, and an f-string would
+# make that comparison a reconstruction. A test asserts the constant and the
+# patterns still say the same thing.
 ARTICLE_PREFIX = "PRO"
 
-# The longest title `plan_label` will accept for the 58×40 spec label, measured
-# and not chosen: that roll is 464 dots wide, the 2 mm the head cannot burn
-# takes 16 dots off each side, and the title is printed in internal font D — a
-# 16-dot cell at multiplier 1. 432 / 16 = 27, and 28 raises
-# `LabelOverflowError`. `test_the_spec_title_limit_is_what_plan_label_accepts`
-# recomputes it from the printer card rather than trusting this line.
-#
-# A roll is a row in `printers`, and «Принтери та формати» is where a director
-# changes one. If that happens this number stops being the true limit — and the
-# place that says so is the print form, where `plan_label` refuses the label
-# with its own Ukrainian sentence. Nothing prints silently short.
+# The longest name a card may carry (owner, 28.10.2026). Not a label number:
+# the 58 x 40 roll holds 27 characters of font D on one line and 54 on two, the
+# 65 x 20 sticker 30 and 60, so every name this allows prints on every label in
+# two lines at most (`label_render.title_lines`). The same bound is
+# `ck_battery_configs_name_shape` and the panel's «N / 48» counter.
+NAME_MAX = 48
+
+# One line of internal font D at multiplier 1 on the 58 x 40 roll: 464 dots, the
+# 2 mm the head cannot burn off each side, a 16-dot cell — 432 / 16 = 27. Since
+# «Ж-1e» it limits nothing: a longer title prints on two lines. It stays as the
+# measured fact the shared fixture and `test_the_spec_title_limit_is_what_plan_
+# label_accepts` hold the one-line search to, so the day a roll or a cell moves
+# the test names the number that moved with it.
 SPEC_TITLE_MAX = 27
 
-# The small battery sticker and the box label are not searched at all: they are
-# `A` commands at fixed coordinates on the 65 mm roll, both starting their rows
-# at x=40 in the same 16-dot cell. 520 - 40 leaves exactly thirty characters
-# before the name runs off the edge — visibly on the preview and silently on the
-# paper, as `box_label_items` puts it.
-#
-# Nothing in the constructor refuses a name at thirty today, because
-# SPEC_TITLE_MAX is the tighter of the two limits and is the one the card editor
-# enforces. The number is written down here so that whoever adds the second
-# check measures it once instead of deriving it again from a printer card.
+# The same fact for the small battery sticker and the box label: `A` commands at
+# x=40 on the 65 mm roll, 520 - 40 = 480 dots, thirty characters to a line.
 SMALL_LABEL_MAX = 30
 
-# The grammar, frozen in four places that have to agree byte for byte: here, the
-# migration, `ck_battery_configs_article_parts`, and the frontend mirror.
+# The scheme, frozen in three places that have to agree byte for byte: here, the
+# `e8b3d5f2a7c4` migration, and the frontend mirror. It was four until «Ж-1e»
+# dropped `ck_battery_configs_article_parts` — the schema no longer requires a
+# name to be spelled by it.
 # `tests/fixtures/battery_articles.json` is what stops the copies drifting — a
 # shared fixture both implementations run, chosen over a test that compared the
 # migration's regex text with this one, since a migration's regex is frozen by
@@ -221,25 +213,58 @@ def resolve(name: str) -> ArticleParts | None:
     return parts if parse(compose(parts)) == parts else None
 
 
+def by_the_scheme(name: str) -> bool:
+    """Whether this name is spelled by the scheme — what «За схемою» says.
+
+    `parse`, the strict reader: «-001» is legible to `resolve` and still not the
+    scheme's spelling. A name that is not by the scheme is legal (owner,
+    28.10.2026); this only decides which of two notes the card shows.
+    """
+    return parse(name) is not None
+
+
+def normalise_name(text: str) -> str:
+    """The name as it is stored: trimmed, inner whitespace runs collapsed to one space.
+
+    Trimmed rather than refused, the reverse of the rule before «Ж-1e»: a
+    trailing space out of a spreadsheet is not a different battery, and a name
+    may now carry spaces in the middle («… (стрлк)»), so a stray double one is a
+    slip to settle, not a second product. The schema says the same thing
+    (`ck_battery_configs_name_shape`), so a write that skips this function is
+    refused rather than stored unsettled.
+
+    A newline is refused, never collapsed: EZPL is a line protocol and a line
+    break inside a field starts a command (`label_render.ezpl_field`), and a
+    person who pasted two lines meant something this function cannot guess.
+    The sentence is the person's to read, so it is Ukrainian.
+    """
+    if "\n" in text or "\r" in text:
+        raise ValueError("Артикул — один рядок: приберіть перенос рядка")
+    return " ".join(text.split())
+
+
+def name_problem(name: str) -> str | None:
+    """What is wrong with an already normalised name, in the sentence that says so.
+
+    None when the name may be stored. Empty, longer than `NAME_MAX`, or carrying
+    a character nobody can see on a label (a control character, a zero-width
+    mark) — any printable Unicode is fine otherwise: Cyrillic prints, every
+    label goes out as cp1251 through `^XSET,CODEPAGE,16`.
+    """
+    if not name:
+        return "Введіть артикул батареї"
+    if len(name) > NAME_MAX:
+        return f"Артикул — не довше {NAME_MAX} символів, а тут {len(name)}. Скоротіть його"
+    if not name.isprintable():
+        return "В артикулі є невидимий символ — введіть його заново з клавіатури"
+    return None
+
+
 def title_fits(name: str) -> bool:
-    """Whether this article can be the title of the 58×40 spec label.
+    """Whether this name fits ONE line of font D on the 58×40 spec label.
 
-    Characters and not dots, which is exact rather than approximate: the head
-    prints the title in internal font D, a fixed-width bitmap face, so one
-    character is one cell and counting them is measuring the roll — the same
-    multiplication `plan_label` does.
-
-    The guard is needed for a COMPOSED article too, not only for a typed one.
-    Until the form factor widened, the parts CHECKs bounded a composed name at
-    twenty-seven characters by arithmetic; they no longer do, and the worst case
-    the grammar now allows is PRO-99S99P-ABCDEFGH-ABCDEFG-99, thirty characters.
-    So the constructor calls this on every path that writes a name, and the
-    builder shows the count beside the article before anybody presses save.
-
-    It answers the catalog editor's question — will this article fit — and not
-    the printer's. A manually typed name is free text, and `to_cp1251` turns
-    «₴» into «грн», three cells where the string has one; `plan_label` still
-    refuses such a label at submit time in its own words. This module never
-    reaches the print path, and must not start here.
+    Since «Ж-1e» a longer name is not refused anywhere — it prints on two lines
+    (`label_render.title_lines`). This is kept for the shared fixture, which
+    still records the one-line fact per composed case.
     """
     return len(name) <= SPEC_TITLE_MAX

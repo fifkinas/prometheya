@@ -30,7 +30,7 @@ const SUGGESTED_LINES: BatteryLabelLine[] = [
 
 /**
  * How many rows the 58×40 spec label holds — arithmetic off the roll, not a
- * guess, and the same measurement `TITLE_MAX = 27` came from.
+ * guess, and the same measurement the server's one-line title limit (27) came from.
  *
  * `plan_label` shrinks the type until the block fits, so the ceiling is the
  * smallest step it will try. At multiplier 1 the roll is 40 mm × 8 dots less
@@ -39,6 +39,10 @@ const SUGGESTED_LINES: BatteryLabelLine[] = [
  * and 246 / 30 = 8 rows with 6 dots to spare. The ninth raises
  * `LabelOverflowError` on the server, which is a refusal after the fact — so
  * the counter says so beside the rows while they are still being typed.
+ *
+ * Under a name that takes two lines («Ж-1e», 28.10.2026) the title costs one
+ * row more and seven fit; the card's own note under the article field
+ * (`TitleFitNotes`) says which, in the server's count.
  */
 const LINES_FIT = 8;
 

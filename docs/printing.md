@@ -125,9 +125,9 @@ That search is settled by **width**: on the 58 mm roll the extended label's long
 to its end rather than a chosen number, and it is a constant: at multiplier 1 the roll leaves 288
 dots between its margins, the title reserves 30 with 12 of air under it, and every row costs 30,
 so 246 / 30 = 8 with six dots to spare. The title's own length does not move it -- a one-character
-name and the longest article the grammar allows (`PRO-99S99P-ABCDEFGH-ABCDEFG-99`, 27 characters,
-the `SPEC_TITLE_MAX` ceiling) both stop at eight -- because the title fits on one line either way
-and the width search settles the size before the height search runs. The ninth row raises
+name and a 27-character one (`SPEC_TITLE_MAX`, one line of the roll) both stop at eight --
+because the title fits on one line either way and the width search settles the size before the
+height search runs. A name on two lines (below, «Ж-1e») costs one row: seven fit under it. The ninth row raises
 `LabelOverflowError`, which is a refusal after the card has been filled in, so the card editor
 counts the rows that will actually print (a row with an empty caption or an empty value is dropped
 by `rows_from_pairs` and does not count) and says «Друкуються N рядків, вміщується 8» while
@@ -165,7 +165,20 @@ Two of the four labels are laid out by a search and two are not. `plan_label` me
 
 **Font `G` is skipped, deliberately.** Its cell is the reconstruction described above; the worker badges the plant prints every morning are `G`, and a guard built on a number nobody measured would start refusing real work. `test_label_render.py` pins that so the exemption is not «fixed» later.
 
-A card's name cannot overflow the roll it belongs on: `SPEC_TITLE_MAX` caps it at 27 characters and 40 + 27 × 16 = 472 dots fits the 65 mm roll. So on a correctly pointed machine the guard never fires, and when it does it is saying the kind is on the wrong printer.
+A card's name longer than one line of the 65 mm roll (30 characters from x = 40) goes on two lines since «Ж-1e» (the section below), so on a correctly pointed machine the guard fires only for a name two lines cannot hold — and otherwise it is saying the kind is on the wrong printer.
+
+### A name longer than one line («Ж-1e», 28.10.2026)
+
+Since «Ж-1e» a card's name is any one line of text up to 48 characters (`core/battery_article.NAME_MAX`, `ck_battery_configs_name_shape`), and the owner's rule for the stickers is that the title fits rather than being refused: «PRO-6S3P-21700-EVE50E-01 (стрлк)» is 32 characters, five more than one line of the 58 × 40 roll holds.
+
+**The graphic path is two lines of font `D`, not a smaller face.** A face smaller than `D` at multiplier 1 on these heads is a picture — a `GW` bitmap — and `GW` drew on none of the plant's three Godex machines (the verdict of 10.10.2026 above). Two `A` commands in the font every sticker already prints in are the one primitive proven on the floor. `label_render.title_lines(text, chars)` decides the split: one line if it fits; otherwise the break at the last space that leaves both halves within a line; otherwise a hard cut at the line width; `None` when even two lines cannot hold it.
+
+- **Spec 58 × 40** (`plan_label`). The one-line search runs first, unchanged, so a title of up to 27 characters produces the same bytes it always did — `tests/test_label_titles.py` pins fifteen jobs by hash, taken from the code at `c236e59f`. Only when that search fails and the title is longer than a line does it split; the second line (`LabelPlan.title_cont`) sits one title step (30 dots at multiplier 1) under the first and costs one row: seven rows fit under a two-line title, eight under one. Past two lines it raises `LabelOverflowError` naming the title («… не вміщається на наклейку 58×40 мм навіть у два рядки …»).
+- **Unit QR** (`unit_qr_items`). The article wraps at the room beside or under the symbol; when the second line does not fit the roll's height the article is left off, as before — the serial identifies the pack.
+- **Small battery sticker and box label, 65 × 20** (`battery_small_items`, `box_items`). Up to 30 characters the rows keep their literal GoLabel positions. A longer name takes rows at y 8 / 38 and pushes the weight or count to 72 and the date to 106 (without a middle row: 20 / 50 / 100); 61 characters with no space is past two lines and `assert_items_fit` refuses it before the queue.
+- **Saved layouts** (`fill_layout`). A title field («Артикул», «Назва») wraps at the room to the right edge of the roll the job prints on; the second line goes one step under the first, and if a field below is in the way the job is refused with «Назва друкується у два рядки, а другому рядку «…» на макеті немає місця …». `validate_layout` no longer refuses a title field by its character count — it measures it at the room the line has and warns, in the editor, when there is no room for a second line under it.
+
+**What the card editor is told** comes from the same builders: `GET /director/batteries/title-fit?name=` (`printer_service.title_fit_report`) lays the name out for each of the four kinds on the roll that kind goes to today, including a saved layout, and answers per label «Характеристики 58×40: 2 рядки, рядків характеристик уміщається 7» or the overflow sentence. A roll change in «Принтери та формати» moves the note without a deploy.
 
 ### What is left of the bitmap
 
@@ -430,7 +443,7 @@ The bitmap route only ships if `GW` prints on that machine at all — the 21.08.
 - **compact** exists because twenty millimetres of height holds a symbol or three lines of text, not both.
 - **tight** («М-14», 19.09.2026 — the owner chose the badge roll for the unit label) is reached **only when compact is impossible**, so it cannot move a byte on the two bigger rolls. It carries **the symbol and nothing else** («М-16», the same evening: «давай печатать только QR-код; потом, если что, выведем»). Dropping the digits buys the symbol no size: the usable height is 128 dots, and a multiplier-6 symbol is 126 dots of ink plus 24 of quiet zone against 17 of spare — so the quiet zone is kept and the symbol stays 13.1 mm, above the 0.5 mm module floor a handheld wedge scanner reads. **The cost, stated:** a scuffed or torn code carries no digits to type into «Ввести серійний номер вручну», so the serial is then found in the run that made it, not on the pack (see below) — where, since «П-1» (20.09.2026), every serial of the run also carries its own state: not yet scanned, scanned at assembly, or thrown away.
 
-Four modules of quiet zone are kept on every side — on the tight layout that is what caps the symbol, on the other two it is what keeps text off the code. The article line is guarded by `title_fits` (27 characters, the spec roll's width in font D) and by the width of the roll actually in use, and a longer one is left off rather than run off the edge — the serial is what identifies the pack, the article is a courtesy. A roll too small even for the tight layout at 0.5 mm modules — under about **26.5 × 14.5 mm** — is refused with `plan_label`'s own sentence.
+Four modules of quiet zone are kept on every side — on the tight layout that is what caps the symbol, on the other two it is what keeps text off the code. The article line wraps to a second line at the width of the roll actually in use («Ж-1e», `title_lines`), and one that two lines cannot hold is left off rather than run off the edge — the serial is what identifies the pack, the article is a courtesy. A roll too small even for the tight layout at 0.5 mm modules — under about **26.5 × 14.5 mm** — is refused with `plan_label`'s own sentence.
 
 `services/unit_labels.queue_unit_labels` puts one job per serial on the ordinary queue as `{"label_kind": "unit_qr", "ezpl": …}` — rendered at submit time under `asyncio.to_thread`, like the big labels — and the dispatcher routes it by kind. Before anything is queued it refuses a switched-off printer and a missing device node in the sentences `queue_test_print` already uses, because a station PC listens on no websocket and a job failing in the drain task would fail where nobody at the assembly table can see it. A reprint is the same call with one serial; it never mints.
 
@@ -778,9 +791,11 @@ size search over rows, not a set of fields.
   and `ezpl_items` / `render_items` take that list — the bytes and the picture
   stay one description.
 - **The fields and their widest values.** `unit_qr`: the QR (exactly one,
-  required), the serial (10), the date (`DD.MM.YYYY`, 10), the article (27,
-  `SPEC_TITLE_MAX` — an article the card could not hold is left off, as the
-  builder leaves it off). `battery_small`: the name (27), the weight («Вага:
+  required), the serial (10), the date (`DD.MM.YYYY`, 10), the article (one
+  line of up to 27; a longer one takes a second line under it, and one with
+  no room for the second is left off, as the builder leaves it off).
+  `battery_small`: the name (as the article: two lines when it is longer
+  than the room to the right edge), the weight («Вага:
   {number} {unit}», measured at 27: four whole digits, three decimals, a
   twelve-character unit; dropped when the card has none), the date («Дата
   виробництва: MM.YYYY», 25). `box`: the name, «Кількість: {n}» (16, `n` ≤
@@ -800,8 +815,12 @@ size search over rows, not a set of fields.
 the save; the first failure is one sentence):
 
 - every field measured at its widest value inside the printable area (2 mm on
-  every side) — «Рядок «Артикул» (до 27 символів) не вміщається на рулоні
-  58 × 40: входить 25 символів. Посуньте його ліворуч або зменшіть розмір.»;
+  every side) — «Рядок «Дата» (до 10 символів) не вміщається на рулоні …
+  Посуньте його ліворуч або зменшіть розмір.»; a title field («Артикул»,
+  «Назва») is measured at the room its line has, not at 27 — a longer name is a
+  second line, not a refusal («Ж-1e») — and the editor warns when no second
+  line fits under it: ««Назва»: до N символів — 1 рядок. Довша назва
+  друкується у два рядки, а під цим полем другому рядку місця немає …»;
 - the QR's ink inside the printable area, and no text inside its quiet zone
   (four modules) — «Рядок «Серійний номер» заходить у тиху зону QR-коду —
   відсуньте його на 4 мм від коду.»; when the roll leaves no side of the

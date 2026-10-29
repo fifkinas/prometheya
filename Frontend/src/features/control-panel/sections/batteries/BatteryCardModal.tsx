@@ -29,11 +29,11 @@ import ArticleBuilder, {
 import BonusesEditor from '@/features/control-panel/sections/batteries/BonusesEditor';
 import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
 import RenameBatteryModal from '@/features/control-panel/sections/batteries/RenameBatteryModal';
+import TitleFitNotes from '@/features/control-panel/sections/batteries/TitleFitNotes';
 import {
     derivedLines,
+    nameProblem,
     parse,
-    titleFits,
-    TITLE_MAX,
     type ArticleParts,
 } from '@/features/control-panel/sections/batteries/article';
 import {
@@ -316,11 +316,17 @@ export default function BatteryCardModal({
     const bonusesChanged = bonusDraft !== null && !sameBonuses(bonusInputs, serverBonuses);
 
     const editing = card !== null || savedId !== null;
-    const tooLong = article.name !== '' && !titleFits(article.name);
+    // The name rule («Ж-1e»): one line, at most 48. Not a label count — how
+    // the name lies on the stickers is `TitleFitNotes`, and it refuses nothing.
+    const problem = article.name === '' ? null : nameProblem(article.name);
     // Only while the builder is on screen. Once the card exists the article it
     // spells IS that card, and matching it against the catalogue would find the
-    // row that was just written and refuse every further save.
-    const clash = !editing && built.name ? batteries.find((b) => b.name === built.name) : undefined;
+    // row that was just written and refuse every further save. Ignoring case,
+    // as the server compares.
+    const clash =
+        !editing && built.name
+            ? batteries.find((b) => b.name.toLowerCase() === built.name.toLowerCase())
+            : undefined;
     const normValue = parseCount(draft.norm);
 
     /** Reopen a fold the server refused the contents of. */
@@ -336,7 +342,15 @@ export default function BatteryCardModal({
 
     const saveMutation = useMutation({
         mutationFn: async (isActive: boolean): Promise<SaveOutcome> => {
-            const payload = buildPayload(draft, article.name, isActive);
+            // The parts travel only from the builder: an existing card's
+            // are changed by nothing on this form, and a request without
+            // them keeps what the card has.
+            const payload = buildPayload(
+                draft,
+                article.name,
+                isActive,
+                card ? null : article.parts,
+            );
             let id = cardId;
             if (id === null) {
                 const created = await directorApi.createBattery(payload);
@@ -445,7 +459,7 @@ export default function BatteryCardModal({
 
     /** «Зберегти» and «В архів» — one payload, one boolean between them. */
     const attemptSave = (isActive: boolean) => {
-        if (tooLong) {
+        if (problem !== null) {
             articleFieldRef.current?.focus();
             return;
         }
@@ -465,8 +479,8 @@ export default function BatteryCardModal({
                 // revision this identity has not used, which is the whole
                 // reason «Нова ревізія» is one press.
                 revisionTouched: false,
-                manual: false,
-                manualName: '',
+                name: '',
+                nameTouched: false,
             },
             card: { ...draft, label_lines: draft.label_lines.map((line) => ({ ...line })) },
             components: componentRows.map((row) => ({ ...row })),
@@ -511,15 +525,14 @@ export default function BatteryCardModal({
             return parts !== null && cells.some((cell) => cell.code === parts.cell_code);
         })();
 
-    // A stored article longer than the roll takes cannot be saved at all — the
-    // payload's own `max_length` refuses it — and the block above says so and
-    // names «Перейменувати». In the builder the same length is not a block: the
-    // press focuses the field, which is where the count already says «29 з 27».
+    // A stored name the rule refuses cannot be saved at all, and the block
+    // above names «Перейменувати». In the builder the same refusal is not a
+    // block: the press focuses the field, where the sentence already stands.
     const blocked =
         article.name.trim() === '' ||
         normValue === null ||
         clash !== undefined ||
-        (editing && tooLong);
+        (editing && problem !== null);
 
     return (
         <>
@@ -600,17 +613,22 @@ export default function BatteryCardModal({
                                     <ArticlePartsBadges parts={article.parts} />
                                 ) : (
                                     <span className="text-sm text-warning">
-                                        Артикул введено вручну
+                                        Частини не задано
                                         {reparsable &&
-                                            ' — наступне збереження розбере його на частини'}
+                                            ' — наступне збереження розбере артикул на частини'}
                                     </span>
                                 )}
-                                {tooLong && (
-                                    <span className="text-sm font-semibold text-danger">
-                                        {article.name.length} з {TITLE_MAX} — не вміститься на
-                                        велику наклейку 58×40. Сервер відхилить збереження; виправте
-                                        через «Перейменувати»
+                                {card?.by_scheme === false && (
+                                    <span className="text-sm text-ink-muted">
+                                        Не за схемою — дозволено
                                     </span>
+                                )}
+                                {problem ? (
+                                    <span className="text-sm font-semibold text-danger">
+                                        {problem}. Виправте через «Перейменувати»
+                                    </span>
+                                ) : (
+                                    <TitleFitNotes name={article.name} />
                                 )}
                                 {details?.renames.map((rename) => (
                                     <span

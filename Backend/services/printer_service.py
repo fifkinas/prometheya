@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.battery_article import SMALL_LABEL_MAX
 from core.boxes import BoxRun, box_runs, total_labels
 from core.crud import create_print_log, create_trainee_print_log
 from core.logger import logger
@@ -69,6 +70,7 @@ from services.label_render import (
     render_items,
     render_label,
     rows_from_pairs,
+    title_lines,
     unit_qr_items,
 )
 
@@ -442,11 +444,44 @@ def battery_small_items(
     unit_value = ezpl_field(unit or "") or "кг"
     date_line = f"Дата виробництва: {ezpl_field(date_str)}"
 
+    name_lines = title_lines(full_text, SMALL_LABEL_MAX) or (full_text,)
+    if len(name_lines) == 2:
+        return _two_line_name(
+            name_lines, [f"Вага: {weight_value} {unit_value}"] if weight_value else [], date_line
+        )
     if weight_value:
         rows = [(20, full_text), (60, f"Вага: {weight_value} {unit_value}"), (100, date_line)]
     else:
         rows = [(30, full_text), (85, date_line)]
-    return [TextItem("D", 40, y, 1, text) for y, text in rows]
+    return [
+        TextItem("D", 40, y, 1, text, role="title" if index == 0 else "")
+        for index, (y, text) in enumerate(rows)
+    ]
+
+
+def _two_line_name(
+    name_lines: tuple[str, ...], middle: list[str], date_line: str
+) -> list[TextItem]:
+    """A 65 x 20 sticker whose name takes two lines («Ж-1e»).
+
+    Only a name longer than the 30 characters one line holds from x=40 gets
+    here, so every sticker the plant has printed keeps its literal positions.
+    The two name lines are one title line step apart (30 dots, the step
+    `label_render` and a saved layout put a second line at), and the rows
+    under them keep the 10-dot air the three-row sticker has; four rows end at
+    130, where the three-row layout's last glyph ends too.
+    """
+    first, cont = name_lines
+    if middle:
+        placed = [
+            (8, first, "title"),
+            (38, cont, "title-cont"),
+            (72, middle[0], ""),
+            (106, date_line, ""),
+        ]
+    else:
+        placed = [(20, first, "title"), (50, cont, "title-cont"), (100, date_line, "")]
+    return [TextItem("D", 40, y, 1, text, role=role) for y, text, role in placed]
 
 
 def battery_small_label(
@@ -1521,20 +1556,28 @@ def box_items(name: str, units: int, date_str: str) -> list[TextItem]:
     The rows sit at 40-dot intervals — 5 mm, the same step as in the template —
     so nothing is searched and nothing is scaled. The widest line is the fixed
     «Дата виробництва: 08.2026», 25 characters of a 16-dot cell from x=40: 440
-    of the 520 the roll has. That leaves the model name 30 characters, and a
-    longer one runs off the edge the way it does on the small battery sticker,
-    visibly on the preview and silently on the paper.
+    of the 520 the roll has. That leaves the model name 30 characters on one
+    line; since «Ж-1e» a longer one goes on two (`_two_line_name`, the small
+    sticker's own), and only a name two lines cannot hold is refused.
 
     `ezpl_field` on the name and the date for the reason it is used next door:
     a model name is a card field, nothing stops one being typed «Тягова™», and
     an encoder that raises inside the print worker takes the whole run with it.
     """
+    full_text = ezpl_field(name)
+    date_line = f"Дата виробництва: {ezpl_field(date_str)}"
+    name_lines = title_lines(full_text, SMALL_LABEL_MAX) or (full_text,)
+    if len(name_lines) == 2:
+        return _two_line_name(name_lines, [f"Кількість: {units}"], date_line)
     rows = [
-        (20, ezpl_field(name)),
+        (20, full_text),
         (60, f"Кількість: {units}"),
-        (100, f"Дата виробництва: {ezpl_field(date_str)}"),
+        (100, date_line),
     ]
-    return [TextItem("D", 40, y, 1, text) for y, text in rows]
+    return [
+        TextItem("D", 40, y, 1, text, role="title" if index == 0 else "")
+        for index, (y, text) in enumerate(rows)
+    ]
 
 
 def box_label(name: str, units: int, date_str: str, printer: PrinterRecord) -> list[LabelItem]:
@@ -1545,6 +1588,103 @@ def box_label(name: str, units: int, date_str: str, printer: PrinterRecord) -> l
         {"name": name, "units": units, "date": date_str},
         lambda: box_items(name, units, date_str),
     )
+
+
+# ==========================================
+# HOW A NAME PRINTS («Ж-1e»)
+# ==========================================
+# The four stickers a card's name lands on, in the order the card editor lists
+# them, with the label kind each one is routed by.
+TITLE_FIT_KINDS = (
+    ("battery_spec", "Характеристики"),
+    (UNIT_QR_KIND, "Етикетка виробу"),
+    (BATTERY_SMALL_KIND, "Батарея (мала)"),
+    (BOX_KIND, "Коробка"),
+)
+# What the spec label's rows are counted with: a «підпис: значення» as short as
+# a real one gets, so the count is of rows and never of a long value.
+_PROBE_ROW = LabelRow("Ємність", "5")
+_PROBE_ROWS_MAX = 16
+
+
+def _title_lines_in(items: Sequence[LabelItem]) -> int:
+    """How many lines the name took on a built label: 0, 1 or 2."""
+    return sum(1 for item in items if isinstance(item, TextItem) and item.role)
+
+
+def _spec_rows_fit(name: str, printer: PrinterRecord) -> int:
+    """How many characteristic rows fit under this name on the spec roll."""
+    fits = 0
+    for count in range(1, _PROBE_ROWS_MAX + 1):
+        try:
+            plan_label(name, [_PROBE_ROW] * count, printer)
+        except LabelOverflowError:
+            break
+        fits = count
+    return fits
+
+
+def title_fit_report(name: str) -> dict:
+    """How this name prints on each of the four stickers, computed by the builders themselves.
+
+    Every note is the label actually being laid out for the roll in the
+    machine its kind goes to today — the saved layout where there is one — so
+    the card editor never shows a count of its own that the print could
+    contradict. «1 рядок» is the label as it always was; «2 рядки» is the
+    «Ж-1e» second line; anything else is the sentence the print would refuse
+    with, said before anybody saves.
+    """
+    labels: list[dict[str, object]] = []
+    for kind, caption in TITLE_FIT_KINDS:
+        printer = printer_for_kind(kind)
+        roll = f"{printer.width_mm}×{printer.height_mm}"
+        rows: int | None = None
+        try:
+            if kind == "battery_spec":
+                plan = plan_label(name, [], printer)
+                lines = 2 if plan.title_cont else 1
+                rows = _spec_rows_fit(name, printer)
+            elif kind == UNIT_QR_KIND:
+                lines = _title_lines_in(
+                    unit_qr_items("0000000000", name, "00.00.0000", printer, UNIT_QR_NATIVE)
+                )
+            elif kind == BATTERY_SMALL_KIND:
+                items = battery_small_label(name, "1,95", "08.2026", "кг", printer)
+                assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
+                lines = _title_lines_in(items)
+            else:
+                items = box_label(name, 9, "08.2026", printer)
+                assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
+                lines = _title_lines_in(items)
+        except LabelOverflowError as exc:
+            labels.append(
+                {
+                    "kind": kind,
+                    "caption": caption,
+                    "roll": roll,
+                    "lines": None,
+                    "rows": None,
+                    "note": str(exc),
+                }
+            )
+            continue
+        if lines == 0:
+            note = f"{caption} {roll}: артикул не друкується — на цьому рулоні йому немає місця"
+        else:
+            note = f"{caption} {roll}: {'1 рядок' if lines == 1 else '2 рядки'}"
+            if rows is not None:
+                note += f", рядків характеристик уміщається {rows}"
+        labels.append(
+            {
+                "kind": kind,
+                "caption": caption,
+                "roll": roll,
+                "lines": lines,
+                "rows": rows,
+                "note": note,
+            }
+        )
+    return {"chars": len(name), "labels": labels}
 
 
 def _build_label_job(

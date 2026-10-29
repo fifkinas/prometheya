@@ -178,7 +178,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/kiosk_service.py` — the shared tablet password: read it, change it, reset it — `change_kiosk_password`, `reset_kiosk_password`
 - `Backend/services/label_layout_admin.py` — «П-9»: «Макети наклейок» — the versions of a layout listed, previewed, saved, restored and test-printed; since «П-9b» the plant's rolls for a layout made ahead and the layouts a printer card's save names — `list_layouts`, `layout_detail`, `save_layout`, `restore_layout`, `test_print_layout`, `plant_rolls`, `layouts_on_roll`
 - `Backend/services/label_layouts.py` — pure «П-9»: a label as a template of fields, the rules of the roll at the widest value, and the seam the print paths go through — `clean_items`, `validate_layout`, `fill_layout`, `items_for`
-- `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `ezpl_items`, `render_items`
+- `Backend/services/label_render.py` — a label as printer commands, and the same label as a picture — `plan_label`, `title_lines`, `ezpl_items`, `render_items`
 - `Backend/services/merge_settings.py` — the rule a disputed day is settled by, as a row a director may edit — `load_rule`, `set_rule`
 - `Backend/services/model_jobs.py` — «Р-25»: a model export up to 500 MB streamed to the spool, checked by its JSON alone, queued, then confirmed onto the card or discarded — `receive_upload`, `pending_state`, `confirm`, `discard`, `worker_check`
 - `Backend/services/model_worker.py` — «Р-25»: the second process on the backend image that claims a queued model, runs the seven passes, validates the result and tells the uploader — `claim_next`, `process`, `requeue_orphans`, `sweep_spool`, `run_forever`
@@ -256,7 +256,7 @@ Most of this folder is pure by design: no database and no input or output, so
 it can be tested as arithmetic and called from anywhere without a session.
 
 - `Backend/core/backup_crypto.py` — pure: authenticated encryption for the nightly dump
-- `Backend/core/battery_article.py` — pure: composing and parsing an article name — `compose`, `parse`, `title_fits`
+- `Backend/core/battery_article.py` — pure: composing and parsing an article name, and the name rule — `compose`, `parse`, `normalise_name`, `name_problem`, `by_the_scheme`
 - `Backend/core/battery_layers.py` — pure: which layer each mesh node belongs to (exact name → family word → «Інше», «Ж-2c») — `classify`, `family_layer`
 - `Backend/core/badges.py` — pure: the badge's code — twenty-five random digits, reading a scan, the stored hash — `new_badge_code`, `badge_code_from_scan`, `badge_hash`
 - `Backend/core/boxes.py` — pure: splitting an order into box-label runs

@@ -6,15 +6,17 @@ import { describe, expect, it } from 'vitest';
 import {
     ARTICLE,
     ARTICLE_ANY_REVISION,
+    NAME_MAX,
     PREFIX,
     SMALL_LABEL_MAX,
-    TITLE_MAX,
+    byTheScheme,
     compose,
     derivedLines,
+    nameProblem,
     nextFreeRevision,
+    normaliseName,
     parse,
     resolve,
-    titleFits,
     type ArticleIdentity,
     type ArticleParts,
     type CellElectrical,
@@ -52,9 +54,19 @@ interface ReadCase {
     parts: ArticleParts | null;
 }
 
+interface NameCase {
+    reason: string;
+    typed: string;
+    name: string;
+    refused: boolean;
+    by_scheme: boolean;
+    parts: ArticleParts | null;
+}
+
 interface Fixture {
     constants: {
         article_prefix: string;
+        name_max: number;
         spec_title_max: number;
         small_label_max: number;
         article_pattern: string;
@@ -63,6 +75,7 @@ interface Fixture {
     compose: ComposeCase[];
     parse: ReadCase[];
     resolve: ReadCase[];
+    names: NameCase[];
 }
 
 const CASES = JSON.parse(readFileSync(FIXTURE, 'utf-8')) as Fixture;
@@ -78,7 +91,9 @@ describe('the shared fixture', () => {
         // checked before its contents are trusted. The same guard, with the same
         // numbers, is the first test on the Python side.
         expect(CASES.constants.article_prefix).toBe(PREFIX);
-        expect(CASES.constants.spec_title_max).toBe(TITLE_MAX);
+        // `spec_title_max` is the server's alone since «Ж-1e»: nothing here
+        // counts a label line any more.
+        expect(CASES.constants.name_max).toBe(NAME_MAX);
         expect(CASES.constants.small_label_max).toBe(SMALL_LABEL_MAX);
         expect(CASES.constants.article_pattern).toBe(ARTICLE.source);
         expect(CASES.constants.article_any_revision_pattern).toBe(ARTICLE_ANY_REVISION.source);
@@ -94,6 +109,8 @@ describe('the shared fixture', () => {
         expect(CASES.resolve.filter((entry) => entry.parts === null).length).toBeGreaterThanOrEqual(
             5,
         );
+        expect(CASES.names.length).toBeGreaterThanOrEqual(4);
+        expect(CASES.names.some((entry) => entry.refused)).toBe(true);
     });
 });
 
@@ -103,15 +120,27 @@ describe('compose', () => {
             expect(compose(entry.parts)).toBe(entry.name);
         });
     }
+});
 
-    for (const entry of CASES.compose) {
-        it(`lets the fixture decide whether the title fits — ${entry.reason}`, () => {
-            // `titleFits` guards a composed article and not only a typed one, so
-            // the fixture carries the answer for every composed name and both
-            // implementations own it.
-            expect(titleFits(entry.name)).toBe(entry.title_fits);
+describe('a typed name', () => {
+    // «Ж-1e»: the article is any text, and these four answers are what the
+    // builder shows while somebody types — the same four the server gives.
+    for (const entry of CASES.names) {
+        it(`is stored, refused and read as the fixture says — ${entry.reason}`, () => {
+            const name = normaliseName(entry.typed);
+            expect(name).toBe(entry.name);
+            expect(nameProblem(name) !== null).toBe(entry.refused);
+            expect(byTheScheme(name)).toBe(entry.by_scheme);
+            expect(parse(name)).toEqual(entry.parts);
         });
     }
+
+    it('refuses an invisible character in the words the server uses', () => {
+        expect(nameProblem('PRO-6S3P\u200b-21700')).toBe(
+            'В артикулі є невидимий символ — введіть його заново з клавіатури',
+        );
+        expect(nameProblem('PRO-6S3P-21700-EVE50E-01 (стрлк)')).toBeNull();
+    });
 });
 
 describe('parse', () => {

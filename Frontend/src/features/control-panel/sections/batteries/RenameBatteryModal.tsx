@@ -7,9 +7,16 @@ import {
     type BatteryConfig,
     type BatteryUsage,
 } from '@/api/director.api';
-import { Button, Input, Modal, useToast } from '@/components/ui';
-import { resolve, titleFits, TITLE_MAX } from '@/features/control-panel/sections/batteries/article';
+import { Badge, Button, Input, Modal, useToast } from '@/components/ui';
+import {
+    NAME_MAX,
+    byTheScheme,
+    nameProblem,
+    normaliseName,
+    parse,
+} from '@/features/control-panel/sections/batteries/article';
 import { pad2 } from '@/features/control-panel/sections/batteries/articleDraft';
+import TitleFitNotes from '@/features/control-panel/sections/batteries/TitleFitNotes';
 import { plural } from '@/lib/plural';
 
 interface RenameBatteryModalProps {
@@ -51,10 +58,13 @@ export default function RenameBatteryModal({
     const shifts = usage?.work_log_shifts ?? 0;
     const needsRetype = shifts > 0;
 
-    const trimmed = newName.trim();
-    const parts = resolve(trimmed);
+    // What the server will store: trimmed, inner runs of spaces made one
+    // («Ж-1e» — a name may carry spaces now, «… (стрлк)»).
+    const trimmed = normaliseName(newName);
+    // `parse`, the reader the server prefills the parts with on a rename.
+    const parts = parse(trimmed);
     const knownCell = parts ? cells.some((cell) => cell.code === parts.cell_code) : false;
-    const tooLong = trimmed !== '' && !titleFits(trimmed);
+    const problem = trimmed === '' ? null : nameProblem(trimmed);
 
     const rename = useMutation({
         mutationFn: () =>
@@ -69,8 +79,8 @@ export default function RenameBatteryModal({
             onRenamed(res.data.new_name);
         },
         // The server's own sentence: it is the one that knows whether the clash
-        // was with another card, whether the retype matched, and whether the new
-        // article fits the roll.
+        // was with another card (ignoring case, it names that card) and whether
+        // the retype matched.
         onError: (error: Error) => toast.error(error.message || 'Не вдалося перейменувати', 6000),
     });
 
@@ -78,7 +88,7 @@ export default function RenameBatteryModal({
         usage !== null &&
         trimmed !== '' &&
         trimmed !== battery.name &&
-        !tooLong &&
+        problem === null &&
         (!needsRetype || confirmName.trim() === battery.name);
 
     return (
@@ -109,23 +119,39 @@ export default function RenameBatteryModal({
                     <Input
                         label="Новий артикул"
                         value={newName}
-                        maxLength={40}
                         autoFocus
-                        // An article is one token: the server refuses a padded
-                        // name rather than trimming it, so a space never gets in.
-                        onChange={(e) => setNewName(e.target.value.replace(/\s/g, ''))}
+                        // Spaces kept as typed and settled on the way out, as
+                        // the server settles them: «… (стрлк)» needs the one
+                        // in the middle.
+                        onChange={(e) => setNewName(e.target.value)}
+                        hint="Будь-який текст в один рядок; схема PRO-6S3P-21700-EVE50E-01 — лише підказка"
                     />
                     {trimmed !== '' && (
-                        <span
-                            className={
-                                tooLong
-                                    ? 'text-sm font-semibold text-danger'
-                                    : 'text-sm text-ink-muted'
-                            }
-                        >
-                            {trimmed.length} з {TITLE_MAX}
-                            {tooLong && ' — не вміститься на велику наклейку 58×40'}
-                        </span>
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <span
+                                className={
+                                    trimmed.length > NAME_MAX
+                                        ? 'text-sm font-semibold text-danger'
+                                        : 'text-sm text-ink-muted'
+                                }
+                            >
+                                {trimmed.length} / {NAME_MAX}
+                            </span>
+                            {byTheScheme(trimmed) ? (
+                                <Badge tone="success" size="sm">
+                                    За схемою
+                                </Badge>
+                            ) : (
+                                <Badge tone="neutral" size="sm">
+                                    Не за схемою — дозволено
+                                </Badge>
+                            )}
+                        </div>
+                    )}
+                    {problem ? (
+                        <span className="text-sm font-semibold text-danger">{problem}</span>
+                    ) : (
+                        <TitleFitNotes name={trimmed} />
                     )}
                     {parts && knownCell && (
                         <span className="text-sm text-ink-muted">
@@ -135,15 +161,13 @@ export default function RenameBatteryModal({
                     )}
                     {parts && !knownCell && (
                         <span className="text-sm text-warning">
-                            Елемента {parts.cell_code} немає в довіднику — картку буде збережено без
-                            частин
+                            Елемента {parts.cell_code} немає в довіднику — частини картки залишаться
+                            як є
                         </span>
                     )}
                     {trimmed !== '' && parts === null && (
-                        <span className="text-sm text-warning">
-                            Не за схемою PRO-6S3P-21700-EVE50E-01: картку буде збережено без частин
-                            — рядки наклейки не підставляться, на планшеті вона буде під тегом
-                            «Інші»
+                        <span className="text-sm text-ink-muted">
+                            Частини картки залишаться як є
                         </span>
                     )}
                 </div>
@@ -161,7 +185,7 @@ export default function RenameBatteryModal({
                     <Input
                         label="Введіть поточний артикул повністю"
                         value={confirmName}
-                        onChange={(e) => setConfirmName(e.target.value.replace(/\s/g, ''))}
+                        onChange={(e) => setConfirmName(e.target.value)}
                         hint={`Щоб перейменувати картку з виробітком, наберіть «${battery.name}»`}
                     />
                 )}

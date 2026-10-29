@@ -50,14 +50,13 @@ from __future__ import annotations
 import io
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
 import qrcode  # type: ignore[import-untyped]
 from PIL import Image, ImageDraw, ImageFont
 
-from core.battery_article import title_fits
 from core.logger import logger
 from core.printer_registry import PrinterRecord, ezpl_setup
 from core.serials import SERIAL_RE
@@ -249,6 +248,55 @@ def ezpl_field(text: str) -> str:
     return text.replace("\r", " ").replace("\n", " ").strip()
 
 
+def title_lines(text: str, chars: int) -> tuple[str, ...] | None:
+    """A title as the label prints it: one line, two, or None when two cannot hold it.
+
+    «Ж-1e» (the owner, 28.10.2026): a free-text article can be longer than the
+    27 characters one line of the 58 x 40 roll holds — the owner's
+    «PRO-6S3P-21700-EVE50E-01 (стрлк)» is 32 — and the label is to make it
+    fit rather than refuse it. The way it fits is a
+    second line of the same font D at multiplier 1, not a smaller face: a
+    smaller face on these heads means either an internal font nobody has
+    measured or a `GW` bitmap, and `GW` drew on none of the three Godex asked
+    (`docs/printing.md`, 10.10.2026). Two lines of the cell the plant has
+    printed for years is the shrink that is known to come out of the printer.
+
+    Broken at the last space that leaves the first line within `chars`, so
+    «… (стрлк)» keeps its suffix whole; a title with no such space is cut at
+    `chars`. A title that fits one line is returned as it is, which is what
+    keeps every label up to 27 characters byte for byte as it was.
+    """
+    if chars <= 0:
+        return None
+    if len(text) <= chars:
+        return (text,)
+    cut = text.rfind(" ", 0, chars + 1)
+    if cut > 0:
+        first, rest = text[:cut].rstrip(), text[cut + 1 :].lstrip()
+        if len(rest) <= chars:
+            return (first, rest)
+    first, rest = text[:chars], text[chars:].lstrip()
+    if len(rest) <= chars:
+        return (first, rest)
+    return None
+
+
+def title_note(text: str, chars: int) -> str:
+    """How a title prints on a roll that holds `chars` per line, for the editors.
+
+    The sentence the card editor and the label editor show under a name, from
+    the same `title_lines` the bytes are built with — never a count of their
+    own. «1 рядок» is the label as it always was; «2 рядки» is the «Ж-1e»
+    second line; the third is the refusal the print will give.
+    """
+    lines = title_lines(text, chars)
+    if lines is None:
+        return f"не вміщається навіть у два рядки — входить {2 * chars} символів"
+    if len(lines) == 1:
+        return "1 рядок"
+    return "2 рядки"
+
+
 @dataclass(frozen=True)
 class LabelPlan:
     """Where every string lands, at the size that won the search.
@@ -266,6 +314,10 @@ class LabelPlan:
     body_x: int
     body_y: int
     line_pitch: int
+    # «Ж-1e»: the title's second line, empty when the title fits one. Printed
+    # at `title_x`, one title line step under `title_y`, in the same font and
+    # multiplier as the first.
+    title_cont: str = ""
 
 
 def _body_lines(rows: list[LabelRow]) -> tuple[str, ...]:
@@ -323,17 +375,52 @@ def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Labe
 
     heading = ezpl_field(title)
     lines = _body_lines(rows)
+
+    # One title line first, exactly the search this function always ran, so a
+    # title that fits one line comes out byte for byte as before «Ж-1e». Only a
+    # title too wide for one line at multiplier 1 is tried on two.
+    plan = _search(heading, (heading,), lines, margin, avail_width, avail_height)
+    if plan is not None:
+        return plan
+    chars = avail_width // CELL_W
+    if len(heading) > chars:
+        split = title_lines(heading, chars)
+        if split is None:
+            raise LabelOverflowError(
+                f"Назва «{heading}» не вміщається на наклейку {printer.width_mm} x "
+                f"{printer.height_mm} мм навіть у два рядки: {len(heading)} символів, а "
+                f"входить {2 * chars}. Скоротіть назву в картці батареї."
+            )
+        plan = _search(heading, split, lines, margin, avail_width, avail_height)
+        if plan is not None:
+            return plan
+
+    raise LabelOverflowError(
+        "Текст не вміщається на наклейку. Скоротіть значення або приберіть рядок."
+    )
+
+
+def _search(
+    heading: str,
+    title: tuple[str, ...],
+    lines: tuple[str, ...],
+    margin: int,
+    avail_width: int,
+    avail_height: int,
+) -> LabelPlan | None:
+    """The largest size at which this title, on one line or two, and the rows fit."""
     longest = max((len(line) for line in lines), default=0)
+    title_chars = max(len(part) for part in title)
 
     for body_mult in range(MAX_MULTIPLIER, 0, -1):
         if longest * CELL_W * body_mult > avail_width:
             continue
 
         for title_mult in range(min(MAX_MULTIPLIER, body_mult + 1), body_mult - 1, -1):
-            title_width = len(heading) * CELL_W * title_mult
+            title_width = title_chars * CELL_W * title_mult
             if title_width > avail_width:
                 continue
-            title_height = round(CELL_H * title_mult * LINE_PITCH)
+            title_height = round(CELL_H * title_mult * LINE_PITCH) * len(title)
 
             leading = _leading(title_height, len(lines), body_mult, avail_height)
             if leading is None:
@@ -355,7 +442,7 @@ def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Labe
             left = margin + (avail_width - block) // 2
             top = min(margin + (avail_height - ink) // 2, margin + avail_height - total)
             return LabelPlan(
-                title=heading,
+                title=title[0] if len(title) > 1 else heading,
                 lines=lines,
                 title_mult=title_mult,
                 body_mult=body_mult,
@@ -369,11 +456,9 @@ def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Labe
                 body_x=left,
                 body_y=top + title_height + gap,
                 line_pitch=pitch,
+                title_cont=title[1] if len(title) > 1 else "",
             )
-
-    raise LabelOverflowError(
-        "Текст не вміщається на наклейку. Скоротіть значення або приберіть рядок."
-    )
+    return None
 
 
 @dataclass(frozen=True)
@@ -397,6 +482,11 @@ class TextItem:
     # internal font, so this cannot reach the printer. It is here because the
     # thing meant to be read across a room should look like it on screen too.
     bold: bool = False
+    # What the line is, for the readers that look at a laid-out label rather
+    # than print it: "title" for a name's first line, "title-cont" for its
+    # second («Ж-1e»). Out of the comparison, so a test that writes the item
+    # down without it still matches, and never sent to the head.
+    role: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -510,7 +600,21 @@ def ezpl_items(
 
 def plan_items(plan: LabelPlan) -> list[TextItem]:
     """A searched layout, as the same placed strings a fixed one is made of."""
-    items = [TextItem(EZPL_FONT, plan.title_x, plan.title_y, plan.title_mult, plan.title, True)]
+    items = [
+        TextItem(EZPL_FONT, plan.title_x, plan.title_y, plan.title_mult, plan.title, True, "title")
+    ]
+    if plan.title_cont:
+        items.append(
+            TextItem(
+                EZPL_FONT,
+                plan.title_x,
+                plan.title_y + round(CELL_H * plan.title_mult * LINE_PITCH),
+                plan.title_mult,
+                plan.title_cont,
+                True,
+                "title-cont",
+            )
+        )
     y = plan.body_y
     for line in plan.lines:
         items.append(TextItem(EZPL_FONT, plan.body_x, y, plan.body_mult, line))
@@ -849,10 +953,11 @@ def unit_qr_items(
     14.5 x 14.5 mm, the symbol and its four clear modules — is refused in
     `plan_label`'s own words.
 
-    The article line is guarded by `title_fits`, the 27 characters the spec roll
-    holds in font D at multiplier 1, and by the width of the roll actually in
-    use; one that fails either is left off rather than run off the edge — the
-    serial is what identifies the pack, the article is a courtesy to a person.
+    The article runs across the width under the symbol in font D at
+    multiplier 1, on one line or — since «Ж-1e» — two (`title_lines`), when the
+    second still fits the roll's height; one that fits neither is left off
+    rather than run off the edge — the serial is what identifies the pack, the
+    article is a courtesy to a person.
 
     `mode` and `input_mode` are for the diagnostic label; everything else
     passes None and gets `UNIT_QR_RENDER` and `QR_MODE`.
@@ -870,7 +975,7 @@ def unit_qr_items(
     modules = len(qr_matrix(serial))
 
     heading = ezpl_field(article)
-    show_article = bool(heading) and title_fits(heading) and len(heading) * CELL_W <= avail_w
+    article_lines = title_lines(heading, avail_w // CELL_W) if heading else None
     date_line = ezpl_field(date_text)
     column_chars = max(len(serial), len(date_line))
 
@@ -899,10 +1004,19 @@ def unit_qr_items(
         gap = QR_QUIET_MODULES * full
         mult = _unit_text_mult(column_chars, 2, avail_w - side - gap, side) or 1
         pitch = round(CELL_H * mult * LINE_PITCH)
-        block_w = max(side + gap + column_chars * CELL_W * mult, len(heading) * CELL_W)
+        article_pitch = round(CELL_H * LINE_PITCH)
+        if article_lines is not None and (
+            side + gap + CELL_H + (len(article_lines) - 1) * article_pitch > avail_h
+        ):
+            article_lines = None
+        show_article = article_lines is not None
+        article_chars = max((len(line) for line in article_lines or ()), default=0)
+        block_w = max(side + gap + column_chars * CELL_W * mult, article_chars * CELL_W)
         if not show_article:
             block_w = side + gap + column_chars * CELL_W * mult
-        block_h = side + (gap + CELL_H if show_article else 0)
+        block_h = side + (
+            gap + CELL_H + (len(article_lines) - 1) * article_pitch if article_lines else 0
+        )
         left = margin + (avail_w - block_w) // 2
         top = margin + (avail_h - block_h) // 2
         column_x = left + side + gap
@@ -913,8 +1027,17 @@ def unit_qr_items(
         ]
         if date_line:
             items.append(TextItem(EZPL_FONT, column_x, column_y + pitch, mult, date_line))
-        if show_article:
-            items.append(TextItem(EZPL_FONT, left, top + side + gap, 1, heading))
+        for index, line in enumerate(article_lines or ()):
+            items.append(
+                TextItem(
+                    EZPL_FONT,
+                    left,
+                    top + side + gap + index * article_pitch,
+                    1,
+                    line,
+                    role="title-cont" if index else "title",
+                )
+            )
         return items
 
     side = modules * compact

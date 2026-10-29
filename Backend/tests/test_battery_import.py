@@ -504,10 +504,12 @@ class TestPlanningARow:
         assert row_of(report, "АКБ-СТАРА-1")["action"] == "create"
 
     @pytest.mark.asyncio
-    async def test_an_article_longer_than_the_label_is_that_row_s_error(self, db):
+    async def test_an_article_longer_than_one_label_line_is_imported(self, db):
+        # «Ж-1e»: thirty characters print on two lines of the 58×40 title, so the
+        # row is a card like any other rather than that row's error.
         raw = book_with(["Артикул"], [["PRO-99S99P-ABCDEFGH-ABCDEFG-99"]])
         row = await plan(db, raw)
-        assert row["rows"][0]["action"] == "error"
+        assert row["rows"][0]["action"] == "create"
 
     @pytest.mark.asyncio
     async def test_options_longer_than_the_column_are_cut_with_a_warning(self, db):

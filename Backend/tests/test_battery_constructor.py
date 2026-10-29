@@ -317,71 +317,106 @@ async def test_a_form_factor_six_characters_wide_round_trips_and_stores_its_part
     assert await _parts_of(db, PRISMATIC) == (6, 1, "SHP320", "35AH", 1)
 
 
-async def test_an_article_one_character_too_long_for_the_roll_is_refused_by_the_service(
-    db, make_worker
+async def test_an_article_longer_than_one_line_of_the_roll_is_saved(db, make_worker):
+    """«Ж-1e»: twenty-eight characters is a card, not a refusal.
+
+    Until 28.10.2026 a name past the 27 characters one line of the 58×40 title
+    holds was refused here in a sentence naming the roll. The label now puts it
+    on two lines (`label_render.title_lines`), so the only length rule left is
+    `NAME_MAX`, and the request model says it.
+    """
+    director = await make_worker(role="super_admin")
+    longer = "PRO-9S9P-ABCDEFGH-ABCDEFG-01"
+    assert len(longer) == SPEC_TITLE_MAX + 1
+
+    created = await director_batteries.create_battery_config(db, _card(longer), director)
+
+    assert created["name"] == longer
+    assert await _stored(db, longer) is not None
+
+
+STARLINK = "PRO-6S3P-21700-EVE50E-01 (стрлк)"
+
+
+async def test_the_owners_starlink_card_keeps_the_parts_it_was_given(db, make_worker, make_cell):
+    """The card «Ж-1e» exists for: a name off the scheme, the parts of «…-01».
+
+    The owner, 28.10.2026: the same pack built for another customer is named
+    exactly «PRO-6S3P-21700-EVE50E-01 (стрлк)». The name wins as typed, the
+    parts stay as given, and the card says `by_scheme: false` — nothing refuses.
+    """
+    director = await make_worker(role="super_admin")
+    await make_cell("EVE50E")
+
+    payload = _card(STARLINK, cells_series=6, cells_parallel=3, cell_code="EVE50E", revision=1)
+    created = await director_batteries.create_battery_config(db, payload, director)
+
+    assert created["name"] == STARLINK
+    assert created["by_scheme"] is False
+    assert await _parts_of(db, STARLINK) == (6, 3, "21700", "EVE50E", 1)
+
+
+async def test_a_name_by_the_scheme_still_prefills_its_parts(db, make_worker, make_cell):
+    director = await make_worker(role="super_admin")
+    await make_cell("EVE50E")
+
+    created = await director_batteries.create_battery_config(db, _card(CARD), director)
+
+    assert created["by_scheme"] is True
+    assert await _parts_of(db, CARD) == (6, 3, "21700", "EVE50E", 1)
+
+
+async def test_an_edit_without_parts_keeps_the_parts_of_a_card_off_the_scheme(
+    db, make_worker, make_cell
 ):
-    """Twenty-eight characters, refused in the sentence that names the label.
-
-    The bound used to be arithmetic — two digits of S, two of P, five of form
-    factor, seven of cell code and two of revision compose at most 27, which is
-    what `plan_label` accepts for the 58×40 title. Widening the form factor took
-    that guarantee away and nothing in the constructor moved: the longest article
-    the grammar now allows is thirty characters. So the guard sits in front of
-    every write of a name, composed or typed, and it says which roll refused and
-    by how much rather than reporting that a field is invalid.
-
-    `model_construct` because the request model's own `max_length` is the outer
-    floor and would answer first, in pydantic's English. The service's refusal
-    has to exist under it for everything that does not come through that model —
-    a script, a psql session, «Ж-3»'s importer.
-    """
+    """An old browser tab sends no parts; the card it edits must not lose its own."""
     director = await make_worker(role="super_admin")
-    too_long = "PRO-9S9P-ABCDEFGH-ABCDEFG-01"
-    assert len(too_long) == SPEC_TITLE_MAX + 1
-    assert parse(too_long) is not None, "the grammar is happy with it -- the roll is not"
+    await make_cell("EVE50E")
+    payload = _card(STARLINK, cells_series=6, cells_parallel=3, cell_code="EVE50E", revision=1)
+    created = await director_batteries.create_battery_config(db, payload, director)
 
-    with pytest.raises(ValidationError) as refusal:
-        await director_batteries.create_battery_config(
-            db, BatteryConfigPayload.model_construct(name=too_long), director
-        )
+    await director_batteries.update_battery_config(
+        db, created["id"], _card(STARLINK, norm=7), director
+    )
 
-    assert refusal.value.status_code == 422
-    assert "28 символів" in refusal.value.detail
-    assert "58×40" in refusal.value.detail
-    assert str(SPEC_TITLE_MAX) in refusal.value.detail
-    assert await _stored(db, too_long) is None
-
-    with pytest.raises(PayloadRefused):
-        BatteryConfigPayload(name=too_long)
+    assert await _parts_of(db, STARLINK) == (6, 3, "21700", "EVE50E", 1)
 
 
-@pytest.mark.asyncio
-async def test_a_card_named_by_hand_is_refused_as_a_name_not_as_an_article(db, make_worker):
-    """«Р-3», 24.09.2026: the refusal has to name what the person actually typed.
-
-    A card may be named by hand and never parse as an article — that door has
-    been open since the constructor shipped, and «Five NULLs is a legal and
-    meaningful answer» is what `_apply_article` says about it. The refusal did
-    not know that. A thirty-character hand-typed name used to be answered with
-    «Скоротіть артикул — наприклад, код елемента або форм-фактор», which sends the
-    person looking for a cell code and a form factor the name does not contain.
-    """
+async def test_a_name_differing_only_in_case_is_refused_naming_the_card(db, make_worker):
     director = await make_worker(role="super_admin")
-    too_long = "Літій-іонний-акумулятор-3S4P"
-    assert len(too_long) == SPEC_TITLE_MAX + 1
-    assert parse(too_long) is None, "this is a name, not an article"
+    await director_batteries.create_battery_config(db, _card("Зразок для виставки"), director)
 
-    with pytest.raises(ValidationError) as refusal:
-        await director_batteries.create_battery_config(
-            db, BatteryConfigPayload.model_construct(name=too_long), director
-        )
+    with pytest.raises(HTTPException) as refusal:
+        await director_batteries.create_battery_config(db, _card("зразок ДЛЯ виставки"), director)
 
-    assert refusal.value.status_code == 422
-    assert refusal.value.detail.startswith("Назва")
-    assert "Артикул" not in refusal.value.detail
-    assert "28 символів" in refusal.value.detail
-    assert "58×40" in refusal.value.detail
-    assert await _stored(db, too_long) is None
+    assert refusal.value.status_code == 400
+    assert "«Зразок для виставки» вже існує" in refusal.value.detail
+    assert "великими й малими літерами" in refusal.value.detail
+    assert await _stored(db, "зразок ДЛЯ виставки") is None
+
+
+def test_the_name_rule_is_one_normalised_line_of_at_most_48():
+    """The request model: spaces tidied, a line break and the 49th character refused."""
+    assert BatteryConfigPayload(name="  PRO-6S3P-21700-EVE50E-01   (стрлк) ").name == STARLINK
+    assert BatteryConfigPayload(name="Х" * 48).name == "Х" * 48
+    for bad in ("Х" * 49, "PRO-6S3P\nEVE50E", "   ", "PRO-​6S3P"):
+        with pytest.raises(PayloadRefused):
+            BatteryConfigPayload(name=bad)
+
+
+def test_half_a_set_of_parts_is_refused_by_the_request_model():
+    with pytest.raises(PayloadRefused) as refusal:
+        BatteryConfigPayload(name=STARLINK, cells_series=6)
+    assert "заповнюються разом" in str(refusal.value)
+
+
+async def test_the_schema_refuses_a_name_the_request_model_would_have_tidied(db):
+    """`ck_battery_configs_name_shape`: the same rule under every writer."""
+    for bad in (" PRO-ПРОБІЛ", "PRO-ПРОБІЛ ", "PRO  ДВА", "Х" * 49):
+        with pytest.raises(IntegrityError):
+            async with db.begin_nested():
+                db.add(BatteryConfig(name=bad, norm=1))
+                await db.flush()
 
 
 @pytest.mark.asyncio
@@ -1033,3 +1068,27 @@ async def test_the_parse_route_reads_a_three_digit_revision_onto_the_card_that_e
     assert resolved["revision"] == 1
     assert resolved["battery_id"] == created["id"]
     assert (await db.execute(select(func.count(BatteryConfig.id)))).scalar_one() == cards_before
+
+
+async def test_the_title_fit_route_tells_the_editor_how_a_name_prints(
+    client, make_worker, auth_cookie
+):
+    """«Ж-1e»: the notes under the article field come from the label builders."""
+    director = await make_worker(role="super_admin")
+
+    answer = await client.get(
+        "/api/v1/director/batteries/title-fit",
+        params={"name": "  PRO-6S3P-21700-EVE50E-01  (стрлк) "},
+        headers=auth_cookie(director),
+    )
+    too_long = await client.get(
+        "/api/v1/director/batteries/title-fit",
+        params={"name": "Х" * 49},
+        headers=auth_cookie(director),
+    )
+
+    assert answer.status_code == 200
+    data = answer.json()["data"]
+    assert (data["chars"], data["by_scheme"], data["problem"]) == (32, False, None)
+    assert [label["lines"] for label in data["labels"]] == [2, 2, 2, 2]
+    assert too_long.json()["data"]["problem"].startswith("Артикул — не довше 48 символів")

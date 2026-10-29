@@ -23,16 +23,20 @@ from core.battery_article import (
     ARTICLE,
     ARTICLE_ANY_REVISION,
     ARTICLE_PREFIX,
+    NAME_MAX,
     SMALL_LABEL_MAX,
     SPEC_TITLE_MAX,
     ArticleParts,
+    by_the_scheme,
     compose,
+    name_problem,
+    normalise_name,
     parse,
     resolve,
     title_fits,
 )
 from core.printer_registry import BUILTIN_LABEL_KINDS, BUILTIN_PRINTERS
-from services.label_render import CELL_W, DOTS_PER_MM, LabelOverflowError, LabelRow, plan_label
+from services.label_render import CELL_W, DOTS_PER_MM, LabelRow, plan_label
 from services.printer_service import battery_small_items
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "battery_articles.json"
@@ -89,6 +93,7 @@ def test_the_fixture_carries_the_constants_and_all_three_case_lists():
     constants = CASES["constants"]
 
     assert constants["article_prefix"] == ARTICLE_PREFIX
+    assert constants["name_max"] == NAME_MAX
     assert constants["spec_title_max"] == SPEC_TITLE_MAX
     assert constants["small_label_max"] == SMALL_LABEL_MAX
     assert constants["article_pattern"] == ARTICLE.pattern
@@ -99,6 +104,9 @@ def test_the_fixture_carries_the_constants_and_all_three_case_lists():
     assert len(CASES["resolve"]) >= 12
     assert sum(1 for case in CASES["parse"] if case["parts"] is None) >= 12
     assert sum(1 for case in CASES["resolve"] if case["parts"] is None) >= 5
+    assert len(CASES["names"]) >= 4
+    assert any(case["refused"] for case in CASES["names"])
+    assert any(not case["by_scheme"] and not case["refused"] for case in CASES["names"])
 
 
 @pytest.mark.parametrize("case", CASES["compose"], ids=_reason)
@@ -134,6 +142,29 @@ def test_resolve_reads_each_name_exactly_as_the_fixture_says(case):
 # ---------------------------------------------------------------------------
 # The round-trip law, and the one place the two readers differ
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", CASES["names"], ids=_reason)
+def test_a_typed_name_is_stored_refused_and_read_as_the_fixture_says(case):
+    """«Ж-1e»: the article is any text; the scheme only decides the note.
+
+    The same four answers the frontend gives while somebody is typing — what is
+    stored, whether it is refused, whether it is «За схемою», what parts it
+    prefills — so the editor and the server cannot disagree about one name.
+    """
+    name = normalise_name(case["typed"])
+
+    assert name == case["name"]
+    assert (name_problem(name) is not None) == case["refused"]
+    assert by_the_scheme(name) == case["by_scheme"]
+    expected = None if case["parts"] is None else _parts(case["parts"])
+    assert parse(name) == expected
+
+
+def test_a_name_with_a_line_break_is_refused_rather_than_joined():
+    """EZPL is a line protocol; a pasted second line is not a space."""
+    with pytest.raises(ValueError, match="один рядок"):
+        normalise_name("PRO-6S3P-21700-EVE50E-01\n(стрлк)")
 
 
 def test_every_name_the_fixture_parses_is_spelled_back_byte_for_byte():
@@ -211,9 +242,10 @@ def test_resolve_differs_from_parse_in_the_width_of_the_revision_and_nowhere_els
 def test_the_spec_title_limit_is_what_plan_label_accepts(rows):
     """SPEC_TITLE_MAX is measured against `plan_label`, not chosen.
 
-    27 characters is the last title the 58×40 roll takes and 28 is refused, so
-    the constant a service layer refuses a name by is recomputed here from the
-    printer card and the layout search that will actually print it.
+    27 characters is the last title the 58×40 roll takes on ONE line; since
+    «Ж-1e» the 28th sends the title to a second line rather than being
+    refused, so the constant is still recomputed here from the printer card and
+    the layout search that will actually print it — as the one-line width.
 
     Parametrized over three labels because the property has to hold for all of
     them: the size search settles the body multiplier from the widest row, and
@@ -224,20 +256,21 @@ def test_the_spec_title_limit_is_what_plan_label_accepts(rows):
     """
     plan = plan_label("X" * SPEC_TITLE_MAX, rows, SPEC_PRINTER)
     assert plan.title == "X" * SPEC_TITLE_MAX
+    assert plan.title_cont == ""
 
-    with pytest.raises(LabelOverflowError):
-        plan_label("X" * (SPEC_TITLE_MAX + 1), rows, SPEC_PRINTER)
+    longer = plan_label("X" * (SPEC_TITLE_MAX + 1), rows, SPEC_PRINTER)
+    assert (longer.title, longer.title_cont) == ("X" * SPEC_TITLE_MAX, "X")
 
 
 def test_a_composed_article_can_be_longer_than_the_roll_takes():
-    """Which is why `title_fits()` guards a composed name and not only a typed one.
+    """And since «Ж-1e» it prints on two lines rather than being refused.
 
     The form factor was four-to-five digits until 05.09.2026, and while it was,
     the parts CHECKs bounded a composed article at 27 characters by arithmetic:
     2 + 2 for S and P, 5 for the form factor, 7 for the cell code, 2 for the
     revision. Widening it to three-to-eight characters for the prismatic cards
-    took that guarantee away without touching a line of the constructor, so the
-    limit has to be enforced where a name is written rather than assumed.
+    took that guarantee away; `title_fits()` used to refuse such a name, and
+    now only says it is longer than one line.
     """
     worst = ArticleParts(
         cells_series=99,
@@ -251,8 +284,8 @@ def test_a_composed_article_can_be_longer_than_the_roll_takes():
     assert len(name) == 30
     assert parse(name) == worst, "the grammar is happy with it — the roll is not"
     assert not title_fits(name)
-    with pytest.raises(LabelOverflowError):
-        plan_label(name, SPEC_ROWS, SPEC_PRINTER)
+    plan = plan_label(name, SPEC_ROWS, SPEC_PRINTER)
+    assert (plan.title, plan.title_cont) == (name[:SPEC_TITLE_MAX], name[SPEC_TITLE_MAX:])
 
     assert title_fits("PRO-6S3P-21700-EVE50E-01")
 

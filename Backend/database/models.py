@@ -2137,36 +2137,28 @@ class BatteryConfig(Base):
     )  # e.g. PRO-6S3P-21700-EVE50E-01
     norm: Mapped[int] = mapped_column(Integer, nullable=False, default=1)  # Target per shift
 
-    # --- The article, taken apart («Ж-1») ---------------------------------
+    # --- The article's parts («Ж-1», free since «Ж-1e») ---------------------
     # `name` is the identity and stays the identity: every work log, print row
-    # and report joins on that string, and no migration may rewrite it. These
-    # five columns are the same string in parts, derived by the server from the
-    # name on every save — the browser never sends them, so a tab left open
-    # across the deploy goes on saving cards that come out correctly parsed.
+    # and report joins on that string. Since «Ж-1e» (the owner, 28.10.2026) it
+    # is any text, and these five columns are the card's own fields — read off
+    # a name spelled by the scheme when a request carries none, kept as given
+    # when it does, and allowed to disagree with the name («… (стрлк)» is the
+    # same pack as «…-01»). `core/battery_article.py` says which is which.
     #
-    # All five NULL together is a legal state and means «this card was named by
-    # hand and does not follow the scheme». It has to be legal: the twelve
-    # cards the plant already had were typed before any scheme existed, and a
-    # card the constructor cannot take apart must still print and still count.
-    # `ck_battery_configs_article_parts` is what stops the third state — parts
-    # that disagree with the name they were supposedly derived from.
+    # All five NULL together is a legal state and means «this card has no
+    # parts». All five or none is `ck_battery_configs_parts_together`.
     cells_series: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cells_parallel: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Widened to eight characters and to letters on 05.09.2026: three of the
     # plant's own cards are the prismatic band («PRO-6S1P-SHP320-35AH-01» and
-    # its two siblings), whose form factor is not four or five digits. The
-    # consequence is that the parts CHECKs no longer bound a composed article
-    # to 27 characters — the worst case is 30 — so `title_fits()` in
-    # `core/battery_article.py` is the guard on every create path, and the
-    # builder says «30 з 27» before the save button is ever pressed.
+    # its two siblings), whose form factor is not four or five digits.
     form_factor: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # No ON UPDATE, deliberately, and this is the one FK in the file that says
     # so out loud. A cascade here would silently move `cell_code` while `name`
-    # stayed as it was, which is precisely the disagreement
-    # `ck_battery_configs_article_parts` exists to make impossible — the write
-    # would fail at the far end of a rename nobody could explain. The cell
-    # editor refuses a code change instead, because a cell's code is part of
-    # every article built on it.
+    # stayed as it was, and every card built on the cell would stop being
+    # spelled by the scheme without anybody having touched it. The cell editor
+    # refuses a code change instead, because a cell's code is part of every
+    # article built on it.
     cell_code: Mapped[str | None] = mapped_column(
         String(7),
         ForeignKey("battery_cells.code", name="fk_battery_configs_cell", ondelete="RESTRICT"),
@@ -2364,25 +2356,32 @@ class BatteryConfig(Base):
             "balancer_length_mm IS NULL OR balancer_length_mm > 0",
             name="ck_battery_configs_balancer_length",
         ),
-        # The name and its parts are one fact written twice, and this is what
-        # keeps the second copy honest. Either the card was named by hand and
-        # has no parts at all, or it has all five and they compose back into
-        # exactly the stored name, byte for byte — the same round-trip law
-        # `parse()` applies in `core/battery_article.py` and the migration
-        # applied to the twelve cards that were already here. «PRO» is spelled
-        # into the constraint because it is the only prefix (owner, 05.09.2026)
-        # and `lpad(...)` is here because the revision prints on two digits
-        # while the column stores a number.
+        # The five parts come together or not at all. Until «Ж-1e» this was
+        # `ck_battery_configs_article_parts`, which also demanded that they
+        # spell the name; the owner's «PRO-6S3P-21700-EVE50E-01 (стрлк)» of
+        # 28.10.2026 is the card that demand refused, so only the all-or-none
+        # half of it is left (`f3c8a1d6e924`).
         CheckConstraint(
             "(cells_series IS NULL AND cells_parallel IS NULL AND form_factor IS NULL "
             "AND cell_code IS NULL AND revision IS NULL) "
             "OR (cells_series IS NOT NULL AND cells_parallel IS NOT NULL "
-            "AND form_factor IS NOT NULL AND cell_code IS NOT NULL AND revision IS NOT NULL "
-            "AND name = 'PRO-' || cells_series::text || 'S' || cells_parallel::text "
-            "|| 'P-' || form_factor || '-' || cell_code || '-' "
-            "|| lpad(revision::text, 2, '0'))",
-            name="ck_battery_configs_article_parts",
+            "AND form_factor IS NOT NULL AND cell_code IS NOT NULL AND revision IS NOT NULL)",
+            name="ck_battery_configs_parts_together",
         ),
+        # The name's shape, the schema's half of `normalise_name` and
+        # `NAME_MAX` in `core/battery_article.py`: 1..48 characters, no
+        # whitespace at either end, no run of it inside, no tab or line break
+        # (a line break inside an EZPL field is a command to the printer).
+        CheckConstraint(
+            r"char_length(name) BETWEEN 1 AND 48 AND name !~ '^\s' AND name !~ '\s$' "
+            r"AND name !~ '\s\s' AND name !~ '[\t\n\r\v\f]'",
+            name="ck_battery_configs_name_shape",
+        ),
+        # No case-blind unique index beside `ix_battery_configs_name`, on
+        # purpose: the plant may already hold a lower-case twin of a card, and
+        # the only repair would be rewriting a `name`, which no migration here
+        # may do. A new name that differs from a card's only in case is refused
+        # by `director_batteries._name_clash`, naming that card.
     )
 
 

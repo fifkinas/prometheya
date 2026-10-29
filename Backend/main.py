@@ -325,12 +325,13 @@ CONSTRAINT_MESSAGES = {
     "або порожньою",
     "ck_battery_configs_balancer_length": "Довжина балансира має бути більшою за нуль "
     "або порожньою",
-    # Unreachable from a form that saves the whole card at once: the server
-    # derives the parts from the name it is about to store. It is here for the
-    # write that skips that step — a script, a psql session, or a card saved
-    # by two people in the same second.
-    "ck_battery_configs_article_parts": "Артикул не збігається з його частинами "
-    "(S, P, форм-фактор, елемент, ревізія) — оновіть сторінку і спробуйте ще раз",
+    # Unreachable from the card form, whose payload validator refuses a half
+    # set first; here for a script or a psql session.
+    "ck_battery_configs_parts_together": "Частини артикула — S, P, форм-фактор, елемент "
+    "і ревізія — заповнюються разом. Заповніть усі або очистіть їх",
+    # `normalise_name` and `NAME_MAX` say the same before any write («Ж-1e»).
+    "ck_battery_configs_name_shape": "Артикул — від 1 до 48 символів в один рядок, без "
+    "пробілів на початку, в кінці й двох поспіль",
     "fk_battery_configs_cell": "Такого елемента немає в довіднику",
     # A unique INDEX rather than a named constraint, like ix_materials_name
     # above: the effect for the director is identical and the index is already

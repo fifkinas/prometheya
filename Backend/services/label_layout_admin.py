@@ -356,7 +356,9 @@ async def layout_detail(db: AsyncSession, kind: str, width: int, height: int) ->
 
 def _draw(kind: str, items: list[dict[str, Any]], printer: PrinterRecord) -> bytes:
     """The draft with the sample values, as the PNG the canvas shows. Runs in a thread."""
-    filled = fill_layout(kind, items, sample_data(kind), UNIT_QR_NATIVE)
+    filled = fill_layout(
+        kind, items, sample_data(kind), UNIT_QR_NATIVE, roll=(printer.width_mm, printer.height_mm)
+    )
     return label_png(render_items(filled, printer), 3)
 
 
@@ -544,7 +546,7 @@ async def test_print_layout(
         )
 
     probe = await printer_service.refuse_unless_ready(db, printer)
-    filled = fill_layout(kind, items, sample_data(kind))
+    filled = fill_layout(kind, items, sample_data(kind), roll=(printer.width_mm, printer.height_mm))
     # The envelope each kind's real job uses: the battery sticker's `^I8`, the
     # unit label without the trailing blank (`ezpl_items`).
     extra = "^I8\r\n" if kind == BATTERY_SMALL_KIND else ""

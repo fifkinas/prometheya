@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, TypeGuard
 
-from core.battery_article import SPEC_TITLE_MAX, title_fits
+from core.battery_article import SPEC_TITLE_MAX
 from core.errors import ValidationError
 from core.label_layout_registry import active_layout
 from core.plural import plural
@@ -46,6 +46,7 @@ from core.serials import SERIAL_RE
 from services.label_render import (
     DOTS_PER_MM,
     EZPL_CELLS,
+    LINE_PITCH,
     MARGIN_MM,
     MAX_MULTIPLIER,
     QR_MAX_MUL,
@@ -54,10 +55,12 @@ from services.label_render import (
     UNIT_QR_BITMAP,
     UNIT_QR_MODES,
     LabelItem,
+    LabelOverflowError,
     QrItem,
     TextItem,
     ezpl_field,
     qr_matrix,
+    title_lines,
     unit_qr_mode,
 )
 
@@ -83,8 +86,16 @@ MAX_ITEMS = 12
 QR_FIELD = "qr"
 
 # The widest values the data allows, character by character.
-# The card's name is the article and `BatteryConfigCreate.name` caps it at 27.
+# The card's name is the article. Since «Ж-1e» it is any text up to `NAME_MAX`
+# (48) and prints on two lines when one does not hold it (`fill_layout`), so
+# its box is measured at the house article's 27 — the one-line width every
+# card the plant had before «Ж-1e» prints at — and the rest is the second
+# line's business: the warning in `validate_layout` and `fill_layout`.
 NAME_WIDEST = SPEC_TITLE_MAX
+# The fields a card's name lands in, one per kind. Two lines at the 27 the
+# box is held to are 54 characters, more than `NAME_MAX`, so a layout the
+# rule below accepts can always carry the longest name a card may have.
+TITLE_FIELDS = ("article", "name")
 # «DD.MM.YYYY» on the unit label.
 UNIT_DATE_WIDEST = len("00.00.0000")
 # «Дата виробництва: MM.YYYY» on both battery stickers.
@@ -276,7 +287,14 @@ class _Placed:
     widest: bool
 
 
-def _text_boxes(kind: str, items: Sequence[dict[str, Any]]) -> list[_Placed]:
+def _text_boxes(kind: str, items: Sequence[dict[str, Any]], right: int) -> list[_Placed]:
+    """Each text element's box at the widest value it will carry on one line.
+
+    A name field («Ж-1e») is measured at the 27 characters of the house article
+    or at the room to the roll's right edge `right`, whichever is less: a
+    longer name is not refused by its count any more, it goes on a second line
+    (`fill_layout`), and how much one line holds is what the warning says.
+    """
     placed = []
     for item in items:
         if item["kind"] != "text":
@@ -285,6 +303,8 @@ def _text_boxes(kind: str, items: Sequence[dict[str, Any]]) -> list[_Placed]:
         free = item["field"] == FREE_FIELD
         chars = len(item["text"]) if free else spec.widest
         cell_w, cell_h = EZPL_CELLS[item["font"]]
+        if item["field"] in TITLE_FIELDS:
+            chars = min(chars, max(0, (right - item["x"]) // (cell_w * item["mult"])))
         width, height = chars * cell_w * item["mult"], cell_h * item["mult"]
         placed.append(
             _Placed(
@@ -350,7 +370,31 @@ def validate_layout(
                 "сканер може читати гірше"
             )
 
-    texts = _text_boxes(kind, items)
+    texts = _text_boxes(kind, items, area[2])
+    title_items = [
+        item for item in items if item["kind"] == "text" and item["field"] in TITLE_FIELDS
+    ]
+    for item in title_items:
+        caption = field_spec(kind, item["field"]).caption
+        cell_w, cell_h = EZPL_CELLS[item["font"]]
+        room = max(0, (area[2] - item["x"]) // (cell_w * item["mult"]))
+        second_y = item["y"] + round(cell_h * item["mult"] * LINE_PITCH)
+        below: Box = (
+            item["x"],
+            second_y,
+            item["x"] + room * cell_w * item["mult"],
+            second_y + cell_h * item["mult"],
+        )
+        others = [text.box for text in texts if text.caption != caption] + (
+            [quiet] if quiet is not None else []
+        )
+        if below[3] > area[3] or any(_overlaps(below, box) for box in others):
+            warnings.append(
+                f"«{caption}»: до {room} {_chars(room)} — 1 рядок. Довша назва друкується "
+                "у два рядки, а під цим полем другому рядку місця немає — така назва не "
+                "надрукується, поки поле не посунути вище або не звільнити рядок під ним"
+            )
+
     for text in texts:
         x0, y0, x1, y1 = text.box
         span = f"{text.chars} {_chars(text.chars)}"
@@ -403,14 +447,15 @@ def field_values(kind: str, data: dict[str, Any]) -> dict[str, str | None]:
     """What every field of this kind prints for one job, as the code's builders word it.
 
     None drops the element, as the builders drop a line: a card with no weight
-    prints no «Вага», an article the spec roll could not hold prints no article.
+    prints no «Вага». An article of any length is a value since «Ж-1e»;
+    `fill_layout` puts a long one on two lines.
     """
     if kind == UNIT_QR_KIND:
         heading = ezpl_field(str(data.get("article") or ""))
         return {
             "serial": str(data["serial"]),
             "date": ezpl_field(str(data.get("date") or "")) or None,
-            "article": heading if heading and title_fits(heading) else None,
+            "article": heading or None,
         }
     date_line = f"{DATE_PREFIX}{ezpl_field(str(data.get('date') or ''))}"
     if kind == BATTERY_SMALL_KIND:
@@ -436,14 +481,23 @@ def fill_layout(
     data: dict[str, Any],
     mode: str | None = None,
     input_mode: str | None = None,
+    roll: tuple[int, int] | None = None,
 ) -> list[LabelItem]:
     """The template with one job's values, as the placed items the head and the screen take.
 
     `mode` and `input_mode` are the unit label's, as `unit_qr_items` takes them:
     None everywhere but the diagnostic, so `UNIT_QR_RENDER` decides at render time.
+
+    `roll` is the (width, height) in mm of the roll it prints on. With it, a
+    name longer than its field holds on one line goes on two («Ж-1e»,
+    `title_lines`), the second one title line step under the first; a second
+    line that would leave the roll or land on another element is refused here,
+    in a sentence the print form shows. Without it, as before «Ж-1e», the name
+    is one line.
     """
     values = field_values(kind, data)
     placed: list[LabelItem] = []
+    continued: list[TextItem] = []
     for item in items:
         if item["kind"] == "qr":
             serial = str(data["serial"])
@@ -464,10 +518,82 @@ def fill_layout(
             text = values.get(item["field"]) or ""
         if not text:
             continue
-        placed.append(
-            TextItem(item["font"], item["x"], item["y"], item["mult"], text, item["bold"])
-        )
+        if item["field"] not in TITLE_FIELDS:
+            placed.append(
+                TextItem(item["font"], item["x"], item["y"], item["mult"], text, item["bold"])
+            )
+            continue
+        cell_w, cell_h = EZPL_CELLS[item["font"]]
+        lines: tuple[str, ...] = (text,)
+        if roll is not None:
+            room = (roll[0] * DOTS_PER_MM - item["x"]) // (cell_w * item["mult"])
+            split = title_lines(text, room)
+            if split is None and kind == UNIT_QR_KIND:
+                # The unit builder's rule: the serial identifies the pack, the
+                # article is a courtesy, so one that cannot fit is left off.
+                continue
+            if split is None:
+                raise LabelOverflowError(
+                    f"Назва «{text}» не вміщається на наклейку {roll[0]} x {roll[1]} мм "
+                    f"навіть у два рядки: {len(text)} символів, а входить {2 * max(room, 0)}. "
+                    "Скоротіть назву в картці батареї або змініть макет."
+                )
+            lines = split
+        args = (item["font"], item["x"], item["y"], item["mult"], lines[0], item["bold"])
+        placed.append(TextItem(*args, role="title"))
+        if len(lines) > 1:
+            cont = TextItem(
+                item["font"],
+                item["x"],
+                item["y"] + round(cell_h * item["mult"] * LINE_PITCH),
+                item["mult"],
+                lines[1],
+                item["bold"],
+                role="title-cont",
+            )
+            placed.append(cont)
+            continued.append(cont)
+    if roll is not None:
+        for cont in continued:
+            if not _crowded(cont, placed, roll):
+                continue
+            if kind == UNIT_QR_KIND:
+                placed = [
+                    other
+                    for other in placed
+                    if not (isinstance(other, TextItem) and other.role in ("title", "title-cont"))
+                ]
+                continue
+            raise LabelOverflowError(
+                f"Назва друкується у два рядки, а другому рядку «{cont.text}» на макеті "
+                "немає місця. Скоротіть назву в картці батареї або посуньте поле назви вище: "
+                "«Принтери» → «Макети наклейок»."
+            )
     return placed
+
+
+def _ink(item: LabelItem) -> tuple[int, int, int, int]:
+    """Where an element puts ink, in dots: a text's cells, a QR's modules."""
+    if isinstance(item, QrItem):
+        side = unit_qr_modules() * item.mul
+        return (item.x, item.y, item.x + side, item.y + side)
+    cell_w, cell_h = EZPL_CELLS.get(item.font, EZPL_CELLS["D"])
+    return (
+        item.x,
+        item.y,
+        item.x + len(item.text) * cell_w * item.mult,
+        item.y + cell_h * item.mult,
+    )
+
+
+def _crowded(cont: TextItem, placed: Sequence[LabelItem], roll: tuple[int, int]) -> bool:
+    """A name's second line leaves the roll or lands on another element."""
+    box = _ink(cont)
+    return box[3] > roll[1] * DOTS_PER_MM or any(
+        other is not cont and _overlaps(box, _ink(other))
+        for other in placed
+        if not (isinstance(other, TextItem) and other.role == "title")
+    )
 
 
 def template_of(
@@ -480,6 +606,7 @@ def template_of(
     own list again, which is what the tests hold this to.
     """
     by_text = {text: name for name, text in field_values(kind, data).items() if text}
+    title_field = "article" if kind == UNIT_QR_KIND else "name"
     template: list[dict[str, Any]] = []
     for item in built:
         if isinstance(item, QrItem):
@@ -487,10 +614,13 @@ def template_of(
                 {"kind": "qr", "field": QR_FIELD, "x": item.x, "y": item.y, "mul": item.mul}
             )
             continue
+        if item.role == "title-cont":
+            # A name's second line is the name's own field, not one of its own.
+            continue
         template.append(
             {
                 "kind": "text",
-                "field": by_text[item.text],
+                "field": title_field if item.role == "title" else by_text[item.text],
                 "x": item.x,
                 "y": item.y,
                 "font": item.font,
@@ -518,4 +648,6 @@ def items_for(
     layout = active_layout(kind, printer.width_mm, printer.height_mm)
     if layout is None:
         return list(fallback())
-    return fill_layout(kind, layout.items, data, mode, input_mode)
+    return fill_layout(
+        kind, layout.items, data, mode, input_mode, (printer.width_mm, printer.height_mm)
+    )

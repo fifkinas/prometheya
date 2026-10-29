@@ -32,7 +32,13 @@ from services.label_layouts import (
     fill_layout,
     validate_layout,
 )
-from services.label_render import UNIT_QR_NATIVE, TextItem, ezpl_items, unit_qr_items
+from services.label_render import (
+    UNIT_QR_NATIVE,
+    LabelOverflowError,
+    TextItem,
+    ezpl_items,
+    unit_qr_items,
+)
 
 UNIT = "unit_qr"
 ARTICLE = label_layout_admin.SAMPLE_ARTICLE
@@ -119,12 +125,40 @@ def test_the_compact_unit_label_is_warned_about_not_refused():
 # ==========================================
 
 
-def test_the_article_is_measured_at_its_widest_not_at_the_sample():
-    items = [qr(), text("article", 40, 248)]
-    assert refusal(UNIT, items, 58, 40) == (
-        "Рядок «Артикул» (до 27 символів) не вміщається на рулоні 58 × 40: входить 25 "
-        "символів. Посуньте його ліворуч або зменшіть розмір."
+def test_a_name_field_is_not_refused_by_the_count_of_its_characters():
+    """«Ж-1e»: a name longer than its line goes on a second, so 25 a line is a layout.
+
+    Until 28.10.2026 this layout was refused: the article field was measured at
+    27 characters and 25 fit from x=40. Now the box is the room the line has,
+    and what a name longer than that does is `fill_layout`'s second line.
+    """
+    items = clean_items(UNIT, [qr(), text("article", 40, 248)])
+    assert not any("Артикул" in warning for warning in validate_layout(UNIT, items, 58, 40))
+
+    filled = fill_layout(
+        UNIT,
+        items,
+        {"serial": "0000000018", "date": "", "article": "PRO-6S3P-21700-EVE50E-01 (стрлк)"},
+        UNIT_QR_NATIVE,
+        roll=(58, 40),
     )
+    lines = [(item.x, item.y, item.text) for item in filled if isinstance(item, TextItem)]
+    assert lines == [(40, 248, "PRO-6S3P-21700-EVE50E-01"), (40, 278, "(стрлк)")]
+
+
+def test_a_name_field_with_no_room_for_a_second_line_says_so():
+    items = clean_items(BATTERY_SMALL_KIND, [text("name", 40, 20), text("date", 40, 60)])
+    [warning] = validate_layout(BATTERY_SMALL_KIND, items, 65, 20)
+    assert warning.startswith("«Назва»: до 29 символів — 1 рядок. Довша назва друкується")
+
+    with pytest.raises(LabelOverflowError) as refused:
+        fill_layout(
+            BATTERY_SMALL_KIND,
+            items,
+            {"name": "PRO-6S3P-21700-EVE50E-01 ДЛЯ ЗАМОВНИКА", "date": "08.2026"},
+            roll=(65, 20),
+        )
+    assert "другому рядку «ЗАМОВНИКА» на макеті немає місця" in refused.value.args[0]
 
 
 def test_text_stays_out_of_the_quiet_zone():

@@ -10,10 +10,15 @@
         "Editing rules: add a case, never rewrite one. Each entry carries an English reason that",
         "says what it proves, and that reason is what a failing run prints. parts keys are the",
         "battery_configs columns the five identity fields land in; revision is the integer the",
-        "column holds, never the two-digit string compose() prints it as."
+        "column holds, never the two-digit string compose() prints it as.",
+        "",
+        "names (Zh-1e, 28.10.2026): the article is any text. typed is what a person entered, name is",
+        "what normalise_name stores (trimmed, inner runs of whitespace collapsed to one space), refused",
+        "says whether name_problem refuses it, by_scheme whether parse reads it, parts what parse reads."
     ],
     "constants": {
         "article_prefix": "PRO",
+        "name_max": 48,
         "spec_title_max": 27,
         "small_label_max": 30,
         "article_pattern": "^PRO-([1-9][0-9]?)S([1-9][0-9]?)P-([A-Z0-9]{3,8})-([A-Z0-9]{1,7})-((?!00)[0-9]{2})$",
@@ -383,6 +388,70 @@
         {
             "reason": "a foreign prefix is refused by both functions",
             "name": "EPS-3S2P-18650-50S-001",
+            "parts": null
+        }
+    ],
+    "names": [
+        {
+            "reason": "the owner's Starlink card is a name off the scheme, saved as typed",
+            "typed": "PRO-6S3P-21700-EVE50E-01 (стрлк)",
+            "name": "PRO-6S3P-21700-EVE50E-01 (стрлк)",
+            "refused": false,
+            "by_scheme": false,
+            "parts": null
+        },
+        {
+            "reason": "spaces around and a double space inside are settled, not a second product",
+            "typed": " PRO-6S3P-21700-EVE50E-01  (стрлк) ",
+            "name": "PRO-6S3P-21700-EVE50E-01 (стрлк)",
+            "refused": false,
+            "by_scheme": false,
+            "parts": null
+        },
+        {
+            "reason": "the house article stays by the scheme and reads into its parts",
+            "typed": "PRO-6S3P-21700-EVE50E-01",
+            "name": "PRO-6S3P-21700-EVE50E-01",
+            "refused": false,
+            "by_scheme": true,
+            "parts": {
+                "cells_series": 6,
+                "cells_parallel": 3,
+                "form_factor": "21700",
+                "cell_code": "EVE50E",
+                "revision": 1
+            }
+        },
+        {
+            "reason": "forty-eight characters is the longest name stored",
+            "typed": "PRO-6S3P-21700-EVE50E-01 ДЛЯ ЗАМОВНИКА З ДНІПРА.",
+            "name": "PRO-6S3P-21700-EVE50E-01 ДЛЯ ЗАМОВНИКА З ДНІПРА.",
+            "refused": false,
+            "by_scheme": false,
+            "parts": null
+        },
+        {
+            "reason": "forty-nine characters is refused",
+            "typed": "PRO-6S3P-21700-EVE50E-01 ДЛЯ ЗАМОВНИКА З ДНІПРА.!",
+            "name": "PRO-6S3P-21700-EVE50E-01 ДЛЯ ЗАМОВНИКА З ДНІПРА.!",
+            "refused": true,
+            "by_scheme": false,
+            "parts": null
+        },
+        {
+            "reason": "only spaces is an empty name, refused",
+            "typed": "   ",
+            "name": "",
+            "refused": true,
+            "by_scheme": false,
+            "parts": null
+        },
+        {
+            "reason": "a three-digit revision is legible to resolve but not the scheme's spelling",
+            "typed": "PRO-6S3P-21700-EVE50E-001",
+            "name": "PRO-6S3P-21700-EVE50E-001",
+            "refused": false,
+            "by_scheme": false,
             "parts": null
         }
     ]

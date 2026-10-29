@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from starlette.background import BackgroundTask
 
-from core.battery_article import SPEC_TITLE_MAX, compose, resolve
+from core.battery_article import by_the_scheme, compose, name_problem, normalise_name, resolve
 from core.errors import ValidationError
 from core.logger import logger
 from core.quarantine import is_quarantined
@@ -57,6 +57,7 @@ from services import (
     pay_sheet,
     payments,
     period_daybook,
+    printer_service,
     retention_windows,
     worker_requests,
 )
@@ -124,6 +125,19 @@ _WEIGHT_TITLES = {
 }
 
 
+def _checked_name(value: str) -> str:
+    """A card's name as it is stored, or the sentence saying why it cannot be.
+
+    Shared by the card and the rename, so the two doors cannot disagree about
+    what a name may be (`core.battery_article`).
+    """
+    name = normalise_name(value)
+    problem = name_problem(name)
+    if problem is not None:
+        raise ValueError(problem)
+    return name
+
+
 class BatteryConfigPayload(BaseModel):
     """One battery card, whole, on both the create and the edit route.
 
@@ -139,16 +153,24 @@ class BatteryConfigPayload(BaseModel):
     # The article, and the whole of the card's identity: the edit route refuses
     # a name that differs from the stored one, and a typo is «Перейменувати».
     #
-    # Twenty-seven characters is `core.battery_article.SPEC_TITLE_MAX` — what
-    # `plan_label` accepts as the title of the 58x40 spec label, measured off
-    # the printer card rather than chosen. It bounds a COMPOSED article too and
-    # not only a typed one: the form factor widened to `[A-Z0-9]{3,8}` on
-    # 05.09.2026, so the longest article the grammar now allows is
-    # «PRO-99S99P-ABCDEFGH-ABCDEFG-99» at thirty characters. The builder shows
-    # «24 з 27» beside the article and will not send a longer one, and
-    # `create_battery_config` refuses one in a sentence naming the roll; this is
-    # the floor under both, for whatever writes without going through either.
-    name: str = Field(min_length=1, max_length=SPEC_TITLE_MAX)
+    # Any text since «Ж-1e» (the owner, 28.10.2026):
+    # «PRO-6S3P-21700-EVE50E-01 (стрлк)» is a legal card. The rule is
+    # `_a_name_is_one_line` below —
+    # normalised, at most `NAME_MAX` (48) characters — and the bound here is
+    # only the request's, so a name that normalises under 48 is not refused in
+    # pydantic's English before the validator can settle its spaces.
+    name: str = Field(max_length=200)
+    # The five parts, the card's own fields. Optional and all-or-none: a request
+    # without them gets them read off a name spelled by the scheme, as every
+    # request did before «Ж-1e»; a request with them keeps them as given, even
+    # when the name says something else — the card then answers
+    # `by_scheme: false` and nothing is refused. `form_factor` may be left out:
+    # it is a property of the cell and the service takes it off the directory.
+    cells_series: int | None = Field(default=None, ge=1, le=99)
+    cells_parallel: int | None = Field(default=None, ge=1, le=99)
+    form_factor: str | None = Field(default=None, max_length=8)
+    cell_code: str | None = Field(default=None, max_length=7)
+    revision: int | None = Field(default=None, ge=1, le=99)
     norm: int = Field(default=1, gt=0)
     # The welding norm, beside `norm`, which is the soldering one. Deliberately
     # NOT defaulted to 1: `norm` reads 1 on all twelve live cards because that
@@ -213,20 +235,33 @@ class BatteryConfigPayload(BaseModel):
 
     @field_validator("name")
     @classmethod
-    def _an_article_is_one_token(cls, value: str) -> str:
-        """No whitespace anywhere in an article — not trimmed, refused.
+    def _a_name_is_one_line(cls, value: str) -> str:
+        """Any printable text on one line, normalised, at most 48 characters.
 
-        Trimming would be the wrong repair twice over. This string is the join
-        key every report matches output on (`work_logs.battery_name` is free
-        text with no foreign key behind it), so a name pasted out of a
-        spreadsheet with a trailing space and silently trimmed is a card the
-        director believes he typed character for character — right up to the day
-        something else writes it untrimmed and the plant has two products. And a
-        space in the MIDDLE cannot be trimmed at all; it can only be refused.
+        Until «Ж-1e» this refused every space, and the plant's first customer
+        variant — «PRO-6S3P-21700-EVE50E-01 (стрлк)», the same pack for
+        Starlink — could not be entered at all. Normalised rather than refused
+        now: the trim and the collapse of a double space are what
+        `ck_battery_configs_name_shape` requires, so the name stored is the one
+        the schema holds every other writer to, and a pasted trailing space can
+        no longer become a second product beside the first.
         """
-        if any(character.isspace() for character in value):
-            raise ValueError("Артикул пишеться без пробілів, наприклад «PRO-6S3P-21700-EVE50E-01»")
-        return value
+        return _checked_name(value)
+
+    @model_validator(mode="after")
+    def _the_parts_come_together(self) -> "BatteryConfigPayload":
+        # All four a person chooses, or none of them: a card with a series and
+        # no cell is not a card anything can be derived for, and
+        # `ck_battery_configs_parts_together` says the same in the schema.
+        given = [self.cells_series, self.cells_parallel, self.cell_code, self.revision]
+        if any(value is not None for value in given) and any(value is None for value in given):
+            raise ValueError(
+                "Частини артикула — S, P, елемент і ревізія — заповнюються разом. "
+                "Заповніть усі чотири або очистіть їх"
+            )
+        if self.form_factor is not None and self.cell_code is None:
+            raise ValueError("Форм-фактор задається разом з елементом")
+        return self
 
     @field_validator("weight", "weight_gross", "weight_box")
     @classmethod
@@ -317,12 +352,13 @@ class BatteryBonusesPayload(BaseModel):
 class BatteryRenamePayload(BaseModel):
     """A typo in an article, and the retype that proves it was meant."""
 
-    new_name: str = Field(min_length=1, max_length=SPEC_TITLE_MAX)
-    # NOT bounded by SPEC_TITLE_MAX, unlike the name it replaces. This field
-    # carries the article the card is called RIGHT NOW, which the director
-    # copies out of the dialog — and a card named before the constructor existed
-    # can be longer than the label allows. Capping it at twenty-seven would make
-    # exactly the cards most likely to need renaming impossible to rename.
+    # The request bound only; the rule is `_checked_name`, as on the card.
+    new_name: str = Field(max_length=200)
+    # NOT held to the name rule. This field carries the article the card is
+    # called RIGHT NOW, which the director copies out of the dialog — and a
+    # card named before «Ж-1e» settled the shape can carry anything up to 120
+    # characters. Holding it to 48 would make exactly the cards most likely to
+    # need renaming impossible to rename.
     #
     # Required only when there is output to lose; `rename_battery_config` is
     # what decides that, because it is what counted the shifts (A12).
@@ -330,11 +366,9 @@ class BatteryRenamePayload(BaseModel):
 
     @field_validator("new_name")
     @classmethod
-    def _an_article_is_one_token(cls, value: str) -> str:
+    def _a_name_is_one_line(cls, value: str) -> str:
         """The same rule as the card's own name, and for the same reason."""
-        if any(character.isspace() for character in value):
-            raise ValueError("Артикул пишеться без пробілів, наприклад «PRO-6S3P-21700-EVE50E-01»")
-        return value
+        return _checked_name(value)
 
 
 class BatteryCellPayload(BaseModel):
@@ -1647,6 +1681,41 @@ async def parse_battery_article(
             # database can answer. None means «такої картки ще немає».
             "battery_id": await director_batteries.battery_id_for_name(db, canonical),
         },
+    }
+
+
+@router.get("/batteries/title-fit")
+async def battery_title_fit(
+    name: str = Query(max_length=200),
+    # The right the parse route asks for, for the same reason: this answers
+    # «як надрукується ця назва», which whoever sees a card may ask.
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """How a name prints on the four stickers, before anybody saves it («Ж-1e»).
+
+    The card editor's notes under the article field: whether the name is
+    spelled by the scheme (a note, never a refusal), what the save would say
+    about it, and per label how many lines the name takes on the roll its kind
+    goes to today — laid out by the label builders themselves
+    (`printer_service.title_fit_report`), so the editor and the print can never
+    disagree. A name with a line break is not one the save would take; it is
+    answered with that sentence rather than with a 422, since the field is
+    asked on every keystroke.
+    """
+    try:
+        normalised = normalise_name(name)
+    except ValueError as exc:
+        return {
+            "status": "success",
+            "data": {"chars": len(name), "by_scheme": False, "problem": str(exc), "labels": []},
+        }
+    problem = name_problem(normalised)
+    report = (
+        printer_service.title_fit_report(normalised) if normalised else {"chars": 0, "labels": []}
+    )
+    return {
+        "status": "success",
+        "data": {**report, "by_scheme": by_the_scheme(normalised), "problem": problem},
     }
 
 

@@ -5,20 +5,21 @@ many fit in a box, and a list of label lines the director invents («Ємніс�
 «Напруга»…). An empty value means the line is not printed — that is
 «з елементами / без елементів» with no second setting to keep in sync.
 
-Since «Ж-1» the name is also five facts. `PRO-6S3P-21700-EVE50E-01` says six
-groups in series, three cells in parallel, the 21700 form factor, the cell
-`EVE50E` and revision 01, and this module is where those parts are derived —
-from the name, by the server, on every write, never from the browser. Three
-rules run through everything below and are worth reading before changing any
-of it:
+Since «Ж-1» the card also carries five parts. `PRO-6S3P-21700-EVE50E-01`
+says six groups in series, three cells in parallel, the 21700 form factor, the
+cell `EVE50E` and revision 01. Since «Ж-1e» (the owner, 28.10.2026) the name is
+any text and the parts are the card's own fields: read off a name spelled by
+the scheme when the request carries none, kept as given when it does — even
+when the name says otherwise, which the card then reports as `by_scheme: false`
+and nothing refuses. Three rules run through everything below and are worth
+reading before changing any of it:
 
 - **The article is immutable in the card** (owner, 05.09.2026). A different
   part is a new revision, which is a new card; a typo is `rename_battery_config`,
   which repoints the bill of material, records the old name and says out loud
   that past output stays under it.
 - **The name and its parts are written together**, by `_apply_article` and
-  nowhere else, because `ck_battery_configs_article_parts` refuses a row in
-  which they disagree.
+  nowhere else, so the rule for which parts a card keeps lives in one place.
 - **Components and bonuses are replaced wholesale**, like the label lines: a
   line left out of the list is a line deleted, and there is no second meaning
   for an omitted row anywhere on this card.
@@ -28,7 +29,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.battery_article import SPEC_TITLE_MAX, parse, title_fits
+from core.battery_article import ArticleParts, parse
 from core.errors import ValidationError
 from database.models import (
     AdminActionLog,
@@ -73,6 +74,10 @@ def _battery_dict(
         "form_factor": bat.form_factor,
         "cell_code": bat.cell_code,
         "revision": bat.revision,
+        # «Ж-1e»: whether the name is spelled by the scheme and the parts agree
+        # with it. False is a legal card, never a refusal; the panel says
+        # «Не за схемою — дозволено».
+        "by_scheme": _by_scheme(bat),
         "display_name": bat.display_name,
         "modification": bat.modification,
         "options": bat.options,
@@ -111,46 +116,100 @@ def _card_spec_rows(bat: BatteryConfig):
     return BatterySpec.battery_id == bat.id
 
 
-async def _apply_article(bat: BatteryConfig, name: str, db: AsyncSession) -> None:
-    """Write the article onto the card: the name, and the five parts it spells.
+def _stored_parts(bat: BatteryConfig) -> ArticleParts | None:
+    """The five part columns as one value, or None when the card has none."""
+    if (
+        bat.cells_series is None
+        or bat.cells_parallel is None
+        or bat.form_factor is None
+        or bat.cell_code is None
+        or bat.revision is None
+    ):
+        return None
+    return ArticleParts(
+        cells_series=bat.cells_series,
+        cells_parallel=bat.cells_parallel,
+        form_factor=bat.form_factor,
+        cell_code=bat.cell_code,
+        revision=bat.revision,
+    )
 
-    The name is written HERE and nowhere else, and that is not tidiness.
-    `ck_battery_configs_article_parts` is evaluated per row, so a flush that
-    carried a new name beside the parts of the old one is refused by the
-    database in the middle of a rename — with a sentence about article parts,
-    at the far end of an operation nobody would connect to it. One function
-    writes both halves of the fact, so they cannot get out of step.
 
-    Five NULLs is a legal and meaningful answer: the card was named by hand,
-    or it names a cell the directory has never heard of. Such a card prints,
-    counts and pays exactly as it always did; what it does not do is offer the
-    label lines the constructor derives from a cell's electrical values.
+def _by_scheme(bat: BatteryConfig) -> bool:
+    """The name is spelled by the scheme, and the parts (if any) are what it spells."""
+    parsed = parse(bat.name)
+    if parsed is None:
+        return False
+    stored = _stored_parts(bat)
+    return stored is None or stored == parsed
+
+
+def given_parts(data) -> ArticleParts | None:
+    """The parts a request carries, or None when it carries none.
+
+    The payload's model validator has already refused a half-filled set, so
+    four of the five present means all of them; the form factor may still be
+    None, and `_apply_article` takes it off the cell.
     """
-    # A14, the deploy window. Between the backend push and the frontend one, a
-    # browser nobody has refreshed still PUTs a card in yesterday's shape — no
-    # parts in the payload, because that field did not exist when the tab was
-    # opened. The parts are therefore derived here, from the name, by the same
-    # rule the migration used on the twelve cards that were already in the
-    # plant, so a stale tab saves a card that comes out correctly linked and
-    # un-links nothing that was linked before it.
-    #
-    # `parse()` and never `resolve()`: what is STORED is canonical or it has no
-    # parts at all. `resolve()` reads «-001» off a shop-floor sheet onto the
-    # card that already exists (`core/battery_article.py`), and letting it write
-    # would mean two spellings of one article both claiming the same five parts.
-    parts = parse(name)
+    if getattr(data, "cell_code", None) is None:
+        return None
+    return ArticleParts(
+        cells_series=data.cells_series,
+        cells_parallel=data.cells_parallel,
+        form_factor=data.form_factor or "",
+        cell_code=data.cell_code,
+        revision=data.revision,
+    )
+
+
+async def _apply_article(
+    bat: BatteryConfig,
+    name: str,
+    db: AsyncSession,
+    given: ArticleParts | None = None,
+    keep_stored: bool = False,
+) -> None:
+    """Write the name onto the card, and the five parts it keeps beside it.
+
+    The name is written HERE and nowhere else, so which parts a card ends up
+    with is decided in one place. Three sources, in this order:
+
+    1. **Parts the request carries** win, as given, whatever the name says
+       («Ж-1e», the owner, 28.10.2026: the same pack for another customer is
+       «PRO-6S3P-21700-EVE50E-01 (стрлк)», and its parts are those of -01). The
+       cell must be in the directory; the form factor comes off the cell when
+       the request leaves it out, and is refused when it contradicts the cell.
+    2. **A name spelled by the scheme** prefills them, as every request did
+       before «Ж-1e» — which is also what keeps a browser tab opened before the
+       deploy saving cards that come out correctly linked (A14). `parse()` and
+       never `resolve()`: «-001» is legible, not the scheme's spelling.
+    3. **Otherwise** the parts stay as they are when `keep_stored` (an edit or
+       a rename of a card whose name is not by the scheme must not wipe what
+       the director gave it), and are NULL on a new card.
+
+    Five NULLs is a legal and meaningful answer: the card prints, counts and
+    pays exactly as it always did; what it does not do is offer the label lines
+    the constructor derives from a cell's electrical values.
+    """
+    parts = given if given is not None else parse(name)
     cell = None
     if parts is not None:
         found = await db.execute(select(BatteryCell).where(BatteryCell.code == parts.cell_code))
         cell = found.scalar_one_or_none()
 
-    if parts is not None and cell is not None and cell.form_factor != parts.form_factor:
+    if given is not None and cell is None:
         raise ValidationError(
-            f"Форм-фактор {parts.form_factor} в артикулі не збігається з елементом {cell.code} ({cell.form_factor}). Виправте форм-фактор елемента в довіднику або створіть ревізію на іншому елементі"
+            f"Елемента {given.cell_code} немає в довіднику. Додайте його в «Елементи» або оберіть інший"
+        )
+    if parts is not None and cell is not None and parts.form_factor not in ("", cell.form_factor):
+        raise ValidationError(
+            f"Форм-фактор {parts.form_factor} не збігається з елементом {cell.code} ({cell.form_factor}). Виправте форм-фактор елемента в довіднику або оберіть інший елемент"
         )
 
     bat.name = name
     if parts is None or cell is None:
+        if keep_stored:
+            return
         bat.cells_series = None
         bat.cells_parallel = None
         bat.form_factor = None
@@ -160,33 +219,33 @@ async def _apply_article(bat: BatteryConfig, name: str, db: AsyncSession) -> Non
 
     bat.cells_series = parts.cells_series
     bat.cells_parallel = parts.cells_parallel
-    bat.form_factor = parts.form_factor
+    bat.form_factor = cell.form_factor
     bat.cell_code = parts.cell_code
     bat.revision = parts.revision
 
 
-def _refuse_a_name_the_label_cannot_hold(name: str) -> None:
-    """The 27-character limit, on every path that writes a name.
+async def _name_clash(
+    db: AsyncSession, name: str, other_than: int | None = None
+) -> BatteryConfig | None:
+    """The card already called this, ignoring case — the one a new name may not repeat.
 
-    It used to be arithmetic: S and P at two digits, a five-digit form factor
-    and a seven-character cell code composed at most 27 characters, so the parts
-    CHECKs bounded a composed article by themselves. The form factor widened to
-    `[A-Z0-9]{3,8}` on 05.09.2026 for the prismatic band, and the worst case a
-    legal composition can now produce is 30. So the check is here, in front of
-    the composed article as well as the typed one, and the builder shows the
-    same count beside the article before anybody presses save.
+    `lower()` on both sides in SQL. The schema's unique index matches exactly
+    and no more (see `core/battery_article.py` for why there is no case-blind
+    one), so this is the whole of the case rule, and the refusal names the card.
     """
-    if title_fits(name):
-        return
-    # A card may be named by hand and never parse as an article («Р-3»,
-    # 24.09.2026) — calling that name «артикул» in the refusal sends the person
-    # looking for a cell code and a form factor that the name does not have.
-    if parse(name) is None:
-        raise ValidationError(
-            f"Назва «{name}» має {len(name)} символів, а на велику наклейку 58×40 вміщується {SPEC_TITLE_MAX}. Скоротіть назву"
-        )
-    raise ValidationError(
-        f"Артикул «{name}» має {len(name)} символів, а на велику наклейку 58×40 вміщується {SPEC_TITLE_MAX}. Скоротіть артикул — наприклад, код елемента або форм-фактор"
+    query = select(BatteryConfig).where(func.lower(BatteryConfig.name) == func.lower(name))
+    if other_than is not None:
+        query = query.where(BatteryConfig.id != other_than)
+    return (await db.execute(query.limit(1))).scalar_one_or_none()
+
+
+def _clash_detail(name: str, clash: BatteryConfig) -> str:
+    """The refusal for a taken name, naming the card that took it."""
+    if clash.name == name:
+        return f"Батарея «{name}» вже існує"
+    return (
+        f"Батарея «{clash.name}» вже існує — «{name}» відрізняється від неї лише великими "
+        "й малими літерами. Відкрийте наявну картку або змініть назву"
     )
 
 
@@ -352,11 +411,12 @@ async def _load_card(db: AsyncSession, battery_id: int) -> BatteryConfig:
 
 
 async def create_battery_config(db: AsyncSession, data, director: Worker) -> dict:
-    _refuse_a_name_the_label_cannot_hold(data.name)
-
-    exists = await db.execute(select(BatteryConfig).where(BatteryConfig.name == data.name))
-    if exists.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail=f"Батарея «{data.name}» вже існує")
+    # No length-on-the-label refusal any more («Ж-1e»): a name longer than one
+    # line of the roll prints on two (`label_render.title_lines`), and the card
+    # editor says how before anybody saves (`title_fit_report`).
+    clash = await _name_clash(db, data.name)
+    if clash is not None:
+        raise HTTPException(status_code=400, detail=_clash_detail(data.name, clash))
 
     bat = BatteryConfig(
         norm=data.norm,
@@ -383,7 +443,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     # Before the row is added to the session, so a form factor that contradicts
     # the cell is refused with a sentence instead of leaving a half-built card
     # for the request's rollback to clean up.
-    await _apply_article(bat, data.name, db)
+    await _apply_article(bat, data.name, db, given_parts(data))
     db.add(bat)
     # The lines need the battery's id, which only exists after a flush.
     await db.flush()
@@ -391,6 +451,8 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
 
     if bat.cell_code:
         identity = f"елемент {bat.cell_code}, {bat.cells_series}S{bat.cells_parallel}P, ревізія {bat.revision:02d}"
+        if not _by_scheme(bat):
+            identity += ", назва не за схемою"
     else:
         identity = "артикул введено вручну"
     db.add(
@@ -458,8 +520,9 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.preferred_label_kind = data.preferred_label_kind
     # Re-derived even though the name cannot have moved: a card named by hand
     # before its cell existed in the directory becomes structured on its next
-    # save, without anybody being told to retype anything.
-    await _apply_article(bat, bat.name, db)
+    # save, without anybody being told to retype anything. Parts the request
+    # carries win; none, and a name off the scheme, keeps what the card has.
+    await _apply_article(bat, bat.name, db, given_parts(data), keep_stored=True)
     await _replace_label_lines(db, battery_id, data.label_lines)
 
     box_note = (
@@ -736,21 +799,19 @@ async def rename_battery_config(
         raise ValidationError(
             "Щоб перейменувати картку з виробітком, введіть поточний артикул повністю"
         )
-    _refuse_a_name_the_label_cannot_hold(new_name)
-
-    clash = await db.execute(
-        select(BatteryConfig).where(BatteryConfig.name == new_name, BatteryConfig.id != battery_id)
-    )
-    if clash.scalar_one_or_none():
+    clash = await _name_clash(db, new_name, other_than=battery_id)
+    if clash is not None:
         # The same answer the create path gives for the same condition; the
         # unique index behind `name` covers the race with its own sentence.
-        raise HTTPException(status_code=400, detail=f"Батарея «{new_name}» вже існує")
+        raise HTTPException(status_code=400, detail=_clash_detail(new_name, clash))
 
     # One transaction from here down: the card's new name and the record of
     # its old one land together, or the old name stops leading anywhere. The
     # bill of material is keyed by the card's id and has nothing to repoint;
     # `usage["specs"]` is the number of lines that stay with the card.
-    await _apply_article(bat, new_name, db)
+    # A name off the scheme keeps the card's parts: «-01» renamed to
+    # «-01 (стрлк)» is still the same pack.
+    await _apply_article(bat, new_name, db, keep_stored=True)
     db.add(
         BatteryRename(
             battery_id=battery_id,

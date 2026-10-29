@@ -75,14 +75,57 @@ describe('the revision a draft is on', () => {
         // of saves with five NULL parts, exactly as `_apply_article` writes it.
         const draft = {
             ...emptyArticleDraft(),
-            manual: true,
-            manualName: 'PRO-8S4P-21700-P42A-01',
+            name: 'PRO-8S4P-21700-P42A-01',
+            nameTouched: true,
         };
         const built = draftArticle(draft, [CELL], []);
 
         expect(built.name).toBe('PRO-8S4P-21700-P42A-01');
         expect(built.parts).toBeNull();
         expect(built.cell).toBeNull();
+        expect(built.byScheme).toBe(true);
+    });
+});
+
+describe('an article typed beside its parts («Ж-1e»)', () => {
+    it("keeps the parts of -01 under the owner's Starlink name, off the scheme", () => {
+        const draft = {
+            ...sixByThree(),
+            name: ' PRO-6S3P-21700-EVE50E-01  (стрлк) ',
+            nameTouched: true,
+        };
+        const built = draftArticle(draft, [CELL], []);
+
+        expect(built.name).toBe('PRO-6S3P-21700-EVE50E-01 (стрлк)');
+        expect(built.parts?.revision).toBe(1);
+        expect(built.composed).toBe('PRO-6S3P-21700-EVE50E-01');
+        expect(built.byScheme).toBe(false);
+    });
+
+    it('follows the parts again once the name is not touched', () => {
+        const draft = { ...sixByThree(), name: 'щось інше', nameTouched: false };
+        const built = draftArticle(draft, [CELL], []);
+
+        expect(built.name).toBe('PRO-6S3P-21700-EVE50E-01');
+        expect(built.byScheme).toBe(true);
+    });
+
+    it('reads the parts out of a typed article when the fields are still empty', () => {
+        const draft = {
+            ...emptyArticleDraft(),
+            name: 'PRO-6S3P-21700-EVE50E-02',
+            nameTouched: true,
+        };
+        const built = draftArticle(draft, [CELL], []);
+
+        expect(built.parts).toEqual({
+            cells_series: 6,
+            cells_parallel: 3,
+            form_factor: '21700',
+            cell_code: 'EVE50E',
+            revision: 2,
+        });
+        expect(built.byScheme).toBe(true);
     });
 });
 
