@@ -60,7 +60,10 @@ export default function ScanTile({
                     className={`flex min-w-0 items-baseline gap-[2vmin] px-[2.5vmin] py-[1.2vmin] ${color ? '' : 'bg-surface-raised text-ink'}`}
                     style={color ? { backgroundColor: color.bg, color: color.fg } : undefined}
                 >
-                    <span className="min-w-0 truncate text-st-battery font-bold tracking-tight">
+                    {/* Two lines, never an ellipsis: the article's tail is the
+                        cell, the part that tells two packs apart, and on a
+                        1024×768 panel one line cut it off. It breaks at a hyphen. */}
+                    <span className="line-clamp-2 min-w-0 break-words text-st-battery font-bold tracking-tight">
                         {title.base}
                     </span>
                     {title.revision && (

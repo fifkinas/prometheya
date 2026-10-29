@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 
 import type { BatteryCard, ScanResult, StationView } from '../src/api/production.api.ts';
+import { FLASH_TIMING } from '../src/features/stations/scanFlashCue.ts';
 import { makeScanResult, makeStationView } from '../src/features/stations/stationFixtures.ts';
 
 /**
@@ -21,6 +22,11 @@ import { makeScanResult, makeStationView } from '../src/features/stations/statio
  * that nothing visible lies outside the viewport (an element clipped by an
  * inner scroll box counts only for the part of it that box shows), then saves
  * a screenshot and its numbers.
+ *
+ * At 1024×768 and 1280×800 it also photographs the scan flash at its peak and
+ * the screen it leaves, after a good and after a refused scan, and records one
+ * short video per screen and theme: a free table, a sign-in, a good scan, a
+ * refused one, a good scan of an article of another colour group.
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -48,10 +54,11 @@ interface Answer {
 const ok = (data: unknown): Answer => ({ status: 200, body: envelope(data) });
 const refused = (status: number, detail: string): Answer => ({ status, body: { detail } });
 
-// The article in the shape the catalogue writes it, with the colour «Ж-8»
-// gives it. Test data, as the fixtures are.
+// Two articles in the shape the catalogue writes them, each with the colour
+// of its group as «Ж-8» seeds it: «EVE» graphite, «Samsung» green. Test data,
+// as the fixtures are.
 const ARTICLE = 'PRO-13S4P-21700-EVE50E-01';
-const COLOR = { bg: '#1d5c8f', fg: '#ffffff' };
+const COLOR = { bg: '#52525b', fg: '#ffffff' };
 const CARD: BatteryCard = {
     id: 7,
     name: ARTICLE,
@@ -62,6 +69,17 @@ const CARD: BatteryCard = {
     media: { photo: 'p1', model3d: null, model3d_thumb: null },
     color: COLOR,
 };
+const SAMSUNG_CARD: BatteryCard = {
+    id: 8,
+    name: 'PRO-14S4P-21700-50S-01',
+    display_name: null,
+    cell_code: '50S',
+    cells_series: 14,
+    cells_parallel: 4,
+    media: { photo: 'p2', model3d: null, model3d_thumb: null },
+    color: { bg: '#226e36', fg: '#ffffff' },
+};
+const CARDS = [CARD, SAMSUNG_CARD];
 const CURRENT = {
     id: 7,
     name: ARTICLE,
@@ -78,34 +96,41 @@ const BINDING = {
     bound_at: '2026-10-29T05:12:00Z',
 };
 
-/** A stand-in photograph: thirteen by four cells, so the preview has a picture to contain. */
-const PHOTO = (() => {
+/** A stand-in photograph: the card's cells in rows, so the preview has a picture to contain. */
+function packPicture(card: BatteryCard): string {
+    const series = card.cells_series ?? 1;
+    const parallel = card.cells_parallel ?? 1;
+    const width = 30 + series * 45;
+    const height = 40 + parallel * 45;
     const cells: string[] = [];
-    for (let row = 0; row < 4; row += 1) {
-        for (let col = 0; col < 13; col += 1) {
+    for (let row = 0; row < parallel; row += 1) {
+        for (let col = 0; col < series; col += 1) {
             cells.push(
                 `<circle cx="${String(30 + col * 45)}" cy="${String(40 + row * 45)}" r="19" fill="#4a7a5c" stroke="#2c4a37" stroke-width="3"/>`,
             );
         }
     }
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 610 230"><rect width="610" height="230" rx="12" fill="#d9dde3"/>${cells.join('')}</svg>`;
-})();
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${String(width)} ${String(height)}"><rect width="${String(width)}" height="${String(height)}" rx="12" fill="#d9dde3"/>${cells.join('')}</svg>`;
+}
 
-/** An accepted weld of the colour-coded article, as the server answers it. */
-function scanOk(serial: string): ScanResult {
+/** An accepted weld of a colour-coded article, as the server answers it. */
+function scanOk(serial: string, card: BatteryCard = CARD): ScanResult {
     const base = makeScanResult(serial, 'welded');
     return {
         ...base,
-        unit: { ...base.unit, battery_name: ARTICLE },
-        event: { ...base.event, battery_name: ARTICLE },
-        battery: CARD,
+        unit: { ...base.unit, battery_id: card.id, battery_name: card.name },
+        event: { ...base.event, battery_name: card.name },
+        battery: card,
     };
 }
 
 interface StationCase {
-    station: Answer;
+    /** The station's own GET; a function when a case changes it midway (a sign-in). */
+    station: Answer | (() => Answer);
     scans?: Answer[];
     orders?: Answer;
+    /** Handed the station's socket, for a case that plays the server's pushes. */
+    onSocket?: (ws: WebSocketRoute) => void;
 }
 
 /**
@@ -123,7 +148,7 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
             const method = request.method();
             let answer: Answer | null = null;
             if (method === 'GET' && /^\/api\/v1\/production\/station\/[^/]+$/.test(pathname)) {
-                answer = mock.station;
+                answer = typeof mock.station === 'function' ? mock.station() : mock.station;
             } else if (method === 'POST' && pathname.endsWith('/pc-beat')) {
                 answer = ok({});
             } else if (method === 'POST' && pathname === '/api/v1/production/scan') {
@@ -131,26 +156,32 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
             } else if (method === 'GET' && pathname.endsWith('/orders')) {
                 answer = mock.orders ?? ok({ mode: 'both', orders: [] });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
-                answer = ok([
-                    {
-                        id: String(CARD.id),
-                        name: ARTICLE,
+                answer = ok(
+                    CARDS.map((card) => ({
+                        id: String(card.id),
+                        name: card.name,
                         norm: 40,
                         weight: '2.9',
                         manufacturer: null,
-                        cell_code: 'EVE50E',
+                        cell_code: card.cell_code,
                         display_name: null,
                         norm_weld: null,
-                        cells_series: 13,
-                        cells_parallel: 4,
-                        media: CARD.media,
-                        color: COLOR,
-                    },
-                ]);
+                        cells_series: card.cells_series,
+                        cells_parallel: card.cells_parallel,
+                        media: card.media,
+                        color: card.color,
+                    })),
+                );
             } else if (method === 'GET' && pathname === '/api/v1/production/defect-reasons') {
                 answer = ok({ reasons: [], stages: [] });
             } else if (method === 'GET' && pathname.startsWith('/api/v1/catalog/battery/')) {
-                await route.fulfill({ status: 200, contentType: 'image/svg+xml', body: PHOTO });
+                const id = Number(/^\/api\/v1\/catalog\/battery\/(\d+)\//.exec(pathname)?.[1]);
+                const card = CARDS.find((candidate) => candidate.id === id) ?? CARD;
+                await route.fulfill({
+                    status: 200,
+                    contentType: 'image/svg+xml',
+                    body: packPicture(card),
+                });
                 return;
             }
             if (!answer) {
@@ -160,17 +191,22 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
             await route.fulfill({ status: answer.status, json: answer.body });
         },
     );
-    // The station's socket: the login code on request, nothing else.
+    // The station's socket as the server plays it: the topic subscription is
+    // confirmed (so the header shows the table live, as on the floor), the
+    // login code comes on request, and a case may push more through onSocket.
     await page.routeWebSocket(
         (url) => url.pathname === '/ws',
         (ws: WebSocketRoute) => {
             ws.onMessage((message) => {
                 if (typeof message !== 'string') return;
-                const frame = JSON.parse(message) as { action?: unknown };
+                const frame = JSON.parse(message) as { action?: unknown; topic?: unknown };
                 if (frame.action === 'get_qr') {
                     ws.send(JSON.stringify({ type: 'new_qr', session_id: 'fit-session-0001' }));
+                } else if (frame.action === 'subscribe' && typeof frame.topic === 'string') {
+                    ws.send(JSON.stringify({ type: 'subscribed', topic: frame.topic }));
                 }
             });
+            mock.onSocket?.(ws);
         },
     );
     return unanswered;
@@ -531,6 +567,240 @@ for (const viewport of VIEWPORTS) {
                 await page.getByRole('button', { name: 'Роздрукувати' }).click();
                 await expect(page.getByText('Готово!')).toBeVisible();
                 await proveOneScreen(page, name('tablet-result'), 'kiosk-root', unanswered);
+            });
+        });
+    }
+}
+
+/*
+ * For the owner's eye (29.10.2026): the scan as a person at the table sees
+ * it, on his touch monitor at a1_0 (1024×768) and on the tablet (1280×800).
+ * The flash itself («СК-14», ScanFlash) is not changed by any of this.
+ */
+const EYE_VIEWPORTS = [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+] as const;
+
+const REFUSAL =
+    'Цей номер уже відсканований на цьому етапі о 09:12, Коваленко Олег. Якщо це інший акумулятор — скануйте його власну етикетку.';
+
+/** A pause the person watching the recording needs; nothing in the page waits on it. */
+const hold = (ms: number) =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+    });
+
+const weldLive = (bound: boolean): StationView =>
+    makeStationView(
+        {},
+        {
+            current_battery: CURRENT,
+            qr_base_url: 'https://svarog.net.ua',
+            binding: bound ? BINDING : null,
+        },
+    );
+
+/** Every delay ScanFlash schedules: the end of the solid step, and the end of the flash. */
+const FLASH_DELAYS = Object.values(FLASH_TIMING).flatMap(({ solidMs, restMs }) => [
+    solidMs,
+    solidMs + restMs,
+]);
+
+interface FlashHold {
+    on: boolean;
+    release: () => void;
+}
+
+/**
+ * The flash's peak is its solid step — 150 ms green, 250 ms red — shorter
+ * than a screenshot takes on a busy machine. So the page's `setTimeout`, while
+ * the hold is on, keeps back any timer of exactly one of the flash's delays,
+ * and the release schedules them again with the same delays: the flash stays
+ * solid for the shot and then runs its course as it would have. ScanFlash
+ * itself is untouched; the check after the shot proves the layer was still up.
+ */
+async function installFlashHold(page: Page): Promise<void> {
+    await page.addInitScript((delays: number[]) => {
+        const schedule = window.setTimeout.bind(window);
+        const held: { run: () => void; delay: number }[] = [];
+        const hold: FlashHold = {
+            on: false,
+            release() {
+                hold.on = false;
+                for (const timer of held.splice(0)) schedule(timer.run, timer.delay);
+            },
+        };
+        (window as unknown as { flashHold: FlashHold }).flashHold = hold;
+        window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+            if (
+                hold.on &&
+                typeof handler === 'function' &&
+                delay !== undefined &&
+                delays.includes(delay)
+            ) {
+                const run = handler as (...rest: unknown[]) => unknown;
+                held.push({ run: () => run(...args), delay });
+                return 0;
+            }
+            return schedule(handler, delay, ...args);
+        }) as typeof window.setTimeout;
+    }, FLASH_DELAYS);
+}
+
+async function setFlashHold(page: Page, on: boolean): Promise<void> {
+    await page.evaluate((hold) => {
+        const flash = (window as unknown as { flashHold: FlashHold }).flashHold;
+        if (hold) flash.on = true;
+        else flash.release();
+    }, on);
+}
+
+/** Scan, photograph the flash at its solid peak, and let it finish. */
+async function scanAndShootPeak(
+    page: Page,
+    serial: string,
+    tone: 'accepted' | 'refused',
+    file: string,
+): Promise<void> {
+    const solid = page.locator(
+        `[data-testid="scan-flash"][data-tone="${tone}"][data-step="solid"]`,
+    );
+    await setFlashHold(page, true);
+    await wedgeScan(page, serial);
+    await expect(solid).toHaveCount(1);
+    await page.screenshot({ path: path.join(OUT, file) });
+    expect(await solid.count(), 'the flash was gone before the shot').toBe(1);
+    await setFlashHold(page, false);
+}
+
+for (const viewport of EYE_VIEWPORTS) {
+    for (const theme of THEMES) {
+        const size = `${String(viewport.width)}x${String(viewport.height)}`;
+        const name = (state: string) => `${size}-${theme}-${state}`;
+
+        test.describe(`${size} ${theme} for the eye`, () => {
+            test.use({ viewport });
+
+            test.beforeEach(async ({ page }) => {
+                await useTheme(page, theme);
+            });
+
+            test('station: the flash at its peak and the screen after it, good then bad', async ({
+                page,
+            }) => {
+                await installFlashHold(page);
+                const unanswered = await mockStation(page, {
+                    station: ok(weldLive(true)),
+                    scans: [ok(scanOk('0000000017')), refused(409, REFUSAL)],
+                });
+                await page.goto('/station/weld_1');
+                await expect(page.locator('header')).toContainText('Коваленко Олег');
+                await expect(page.getByText('Наживо')).toBeAttached();
+
+                await scanAndShootPeak(
+                    page,
+                    '0000000017',
+                    'accepted',
+                    `${name('scan-ok-peak')}.png`,
+                );
+                await flashGone(page);
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await proveOneScreen(page, name('scan-ok-settled'), 'station-root', unanswered);
+
+                await scanAndShootPeak(
+                    page,
+                    '0000000033',
+                    'refused',
+                    `${name('scan-refused-peak')}.png`,
+                );
+                await expect(page.getByTestId('scan-flash')).toContainText(REFUSAL);
+                await flashGone(page);
+                await expect(page.getByTestId('scan-tile')).toHaveAttribute('data-dimmed', 'true');
+                await proveOneScreen(
+                    page,
+                    name('scan-refused-settled'),
+                    'station-root',
+                    unanswered,
+                );
+            });
+
+            test.describe('recorded', () => {
+                // `video` in a group would force a worker of its own; the
+                // context option records the same webm for these cases alone.
+                test.use({
+                    contextOptions: {
+                        recordVideo: {
+                            dir: path.join(HERE, '.output', 'fit-video'),
+                            size: viewport,
+                        },
+                    },
+                });
+
+                test('station: a free table, a sign-in, a good, a bad and another good scan', async ({
+                    page,
+                }) => {
+                    let bound = false;
+                    let socket: WebSocketRoute | null = null;
+                    const unanswered = await mockStation(page, {
+                        station: () => ok(weldLive(bound)),
+                        scans: [
+                            ok(scanOk('0000000017')),
+                            refused(409, REFUSAL),
+                            ok(scanOk('0000000041', SAMSUNG_CARD)),
+                        ],
+                        onSocket: (ws) => {
+                            socket = ws;
+                        },
+                    });
+                    await page.goto('/station/weld_1');
+                    await expect(
+                        page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                    ).toBeVisible();
+                    await hold(1500);
+
+                    // The phone scanned the code: the server says so on the
+                    // socket and tells the table its own view has changed.
+                    bound = true;
+                    const ws = socket as WebSocketRoute | null;
+                    if (!ws) throw new Error('the station never opened its socket');
+                    ws.send(
+                        JSON.stringify({
+                            type: 'auth_success',
+                            worker_id: '51',
+                            worker_full_name: BINDING.full_name,
+                        }),
+                    );
+                    ws.send(JSON.stringify({ type: 'topic_update', topic: 'station:weld_1' }));
+                    await expect(page.locator('header')).toContainText('Коваленко Олег');
+                    await hold(1500);
+
+                    await wedgeScan(page, '0000000017');
+                    await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                    await hold(1800);
+
+                    await wedgeScan(page, '0000000033');
+                    await expect(page.getByTestId('scan-tile')).toHaveAttribute(
+                        'data-dimmed',
+                        'true',
+                    );
+                    await hold(2200);
+
+                    await wedgeScan(page, '0000000041');
+                    await expect(page.getByTestId('scan-tile')).toContainText('0000000041');
+                    // The tile draws the article without its revision, which
+                    // stands beside it as «рев. 01».
+                    await expect(page.getByTestId('scan-tile')).toContainText(
+                        'PRO-14S4P-21700-50S',
+                    );
+                    await hold(1800);
+
+                    expect(unanswered, 'requests the spec did not answer').toEqual([]);
+                    const video = page.video();
+                    if (!video) throw new Error('the recording is off');
+                    await page.close();
+                    await video.saveAs(path.join(OUT, `${name('scan-video')}.webm`));
+                });
             });
         });
     }
