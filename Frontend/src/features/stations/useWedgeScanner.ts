@@ -26,7 +26,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
  *   every work screen); either way the screen says the scanner sends no CR
  *   suffix;
  * - a key aimed at an editable element is the person typing there, and is
- *   left alone — the manual serial field and the unlock password among them;
+ *   left alone — the unlock password and the run's quantity among them;
  * - the same serial again inside 1.5 s is the trigger held a moment too long,
  *   and is dropped rather than recorded twice.
  *
@@ -35,9 +35,9 @@ import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
  * again for the next unit. The Enter of a short burst is kept from it too: a
  * scanner that lost half a label must not press «Готово» with what is left.
  *
- * A field that wants the scanner back while it holds the focus — the manual
- * serial field, which a worker taps into and walks away from, and the run's
- * quantity on assembly — passes its keys to `fieldKeyDown` (review of
+ * A field that wants the scanner back while it holds the focus — the run's
+ * quantity on assembly, which a worker taps into and walks away from —
+ * passes its keys to `fieldKeyDown` (review of
  * 11.09.2026). There the strict 120 ms rule holds: a person typing a number
  * slowly into a field is a person typing, never a slow scanner. A burst that
  * lands in a field is put back as it was and goes to EVERY hook on the page,

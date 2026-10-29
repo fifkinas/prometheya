@@ -340,7 +340,6 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                 label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
                                 value: view.today.assembled,
                             },
-                            { label: 'Надруковано етикеток сьогодні', value: view.today.printed },
                         ]}
                         idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
                     />

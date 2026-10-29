@@ -166,7 +166,7 @@ describe('StationApp', () => {
         );
         renderAt('/station/w1_4');
 
-        expect(await screen.findByLabelText('Ввести серійний номер вручну')).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Брак' })).toBeInTheDocument();
         expect(screen.queryByTitle(/QR-код стола/)).toBeNull();
     });
 

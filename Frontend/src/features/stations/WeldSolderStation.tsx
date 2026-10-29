@@ -48,8 +48,6 @@ interface ScanVars {
 export default function WeldSolderStation({ code, view, kind }: WeldSolderStationProps) {
     const queryClient = useQueryClient();
     const [feedback, setFeedback] = useState<StationFeedback | null>(null);
-    const [manual, setManual] = useState('');
-    const inputRef = useRef<HTMLInputElement>(null);
     const lastSent = useRef(0);
     const lastShown = useRef(0);
     const watchArticle = useArticleWatch(view.last_scan);
@@ -73,10 +71,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
     const scan = useMutation({
         mutationFn: ({ serial, source }: ScanVars) =>
             productionApi.scan({ serial, workplace_code: code, source }),
-        onSuccess: (result, { serial, source, seq }) => {
-            // Cleared only once the server took it, and only if the field
-            // still holds that number: a refused one stays to be corrected.
-            if (source === 'manual') setManual((now) => (now.trim() === serial ? '' : now));
+        onSuccess: (result, { seq }) => {
             if (!isNewest(seq)) return;
             // «У-4»: a pack of another article on this rack is named, never refused.
             const changedFrom = watchArticle(result);
@@ -109,7 +104,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
         setFeedback,
     });
 
-    const { fieldKeyDown, notice } = useWedgeScanner({
+    const { notice } = useWedgeScanner({
         enabled: true,
         notices: true,
         onScan: (serial) => {
@@ -130,25 +125,20 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
         },
     });
 
-    const manualSerial = manual.trim();
     const freeTile = useFreeTableTile(view.binding !== null);
-    const manualPending = scan.isPending && scan.variables?.source === 'manual';
 
     return (
         <>
             <div className={STATION_WORK_MAIN}>
-                {/* `today.printed` is plant-wide and the stage count is this
-                    table's own: two different questions, so two labels that
-                    say which is which. It counts labels minted, not packs
-                    built: it carried the word for «assembled» until
-                    19.09.2026, beside a figure that is real work («П-0»). */}
+                {/* This table's own stage count only. The plant-wide labels
+                    figure that stood beside it said nothing a welder acts on
+                    (owner, 29.10.2026). */}
                 <LastScanFeedback
                     feedback={feedback}
                     lastScan={view.last_scan}
                     notice={notice}
                     counters={[
                         { label: `${stageWord} на цьому столі сьогодні`, value: view.today[stage] },
-                        { label: 'Надруковано етикеток сьогодні', value: view.today.printed },
                     ]}
                     idle={freeTile ? <LoginQrTile /> : undefined}
                 />
@@ -156,50 +146,14 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
 
             <div className={STATION_ACTIONS}>
                 {/* «КЯ-1»: a bad pack picked up here is put aside here, with
-                    the same weight as the testing bench's «Брак». */}
+                    the same weight as the testing bench's «Брак». The manual
+                    serial field that stood beside it is gone (owner,
+                    29.10.2026): nobody types ten digits at a bench, so a
+                    label that will not scan is not recorded here. */}
                 <StationButton tone="danger" className="min-w-[22vmin]" onClick={defect.open}>
                     Брак
                 </StationButton>
                 {defect.dialog}
-
-                {/* For a label too scuffed to scan. The document-level scanner
-                    leaves a focused field alone, so the field reads its own
-                    keys for a scanner burst, and gives the focus back after
-                    every submit: a field left holding it would take every
-                    later scan as typing. */}
-                <form
-                    className="flex min-w-0 flex-1 items-stretch gap-[1.5vmin]"
-                    onSubmit={(e) => {
-                        e.preventDefault();
-                        inputRef.current?.blur();
-                        if (manualSerial === '') return;
-                        send(manualSerial, 'manual');
-                    }}
-                >
-                    <label
-                        htmlFor="station-manual-serial"
-                        className="flex max-w-[14ch] shrink-0 items-center text-st-body text-ink-muted"
-                    >
-                        Ввести серійний номер вручну
-                    </label>
-                    <input
-                        id="station-manual-serial"
-                        ref={inputRef}
-                        inputMode="numeric"
-                        autoComplete="off"
-                        className="min-h-st-action w-full min-w-0 flex-1 rounded-md border-2 border-line-strong bg-surface px-[2vmin] text-st-header font-semibold tnum text-ink caret-accent focus:border-accent focus:outline-none"
-                        value={manual}
-                        onChange={(e) => setManual(e.target.value)}
-                        onKeyDown={(e) => fieldKeyDown(e, setManual)}
-                    />
-                    <StationButton
-                        type="submit"
-                        disabled={manualSerial === ''}
-                        isLoading={manualPending}
-                    >
-                        {`Записати «${stageWord}»`}
-                    </StationButton>
-                </form>
             </div>
         </>
     );

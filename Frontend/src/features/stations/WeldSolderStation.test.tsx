@@ -1,6 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
@@ -21,8 +20,6 @@ function renderStation() {
         </QueryClientProvider>,
     );
 }
-
-const MANUAL = 'Ввести серійний номер вручну';
 
 describe('WeldSolderStation', () => {
     it('posts a scanned serial and shows who it was credited to', async () => {
@@ -66,88 +63,13 @@ describe('WeldSolderStation', () => {
         expect(screen.queryByText(/API Error/)).not.toBeInTheDocument();
     });
 
-    it('submits a serial typed into the manual field as a manual scan', async () => {
-        const scan = vi
-            .spyOn(productionApi, 'scan')
-            .mockResolvedValue(makeScanResult('0000000033'));
-        const user = userEvent.setup();
+    it('offers no manual serial field and no labels figure (owner, 29.10.2026)', () => {
         renderStation();
 
-        const field = screen.getByLabelText(MANUAL);
-        await user.type(field, '0000000033');
-        await user.click(screen.getByRole('button', { name: 'Записати «Зварено»' }));
-
-        expect(scan).toHaveBeenCalledTimes(1);
-        expect(scan).toHaveBeenCalledWith({
-            serial: '0000000033',
-            workplace_code: 'weld_1',
-            source: 'manual',
-        });
-        // Cleared only after the server took it.
-        await waitFor(() => expect(field).toHaveValue(''));
-    });
-
-    it('gives the keys back to the scanner after a manual Enter', async () => {
-        const scan = vi
-            .spyOn(productionApi, 'scan')
-            .mockImplementation(({ serial }) => Promise.resolve(makeScanResult(serial)));
-        const user = userEvent.setup();
-        renderStation();
-
-        const field = screen.getByLabelText(MANUAL);
-        fireEvent.change(field, { target: { value: '0000000033' } });
-        await user.type(field, '{Enter}');
-
-        await waitFor(() =>
-            expect(scan).toHaveBeenLastCalledWith({
-                serial: '0000000033',
-                workplace_code: 'weld_1',
-                source: 'manual',
-            }),
-        );
-        expect(field).not.toHaveFocus();
-
-        // The scanner types at whatever holds the focus now.
-        scanBurst('0000000017', document.activeElement ?? document.body);
-
-        await waitFor(() =>
-            expect(scan).toHaveBeenLastCalledWith({
-                serial: '0000000017',
-                workplace_code: 'weld_1',
-                source: 'station',
-            }),
-        );
-        expect(scan).toHaveBeenCalledTimes(2);
-    });
-
-    it('reads a burst that lands in the focused field as a scan and puts the field back', async () => {
-        const scan = vi
-            .spyOn(productionApi, 'scan')
-            .mockImplementation(({ serial }) => Promise.resolve(makeScanResult(serial)));
-        renderStation();
-
-        const field = screen.getByLabelText<HTMLInputElement>(MANUAL);
-        field.focus();
-        // Digits a person left behind after a refusal.
-        fireEvent.change(field, { target: { value: '12' } });
-        // The scanner types into the field: each key lands in it, as it would
-        // in a browser, and the Enter comes inside the same burst.
-        for (const key of '0000000025') {
-            fireEvent.keyDown(field, { key });
-            fireEvent.change(field, { target: { value: `${field.value}${key}` } });
-        }
-        fireEvent.keyDown(field, { key: 'Enter' });
-
-        await waitFor(() =>
-            expect(scan).toHaveBeenCalledWith({
-                serial: '0000000025',
-                workplace_code: 'weld_1',
-                source: 'station',
-            }),
-        );
-        expect(scan).toHaveBeenCalledTimes(1);
-        expect(field).toHaveValue('12');
-        expect(field).not.toHaveFocus();
+        expect(screen.queryByLabelText('Ввести серійний номер вручну')).not.toBeInTheDocument();
+        expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+        expect(screen.queryByText('Надруковано етикеток сьогодні')).not.toBeInTheDocument();
+        expect(screen.getByText('Зварено на цьому столі сьогодні')).toBeInTheDocument();
     });
 
     it('keeps the last scan on screen when an earlier answer comes back late', async () => {

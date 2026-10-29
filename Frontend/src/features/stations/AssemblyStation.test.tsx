@@ -314,7 +314,7 @@ describe('AssemblyStation', () => {
         expect(screen.getByText('0000000033')).toBeInTheDocument();
     });
 
-    it('offers no manual serial field, unlike welding and soldering', async () => {
+    it('offers no manual serial field, like every table since 29.10.2026', async () => {
         // Two hundred fresh numbers sit on this screen and a label that will
         // not read seconds after printing is repaired by «Передрукувати».
         renderStation();
