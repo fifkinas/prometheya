@@ -85,9 +85,12 @@ async def test_the_override_lands_in_every_shift_that_holds_the_person(
     worker = await make_worker("worker")
 
     # Two foremen, two shifts, two independent present-9h defaults; a third
-    # shift of the same date that never held the person.
-    await _open_panel(client, auth_cookie(foreman_a))
-    await _open_panel(client, auth_cookie(foreman_b))
+    # shift of the same date that never held the person. Both holders are
+    # handed in: a holder that is only a draft is «Х-11»'s case, not this one.
+    for foreman in (foreman_a, foreman_b):
+        state = await _open_panel(client, auth_cookie(foreman))
+        (await _shift(db, state["shift_id"])).status = "closed"
+    await db.flush()
     bystander = await make_shift(foreman_c)
     assert len(await _rows_for(db, worker.id)) == 2
 

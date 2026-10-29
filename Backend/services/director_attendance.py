@@ -48,6 +48,7 @@ from database.models import (
 )
 from services.exported_day import pass_exported_day
 from services.own_shift import target_shift_for
+from services.worked_days import CLOSED
 
 OVERRIDE_FUTURE_REFUSAL = (
     "Явку на майбутню дату перезаписати не можна — відмітьте її в той день, коли він настане"
@@ -226,6 +227,14 @@ async def override_day_attendance(
     that never held the person is now left alone. A person nobody marked
     still gets the mark, through `_actor_shift_for`.
 
+    A held row only counts as landed when its shift is handed in («Х-11»,
+    29.10.2026): the timesheet, the pay day and the export read `CLOSED`
+    shifts alone, so the owner's confirmed correction of 28.10, written into
+    his own unsubmitted draft and nowhere else, left the day «не відмічено».
+    When every held row sits in a draft, the mark also goes where
+    `_actor_shift_for` puts it; the drafts keep their locked copy, so a later
+    «Зберегти зміну» agrees with it.
+
     pg_insert per shift (invariant: never select-then-insert). Clears the
     reset tombstone — an explicit override says the day has a value again.
     A future date is refused: nobody can say yet how that day went, and the
@@ -252,7 +261,7 @@ async def override_day_attendance(
     await pass_exported_day(db, work_date, director)
 
     held_res = await db.execute(
-        select(Attendance.shift_id, Worker.full_name)
+        select(Attendance.shift_id, Shift.status, Worker.full_name)
         .select_from(Attendance)
         .join(Shift, Shift.id == Attendance.shift_id)
         .outerjoin(Worker, Worker.id == Shift.foreman_id)
@@ -262,11 +271,16 @@ async def override_day_attendance(
     held = held_res.all()
     shift_ids = [row.shift_id for row in held]
     overwritten = [row.full_name for row in held if row.full_name]
-    landed_in_management = False
-    if not shift_ids:
+    # «Х-11»: a draft holds the row, but nobody reads it until it is handed in.
+    # Only drafts hold the person, or nothing does: the «Х-10» rule picks the
+    # shift the timesheet sees.
+    own: Shift | None = None
+    if not any(row.status in CLOSED for row in held):
         own = await _actor_shift_for(db, director, worker_id, work_date)
-        shift_ids = [own.id]
-        landed_in_management = own.is_management
+        # The same shift comes back when the actor's own look-draft was the
+        # holder and has just been collapsed into a closed one.
+        if own.id not in shift_ids:
+            shift_ids.append(own.id)
 
     new_hours = data.hours if data.is_present else 0
     new_minutes = data.minutes if data.is_present else 0
@@ -334,12 +348,23 @@ async def override_day_attendance(
     desc = _describe_mark(data.is_present, new_hours, new_minutes, new_reason)
     # Whose marks the lock now stands over — or, when nobody had marked the
     # person, the plain fact that the row went into the actor's own shift.
-    if held:
-        where = f"у бригадирів: {', '.join(overwritten)}"
-    elif landed_in_management:
-        where = "у корекції керівництва — ніхто не відмічав"
+    if not held:
+        where = (
+            "у корекції керівництва — ніхто не відмічав"
+            if own is not None and own.is_management
+            else "у своїй зміні — ніхто не відмічав"
+        )
     else:
-        where = "у своїй зміні — ніхто не відмічав"
+        where = f"у бригадирів: {', '.join(overwritten) or 'бригадир невідомий'}"
+        if own is not None:
+            # Held in drafts only: say where the mark the timesheet reads went.
+            if own.is_management:
+                also = "також у корекції керівництва"
+            elif any(row.shift_id == own.id for row in held):
+                also = "свою чернетку закрито"
+            else:
+                also = "також у своїй зміні"
+            where += f" — зміни не здані, {also}"
     db.add(
         AttendanceHistory(
             worker_id=worker_id,
