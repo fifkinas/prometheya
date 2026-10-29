@@ -105,6 +105,8 @@ export function Tabs({
     // `scrollHint`, which is what keeps the chevrons out of every other
     // tablist in the app.
     const [hint, setHint] = useState({ start: false, end: false });
+    // The tab the strip last scrolled into view; see `measure()`.
+    const revealed = useRef<string | null>(null);
 
     // `badges` and not `tabs`: the array is rebuilt on every render of every
     // caller, so depending on it would re-measure on each keystroke; depending
@@ -138,7 +140,25 @@ export function Tabs({
                 readEdges();
                 return;
             }
-            setThumb({ left: el.offsetLeft, width: el.offsetWidth });
+            const left = el.offsetLeft;
+            const width = el.offsetWidth;
+            setThumb((prev) =>
+                prev?.left === left && prev.width === width ? prev : { left, width },
+            );
+            // Only a tab that BECAME active moves the strip («Р-28», P-19).
+            // This also runs from the observer, and on a phone a swipe is
+            // what resizes the row: a chevron appearing or going adds or
+            // drops `pl-11` / `pr-11`, the content box changes, the observer
+            // fires. Swiped to the far end, the right chevron went, and with
+            // «Огляд» active and off-screen the strip was thrown 1 671px back
+            // to it under the finger — «Оплати» could never stay in view
+            // (390px, CPU ×4, measured on the e2e stack). A resize moves the
+            // pill; the scroll position is the person's.
+            if (revealed.current === active) {
+                readEdges();
+                return;
+            }
+            revealed.current = active;
             // On a phone this row is wider than the screen and scrolls. A tab
             // selected by anything other than a tap — the remembered tab on
             // mount, a «Знайти в ростері» jump, an arrow key — was left

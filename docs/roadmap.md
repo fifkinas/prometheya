@@ -359,6 +359,7 @@ the server first. Р-M1, Р-M2, Р-M3 and О-5 went out 26.09.2026 16:59; Р-25 
 | Р-25f | Names are data: a `part_layer_names` table the director fills from the refusal's own list, re-classify without a deploy — two exports in seven weeks each needed a code change; built at the owner's word after the third export | recorded | 24.10.2026 |
 | Р-26 | `docs/CODEMAP.md`, which the global rule says to read first and which did not exist: 172 modules, one line each, held true by `tests/test_codemap.py` on three claims — every module named, nothing named that is gone, every symbol really defined where the map says. The other half, the owner's own timer whose ten-minute gap rule undercounts a long request, is his tool and waits on his word | deployed (the code map, with Р-1…Р-13 at 15:11; the timer is owner-gated) | 26.09.2026 |
 | Р-27 | The minimalist redesign, last and on Fable, one screen per pass with a before and after | planned | — |
+| Р-28 | P-19: on a phone the control panel's section strip jumped back under the finger — swiped to the far end, the right chevron's `pr-11` went, the ResizeObserver re-ran `measure()`, and the strip was thrown 1 671 px back to «Огляд» (measured at 390 px, CPU ×4, on the e2e stack; the address bar collapsing changed nothing). `Tabs` now moves `scrollLeft` only when the active tab changed; a resize moves the pill alone | on dev since 29.10.2026 | 29.10.2026 |
 
 ## Batch С — every device on the site (27.09.2026)
 

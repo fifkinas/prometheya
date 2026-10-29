@@ -246,6 +246,97 @@ describe('the chevrons that say the row goes on', () => {
 });
 
 /**
+ * «Р-28» (P-19): on a phone the strip jumped back to the active tab while it
+ * was being swiped. Swiped to the far end, the right chevron goes, its `pr-11`
+ * goes with it, the row's content box grows, the observer fires, and
+ * `measure()` saw «Огляд» outside the strip and threw the strip back to it.
+ * Only a tab that became active may move the strip; a resize moves the pill
+ * and nothing else.
+ */
+describe('the strip under a finger', () => {
+    const sections = [
+        { id: 'main', label: 'Огляд' },
+        { id: 'quality', label: 'Якість' },
+        { id: 'people', label: 'Люди' },
+        { id: 'payments', label: 'Оплати' },
+    ];
+
+    let fire: (() => void) | null = null;
+    let originalObserver: typeof ResizeObserver;
+    const geometry = { scrollWidth: 600, clientWidth: 100, scrollLeft: 0 };
+    const writes: number[] = [];
+
+    beforeEach(() => {
+        originalObserver = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = class implements ResizeObserver {
+            constructor(callback: ResizeObserverCallback) {
+                fire = () => callback([], this);
+            }
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        };
+        geometry.scrollLeft = 0;
+        writes.length = 0;
+        const saved = SCROLL_PROPS.map((name) => {
+            const original = Object.getOwnPropertyDescriptor(Element.prototype, name)!;
+            Object.defineProperty(Element.prototype, name, {
+                configurable: true,
+                get: () => geometry[name],
+                set: (value: number) => {
+                    if (name !== 'scrollLeft') return;
+                    writes.push(value);
+                    geometry.scrollLeft = value;
+                },
+            });
+            return [name, original] as const;
+        });
+        restoreScroll = () => {
+            for (const [name, original] of saved) {
+                Object.defineProperty(Element.prototype, name, original);
+            }
+        };
+    });
+
+    afterEach(() => {
+        globalThis.ResizeObserver = originalObserver;
+        fire = null;
+    });
+
+    it('stays where the finger left it when only the size changed', () => {
+        render(<Tabs tabs={sections} active="main" onChange={() => {}} scrollHint />);
+        writes.length = 0;
+
+        // Swiped well past «Огляд»; the chevron's padding resizes the row.
+        geometry.scrollLeft = 200;
+        fire?.();
+
+        expect(writes).toEqual([]);
+        expect(geometry.scrollLeft).toBe(200);
+    });
+
+    it('still brings a newly active tab into view', () => {
+        const { rerender } = render(
+            <Tabs tabs={sections} active="main" onChange={() => {}} scrollHint />,
+        );
+        geometry.scrollLeft = 0;
+        writes.length = 0;
+
+        rerender(<Tabs tabs={sections} active="payments" onChange={() => {}} scrollHint />);
+
+        const payments = screen.getByRole('tab', { name: 'Оплати' });
+        const ahead = payments.offsetLeft + payments.offsetWidth + 8 - geometry.clientWidth;
+        expect(writes).toEqual([ahead]);
+
+        // And a resize after that leaves it alone again.
+        writes.length = 0;
+        geometry.scrollLeft = 0;
+        fire?.();
+        expect(writes).toEqual([]);
+    });
+});
+
+/**
  * «В-27»: under `fill` a label normally ends in an ellipsis; `wrap` lets it
  * take a second line instead, and lines the tabs up by their tops so a
  * one-line tab's icon sits level with a two-line tab's.
