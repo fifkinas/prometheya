@@ -1,0 +1,183 @@
+{
+    "note": [
+        "The battery colour rule as cases, run by both implementations of it («Ж-8»).",
+        "core/battery_colors.py and src/lib/batteryColor.ts compute the same {bg, fg} pair, and a",
+        "pytest asserts this file and its frontend mirror are byte-identical, so a case added on",
+        "one side has to be copied to the other before either suite is green."
+    ],
+    "constants": {
+        "step": 0.08,
+        "floor": 0.16,
+        "max_steps": 3,
+        "dark_fill": 0.35
+    },
+    "cases": [
+        {
+            "reason": "the base: revision 01 wears the group's own colour",
+            "group_color": "#226e36",
+            "override": null,
+            "revision": 1,
+            "expected": {
+                "bg": "#226e36",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "no revision at all is the base too",
+            "group_color": "#226e36",
+            "override": null,
+            "revision": null,
+            "expected": {
+                "bg": "#226e36",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "revision 02 is one step deeper",
+            "group_color": "#6cb4ee",
+            "override": null,
+            "revision": 2,
+            "expected": {
+                "bg": "#47a1ea",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "revision 03 is two steps deeper",
+            "group_color": "#6cb4ee",
+            "override": null,
+            "revision": 3,
+            "expected": {
+                "bg": "#238fe6",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "revision 04 is the third and last step",
+            "group_color": "#6cb4ee",
+            "override": null,
+            "revision": 4,
+            "expected": {
+                "bg": "#1779c8",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "revision 09 is capped at three steps, the same shade as 04",
+            "group_color": "#6cb4ee",
+            "override": null,
+            "revision": 9,
+            "expected": {
+                "bg": "#1779c8",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "the plant's green at revision 02, one step deeper",
+            "group_color": "#226e36",
+            "override": null,
+            "revision": 2,
+            "expected": {
+                "bg": "#184f27",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "the plant's green at revision 03 already meets the floor of 0.16",
+            "group_color": "#226e36",
+            "override": null,
+            "revision": 3,
+            "expected": {
+                "bg": "#133e1f",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "graphite at revision 03",
+            "group_color": "#52525b",
+            "override": null,
+            "revision": 3,
+            "expected": {
+                "bg": "#2b2b30",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "a colour already darker than the floor is never lightened",
+            "group_color": "#0a1a0a",
+            "override": null,
+            "revision": 3,
+            "expected": {
+                "bg": "#0a1a0a",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "a card's own colour wins over the group and ignores the revision",
+            "group_color": "#226e36",
+            "override": "#f0b54a",
+            "revision": 3,
+            "expected": {
+                "bg": "#f0b54a",
+                "fg": "#111111"
+            }
+        },
+        {
+            "reason": "a card's own colour with no group at all",
+            "group_color": null,
+            "override": "#f0b54a",
+            "revision": 1,
+            "expected": {
+                "bg": "#f0b54a",
+                "fg": "#111111"
+            }
+        },
+        {
+            "reason": "a dark fill takes white text",
+            "group_color": null,
+            "override": "#123456",
+            "revision": 1,
+            "expected": {
+                "bg": "#123456",
+                "fg": "#ffffff"
+            }
+        },
+        {
+            "reason": "a pale fill takes the ink",
+            "group_color": null,
+            "override": "#f2f2f2",
+            "revision": 1,
+            "expected": {
+                "bg": "#f2f2f2",
+                "fg": "#111111"
+            }
+        },
+        {
+            "reason": "a pale group colour shaded by a revision is still pale enough for the ink",
+            "group_color": "#d9c08f",
+            "override": null,
+            "revision": 2,
+            "expected": {
+                "bg": "#cfaf71",
+                "fg": "#111111"
+            }
+        },
+        {
+            "reason": "an upper-case colour is read as lower case",
+            "group_color": "#6CB4EE",
+            "override": null,
+            "revision": 1,
+            "expected": {
+                "bg": "#6cb4ee",
+                "fg": "#111111"
+            }
+        },
+        {
+            "reason": "no group and no own colour is null: the screen draws a neutral swatch",
+            "group_color": null,
+            "override": null,
+            "revision": 2,
+            "expected": null
+        }
+    ]
+}

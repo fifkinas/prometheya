@@ -174,3 +174,22 @@ describe('ModelsPanel search', () => {
         expect(screen.getByText('Батарей ще немає')).toBeInTheDocument();
     });
 });
+
+describe('ModelsPanel colours («Ж-8»)', () => {
+    it('draws every card with its colour dot', () => {
+        draw([
+            battery(11, 'PRO-6S3P-21700-50S-01', {
+                cell_code: '50S',
+                color: { bg: '#226e36', fg: '#ffffff' },
+            }),
+            battery(12, 'Li-ion-3S4P'),
+        ]);
+
+        const dots = screen.getAllByTestId('battery-dot');
+        expect(dots).toHaveLength(2);
+        expect(dots.filter((dot) => dot.getAttribute('style') === null)).toHaveLength(1);
+        expect(dots.find((dot) => dot.getAttribute('style') !== null)).toHaveStyle({
+            backgroundColor: '#226e36',
+        });
+    });
+});

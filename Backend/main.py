@@ -16,6 +16,7 @@ from api.routers import (
     admin,
     audio,
     auth,
+    battery_colors,
     catalog_media,
     changes,
     devices,
@@ -342,6 +343,14 @@ CONSTRAINT_MESSAGES = {
     # above: the effect for the director is identical and the index is already
     # there.
     "ix_battery_configs_name": "Батарея з таким артикулом уже є",
+    # «Ж-8»: the colour groups and a card's own colour.
+    "ck_battery_color_groups_color": "Колір групи задається як #rrggbb",
+    "ck_battery_color_groups_name_not_blank": "Назва колірної групи не може бути порожньою",
+    "uq_battery_color_groups_name": "Колірна група з такою назвою вже є",
+    "ck_battery_configs_color_override": "Свій колір картки задається як #rrggbb",
+    "fk_battery_configs_color_group": (
+        "Такої колірної групи вже немає — оновіть сторінку і виберіть групу ще раз"
+    ),
     "uq_cell_manufacturers_code": "Виробник елементів із таким кодом уже є",
     "uq_cell_manufacturers_name": "Такий виробник елементів уже є в довіднику",
     "ck_cell_manufacturers_code_slug": "Код виробника має бути латиницею "
@@ -1118,6 +1127,8 @@ app.include_router(door_events.breaks_router)
 # «И-5b»: «Доступи та офбординг» on «Система» -- the registry of shared
 # credentials and the leaver's checklist, under /api/v1/accesses.
 app.include_router(accesses.router)
+# «Ж-8»: the battery colour groups under /api/v1/director/battery-colors.
+app.include_router(battery_colors.router)
 
 
 @app.get("/")

@@ -6,6 +6,7 @@ import { ordersApi, type OrderArticle } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import { Button, Input, Skeleton } from '@/components/ui';
 import { CatalogThumb } from '@/components/ui/CatalogThumb';
+import BatteryName from '@/components/BatteryName';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 const NO_MAKER = 'Інші';
@@ -136,9 +137,11 @@ export default function ArticlePicker({
                                                 )}
                                             />
                                             <span className="flex min-w-0 flex-1 flex-col">
-                                                <span className="truncate text-sm font-semibold text-ink">
-                                                    {article.name}
-                                                </span>
+                                                <BatteryName
+                                                    name={article.name}
+                                                    color={article.color}
+                                                    className="text-sm font-semibold text-ink"
+                                                />
                                                 <span className="truncate text-xs text-ink-muted">
                                                     {[
                                                         article.display_name,

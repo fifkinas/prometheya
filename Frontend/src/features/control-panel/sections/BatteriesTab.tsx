@@ -1,4 +1,4 @@
-import { BatteryCharging, Cpu, FileSpreadsheet } from 'lucide-react';
+import { BatteryCharging, Cpu, FileSpreadsheet, Palette } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 
 import { directorApi } from '@/api/director.api';
@@ -6,10 +6,11 @@ import { directorKeys } from '@/api/queryKeys';
 import { TabPanel, Tabs, type TabItem } from '@/components/ui';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import CellsPanel from '@/features/control-panel/sections/batteries/CellsPanel';
+import ColorsPanel from '@/features/control-panel/sections/batteries/ColorsPanel';
 import ImportPanel from '@/features/control-panel/sections/batteries/ImportPanel';
 import ModelsPanel from '@/features/control-panel/sections/batteries/ModelsPanel';
 
-type BatterySectionId = 'models' | 'cells' | 'import';
+type BatterySectionId = 'models' | 'colors' | 'cells' | 'import';
 
 interface BatteriesTabProps {
     /** manage_system: what every write behind both sections asks for. */
@@ -76,6 +77,16 @@ export default function BatteriesTab({
             badge: isLoading ? undefined : batteries.length,
         },
         {
+            // «Ж-8»: next to the models — the colour every picker draws them in.
+            id: 'colors',
+            label: (
+                <>
+                    <Palette size={16} aria-hidden="true" />
+                    Кольори
+                </>
+            ),
+        },
+        {
             id: 'cells',
             label: (
                 <>
@@ -130,6 +141,10 @@ export default function BatteriesTab({
                     canViewWarehouse={canViewWarehouse}
                     canManageWarehouse={canManageWarehouse}
                 />
+            </TabPanel>
+
+            <TabPanel id="colors" active={section}>
+                <ColorsPanel canManage={canManage} />
             </TabPanel>
 
             <TabPanel id="cells" active={section}>

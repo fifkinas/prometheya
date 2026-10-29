@@ -30,6 +30,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.battery_article import ArticleParts, parse
+from core.battery_colors import color_of
 from core.errors import ValidationError
 from database.models import (
     AdminActionLog,
@@ -101,6 +102,16 @@ def _battery_dict(
         # runs on the print screen and on every foreman's battery picker, and
         # the optimised model is 4.6 MB per card.
         "media": media or {"photo": None, "model3d": None, "model3d_thumb": None},
+        # «Ж-8»: the colour the card is drawn in, and what it is made of. The
+        # group rides the card's own SELECT (`lazy="joined"`), so the list
+        # stays three queries however many cards carry a colour.
+        "color": color_of(bat),
+        "color_group": (
+            {"id": bat.color_group.id, "name": bat.color_group.name}
+            if bat.color_group is not None
+            else None
+        ),
+        "color_override": bat.color_override,
     }
 
 

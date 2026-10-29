@@ -39,9 +39,9 @@ useful fact about it, so it comes first in the clause.
 - `Frontend/src/MobileAuth` — the worker's phone cabinet: overview, pay, print, instructions, and the table — the one held, or three doors to one — `MobileAuth`, `Dashboard`, `TakeTableTab`, `AdminDashboard`; the newest scan with its model `LatestScanCard` («У-4»); «до норми» in the «Норма» card `NormClockLines` («У-5»)
 - `Frontend/src/TabletApp` — the wall kiosk a badge unlocks, and the foreman dashboard it also carries — `TabletApp`, `useTabletCore`, `ForemanDashboard`; the root `ErrorBoundary` and the per-card `CardBoundary` («Ш-5»); the storekeeper's screen at the shelf (`/warehouse`) with its warehouse chooser `WarehouseApp`, the receipt, issue and return form `WarehouseTxModal` and the four-field transfer `WarehouseTransferModal` («Ж-4a»); the foreman's «Склад» tab `ForemanWarehouseTab` with its one take-or-return form `ForemanMoveModal` («Ж-4b»)
 - `Frontend/src/api` — the typed server contract: fetchers, zod schemas, cache keys (listed below)
-- `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`; the extension's two fields behind both doors `trainee/ExtendTrialForm` («Э-2»)
+- `Frontend/src/components` — the shared UI kit and the app shell around every management screen — `AppShell`, `TopBar`, `Sidebar`; a battery's name in its colour, a dot or a pill («Ж-8») `BatteryName`; the extension's two fields behind both doors `trainee/ExtendTrialForm` («Э-2»)
 - `Frontend/src/hooks` — cross-feature hooks: persistence, sockets, idle values — `usePersistentState`, `useStationChannel`, `useDashboardChannel`; the phone-login code a station page draws on the channel's socket («СК-9a») `useStationLoginQr`
-- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`; «день N з M» and the extension's checks `trialProgress` («Э-4»); the site's self-update at a safe moment, the worker registered by hand («Ю-7») `appUpdate`, `isSafeToReload`, `startAppUpdates`
+- `Frontend/src/lib` — pure helpers with no React in them: roles, dates, validators, plurals — `roles`, `date`, `validators`; «день N з M» and the extension's checks `trialProgress` («Э-4»); the site's self-update at a safe moment, the worker registered by hand («Ю-7») `appUpdate`, `isSafeToReload`, `startAppUpdates`; a battery's `{bg, fg}` from its group and revision, the twin of `core/battery_colors.py` («Ж-8») `batteryColor`
 - `Frontend/src/store` — the zustand stores that outlive a screen — `useAuthStore`, `useForemanStore`, `useWarehouseStore`
 - `Frontend/src/test` — shared test setup and the assertions every suite reuses — `setup`, `a11y`
 - `Frontend/src/theme` — resolving and persisting the dark or light choice — `useTheme`, `applyTheme`, `setThemeChoice`
@@ -53,6 +53,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/accesses.api.ts` — «Доступи та офбординг» («И-5b»): the registry, its holders, the offboarding lists and their steps; the edit and the two Workspace actions («И-5c») — `accessesApi`, `AccessRegistry`, `OffboardingChecklist`, `RotationResult`, `ACCESS_KINDS`
 - `Frontend/src/api/admin.api.ts` — the staff roster and the admin-side reports — `adminApi`, `StaffMemberSchema`, `ArchivedWorkerSchema`
 - `Frontend/src/api/audio.api.ts` — the radio, the announcement slots and the «Звук» settings — `audioApi`, `RadioStatusSchema`, `AnnouncementSlotSchema`
+- `Frontend/src/api/batteryColors.api.ts` — «Ж-8»: the colour groups and a card's colour — `batteryColorsApi`, `ColorGroupSchema`, `CardColorSchema`
 - `Frontend/src/api/authService.ts` — signing in, identifying, and one's own profile — `authApi`, `AuthResponseSchema`, `ProfileSchema`
 - `Frontend/src/api/catalog.api.ts` — catalogue photo and model URLs, and their uploads — `catalogApi`, `CatalogMediaSchema`, `CatalogLayerSchema`
 - `Frontend/src/api/changes.api.ts` — «Нововведення»: the list with the version, «Прочитано», the workbook for a filter («Ю») — `changesApi`, `ChangesSchema`, `exportParams`
@@ -83,6 +84,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/admin.py` — the admin panel's writes: people, posts, roles, printers, photos — `create_worker`, `list_printers`, `get_worker_journal`
 - `Backend/api/routers/audio.py` — the radio, the announcement slots and the plant-wide audio settings — `radio_status`, `add_slot`, `get_settings`
 - `Backend/api/routers/auth.py` — signing in, the session, and everything a person may do about themselves — `login_worker`, `station_login`, `my_profile`, `my_tables`
+- `Backend/api/routers/battery_colors.py` — «Ж-8»: «Батареї → Кольори», the colour groups and a card's colour, behind the constructor's rights — `list_color_groups`, `create_color_group`, `update_color_group`, `delete_color_group`, `set_card_color`
 - `Backend/api/routers/catalog_media.py` — the photo or 3D model on a catalogue card, and the big model's pending door — `get_catalog_media`, `upload_catalog_media`, `delete_catalog_media`, `upload_pending_model`, `confirm_pending_model`
 - `Backend/api/routers/changes.py` — «Нововведення» over HTTP: the list for the panel, «Прочитано», the director's workbook at rank 6 — `list_changes`, `mark_changes_seen`, `export_changes`
 - `Backend/api/routers/devices.py` — «Пристрої»: every station PC and what hangs on it, the renames, «Додати ПК» and «Прикріпити» — `list_devices`, `create_pc`, `attach_printer`
@@ -132,6 +134,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `scripts/loadtest/server_probe.sh` — the server's side of a load test: `docker stats`, load, memory, swap, Postgres connections, the Wi-Fi link and its byte rates every 10 s into a long CSV; read-only
 - `scripts/loadtest/report.py` — the generator's JSON and the probe's CSV folded into one Markdown report, the probe split before/during the measured window — `build`, `probe_section`, `main`
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
+- `Backend/services/battery_color_service.py` — «Ж-8»: the colour groups and a card's colour written and journalled; a deleted group leaves its cards neutral — `list_groups`, `create_group`, `delete_group`, `set_card_color`
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
 - `Backend/services/canvas_service.py` — the canvases saved whole: the hall plan and the personnel board, one `CanvasProfile` each (item rules, cross-check, journal), the version lock, the workbook seed and the paper tables made rows («Я-7») — `CanvasProfile`, `load_document`, `save_document`, `seed_hall`, `mint_paper_tables`, `load_board`, `load_scheme`, `live_bindings`
 - `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`, `stored_view` (what an upload answers), `unknown_parts_warning` (the «Інше» warning, «Ж-2c»)
@@ -259,6 +262,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 
 - `Backend/core/backup_crypto.py` — pure: authenticated encryption for the nightly dump
 - `Backend/core/battery_article.py` — pure: composing and parsing an article name, and the name rule — `compose`, `parse`, `normalise_name`, `name_problem`, `by_the_scheme`
+- `Backend/core/battery_colors.py` — pure: the colour a battery is drawn in, `{bg, fg}` from its own colour or its group's shaded by revision («Ж-8») — `effective_color`, `color_of`, `shade`
 - `Backend/core/battery_layers.py` — pure: which layer each mesh node belongs to (exact name → family word → «Інше», «Ж-2c») — `classify`, `family_layer`
 - `Backend/core/badges.py` — pure: the badge's code — twenty-five random digits, reading a scan, the stored hash — `new_badge_code`, `badge_code_from_scan`, `badge_hash`
 - `Backend/core/boxes.py` — pure: splitting an order into box-label runs

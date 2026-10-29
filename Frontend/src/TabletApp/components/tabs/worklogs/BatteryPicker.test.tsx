@@ -127,3 +127,22 @@ describe('BatteryPicker', () => {
         expect(screen.queryByRole('button', { name: 'Показати всі' })).not.toBeInTheDocument();
     });
 });
+
+describe('BatteryPicker colours («Ж-8»)', () => {
+    it('draws each model with the dot of its colour, and an outline when it has none', () => {
+        render(
+            <BatteryPicker
+                batteries={[{ ...SAMSUNG, color: { bg: '#226e36', fg: '#ffffff' } }, EVE]}
+                selectedId=""
+                onSelect={vi.fn()}
+            />,
+        );
+
+        const dots = screen.getAllByTestId('battery-dot');
+        expect(dots).toHaveLength(2);
+        expect(dots.filter((dot) => dot.getAttribute('style') === null)).toHaveLength(1);
+        expect(dots.find((dot) => dot.getAttribute('style') !== null)).toHaveStyle({
+            backgroundColor: '#226e36',
+        });
+    });
+});

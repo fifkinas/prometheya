@@ -4,6 +4,7 @@ import { api } from '@/api/client';
 import { DayRefusalsSchema, PeriodRefusalsSchema, RefusalRowSchema } from '@/api/refusals.schema';
 import type { PeriodRefusals } from '@/api/refusals.schema';
 import { validate, validateList } from '@/api/validate';
+import { BatteryColorSchema, type BatteryColor } from '@/lib/batteryColor';
 import type { DefectOptions } from '@/types';
 
 /**
@@ -121,13 +122,11 @@ export type BoundWorker = z.infer<typeof BoundWorkerSchema>;
  * An article's colour («Ж-8»): the fill and the text drawn on it, both CSS
  * colours the server chose. Optional everywhere it appears, so a server from
  * before the field still parses and the screen falls back to a neutral
- * surface.
+ * surface. One schema, kept in `lib/batteryColor.ts` beside the rule that
+ * computes it; re-exported here for the station screens that import it from
+ * this module.
  */
-export const BatteryColorSchema = z.object({
-    bg: z.string(),
-    fg: z.string(),
-});
-export type BatteryColor = z.infer<typeof BatteryColorSchema>;
+export { BatteryColorSchema, type BatteryColor };
 
 /** The article the plant is making, which `/units` prints when none is named. */
 export const CurrentBatterySchema = z.object({

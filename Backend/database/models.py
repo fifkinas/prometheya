@@ -29,6 +29,7 @@ from sqlalchemy.sql import func
 from sqlalchemy.types import Numeric
 
 from core.journal_policy import KEEP_FOREVER_SQL
+from core.timeutils import now_kyiv
 from database.config import Base
 
 # --- On constraints ---
@@ -2151,6 +2152,35 @@ class BatteryCell(Base):
 
 
 # 🔥 ENTITY 4: battery configuration (master data)
+class BatteryColorGroup(Base):
+    """A named colour batteries are drawn in on every picker («Ж-8»).
+
+    «Samsung» green, «EVE» graphite: a director edits the list in
+    «Батареї → Кольори», and a card joins a group by `color_group_id`.
+    What a screen actually paints is `core.battery_colors.effective_color` —
+    the card's own colour, else this one shaded by the card's revision.
+    """
+
+    __tablename__ = "battery_color_groups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    # Lower-case `#rrggbb` and nothing else: the browser's colour input writes
+    # exactly that, and one spelling means one comparison everywhere.
+    color: Mapped[str] = mapped_column(CHAR(7), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now_kyiv, server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("color ~ '^#[0-9a-f]{6}$'", name="ck_battery_color_groups_color"),
+        CheckConstraint(
+            "char_length(btrim(name)) > 0", name="ck_battery_color_groups_name_not_blank"
+        ),
+        # «Samsung» and «samsung» are one group to a person reading the list.
+        Index("uq_battery_color_groups_name", func.lower(sa_text("name")), unique=True),
+    )
+
+
 class BatteryConfig(Base):
     __tablename__ = "battery_configs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -2279,6 +2309,24 @@ class BatteryConfig(Base):
     # untouched; this only says which one the «Батареї» tab queues.
     preferred_label_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
+    # «Ж-8»: the colour group the card is drawn in, and the card's own colour
+    # that wins over it. SET NULL: deleting a group turns its cards neutral,
+    # it never takes a card with it. The group is joined into every `select`
+    # of a card (`lazy="joined"`, a many-to-one, so one LEFT JOIN and no extra
+    # query) because every battery payload a screen renders carries `color`.
+    color_group_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "battery_color_groups.id", name="fk_battery_configs_color_group", ondelete="SET NULL"
+        ),
+        nullable=True,
+        index=True,
+    )
+    color_override: Mapped[str | None] = mapped_column(CHAR(7), nullable=True)
+    color_group: Mapped["BatteryColorGroup | None"] = relationship(
+        "BatteryColorGroup", lazy="joined"
+    )
+
     # Ordered, so the label prints the lines in the order they were arranged.
     label_lines: Mapped[list["BatteryLabelLine"]] = relationship(
         "BatteryLabelLine",
@@ -2404,6 +2452,10 @@ class BatteryConfig(Base):
         # the only repair would be rewriting a `name`, which no migration here
         # may do. A new name that differs from a card's only in case is refused
         # by `director_batteries._name_clash`, naming that card.
+        CheckConstraint(
+            "color_override IS NULL OR color_override ~ '^#[0-9a-f]{6}$'",
+            name="ck_battery_configs_color_override",
+        ),
     )
 
 

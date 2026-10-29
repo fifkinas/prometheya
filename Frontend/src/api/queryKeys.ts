@@ -340,6 +340,8 @@ export const directorKeys = {
      * keys over one table would be two lists to keep in step after every edit.
      */
     cells: () => ['director', 'cells'] as const,
+    /** «Ж-8»: the battery colour groups, each with its cards' live shades. */
+    batteryColors: () => ['director', 'battery-colors'] as const,
     /** Whose cells the plant buys, for the cell form's dropdown. */
     cellManufacturers: () => ['director', 'cell-manufacturers'] as const,
     /** What kind of part a warehouse material is, for the components picker. */

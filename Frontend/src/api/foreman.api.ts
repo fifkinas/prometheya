@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { api } from '@/api/client';
 import { UiSettingsSchema } from '@/api/uiSettings.schema';
 import { validate, validateList } from '@/api/validate';
+import { BatteryColorSchema } from '@/lib/batteryColor';
 import type { TraineeAnswer } from '@/lib/traineePick';
 import type { TrialExtension } from '@/lib/trialProgress';
 import type {
@@ -101,6 +102,8 @@ export const BatteryOptionSchema = z.object({
     weight: z.string().nullable(),
     manufacturer: z.string().nullable(),
     cell_code: z.string().nullable(),
+    /** «Ж-8»: the colour the card is drawn in; null is neutral, absent is an older server. */
+    color: BatteryColorSchema.nullable().optional(),
 });
 
 /**

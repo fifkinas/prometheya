@@ -22,6 +22,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.strategy_options import _AbstractLoad
 
 from core import eta, tempo
+from core.battery_colors import color_of
 from core.errors import NotFoundError
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
@@ -545,6 +546,8 @@ async def articles(db: AsyncSession) -> list[dict[str, Any]]:
             "cells_series": card.cells_series,
             "cells_parallel": card.cells_parallel,
             "media": catalog_media_service.media_block(versions, card.id),
+            # «Ж-8»: the picker draws each article in its colour.
+            "color": color_of(card),
         }
         for card, manufacturer in rows
     ]

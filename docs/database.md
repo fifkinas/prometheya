@@ -880,6 +880,38 @@ of this migration exactly as it went in.
 Reading a workbook onto those columns — the alias table, the two-row header, the refusals — is
 `docs/battery-import.md`.
 
+## The colour a battery is picked by (`battery_color_groups`, `e2b7c4f9a531`)
+
+«Ж-8», 29.10.2026. A group is a name and a colour; a card belongs to at most one and may carry
+its own colour. What a screen draws is computed from these three facts and the revision
+(`core/battery_colors.py`, the rule in `docs/frontend.md` «Колір батареї») — the derived
+`{bg, fg}` is never stored.
+
+- `battery_color_groups(id, name String(40), color CHAR(7), created_at)`.
+  - `ck_battery_color_groups_color`: `color ~ '^#[0-9a-f]{6}$'` — lower case only, so two
+    spellings of one colour cannot both exist; the API lower-cases before it writes.
+  - `ck_battery_color_groups_name_not_blank`: `char_length(btrim(name)) > 0`.
+  - `uq_battery_color_groups_name`: a unique index on `lower(name)` — «samsung» and «Samsung» are
+    one group. It is the natural key the create path inserts against (`pg_insert … ON CONFLICT DO
+    NOTHING`, a `None` back is the 409).
+- `battery_configs.color_group_id` → `fk_battery_configs_color_group`, `ON DELETE SET NULL`,
+  indexed (`ix_battery_configs_color_group_id`): deleting a group leaves its cards neutral and
+  never touches a card.
+- `battery_configs.color_override CHAR(7)`, `ck_battery_configs_color_override` — the same
+  pattern, NULL allowed.
+
+Every one of the five names has its Ukrainian sentence in `CONSTRAINT_MESSAGES`.
+
+**The seeding rule.** The migration groups the cards that exist by `cell_code`, trimmed and
+upper-cased: a code starting with `EVE` joins «EVE» (graphite `#52525b`); `50S`, `50E`, `40T`,
+`30T`, `35E`, `48G`, `50G` join «Samsung» (green `#226e36`); any other code becomes a group named
+by the code itself, coloured in turn from sky, amber, coral, lavender, mint and sand (the
+light-theme hexes, cycling past six); a card with no code joins nothing. Groups are inserted with
+`ON CONFLICT DO NOTHING` against the lower-case name index and cards are assigned by an `UPDATE`
+that touches only `color_group_id IS NULL` — so a second run, or a run after a director has
+already re-grouped a card, changes nothing. The downgrade prints how many groups and assignments
+it drops, then drops them.
+
 ## The shop floor, scanned (`a3f7d1c5e982`)
 
 Batch З, 11.09.2026. Every pack carries a QR label from the moment it is assembled, and every

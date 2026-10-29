@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core.battery_colors import color_of
 from core.defects import DEFECT_STAGES
 from core.ratelimit import RateLimit
 from core.role_registry import (
@@ -866,6 +867,8 @@ async def get_active_batteries(
             "weight": bat.weight,
             "manufacturer": manufacturer,
             "cell_code": bat.cell_code,
+            # «Ж-8»: the picker draws each card in its colour; None is neutral.
+            "color": color_of(bat),
         }
         for bat, manufacturer in res.all()
     ]

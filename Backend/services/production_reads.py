@@ -48,6 +48,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from core import tempo
+from core.battery_colors import effective_color
 from core.credit import CreditLine, PackEvent, charged_scan
 from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
@@ -55,6 +56,7 @@ from core.schemas import post_label
 from core.serials import SERIAL_RE
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
+    BatteryColorGroup,
     BatteryConfig,
     BatteryUnit,
     ErasedLabel,
@@ -254,8 +256,13 @@ async def current_battery(db: AsyncSession) -> dict[str, Any] | None:
                 BatteryConfig.display_name,
                 BatteryConfig.norm,
                 BatteryConfig.norm_weld,
+                BatteryConfig.revision,
+                BatteryConfig.color_override,
+                BatteryColorGroup.color.label("group_color"),
             )
             .join(ProductionSettings, ProductionSettings.current_battery_id == BatteryConfig.id)
+            # «Ж-8»: outer, so a card with no colour group is still the current one.
+            .outerjoin(BatteryColorGroup, BatteryColorGroup.id == BatteryConfig.color_group_id)
             .where(ProductionSettings.id == 1)
         )
     ).first()
@@ -267,6 +274,7 @@ async def current_battery(db: AsyncSession) -> dict[str, Any] | None:
         "display_name": row.display_name,
         "norm": row.norm,
         "norm_weld": row.norm_weld,
+        "color": effective_color(row.group_color, row.color_override, row.revision),
     }
 
 

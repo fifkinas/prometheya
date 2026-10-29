@@ -271,4 +271,6 @@ export interface BatteryOption {
      */
     manufacturer?: string | null;
     cell_code?: string | null;
+    /** «Ж-8»: the colour the picker draws the card in; null is neutral. */
+    color?: { bg: string; fg: string } | null | undefined;
 }

@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react';
 import { BatteryCharging } from 'lucide-react';
 import type { BatteryOption } from '@/types';
 import { Button, EmptyState } from '@/components/ui';
+import BatteryName from '@/components/BatteryName';
 
 /**
  * The group a card with no manufacturer falls into.
@@ -123,7 +124,9 @@ export default function BatteryPicker({
                             onClick={() => onSelect(b.id)}
                             className="h-auto py-3 text-sm leading-tight"
                         >
-                            {b.name}
+                            {/* «Ж-8»: the card's colour, so EVE and Samsung are told
+                                apart before the name is read. */}
+                            <BatteryName name={b.name} color={b.color} />
                         </Button>
                     ))}
                 </div>

@@ -4,7 +4,8 @@ import { Boxes } from 'lucide-react';
 
 import { productionApi } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Select, Skeleton, useToast } from '@/components/ui';
+import BatteryName from '@/components/BatteryName';
+import { Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
 import { useActiveBatteriesQuery } from '@/features/foreman/api/foremanQueries';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
@@ -57,11 +58,16 @@ export default function CurrentBatteryCard() {
     const options = (batteries.data ?? []).map((battery) => ({
         value: battery.id,
         label: battery.name,
+        color: battery.color ?? null,
     }));
     // A current card that has since left the active list still has to be
-    // nameable in the Select, or the field would silently show «не вибрано».
+    // nameable in the list, or the field would silently show «не вибрано».
     if (current && !options.some((option) => option.value === String(current.id))) {
-        options.unshift({ value: String(current.id), label: current.name });
+        options.unshift({
+            value: String(current.id),
+            label: current.name,
+            color: current.color ?? null,
+        });
     }
 
     return (
@@ -93,35 +99,58 @@ export default function CurrentBatteryCard() {
                     {stationErrorText(settings.error ?? batteries.error)}
                 </p>
             ) : (
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="min-w-0 sm:w-80">
-                        <Select
-                            selectSize="sm"
-                            label="Виріб"
-                            placeholder="Не вибрано"
-                            options={options}
-                            value={value}
-                            onChange={(e) => setChoice(e.target.value)}
-                        />
+                <div className="flex flex-col gap-3">
+                    {current && (
+                        <div className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+                            Зараз:
+                            <BatteryName name={current.name} color={current.color} variant="pill" />
+                        </div>
+                    )}
+                    {/* «Ж-8»: a list rather than a native select, because an
+                        <option> cannot carry the card's colour — and the colour
+                        is how EVE and Samsung are told apart at a glance. */}
+                    <div
+                        role="radiogroup"
+                        aria-label="Виріб"
+                        className="flex max-h-64 flex-col overflow-y-auto rounded-md border border-line"
+                    >
+                        {options.map((option) => (
+                            <button
+                                key={option.value}
+                                type="button"
+                                role="radio"
+                                aria-checked={value === option.value}
+                                onClick={() => setChoice(option.value)}
+                                className={`flex min-h-[40px] items-center border-b border-line px-3 text-left text-sm last:border-b-0 ${
+                                    value === option.value
+                                        ? 'bg-surface-hover font-semibold text-ink'
+                                        : 'text-ink hover:bg-surface-hover'
+                                }`}
+                            >
+                                <BatteryName name={option.label} color={option.color} />
+                            </button>
+                        ))}
                     </div>
-                    <Button
-                        size="sm"
-                        variant="primary"
-                        isLoading={set.isPending && set.variables !== null}
-                        disabled={value === '' || value === String(current?.id ?? '')}
-                        onClick={() => set.mutate(Number(value))}
-                    >
-                        Зробити поточним
-                    </Button>
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        isLoading={set.isPending && set.variables === null}
-                        disabled={current === null}
-                        onClick={() => set.mutate(null)}
-                    >
-                        Зняти поточний виріб
-                    </Button>
+                    <div className="flex flex-col gap-3 sm:flex-row">
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            isLoading={set.isPending && set.variables !== null}
+                            disabled={value === '' || value === String(current?.id ?? '')}
+                            onClick={() => set.mutate(Number(value))}
+                        >
+                            Зробити поточним
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            isLoading={set.isPending && set.variables === null}
+                            disabled={current === null}
+                            onClick={() => set.mutate(null)}
+                        >
+                            Зняти поточний виріб
+                        </Button>
+                    </div>
                 </div>
             )}
         </Card>

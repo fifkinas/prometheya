@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import type { BatteryCell, BatteryConfig } from '@/api/director.api';
 import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/ui';
+import BatteryName from '@/components/BatteryName';
 import { directorKeys, foremanKeys } from '@/api/queryKeys';
 import { groupByMaker, matchesQuery } from '@/lib/batteryMakers';
 import BatteryCardModal, {
@@ -205,9 +206,11 @@ export default function ModelsPanel({
                                                 padding="sm"
                                                 className="flex h-full min-h-[110px] min-w-0 flex-col overflow-hidden"
                                             >
-                                                <span className="w-full truncate text-base font-semibold leading-tight text-ink">
-                                                    {b.name}
-                                                </span>
+                                                <BatteryName
+                                                    name={b.name}
+                                                    color={b.color}
+                                                    className="w-full text-base font-semibold leading-tight text-ink"
+                                                />
                                                 <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
                                                     <span className="truncate overline">
                                                         Норма:{' '}

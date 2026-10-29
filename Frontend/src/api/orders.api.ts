@@ -4,6 +4,7 @@ import { CatalogMediaSchema } from '@/api/catalog.api';
 import { api } from '@/api/client';
 import { ProductivityPersonSchema, WorkStageSchema } from '@/api/productivity.api';
 import { validate, validateList } from '@/api/validate';
+import { BatteryColorSchema } from '@/lib/batteryColor';
 
 /**
  * «Замовлення» — the orders from Dnipro («У-2», 02.10.2026), as
@@ -215,6 +216,8 @@ export const OrderArticleSchema = z.object({
     cells_series: z.number().int().nullable(),
     cells_parallel: z.number().int().nullable(),
     media: CatalogMediaSchema,
+    /** «Ж-8»: the colour the card is drawn in; null is neutral, absent is an older server. */
+    color: BatteryColorSchema.nullable().optional(),
 });
 export type OrderArticle = z.infer<typeof OrderArticleSchema>;
 

@@ -503,6 +503,8 @@ async def test_setting_the_current_battery_is_journaled_and_signals_every_statio
         "display_name": None,
         "norm": 1,
         "norm_weld": None,
+        # «Ж-8»: a card in no colour group reads neutral.
+        "color": None,
     }
     assert {f"station:{live.code}", f"station:{other.code}", "production"} <= signals.topics()
     assert f"station:{off.code}" not in signals.topics()
@@ -781,6 +783,8 @@ async def test_the_station_reads_active_cards_in_the_foreman_shape(client, db):
         "cells_series",
         "cells_parallel",
         "media",
+        # «Ж-8»: the colour the station's list draws the card in.
+        "color",
     }
     assert row["media"] == {"photo": None, "model3d": None, "model3d_thumb": None}
 

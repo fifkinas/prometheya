@@ -47,6 +47,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.battery_colors import color_of
 from core.credit import charged_scan, debit_times
 from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason, producer_stage
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
@@ -548,6 +549,8 @@ def battery_dict(battery: BatteryConfig) -> dict[str, Any]:
         "display_name": battery.display_name,
         "norm": battery.norm,
         "norm_weld": battery.norm_weld,
+        # «Ж-8»: the colour the card is drawn in, {bg, fg} or None.
+        "color": color_of(battery),
     }
 
 
@@ -566,6 +569,8 @@ def battery_card(battery: BatteryConfig, media: dict[str, str | None]) -> dict[s
         "cells_series": battery.cells_series,
         "cells_parallel": battery.cells_parallel,
         "media": media,
+        # «Ж-8»: the scan tile draws the model in this colour.
+        "color": color_of(battery),
     }
 
 
@@ -3818,6 +3823,7 @@ async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
             "cells_series": battery.cells_series,
             "cells_parallel": battery.cells_parallel,
             "media": cards[battery.id]["media"],
+            "color": cards[battery.id]["color"],
         }
         for battery, manufacturer in rows
     ]

@@ -578,6 +578,8 @@ async def test_the_picker_reads_active_cards_without_the_catalogue_right(
         "cells_series",
         "cells_parallel",
         "media",
+        # «Ж-8»: the colour the picker draws the card in.
+        "color",
     }
 
 

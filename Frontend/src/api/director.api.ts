@@ -5,6 +5,7 @@ import { API_BASE_URL, ApiError, api } from '@/api/client';
 import { DayRateSchema, PayDaySchema, WorkerRequestSchema } from '@/api/payments.schema';
 import { BatteryLabelKindSchema, type BatteryLabelKind } from '@/api/staff.api';
 import { validate, validateList, validateStrict } from '@/api/validate';
+import { BatteryColorSchema } from '@/lib/batteryColor';
 
 // The two rows the worker's phone reads as well. Defined in their own module
 // and re-exported here so the existing imports keep working — see that file
@@ -263,6 +264,10 @@ export const BatteryConfigSchema = z.object({
     label_lines: z.array(BatteryLabelLineSchema),
     // See `MaterialSchema.media` for why this one key is optional.
     media: CatalogMediaSchema.optional(),
+    /** «Ж-8»: the colour the card is drawn in; null is neutral, absent is an older server. */
+    color: BatteryColorSchema.nullable().optional(),
+    color_group: z.object({ id: z.number(), name: z.string() }).nullable().optional(),
+    color_override: z.string().nullable().optional(),
 });
 export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
 

@@ -27,6 +27,7 @@ import ArticleBuilder, {
     ArticlePartsBadges,
 } from '@/features/control-panel/sections/batteries/ArticleBuilder';
 import BonusesEditor from '@/features/control-panel/sections/batteries/BonusesEditor';
+import ColorField from '@/features/control-panel/sections/batteries/ColorField';
 import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
 import RenameBatteryModal from '@/features/control-panel/sections/batteries/RenameBatteryModal';
 import TitleFitNotes from '@/features/control-panel/sections/batteries/TitleFitNotes';
@@ -706,6 +707,7 @@ export default function BatteryCardModal({
                                 onChanged={onChanged}
                             />
                         )}
+                        {card !== null && <ColorField card={card} canManage={canManage} />}
                     </div>
 
                     <div className="flex min-w-0 flex-col gap-4 md:col-start-1">
