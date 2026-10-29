@@ -18,22 +18,39 @@ export {
     ROUND_BUTTON as STEPPER_BUTTON,
 } from '@/TabletApp/screens/kioskStyles';
 
-/** The page: the whole monitor, a technical gutter and nothing more. */
+/**
+ * The page («СК-17», 29.10.2026): exactly the viewport and never more — the
+ * owner's one screen, which neither scrolls nor zooms. Three rows: the header,
+ * the work, the actions. Every child names its row (`STATION_TOP`,
+ * `STATION_MAIN`, `STATION_ACTIONS`), because an unplaced child would open an
+ * implicit fourth row and push the actions off the glass. The one column is
+ * `minmax(0, 1fr)`, so a long word inside cannot widen the page either.
+ * `touch-none` here and `touch-pan-y` on each inner scroll box is the second
+ * of the three no-zoom layers (`kioskViewport.ts`).
+ */
 export const STATION_ROOT =
-    'flex min-h-dvh flex-col gap-4 bg-canvas px-3 py-3 text-ink sm:px-5 sm:py-4';
+    'grid h-dvh grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] gap-[1.5vmin] overflow-hidden overscroll-none touch-none bg-canvas px-[2vmin] py-[1.5vmin] text-ink';
+export const STATION_TOP = 'row-start-1 min-w-0';
+export const STATION_MAIN = 'row-start-2 min-h-0 min-w-0';
+/**
+ * The work area of a station screen: the main row, with a right gutter the
+ * width of the «Інструкції» edge tab, so the tab never sits on the tile or
+ * the picture.
+ */
+export const STATION_WORK_MAIN = `${STATION_MAIN} pr-11`;
+export const STATION_ACTIONS = 'row-start-3 flex min-w-0 flex-wrap items-stretch gap-[1.5vmin]';
 
 /**
- * The work area beside the instructions slot. A row from `lg` up, where a wall
- * monitor has the width for both; a column on anything narrower.
+ * A box inside the work area that may hold more than fits — an order list,
+ * the instruction sheet, the run's serials. It scrolls itself, and the finger
+ * gets vertical panning back here (the page has none).
  */
-export const STATION_BODY = 'flex flex-1 flex-col gap-4 lg:flex-row';
-export const STATION_WORK = 'flex min-w-0 flex-1 flex-col gap-4';
+export const STATION_SCROLL = 'min-h-0 overflow-y-auto overscroll-contain touch-pan-y';
 
 /** A whole-screen state (locked, refused, not configured): one sentence, centred. */
-export const STATE_SCREEN =
-    'flex flex-1 flex-col items-center justify-center gap-6 px-2 text-center';
-export const STATE_TITLE = 'max-w-[40ch] text-3xl font-semibold leading-tight text-ink';
-export const STATE_TEXT = 'max-w-[60ch] text-xl leading-relaxed text-ink-muted';
+export const STATE_SCREEN = `flex h-full flex-col items-center justify-center gap-[3vmin] px-2 text-center ${STATION_SCROLL}`;
+export const STATE_TITLE = 'max-w-[40ch] text-st-title font-semibold text-ink';
+export const STATE_TEXT = 'max-w-[60ch] text-st-body text-ink-muted';
 
 /**
  * The serial of the last scan: the one figure a worker checks against the
@@ -41,7 +58,7 @@ export const STATE_TEXT = 'max-w-[60ch] text-xl leading-relaxed text-ink-muted';
  * digits keep a new number from shifting the line it replaces.
  */
 export const FEEDBACK_SERIAL =
-    'break-all text-5xl font-extrabold tracking-tight tnum transition-colors duration-300 sm:text-7xl';
+    'text-st-serial font-extrabold tracking-tight tnum transition-colors duration-300';
 
 /**
  * What a scan came to.
@@ -59,16 +76,8 @@ export const TONE_TEXT: Record<FeedbackTone, string> = {
     idle: 'text-ink',
 };
 
-// The «ВТК» verdict. Filled, unlike the scan feedback: these are the two things
-// on the screen that are pressed, and at the bench they are told apart by
-// colour before the word is read.
-const VERDICT_BUTTON =
-    'flex min-h-32 flex-1 items-center justify-center rounded-3xl px-4 text-4xl font-semibold transition-transform active:scale-95 disabled:opacity-50';
-export const VERDICT_OK = `${VERDICT_BUTTON} bg-success text-on-accent`;
-export const VERDICT_DEFECT = `${VERDICT_BUTTON} bg-danger-solid text-white`;
-
 /** One tap target in a pick-one list (a defect reason, a stage). */
 export const CHOICE_BASE =
-    'min-h-16 rounded-2xl border-2 px-4 py-3 text-left text-xl font-semibold transition-colors';
+    'min-h-[clamp(48px,7vmin,72px)] rounded-md border-2 px-4 py-2 text-left text-st-body font-semibold transition-colors';
 export const CHOICE_ON = 'border-accent bg-accent/10 text-ink';
 export const CHOICE_OFF = 'border-line-strong bg-surface text-ink-muted hover:border-accent';

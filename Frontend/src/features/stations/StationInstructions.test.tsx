@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -37,7 +37,7 @@ function renderOpen(view: typeof VIEW) {
     const user = userEvent.setup();
     render(
         <QueryClientProvider client={makeQueryClient()}>
-            <StationInstructions code="weld_1" view={view} />
+            <StationInstructions view={view} />
         </QueryClientProvider>,
     );
     return user.click(screen.getByRole('button', { name: 'Інструкції' }));
@@ -54,7 +54,7 @@ beforeEach(() => {
 });
 
 describe('StationInstructions', () => {
-    it("shows the article's and the trade's instructions, and folds away", async () => {
+    it("shows the article's and the trade's instructions in a sheet, and folds away", async () => {
         const list = vi
             .spyOn(instructionsApi, 'list')
             .mockResolvedValue([
@@ -66,7 +66,7 @@ describe('StationInstructions', () => {
         const user = userEvent.setup();
         render(
             <QueryClientProvider client={makeQueryClient()}>
-                <StationInstructions code="weld_1" view={VIEW} />
+                <StationInstructions view={VIEW} />
             </QueryClientProvider>,
         );
 
@@ -77,6 +77,8 @@ describe('StationInstructions', () => {
 
         await user.click(toggle);
 
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByRole('complementary', { name: 'Інструкції' })).toBeInTheDocument();
         const items = await screen.findAllByRole('listitem');
         // The current article first, then the welders' own.
         expect(items.map((item) => within(item).getByRole('button').textContent)).toEqual([
@@ -90,6 +92,37 @@ describe('StationInstructions', () => {
 
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
         expect(screen.queryByText('Пакування 4S2P')).toBeNull();
+    });
+
+    it('closes the sheet by «Закрити»', async () => {
+        vi.spyOn(instructionsApi, 'list').mockResolvedValue([
+            row(1, 'Налаштування зварювального апарата', 'welder', null),
+        ]);
+        const user = userEvent.setup();
+        await renderOpen(VIEW);
+        const sheet = screen.getByRole('complementary', { name: 'Інструкції' });
+
+        await user.click(within(sheet).getByRole('button', { name: 'Закрити' }));
+
+        expect(screen.queryByRole('complementary', { name: 'Інструкції' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Інструкції' })).toHaveAttribute(
+            'aria-expanded',
+            'false',
+        );
+    });
+
+    it('closes the sheet on a tap outside it and stays open on a tap inside', async () => {
+        vi.spyOn(instructionsApi, 'list').mockResolvedValue([
+            row(1, 'Налаштування зварювального апарата', 'welder', null),
+        ]);
+        await renderOpen(VIEW);
+        const sheet = screen.getByRole('complementary', { name: 'Інструкції' });
+
+        fireEvent.pointerDown(within(sheet).getByRole('heading', { name: 'Інструкції' }));
+        expect(screen.getByRole('complementary', { name: 'Інструкції' })).toBeInTheDocument();
+
+        fireEvent.pointerDown(document.body);
+        expect(screen.queryByRole('complementary', { name: 'Інструкції' })).toBeNull();
     });
 
     it("still shows the trade's general instructions when no article is current", async () => {

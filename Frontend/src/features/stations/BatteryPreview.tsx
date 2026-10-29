@@ -23,6 +23,12 @@ interface BatteryPreviewProps {
      * 420 px, so the serial and the phrase under it stay on screen.
      */
     wide?: boolean;
+    /**
+     * The scan view's size since «СК-17»: the height of the column it sits in
+     * and nothing of its own, the picture contained in it — on one screen the
+     * tile beside it decides the height, never the model.
+     */
+    fill?: boolean;
 }
 
 const WIDE_HEIGHT = 'h-[clamp(224px,45vh,420px)]';
@@ -41,15 +47,16 @@ export default function BatteryPreview({
     media,
     sayWhenNone = false,
     wide = false,
+    fill = false,
 }: BatteryPreviewProps) {
-    const height = wide ? WIDE_HEIGHT : 'h-56';
+    const height = fill ? 'h-full' : wide ? WIDE_HEIGHT : 'h-56';
     const model = catalogMediaUrl('battery', batteryId, 'model3d', media?.model3d);
     if (model) {
         return (
             <Suspense
                 fallback={
                     <div
-                        className={`flex ${wide ? `${WIDE_HEIGHT} w-full` : 'h-56'} items-center justify-center rounded-lg border border-line bg-surface text-base text-ink-muted`}
+                        className={`flex ${fill || wide ? `${height} w-full` : 'h-56'} items-center justify-center rounded-lg border border-line bg-surface text-base text-ink-muted`}
                     >
                         Модель відкривається
                     </div>
@@ -61,6 +68,7 @@ export default function BatteryPreview({
                     autoRotate
                     compact
                     heightClass={wide ? WIDE_HEIGHT : undefined}
+                    fill={fill}
                 />
             </Suspense>
         );

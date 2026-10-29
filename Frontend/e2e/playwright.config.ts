@@ -14,6 +14,9 @@ import { BASE_URL } from './stack.ts';
 export default defineConfig({
     testDir: '.',
     testMatch: '*.spec.ts',
+    // The one-screen check answers its own requests and runs without this
+    // stack: `npm run e2e:fit`, e2e/fit.config.ts.
+    testIgnore: 'station-fit.spec.ts',
     outputDir: '.output/results',
     globalSetup: './global-setup.ts',
     globalTeardown: './global-teardown.ts',

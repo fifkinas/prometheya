@@ -54,4 +54,18 @@ describe('the page scrolls in one place', () => {
         const declarations = blocksTargeting(css, 'html').join('\n');
         expect(declarations).toMatch(/overflow-y\s*:\s*scroll/);
     });
+
+    it('the kiosk screens are the one exception, and it lives on <html> («СК-17»)', () => {
+        // /station* and /tablet are laid out to exactly the viewport and must
+        // neither scroll nor pinch-zoom; kioskViewport.ts adds the class there
+        // and only there. The exception still sits on <html>, so body and
+        // #root stay plain boxes either way.
+        const kiosk = blocksTargeting(css, 'html.kiosk').join('\n');
+        expect(kiosk).toMatch(/overflow\s*:\s*hidden/);
+        expect(kiosk).toMatch(/touch-action\s*:\s*none/);
+        expect(kiosk).toMatch(/overscroll-behavior\s*:\s*none/);
+        // A dialog's own scroll box must still move under a finger.
+        const dialog = blocksTargeting(css, "html.kiosk [role='dialog']").join('\n');
+        expect(dialog).toMatch(/touch-action\s*:\s*pan-y/);
+    });
 });

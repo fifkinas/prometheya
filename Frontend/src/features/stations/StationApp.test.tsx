@@ -139,9 +139,8 @@ describe('StationApp', () => {
 
         expect(unlock).toHaveBeenCalledWith('correct-horse');
         expect(await screen.findByRole('heading', { name: 'Зварювання 1' })).toBeInTheDocument();
-        expect(
-            screen.getByText('Стіл вільний — відскануйте свій бейдж або QR стола телефоном'),
-        ).toBeInTheDocument();
+        // «СК-17»: a free table's whole work area is its login code.
+        expect(screen.getByText('Стіл «Зварювання 1» вільний')).toBeInTheDocument();
         expect(getStation).toHaveBeenCalledWith('weld_1');
     });
 
@@ -187,7 +186,8 @@ describe('StationApp', () => {
         expect(screen.getByText('Код стола: w1_4')).toBeInTheDocument();
     });
 
-    it('puts the phone-login code beside a free table’s own bind code', async () => {
+    it('keeps the phone-login code behind «QR входу» beside a free table’s own bind code', async () => {
+        const user = userEvent.setup();
         vi.spyOn(productionApi, 'getStation').mockResolvedValue(
             makeStationView(
                 { station_kind: null, code: 'w1_4', label_uk: 'Стіл 4' },
@@ -200,11 +200,15 @@ describe('StationApp', () => {
         serverDrawsCode('code-free');
 
         expect(channel.sent).toEqual([{ action: 'get_qr' }]);
-        const card = screen.getByRole('region', LOGIN_CARD);
+        // Two codes, two jobs, never side by side («СК-17»): the table's own
+        // is the screen, the login code is one press away.
+        expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'QR входу' }));
+
+        const card = within(screen.getByRole('dialog')).getByRole('region', LOGIN_CARD);
         expect(card).toHaveTextContent('Вхід з телефону (перший раз)');
         expect(card).toHaveTextContent('Код оновлюється сам');
         expect(screen.getByTitle('QR-код для входу з телефону')).toBeInTheDocument();
-        // Two codes, two jobs: the table's 320 px sticker stays where it was.
         expect(screen.getByTitle('QR-код стола «Стіл 4»')).toBeInTheDocument();
     });
 
@@ -223,13 +227,52 @@ describe('StationApp', () => {
                 },
             ),
         );
+        const user = userEvent.setup();
         renderAt();
         await screen.findByText('Коваленко Олег');
 
         serverDrawsCode('code-busy');
 
-        expect(screen.getByRole('region', LOGIN_CARD)).toBeInTheDocument();
+        // «СК-17»: collapsed to the header's button while somebody works here.
+        expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'QR входу' }));
+        expect(
+            within(screen.getByRole('dialog')).getByRole('region', LOGIN_CARD),
+        ).toBeInTheDocument();
         expect(screen.getByTitle('QR-код для входу з телефону')).toBeInTheDocument();
+        // The password is the other way in, beside it.
+        expect(screen.getByRole('button', { name: 'Увійти паролем' })).toBeInTheDocument();
+    });
+
+    it('gives a free table that has done nothing its whole work area for the login code', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
+        renderAt();
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+        serverDrawsCode('code-tile');
+
+        const tile = screen.getByRole('region', LOGIN_CARD);
+        expect(tile).toHaveTextContent('Стіл «Зварювання 1» вільний');
+        expect(tile).toHaveTextContent('Вхід з телефону (перший раз)');
+        // The code is on screen, so the header does not offer it a second time.
+        expect(screen.queryByRole('button', { name: 'QR входу' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Увійти паролем' })).toBeInTheDocument();
+    });
+
+    it('collapses the code to «QR входу» on the first scan at a free table', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(
+            new ApiError(409, { detail: 'Цей пакет ще не зварено.' }),
+        );
+        renderAt();
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+        serverDrawsCode('code-tile');
+        expect(screen.getByRole('region', LOGIN_CARD)).toBeInTheDocument();
+
+        await scan('0000000017');
+
+        expect(await screen.findByText('Цей пакет ще не зварено.')).toBeInTheDocument();
+        expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
+        expect(screen.getByRole('button', { name: 'QR входу' })).toBeInTheDocument();
     });
 
     it('says who signed in, without a name when the server sends none', async () => {

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -98,7 +98,8 @@ describe('StationHeader «Увійти паролем»', () => {
         expect(screen.getByText('Стіл «Зварювання 1»')).toBeInTheDocument();
     });
 
-    it('is offered while somebody holds the table too', () => {
+    it('is offered while somebody holds the table too, beside the login code', async () => {
+        const user = userEvent.setup();
         renderHeader(
             makeStationView(
                 {},
@@ -115,6 +116,33 @@ describe('StationHeader «Увійти паролем»', () => {
         );
 
         expect(screen.getByText('Коваленко Олег')).toBeInTheDocument();
+        // «СК-17»: at an occupied table the header line has no room for it,
+        // so it waits in the «QR входу» window, the other way in.
+        expect(screen.queryByRole('button', { name: 'Увійти паролем' })).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'QR входу' }));
+        await user.click(
+            within(screen.getByRole('dialog')).getByRole('button', { name: 'Увійти паролем' }),
+        );
+
+        expect(await screen.findByLabelText('Табельний номер')).toBeInTheDocument();
+    });
+
+    it('offers no «QR входу» while the work area is the code itself', () => {
+        const client = makeQueryClient();
+        render(
+            <QueryClientProvider client={client}>
+                <StationHeader
+                    code="weld_1"
+                    view={makeStationView()}
+                    isLive={false}
+                    isError={false}
+                    updatedAt={undefined}
+                    qrTileShown
+                />
+            </QueryClientProvider>,
+        );
+
+        expect(screen.queryByRole('button', { name: 'QR входу' })).toBeNull();
         expect(screen.getByRole('button', { name: 'Увійти паролем' })).toBeInTheDocument();
     });
 });
@@ -207,12 +235,12 @@ describe('StationHeader «до норми» («У-5»)', () => {
 
 /** «Т-1»: a badge on the table's own scanner. */
 describe('StationHeader badge', () => {
-    it('names the badge on a free table', () => {
+    it('says a free table is free', () => {
+        // What to scan is the work area's own sentence since «СК-17»; the
+        // header line says the fact, in one line.
         renderHeader(makeStationView());
 
-        expect(
-            screen.getByText('Стіл вільний — відскануйте свій бейдж або QR стола телефоном'),
-        ).toBeInTheDocument();
+        expect(within(screen.getByRole('banner')).getByText('Стіл вільний')).toBeInTheDocument();
     });
 
     it('seats the person and opens their cabinet', async () => {
@@ -305,9 +333,12 @@ describe('StationHeader and the day plan', () => {
     it('names whom the plan puts at a free table, with initials and the note', () => {
         const { container } = renderHeader(makeStationView({}, { plan: PLAN }));
 
-        expect(screen.getByText('Сьогодні за цим столом: Іваненко Іван')).toBeInTheDocument();
-        expect(screen.getByText('До обіду')).toBeInTheDocument();
-        expect(screen.getByText('На плані: Пайка')).toBeInTheDocument();
+        // «СК-17»: one line in the strip row, the note after the names; the
+        // frame's name is the hall plan's business, not the table's.
+        expect(
+            screen.getByText('Сьогодні за цим столом: Іваненко Іван. До обіду'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText('На плані: Пайка')).toBeNull();
         // A station holds only the kiosk cookie: no photo request.
         expect(container.querySelector('img')).toBeNull();
     });
@@ -411,9 +442,7 @@ describe('StationHeader «Звільнити стіл» by badge', () => {
             { code: BADGE, workplace_code: 'weld_1', release: true },
         ]);
         rerenderWith(makeStationView());
-        expect(
-            await screen.findByText('Стіл вільний — відскануйте свій бейдж або QR стола телефоном'),
-        ).toBeInTheDocument();
+        expect(await screen.findByText('Стіл вільний')).toBeInTheDocument();
         expect(screen.queryByText(HELD)).toBeNull();
     });
 

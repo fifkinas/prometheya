@@ -1,7 +1,7 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 
-import { Button, Card } from '@/components/ui';
 import BatteryPreview from './BatteryPreview';
 import {
     checkRows,
@@ -12,11 +12,13 @@ import {
     pointsWord,
     type RunSubject,
 } from './runSubject';
+import { StationButton } from './StationButton';
 import {
     CHOICE_BASE,
     CHOICE_OFF,
     CHOICE_ON,
     QUANTITY_INPUT,
+    STATION_SCROLL,
     STEPPER_BUTTON,
 } from './stationStyles';
 import type { WedgeScanner } from './useWedgeScanner';
@@ -33,6 +35,12 @@ interface RunConfirmCardProps {
      * while the field holds the focus is a scan, and the quantity is put back.
      */
     fieldKeyDown?: WedgeScanner['fieldKeyDown'] | undefined;
+    /**
+     * The station's actions row («СК-17»): the print button is drawn there,
+     * beside «Брак», while the card keeps the ticks and the quantity. Null or
+     * absent, the card draws the button itself.
+     */
+    printSlot?: HTMLElement | null | undefined;
 }
 
 /**
@@ -51,6 +59,11 @@ interface RunConfirmCardProps {
  * ticks never carry over from the article before. A run over what the order
  * still needs is allowed — spares are part of a run — and the card says what
  * they are for.
+ *
+ * Since «СК-17» (29.10.2026) the card shares one screen with the pick list:
+ * the picture and the article on the left, the ticks and the quantity on the
+ * right in a column that scrolls itself if it must, and the print button in
+ * the station's actions row.
  */
 export default function RunConfirmCard({
     subject,
@@ -59,6 +72,7 @@ export default function RunConfirmCard({
     onPrint,
     onDismiss,
     fieldKeyDown,
+    printSlot = null,
 }: RunConfirmCardProps) {
     const rows = checkRows(subject);
     // Keyed by the row's own words, not its place: a poll that brings the
@@ -84,139 +98,153 @@ export default function RunConfirmCard({
             return next;
         });
 
+    const printButton = (
+        <StationButton
+            disabled={!quantityValid || unticked > 0}
+            isLoading={printing}
+            onClick={() => onPrint(quantity)}
+        >
+            {quantityValid
+                ? `Друкувати ${quantity} ${labelsAfterVerb(quantity)}`
+                : 'Друкувати етикетки'}
+        </StationButton>
+    );
+
     return (
-        <Card padding="lg" className="flex flex-col gap-5">
-            <BatteryPreview
-                batteryId={subject.batteryId}
-                name={subject.name}
-                media={subject.media}
-                sayWhenNone
-            />
-
-            <div className="flex flex-col gap-1">
-                <span className="overline">Артикул</span>
-                <p className="break-words text-2xl font-semibold text-ink">{subject.name}</p>
-                {subject.displayName && subject.displayName !== subject.name && (
-                    <p className="text-lg text-ink-muted">{subject.displayName}</p>
-                )}
-                {subject.order && (
-                    <p className="text-lg text-ink">
-                        {`Замовлення № ${subject.order.id} · залишилось ${count(subject.order.remaining)}`}
-                    </p>
-                )}
-            </div>
-
-            <fieldset className="flex flex-col gap-2">
-                <legend className="overline mb-2">Звірте з тим, що на столі</legend>
-                {rows.map((row) => {
-                    const on = ticked.has(row);
-                    return (
-                        <button
-                            key={row}
-                            type="button"
-                            role="checkbox"
-                            aria-checked={on}
-                            className={`${CHOICE_BASE} flex items-center gap-3 ${on ? CHOICE_ON : CHOICE_OFF}`}
-                            onClick={() => toggle(row)}
-                        >
-                            <span
-                                aria-hidden="true"
-                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 ${
-                                    on
-                                        ? 'border-accent bg-accent text-on-accent'
-                                        : 'border-line-strong bg-surface'
-                                }`}
-                            >
-                                {on && <Check className="h-5 w-5" strokeWidth={3} />}
-                            </span>
-                            <span className="text-ink">{row}</span>
-                        </button>
-                    );
-                })}
-            </fieldset>
-
-            <div className="flex flex-col gap-2">
-                <label htmlFor="station-quantity" className="overline">
-                    Кількість етикеток
-                </label>
-                <div className="flex items-center justify-center gap-3">
-                    <button
-                        type="button"
-                        aria-label="Менше на одну"
-                        className={STEPPER_BUTTON}
-                        disabled={!Number.isInteger(quantity) || quantity <= 1}
-                        onClick={() => step(-1)}
-                    >
-                        −
-                    </button>
-                    <input
-                        id="station-quantity"
-                        inputMode="numeric"
-                        autoComplete="off"
-                        className={QUANTITY_INPUT}
-                        value={quantityText}
-                        aria-invalid={tooMany || undefined}
-                        aria-describedby={tooMany ? 'station-quantity-error' : undefined}
-                        onChange={(e) =>
-                            setQuantityText(e.target.value.replace(/\D/g, '').slice(0, 3))
-                        }
-                        // A field takes keys the document listener leaves
-                        // alone, and a serial scanned here was typed into the
-                        // quantity without a word until «СК-6».
-                        onKeyDown={(e) => fieldKeyDown?.(e, setQuantityText)}
+        <div className="grid h-full min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-[2vmin] rounded-lg border border-line bg-surface p-[2vmin]">
+            <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin]">
+                <div className="min-h-0 flex-1">
+                    <BatteryPreview
+                        batteryId={subject.batteryId}
+                        name={subject.name}
+                        media={subject.media}
+                        sayWhenNone
+                        fill
                     />
-                    <button
-                        type="button"
-                        aria-label="Більше на одну"
-                        className={STEPPER_BUTTON}
-                        disabled={Number.isInteger(quantity) && quantity >= MAX_UNITS}
-                        onClick={() => step(1)}
-                    >
-                        +
-                    </button>
                 </div>
-                {tooMany && (
-                    <p
-                        id="station-quantity-error"
-                        role="alert"
-                        className="text-center text-base font-semibold text-danger"
-                    >
-                        {`Не більше ${MAX_UNITS} етикеток за раз.`}
+                <div className="flex shrink-0 flex-col gap-[0.5vmin]">
+                    <span className="overline">Артикул</span>
+                    <p className="break-words text-st-header font-semibold text-ink">
+                        {subject.name}
                     </p>
-                )}
-                {over > 0 && (
-                    <p className="text-center text-lg text-warning">
-                        {`${count(over)} понад замовлення — на брак`}
-                    </p>
-                )}
+                    {subject.displayName && subject.displayName !== subject.name && (
+                        <p className="text-st-body text-ink-muted">{subject.displayName}</p>
+                    )}
+                    {subject.order && (
+                        <p className="text-st-body text-ink">
+                            {`Замовлення № ${subject.order.id} · залишилось ${count(subject.order.remaining)}`}
+                        </p>
+                    )}
+                </div>
             </div>
 
-            <div className="flex flex-col gap-2">
-                <Button
-                    size="xl"
-                    disabled={!quantityValid || unticked > 0}
-                    isLoading={printing}
-                    onClick={() => onPrint(quantity)}
-                >
-                    {quantityValid
-                        ? `Друкувати ${quantity} ${labelsAfterVerb(quantity)}`
-                        : 'Друкувати етикетки'}
-                </Button>
-                {unticked > 0 && (
-                    <p className="text-center text-lg text-ink-muted">
-                        {`Підтвердіть ${unticked} ${pointsWord(unticked)} вище`}
+            <div className={`flex min-w-0 flex-col gap-[1.5vmin] ${STATION_SCROLL}`}>
+                <fieldset className="flex flex-col gap-[1vmin]">
+                    <legend className="overline mb-[1vmin]">Звірте з тим, що на столі</legend>
+                    {rows.map((row) => {
+                        const on = ticked.has(row);
+                        return (
+                            <button
+                                key={row}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={on}
+                                className={`${CHOICE_BASE} flex items-center gap-3 ${on ? CHOICE_ON : CHOICE_OFF}`}
+                                onClick={() => toggle(row)}
+                            >
+                                <span
+                                    aria-hidden="true"
+                                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border-2 ${
+                                        on
+                                            ? 'border-accent bg-accent text-on-accent'
+                                            : 'border-line-strong bg-surface'
+                                    }`}
+                                >
+                                    {on && <Check className="h-5 w-5" strokeWidth={3} />}
+                                </span>
+                                <span className="text-ink">{row}</span>
+                            </button>
+                        );
+                    })}
+                    {unticked > 0 && (
+                        <p className="text-st-body text-ink-muted">
+                            {`Підтвердіть ${unticked} ${pointsWord(unticked)} вище`}
+                        </p>
+                    )}
+                </fieldset>
+
+                <div className="flex flex-col gap-[1vmin]">
+                    <label htmlFor="station-quantity" className="overline">
+                        Кількість етикеток
+                    </label>
+                    <div className="flex items-center gap-3">
+                        <button
+                            type="button"
+                            aria-label="Менше на одну"
+                            className={STEPPER_BUTTON}
+                            disabled={!Number.isInteger(quantity) || quantity <= 1}
+                            onClick={() => step(-1)}
+                        >
+                            −
+                        </button>
+                        <input
+                            id="station-quantity"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            className={QUANTITY_INPUT}
+                            value={quantityText}
+                            aria-invalid={tooMany || undefined}
+                            aria-describedby={tooMany ? 'station-quantity-error' : undefined}
+                            onChange={(e) =>
+                                setQuantityText(e.target.value.replace(/\D/g, '').slice(0, 3))
+                            }
+                            // A field takes keys the document listener leaves
+                            // alone, and a serial scanned here was typed into the
+                            // quantity without a word until «СК-6».
+                            onKeyDown={(e) => fieldKeyDown?.(e, setQuantityText)}
+                        />
+                        <button
+                            type="button"
+                            aria-label="Більше на одну"
+                            className={STEPPER_BUTTON}
+                            disabled={Number.isInteger(quantity) && quantity >= MAX_UNITS}
+                            onClick={() => step(1)}
+                        >
+                            +
+                        </button>
+                    </div>
+                    {tooMany && (
+                        <p
+                            id="station-quantity-error"
+                            role="alert"
+                            className="text-st-body font-semibold text-danger"
+                        >
+                            {`Не більше ${MAX_UNITS} етикеток за раз.`}
+                        </p>
+                    )}
+                    {over > 0 && (
+                        <p className="text-st-body text-warning">
+                            {`${count(over)} понад замовлення — на брак`}
+                        </p>
+                    )}
+                </div>
+
+                {error && (
+                    <p role="alert" className="text-st-body font-semibold text-danger">
+                        {error}
                     </p>
                 )}
-                <Button variant="secondary" size="lg" onClick={onDismiss}>
-                    Ні, інший виріб
-                </Button>
-            </div>
 
-            {error && (
-                <p role="alert" className="text-lg font-semibold text-danger">
-                    {error}
-                </p>
-            )}
-        </Card>
+                <div className="flex flex-wrap gap-[1.5vmin]">
+                    {/* The print button is the actions row's when the station
+                        gives it one, so the run is printed from the row every
+                        other action is in; on its own the card keeps it. */}
+                    {printSlot ? createPortal(printButton, printSlot) : printButton}
+                    <StationButton size="header" onClick={onDismiss}>
+                        Ні, інший виріб
+                    </StationButton>
+                </div>
+            </div>
+        </div>
     );
 }

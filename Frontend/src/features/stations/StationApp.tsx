@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,9 +8,9 @@ import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
 import { productionApi, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button } from '@/components/ui';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import { useStationLoginQr } from '@/hooks/useStationLoginQr';
+import { applyKioskViewport } from '@/TabletApp/kioskViewport';
 import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import ScanFlash from './ScanFlash';
@@ -24,18 +24,20 @@ import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { forgetHomedCode, readHomedCode, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
-import StationLoginQrCard from './StationLoginQrCard';
+import { StationLoginContext, type StationLoginContextValue } from './stationLogin';
 import {
     STATE_SCREEN,
     STATE_TEXT,
     STATE_TITLE,
-    STATION_BODY,
+    STATION_MAIN,
     STATION_ROOT,
-    STATION_WORK,
+    STATION_TOP,
+    STATION_WORK_MAIN,
 } from './stationStyles';
 import TestingStation from './TestingStation';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
 import { useStationHoming, type StationHoming } from './useStationHoming';
+import { StationButton } from './StationButton';
 import { useWedgeScanner } from './useWedgeScanner';
 import WeldSolderStation from './WeldSolderStation';
 
@@ -119,6 +121,10 @@ export default function StationApp() {
         if (missing) forgetHomedCode(code);
     }, [missing, code]);
 
+    // «СК-17»: the station is a kiosk screen — no zoom, no page scroll, and
+    // the `html.kiosk` class the stylesheet keys that on. Restored on leave.
+    useEffect(applyKioskViewport, []);
+
     // Read once, at mount: where this PC was left. The homing hook navigates
     // by itself when a sticker moves it, so nothing here has to watch the key
     // — and a value re-read mid-render could redirect a working station.
@@ -142,6 +148,8 @@ export default function StationApp() {
 
     const error = station.error;
     let content: ReactNode = null;
+    /** The work screen is up, and draws its own header. */
+    let working = false;
 
     if (code === '') {
         content = <UnhomedScreen homing={homing} />;
@@ -151,12 +159,12 @@ export default function StationApp() {
         content = <UnhomedScreen homing={homing} reason={stationErrorText(error)} />;
     } else if (error instanceof ApiError && error.status === 401) {
         content = (
-            <div className={STATE_SCREEN}>
+            <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
                 {/* The gate's own sentence, verbatim. It is what tells a
                     locked station from a station whose password was
                     rotated — «Пароль планшета змінено…» — and the unlock
                     card below cannot say which of the two this is. */}
-                <p role="alert" className="max-w-[40ch] text-xl font-semibold text-warning">
+                <p role="alert" className="max-w-[40ch] text-st-header font-semibold text-warning">
                     {stationErrorText(error)}
                 </p>
                 <KioskUnlockScreen onUnlock={unlock} />
@@ -167,13 +175,14 @@ export default function StationApp() {
         // and the poll keeps asking, so a cable plugged back in brings the
         // station back without a touch.
         content = (
-            <div className={STATE_SCREEN}>
+            <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
                 <p role="alert" className={STATE_TITLE}>
                     {stationErrorText(error)}
                 </p>
             </div>
         );
     } else if (station.data) {
+        working = true;
         // A failed background poll keeps the last good screen: the badge in
         // the header says «Немає зв'язку», and a station that blanked itself
         // on every network blip would stop the table for nothing.
@@ -183,27 +192,24 @@ export default function StationApp() {
                 view={station.data}
                 isError={station.isError}
                 updatedAt={station.dataUpdatedAt}
+                homing={<HomingNotice homing={homing} />}
             />
         );
     } else if (error) {
         // No answer at all and nothing to show: the backend is still booting
         // after a power cut, or the network is down.
         content = (
-            <div className={STATE_SCREEN}>
+            <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
                 <p role="alert" className={STATE_TITLE}>
                     {stationErrorText(error)}
                 </p>
                 <p className={STATE_TEXT}>Станція сама спробує ще раз за пів хвилини.</p>
-                <div className="w-full max-w-[400px]">
-                    <Button
-                        size="xl"
-                        variant="secondary"
-                        isLoading={station.isFetching}
-                        onClick={() => void station.refetch()}
-                    >
-                        Спробувати зараз
-                    </Button>
-                </div>
+                <StationButton
+                    isLoading={station.isFetching}
+                    onClick={() => void station.refetch()}
+                >
+                    Спробувати зараз
+                </StationButton>
             </div>
         );
     }
@@ -211,10 +217,17 @@ export default function StationApp() {
     // `content` stays null while the first answer is on its way from the same
     // LAN: the root below is the box that will hold it, as App.tsx's
     // RouteFallback is — a spinner would be a layout shift in waiting.
+    //
+    // The work screen draws its own header, with the sticker's word in its
+    // strip row; every other screen gets the word in the header's row here.
     return (
         <ScanFlashContext.Provider value={raiseFlash}>
-            <div className={STATION_ROOT}>
-                <HomingNotice homing={homing} />
+            <div data-testid="station-root" className={STATION_ROOT}>
+                {!working && (
+                    <div className={STATION_TOP}>
+                        <HomingNotice homing={homing} />
+                    </div>
+                )}
                 {content}
             </div>
             <ScanFlash event={flashEvent} />
@@ -284,9 +297,9 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
     useWedgeScanner({ enabled: true, onScan, onIncomplete });
 
     return (
-        <div className={STATE_SCREEN}>
+        <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
             {reason && (
-                <p role="alert" className="max-w-[40ch] text-xl font-semibold text-warning">
+                <p role="alert" className="max-w-[40ch] text-st-header font-semibold text-warning">
                     {reason}
                 </p>
             )}
@@ -300,7 +313,7 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
             {said && (
                 <p
                     role="status"
-                    className="max-w-[60ch] rounded-2xl bg-warning/10 px-4 py-3 text-center text-xl font-semibold text-warning"
+                    className="max-w-[60ch] rounded-md bg-warning/10 px-[2vmin] py-[1vmin] text-center text-st-header font-semibold text-warning"
                 >
                     {said}
                 </p>
@@ -314,17 +327,23 @@ interface StationScreenProps {
     view: StationView;
     isError: boolean;
     updatedAt: number | undefined;
+    /** The sticker's word about moving this PC, for the header's strip row. */
+    homing: ReactNode;
 }
 
 /**
- * The unlocked station: the header, the work, and the phone-login card.
+ * The unlocked station: the header, the work and its actions, and the
+ * instructions on the right edge («СК-17»: one screen, three rows).
  *
  * The `/ws` is opened here, once the station is unlocked: the server reads
  * the kiosk cookie from the socket's handshake, so a socket opened on the lock
  * screen would stay refused after the password went in. One socket carries
- * both the table's change signal and its login code («СК-9a»).
+ * both the table's change signal and its login code («СК-9a»), and the code
+ * is shared with the work screens through `StationLoginContext`: a free table
+ * that has done nothing yet gives it the whole work area, and the header
+ * offers it behind «QR входу» whenever it is not there.
  */
-function StationScreen({ code, view, isError, updatedAt }: StationScreenProps) {
+function StationScreen({ code, view, isError, updatedAt, homing }: StationScreenProps) {
     const queryClient = useQueryClient();
     // A refused kiosk refuses the station's own GET as well: asking it again
     // turns the screen into the lock card that says why.
@@ -337,36 +356,36 @@ function StationScreen({ code, view, isError, updatedAt }: StationScreenProps) {
         true,
         loginQr.listener,
     );
+    const [qrTileShown, setTileShown] = useState(false);
+    const tableLabel = view.workplace.label_uk;
+    const login = useMemo<StationLoginContextValue>(
+        () => ({ qr: loginQr, tableLabel, setTileShown }),
+        [loginQr, tableLabel],
+    );
 
     return (
-        <>
+        <StationLoginContext.Provider value={login}>
             <StationHeader
                 code={code}
                 view={view}
                 isLive={isLive}
                 isError={isError}
                 updatedAt={updatedAt}
+                loginQr={loginQr}
+                qrTileShown={qrTileShown}
+                homing={homing}
             />
-            <div className={STATION_BODY}>
-                <div className={STATION_WORK}>
-                    <StationWork code={code} view={view} />
-                </div>
-                {/* «З-11»: the instructions for the current article and
-                    this table's trade, beside the work area. */}
-                <StationInstructions code={code} view={view} />
-            </div>
-            {/* In the flow rather than fixed over the page: a corner overlay
-                would sit on whatever the work area draws there — the testing
-                bench's verdict buttons, a long instruction. */}
-            <div className="flex justify-end">
-                <StationLoginQrCard qr={loginQr} />
-            </div>
-        </>
+            <StationWork code={code} view={view} />
+            {/* «З-11»: the instructions for the current article and this
+                table's trade, as a sheet over the right edge. */}
+            <StationInstructions view={view} />
+        </StationLoginContext.Provider>
     );
 }
 
 /**
- * What the last sticker did, above whatever the station is showing («О-4»).
+ * What the last sticker did («О-4»): one line in the header's strip row on a
+ * work screen, the header row itself on any other.
  *
  * A strip rather than a screen of its own: the table under it goes on working
  * while somebody walks a PC past it with a scanner in hand, and a move that
@@ -379,7 +398,7 @@ function HomingNotice({ homing }: { homing: StationHoming }) {
     return (
         <p
             role="status"
-            className={`rounded-2xl px-4 py-3 text-center text-xl font-semibold ${
+            className={`min-w-0 truncate rounded-md px-[2vmin] py-[0.5vmin] text-st-body font-semibold ${
                 pending ? 'bg-accent/10 text-ink' : 'bg-warning/10 text-warning'
             }`}
         >
@@ -396,7 +415,7 @@ function StationWork({ code, view }: { code: string; view: StationView }) {
 
     if (!workplace.is_active) {
         return (
-            <div className={STATE_SCREEN}>
+            <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
                 <p className={STATE_TITLE}>
                     {`Стіл «${workplace.label_uk}» вимкнено. Попросіть керівника зміни увімкнути його.`}
                 </p>
@@ -451,7 +470,7 @@ function BenchWithoutAStage({ code, view }: { code: string; view: StationView })
 
     if (binding) {
         return (
-            <div className={STATE_SCREEN}>
+            <div className={`${STATION_WORK_MAIN} ${STATE_SCREEN}`}>
                 <p className={STATE_TITLE}>
                     {binding.post_label
                         ? `Посада «${binding.post_label}» не має етапу сканування.`
@@ -471,23 +490,33 @@ function BenchWithoutAStage({ code, view }: { code: string; view: StationView })
     // from the sticker taped to the bench.
     const root = view.qr_base_url.endsWith('/') ? view.qr_base_url.slice(0, -1) : view.qr_base_url;
 
+    // The phone-login code is behind the header's «QR входу» here: this
+    // screen is already a code, the table's own, and two symbols side by
+    // side are two symbols somebody scans in the wrong order.
     return (
-        <div className={STATE_SCREEN}>
-            <p className={STATE_TITLE}>
-                Цей стіл вільний. Відскануйте код телефоном або натисніть «Увійти паролем».
-            </p>
+        <div
+            className={`${STATION_WORK_MAIN} flex items-center justify-center gap-[5vmin] portrait:flex-col`}
+        >
             {/* White, and not a token: a camera reads the symbol off the
                 quiet zone around it, which has to stay white on any theme
                 the wall is set to. */}
-            <div className="rounded-3xl bg-white p-6">
+            <div className="aspect-square h-[min(56vmin,100%)] shrink-0 rounded-lg bg-white p-[2vmin] portrait:h-auto portrait:w-[min(56vmin,100%)]">
                 <QRCodeSVG
                     value={`${root}/w/${code}`}
-                    size={320}
+                    size={512}
                     title={`QR-код стола «${workplace.label_uk}»`}
-                    className="h-auto w-full max-w-[320px]"
+                    className="h-full w-full"
                 />
             </div>
-            <p className={STATE_TEXT}>{`Код стола: ${code}`}</p>
+            <div className="flex max-w-[34ch] flex-col gap-[2vmin]">
+                <p className="text-st-battery font-bold text-ink">
+                    {`Стіл «${workplace.label_uk}» вільний`}
+                </p>
+                <p className="text-st-body text-ink">
+                    Відскануйте цей код телефоном, щоб зайняти стіл, або натисніть «Увійти паролем».
+                </p>
+                <p className="text-st-header font-semibold tnum text-ink-muted">{`Код стола: ${code}`}</p>
+            </div>
         </div>
     );
 }

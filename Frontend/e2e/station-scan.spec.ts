@@ -26,9 +26,7 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     await unlockStation(page, weld.code, seed.kiosk_password);
     const header = page.locator('header');
     await expect(header).toContainText(weld.label);
-    await expect(header).toContainText(
-        'Стіл вільний — відскануйте свій бейдж або QR стола телефоном',
-    );
+    await expect(header).toContainText('Стіл вільний');
 
     // The welder takes the table from his own phone, at the table's QR.
     const welderPhone = await phone(browser, welder.cookie);
@@ -88,7 +86,9 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     // assembled and never welded is refused.
     await page.goto(`/station/${solder.code}`);
     await expect(header).toContainText(solder.label);
-    await expect(feedback).toContainText(NO_SCAN_YET);
+    // Nobody holds the soldering table: its work area is the login code until
+    // the first scan («СК-17»).
+    await expect(page.getByRole('region', { name: 'Вхід з телефону' })).toBeVisible();
     await wedgeScan(page, unwelded);
     await expect(feedback).toContainText(unwelded);
     await expect(feedback).toContainText('Цей виріб ще не зварений. Спершу зварювання.');

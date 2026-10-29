@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
-import type { StationView } from '@/api/production.api';
-import { Avatar, Button, ConnectionBadge } from '@/components/ui';
+import type { StationView, TablePlan } from '@/api/production.api';
+import { Avatar, Modal } from '@/components/ui';
 import { clockLines } from '@/features/production/normClock';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
-import { PlanLine } from '@/features/workplace/PlanLine';
 import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal';
+import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
+import { StationButton } from './StationButton';
 import { StationCabinet } from './StationCabinet';
+import StationLoginQrCard from './StationLoginQrCard';
+import { STATION_TOP } from './stationStyles';
 import { useBadgeSeat } from './useBadgeSeat';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
 
@@ -21,15 +24,62 @@ interface StationHeaderProps {
     /** State of the station query itself, for the badge: a failed poll is «Немає зв'язку». */
     isError: boolean;
     updatedAt: number | undefined;
+    /** The phone-login code, drawn in the «QR входу» window («СК-17»). */
+    loginQr?: StationLoginQr | undefined;
+    /** The free table's work area is the code itself, so the window is not offered. */
+    qrTileShown?: boolean | undefined;
+    /** The sticker's word about moving this PC («О-4»): the strip row's when present. */
+    homing?: ReactNode;
 }
 
+/** «Сьогодні за цим столом: …» in one line, with the shift lead's note after it. */
+function planText(plan: TablePlan): string | null {
+    const who =
+        plan.people.length > 0
+            ? `Сьогодні за цим столом: ${plan.people.map((p) => p.full_name).join(', ')}`
+            : plan.posts.length > 0
+              ? `Сьогодні цей стіл — для: ${plan.posts.join(', ')}`
+              : null;
+    if (!who) return plan.note;
+    return plan.note ? `${who}. ${plan.note}` : who;
+}
+
+/** One coloured dot and, when something is wrong, the word for it. */
+function Dot({ tone }: { tone: 'ok' | 'warn' | 'bad' | 'idle' }) {
+    const fill = {
+        ok: 'bg-success',
+        warn: 'bg-warning',
+        bad: 'bg-danger',
+        idle: 'bg-line-strong',
+    }[tone];
+    return <span aria-hidden="true" className={`size-3 shrink-0 rounded-full ${fill}`} />;
+}
+
+const STRIP_ROW =
+    'flex h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden text-st-body';
+
 /**
- * The table, and whoever is standing at it.
+ * The table, and whoever is standing at it, in one line («СК-17»).
  *
  * The person is the header's subject, not the table: every scan below is
  * credited to the name drawn here, and a worker who took over a table without
  * scanning its QR must be able to see from the aisle that it still carries
  * somebody else — or nobody.
+ *
+ * Line one never wraps: the trade and the table, the person, the buttons,
+ * and two dots — the printer's and the connection's, each with words only
+ * when something is wrong. Line two is a strip of fixed height that holds the
+ * one thing that matters now, in this order: the badge's «Звільнити стіл»
+ * window, the badge's refusal, the sticker's word about moving this PC, a
+ * printer that will not print, then the seated person's norm or today's plan
+ * for a free table. Its height is reserved whether or not anything is in it,
+ * so nothing below ever jumps when a sentence comes and goes.
+ *
+ * «Увійти паролем» stands on line one at a free table and moves into the
+ * «QR входу» window at an occupied one, beside the code it is the other way
+ * in to: at 1024 px the line has no room for the person's name and four
+ * buttons. The window is offered whenever the free table's work area is not
+ * already the code itself.
  *
  * Initials only, never the photograph. The photo route answers a signed-in
  * worker, and a station holds nothing but the kiosk cookie: every face would
@@ -41,12 +91,16 @@ export default function StationHeader({
     isLive,
     isError,
     updatedAt,
+    loginQr,
+    qrTileShown = false,
+    homing = null,
 }: StationHeaderProps) {
     const kind = stationKindLabel(view.workplace.station_kind);
     const bound = view.binding;
     // «З-5b»: the way in for a person whose phone is in a locker. Offered
     // whoever holds the table — an occupied table is the login's own question.
     const [loginOpen, setLoginOpen] = useState(false);
+    const [qrOpen, setQrOpen] = useState(false);
     // «Т-2a»: whose cabinet is open. Held as the person's id, not a flag, so a
     // seat change closes it by itself — the next person never inherits the
     // previous one's panel.
@@ -59,114 +113,187 @@ export default function StationHeader({
     // «О-4b»: on a PC, it is the PC's table there, and «Перенести» lands here.
     useStationBeat(stationBeatKind(), code, view.tablet_command_waiting);
 
+    const printer = view.printer;
+    const printerOk = printer === null || printer.state === 'ok';
+    const offerQr = !qrTileShown && !(loginQr?.locked ?? false);
+
+    const openPassword = () => {
+        setQrOpen(false);
+        setLoginOpen(true);
+    };
+
+    // The strip row: the one thing that matters now (see the doc above).
+    let strip: ReactNode = null;
+    if (badge.release) {
+        strip = (
+            <div role="status" className="flex min-w-0 flex-1 items-center gap-[2vmin]">
+                <p className="min-w-0 truncate font-semibold text-warning">
+                    {badge.release.text}
+                    <span className="ml-[2vmin] font-normal text-ink-muted">
+                        Без бейджа: «Звільнити стіл» на телефоні або в панелі
+                    </span>
+                </p>
+                <StationButton size="header" onClick={badge.cancelRelease}>
+                    Не звільняти
+                </StationButton>
+            </div>
+        );
+    } else if (badge.notice) {
+        strip = (
+            <p role="alert" className="min-w-0 truncate font-semibold text-danger">
+                {badge.notice}
+            </p>
+        );
+    } else if (homing) {
+        strip = homing;
+    } else if (printer && !printerOk) {
+        // Which cable to check, when the table's printer will not print.
+        strip = (
+            <p className="min-w-0 truncate font-semibold text-warning">{printerLine(printer)}</p>
+        );
+    } else if (bound && view.norm_clock) {
+        // «У-5»: the seated person's norm, counted down — read from the
+        // aisle, so one line, no money.
+        strip = (
+            <p className="min-w-0 truncate font-semibold tnum text-ink">
+                {clockLines(view.norm_clock, false).main}
+            </p>
+        );
+    } else if (!bound && view.plan) {
+        // «И-6d»: whom today's plan puts here, before anybody sits — the
+        // name a stranger reads before he scans.
+        const line = planText(view.plan);
+        if (line) {
+            strip = (
+                <div className="flex min-w-0 items-center gap-[1.5vmin]">
+                    {view.plan.people.length > 0 && (
+                        <div className="flex shrink-0 -space-x-2">
+                            {view.plan.people.map((person) => (
+                                <Avatar key={person.worker_id} name={person.full_name} size="sm" />
+                            ))}
+                        </div>
+                    )}
+                    <p className="min-w-0 truncate font-semibold text-ink">{line}</p>
+                </div>
+            );
+        }
+    }
+
     return (
-        <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line pb-3">
-            <div className="min-w-0">
-                {kind && <span className="overline">{kind}</span>}
-                <h1 className="text-2xl font-semibold tracking-tight text-ink">
-                    {view.workplace.label_uk}
-                </h1>
-                {/* Who may take this table («О-4»), when a foreman has narrowed
-                    it. Drawn beside the table's name rather than beside the
-                    person: it is a fact about the bench, and it must be legible
-                    to whoever is walking up to an empty one. An open table says
-                    nothing — a notice on every table in the hall is a notice
-                    nobody reads. */}
-                {view.allowed_posts_labels.length > 0 && (
-                    <p className="text-lg text-ink-muted">
+        <header className={`${STATION_TOP} flex flex-col border-b border-line pb-[0.5vmin]`}>
+            {/* One line on a landscape screen. What gives way when it is
+                short, in order: the bench's kind (below 1280 px the table's
+                own name says it), then the post after the person's name —
+                never the name, which is what the line is for. A portrait
+                screen has the height to spare, so its buttons wrap instead. */}
+            <div className="flex min-w-0 items-center gap-[2vmin] text-st-header portrait:flex-wrap portrait:gap-y-[1vmin]">
+                <div className="flex min-w-0 shrink items-baseline gap-[1vmin]">
+                    {kind && (
+                        <span className="hidden shrink-0 text-ink-muted xl:inline">{`${kind} ·`}</span>
+                    )}
+                    <h1 className="truncate font-semibold tracking-tight text-ink">
+                        {view.workplace.label_uk}
+                    </h1>
+                </div>
+
+                <div className="flex min-w-[min(14rem,30vw)] flex-auto items-center gap-[1.5vmin]">
+                    {bound ? (
+                        <>
+                            <Avatar name={bound.full_name} size="sm" />
+                            <p className="min-w-0 truncate">
+                                <span className="font-semibold text-ink">{bound.full_name}</span>
+                                {bound.post_label && (
+                                    <span className="text-st-body text-ink-muted">
+                                        {` · ${bound.post_label}`}
+                                    </span>
+                                )}
+                            </p>
+                        </>
+                    ) : (
+                        <p className="min-w-0 truncate font-semibold text-warning">Стіл вільний</p>
+                    )}
+                </div>
+
+                {bound && (
+                    <StationButton size="header" onClick={() => setCabinetFor(bound.worker_id)}>
+                        Мій кабінет
+                    </StationButton>
+                )}
+                {/* «КЯ-7»: the first of the two steps; the holder's badge is
+                    the second, so a passer-by's tap frees nothing. */}
+                {bound && (
+                    <StationButton size="header" onClick={badge.askRelease}>
+                        Звільнити стіл
+                    </StationButton>
+                )}
+                {!bound && (
+                    <StationButton size="header" onClick={() => setLoginOpen(true)}>
+                        Увійти паролем
+                    </StationButton>
+                )}
+                {offerQr && (
+                    <StationButton size="header" onClick={() => setQrOpen(true)}>
+                        QR входу
+                    </StationButton>
+                )}
+
+                {/* Which machine this table prints on. Only an assembly
+                    table has one; the server sends nothing for a table that
+                    mints nothing, so a welder is not shown a printer he has
+                    no button for. The sentence is the strip's below when
+                    the printer will not print. */}
+                {printer && (
+                    <span
+                        role="img"
+                        aria-label={printerLine(printer)}
+                        title={printerLine(printer)}
+                        className="flex shrink-0 items-center"
+                    >
+                        <Dot tone={printerOk ? 'ok' : 'warn'} />
+                    </span>
+                )}
+                <span role="status" className="flex shrink-0 items-center gap-[1vmin] text-st-body">
+                    {isError ? (
+                        <>
+                            <Dot tone="bad" />
+                            <span className="font-semibold text-danger">Немає зв&apos;язку</span>
+                        </>
+                    ) : isLive ? (
+                        <>
+                            <Dot tone="ok" />
+                            <span className="sr-only">Наживо</span>
+                        </>
+                    ) : (
+                        <>
+                            <Dot tone="idle" />
+                            {/* Below 1280 px the time stands alone beside the grey
+                                dot: the line's room is the person's name's. */}
+                            <span className="text-ink-subtle">
+                                <span className="hidden xl:inline">Оновлено </span>
+                                {updatedAt
+                                    ? new Date(updatedAt).toLocaleTimeString('uk-UA', {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                      })
+                                    : '—'}
+                            </span>
+                        </>
+                    )}
+                </span>
+            </div>
+
+            <div className={STRIP_ROW}>
+                <div className="flex min-w-0 flex-1 items-center">{strip}</div>
+                {/* Who may take this table («О-4»), when a foreman has
+                    narrowed it: a fact about the bench, legible to whoever
+                    walks up to it. An open table says nothing — a notice on
+                    every table in the hall is a notice nobody reads. */}
+                {view.allowed_posts_labels.length > 0 && !badge.release && (
+                    <p className="max-w-[45%] shrink-0 truncate text-ink-muted">
                         {`Стіл для: ${view.allowed_posts_labels.join(', ')}`}
                     </p>
                 )}
             </div>
-
-            <div className="flex min-w-0 flex-1 items-center gap-4">
-                {bound ? (
-                    <>
-                        <Avatar name={bound.full_name} size="lg" />
-                        <div className="min-w-0">
-                            <p className="truncate text-3xl font-semibold text-ink">
-                                {bound.full_name}
-                            </p>
-                            {bound.post_label && (
-                                <p className="truncate text-lg text-ink-muted">
-                                    {bound.post_label}
-                                </p>
-                            )}
-                            {/* «У-5»: the seated person's norm, counted down —
-                                read from the aisle, so one line, no money. */}
-                            {view.norm_clock && (
-                                <p className="truncate text-lg font-semibold tnum text-ink">
-                                    {clockLines(view.norm_clock, false).main}
-                                </p>
-                            )}
-                        </div>
-                    </>
-                ) : (
-                    <div className="flex min-w-0 flex-col gap-3">
-                        <p className="text-2xl font-semibold text-warning">
-                            Стіл вільний — відскануйте свій бейдж або QR стола телефоном
-                        </p>
-                        {/* «И-6d»: whom today's plan puts here, before anybody
-                            sits — the name a stranger reads before he scans. */}
-                        {view.plan && <PlanLine plan={view.plan} photos={false} size="wall" />}
-                    </div>
-                )}
-            </div>
-
-            {bound && (
-                <Button size="lg" onClick={() => setCabinetFor(bound.worker_id)}>
-                    Мій кабінет
-                </Button>
-            )}
-
-            {/* «КЯ-7»: the first of the two steps; the holder's badge is
-                the second, so a passer-by's tap frees nothing. */}
-            {bound && (
-                <Button variant="secondary" size="lg" onClick={badge.askRelease}>
-                    Звільнити стіл
-                </Button>
-            )}
-
-            <Button variant="secondary" size="lg" onClick={() => setLoginOpen(true)}>
-                Увійти паролем
-            </Button>
-
-            <ConnectionBadge isLive={isLive} isError={isError} updatedAt={updatedAt} />
-
-            {/* Which machine this table prints on, and — when it will not
-                print — which cable to check. Only an assembly table has one;
-                the server sends nothing for a table that mints nothing, so a
-                welder is not shown a printer he has no button for. */}
-            {view.printer && (
-                <p
-                    className={`basis-full text-lg ${view.printer.state === 'ok' ? 'text-ink-muted' : 'font-semibold text-warning'}`}
-                >
-                    {printerLine(view.printer)}
-                </p>
-            )}
-
-            {badge.release && (
-                <div
-                    role="status"
-                    className="flex basis-full flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl bg-warning/10 px-4 py-3"
-                >
-                    <div className="min-w-0 flex-1">
-                        <p className="text-2xl font-semibold text-warning">{badge.release.text}</p>
-                        <p className="text-lg text-ink-muted">
-                            Без бейджа: «Звільнити стіл» на телефоні або в панелі
-                        </p>
-                    </div>
-                    <Button variant="secondary" size="lg" onClick={badge.cancelRelease}>
-                        Не звільняти
-                    </Button>
-                </div>
-            )}
-
-            {badge.notice && (
-                <p role="alert" className="basis-full text-lg font-semibold text-danger">
-                    {badge.notice}
-                </p>
-            )}
 
             {cabinetOpen && (
                 <StationCabinet
@@ -188,6 +315,31 @@ export default function StationHeader({
                     onDisplace={badge.displace}
                 />
             )}
+
+            <Modal
+                isOpen={qrOpen}
+                onClose={() => setQrOpen(false)}
+                title={`Вхід за стіл «${view.workplace.label_uk}»`}
+                size="md"
+                footer={
+                    <div className="flex flex-wrap justify-end gap-3">
+                        <StationButton size="header" onClick={openPassword}>
+                            Увійти паролем
+                        </StationButton>
+                        <StationButton size="header" onClick={() => setQrOpen(false)}>
+                            Закрити
+                        </StationButton>
+                    </div>
+                }
+            >
+                {loginQr ? (
+                    <StationLoginQrCard qr={loginQr} />
+                ) : (
+                    <p className="text-st-body text-ink-muted">
+                        Код входу з телефону ще не надійшов. Увійдіть паролем.
+                    </p>
+                )}
+            </Modal>
 
             <StationLoginModal
                 isOpen={loginOpen}

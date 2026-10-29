@@ -3,11 +3,13 @@
     <head>
         <meta charset="UTF-8" />
 
-        <!-- Зум навмисно НЕ забороняємо.
-       Раніше стояло maximum-scale=1.0 + user-scalable=no: це відрізало
-       можливість збільшити екран усім, хто погано бачить, — а на заводі
-       таких людей вистачає. Випадковий зум на планшеті-кіоску глушиться
-       точково (touch-action у стилях кіоску), а не для всього сайту. -->
+        <!-- Zoom stays open here, for every page a person reads on their own
+             device: the phone at /, the worker's /w, the office. Only the two
+             fixed kiosk screens, /tablet and /station*, lock it, and they do
+             it themselves at runtime (src/TabletApp/kioskViewport.ts adds
+             maximum-scale=1, user-scalable=no and html.kiosk, and restores
+             this tag on leave): a fixed physical screen whose content is
+             already sized to it needs no user zoom («СК-17»). -->
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 
         <!-- PWA: Основні налаштування -->

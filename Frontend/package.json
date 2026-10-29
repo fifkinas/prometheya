@@ -15,6 +15,7 @@
         "test:watch": "vitest",
         "test:coverage": "vitest run --coverage",
         "e2e": "playwright test -c e2e",
+        "e2e:fit": "playwright test -c e2e/fit.config.ts",
         "audit:lighthouse": "node scripts/audit-lighthouse.mjs",
         "format": "prettier --write .",
         "format:check": "prettier --check ."

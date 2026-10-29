@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
-import { KIOSK_VIEWPORT, applyKioskViewport, requestZoomReset } from './kioskViewport';
+import { KIOSK_CLASS, KIOSK_VIEWPORT, applyKioskViewport } from './kioskViewport';
 
-const INDEX_HTML_VIEWPORT = 'width=device-width, initial-scale=1.0';
+const INDEX_HTML_VIEWPORT = 'width=device-width, initial-scale=1.0, viewport-fit=cover';
 
 function meta() {
     return document.querySelector('meta[name="viewport"]')!;
@@ -10,27 +10,33 @@ function meta() {
 
 beforeEach(() => {
     document.head.innerHTML = `<meta name="viewport" content="${INDEX_HTML_VIEWPORT}">`;
+    document.documentElement.classList.remove(KIOSK_CLASS);
 });
 
-afterEach(() => {
-    vi.useRealTimers();
-});
-
-describe('the kiosk no longer locks zoom', () => {
-    it('sets no maximum-scale and no user-scalable=no', () => {
-        // This is the whole point: Lighthouse held /tablet at 89 on
-        // accessibility, and WCAG 1.4.4 exists for the people standing at a
-        // wall-mounted tablet who cannot move closer to read it.
+describe('the kiosk locks zoom on its own screens only («СК-17»)', () => {
+    it('sets maximum-scale=1 and user-scalable=no', () => {
+        // A fixed screen sized to its content: a pinch only pushed «Брак» off
+        // the glass and left the shared screen zoomed for the next worker.
         applyKioskViewport();
 
         const content = meta().getAttribute('content')!;
-        expect(content).not.toMatch(/user-scalable\s*=\s*no/);
-        expect(content).not.toMatch(/maximum-scale/);
+        expect(content).toMatch(/maximum-scale=1/);
+        expect(content).toMatch(/user-scalable=no/);
+        expect(content).toBe(KIOSK_VIEWPORT);
     });
 
     it('still claims the full width and the notch area', () => {
         applyKioskViewport();
-        expect(meta().getAttribute('content')).toBe(KIOSK_VIEWPORT);
+        expect(meta().getAttribute('content')).toMatch(/width=device-width/);
+        expect(meta().getAttribute('content')).toMatch(/viewport-fit=cover/);
+    });
+
+    it('puts the kiosk class on <html> and takes it off on teardown', () => {
+        const teardown = applyKioskViewport();
+        expect(document.documentElement).toHaveClass(KIOSK_CLASS);
+
+        teardown();
+        expect(document.documentElement).not.toHaveClass(KIOSK_CLASS);
     });
 
     it('adds the PWA meta tags and removes them on teardown', () => {
@@ -41,79 +47,15 @@ describe('the kiosk no longer locks zoom', () => {
         expect(document.querySelector('meta[name="apple-mobile-web-app-capable"]')).toBeNull();
     });
 
-    it('restores exactly what index.html had, not its own default', () => {
-        // Leaving the kiosk must not carry kiosk viewport rules onto the phone
-        // cabinet or the director's screen.
+    it('restores exactly what index.html had, so the phone and the office keep zoom', () => {
         const teardown = applyKioskViewport();
         teardown();
         expect(meta().getAttribute('content')).toBe(INDEX_HTML_VIEWPORT);
-    });
-});
-
-describe('requestZoomReset', () => {
-    it('clamps to 1x so the browser drops the current scale', () => {
-        vi.useFakeTimers();
-        applyKioskViewport();
-
-        requestZoomReset();
-        expect(meta().getAttribute('content')).toMatch(/maximum-scale=1/);
+        expect(meta().getAttribute('content')).not.toMatch(/user-scalable/);
     });
 
-    it('always takes the clamp back off', () => {
-        // The failure this must never produce is a tablet left permanently
-        // clamped -- that is the exact accessibility problem being removed.
-        vi.useFakeTimers();
-        applyKioskViewport();
-
-        requestZoomReset();
-        vi.advanceTimersByTime(400);
-
-        expect(meta().getAttribute('content')).toBe(KIOSK_VIEWPORT);
-    });
-
-    it('restores even when no animation frame is ever served', () => {
-        // A backgrounded tab gets no frames, so the timer is the one that has to
-        // finish the job.
-        vi.useFakeTimers();
-        const rAF = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(() => 0);
-        applyKioskViewport();
-
-        requestZoomReset();
-        expect(meta().getAttribute('content')).toMatch(/maximum-scale=1/);
-
-        vi.advanceTimersByTime(300);
-        expect(meta().getAttribute('content')).toBe(KIOSK_VIEWPORT);
-
-        rAF.mockRestore();
-    });
-
-    it('restores only once, whichever path runs first', () => {
-        vi.useFakeTimers();
-        applyKioskViewport();
-
-        requestZoomReset();
-        vi.advanceTimersByTime(1000);
-        // A second restore must not re-apply a stale value over a later change.
-        meta().setAttribute('content', 'width=device-width, initial-scale=2');
-        vi.advanceTimersByTime(1000);
-
-        expect(meta().getAttribute('content')).toBe('width=device-width, initial-scale=2');
-    });
-
-    it('leaves an already-clamped viewport alone', () => {
-        // Something else is managing the scale; restoring a value we did not set
-        // is how you strand a device in the wrong state.
-        meta().setAttribute('content', 'width=device-width, maximum-scale=1, user-scalable=no');
-
-        requestZoomReset();
-
-        expect(meta().getAttribute('content')).toBe(
-            'width=device-width, maximum-scale=1, user-scalable=no',
-        );
-    });
-
-    it('does nothing when there is no viewport tag at all', () => {
+    it('does nothing to the viewport when there is no tag at all', () => {
         document.head.innerHTML = '';
-        expect(() => requestZoomReset()).not.toThrow();
+        expect(() => applyKioskViewport()()).not.toThrow();
     });
 });

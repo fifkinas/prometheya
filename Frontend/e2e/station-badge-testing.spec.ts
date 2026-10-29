@@ -10,7 +10,7 @@ import type { SeedState } from './stack.ts';
  * a verdict by touch.
  */
 
-const FREE_TABLE = 'Стіл вільний — відскануйте свій бейдж або QR стола телефоном';
+const FREE_TABLE = 'Стіл вільний';
 const BADGE_REFUSED = 'Бейдж не діє. Новий видає бригадир або відділ кадрів.';
 const UNATTRIBUTED =
     'Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном.';
@@ -94,6 +94,6 @@ test('the «ВТК» bench takes a slow scan with a warning and a verdict by tou
 
     const done = page
         .getByText('Готово на цьому столі сьогодні', { exact: true })
-        .locator('xpath=../..');
+        .locator('xpath=..');
     await expect(done).toHaveText(/сьогодні\s*1$/);
 });

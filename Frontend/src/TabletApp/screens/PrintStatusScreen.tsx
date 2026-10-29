@@ -10,10 +10,10 @@ interface PrintStatusScreenProps {
 export default function PrintStatusScreen({ step, statusMessage }: PrintStatusScreenProps) {
     if (step === 'PRINTING') {
         return (
-            <div className="flex w-full max-w-[800px] flex-col items-center px-5 py-10">
+            <div className="flex w-full max-w-[1200px] flex-col items-center">
                 <div
                     aria-live="polite"
-                    className="animate-pulse text-center text-4xl sm:text-6xl font-semibold text-accent-text"
+                    className="animate-pulse text-center text-st-battery font-semibold text-accent-text"
                 >
                     {statusMessage || 'Друкуємо…'}
                 </div>
@@ -22,10 +22,10 @@ export default function PrintStatusScreen({ step, statusMessage }: PrintStatusSc
     }
 
     return (
-        <div className="flex w-full max-w-[800px] flex-col items-center px-5 py-10">
+        <div className="flex w-full max-w-[1200px] flex-col items-center">
             <div
                 aria-live="assertive"
-                className={`text-center text-4xl sm:text-6xl font-semibold ${
+                className={`text-center text-st-battery font-semibold ${
                     statusMessage === 'Готово!' ? 'text-success' : 'text-danger'
                 }`}
             >

@@ -141,6 +141,17 @@ clamp, the tablet stays at whatever zoom the worker chose — the accessible
 default. The enhancement may fail; the accessible behaviour does not depend on
 it. `kioskViewport.test.ts` covers the invariant that a lock can never persist.
 
+**Reversed by «СК-17» (29.10.2026, the owner).** The station monitor and the
+tablet now lock zoom again, on those two routes only: both are fixed physical
+screens whose content is sized to the screen through the `--text-st-*` clamps,
+and a pinch there only pushed the action buttons off the glass. The lock is
+three layers — the viewport meta, `touch-action: none` on `html.kiosk`, and
+`overscroll-behavior: none` — and `kioskViewport.ts` restores `index.html`'s
+tag on leave, so `/`, `/w` and the office keep zoom. The Lighthouse number for
+`/tablet` drops back accordingly; that is the accepted cost. The best-effort
+zoom reset described above is gone with it. See `docs/stations.md` «One
+screen».
+
 ## Not covered by this audit
 
 Lighthouse is not a substitute for the passes that still need a person: a

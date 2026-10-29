@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Lock } from 'lucide-react';
 
 import { Button, Card, Input } from '@/components/ui';
 
@@ -18,7 +17,8 @@ interface KioskUnlockScreenProps {
  *
  * Entered once per tablet, by the owner — a worker never sees it, so it is
  * deliberately quiet rather than kiosk-sized: nothing here should read as an
- * instruction to the person standing in front of the wall.
+ * instruction to the person standing in front of the wall. Since «СК-17» it
+ * carries no padlock picture either: the heading says the state.
  */
 export default function KioskUnlockScreen({ onUnlock }: KioskUnlockScreenProps) {
     const [password, setPassword] = useState<string>('');
@@ -47,12 +47,6 @@ export default function KioskUnlockScreen({ onUnlock }: KioskUnlockScreenProps) 
     return (
         <div className="w-full max-w-[440px] animate-rise">
             <Card padding="lg">
-                <div className="mb-5 flex justify-center">
-                    <span className="flex h-16 w-16 items-center justify-center rounded-full bg-surface-raised text-accent-text">
-                        <Lock size={28} aria-hidden="true" />
-                    </span>
-                </div>
-
                 <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-ink">
                     Планшет заблоковано
                 </h1>

@@ -1,14 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import type { ScanEvent, ScanResult } from '@/api/production.api';
-import { Card } from '@/components/ui';
 import { plural } from '@/lib/plural';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import BatteryPreview from './BatteryPreview';
+import ScanTile from './ScanTile';
 import { useScanFlash, type ScanFlashCue } from './scanFlashCue';
 import { playScanSound } from './scanSound';
 import { noEnterScanText } from './stationErrors';
-import { FEEDBACK_SERIAL, TONE_TEXT, type FeedbackTone } from './stationStyles';
+import { STATION_SCROLL, TONE_TEXT, type FeedbackTone } from './stationStyles';
 import type { ScannerNotice } from './useWedgeScanner';
 
 /**
@@ -133,11 +133,27 @@ function cueOf(feedback: StationFeedback): ScanFlashCue {
     }
 }
 
+/** One of the day's figures under the scan view: small, tabular, never a card. */
+export interface StationCounter {
+    label: string;
+    value: number;
+}
+
 interface LastScanFeedbackProps {
     feedback: StationFeedback | null;
     lastScan: ScanEvent | null;
     /** The scanner's own word about the last burst («СК-6»). */
     notice?: ScannerNotice | null | undefined;
+    /** The day's figures for this table, drawn small under the tile. */
+    counters?: readonly StationCounter[] | undefined;
+    /** Drawn in the tile's place — the testing bench's pack under test. */
+    lead?: ReactNode;
+    /**
+     * Drawn instead of the whole scan view while nothing has happened in this
+     * session — the free table's login code («СК-17»). The first scan, burst
+     * or pack under test replaces it.
+     */
+    idle?: ReactNode;
 }
 
 function shortText(length: number): string {
@@ -145,38 +161,53 @@ function shortText(length: number): string {
     return `Код закороткий: ${length} ${word}, не 10 — відскануйте етикетку ще раз`;
 }
 
+/** What a red strip says when the scan just read is not the answer on the tile. */
+function refusalOf(feedback: StationFeedback | null, notice: ScannerNotice | null) {
+    if (notice?.kind === 'short') return { text: shortText(notice.length), read: null };
+    if (notice?.kind === 'no-enter') return { text: noEnterScanText(notice.text), read: null };
+    if (feedback?.kind === 'refusal') {
+        return { text: feedback.message, read: { serial: feedback.serial, at: feedback.at } };
+    }
+    return null;
+}
+
+const STRIP = 'rounded-md px-[2vmin] py-[1vmin] text-st-body font-semibold';
+const STRIP_WARNING = `${STRIP} bg-warning/10 text-warning`;
+const STRIP_DANGER = `${STRIP} bg-danger/10 text-danger`;
+
 /**
- * The answer to the last scan: serial, article, verdict, time.
+ * The answer to the last scan: the tile, the strips under it, the day's
+ * figures, and the article's picture beside them.
  *
- * The colour goes on the figure and never on a filled tile. A tile that turns
- * green and red is a traffic light, and the one thing it cannot do is hold the
- * serial large enough to be compared with a label. The colour holds for a
- * second and the figure returns to ink; the sentence under it keeps its tone
- * until the next scan replaces it.
+ * Since «СК-17» (29.10.2026, the owner: one screen, the battery in colour)
+ * the answer is a tile (`ScanTile`): the article on its own colour, the
+ * serial under it the largest figure on the screen. The serial still takes
+ * the answer's tone for a second and returns to ink; the sentence under it
+ * keeps its tone until the next scan. A refusal — the server's, a short burst,
+ * a burst without Enter — is a red strip above the tile, and the tile under
+ * it is the scan before, dimmed: the last good pack stays on screen, and
+ * nobody can take it for the answer to the scan just read. The verdict
+ * strips (a defect written, another article than before, the warehouse, the
+ * first pack of a run, a slow scanner) stand under the tile in a box of their
+ * own that scrolls, so the page never does.
  *
  * Since «У-4» (02.10.2026) an accepted scan also draws the article it was —
  * the model, else the photo — with «Перевірте: той самий виріб?»: a run is one
- * article, so the picture after pack N is the reference for pack N + 1. When
- * the article differs from the scan before, a band says which two, and it
- * stays until the next scan. Since «У-4c» (24.10.2026, the owner's «b» on
- * «В-38»: a bigger model in place, no separate window) the model fills the
- * card's width and the serial and the phrase sit under it.
+ * article, so the picture after pack N is the reference for pack N + 1. Since
+ * «СК-17» it sits beside the tile, at most two fifths of the width, contained
+ * in the column's height rather than setting it.
  *
- * Since «СК-6» (05.10.2026) the scanner has a word of its own here. A burst
- * of two to five characters is a scanner that lost part of a label, and the
- * band that says so stands first, because the serial under it is the scan
- * before; a burst with a pause over 120 ms is accepted and named slow under
- * the server's sentence, because the pack went through and the cable or the
- * hub is what needs a look. Since «СК-12» (28.10.2026) a burst of a label's
- * length that never got its Enter stands first the same way: the scanner beeped,
- * nothing was sent, and before this the screen did not change at all. Each
- * stays until the next scan.
+ * Since «СК-6» (05.10.2026) the scanner has a word of its own here, and since
+ * «СК-12» (28.10.2026) a burst of a label's length that never got its Enter
+ * stands first the same way: the scanner beeped, nothing was sent. Each stays
+ * until the next scan.
  *
  * Since «СК-1» (05.10.2026) every answer is also heard: the accepting tone on
  * a recorded scan — credited or not, the pack went through — and the refusing
- * one on a refusal, a short burst and a burst without Enter, so a person whose eyes are on the
- * pack knows without turning to the screen. A slow burst plays nothing of its
- * own: it arrives with the scan's answer, which already has its tone.
+ * one on a refusal, a short burst and a burst without Enter, so a person whose
+ * eyes are on the pack knows without turning to the screen. A slow burst plays
+ * nothing of its own: it arrives with the scan's answer, which already has its
+ * tone.
  *
  * Since «СК-14» (28.10.2026) every answer and every refusing burst is also
  * seen from the side: the card hands what it was given to the station's
@@ -189,9 +220,23 @@ export default function LastScanFeedback({
     feedback,
     lastScan,
     notice = null,
+    counters = [],
+    lead,
+    idle,
 }: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
     const flash = useScanFlash();
+    // The last answer that recorded something, kept across a refusal so the
+    // tile under the red strip is the pack before it. Adjusted while
+    // rendering, React's own pattern for state that follows a prop.
+    const [seen, setSeen] = useState<StationFeedback | null>(feedback);
+    const [kept, setKept] = useState<StationFeedback | null>(
+        feedback && feedback.kind !== 'refusal' ? feedback : null,
+    );
+    if (feedback !== seen) {
+        setSeen(feedback);
+        if (feedback && feedback.kind !== 'refusal') setKept(feedback);
+    }
 
     useEffect(() => {
         if (!feedback) return;
@@ -221,72 +266,82 @@ export default function LastScanFeedback({
         }
     }, [notice, flash]);
 
-    const shown = shownOf(feedback, lastScan);
-    const held = feedback !== null && fadedAt !== feedback.at;
+    if (idle && feedback === null && notice === null && !lead) return <>{idle}</>;
+
+    const refusal = refusalOf(feedback, notice);
+    // The tile is the answer itself, or — under a refusal — the pack before it.
+    const tileSource = feedback && feedback.kind !== 'refusal' ? feedback : kept;
+    const shown = shownOf(tileSource, lastScan);
+    const held = refusal === null && feedback !== null && fadedAt !== feedback.at;
     const accepted = feedback?.kind === 'result' ? feedback : null;
-    const card = accepted?.result.battery ?? null;
+    const pictured = tileSource?.kind === 'result' ? tileSource : null;
+    const card = pictured?.result.battery ?? null;
     const defect = feedback?.kind === 'defect' ? feedback.result : null;
+    const tileColor =
+        tileSource && tileSource.kind !== 'refusal' ? tileSource.result.battery?.color : null;
 
     return (
-        <Card padding="lg" className="flex flex-col gap-3">
-            <section role="status" aria-atomic="true" className="flex flex-col gap-3">
-                <span className="overline">Останнє сканування</span>
-                {notice?.kind === 'short' && (
-                    <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
-                        {shortText(notice.length)}
-                    </p>
-                )}
-                {notice?.kind === 'no-enter' && (
-                    <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
-                        {noEnterScanText(notice.text)}
-                    </p>
-                )}
-                {shown ? (
-                    <>
-                        <span
-                            className={`${FEEDBACK_SERIAL} ${held ? TONE_TEXT[shown.tone] : TONE_TEXT.idle}`}
-                        >
-                            {shown.serial}
-                        </span>
-                        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-2xl">
-                            {shown.article && (
-                                <span className="font-semibold text-ink">{shown.article}</span>
+        <div
+            className={`grid h-full min-h-0 gap-[2vmin] ${
+                card
+                    ? 'grid-cols-[minmax(0,3fr)_minmax(0,2fr)] portrait:grid-cols-1 portrait:grid-rows-[auto_minmax(0,1fr)]'
+                    : 'grid-cols-1'
+            }`}
+        >
+            <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin]">
+                <section
+                    role="status"
+                    aria-atomic="true"
+                    className="flex min-h-0 flex-1 flex-col gap-[1.2vmin]"
+                >
+                    <span className="overline">Останнє сканування</span>
+                    {refusal && (
+                        <div className="shrink-0 rounded-md bg-danger-solid px-[2vmin] py-[1.2vmin] text-white">
+                            <p className="text-st-header font-semibold">{refusal.text}</p>
+                            {refusal.read && (
+                                <p className="text-st-body">
+                                    {'Прочитано: '}
+                                    <span className="font-semibold tnum">
+                                        {refusal.read.serial}
+                                    </span>
+                                    <span className="tnum">{` · ${timeOf(refusal.read.at)}`}</span>
+                                </p>
                             )}
-                            {shown.verdict && (
-                                <span className="text-ink-muted">{shown.verdict}</span>
-                            )}
-                            {shown.time &&
-                                (shown.dateTime ? (
-                                    <time
-                                        dateTime={shown.dateTime}
-                                        className="tnum text-ink-subtle"
-                                    >
-                                        {shown.time}
-                                    </time>
-                                ) : (
-                                    <span className="tnum text-ink-subtle">{shown.time}</span>
-                                ))}
                         </div>
-                        {shown.message && (
-                            <p className={`text-2xl font-semibold ${TONE_TEXT[shown.tone]}`}>
-                                {shown.message}
-                            </p>
-                        )}
+                    )}
+                    {lead ??
+                        (shown ? (
+                            <ScanTile
+                                article={shown.article}
+                                color={tileColor}
+                                serial={shown.serial}
+                                serialTone={held ? TONE_TEXT[shown.tone] : TONE_TEXT.idle}
+                                verdict={shown.verdict}
+                                time={shown.time}
+                                dateTime={shown.dateTime}
+                                message={shown.message}
+                                messageTone={TONE_TEXT[shown.tone]}
+                                dimmed={refusal !== null}
+                            />
+                        ) : (
+                            !refusal && (
+                                <p className="shrink-0 rounded-lg border border-line bg-surface px-[2.5vmin] py-[3vmin] text-st-header text-ink-muted">
+                                    Відскануйте етикетку виробу. Номер з'явиться тут.
+                                </p>
+                            )
+                        ))}
+                    <div className={`flex flex-col gap-[1vmin] ${STATION_SCROLL}`}>
                         {/* «КЯ-1»: the server's own sentence, «Брак записано: …»,
                             and the warning after it when nobody holds the
                             table. */}
-                        {defect && (
-                            <p className="rounded-2xl bg-danger/10 px-4 py-3 text-xl font-semibold text-danger">
-                                {defect.message}
-                            </p>
-                        )}
+                        {defect && <p className={STRIP_DANGER}>{defect.message}</p>}
                         {notice?.kind === 'slow' && (
-                            <p className="rounded-2xl bg-warning/10 px-4 py-3 text-xl font-semibold text-warning">
+                            <p className={STRIP_WARNING}>
                                 Сканер повільний — перевірте кабель або USB-хаб
                             </p>
                         )}
                         {accepted?.changedFrom && (
-                            <p className="rounded-2xl bg-warning/10 px-4 py-3 text-xl font-semibold text-warning">
+                            <p className={STRIP_WARNING}>
                                 {`Інший виріб, ніж попередній: було ${accepted.changedFrom}, зараз ${accepted.result.unit.battery_name}`}
                             </p>
                         )}
@@ -294,46 +349,58 @@ export default function LastScanFeedback({
                             is the warehouse book being wrong, said where
                             somebody can go and look. */}
                         {accepted && accepted.result.stock_shortage.length > 0 && (
-                            <div className="rounded-2xl bg-warning/10 px-4 py-3 text-lg text-warning">
-                                <p className="font-semibold">Склад не віддав усього:</p>
+                            <div className={STRIP_WARNING}>
+                                <p>Склад не віддав усього:</p>
                                 {accepted.result.stock_shortage.map((line) => (
-                                    <p key={line}>{line}</p>
+                                    <p key={line} className="font-normal">
+                                        {line}
+                                    </p>
                                 ))}
                             </div>
                         )}
                         {accepted?.firstOfRun && (
-                            <p className="rounded-2xl bg-accent/10 px-4 py-3 text-xl font-semibold text-ink">
+                            <p className={`${STRIP} bg-accent/10 text-ink`}>
                                 Перший виріб партії: звірте з моделлю
                             </p>
                         )}
-                    </>
-                ) : (
-                    <p className="text-2xl text-ink-muted">
-                        Відскануйте етикетку виробу. Номер з'явиться тут.
-                    </p>
+                    </div>
+                </section>
+                {counters.length > 0 && (
+                    <dl className="flex shrink-0 flex-wrap gap-x-[3vmin] gap-y-[0.5vmin] text-st-body">
+                        {counters.map((counter) => (
+                            <div key={counter.label} className="flex items-baseline gap-[1vmin]">
+                                <dt className="text-ink-muted">{counter.label}</dt>
+                                <dd className="font-semibold tnum text-ink">{counter.value}</dd>
+                            </div>
+                        ))}
+                    </dl>
                 )}
-            </section>
+            </div>
 
-            {accepted && card && (
-                <div className="flex flex-col gap-3">
-                    <div className="w-full min-w-0" data-testid="scan-preview">
+            {pictured && card && (
+                <div
+                    className={`flex min-h-0 min-w-0 flex-col gap-[1vmin] transition-opacity ${refusal ? 'opacity-40' : ''}`}
+                >
+                    <div className="min-h-0 w-full min-w-0 flex-1" data-testid="scan-preview">
                         <BatteryPreview
                             batteryId={card.id}
                             name={card.name}
                             media={card.media}
-                            wide
+                            fill
                         />
                     </div>
-                    <div className="flex flex-col gap-2 text-xl">
-                        <p className="text-ink">
-                            {accepted.result.event.stage === 'assembled'
-                                ? `Присвоєно № ${accepted.result.unit.serial}`
-                                : `№ ${accepted.result.unit.serial} — ${eventStageLabel(accepted.result.event.stage)}`}
-                        </p>
-                        <p className="font-semibold text-ink">Перевірте: той самий виріб?</p>
-                    </div>
+                    {!refusal && (
+                        <div className="flex shrink-0 flex-col gap-[0.5vmin] text-st-body">
+                            <p className="text-ink">
+                                {pictured.result.event.stage === 'assembled'
+                                    ? `Присвоєно № ${pictured.result.unit.serial}`
+                                    : `№ ${pictured.result.unit.serial} — ${eventStageLabel(pictured.result.event.stage)}`}
+                            </p>
+                            <p className="font-semibold text-ink">Перевірте: той самий виріб?</p>
+                        </div>
+                    )}
                 </div>
             )}
-        </Card>
+        </div>
     );
 }

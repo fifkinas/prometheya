@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { productionApi, type CreateUnitsResult, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Card, StatCard, TabPanel, Tabs } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
@@ -20,7 +19,10 @@ import {
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
-import { VERDICT_DEFECT } from './stationStyles';
+import { StationButton } from './StationButton';
+import { useFreeTableTile } from './stationLogin';
+import { LoginQrTile } from './StationLoginQrCard';
+import { STATION_ACTIONS, STATION_SCROLL, STATION_WORK_MAIN } from './stationStyles';
 import { useFloorDefect } from './useFloorDefect';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -32,11 +34,12 @@ interface ReprintState {
 /** Which list the assembler picks the run from («У-4»). */
 type PickTab = 'orders' | 'battery';
 
-const PICK_TABS: Record<PickTab, { id: string; label: string }> = {
-    orders: { id: 'pick-orders', label: 'За замовленням' },
-    battery: { id: 'pick-battery', label: 'За виробом' },
-};
-const PICK_ORDER: readonly PickTab[] = ['orders', 'battery'];
+/**
+ * What the work area shows («СК-17»): the last scan, one of the two pick
+ * lists with the confirmation card, or the run just printed with its
+ * reprints. One at a time — the screen is one screen.
+ */
+type AssemblyPane = 'scan' | PickTab | 'batch';
 
 interface AssemblyStationProps {
     code: string;
@@ -80,11 +83,23 @@ interface AssemblyStationProps {
  * is the picker of before, offered beside it until the foreman switches the
  * plant to «лише за замовленням». Either way the pick opens the confirmation
  * card, and nothing prints until its rows are ticked.
+ *
+ * Since «СК-17» (29.10.2026) the bench is one screen. The work area shows one
+ * pane at a time, and the actions row under it switches them:
+ * «За замовленням», «За виробом» and, once a run is printed, «Передрукувати»
+ * are toggles — pressed, the pane is theirs; pressed again, the last scan
+ * comes back. A scan always brings the last scan back by itself, and a printed run
+ * opens its own list. The confirmation card's print button stands in the same
+ * row, beside «Брак». A free table opens on its login code; an occupied one
+ * on the pick, where the day starts.
  */
 export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const queryClient = useQueryClient();
-    /** The tab the assembler chose; null until he taps one, and then the data decides. */
-    const [tab, setTab] = useState<PickTab | null>(null);
+    /** The pane the assembler chose; null until he taps one, and then the table decides. */
+    const [chosenPane, setPane] = useState<AssemblyPane | null>(null);
+    /** Where the confirmation card puts its print button: the actions row. */
+    const [printSlot, setPrintSlot] = useState<HTMLSpanElement | null>(null);
+    const freeTile = useFreeTableTile(view.binding !== null);
     /** «За виробом»: null is the plant's current battery, '' is «nothing picked». */
     const [batteryPick, setBatteryPick] = useState<string | null>(null);
     const [orderPick, setOrderPick] = useState<{ orderId: number; batteryId: number } | null>(null);
@@ -121,11 +136,15 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     const current = view.current_battery;
     const mode = orders.data?.mode ?? 'both';
     const placed = orders.data?.orders ?? [];
-    const activeTab: PickTab =
-        mode === 'order' ? 'orders' : (tab ?? (placed.length > 0 ? 'orders' : 'battery'));
+    const defaultPick: PickTab = mode === 'order' || placed.length > 0 ? 'orders' : 'battery';
+    let pane: AssemblyPane = chosenPane ?? (freeTile ? 'scan' : defaultPick);
+    // «лише за замовленням» has no «За виробом»; a run that is gone has no list.
+    if (pane === 'battery' && mode === 'order') pane = 'orders';
+    if (pane === 'batch' && !batch) pane = 'scan';
+    const pickTab: PickTab = pane === 'orders' || pane === 'battery' ? pane : defaultPick;
 
     let subject: RunSubject | null = null;
-    if (activeTab === 'orders') {
+    if (pickTab === 'orders') {
         const order = orderPick ? placed.find((o) => o.id === orderPick.orderId) : undefined;
         const item = order?.items.find((i) => i.battery_id === orderPick?.batteryId);
         if (order && item) subject = subjectOfOrderItem(order, item);
@@ -219,6 +238,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 return;
             }
             lastSent.current += 1;
+            setPane('scan');
             scan.mutate({ serial, seq: lastSent.current });
         },
     });
@@ -242,6 +262,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             setNote(result.detail);
             firstPending.current = new Set(result.units.map(({ serial }) => serial));
             setRunCount((n) => n + 1);
+            setPane('batch');
         },
         onSettled: () => {
             invalidateStation();
@@ -259,7 +280,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     };
     const dismiss = () => {
         create.reset();
-        if (activeTab === 'orders') setOrderPick(null);
+        if (pickTab === 'orders') setOrderPick(null);
         else setBatteryPick('');
     };
 
@@ -293,68 +314,58 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     });
 
     const pickHint =
-        activeTab === 'orders'
+        pickTab === 'orders'
             ? 'Виберіть позицію замовлення — тут відкриється картка з моделлю.'
             : 'Виберіть батарею зі списку — тут відкриється картка з моделлю.';
 
+    /** A toggle in the actions row: pressed shows its view, pressed again goes back to the scan. */
+    const toggle = (target: AssemblyPane) => setPane(pane === target ? 'scan' : target);
+
     return (
-        <div className="flex flex-col gap-4">
-            {/* The scan half. Since «П-1» this is the repeated action at
-                this bench, so it reads the way it does at welding and
-                soldering: the last pack large, the day beside it. */}
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} notice={notice} />
-                <div className="flex min-w-0 flex-col gap-4">
-                    <StatCard
-                        label={`${eventStageLabel('assembled')} на цьому столі сьогодні`}
-                        value={view.today.assembled}
-                        size="lg"
+        <>
+            <div className={STATION_WORK_MAIN}>
+                {/* The scan half. Since «П-1» this is the repeated action at
+                    this bench, so it reads the way it does at welding and
+                    soldering. Mounted under the other views too, only out of
+                    sight: the tone and the flash of an answer are its
+                    effects, and a card mounted afresh on every return would
+                    play the last answer again. */}
+                <div className={pane === 'scan' ? 'h-full min-h-0' : 'hidden'}>
+                    <LastScanFeedback
+                        feedback={feedback}
+                        lastScan={view.last_scan}
+                        notice={notice}
+                        counters={[
+                            {
+                                label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
+                                value: view.today.assembled,
+                            },
+                            { label: 'Надруковано етикеток сьогодні', value: view.today.printed },
+                        ]}
+                        idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
                     />
-                    <StatCard label="Надруковано етикеток сьогодні" value={view.today.printed} />
-                    {/* «КЯ-1»: a bad pack picked up here is put aside here, with
-                        the same weight as the testing bench's «Брак». */}
-                    <button type="button" className={VERDICT_DEFECT} onClick={defect.open}>
-                        Брак
-                    </button>
-                    {defect.dialog}
                 </div>
-            </div>
 
-            <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                <div className="flex min-w-0 flex-col gap-4">
-                    {orders.isPending ? (
-                        <p className="text-lg text-ink-muted">Завантаження замовлень…</p>
-                    ) : (
-                        <>
-                            {/* «лише за замовленням» takes the other tab away
-                                altogether: a tab that is there and refuses is
-                                a door painted on a wall. */}
-                            {mode === 'both' && (
-                                <Tabs
-                                    tabs={PICK_ORDER.map((t) => ({
-                                        id: PICK_TABS[t].id,
-                                        label: PICK_TABS[t].label,
-                                    }))}
-                                    active={PICK_TABS[activeTab].id}
-                                    onChange={(id) =>
-                                        setTab(id === PICK_TABS.orders.id ? 'orders' : 'battery')
-                                    }
-                                    size="lg"
-                                    fill
-                                    label="Вибір виробу"
-                                />
-                            )}
-
-                            <TabPanel id={PICK_TABS.orders.id} active={PICK_TABS[activeTab].id}>
-                                {orders.isError ? (
-                                    <p role="alert" className="text-lg font-semibold text-danger">
+                {(pane === 'orders' || pane === 'battery') && (
+                    <div className="grid h-full min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-[2vmin] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,2fr)_minmax(0,3fr)]">
+                        <div className={`flex flex-col gap-[1.5vmin] ${STATION_SCROLL}`}>
+                            {orders.isPending ? (
+                                <p className="text-st-body text-ink-muted">
+                                    Завантаження замовлень…
+                                </p>
+                            ) : pickTab === 'orders' ? (
+                                orders.isError ? (
+                                    <p
+                                        role="alert"
+                                        className="text-st-body font-semibold text-danger"
+                                    >
                                         {stationErrorText(orders.error)}
                                     </p>
                                 ) : placed.length === 0 ? (
-                                    <p className="text-xl text-ink-muted">
+                                    <p className="text-st-header text-ink-muted">
                                         {mode === 'order'
                                             ? 'Замовлень у роботі немає — зверніться до бригадира.'
-                                            : 'Замовлень у роботі немає. Виберіть виріб на вкладці «За виробом».'}
+                                            : 'Замовлень у роботі немає. Виберіть виріб: «За виробом» унизу.'}
                                     </p>
                                 ) : (
                                     <OrderPicker
@@ -364,42 +375,38 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                             pickOrderItem(order.id, item.battery_id)
                                         }
                                     />
-                                )}
-                            </TabPanel>
-
-                            <TabPanel id={PICK_TABS.battery.id} active={PICK_TABS[activeTab].id}>
-                                <div className="flex flex-col gap-4">
-                                    <Card padding="lg" className="flex flex-col gap-2">
+                                )
+                            ) : (
+                                <>
+                                    <div className="flex flex-col gap-[0.5vmin]">
                                         <span className="overline">Поточний виріб</span>
                                         {current ? (
-                                            <>
-                                                <p className="text-3xl font-semibold tracking-tight text-ink">
-                                                    {current.name}
-                                                </p>
+                                            <p className="text-st-header font-semibold text-ink">
+                                                {current.name}
                                                 {current.display_name &&
                                                     current.display_name !== current.name && (
-                                                        <p className="text-lg text-ink-muted">
+                                                        <span className="ml-[1.5vmin] text-st-body font-normal text-ink-muted">
                                                             {current.display_name}
-                                                        </p>
+                                                        </span>
                                                     )}
-                                            </>
+                                            </p>
                                         ) : (
-                                            <p className="text-xl text-warning">
+                                            <p className="text-st-body text-warning">
                                                 Поточний виріб не вибрано. Виберіть батарею зі
                                                 списку або попросіть керівника зміни встановити
                                                 поточну.
                                             </p>
                                         )}
-                                    </Card>
+                                    </div>
 
                                     {batteries.isPending ? (
-                                        <p className="text-lg text-ink-muted">
+                                        <p className="text-st-body text-ink-muted">
                                             Завантаження списку батарей…
                                         </p>
                                     ) : batteries.isError ? (
                                         <p
                                             role="alert"
-                                            className="text-lg font-semibold text-danger"
+                                            className="text-st-body font-semibold text-danger"
                                         >
                                             {stationErrorText(batteries.error)}
                                         </p>
@@ -415,107 +422,153 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                             heading="Батарея"
                                         />
                                     )}
-                                </div>
-                            </TabPanel>
-                        </>
-                    )}
-                </div>
+                                </>
+                            )}
+                        </div>
 
-                <div className="flex min-w-0 flex-col gap-4">
-                    {subject ? (
-                        <RunConfirmCard
-                            key={`${subject.key}#${runCount}`}
-                            subject={subject}
-                            printing={create.isPending}
-                            error={create.isError ? stationErrorText(create.error) : null}
-                            onPrint={(quantity) =>
-                                create.mutate({
-                                    batteryId: subject.batteryId,
-                                    quantity,
-                                    orderId: subject.order?.id ?? null,
-                                })
-                            }
-                            onDismiss={dismiss}
-                            fieldKeyDown={fieldKeyDown}
-                        />
-                    ) : (
-                        <Card padding="lg">
-                            <p className="text-xl text-ink-muted">{pickHint}</p>
-                        </Card>
-                    )}
+                        <div className="min-h-0 min-w-0">
+                            {subject ? (
+                                <RunConfirmCard
+                                    key={`${subject.key}#${runCount}`}
+                                    subject={subject}
+                                    printing={create.isPending}
+                                    error={create.isError ? stationErrorText(create.error) : null}
+                                    onPrint={(quantity) =>
+                                        create.mutate({
+                                            batteryId: subject.batteryId,
+                                            quantity,
+                                            orderId: subject.order?.id ?? null,
+                                        })
+                                    }
+                                    onDismiss={dismiss}
+                                    fieldKeyDown={fieldKeyDown}
+                                    printSlot={printSlot}
+                                />
+                            ) : (
+                                <p className="rounded-lg border border-line bg-surface px-[2.5vmin] py-[3vmin] text-st-header text-ink-muted">
+                                    {pickHint}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                )}
 
-                    {batch && (
-                        <Card padding="lg" className="flex flex-col gap-3">
+                {pane === 'batch' && batch && (
+                    <section
+                        aria-label="Надруковані етикетки"
+                        className="flex h-full min-h-0 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
+                    >
+                        <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-[3vmin] gap-y-[0.5vmin]">
                             <span className="overline">
                                 {`Надіслано на друк: ${batch.printer_label}`}
                             </span>
-                            <p className="text-lg text-ink-muted">{batch.battery.name}</p>
+                            <p className="text-st-body text-ink-muted">{batch.battery.name}</p>
+                        </div>
 
-                            {/* The whole sentence the server built: how many of how
-                                many, what stopped, and what to do about it. */}
-                            {note && (
-                                <p role="status" className="text-lg font-semibold text-warning">
-                                    {note}
-                                </p>
-                            )}
-                            {owed.length > 0 && (
-                                <Button
-                                    variant="secondary"
-                                    size="xl"
-                                    isLoading={finish.isPending}
-                                    onClick={() => finish.mutate(batch.run_id)}
-                                >
-                                    Надрукувати решту
-                                </Button>
-                            )}
+                        {/* The whole sentence the server built: how many of how
+                            many, what stopped, and what to do about it. */}
+                        {note && (
+                            <p
+                                role="status"
+                                className="shrink-0 text-st-body font-semibold text-warning"
+                            >
+                                {note}
+                            </p>
+                        )}
+                        {owed.length > 0 && (
+                            <StationButton
+                                className="shrink-0 self-start"
+                                isLoading={finish.isPending}
+                                onClick={() => finish.mutate(batch.run_id)}
+                            >
+                                Надрукувати решту
+                            </StationButton>
+                        )}
 
-                            <ul className="flex flex-col divide-y divide-line">
-                                {batch.units.map(({ serial }) => {
-                                    const state = reprints[serial];
-                                    const busy = reprint.isPending && reprint.variables === serial;
-                                    const row = unitRow(serial, unitStates.data);
-                                    return (
-                                        <li
-                                            key={serial}
-                                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
-                                        >
-                                            <span className="text-2xl font-semibold tnum text-ink">
-                                                {serial}
+                        <ul className={`flex flex-col divide-y divide-line ${STATION_SCROLL}`}>
+                            {batch.units.map(({ serial }) => {
+                                const state = reprints[serial];
+                                const busy = reprint.isPending && reprint.variables === serial;
+                                const row = unitRow(serial, unitStates.data);
+                                return (
+                                    <li
+                                        key={serial}
+                                        className="flex flex-wrap items-center justify-between gap-x-[3vmin] gap-y-[0.5vmin] py-[1vmin]"
+                                    >
+                                        <span className="text-st-header font-semibold tnum text-ink">
+                                            {serial}
+                                        </span>
+                                        {row.text && (
+                                            <span
+                                                className={`text-st-body ${UNIT_ROW_TONE[row.tone]}`}
+                                            >
+                                                {row.text}
                                             </span>
-                                            {row.text && (
-                                                <span
-                                                    className={`text-lg ${UNIT_ROW_TONE[row.tone]}`}
-                                                >
-                                                    {row.text}
-                                                </span>
-                                            )}
-                                            {row.reprintable && (
-                                                <Button
-                                                    variant="secondary"
-                                                    size="md"
-                                                    aria-label={`Передрукувати ${serial}`}
-                                                    isLoading={busy}
-                                                    onClick={() => reprint.mutate(serial)}
-                                                >
-                                                    Передрукувати
-                                                </Button>
-                                            )}
-                                            {state && (
-                                                <p
-                                                    role={state.ok ? 'status' : 'alert'}
-                                                    className={`basis-full text-base ${state.ok ? 'text-success' : 'font-semibold text-danger'}`}
-                                                >
-                                                    {state.text}
-                                                </p>
-                                            )}
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </Card>
+                                        )}
+                                        {row.reprintable && (
+                                            <StationButton
+                                                size="header"
+                                                aria-label={`Передрукувати ${serial}`}
+                                                isLoading={busy}
+                                                onClick={() => reprint.mutate(serial)}
+                                            >
+                                                Передрукувати
+                                            </StationButton>
+                                        )}
+                                        {state && (
+                                            <p
+                                                role={state.ok ? 'status' : 'alert'}
+                                                className={`basis-full text-st-body ${state.ok ? 'text-success' : 'font-semibold text-danger'}`}
+                                            >
+                                                {state.text}
+                                            </p>
+                                        )}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </section>
+                )}
+            </div>
+
+            <div className={STATION_ACTIONS}>
+                {/* «КЯ-1»: a bad pack picked up here is put aside here, with
+                    the same weight as the testing bench's «Брак». */}
+                <StationButton tone="danger" className="min-w-[22vmin]" onClick={defect.open}>
+                    Брак
+                </StationButton>
+                {defect.dialog}
+                {/* The confirmation card puts its print button here, so the
+                    run is printed from the row every other action is in. */}
+                <span ref={setPrintSlot} className="contents" />
+                <div className="ml-auto flex flex-wrap gap-[1.5vmin]">
+                    {/* «лише за замовленням» takes «За виробом» away
+                        altogether: a button that is there and refuses is a
+                        door painted on a wall. */}
+                    <StationButton
+                        aria-pressed={pane === 'orders'}
+                        onClick={() => toggle('orders')}
+                    >
+                        За замовленням
+                    </StationButton>
+                    {mode === 'both' && (
+                        <StationButton
+                            aria-pressed={pane === 'battery'}
+                            onClick={() => toggle('battery')}
+                        >
+                            За виробом
+                        </StationButton>
+                    )}
+                    {batch && (
+                        <StationButton
+                            aria-pressed={pane === 'batch'}
+                            onClick={() => toggle('batch')}
+                        >
+                            Передрукувати
+                        </StationButton>
                     )}
                 </div>
             </div>
-        </div>
+        </>
     );
 }

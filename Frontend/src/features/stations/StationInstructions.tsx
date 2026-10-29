@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { instructionsApi } from '@/api/instructions.api';
 import type { StationView } from '@/api/production.api';
 import { instructionKeys } from '@/api/queryKeys';
-import { Collapsible, Skeleton } from '@/components/ui';
+import { Skeleton } from '@/components/ui';
 import { InstructionDetail } from '@/features/instructions/InstructionDetail';
 import { stationPostCodes } from '@/features/instructions/instructionLabels';
 import { InstructionRows } from '@/features/instructions/InstructionRows';
 
+import { StationButton } from './StationButton';
 import { stationErrorText } from './stationErrors';
+import { STATION_SCROLL } from './stationStyles';
 
 /**
  * How long the list is trusted. It changes when a director publishes
@@ -75,13 +77,20 @@ function StationInstructionList({ view }: { view: StationView }) {
 }
 
 /**
- * The station's instructions drawer («З-11», the slot «З-6» left beside the
- * work area), read-only.
+ * The station's instructions («З-11»), read-only, as a sheet over the right
+ * edge since «СК-17» (29.10.2026).
  *
- * Folded by default and remembered per table: the scan feedback is what the
- * screen is for, and a table whose worker keeps the drawer open finds it open
- * after a Chromium restart. Folded, it asks the server nothing — the kit
- * `Collapsible` unmounts its body.
+ * They used to take a column beside the work, and on one screen that column
+ * was the work's: the scan tile and the actions are what the table is for.
+ * So the instructions are a tab on the right edge, «Інструкції», vertically
+ * centred where a hand finds it without looking; it opens a sheet that
+ * scrolls inside itself (the page never does), and a tap anywhere outside or
+ * «Закрити» puts it away. Closed, it asks the server nothing — the list is
+ * mounted with the sheet.
+ *
+ * Nothing is remembered between openings any more: a sheet over the work that
+ * reopened by itself after a Chromium restart would cover the scan tile of
+ * the next person at the table.
  *
  * The list, the open instruction and the markdown come from the server with
  * the station's kiosk cookie (the instructions reader accepts it on the LAN).
@@ -89,12 +98,55 @@ function StationInstructionList({ view }: { view: StationView }) {
  * station's precached code; only the markdown renderer and the 3D viewer are
  * fetched when first opened, and each falls back to words if it cannot be.
  */
-export default function StationInstructions({ code, view }: { code: string; view: StationView }) {
+export default function StationInstructions({ view }: { view: StationView }) {
+    const [open, setOpen] = useState(false);
+    const sheet = useRef<HTMLElement>(null);
+    const tab = useRef<HTMLButtonElement>(null);
+
+    // A tap outside closes it. pointerdown rather than click, so the same tap
+    // that closes the sheet is not also a press on whatever it uncovers.
+    useEffect(() => {
+        if (!open) return;
+        const onDown = (event: PointerEvent) => {
+            const target = event.target as Node | null;
+            if (!target) return;
+            if (sheet.current?.contains(target) || tab.current?.contains(target)) return;
+            setOpen(false);
+        };
+        document.addEventListener('pointerdown', onDown);
+        return () => document.removeEventListener('pointerdown', onDown);
+    }, [open]);
+
     return (
-        <aside aria-label="Інструкції" className="flex min-w-0 flex-col lg:w-[28rem] lg:shrink-0">
-            <Collapsible title="Інструкції" storageKey={`station_instructions_${code}`}>
-                <StationInstructionList view={view} />
-            </Collapsible>
-        </aside>
+        <>
+            <button
+                ref={tab}
+                type="button"
+                aria-expanded={open}
+                aria-controls="station-instructions"
+                onClick={() => setOpen((now) => !now)}
+                className="fixed right-0 top-1/2 z-30 min-w-11 -translate-y-1/2 rounded-l-md border border-r-0 border-line-strong bg-surface px-2 py-[2.5vmin] text-st-body font-semibold text-ink [writing-mode:vertical-rl] hover:bg-surface-hover"
+            >
+                Інструкції
+            </button>
+            {open && (
+                <aside
+                    id="station-instructions"
+                    ref={sheet}
+                    aria-label="Інструкції"
+                    className="fixed inset-y-0 right-0 z-40 flex w-[min(40rem,92vw)] flex-col border-l border-line bg-surface shadow-3"
+                >
+                    <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line px-[2.5vmin] py-[1.5vmin]">
+                        <h2 className="text-st-header font-semibold text-ink">Інструкції</h2>
+                        <StationButton size="header" onClick={() => setOpen(false)}>
+                            Закрити
+                        </StationButton>
+                    </div>
+                    <div className={`flex-1 px-[2.5vmin] py-[2vmin] ${STATION_SCROLL}`}>
+                        <StationInstructionList view={view} />
+                    </div>
+                </aside>
+            )}
+        </>
     );
 }

@@ -28,6 +28,12 @@ export interface ModelViewerProps {
      * card («У-4c») wants the compact shape at a larger size.
      */
     heightClass?: string | undefined;
+    /**
+     * Take the height of the box it is put in rather than a height of its
+     * own — the station's scan view («СК-17»), where the model shares one
+     * screen with the scan tile and may never push it off.
+     */
+    fill?: boolean | undefined;
 }
 
 /**
@@ -49,14 +55,15 @@ export default function ModelViewer({
     autoRotate,
     compact = false,
     heightClass,
+    fill = false,
 }: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const scene = useModelScene({ containerRef, url, onSnapshot, autoRotate });
     const { status, error, warning, groups, hidden, shown, total, unplaced, unknownParts } = scene;
-    const height = heightClass ?? (compact ? 'h-56' : 'h-72');
+    const height = fill ? 'min-h-0 flex-1' : (heightClass ?? (compact ? 'h-56' : 'h-72'));
 
     return (
-        <div className="flex flex-col gap-3">
+        <div className={`flex flex-col gap-3 ${fill ? 'h-full min-h-0' : ''}`}>
             <div
                 className={`relative ${height} w-full overflow-hidden rounded-lg border border-line bg-surface`}
             >

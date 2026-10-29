@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { authApi } from '@/api/authService';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import type { AppStep, Role } from '../types';
-import { applyKioskViewport, requestZoomReset } from './kioskViewport';
+import { applyKioskViewport } from './kioskViewport';
 import { useKioskSocket } from './useKioskSocket';
 import { useOfflineShiftSync } from './useOfflineShiftSync';
 
@@ -75,10 +75,6 @@ export function useTabletCore() {
         setStartFrom('1');
         setTodayPrints({}); // Clear the statistics on reset
         setStatusMessage('');
-        // The next worker starts at 1x. This is what replaced the zoom lock:
-        // whoever zoomed in is not forced to undo it, and the kiosk tidies up
-        // when it hands the screen over.
-        requestZoomReset();
         // Every dependency here is a useState setter, so listing them costs
         // nothing: their identity is stable and resetToStart keeps the identity
         // the WebSocket effect below depends on.
@@ -92,8 +88,9 @@ export function useTabletCore() {
         setStartFrom,
     ]);
 
-    // Viewport and PWA meta tags for the kiosk. Zoom is deliberately NOT locked
-    // any more -- see kioskViewport.ts for why the lock was the wrong trade.
+    // Viewport, the `html.kiosk` class and the PWA meta tags: the tablet is a
+    // fixed screen sized to its content, so zoom is locked here and only here
+    // -- kioskViewport.ts says why.
     useEffect(applyKioskViewport, []);
 
     useOfflineShiftSync();

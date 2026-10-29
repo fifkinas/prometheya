@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { WEDGE_REPEAT_MS } from '../src/features/stations/useWedgeScanner.ts';
 import { mintUnits, readSeed, unlockStation, wedgeScan } from './fixtures.ts';
 
-const NO_SCAN_YET = "Відскануйте етикетку виробу. Номер з'явиться тут.";
+const LOGIN_TILE = { name: 'Вхід з телефону' } as const;
 const UNATTRIBUTED =
     'Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном.';
 const ASSEMBLED_AGAIN = new RegExp(
@@ -25,15 +25,21 @@ test('the assembly table turns a printed blank into a pack, and refuses the same
         throw new Error('the assembly route minted fewer than two units');
     }
 
+    // Nobody holds the table, so its work area is the login code until the
+    // first scan («СК-17»).
     const feedback = page.getByRole('status').filter({ hasText: 'Останнє сканування' });
-    await expect(feedback).toContainText(NO_SCAN_YET);
+    await expect(page.getByRole('region', LOGIN_TILE)).toBeVisible();
 
-    // The day's figure is read through its caption, and relative to what it
-    // already holds: every spec of the run shares this stack, so the only
-    // honest assertion is that a scan moved the figure by one.
-    const assembledToday = page.getByText('Зібрано на цьому столі сьогодні').locator('xpath=../..');
-    const digitsOf = async () => Number((await assembledToday.innerText()).replace(/\D+/g, ''));
-    const before = await digitsOf();
+    // The day's figure is relative to what it already holds: every spec of
+    // the run shares this stack, so the only honest assertion is that a scan
+    // moved the figure by one. Before the first scan the figure is not on the
+    // screen (the login code is), so it is read from the station's own route.
+    const viewed = await page.request.get(`/api/v1/production/station/${assembly.code}`);
+    expect(viewed.status(), await viewed.text()).toBe(200);
+    const before = ((await viewed.json()) as { data: { today: { assembled: number } } }).data.today
+        .assembled;
+    const assembledToday = page.getByText('Зібрано на цьому столі сьогодні').locator('xpath=..');
+    const showsAssembled = (count: number) => new RegExp(`сьогодні\\s*${String(count)}$`);
 
     // The holder is filled and the label is on it — this scan is what makes
     // the number a pack. Nobody is bound to this table, so the event is
@@ -42,7 +48,8 @@ test('the assembly table turns a printed blank into a pack, and refuses the same
     await expect(feedback).toContainText(packed);
     await expect(feedback).toContainText('Зібрано');
     await expect(feedback).toContainText(UNATTRIBUTED);
-    await expect(assembledToday).toContainText(String(before + 1));
+    await expect(page.getByRole('region', LOGIN_TILE)).toBeHidden();
+    await expect(assembledToday).toHaveText(showsAssembled(before + 1));
 
     // The same label again, after the hook's own repeat window. The refusal
     // names when the pack was assembled and by whom — and where a name would
@@ -52,9 +59,9 @@ test('the assembly table turns a printed blank into a pack, and refuses the same
     await expect(feedback).toContainText(ASSEMBLED_AGAIN);
 
     // A refused scan writes nothing: the table's day still holds the one pack.
-    await expect(assembledToday).toContainText(String(before + 1));
+    await expect(assembledToday).toHaveText(showsAssembled(before + 1));
 
     await wedgeScan(page, second);
     await expect(feedback).toContainText(second);
-    await expect(assembledToday).toContainText(String(before + 2));
+    await expect(assembledToday).toHaveText(showsAssembled(before + 2));
 });

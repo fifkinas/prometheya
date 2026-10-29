@@ -153,7 +153,7 @@ export function StationCabinet({ code, view, onClose, onAskPin }: StationCabinet
     return (
         <aside
             aria-label="Мій кабінет"
-            className="fixed inset-y-0 right-0 z-40 flex w-full max-w-xl flex-col gap-5 overflow-y-auto border-l border-line bg-surface p-5 shadow-3"
+            className="fixed inset-y-0 right-0 z-40 flex w-full max-w-xl flex-col gap-5 overflow-y-auto overscroll-contain touch-pan-y border-l border-line bg-surface p-5 shadow-3"
         >
             <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">

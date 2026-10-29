@@ -96,6 +96,26 @@
 
   /* Шрифт */
   --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  /* The kiosk scale («СК-17»): the table's monitor and the wall tablet are
+     fixed screens from 800 to 1920 px wide, read at arm's length, and the
+     whole page has to fit one of them without a scroll. So type and touch
+     targets follow the screen's short side (vmin) between a floor that stays
+     legible on 1024x768 and a ceiling past which a 1080p panel only wastes
+     the room. Used only under /station* and /tablet — the office keeps the
+     ordinary rem scale. */
+  --text-st-serial: clamp(40px, 9vmin, 112px);
+  --text-st-serial--line-height: 1;
+  --text-st-battery: clamp(28px, 6vmin, 72px);
+  --text-st-battery--line-height: 1.05;
+  --text-st-body: clamp(16px, 2.2vmin, 24px);
+  --text-st-body--line-height: 1.35;
+  --text-st-header: clamp(18px, 2.6vmin, 28px);
+  --text-st-header--line-height: 1.2;
+  /* A whole-screen sentence: the lock, the PC that knows no table. */
+  --text-st-title: clamp(22px, 4vmin, 48px);
+  --text-st-title--line-height: 1.2;
+  --spacing-st-action: clamp(64px, 12vmin, 128px);
 }
 
 /* -------------------------------------------------------------
@@ -309,6 +329,27 @@
        коли сторінка стає трохи довшою за екран. */
     overflow-y: scroll;
     overflow-x: hidden;
+  }
+
+  /* The ONE exception to the rule above («СК-17», the owner, 29.10.2026):
+     the two kiosk screens, /station* and /tablet, are laid out to exactly the
+     viewport and must never scroll or zoom. kioskViewport.ts adds this class
+     on those routes and removes it on leave, so the rule above still holds for
+     every other page. The overflow sits on <html> again, never on body or
+     #root, so nothing becomes a scroll container that does not scroll.
+     touch-action: none is the second of the three no-zoom layers (the meta
+     tag is the first, overscroll-behavior the third); every box that does
+     scroll inside the kiosk takes pan-y back (touch-pan-y), and a dialog
+     panel gets it here because Modal is shared with the office. */
+  html.kiosk {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+  }
+
+  html.kiosk [role='dialog'] {
+    touch-action: pan-y;
+    overscroll-behavior: contain;
   }
 
   html,

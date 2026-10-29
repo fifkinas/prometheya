@@ -19,12 +19,21 @@ import PrintStatusScreen from '@/TabletApp/screens/PrintStatusScreen';
  * the worker QR flow. Battery labels are printed from PrintPanel inside the
  * foreman and director panels, and foremen sign in via /foreman-dashboard —
  * the tablet-side foreman login and its battery corner button are gone.
+ *
+ * Since «СК-17» (29.10.2026) the kiosk is exactly one screen: the root is the
+ * dynamic viewport's height and clips, every screen is sized on the station
+ * scale to fit inside it, and the page neither scrolls nor zooms
+ * (`applyKioskViewport`, called by `useTabletCore`, sets the viewport lock and
+ * the `html.kiosk` class; `touch-none` here keeps a swipe from dragging it).
  */
 export default function TabletApp() {
     const { state, actions } = useTabletCore();
 
     return (
-        <div className="flex min-h-screen w-full select-none flex-col items-center justify-center bg-canvas p-5">
+        <div
+            data-testid="kiosk-root"
+            className="flex h-dvh w-full select-none flex-col items-center justify-center overflow-hidden overscroll-none touch-none bg-canvas px-[3vmin] py-[2vmin]"
+        >
             {state.currentStep === 'KIOSK_LOCKED' && (
                 <KioskUnlockScreen onUnlock={actions.unlockKiosk} />
             )}

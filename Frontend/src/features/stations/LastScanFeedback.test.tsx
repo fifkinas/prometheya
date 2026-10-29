@@ -164,6 +164,45 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         expect(screen.queryByText('Перевірте: той самий виріб?')).not.toBeInTheDocument();
         expect(screen.queryByText(/Інший виріб/)).not.toBeInTheDocument();
     });
+
+    it('keeps the pack before a refusal on screen, dimmed under the red strip («СК-17»)', () => {
+        const { rerender } = render(
+            <LastScanFeedback feedback={accepted('welded', CARD)} lastScan={null} />,
+        );
+        expect(screen.getByTestId('scan-tile')).not.toHaveClass('opacity-40');
+
+        rerender(
+            <LastScanFeedback
+                feedback={{ kind: 'refusal', serial: '0000000033', message: 'Не той номер', at: 2 }}
+                lastScan={null}
+            />,
+        );
+
+        expect(screen.getByText('Не той номер')).toBeInTheDocument();
+        expect(screen.getByText('0000000033')).toBeInTheDocument();
+        const tile = screen.getByTestId('scan-tile');
+        expect(tile).toHaveClass('opacity-40');
+        expect(tile).toHaveTextContent('0000000017');
+        // The tile is no longer the answer, so it asks nothing of the worker.
+        expect(screen.queryByText('Перевірте: той самий виріб?')).not.toBeInTheDocument();
+    });
+
+    it('paints the tile in the colour the answer carries, and none without it', () => {
+        const { rerender } = render(
+            <LastScanFeedback
+                feedback={accepted('welded', { ...CARD, color: { bg: '#2a4d8f', fg: '#ffffff' } })}
+                lastScan={null}
+            />,
+        );
+        expect(screen.getByTestId('scan-tile-article')).toHaveStyle({
+            backgroundColor: '#2a4d8f',
+        });
+
+        rerender(
+            <LastScanFeedback feedback={{ ...accepted('welded', CARD), at: 3 }} lastScan={null} />,
+        );
+        expect(screen.getByTestId('scan-tile-article')).toHaveClass('bg-surface-raised');
+    });
 });
 
 describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {

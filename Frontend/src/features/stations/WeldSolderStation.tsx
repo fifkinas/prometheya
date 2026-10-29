@@ -3,14 +3,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { productionApi, type ScanSource, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Input, StatCard } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
-import { VERDICT_DEFECT } from './stationStyles';
+import { StationButton } from './StationButton';
+import { useFreeTableTile } from './stationLogin';
+import { LoginQrTile } from './StationLoginQrCard';
+import { STATION_ACTIONS, STATION_WORK_MAIN } from './stationStyles';
 import { useFloorDefect } from './useFloorDefect';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -129,25 +131,36 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
     });
 
     const manualSerial = manual.trim();
+    const freeTile = useFreeTableTile(view.binding !== null);
     const manualPending = scan.isPending && scan.variables?.source === 'manual';
 
     return (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <LastScanFeedback feedback={feedback} lastScan={view.last_scan} notice={notice} />
-
-            <div className="flex min-w-0 flex-col gap-4">
+        <>
+            <div className={STATION_WORK_MAIN}>
                 {/* `today.printed` is plant-wide and the stage count is this
                     table's own: two different questions, so two labels that
-                    say which is which rather than one heading over both. It
-                    counts labels minted, not packs built: it carried the word
-                    for «assembled» until 19.09.2026, beside a figure that is
-                    real work («П-0»). */}
-                <StatCard
-                    label={`${stageWord} на цьому столі сьогодні`}
-                    value={view.today[stage]}
-                    size="lg"
+                    say which is which. It counts labels minted, not packs
+                    built: it carried the word for «assembled» until
+                    19.09.2026, beside a figure that is real work («П-0»). */}
+                <LastScanFeedback
+                    feedback={feedback}
+                    lastScan={view.last_scan}
+                    notice={notice}
+                    counters={[
+                        { label: `${stageWord} на цьому столі сьогодні`, value: view.today[stage] },
+                        { label: 'Надруковано етикеток сьогодні', value: view.today.printed },
+                    ]}
+                    idle={freeTile ? <LoginQrTile /> : undefined}
                 />
-                <StatCard label="Надруковано етикеток сьогодні" value={view.today.printed} />
+            </div>
+
+            <div className={STATION_ACTIONS}>
+                {/* «КЯ-1»: a bad pack picked up here is put aside here, with
+                    the same weight as the testing bench's «Брак». */}
+                <StationButton tone="danger" className="min-w-[22vmin]" onClick={defect.open}>
+                    Брак
+                </StationButton>
+                {defect.dialog}
 
                 {/* For a label too scuffed to scan. The document-level scanner
                     leaves a focused field alone, so the field reads its own
@@ -155,7 +168,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                     every submit: a field left holding it would take every
                     later scan as typing. */}
                 <form
-                    className="flex flex-col gap-3"
+                    className="flex min-w-0 flex-1 items-stretch gap-[1.5vmin]"
                     onSubmit={(e) => {
                         e.preventDefault();
                         inputRef.current?.blur();
@@ -163,34 +176,31 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                         send(manualSerial, 'manual');
                     }}
                 >
-                    <Input
+                    <label
+                        htmlFor="station-manual-serial"
+                        className="flex max-w-[14ch] shrink-0 items-center text-st-body text-ink-muted"
+                    >
+                        Ввести серійний номер вручну
+                    </label>
+                    <input
+                        id="station-manual-serial"
                         ref={inputRef}
-                        label="Ввести серійний номер вручну"
                         inputMode="numeric"
                         autoComplete="off"
-                        inputSize="lg"
-                        className="tnum"
+                        className="min-h-st-action w-full min-w-0 flex-1 rounded-md border-2 border-line-strong bg-surface px-[2vmin] text-st-header font-semibold tnum text-ink caret-accent focus:border-accent focus:outline-none"
                         value={manual}
                         onChange={(e) => setManual(e.target.value)}
                         onKeyDown={(e) => fieldKeyDown(e, setManual)}
                     />
-                    <Button
+                    <StationButton
                         type="submit"
-                        size="lg"
                         disabled={manualSerial === ''}
                         isLoading={manualPending}
                     >
                         {`Записати «${stageWord}»`}
-                    </Button>
+                    </StationButton>
                 </form>
-
-                {/* «КЯ-1»: a bad pack picked up here is put aside here, with
-                    the same weight as the testing bench's «Брак». */}
-                <button type="button" className={VERDICT_DEFECT} onClick={defect.open}>
-                    Брак
-                </button>
-                {defect.dialog}
             </div>
-        </div>
+        </>
     );
 }

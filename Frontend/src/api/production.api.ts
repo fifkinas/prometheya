@@ -117,6 +117,18 @@ export const BoundWorkerSchema = z.object({
 });
 export type BoundWorker = z.infer<typeof BoundWorkerSchema>;
 
+/**
+ * An article's colour («Ж-8»): the fill and the text drawn on it, both CSS
+ * colours the server chose. Optional everywhere it appears, so a server from
+ * before the field still parses and the screen falls back to a neutral
+ * surface.
+ */
+export const BatteryColorSchema = z.object({
+    bg: z.string(),
+    fg: z.string(),
+});
+export type BatteryColor = z.infer<typeof BatteryColorSchema>;
+
 /** The article the plant is making, which `/units` prints when none is named. */
 export const CurrentBatterySchema = z.object({
     id: z.number().int(),
@@ -124,6 +136,7 @@ export const CurrentBatterySchema = z.object({
     display_name: z.string().nullable(),
     norm: z.number().int(),
     norm_weld: z.number().int().nullable(),
+    color: BatteryColorSchema.nullish(),
 });
 export type CurrentBattery = z.infer<typeof CurrentBatterySchema>;
 
@@ -411,6 +424,7 @@ export const BatteryCardSchema = z.object({
     cells_series: z.number().int().nullable(),
     cells_parallel: z.number().int().nullable(),
     media: BatteryMediaSchema,
+    color: BatteryColorSchema.nullish(),
 });
 export type BatteryCard = z.infer<typeof BatteryCardSchema>;
 
@@ -1149,6 +1163,7 @@ export const StationBatterySchema = z.object({
     cells_series: z.number().int().nullable().optional(),
     cells_parallel: z.number().int().nullable().optional(),
     media: BatteryMediaSchema.nullable().optional(),
+    color: BatteryColorSchema.nullish(),
 });
 export type StationBattery = z.infer<typeof StationBatterySchema>;
 

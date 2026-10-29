@@ -1,75 +1,44 @@
 /**
- * Kiosk viewport handling for the wall tablet.
+ * Kiosk viewport handling for the two fixed screens: the wall tablet
+ * (`/tablet`) and the table's own monitor (`/station*`) — and only those.
  *
- * The kiosk used to pin `maximum-scale=1.0, user-scalable=no`, and Lighthouse
- * held /tablet at 89 on accessibility because of it. The reasoning was real —
- * the tablet is shared, and one worker's accidental pinch left it zoomed for the
- * next — but the trade was the wrong way round. WCAG 1.4.4 exists for the people
- * most likely to be standing at that tablet: it is mounted on a wall, at a fixed
- * distance, and someone who needs larger text has no other way to get it.
+ * These pages lock zoom, on purpose and in three layers («СК-17», the owner,
+ * 29.10.2026: one screen, scaled to the screen, impossible to scroll or
+ * pinch). The page used to leave zoom open, citing WCAG 1.4.4; that argument
+ * belongs to a page a person reads on their own device at their own distance.
+ * A kiosk is a fixed physical screen at a fixed distance whose content is
+ * already sized to it: every figure scales with the screen through the
+ * `--text-st-*` clamps in `index.css`, the serial is drawn at up to 112 px,
+ * and nothing on it can be made larger by a pinch without pushing the action
+ * buttons off the glass. What a pinch did in practice was leave the shared
+ * screen half-zoomed for the next worker, with «Брак» out of reach.
  *
- * Locking a shared device between users is a *device* responsibility, and the
- * platforms already do it properly: an Android kiosk launcher, iPadOS Guided
- * Access, or Chrome started with `--kiosk`. Each of those resets state between
- * sessions and cannot be defeated by the page. Spending an accessibility
- * requirement to buy a weaker version of something the OS already provides is a
- * bad deal, so the page no longer tries.
+ * The three layers, each covering what the others cannot:
+ *  1. the viewport meta here — `maximum-scale=1, user-scalable=no`;
+ *  2. `touch-action: none` on the page (`html.kiosk` in `index.css`), with
+ *     `pan-y` back on every inner scroll box;
+ *  3. `overscroll-behavior: none`, so a drag at an edge neither bounces nor
+ *     pulls-to-refresh.
  *
- * What is left here is the honest remainder: zoom is allowed, and the kiosk asks
- * the browser to return to 1x when it resets for the next worker.
+ * Everything else — the phone at `/`, the worker's `/w`, the office — keeps
+ * zoom exactly as `index.html` declares it: the teardown restores that tag and
+ * removes the class, so nothing of the kiosk follows a navigation away.
  */
 
-/** What the kiosk sets: full-width, no scale limits. */
-export const KIOSK_VIEWPORT = 'width=device-width, initial-scale=1.0, viewport-fit=cover';
+/** What the kiosk sets: full width, the notch area, and no zoom. */
+export const KIOSK_VIEWPORT =
+    'width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover';
+
+/** The class `index.css` keys the kiosk's overflow and touch rules on. */
+export const KIOSK_CLASS = 'kiosk';
 
 function viewportMeta(): HTMLMetaElement | null {
     return document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
 }
 
 /**
- * Best-effort return to 1x, for the kiosk reset between workers.
- *
- * There is no API for "reset the zoom", so this does the only thing that works:
- * briefly declare `maximum-scale=1`, which makes the browser clamp the current
- * scale, then take it straight back off.
- *
- * Two independent restores, both idempotent — a double rAF for the normal case
- * and a timer for when the tab is backgrounded and frames are not being served.
- * That matters: the failure this must never produce is a tablet left permanently
- * clamped, which is the very accessibility problem being removed. If neither
- * restore ran, the page would still be reloaded by the next kiosk cycle, and
- * `index.html` carries no clamp.
- *
- * If a browser ignores the clamp, nothing happens and the tablet stays at
- * whatever zoom the worker chose — the accessible default. The enhancement is
- * allowed to fail; the accessible behaviour is not conditional on it.
- */
-export function requestZoomReset(): void {
-    const meta = viewportMeta();
-    if (!meta) return;
-
-    const original = meta.getAttribute('content') ?? KIOSK_VIEWPORT;
-    // Already clamped by someone else — leave it alone rather than fight over it
-    // and risk restoring a value we did not set.
-    if (original.includes('maximum-scale')) return;
-
-    meta.setAttribute('content', `${original}, maximum-scale=1`);
-
-    let restored = false;
-    const restore = () => {
-        if (restored) return;
-        restored = true;
-        meta.setAttribute('content', original);
-    };
-
-    if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => requestAnimationFrame(restore));
-    }
-    setTimeout(restore, 300);
-}
-
-/**
- * Applies the kiosk's viewport and PWA meta tags; returns the teardown.
+ * Applies the kiosk's viewport, its `html.kiosk` class and the PWA meta tags;
+ * returns the teardown.
  *
  * The teardown restores exactly what `index.html` had rather than our own idea
  * of a default: leaving the kiosk must not carry kiosk viewport rules onto the
@@ -79,6 +48,10 @@ export function applyKioskViewport(): () => void {
     const meta = viewportMeta();
     const previous = meta?.getAttribute('content') ?? null;
     meta?.setAttribute('content', KIOSK_VIEWPORT);
+
+    const root = document.documentElement;
+    const hadClass = root.classList.contains(KIOSK_CLASS);
+    root.classList.add(KIOSK_CLASS);
 
     const appleCapable = document.createElement('meta');
     appleCapable.name = 'apple-mobile-web-app-capable';
@@ -92,6 +65,7 @@ export function applyKioskViewport(): () => void {
 
     return () => {
         if (meta && previous !== null) meta.setAttribute('content', previous);
+        if (!hadClass) root.classList.remove(KIOSK_CLASS);
         appleCapable.remove();
         appleStatus.remove();
     };

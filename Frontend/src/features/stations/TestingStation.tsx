@@ -4,12 +4,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '@/api/client';
 import { productionApi, type StationView, type TestResultBody } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Button, Modal, StatCard } from '@/components/ui';
+import { Button, Modal } from '@/components/ui';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
-import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, VERDICT_DEFECT, VERDICT_OK } from './stationStyles';
+import { StationButton } from './StationButton';
+import { useFreeTableTile } from './stationLogin';
+import { LoginQrTile } from './StationLoginQrCard';
+import {
+    CHOICE_BASE,
+    CHOICE_OFF,
+    CHOICE_ON,
+    FEEDBACK_SERIAL,
+    STATION_ACTIONS,
+    STATION_WORK_MAIN,
+} from './stationStyles';
 import { useWedgeScanner } from './useWedgeScanner';
 
 // The inspection bench's own stage (`core.defects.QC_STAGE`), which is where a
@@ -110,6 +120,8 @@ export default function TestingStation({ code, view }: TestingStationProps) {
         },
     });
 
+    const freeTile = useFreeTableTile(view.binding !== null);
+
     const submitDefect = () => {
         if (pending === null) return;
         verdict.mutate({
@@ -120,50 +132,60 @@ export default function TestingStation({ code, view }: TestingStationProps) {
         });
     };
 
-    return (
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <div className="flex min-w-0 flex-col gap-4">
-                {pending === null ? (
-                    <p className="text-2xl text-ink-muted">
-                        Відскануйте виріб, щоб записати результат перевірки.
-                    </p>
-                ) : (
-                    <section className="flex flex-col gap-4">
-                        <span className="overline">Виріб на перевірці</span>
-                        <p className="break-all text-5xl font-extrabold tracking-tight tnum sm:text-6xl">
-                            {pending}
-                        </p>
-                        <div className="flex flex-col gap-4 sm:flex-row">
-                            <button
-                                type="button"
-                                className={VERDICT_OK}
-                                disabled={verdict.isPending}
-                                onClick={() => verdict.mutate({ serial: pending, verdict: 'ok' })}
-                            >
-                                Готово
-                            </button>
-                            <button
-                                type="button"
-                                className={VERDICT_DEFECT}
-                                disabled={verdict.isPending}
-                                onClick={() => setDefectOpen(true)}
-                            >
-                                Брак
-                            </button>
-                        </div>
-                    </section>
-                )}
+    // The pack under test takes the tile's place («СК-17»): it is not an
+    // answer yet, only the serial the two buttons below will be about.
+    const lead =
+        pending === null ? null : (
+            <div className="flex shrink-0 flex-col gap-[1vmin] rounded-lg border-2 border-accent bg-surface px-[2.5vmin] py-[1.5vmin]">
+                <span className="overline">Виріб на перевірці</span>
+                <p className={`${FEEDBACK_SERIAL} text-ink`}>{pending}</p>
+                <p className="text-st-body text-ink-muted">Натисніть «Готово» або «Брак».</p>
+            </div>
+        );
 
-                <LastScanFeedback feedback={feedback} lastScan={view.last_scan} notice={notice} />
+    return (
+        <>
+            <div className={STATION_WORK_MAIN}>
+                <LastScanFeedback
+                    feedback={feedback}
+                    lastScan={view.last_scan}
+                    notice={notice}
+                    lead={lead}
+                    counters={[
+                        { label: 'Готово на цьому столі сьогодні', value: view.today.tested_ok },
+                        { label: 'Брак на цьому столі сьогодні', value: view.today.tested_defect },
+                    ]}
+                    idle={freeTile ? <LoginQrTile /> : undefined}
+                />
             </div>
 
-            <div className="flex min-w-0 flex-col gap-4">
-                <StatCard
-                    label="Готово на цьому столі сьогодні"
-                    value={view.today.tested_ok}
-                    size="lg"
-                />
-                <StatCard label="Брак на цьому столі сьогодні" value={view.today.tested_defect} />
+            <div className={STATION_ACTIONS}>
+                <StationButton
+                    tone="danger"
+                    className="min-w-[22vmin] flex-1"
+                    disabled={pending === null || verdict.isPending}
+                    onClick={() => setDefectOpen(true)}
+                >
+                    Брак
+                </StationButton>
+                <StationButton
+                    tone="success"
+                    className="min-w-[22vmin] flex-1"
+                    disabled={pending === null}
+                    isLoading={verdict.isPending}
+                    onClick={() => {
+                        if (pending !== null) verdict.mutate({ serial: pending, verdict: 'ok' });
+                    }}
+                >
+                    Готово
+                </StationButton>
+                {/* A disabled pair says why, rather than refusing in silence;
+                    beside the buttons, so the row keeps its height. */}
+                {pending === null && (
+                    <p className="flex min-w-0 flex-[2] items-center text-st-body text-ink-muted">
+                        Відскануйте виріб, щоб записати результат перевірки.
+                    </p>
+                )}
             </div>
 
             <Modal
@@ -235,6 +257,6 @@ export default function TestingStation({ code, view }: TestingStationProps) {
                     )}
                 </div>
             </Modal>
-        </div>
+        </>
     );
 }

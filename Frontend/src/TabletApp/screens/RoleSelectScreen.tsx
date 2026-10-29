@@ -35,18 +35,18 @@ export default function RoleSelectScreen({
         : 'Посада не каже, яка це етикетка. Оберіть роль.';
 
     return (
-        <div className="flex w-full max-w-[800px] animate-rise flex-col items-center px-5 py-10">
-            <h1 className="mb-3 text-center text-3xl sm:text-5xl font-semibold text-ink">
-                {workerFullName ? `Хто ви сьогодні, ${workerFullName}?` : 'Хто ви сьогодні?'}
-            </h1>
+        <div className="flex w-full max-w-[1200px] animate-rise flex-col items-center gap-[4vmin]">
+            <div className="flex flex-col items-center gap-[1.5vmin]">
+                <h1 className="text-center text-st-title font-semibold text-ink">
+                    {workerFullName ? `Хто ви сьогодні, ${workerFullName}?` : 'Хто ви сьогодні?'}
+                </h1>
 
-            <p className="mb-10 sm:mb-14 m-0 text-center text-lg sm:text-2xl text-ink-muted">
-                {subline}
-            </p>
+                <p className="m-0 text-center text-st-header text-ink-muted">{subline}</p>
+            </div>
 
-            <div className="mb-10 sm:mb-14 flex w-full justify-center gap-4 sm:gap-8">
+            <div className="flex w-full justify-center gap-[4vmin]">
                 <button
-                    className={`${SQUARE_BASE} aspect-square max-w-[300px] border-accent bg-accent text-on-accent`}
+                    className={`${SQUARE_BASE} border-accent bg-accent text-on-accent`}
                     onClick={() => {
                         actions.setRole('solderer');
                         actions.setCurrentStep('AMOUNT_INPUT');
@@ -55,7 +55,7 @@ export default function RoleSelectScreen({
                     Паяльник
                 </button>
                 <button
-                    className={`${SQUARE_BASE} aspect-square max-w-[300px] border-accent bg-surface text-accent-text`}
+                    className={`${SQUARE_BASE} border-accent bg-surface text-accent-text`}
                     onClick={() => {
                         actions.setRole('welder');
                         actions.setCurrentStep('AMOUNT_INPUT');
