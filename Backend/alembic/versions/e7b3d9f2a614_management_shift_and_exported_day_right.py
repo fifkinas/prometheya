@@ -1,7 +1,7 @@
 """The management correction shift and the right to correct an exported day
 
 Revision ID: e7b3d9f2a614
-Revises: c9e4a7d2f158
+Revises: f3c8a1d6e924
 Create Date: 2026-10-29
 
 Batch «Х», items «Х-9» and «Х-10» (owner, 29.10.2026: his own mark must simply
@@ -42,7 +42,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e7b3d9f2a614"
-down_revision: str | None = "c9e4a7d2f158"
+down_revision: str | None = "f3c8a1d6e924"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
