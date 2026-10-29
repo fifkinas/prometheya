@@ -1,7 +1,13 @@
-import { Group, Mesh, Object3D } from 'three';
+import { Group, Mesh, MeshStandardMaterial, Object3D } from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { applyVisibility, buildLayerModel, shownParts } from './layerToggles';
+import {
+    applyVisibility,
+    buildLayerModel,
+    paintMuted,
+    shownParts,
+    unknownPartsOf,
+} from './layerToggles';
 
 const MANIFEST = [
     { code: 'cells', label_uk: 'Комірки 21700', node_count: 2 },
@@ -115,5 +121,49 @@ describe('the layer switches of a model', () => {
 
         expect(model.groups).toEqual([]);
         expect(model.unplaced).toBe(1);
+    });
+});
+
+describe('«Інше», the layer for parts no rule named («Ж-2c»)', () => {
+    const WITH_OTHER = [
+        ...MANIFEST,
+        {
+            code: 'other',
+            label_uk: 'Інше',
+            node_count: 2,
+            unknown_parts: ['Bracket 7', 'Spacer M3'],
+        },
+    ];
+
+    it('is a switch like any other, last, by the manifest', () => {
+        const model = buildLayerModel(
+            aScene(aPart('other'), aPart('cells'), aPart('other')),
+            WITH_OTHER,
+        );
+
+        expect(model.groups.map((group) => group.label)).toEqual(['Комірки 21700', 'Інше']);
+        expect(model.unplaced).toBe(0);
+    });
+
+    it('counts the unknown names off the manifest, not off the scene', () => {
+        expect(unknownPartsOf(WITH_OTHER)).toBe(2);
+        expect(unknownPartsOf(MANIFEST)).toBe(0);
+        expect(unknownPartsOf(null)).toBe(0);
+    });
+
+    it('paints only the «Інше» meshes muted and hands back what it replaced', () => {
+        const shared = new MeshStandardMaterial();
+        const named = aPart('cells');
+        const unnamed = aPart('other');
+        named.material = shared;
+        unnamed.material = shared;
+        const model = buildLayerModel(aScene(named, unnamed), WITH_OTHER);
+        const muted = new MeshStandardMaterial();
+
+        const replaced = paintMuted(model.groups, muted);
+
+        expect(unnamed.material).toBe(muted);
+        expect(named.material).toBe(shared);
+        expect(replaced).toEqual([shared]);
     });
 });

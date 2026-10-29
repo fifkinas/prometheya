@@ -420,6 +420,9 @@ def job_view(job: CatalogMediaJob) -> dict[str, Any]:
         "v": job.sha256[:16] if job.sha256 else None,
         "layers": (job.layers or {}).get("layers"),
         "frame_box": job.frame_box,
+        # «Ж-2c»: the ready result's parts that landed in «Інше», said before
+        # «Підтвердити» — the same sentence the instant door answers with.
+        "warning": media.unknown_parts_warning((job.layers or {}).get("layers")),
     }
 
 

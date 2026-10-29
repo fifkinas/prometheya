@@ -134,7 +134,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/battery_import.py` — reading a catalogue spreadsheet and planning what it would change
 - `Backend/services/broadcast_service.py` — playing audio on the speakers and broadcasting over Telegram — `audio_selfcheck`
 - `Backend/services/canvas_service.py` — the canvases saved whole: the hall plan and the personnel board, one `CanvasProfile` each (item rules, cross-check, journal), the version lock, the workbook seed and the paper tables made rows («Я-7») — `CanvasProfile`, `load_document`, `save_document`, `seed_hall`, `mint_paper_tables`, `load_board`, `load_scheme`, `live_bindings`
-- `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`, `stored_view` (what an upload answers)
+- `Backend/services/catalog_media_service.py` — validating, stamping and storing a card's photo or model — `prepare_model`, `store`, `versions_for`, `stored_view` (what an upload answers), `unknown_parts_warning` (the «Інше» warning, «Ж-2c»)
 - `Backend/services/changes.py` — «Нововведення» and the site's version («Ю»): `data/changes.json` read and checked once, the payload, a period's entries, the release line in the journal once per version — `parse`, `entries`, `payload`, `select_entries`, `app_version`, `built_at`, `record_release`, `text_limit`
 - `Backend/services/changes_export.py` — «Нововведення» as a workbook for the tab's filter: the title, the version and counts, the table — `collect`, `build`, `workbook`, `file_name`
 - `Backend/data/changes.json` — the list of changes itself, one entry per noticeable change, appended in the same commit as the change (`docs/frontend.md`, «Нововведення»)
@@ -257,7 +257,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 
 - `Backend/core/backup_crypto.py` — pure: authenticated encryption for the nightly dump
 - `Backend/core/battery_article.py` — pure: composing and parsing an article name — `compose`, `parse`, `title_fits`
-- `Backend/core/battery_layers.py` — pure: which of the seven layers each mesh node belongs to — `classify`
+- `Backend/core/battery_layers.py` — pure: which layer each mesh node belongs to (exact name → family word → «Інше», «Ж-2c») — `classify`, `family_layer`
 - `Backend/core/badges.py` — pure: the badge's code — twenty-five random digits, reading a scan, the stored hash — `new_badge_code`, `badge_code_from_scan`, `badge_hash`
 - `Backend/core/boxes.py` — pure: splitting an order into box-label runs
 - `Backend/core/credit.py` — pure «КЯ-3»: the net credit rule every count reads — a pack's first scan of a stage +1, a pass-through 0, the faulty stage redone +1, a defect −1 to its maker on the day it was found — `pack_lines`, `credit_lines`, `net_by_task`, `charged_scan`, and the find times a scan's −1s land on `debit_times`

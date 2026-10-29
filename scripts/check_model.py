@@ -8,10 +8,11 @@ not be read at all.
 
 This runs `services/catalog_media_service.prepare_model` -- the SAME function
 the upload route runs, not a second implementation of the same rules. That is
-the whole point of the script. The rules are eleven refusals about size,
-extensions, textures, triangles, node counts, part names and the scene's
-bounding box, and every one of them is a sentence a person reads standing in
-front of a form, holding a file they have already waited to upload. A checker
+the whole point of the script. The rules are refusals about size,
+extensions, textures, triangles, node counts and the scene's bounding box --
+part names stopped refusing in «Ж-2c» and print a warning instead -- and
+every one of them is a sentence a person reads standing in front of a form,
+holding a file they have already waited to upload. A checker
 that drifted from the validator would be worse than no checker: it would tell
 an engineer a file is fine and let the director find out that it is not.
 
@@ -117,6 +118,8 @@ REPORT_LABELS: tuple[tuple[str, str], ...] = (
     ("extensions", "extensions"),
     ("materials_corrected", "materials corrected"),
     ("layers_resolved_by_material", "layers placed by material"),
+    ("layers_resolved_by_family", "layers placed by family word"),
+    ("layers_other", "parts in «Інше»"),
 )
 
 # The report keys that are a [width, height] pair rather than a scalar.
@@ -214,6 +217,12 @@ def _print_report(prepared: catalog_media_service.PreparedModel, disk_bytes: int
             total += count if isinstance(count, int) else 0
             print(f"    {code.ljust(12)} {str(count).rjust(5)}  {label_uk}")
         print(f"    {'total'.ljust(12)} {str(total).rjust(5)}")
+        # «Ж-2c»: the sentence the panel shows beside an accepted model whose
+        # parts partly landed in «Інше» — verbatim, like a refusal.
+        warning = catalog_media_service.unknown_parts_warning(prepared.layers)
+        if warning:
+            print()
+            print(warning)
 
 
 def _print_simplify_ratio(path: Path) -> int:
@@ -254,7 +263,7 @@ def main() -> int:
         help=(
             "which card the file is meant for; default battery. It changes the "
             "answer rather than decorating it: only a battery is classified "
-            "into the seven layers, so a pack checked as --owner material is "
+            "into layers, so a pack checked as --owner material is "
             "accepted with no manifest and its unnamed parts are never reported."
         ),
     )

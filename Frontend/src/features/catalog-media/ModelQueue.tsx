@@ -309,6 +309,7 @@ function JobLines({
         return (
             <div className="flex flex-col gap-2">
                 <p className="text-sm text-ink tnum">{readyWords(job)}</p>
+                {job.warning && <p className="text-sm text-warning">{job.warning}</p>}
                 <p className="text-sm text-ink-muted">
                     {job.original_name} · завантажив {job.uploaded_by_name}. На столах її не видно,
                     доки ви не підтвердите.

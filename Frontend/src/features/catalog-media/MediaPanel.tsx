@@ -111,6 +111,9 @@ export function MediaPanel({
     const [busy, setBusy] = useState<'photo' | 'model3d' | null>(null);
     const [report, setReport] = useState<UploadReport | null>(null);
     const [layers, setLayers] = useState<CatalogLayer[] | null>(null);
+    // «Ж-2c»: an accepted model whose parts partly landed in «Інше» — said
+    // under the report, where it stays, not only in a toast that fades.
+    const [warning, setWarning] = useState<string | null>(null);
     const [viewing, setViewing] = useState(false);
     // A file over 6 MB goes to the server's queue («Р-25»); the panel shows its
     // transfer, its state, and what the floor still sees meanwhile.
@@ -155,6 +158,7 @@ export function MediaPanel({
             if (kind === 'model3d') {
                 setReport(answer.data.report);
                 setLayers(answer.data.layers ?? null);
+                setWarning(answer.data.warning ?? null);
                 // The person who just uploaded a model wants to see it, and
                 // this is also what produces the card picture for a file that
                 // has none yet.
@@ -210,6 +214,7 @@ export function MediaPanel({
             if (kind === 'model3d') {
                 setReport(null);
                 setLayers(null);
+                setWarning(null);
                 setViewing(false);
             }
             toast.success(kind === 'photo' ? 'Фото видалено' : 'Модель видалено');
@@ -317,6 +322,8 @@ export function MediaPanel({
                         ))}
                     </dl>
                 )}
+
+                {warning && <p className="text-xs text-warning">{warning}</p>}
 
                 {layers && layers.length > 0 && (
                     <ul className="flex flex-col gap-1 text-xs text-ink">

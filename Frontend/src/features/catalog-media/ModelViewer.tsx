@@ -52,7 +52,7 @@ export default function ModelViewer({
 }: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const scene = useModelScene({ containerRef, url, onSnapshot, autoRotate });
-    const { status, error, warning, groups, hidden, shown, total, unplaced } = scene;
+    const { status, error, warning, groups, hidden, shown, total, unplaced, unknownParts } = scene;
     const height = heightClass ?? (compact ? 'h-56' : 'h-72');
 
     return (
@@ -128,9 +128,19 @@ export default function ModelViewer({
                         ))}
                     </ul>
 
+                    {unknownParts > 0 && (
+                        // «Ж-2c»: the model was accepted with parts no rule
+                        // named; they are the «Інше» switch above. The repair
+                        // is the CAD name — or, later, a rename here (P-1).
+                        <p className="text-xs text-ink-muted">
+                            {unknownParts} деталей без групи — назвіть їх у CAD або дочекайтесь
+                            перейменування у переглядачі
+                        </p>
+                    )}
+
                     {unplaced > 0 && (
-                        // Never seen on a file this server stamped -- an
-                        // unplaced part is a refused upload. Said out loud
+                        // Never seen on a file this server stamped -- since
+                        // «Ж-2c» an unnamed part lands in «Інше». Said out loud
                         // anyway, because the alternative is parts that stay on
                         // screen when everything is switched off and nobody
                         // being told which ones or why.

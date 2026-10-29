@@ -57,6 +57,8 @@ export const UploadReportSchema = z.object({
     extensions: z.array(z.string()).optional(),
     materials_corrected: z.number().optional(),
     layers_resolved_by_material: z.number().optional(),
+    layers_resolved_by_family: z.number().nullable().optional(),
+    layers_other: z.number().nullable().optional(),
 });
 
 export type UploadReport = z.infer<typeof UploadReportSchema>;
@@ -66,6 +68,12 @@ export const CatalogLayerSchema = z.object({
     code: z.string(),
     label_uk: z.string(),
     node_count: z.number(),
+    /**
+     * Only on «Інше» («Ж-2c»): the CAD names no table and no family word
+     * placed, as the server listed them. The viewer counts them; it never
+     * matches a scene object by them.
+     */
+    unknown_parts: z.array(z.string()).optional(),
 });
 
 export type CatalogLayer = z.infer<typeof CatalogLayerSchema>;
@@ -79,6 +87,8 @@ export const UploadResultSchema = z.object({
         byte_size: z.number(),
         report: UploadReportSchema,
         layers: z.array(CatalogLayerSchema).nullable().optional(),
+        /** «Модель прийнято; N деталей без групи …» — accepted, with parts in «Інше». */
+        warning: z.string().nullable().optional(),
     }),
 });
 
@@ -181,6 +191,8 @@ export type JobReport = z.infer<typeof JobReportSchema>;
 export const PendingJobSchema = z.object({
     /** «Модель важка: …» while the server has yet to simplify a heavy upload. */
     notice: z.string().nullable().optional(),
+    /** «Модель прийнято; N деталей без групи …» for a ready result with «Інше» («Ж-2c»). */
+    warning: z.string().nullable().optional(),
     id: z.number(),
     status: z.enum(['queued', 'processing', 'ready', 'failed']),
     original_name: z.string(),

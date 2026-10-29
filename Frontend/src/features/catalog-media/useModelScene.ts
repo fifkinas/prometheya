@@ -23,8 +23,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Box3,
+    Color,
     DirectionalLight,
     MathUtils,
+    MeshStandardMaterial,
     NeutralToneMapping,
     PerspectiveCamera,
     PMREMGenerator,
@@ -46,7 +48,15 @@ import { z } from 'zod';
 
 import { CatalogLayerSchema } from '@/api/catalog.api';
 
-import { applyVisibility, buildLayerModel, shownParts, type LayerGroup } from './layerToggles';
+import {
+    applyVisibility,
+    buildLayerModel,
+    OTHER_LAYER,
+    paintMuted,
+    shownParts,
+    unknownPartsOf,
+    type LayerGroup,
+} from './layerToggles';
 
 /** What the owner signed off on, on his own screen, on 07.09.2026. */
 const LIGHT = {
@@ -139,6 +149,8 @@ export interface ModelScene {
     shown: number;
     total: number;
     unplaced: number;
+    /** CAD names the server put into «Інше» («Ж-2c»); 0 when every part has a group. */
+    unknownParts: number;
     setLayerHidden: (code: string, hidden: boolean) => void;
     showAll: () => void;
     hideAll: () => void;
@@ -157,6 +169,11 @@ interface Stage {
     touched: boolean;
     pending: number;
     disposed: boolean;
+    /**
+     * Materials taken off «Інше»'s meshes by `paintMuted`, plus the muted one.
+     * No longer reachable from the scene, so `disposeTree` cannot find them.
+     */
+    retired: Material[];
 }
 
 /**
@@ -269,6 +286,11 @@ function disposeTree(root: Object3D): void {
         if (Array.isArray(material)) material.forEach((entry) => materials.add(entry));
         else if (material) materials.add(material);
     });
+    disposeMaterials(materials);
+}
+
+/** Free each material and every texture it holds. Twice is harmless in three.js. */
+function disposeMaterials(materials: ReadonlySet<Material>): void {
     for (const material of materials) {
         // Every map a standard material can carry, found by type rather than
         // by name: the list of slots grows with three.js, and a missed one is
@@ -278,6 +300,18 @@ function disposeTree(root: Object3D): void {
         }
         material.dispose();
     }
+}
+
+/**
+ * The colour «Інше» is drawn in: the page's own muted ink token, so it follows
+ * the palette in `index.css` and is never a hex of its own. A plain grey when
+ * the token cannot be read (a test, a stylesheet not yet applied).
+ */
+function mutedColour(element: Element): Color {
+    const token = getComputedStyle(element).getPropertyValue('--color-ink-muted').trim();
+    const colour = new Color('grey');
+    if (token) colour.setStyle(token);
+    return colour;
 }
 
 export function useModelScene({
@@ -303,6 +337,7 @@ export function useModelScene({
     const [warning, setWarning] = useState<string | null>(null);
     const [groups, setGroups] = useState<LayerGroup[]>([]);
     const [unplaced, setUnplaced] = useState(0);
+    const [unknownParts, setUnknownParts] = useState(0);
     const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
 
     useEffect(() => {
@@ -314,6 +349,7 @@ export function useModelScene({
         setWarning(null);
         setGroups([]);
         setUnplaced(0);
+        setUnknownParts(0);
         setHidden(new Set());
 
         const renderer = new WebGLRenderer({
@@ -368,6 +404,7 @@ export function useModelScene({
             touched: false,
             pending: 0,
             disposed: false,
+            retired: [],
         };
         stageRef.current = stage;
 
@@ -541,8 +578,19 @@ export function useModelScene({
 
                 const manifest = CatalogLayerSchema.array().safeParse(root.layers);
                 const layers = buildLayerModel(gltf.scene, manifest.data);
+                if (layers.groups.some((group) => group.code === OTHER_LAYER)) {
+                    // Matte and in the page's muted ink, read once here: the
+                    // parts are «not sorted yet», not a component to admire.
+                    const muted = new MeshStandardMaterial({
+                        color: mutedColour(container),
+                        metalness: 0,
+                        roughness: 0.9,
+                    });
+                    stage.retired.push(muted, ...paintMuted(layers.groups, muted));
+                }
                 setGroups(layers.groups);
                 setUnplaced(layers.unplaced);
+                setUnknownParts(unknownPartsOf(manifest.data));
 
                 if (texturesAreMissing(gltf)) setWarning(TEXTURES_FAILED);
 
@@ -570,6 +618,7 @@ export function useModelScene({
             renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
             controls.dispose();
             if (stage.model) disposeTree(stage.model);
+            disposeMaterials(new Set(stage.retired));
             scene.environment?.dispose();
             renderer.dispose();
             // Without this the context lingers until the collector runs, and a
@@ -624,6 +673,7 @@ export function useModelScene({
         shown: shownParts(groups, hidden),
         total: groups.reduce((sum, group) => sum + group.objects.length, 0),
         unplaced,
+        unknownParts,
         setLayerHidden,
         showAll,
         hideAll,

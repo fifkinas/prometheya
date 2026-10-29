@@ -499,24 +499,38 @@ async def test_the_structural_refusals_arrive_at_upload_time(
     assert await jobs_for_cell(db, cell_id) == 0
 
 
-async def test_a_pack_with_a_part_no_rule_names_is_refused_at_upload(
+async def test_a_pack_with_a_part_no_rule_names_is_queued_at_upload(
     client, db, spool, a_battery, boss, auth_cookie
 ):
+    """«Ж-2c»: an unknown part name is no longer a door — it lands in «Інше»."""
     battery_id = a_battery.id
 
     response = await client.put(
         pending("battery", battery_id), content=A_CONNECTOR, headers={**auth_cookie(boss), **GLB}
     )
 
-    assert response.status_code == 422
-    assert response.json()["detail"].startswith("Не вдалося визначити групу для 1 деталей: ")
-    assert spool_files(spool) == []
+    assert response.status_code == 202, response.text
     count = await db.scalar(
         select(func.count())
         .select_from(CatalogMediaJob)
         .where(CatalogMediaJob.battery_id == battery_id)
     )
-    assert count == 0
+    assert count == 1
+
+
+async def test_a_ready_job_with_unknown_parts_carries_the_warning(
+    client, db, spool, a_battery, boss, auth_cookie
+):
+    await a_job(db, battery=a_battery, status="ready", raw=A_CONNECTOR)
+
+    response = await client.get(pending("battery", a_battery.id), headers=auth_cookie(boss))
+
+    assert response.status_code == 200, response.text
+    job = response.json()["data"]["job"]
+    assert job["warning"] == (
+        "Модель прийнято; 1 деталей без групи показано в шарі «Інше»: Whatever the CAD called it"
+    )
+    assert job["layers"][-1]["code"] == "other"
 
 
 async def test_a_json_chunk_past_its_cap_is_named_by_its_size(
@@ -624,6 +638,7 @@ async def test_the_pending_read_says_what_is_queued_and_what_the_floor_sees(
         "v",
         "layers",
         "frame_box",
+        "warning",
     }
     assert full["live"]["sha256"] == live.sha256
     assert full["live"]["byte_size"] == live.byte_size

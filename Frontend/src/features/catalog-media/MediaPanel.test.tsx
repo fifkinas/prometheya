@@ -183,6 +183,33 @@ describe('MediaPanel', () => {
         expect(screen.getByText('Точки пайки')).toBeInTheDocument();
     });
 
+    it('keeps the warning of a model accepted with parts in «Інше» under the report', async () => {
+        const warning =
+            'Модель прийнято; 2 деталей без групи показано в шарі «Інше»: Bracket 7, Spacer M3';
+        vi.mocked(catalogApi.uploadModel).mockResolvedValueOnce({
+            ...ACCEPTED,
+            data: {
+                ...ACCEPTED.data,
+                layers: [
+                    ...ACCEPTED.data.layers,
+                    {
+                        code: 'other',
+                        label_uk: 'Інше',
+                        node_count: 2,
+                        unknown_parts: ['Bracket 7', 'Spacer M3'],
+                    },
+                ],
+                warning,
+            },
+        });
+        show();
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aModel());
+
+        expect(await screen.findByText(warning)).toBeInTheDocument();
+        expect(screen.getByText('Інше')).toBeInTheDocument();
+    });
+
     it('shows the server refusal verbatim, because it says how to repair it', async () => {
         // The validator's whole design is that a refusal names the measurement
         // and the command. Replacing it with «Помилка завантаження» would throw
@@ -359,6 +386,14 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
         size_out: 4_605_292,
         sha256: 'b'.repeat(64),
         v: 'bbbbbbbbbbbbbbbb',
+    });
+
+    it('says which parts of a ready job landed in «Інше» before it is confirmed', async () => {
+        const warning = 'Модель прийнято; 1 деталей без групи показано в шарі «Інше»: Bracket 7';
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting({ ...READY, warning }));
+        show();
+
+        expect(await screen.findByText(warning)).toBeInTheDocument();
     });
 
     it('reports only what the worker measured on a ready job', async () => {

@@ -145,6 +145,9 @@ NOT_A_GLB_REFUSAL = (
     "Файл не є .glb (двійковим glTF 2.0). Експортуйте як .glb — не .gltf з папкою і не .obj"
 )
 
+# A .glb with no mesh at all: it loads, and the viewer draws an empty box.
+NO_MESHES_REFUSAL = "У файлі немає жодної деталі з геометрією — експортуйте модель із CAD ще раз"
+
 # The longest edge a stored photograph keeps. A phone writes 4000 px; a card in
 # the panel is never shown wider than a laptop screen, and 1600 is the same
 # ceiling `photo_service` shrinks a portrait to before segmenting it.
@@ -413,27 +416,25 @@ def count_triangles(gltf: dict[str, Any]) -> int:
     return _count_triangles(gltf, mesh_node_indices(gltf))
 
 
-def _has_a_named_group(gltf: dict[str, Any]) -> bool:
-    """Whether any node in the file carries a name a person gave it.
+def unknown_parts_warning(layers: Sequence[dict[str, Any]] | None) -> str | None:
+    """«Модель прийнято; N деталей без групи …» for a manifest with «Інше» («Ж-2c»).
 
-    `Geom3D` is the exporter's own wrapper around every single mesh, so a file
-    in which every named node is one of those is a file with no part names at
-    all — an «explode» or a «flatten» export. The prefix is read out of
-    `battery_layers` rather than spelled again here: the two checks have to
-    agree about what an exporter wrapper is called, and two copies of the
-    string is exactly how they would stop agreeing.
+    Read from the manifest rather than from the classification, so the
+    instant door, the confirmed job and the stored card all say the same
+    sentence from the one list the file carries. None when nothing is
+    unknown — a model whose every part has a group gets no warning at all.
     """
-    nodes = gltf.get("nodes")
-    if not isinstance(nodes, list):
-        return False
-    for node in nodes:
-        name = node.get("name")
-        if not isinstance(name, str):
+    for entry in layers or []:
+        if entry.get("code") != battery_layers.OTHER:
             continue
-        stripped = name.strip()
-        if stripped and not stripped.lower().startswith(battery_layers._EXPORTER_LEAF_PREFIX):
-            return True
-    return False
+        names = [name for name in entry.get("unknown_parts") or [] if isinstance(name, str)]
+        if not names:
+            return None
+        return (
+            f"Модель прийнято; {len(names)} деталей без групи показано в шарі «Інше»: "
+            f"{_names(names)}"
+        )
+    return None
 
 
 def _longest_side(box: Box) -> float:
@@ -517,7 +518,7 @@ def _refuse_by_structure(gltf: dict[str, Any], *, will_simplify: bool) -> dict[s
     used = _strings(gltf, "extensionsUsed")
 
     # Spec/gloss is excluded here so that a file requiring it lands on its own
-    # sentence below instead of on this one. The order of the eleven refusals
+    # sentence below instead of on this one. The order of the refusals
     # puts this check first, and a file that trips both would otherwise be told
     # to turn off a compressor it never turned on.
     blocked = [
@@ -539,6 +540,10 @@ def _refuse_by_structure(gltf: dict[str, Any], *, will_simplify: bool) -> dict[s
         )
 
     mesh_nodes = mesh_node_indices(gltf)
+    # «Ж-2c»: one of the few refusals left once names stopped refusing — a
+    # file with nothing to draw is broken, whatever its names say.
+    if not mesh_nodes:
+        raise ValidationError(NO_MESHES_REFUSAL)
     triangles = _count_triangles(gltf, mesh_nodes)
     if triangles > MAX_TRIANGLES_UPLOAD:
         raise ValidationError(too_heavy_to_simplify_refusal(triangles))
@@ -601,49 +606,14 @@ def _refuse_by_measurement(glb: Glb) -> dict[str, Any]:
     }
 
 
-def _refuse_by_names(gltf: dict[str, Any], classification: battery_layers.Classification) -> None:
-    """Refusals 9 and 10 — a flattened export, and a body no rule places.
-
-    JSON only, so the big door («Р-25») asks them of a 500 MB export at upload
-    time through `precheck_export`; the scene ratio after them needs the
-    vertex boxes and stays with the full check on the compressed output.
-    """
-    if not _has_a_named_group(gltf):
-        raise ValidationError(
-            "У файлі немає жодної названої групи — експорт «розплющений». "
-            "Не використовуйте explode або flatten"
-        )
-
-    # Two kinds of unplaced body, and two repairs («Р-25e»): a named part the
-    # table does not know is renamed in CAD or added by a programmer; a body
-    # with no part name above it — straight under the root assembly — has to
-    # be grouped into a part or named, so its sentence says which materials to
-    # look for, because that is all the file says about it.
-    sentences: list[str] = []
-    if classification.unresolved:
-        sentences.append(
-            f"Не вдалося визначити групу для {len(classification.unresolved)} деталей: "
-            f"{_names(classification.unresolved)}. "
-            "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту"
-        )
-    if classification.unresolved_nameless:
-        sentences.append(
-            f"{classification.nameless_bodies} безіменних деталей просто під коренем збірки "
-            f"(матеріали: {_names(classification.unresolved_nameless)}) — "
-            "згрупуйте їх у CAD у деталь або дайте їм назву"
-        )
-    if sentences:
-        raise ValidationError(". ".join(sentences))
-
-
 def precheck_export(gltf: dict[str, Any], *, owner_kind: str) -> dict[str, Any]:
     """What the big door can refuse from the JSON chunk alone («Р-25»).
 
-    The structural four, then for a battery the two naming refusals — the
-    sentences the instant door says, so a director learns one set of rules.
-    None of the passes renames a node or adds a part, so a file refused here
-    would be refused after compression too; a file accepted here still faces
-    `prepare_model` on the worker's output, which is the authority.
+    The structural checks and nothing else. Until «Ж-2c» a battery was also
+    refused here for a part name no rule knew; since then such a part lands
+    in «Інше» and the model is accepted, so the names are not a door at all.
+    `owner_kind` stays in the signature because the rules may yet differ by
+    owner, and the callers already pass it.
 
     Triangles up to `MAX_TRIANGLES_UPLOAD` pass («Р-25d»): the worker
     simplifies what is over `MAX_TRIANGLES`.
@@ -651,27 +621,25 @@ def precheck_export(gltf: dict[str, Any], *, owner_kind: str) -> dict[str, Any]:
     Returns the measured counts for the job's report — `triangles` among them,
     which is what the worker decides the `simplify` pass on.
     """
+    del owner_kind
     try:
-        structure = _refuse_by_structure(gltf, will_simplify=True)
-        if owner_kind == "battery":
-            _refuse_by_names(gltf, battery_layers.classify(gltf))
+        return _refuse_by_structure(gltf, will_simplify=True)
     except GlbError as exc:
         raise ValidationError(NOT_A_GLB_REFUSAL) from exc
-    return structure
 
 
 def _refuse_a_scene_that_is_not_a_pack(
     glb: Glb, classification: battery_layers.Classification
 ) -> tuple[Box | None, Box | None]:
-    """Refusals 9 to 11, and the box the viewer's camera will frame.
+    """The layout refusal, and the box the viewer's camera will frame.
 
     Returns (frame box, scene box). The frame box is the box of the CELLS,
     because that is what the battery is; the scene box is what the file
     happens to contain, which on the owner's own export is thirteen times
     wider, because the flat preparation layout for the nickel strips was
-    exported lying beside the assembled pack.
+    exported lying beside the assembled pack. A size rule about the scene,
+    not about names, so «Ж-2c» keeps it.
     """
-    _refuse_by_names(glb.gltf, classification)
 
     boxes = _mesh_boxes(glb, mesh_node_indices(glb.gltf))
     scene_box = box_union(boxes.values())
@@ -812,6 +780,16 @@ def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) 
     report["materials_corrected"] = corrected
     report["layers_resolved_by_material"] = (
         classification.by_material if classification is not None else None
+    )
+    # «Ж-2c»: how many parts the family words placed, and how many landed in
+    # «Інше» — the two numbers that say how far this export is from the table.
+    report["layers_resolved_by_family"] = (
+        classification.by_family if classification is not None else None
+    )
+    report["layers_other"] = (
+        sum(1 for code in classification.assignments.values() if code == battery_layers.OTHER)
+        if classification is not None
+        else None
     )
 
     return PreparedModel(
@@ -1283,6 +1261,9 @@ def stored_view(row: CatalogMedia) -> dict[str, Any]:
         # bare array the file does. Null for a photograph, and for a model
         # on a cell or a material, where the layer rules do not run.
         "layers": (row.layers or {}).get("layers"),
+        # «Ж-2c»: the model is accepted, and this says which parts landed in
+        # «Інше». Null when every part has a group, and for a photograph.
+        "warning": unknown_parts_warning((row.layers or {}).get("layers")),
     }
 
 

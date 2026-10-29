@@ -1,5 +1,5 @@
 /**
- * Turning the seven layers of a battery model into seven checkboxes.
+ * Turning the layers of a battery model into checkboxes, one per layer.
  *
  * Every decision here rests on one fact: the layer a part belongs to is
  * decided ON THE SERVER, at upload, and travels in the file as glTF `extras`.
@@ -13,7 +13,7 @@
  * See `Backend/core/battery_layers.py`, which writes what is read here.
  */
 
-import type { Object3D } from 'three';
+import type { Material, Mesh, Object3D } from 'three';
 
 import type { CatalogLayer } from '@/api/catalog.api';
 
@@ -38,12 +38,53 @@ export interface LayerModel {
     /**
      * Mesh nodes no checkbox governs.
      *
-     * Zero for anything this server stamped, because an unplaced part is a
-     * refused upload. It is counted rather than assumed so that a file which
-     * somehow arrives without layers is reported as incomplete instead of
-     * quietly leaving parts on screen that «Сховати всі» cannot touch.
+     * Zero for anything this server stamped, because since «Ж-2c» a part no
+     * rule places is stamped into «Інше» rather than left out. It is counted
+     * rather than assumed so that a file which somehow arrives without layers
+     * is reported as incomplete instead of quietly leaving parts on screen
+     * that «Сховати всі» cannot touch.
      */
     unplaced: number;
+}
+
+/** The remainder layer's code — `battery_layers.OTHER` on the server. */
+export const OTHER_LAYER = 'other';
+
+/**
+ * How many CAD names the server put into «Інше» — the N of the viewer's
+ * «деталей без групи» line. Read off the manifest, never off the scene: the
+ * names are the CAD's, and the scene only has the sanitised ones.
+ */
+export function unknownPartsOf(manifest: CatalogLayer[] | null | undefined): number {
+    const other = manifest?.find((layer) => layer.code === OTHER_LAYER);
+    return other?.unknown_parts?.length ?? 0;
+}
+
+/**
+ * Draw «Інше» in one muted material, so a part nobody named reads as «not
+ * sorted yet» rather than as a real component in its CAD colours.
+ *
+ * Returns the materials it replaced; the caller disposes them with the scene,
+ * because they are no longer reachable from it. Replaced on the meshes, never
+ * on a shared material object: a material the CAD reused on a named part would
+ * otherwise turn grey there too.
+ */
+export function paintMuted(groups: LayerGroup[], muted: Material): Material[] {
+    const replaced: Material[] = [];
+    for (const group of groups) {
+        if (group.code !== OTHER_LAYER) continue;
+        for (const object of group.objects) {
+            object.traverse((child) => {
+                const mesh = child as Mesh;
+                if (!mesh.isMesh) return;
+                const previous = mesh.material;
+                if (Array.isArray(previous)) replaced.push(...previous);
+                else if (previous) replaced.push(previous);
+                mesh.material = muted;
+            });
+        }
+    }
+    return replaced;
 }
 
 /**

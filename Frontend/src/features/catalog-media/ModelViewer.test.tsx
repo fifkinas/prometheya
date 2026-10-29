@@ -40,6 +40,7 @@ function aScene(over: Partial<ModelScene> = {}): ModelScene {
         shown: 3,
         total: 3,
         unplaced: 0,
+        unknownParts: 0,
         setLayerHidden,
         showAll,
         hideAll,
@@ -111,6 +112,32 @@ describe('the model on a catalogue card', () => {
         render(<ModelViewer url="/model" />);
 
         expect(screen.getByText(/4 деталей не належать жодному шару/)).toBeInTheDocument();
+    });
+
+    it('shows «Інше» as a switch and says how many parts have no group («Ж-2c»)', () => {
+        vi.mocked(useModelScene).mockReturnValue(
+            aScene({
+                groups: [aGroup('cells', 'Комірки 21700', 2), aGroup('other', 'Інше', 3)],
+                total: 5,
+                shown: 5,
+                unknownParts: 2,
+            }),
+        );
+        render(<ModelViewer url="/model" />);
+
+        expect(screen.getByRole('switch', { name: /Інше/ })).toBeChecked();
+        expect(
+            screen.getByText(
+                '2 деталей без групи — назвіть їх у CAD або дочекайтесь перейменування у переглядачі',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('says nothing about parts without a group when every part has one', () => {
+        vi.mocked(useModelScene).mockReturnValue(aScene());
+        render(<ModelViewer url="/model" />);
+
+        expect(screen.queryByText(/без групи/)).toBeNull();
     });
 
     it('says the colours cannot be trusted, and still shows the model', () => {

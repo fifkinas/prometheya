@@ -30,9 +30,10 @@ What must never be done instead: grouping by material. The material named
 called `Connector cover1`, so a material grouping produces checkboxes that hide
 half of something else. The line is drawn by whether a body HAS a part name:
 
-- a body with a part name above it is placed by that name or not at all — a
-  name missing from the table is refused, never rescued by its material,
-  because the name is the evidence and the material is a guess;
+- a body with a part name above it is placed by that name only — a name
+  missing from the table goes to the family words and then to «Інше», never
+  rescued by its material, because the name is the evidence and the material
+  is a guess;
 - a body with no part name anywhere above it may be placed by its material,
   and only by a material name that names a material (`Nickel`, `Welding
   point`, `Reinforced tape`) — `MATERIAL_LAYERS` below.
@@ -41,10 +42,23 @@ A CAD appearance is never evidence. `[Color I05]`, `*2` — anything in square
 brackets or starting with `*` — is a swatch the exporter assigned, not what the
 body is made of, and it is never added to `MATERIAL_LAYERS`.
 
-An unplaced node is never guessed at. `classify` reports a named one in
-`unresolved` and a nameless one by its material in `unresolved_nameless`, and
-the upload service refuses the file, naming either: a missing checkbox is a gap
-the director can see, a checkbox that does nothing is a lie.
+«Ж-2c» (owner, 28.10.2026: any model must be accepted and its parts sorted
+sensibly) turned the refusal into a layer. A named part is placed in
+three steps, and the first that answers wins:
+
+1. the exact table, `PART_LAYERS` (and the `Kvadrat_` strip prefix) — the
+   names measured on the owner's exports, never overruled;
+2. the family words, `FAMILY_RULES` — `Cell`, `Strip`, `tape`, `Shell`, … in
+   the name, case-folded, after `normalise`; ordered, because `Connector
+   cover` is a connector before it is a cover;
+3. «Інше» (`OTHER`) — everything still unknown, visible and switchable like
+   any layer, its names recorded in the manifest as `unknown_parts`.
+
+A nameless body goes by its material as before, and to «Інше» when the
+material says nothing. The model is never refused for a name, and a named
+body is never guessed into a real layer by its material. A checkbox that does
+nothing is still the lie this module exists to prevent — «Інше» hides exactly
+the parts it lists.
 """
 
 from collections.abc import Mapping
@@ -75,7 +89,18 @@ LAYERS: tuple[Layer, ...] = (
     Layer("power", "Силовий провід"),  # 14
     Layer("insulation", "Ізоляційні кільця"),  # 18
     Layer("solder", "Точки пайки"),  # 7
+    # «Ж-2c»: added at the end so the seven above keep their order. The case
+    # is a family the two reference exports never had; the owner's third
+    # export (28.10.2026) has `OuterShell`.
+    Layer("shell", "Корпус"),
+    # Whatever no table and no family word places. Last, because it is the
+    # remainder, not a part of the battery anyone looks for.
+    Layer("other", "Інше"),
 )
+
+# The remainder layer's code — the viewer paints it muted, and its manifest
+# entry carries the names (`unknown_parts`) that landed in it.
+OTHER = "other"
 
 # A node name the exporter duplicated carries a `_2`, `_17` tail; the part is
 # the same part. The CAD's own instance mark `#1` is the same accident written
@@ -93,7 +118,7 @@ _COPY_MARKS = "_#"
 
 # The longest name the tables are consulted for. The longest key is 21
 # characters; a name past 256 is not a part a person typed, it is never looked
-# up, and the refusal prints it cut to this length.
+# up, and the warning prints it cut to this length.
 MAX_NAME_CHARS = 256
 
 # The exporter's own wrapper. Compared case-folded because it is the one name
@@ -129,7 +154,7 @@ def normalise(name: str) -> str:
 
 
 def _shown(name: str) -> str:
-    """A name as the refusal prints it: cut at `MAX_NAME_CHARS`."""
+    """A name as the warning prints it: cut at `MAX_NAME_CHARS`."""
     return name if len(name) <= MAX_NAME_CHARS else name[:MAX_NAME_CHARS] + "…"
 
 
@@ -167,23 +192,51 @@ PART_LAYERS: Mapping[str, str] = {
 # them where an exact name cannot. Tested against the case-folded name with the
 # copy index still on it, not against `normalise`'s output: for a strip named
 # plainly `Kvadrat_1` the copy index IS the whole tail, and stripping it first
-# would leave `kvadrat`, fail this prefix, and refuse an upload over a part the
+# would leave `kvadrat`, fail this prefix, and send to «Інше» a part the
 # rule was written to accept. Every name `normalise` would have matched matches
 # here too — the strip only ever removes a suffix — so this is the same rule,
 # widened at the end that bites.
 WELD_STRIP_PREFIX = "kvadrat_"
 
+# «Ж-2c» — the second step, after the exact table: a word the CAD author put in
+# the name says what family the part belongs to. Matched as a substring of the
+# normalised (case-folded) name, because CAD names glue words together
+# (`OuterShell`) and number them (`Strip 3P`). The ORDER is the rule: the first
+# family whose word occurs wins, so the more specific families come first —
+# `Connector cover` is a connector, `Cell insulator` is insulation, `Balancer
+# wire` is the balancer. A JST plug is the balancer and an XT60 the power lead,
+# as the exact table already classes them; a bare wire or cable is the power
+# lead, «Силовий провід» being the one cable layer there is.
+FAMILY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("insulation", ("duct tape", "tape", "kapton", "insul")),
+    ("balancer", ("balancer", "bms", "jst")),
+    ("power", ("xt60", "xt90", "anderson", "connector")),
+    ("power", ("wire", "cable", "od=")),
+    ("weld_strip", ("strip", "nickel")),
+    ("shell", ("shell", "case", "housing", "cover", "outer")),
+    ("cells", ("cell",)),
+)
+
+
+def family_layer(name: str) -> str | None:
+    """The layer a family word in this normalised name points to, or None."""
+    for code, words in FAMILY_RULES:
+        if any(word in name for word in words):
+            return code
+    return None
+
+
 # THE rule for a body with no part name above it, and never for any other. The
 # reference pack has four such bodies and the second export thirty-nine, all
 # hanging straight under the root assembly through unnamed nodes; for them
 # the material is the only thing the file says. A named body never reaches this
-# table — an unknown name is refused, because rescuing it by material is the
+# table — an unknown name goes to «Інше», because rescuing it by material is the
 # grouping-by-material the module docstring forbids.
 #
 # Every key is a material name that names a material. A CAD appearance —
 # anything in square brackets (`[Color I05]`) or starting with `*` (`*2`) — is a
 # swatch, not evidence, and is never added here, whatever it would place: a
-# nameless body that carries only an appearance is refused and named by it.
+# nameless body that carries only an appearance lands in «Інше» and is named by it.
 MATERIAL_LAYERS: Mapping[str, str] = {
     "solder": "solder",
     "nickel": "weld_strip",
@@ -194,8 +247,12 @@ MATERIAL_LAYERS: Mapping[str, str] = {
 }
 
 # What `unresolved_nameless` says for a nameless body whose primitives carry no
-# material at all — shown to the director inside the refusal, so Ukrainian.
+# material at all — shown to the director in the upload warning, so Ukrainian.
 NO_MATERIAL_UK = "без матеріалу"
+
+# How a nameless body in «Інше» is listed in `unknown_parts`: it has no name,
+# so it is listed by what the file does say about it — its materials.
+NAMELESS_UK = "без назви"
 
 
 @dataclass(frozen=True)
@@ -207,12 +264,14 @@ class Classification:
     `unresolved` holds the part names no rule knows, and `unresolved_nameless`
     the material names of the bodies that have no part name at all and whose
     material places them nowhere (sorted, deduplicated, `NO_MATERIAL_UK` for a
-    body with no material), `nameless_bodies` how many such bodies there are —
-    the refusal says the two kinds apart, because the repair in the CAD is
-    different. `by_material` is the count the material
-    rule placed: four on the reference pack, and a jump in it is the signal
-    that a new export has lost its part names — worth logging even on a model
-    that classifies completely.
+    body with no material), `nameless_bodies` how many such bodies there are.
+    Since «Ж-2c» all of them are in `OTHER`, and `unknown_parts` is the one
+    list the manifest and the upload warning print: the unknown names, then
+    each kind of nameless body by its materials. `by_material` is the count
+    the material rule placed: four on the reference pack, and a jump in it is
+    the signal that a new export has lost its part names. `by_family` is the
+    count the family words placed — zero on both reference exports, and the
+    number to read when a new export lands somewhere unexpected.
     """
 
     assignments: dict[int, str]
@@ -221,6 +280,8 @@ class Classification:
     by_material: int
     unresolved_nameless: list[str] = field(default_factory=list)
     nameless_bodies: int = 0
+    by_family: int = 0
+    unknown_parts: list[str] = field(default_factory=list)
 
 
 def _part_name(node: Mapping[str, Any]) -> str | None:
@@ -376,9 +437,9 @@ def classify(gltf: dict[str, Any]) -> Classification:
     decided to keep the file at all.
 
     Two paths, and a body takes exactly one. A body with a part name above it
-    is placed by the name or reported in `unresolved` by it. A body with no
-    part name above it is placed by its material or reported in
-    `unresolved_nameless` by its materials.
+    is placed by the exact table, then by the family words, then into
+    `OTHER`. A body with no part name above it is placed by its material, or
+    into `OTHER`. Every mesh node gets a layer; nothing is refused here.
     """
     nodes: list[dict[str, Any]] = gltf.get("nodes") or []
     parents = parent_map(gltf)
@@ -387,8 +448,10 @@ def classify(gltf: dict[str, Any]) -> Classification:
     assignments: dict[int, str] = {}
     unresolved: list[str] = []
     nameless: list[str] = []
+    nameless_parts: list[str] = []
     nameless_bodies = 0
     by_material = 0
+    by_family = 0
 
     for index in mesh_node_indices(gltf):
         ancestor = ancestors[index] if 0 <= index < len(ancestors) else None
@@ -396,26 +459,36 @@ def classify(gltf: dict[str, Any]) -> Classification:
         layer: str | None = None
         if ancestor is not None:
             # A name past `MAX_NAME_CHARS` is never looked up: no part a
-            # person typed is that long, and it stays named — refused below by
-            # its first characters, never rescued by its material.
+            # person typed is that long, and it lands in «Інше» under its
+            # first characters, never rescued by its material.
             if len(ancestor) <= MAX_NAME_CHARS:
-                layer = PART_LAYERS.get(normalise(ancestor))
+                key = normalise(ancestor)
+                layer = PART_LAYERS.get(key)
                 if layer is None and ancestor.lower().startswith(WELD_STRIP_PREFIX):
                     layer = "weld_strip"
+                if layer is None:
+                    layer = family_layer(key)
+                    if layer is not None:
+                        by_family += 1
             if layer is None:
                 # The name is what the director sees in the CAD tree, and it
-                # is what the refusal prints. The material is not consulted:
+                # is what the warning prints. The material is not consulted:
                 # an unknown name is a gap in the table, not a nameless body.
                 unresolved.append(_shown(ancestor))
-                continue
+                layer = OTHER
         else:
             material_names = _material_names(index, gltf)
             layer = _material_layer(material_names)
             if layer is None:
-                nameless.extend([_shown(name) for name in material_names] or [NO_MATERIAL_UK])
+                shown = sorted({_shown(name) for name in material_names})
+                nameless.extend(shown or [NO_MATERIAL_UK])
+                nameless_parts.append(
+                    f"{NAMELESS_UK} ({', '.join(shown)})" if shown else NAMELESS_UK
+                )
                 nameless_bodies += 1
-                continue
-            by_material += 1
+                layer = OTHER
+            else:
+                by_material += 1
 
         assignments[index] = layer
 
@@ -423,15 +496,24 @@ def classify(gltf: dict[str, Any]) -> Classification:
     for code in assignments.values():
         counts[code] = counts.get(code, 0) + 1
 
+    unknown_parts = sorted(set(unresolved)) + sorted(set(nameless_parts))
+
     # LAYERS order, not counting order: this list is the checkbox column, and a
     # panel whose controls reshuffle between two models is a panel nobody
     # trusts. A layer no part of this model has is dropped rather than shown
     # disabled — a battery without a balancer is a real product, not a fault.
-    manifest: list[dict[str, Any]] = [
-        {"code": layer.code, "label_uk": layer.label_uk, "node_count": counts[layer.code]}
-        for layer in LAYERS
-        if counts.get(layer.code)
-    ]
+    manifest: list[dict[str, Any]] = []
+    for known in LAYERS:
+        if not counts.get(known.code):
+            continue
+        entry: dict[str, Any] = {
+            "code": known.code,
+            "label_uk": known.label_uk,
+            "node_count": counts[known.code],
+        }
+        if known.code == OTHER:
+            entry["unknown_parts"] = unknown_parts
+        manifest.append(entry)
 
     return Classification(
         assignments=assignments,
@@ -440,4 +522,6 @@ def classify(gltf: dict[str, Any]) -> Classification:
         by_material=by_material,
         unresolved_nameless=sorted(set(nameless)),
         nameless_bodies=nameless_bodies,
+        by_family=by_family,
+        unknown_parts=unknown_parts,
     )

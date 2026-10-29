@@ -376,7 +376,7 @@ class TestTheBudget:
 
 
 class TestTheClassifier:
-    """Every mesh node must land on a checkbox, or the file is refused."""
+    """Every mesh node lands on a checkbox — «Інше» when nothing else names it («Ж-2c»)."""
 
     def test_the_seven_layers_are_counted(self):
         prepared = media.prepare_model(
@@ -445,29 +445,29 @@ class TestTheClassifier:
         assert prepared.report["layers_resolved_by_material"] == 1
 
     def test_a_named_unknown_part_is_not_rescued_by_its_material(self):
-        """`Bracket 4` is nickel, but a name the table lacks is refused, not guessed."""
-        with pytest.raises(ValidationError) as excinfo:
-            media.prepare_model(
-                a_model(
-                    [a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Bracket 4", material=0)],
-                    materials=["Nickel"],
-                ),
-                owner_kind="battery",
-            )
-        assert message_of(excinfo).startswith(
-            "Не вдалося визначити групу для 1 деталей: Bracket 4. "
+        """`Bracket 4` is nickel, but a name the table lacks goes to «Інше», not the strip."""
+        prepared = media.prepare_model(
+            a_model(
+                [a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Bracket 4", material=0)],
+                materials=["Nickel"],
+            ),
+            owner_kind="battery",
         )
+        counts = {layer["code"]: layer["node_count"] for layer in prepared.layers or []}
+        assert counts["other"] == 1
+        assert "weld_strip" not in counts
 
-    def test_an_unknown_part_is_refused_by_name(self):
-        with pytest.raises(ValidationError) as excinfo:
-            media.prepare_model(
-                a_model([a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Кронштейн 5")]),
-                owner_kind="battery",
-            )
-        assert "Кронштейн 5" in message_of(excinfo)
+    def test_an_unknown_part_lands_in_other_by_name(self):
+        prepared = media.prepare_model(
+            a_model([a_part(CELL_NAME), a_part(HOLDER_NAME), a_part("Кронштейн 5")]),
+            owner_kind="battery",
+        )
+        other = (prepared.layers or [])[-1]
+        assert other["code"] == "other"
+        assert other["unknown_parts"] == ["Кронштейн 5"]
 
-    def test_a_flattened_export_is_refused(self):
-        """No named group anywhere: explode/flatten was used, and nothing can resolve."""
+    def test_a_flattened_export_is_accepted_into_other(self):
+        """No named group anywhere: explode/flatten was used — shown, not refused («Ж-2c»)."""
         gltf = {
             "asset": {"version": "2.0"},
             "scenes": [{"nodes": [0]}],
@@ -483,9 +483,10 @@ class TestTheClassifier:
                 }
             ],
         }
-        with pytest.raises(ValidationError) as excinfo:
-            media.prepare_model(make_glb(gltf), owner_kind="battery")
-        assert "групи" in message_of(excinfo)
+        prepared = media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert prepared.layers == [
+            {"code": "other", "label_uk": "Інше", "node_count": 1, "unknown_parts": ["без назви"]}
+        ]
 
     def test_a_cell_model_needs_no_layers_at_all(self):
         """A connector is one part: the CSP and size gates run, the layer rules do not."""
@@ -594,36 +595,31 @@ class TestTheSecondCadTree:
         result = battery_layers.classify(an_assembly([(None, None)]))
         assert result.unresolved_nameless == ["без матеріалу"]
 
-    def test_the_nameless_refusal_names_the_materials(self):
-        with pytest.raises(ValidationError) as excinfo:
-            media.prepare_model(
-                make_glb(
-                    an_assembly(
-                        [(None, "[Color I05]")] * 8
-                        + [(None, "[Color A05]")] * 4
-                        + [(None, "Welding point")]
-                    )
-                ),
-                owner_kind="battery",
-            )
-        assert message_of(excinfo) == (
-            "12 безіменних деталей просто під коренем збірки "
-            "(матеріали: [Color A05], [Color I05]) — "
-            "згрупуйте їх у CAD у деталь або дайте їм назву"
+    def test_nameless_bodies_land_in_other_by_their_materials(self):
+        prepared = media.prepare_model(
+            make_glb(
+                an_assembly(
+                    [(None, "[Color I05]")] * 8
+                    + [(None, "[Color A05]")] * 4
+                    + [(None, "Welding point")]
+                )
+            ),
+            owner_kind="battery",
         )
+        other = (prepared.layers or [])[-1]
+        assert other["code"] == "other"
+        assert other["node_count"] == 12
+        assert other["unknown_parts"] == ["без назви ([Color A05])", "без назви ([Color I05])"]
 
-    def test_both_kinds_are_named_apart(self):
-        """A named unknown and a nameless body: two sentences, two repairs."""
-        with pytest.raises(ValidationError) as excinfo:
-            media.prepare_model(
-                make_glb(an_assembly([("Unknown part", "Nickel"), (None, "[Color I05]")])),
-                owner_kind="battery",
-            )
-        assert message_of(excinfo) == (
-            "Не вдалося визначити групу для 1 деталей: Unknown part. "
-            "Назвіть їх у CAD одним із відомих імен або надішліть файл програмісту. "
-            "1 безіменних деталей просто під коренем збірки (матеріали: [Color I05]) — "
-            "згрупуйте їх у CAD у деталь або дайте їм назву"
+    def test_both_kinds_are_listed_in_one_warning(self):
+        """A named unknown and a nameless body: one list, names first."""
+        prepared = media.prepare_model(
+            make_glb(an_assembly([("Unknown part", "Nickel"), (None, "[Color I05]")])),
+            owner_kind="battery",
+        )
+        assert media.unknown_parts_warning(prepared.layers) == (
+            "Модель прийнято; 2 деталей без групи показано в шарі «Інше»: "
+            "Unknown part, без назви ([Color I05])"
         )
 
     def test_the_first_tree_still_classifies_as_before(self):
@@ -645,6 +641,9 @@ class TestTheSecondCadTree:
         assert result.unresolved == []
         assert result.unresolved_nameless == []
         assert result.by_material == 1
+        # «Ж-2c»: the family words never touch a name the exact table knows.
+        assert result.by_family == 0
+        assert result.unknown_parts == []
         assert sorted(result.assignments.values()) == sorted(
             [
                 "cells",
@@ -701,6 +700,7 @@ class TestAHostileTree:
         assert result.unresolved == []
         assert result.nameless_bodies == 10
         assert list(result.assignments.values()).count("cells") == depth - 10
+        assert list(result.assignments.values()).count("other") == 10
 
     def test_a_cycle_does_not_spin(self):
         gltf = {
@@ -714,11 +714,14 @@ class TestAHostileTree:
         }
         assert battery_layers.classify(gltf).assignments == {1: "cells"}
 
-    def test_a_name_past_the_cap_is_refused_cut(self):
+    def test_a_name_past_the_cap_lands_in_other_cut(self):
+        """Never looked up — not by the table, not by the family words («cell» is in it)."""
         long_name = CELL_NAME + "x" * 1_000
         result = battery_layers.classify(an_assembly([(long_name, "Nickel")]))
         assert result.unresolved == [long_name[: battery_layers.MAX_NAME_CHARS] + "…"]
+        assert result.unknown_parts == result.unresolved
         assert "weld_strip" not in result.assignments.values()
+        assert list(result.assignments.values()).count("other") == 1
 
     def test_a_tree_past_the_node_ceiling_is_refused(self):
         gltf = an_assembly([])
@@ -731,6 +734,171 @@ class TestAHostileTree:
             "Забагато вузлів у дереві моделі: 5 001, дозволено 5 000. "
             "Експортуйте лише зібраний пакет"
         )
+
+
+# «Ж-2c»: the eight names of the owner's refused upload of 28.10.2026 that the
+# refusal printed, plus two invented names standing in for its «та ще 2».
+OWNER_EXPORT_NAMES: dict[str, str] = {
+    "Cell_21700_EVE 50E": "cells",
+    "Cell_21700_EVE 50E_1": "cells",
+    "Duct tape_2x9": "insulation",
+    "OuterShell": "shell",
+    "Strip 3P": "weld_strip",
+    "Strip 3P_1": "weld_strip",
+    "Strip 4P": "weld_strip",
+    "Strip 4P_1": "weld_strip",
+    "Bracket 7": "other",
+    "Spacer M3": "other",
+}
+
+OWNER_EXPORT_WARNING = (
+    "Модель прийнято; 2 деталей без групи показано в шарі «Інше»: Bracket 7, Spacer M3"
+)
+
+
+def an_owner_export() -> bytes:
+    return a_model([a_part(name) for name in OWNER_EXPORT_NAMES])
+
+
+class TestAnyModelIsAccepted:
+    """«Ж-2c»: exact names first, family words second, «Інше» for the rest."""
+
+    def test_the_ten_names_land_where_they_belong(self):
+        gltf = read_glb(an_owner_export()).gltf
+        result = battery_layers.classify(gltf)
+        landed = {
+            gltf["nodes"][index + 1]["name"]: code for index, code in result.assignments.items()
+        }
+        assert landed == OWNER_EXPORT_NAMES
+        assert result.by_family == 8
+
+    def test_the_owner_export_is_accepted_with_a_warning(self):
+        prepared = media.prepare_model(an_owner_export(), owner_kind="battery")
+        assert [layer["code"] for layer in prepared.layers or []] == [
+            "cells",
+            "weld_strip",
+            "insulation",
+            "shell",
+            "other",
+        ]
+        other = (prepared.layers or [])[-1]
+        assert other == {
+            "code": "other",
+            "label_uk": "Інше",
+            "node_count": 2,
+            "unknown_parts": ["Bracket 7", "Spacer M3"],
+        }
+        assert media.unknown_parts_warning(prepared.layers) == OWNER_EXPORT_WARNING
+        assert prepared.report["layers_resolved_by_family"] == 8
+        assert prepared.report["layers_other"] == 2
+
+    def test_the_root_extras_carry_the_unknown_parts(self):
+        prepared = media.prepare_model(an_owner_export(), owner_kind="battery")
+        layers = _stamped_gltf(prepared)["extras"]["layers"]
+        assert layers[-1]["unknown_parts"] == ["Bracket 7", "Spacer M3"]
+        for node in _stamped_gltf(prepared)["nodes"]:
+            if node.get("name") == "Geom3D":
+                assert node["extras"]["layer"] in OWNER_EXPORT_NAMES.values()
+
+    def test_a_model_with_every_part_unknown_is_still_accepted(self):
+        prepared = media.prepare_model(
+            a_model([a_part("Bracket 7"), a_part("Spacer M3"), a_part("Кронштейн 5")]),
+            owner_kind="battery",
+        )
+        assert prepared.layers == [
+            {
+                "code": "other",
+                "label_uk": "Інше",
+                "node_count": 3,
+                "unknown_parts": ["Bracket 7", "Spacer M3", "Кронштейн 5"],
+            }
+        ]
+        assert media.unknown_parts_warning(prepared.layers) == (
+            "Модель прийнято; 3 деталей без групи показано в шарі «Інше»: "
+            "Bracket 7, Spacer M3, Кронштейн 5"
+        )
+
+    def test_a_long_list_is_cut_the_way_the_old_refusal_was(self):
+        names = [f"Bracket {number}" for number in range(10)]
+        prepared = media.prepare_model(
+            a_model([a_part(name) for name in names]), owner_kind="battery"
+        )
+        assert media.unknown_parts_warning(prepared.layers) == (
+            "Модель прийнято; 10 деталей без групи показано в шарі «Інше»: "
+            + ", ".join(names[:8])
+            + " та ще 2"
+        )
+
+    def test_a_model_with_every_part_known_has_no_warning(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        assert "other" not in {layer["code"] for layer in prepared.layers or []}
+        assert media.unknown_parts_warning(prepared.layers) is None
+        assert prepared.report["layers_other"] == 0
+
+    @pytest.mark.parametrize(
+        ("name", "code"),
+        [
+            ("Connector cover", "power"),
+            ("Cell insulator", "insulation"),
+            ("Kapton ring", "insulation"),
+            ("Balancer wire", "balancer"),
+            ("BMS 4S", "balancer"),
+            ("JST PH 2.0", "balancer"),
+            ("XT90-S", "power"),
+            ("Anderson SB50", "power"),
+            ("Power cable", "power"),
+            ("od=2 cm id=1 cm", "power"),
+            ("Nickel 0.15", "weld_strip"),
+            ("Top Cover", "shell"),
+            ("Housing#2", "shell"),
+            ("CASE_LEFT", "shell"),
+        ],
+    )
+    def test_the_family_words_and_their_order(self, name, code):
+        result = battery_layers.classify(an_assembly([(name, None)]))
+        assert result.unresolved == []
+        assert sorted(result.assignments.values()) == sorted(["cells", code])
+
+    @pytest.mark.parametrize(
+        ("name", "code"),
+        [
+            # A family word would say «power» — the measured table says balancer.
+            ("od=1,7 cm id=0,7 cm", "balancer"),
+            ("Connector XT60H-F#1", "power"),
+            ("Duct tape_2x6", "insulation"),
+            ("Soldering balance", "solder"),
+        ],
+    )
+    def test_the_exact_table_wins_over_the_family(self, name, code):
+        result = battery_layers.classify(an_assembly([(name, None)]))
+        assert result.by_family == 0
+        assert code in result.assignments.values()
+
+    def test_the_seven_layers_keep_their_order_and_two_follow(self):
+        assert [layer.code for layer in battery_layers.LAYERS] == [
+            "cells",
+            "weld_strip",
+            "balancer",
+            "holder",
+            "power",
+            "insulation",
+            "solder",
+            "shell",
+            "other",
+        ]
+        labels = {layer.code: layer.label_uk for layer in battery_layers.LAYERS}
+        assert labels["shell"] == "Корпус"
+        assert labels["other"] == "Інше"
+
+    def test_a_file_with_no_mesh_is_still_refused(self):
+        gltf = {
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "OuterShell"}],
+        }
+        with pytest.raises(ValidationError) as excinfo:
+            media.prepare_model(make_glb(gltf), owner_kind="battery")
+        assert message_of(excinfo) == media.NO_MESHES_REFUSAL
 
 
 class TestTheLayoutRefusal:
@@ -1460,6 +1628,24 @@ class TestTheRoutes:
         assert [layer["code"] for layer in layers] == ["cells", "weld_strip", "holder"]
         assert layers[0]["label_uk"] == "Комірки 21700"
         assert [layer["node_count"] for layer in layers] == [1, 1, 1]
+        assert response.json()["data"]["warning"] is None
+
+    @pytest.mark.asyncio
+    async def test_a_model_with_unknown_parts_is_stored_with_a_warning(
+        self, client, db, make_worker, auth_cookie
+    ):
+        """«Ж-2c»: 200 and a warning, where a 422 used to be."""
+        battery = await _a_battery(db)
+        boss = await make_worker("super_admin")
+        response = await client.post(
+            f"/api/v1/catalog/battery/{battery.id}/model3d",
+            headers=auth_cookie(boss),
+            files={"file": ("pack.glb", an_owner_export(), media.MODEL_CONTENT_TYPE)},
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["warning"] == OWNER_EXPORT_WARNING
+        assert data["layers"][-1]["unknown_parts"] == ["Bracket 7", "Spacer M3"]
 
     @pytest.mark.asyncio
     async def test_a_photograph_answers_no_manifest_rather_than_an_empty_one(
