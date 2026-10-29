@@ -181,6 +181,33 @@ async def test_a_retest_of_a_defect_pack_is_free_and_an_ok_clears_its_fields(db)
     ]
 
 
+async def test_a_wrong_ok_is_undone_by_a_defect_at_the_same_table(db):
+    # «СК-15»: the scan at «ВТК» records «Готово» at once, so a pack let through
+    # by mistake is put right by «Брак», then the same pack, at the same table.
+    table = await make_workplace(db, "testing")
+    unit = await make_unit(db)
+
+    first = await production.record_test_result(db, unit.serial, table.code, "ok")
+    undone = await production.record_test_result(db, unit.serial, table.code, "defect")
+
+    assert first["unit"]["current_stage"] == "ready"
+    assert undone["unit"]["current_stage"] == "defect"
+    assert undone["unit"]["defect_stage"] == QC_STAGE
+    assert [e.stage for e in await events_of(db, unit)] == ["tested_ok", "tested_defect"]
+
+
+async def test_the_verdict_on_a_pack_not_yet_soldered_is_refused_and_records_nothing(db):
+    # «СК-15»: the scan is the verdict now, and the chain rule still holds.
+    table = await make_workplace(db, "testing")
+    unit = await make_unit(db, stage="welded")
+
+    with pytest.raises(ConflictError) as refused:
+        await production.record_test_result(db, unit.serial, table.code, "ok")
+
+    assert refused.value.detail == production.NOT_SOLDERED
+    assert await events_of(db, unit) == []
+
+
 async def test_a_reason_outside_the_dictionary_or_retired_is_refused(db):
     table = await make_workplace(db, "testing")
     unit = await make_unit(db)

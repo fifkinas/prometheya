@@ -7,7 +7,7 @@ import type { SeedState } from './stack.ts';
  * The scanner's own word on two benches no other flow covers («СК-6»): a
  * badge seats a person on a soldering table and opens their cabinet, a short
  * burst and a slow one are named for what they are, and the «ВТК» bench takes
- * a verdict by touch.
+ * «Готово» by the scan alone («СК-15»).
  */
 
 const FREE_TABLE = 'Стіл вільний';
@@ -65,7 +65,7 @@ test('a badge seats the solderer and opens the cabinet; a short burst and a dead
     await expect(seated).toBeVisible();
 });
 
-test('the «ВТК» bench takes a slow scan with a warning and a verdict by touch', async ({
+test('the «ВТК» bench takes a slow scan with a warning and records «Готово» by the scan', async ({
     page,
 }) => {
     const seed = readSeed();
@@ -73,9 +73,7 @@ test('the «ВТК» bench takes a slow scan with a warning and a verdict by tou
 
     await unlockStation(page, table.code, seed.kiosk_password);
     await expect(page.locator('header')).toContainText(table.label);
-    await expect(
-        page.getByText('Відскануйте виріб, щоб записати результат перевірки.'),
-    ).toBeVisible();
+    await expect(page.getByText('Скан записує «Готово».', { exact: false })).toBeVisible();
 
     const serial = await solderedUnit(page, seed);
 
@@ -83,10 +81,8 @@ test('the «ВТК» bench takes a slow scan with a warning and a verdict by tou
     // 400 ms a tired cable still makes. Taken, and named slow.
     await page.keyboard.type(serial, { delay: 150 });
     await page.keyboard.press('Enter');
-    await expect(page.getByText('Виріб на перевірці', { exact: true })).toBeVisible();
-    await expect(page.getByText(serial, { exact: true })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Готово', exact: true }).click();
+    // «СК-15»: the scan is the verdict — no tap after it.
     const feedback = lastScan(page);
     await expect(feedback).toContainText(serial);
     await expect(feedback).toContainText(UNATTRIBUTED);

@@ -290,13 +290,18 @@ UNKNOWN_STATION_KIND = "Невідомий тип робочого місця"
 
 # --- Sentences this lane wrote (reported to the owner as NEW COPY) ---
 
-TESTING_NEEDS_VERDICT = "Це стіл ВТК: відскануйте виріб і натисніть «Готово» або «Брак»."
+TESTING_NEEDS_VERDICT = (
+    "Це стіл ВТК: скан на екрані стола записує «Готово», а для браку спершу натисніть «Брак»."
+)
 VERDICT_ONLY_AT_TESTING = "Результат перевірки ставлять лише на столі ВТК — це стіл «{label}»."
 MINT_ONLY_AT_ASSEMBLY = "Номери виробів друкують лише на столі складання — це стіл «{label}»."
 # Batch «КЯ-1» (25.10.2026): «Брак» at a work table. The testing bench gives
-# its defect as a verdict after the scan, so its own button is named; a stage
-# the table could not have received the pack from is refused with the ones it can.
-FLOOR_DEFECT_AT_TESTING = "На столі ВТК брак ставлять кнопкою «Брак» після сканування."
+# its defect as a verdict on its own screen -- «Брак» first, then the scan
+# («СК-15», 29.10.2026) -- so its own button is named; a stage the table could
+# not have received the pack from is refused with the ones it can.
+FLOOR_DEFECT_AT_TESTING = (
+    "На столі ВТК брак ставлять на екрані стола: спершу «Брак», потім скан виробу."
+)
 FLOOR_DEFECT_STAGE = (
     "На цьому столі етап браку — лише: {allowed}. Виберіть етап, на якому пакет зіпсували."
 )

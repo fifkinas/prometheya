@@ -27,6 +27,12 @@ import { makeScanResult, makeStationView } from '../src/features/stations/statio
  * the screen it leaves, after a good and after a refused scan, and records one
  * short video per screen and theme: a free table, a sign-in, a good scan, a
  * refused one, a good scan of an article of another colour group.
+ *
+ * The «ВТК» table, where the packer sits, has its own states («СК-15»: the
+ * scan records «Готово», «Брак» is pressed before the scan): free, the person
+ * at it, a scan recorded, «Брак» waiting for its scan, the defect recorded,
+ * and the chain rule's refusal of a pack not yet soldered — with its peaks
+ * and its own video at the two eye sizes.
  */
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -124,10 +130,64 @@ function scanOk(serial: string, card: BatteryCard = CARD): ScanResult {
     };
 }
 
+// The «ВТК» bench, where the packer sits (there is no packing station kind):
+// a scan puts the pack up, a tap on «Готово» or «Брак» records it.
+const VTK_CODE = 't1_1';
+const PACKER = { ...BINDING, full_name: 'Мельник Ірина', post_label: 'Пакувальник' };
+// The five reasons the defect-reasons migration seeds (d2f9a4c1e7b6) and the
+// stages `core.defects.DEFECT_STAGES` derives: the phases, then «ВТК».
+const VTK_DEFECT_OPTIONS = {
+    reasons: [
+        'Погана пайка',
+        'Брак елемента',
+        'Пошкоджений корпус',
+        'Не тримає напругу',
+        'Інше',
+    ].map((code, index) => ({ id: index + 1, code })),
+    stages: ['Паяння', 'Зварювання', 'Збірка', 'ВТК'],
+};
+// `production_service.NOT_SOLDERED`, the chain rule's refusal at the testing
+// table, verbatim.
+const NOT_SOLDERED = 'Цей виріб ще не пройшов паяння — відправте його на ділянку паяння.';
+
+/** The testing table's verdict as the server answers it (`record_test_result`). */
+function verdictResult(
+    serial: string,
+    verdict: 'ok' | 'defect',
+    card: BatteryCard = CARD,
+): ScanResult {
+    const base = scanOk(serial, card);
+    const defect = verdict === 'defect';
+    return {
+        ...base,
+        unit: {
+            ...base.unit,
+            current_stage: defect ? 'defect' : 'ready',
+            defect_reason: defect ? 'Погана пайка' : null,
+            defect_stage: defect ? 'ВТК' : null,
+        },
+        event: {
+            ...base.event,
+            stage: defect ? 'tested_defect' : 'tested_ok',
+            workplace_code: VTK_CODE,
+            worker_name: PACKER.full_name,
+            defect_reason: defect ? 'Погана пайка' : null,
+            defect_stage: defect ? 'ВТК' : null,
+        },
+        credited: { worker_id: PACKER.worker_id, full_name: PACKER.full_name },
+        message: `Зараховано: ${PACKER.full_name}.`,
+    };
+}
+
 interface StationCase {
     /** The station's own GET; a function when a case changes it midway (a sign-in). */
     station: Answer | (() => Answer);
     scans?: Answer[];
+    /** The testing table's verdicts (`POST /test-result`), in order. */
+    verdicts?: Answer[];
+    /** Every verdict body the page sent, for a case that checks what was recorded. */
+    verdictsSent?: unknown[];
+    defectOptions?: Answer;
     orders?: Answer;
     /** Handed the station's socket, for a case that plays the server's pushes. */
     onSocket?: (ws: WebSocketRoute) => void;
@@ -140,6 +200,7 @@ interface StationCase {
 async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
     const unanswered: string[] = [];
     const scans = [...(mock.scans ?? [])];
+    const verdicts = [...(mock.verdicts ?? [])];
     await page.route(
         (url) => url.pathname.startsWith('/api/'),
         async (route) => {
@@ -153,6 +214,9 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 answer = ok({});
             } else if (method === 'POST' && pathname === '/api/v1/production/scan') {
                 answer = scans.shift() ?? refused(409, 'Сканування в макеті скінчились.');
+            } else if (method === 'POST' && pathname === '/api/v1/production/test-result') {
+                mock.verdictsSent?.push(request.postDataJSON());
+                answer = verdicts.shift() ?? refused(409, 'Вердикти в макеті скінчились.');
             } else if (method === 'GET' && pathname.endsWith('/orders')) {
                 answer = mock.orders ?? ok({ mode: 'both', orders: [] });
             } else if (method === 'GET' && pathname === '/api/v1/production/batteries') {
@@ -173,7 +237,7 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                     })),
                 );
             } else if (method === 'GET' && pathname === '/api/v1/production/defect-reasons') {
-                answer = ok({ reasons: [], stages: [] });
+                answer = mock.defectOptions ?? ok({ reasons: [], stages: [] });
             } else if (method === 'GET' && pathname.startsWith('/api/v1/catalog/battery/')) {
                 const id = Number(/^\/api\/v1\/catalog\/battery\/(\d+)\//.exec(pathname)?.[1]);
                 const card = CARDS.find((candidate) => candidate.id === id) ?? CARD;
@@ -394,6 +458,43 @@ const assemblyBound = (): StationView =>
         { code: 'asm_1', station_kind: 'assembly', label_uk: 'Збирання 1' },
         { current_battery: CURRENT, binding: { ...BINDING, post_label: 'Збиральник' } },
     );
+/** The «ВТК» table, free or with the packer at it, and the day's verdicts so far. */
+const vtkView = (bound: boolean): StationView =>
+    makeStationView(
+        { code: VTK_CODE, station_kind: 'testing', label_uk: 'ВТК 1_1' },
+        {
+            current_battery: CURRENT,
+            qr_base_url: 'https://svarog.net.ua',
+            binding: bound ? PACKER : null,
+            today: {
+                printed: 41,
+                assembled: 0,
+                welded: 0,
+                soldered: 0,
+                tested_ok: 12,
+                tested_defect: 1,
+            },
+        },
+    );
+
+/** The packer's header and the bench's standing sentence: the screen before any scan. */
+async function vtkReady(page: Page): Promise<void> {
+    await page.goto(`/station/${VTK_CODE}`);
+    await expect(page.locator('header')).toContainText(PACKER.full_name);
+    await expect(page.getByText('Скан записує «Готово».', { exact: false })).toBeVisible();
+}
+
+/** «Брак» pressed: the reasons are up and the next scan is the defect. */
+async function vtkArmDefect(page: Page): Promise<void> {
+    await page.getByRole('button', { name: 'Брак', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Наступний скан запише брак.');
+    await dialog.getByRole('button', { name: 'Погана пайка' }).click();
+    await expect(dialog.getByRole('button', { name: 'ВТК' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+    );
+}
 
 for (const viewport of VIEWPORTS) {
     for (const theme of THEMES) {
@@ -502,6 +603,111 @@ for (const viewport of VIEWPORTS) {
                 ).toBeVisible();
                 await expect(page.getByLabel('Кількість етикеток')).toBeVisible();
                 await proveOneScreen(page, name('assembly-pick'), 'station-root', unanswered);
+            });
+
+            test('ВТК: free table, the login code is the work area', async ({ page }) => {
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(false)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                });
+                await page.goto(`/station/${VTK_CODE}`);
+                await expect(
+                    page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                ).toBeVisible();
+                await proveOneScreen(page, name('vtk-idle'), 'station-root', unanswered);
+            });
+
+            test('ВТК: the packer at the table, no scan yet', async ({ page }) => {
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(true)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                });
+                await vtkReady(page);
+                await expect(
+                    page.getByText("Відскануйте етикетку виробу. Номер з'явиться тут."),
+                ).toBeVisible();
+                await proveOneScreen(page, name('vtk-worker'), 'station-root', unanswered);
+            });
+
+            test('ВТК: a scan, and «Готово» is recorded', async ({ page }) => {
+                const sent: unknown[] = [];
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(true)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                    verdicts: [ok(verdictResult('0000000017', 'ok'))],
+                    verdictsSent: sent,
+                });
+                await vtkReady(page);
+                await wedgeScan(page, '0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('ВТК: готово');
+                await flashGone(page);
+                expect(sent).toEqual([
+                    { serial: '0000000017', verdict: 'ok', workplace_code: VTK_CODE },
+                ]);
+                await proveOneScreen(page, name('vtk-ok'), 'station-root', unanswered);
+            });
+
+            test('ВТК: «Брак» pressed, waiting for the scan', async ({ page }) => {
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(true)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                    verdicts: [ok(verdictResult('0000000017', 'ok'))],
+                });
+                await vtkReady(page);
+                await wedgeScan(page, '0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await flashGone(page);
+                await vtkArmDefect(page);
+                await proveOneScreen(page, name('vtk-defect-armed'), 'station-root', unanswered);
+            });
+
+            test('ВТК: the scan after «Брак», the defect recorded', async ({ page }) => {
+                const sent: unknown[] = [];
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(true)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                    verdicts: [
+                        ok(verdictResult('0000000017', 'ok')),
+                        ok(verdictResult('0000000025', 'defect')),
+                    ],
+                    verdictsSent: sent,
+                });
+                await vtkReady(page);
+                await wedgeScan(page, '0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await flashGone(page);
+                await vtkArmDefect(page);
+                await wedgeScan(page, '0000000025');
+                await expect(page.getByRole('dialog')).toHaveCount(0);
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000025');
+                await expect(page.getByTestId('scan-tile')).toContainText('ВТК: брак');
+                await flashGone(page);
+                expect(sent[1]).toEqual({
+                    serial: '0000000025',
+                    verdict: 'defect',
+                    defect_reason: 'Погана пайка',
+                    defect_stage: 'ВТК',
+                    workplace_code: VTK_CODE,
+                });
+                await proveOneScreen(page, name('vtk-defect'), 'station-root', unanswered);
+            });
+
+            test('ВТК: a pack not yet soldered is refused', async ({ page }) => {
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(true)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                    verdicts: [ok(verdictResult('0000000017', 'ok')), refused(409, NOT_SOLDERED)],
+                });
+                await vtkReady(page);
+                await wedgeScan(page, '0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await flashGone(page);
+                await wedgeScan(page, '0000000052');
+                await expect(page.getByTestId('scan-tile')).toHaveAttribute('data-dimmed', 'true');
+                await expect(page.getByText(NOT_SOLDERED).first()).toBeVisible();
+                await flashGone(page);
+                await proveOneScreen(page, name('vtk-refused'), 'station-root', unanswered);
             });
 
             test('tablet: the password screen', async ({ page }) => {
@@ -674,6 +880,24 @@ async function scanAndShootPeak(
     await setFlashHold(page, false);
 }
 
+/**
+ * The «ВТК» peak, as `scanAndShootPeak`, for a flash whose colour is what the
+ * case is about: the screen's own tone is read from the layer and written
+ * beside the shot, so a defect's colour is recorded rather than assumed.
+ */
+async function scanAndShootAnyPeak(page: Page, serial: string, file: string): Promise<string> {
+    const solid = page.locator('[data-testid="scan-flash"][data-step="solid"]');
+    await setFlashHold(page, true);
+    await wedgeScan(page, serial);
+    await expect(solid).toHaveCount(1);
+    await page.screenshot({ path: path.join(OUT, `${file}.png`) });
+    const tone = (await solid.getAttribute('data-tone')) ?? '';
+    expect(await solid.count(), 'the flash was gone before the shot').toBe(1);
+    await setFlashHold(page, false);
+    writeFileSync(path.join(OUT, `${file}.json`), JSON.stringify({ name: file, tone }, null, 1));
+    return tone;
+}
+
 for (const viewport of EYE_VIEWPORTS) {
     for (const theme of THEMES) {
         const size = `${String(viewport.width)}x${String(viewport.height)}`;
@@ -723,6 +947,50 @@ for (const viewport of EYE_VIEWPORTS) {
                     'station-root',
                     unanswered,
                 );
+            });
+
+            test('ВТК: the flash at its peak and the screen after it, «Готово», refused, «Брак»', async ({
+                page,
+            }) => {
+                await installFlashHold(page);
+                const unanswered = await mockStation(page, {
+                    station: ok(vtkView(true)),
+                    defectOptions: ok(VTK_DEFECT_OPTIONS),
+                    verdicts: [
+                        ok(verdictResult('0000000017', 'ok')),
+                        refused(409, NOT_SOLDERED),
+                        ok(verdictResult('0000000025', 'defect')),
+                    ],
+                });
+                await vtkReady(page);
+                await expect(page.getByText('Наживо')).toBeAttached();
+
+                await scanAndShootPeak(
+                    page,
+                    '0000000017',
+                    'accepted',
+                    `${name('vtk-ok-peak')}.png`,
+                );
+                await flashGone(page);
+                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await proveOneScreen(page, name('vtk-ok-settled'), 'station-root', unanswered);
+
+                await scanAndShootPeak(
+                    page,
+                    '0000000052',
+                    'refused',
+                    `${name('vtk-refused-peak')}.png`,
+                );
+                await expect(page.getByTestId('scan-flash')).toContainText(NOT_SOLDERED);
+                await flashGone(page);
+                await expect(page.getByTestId('scan-tile')).toHaveAttribute('data-dimmed', 'true');
+                await proveOneScreen(page, name('vtk-refused-settled'), 'station-root', unanswered);
+
+                await vtkArmDefect(page);
+                await scanAndShootAnyPeak(page, '0000000025', name('vtk-defect-peak'));
+                await flashGone(page);
+                await expect(page.getByTestId('scan-tile')).toContainText('ВТК: брак');
+                await proveOneScreen(page, name('vtk-defect-settled'), 'station-root', unanswered);
             });
 
             test.describe('recorded', () => {
@@ -800,6 +1068,75 @@ for (const viewport of EYE_VIEWPORTS) {
                     if (!video) throw new Error('the recording is off');
                     await page.close();
                     await video.saveAs(path.join(OUT, `${name('scan-video')}.webm`));
+                });
+
+                test('ВТК: a free table, a sign-in, «Готово» by scan, a refusal, «Брак» then a scan', async ({
+                    page,
+                }) => {
+                    let bound = false;
+                    let socket: WebSocketRoute | null = null;
+                    const unanswered = await mockStation(page, {
+                        station: () => ok(vtkView(bound)),
+                        defectOptions: ok(VTK_DEFECT_OPTIONS),
+                        verdicts: [
+                            ok(verdictResult('0000000017', 'ok')),
+                            ok(verdictResult('0000000018', 'ok')),
+                            refused(409, NOT_SOLDERED),
+                            ok(verdictResult('0000000025', 'defect')),
+                            ok(verdictResult('0000000041', 'ok', SAMSUNG_CARD)),
+                        ],
+                        onSocket: (ws) => {
+                            socket = ws;
+                        },
+                    });
+                    await page.goto(`/station/${VTK_CODE}`);
+                    await expect(
+                        page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                    ).toBeVisible();
+                    await hold(1500);
+
+                    bound = true;
+                    const ws = socket as WebSocketRoute | null;
+                    if (!ws) throw new Error('the station never opened its socket');
+                    ws.send(
+                        JSON.stringify({
+                            type: 'auth_success',
+                            worker_id: '51',
+                            worker_full_name: PACKER.full_name,
+                        }),
+                    );
+                    ws.send(JSON.stringify({ type: 'topic_update', topic: `station:${VTK_CODE}` }));
+                    await expect(page.locator('header')).toContainText(PACKER.full_name);
+                    await hold(1500);
+
+                    for (const serial of ['0000000017', '0000000018']) {
+                        await wedgeScan(page, serial);
+                        await expect(page.getByTestId('scan-tile')).toContainText(serial);
+                        await hold(1800);
+                    }
+
+                    await wedgeScan(page, '0000000052');
+                    await expect(page.getByTestId('scan-tile')).toHaveAttribute(
+                        'data-dimmed',
+                        'true',
+                    );
+                    await hold(2200);
+
+                    await vtkArmDefect(page);
+                    await hold(1500);
+                    await wedgeScan(page, '0000000025');
+                    await expect(page.getByTestId('scan-tile')).toContainText('ВТК: брак');
+                    await hold(2000);
+
+                    await wedgeScan(page, '0000000041');
+                    await expect(page.getByTestId('scan-tile')).toContainText('0000000041');
+                    await hold(1800);
+
+                    expect(unanswered, 'requests the spec did not answer').toEqual([]);
+                    const video = page.video();
+                    if (!video) throw new Error('the recording is off');
+                    await page.close();
+                    await video.saveAs(path.join(OUT, `${name('vtk-video')}.webm`));
                 });
             });
         });
