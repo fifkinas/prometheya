@@ -23,7 +23,10 @@ export const ChangeEntrySchema = z.object({
     at: z.string(),
     kind: z.string(),
     section: z.string(),
+    /** One short sentence: what changed and where («Ю-8»). */
     text: z.string(),
+    /** One to four plain lines the tab folds out under the sentence; null when none. */
+    details: z.string().nullish(),
     by: z.string(),
 });
 export const ChangesSchema = z.object({

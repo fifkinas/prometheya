@@ -481,9 +481,18 @@ build that carries it. One object appended at the END of `changes.json`:
 never ahead of it and never earlier than the entry before it; `kind` — `new` /
 `fixed` / `changed` / `removed`; `section` — a panel section id
 (`core/role_registry.PANEL_SECTIONS`) or one of the places outside it
-(`services/changes.OUTSIDE_AREAS`); `text` — one Ukrainian sentence of at most
-400 characters, in the words of the person it changed things for, naming where
-to find it; `by` — «Стас, програміст». `tests/test_changes.py` checks all of it.
+(`services/changes.OUTSIDE_AREAS`); `text` — ONE short Ukrainian sentence of at
+most 120 characters (`MAX_TEXT`), in the words of the person it changed things
+for, saying what changed and where — no cause, no history; `details` —
+optional, only when the person needs more: one to four lines joined by `\n`,
+at most 600 characters, each a plain fact (what was before, what to do now,
+where to click), none repeating the sentence; neither the sentence nor a line
+opens with «Тепер», «Відтепер», «У цьому оновленні», «Зверніть увагу» or «Ми »;
+`by` — «Стас, програміст». The list shows the sentence and a «Докладніше»
+button that folds the lines out in place; the Excel has them in «Докладніше».
+Every entry keeps this shape, the history included — «Ю-8» (30.10.2026)
+rewrote all 126 older entries into it with every fact kept.
+`tests/test_changes.py` checks all of it.
 A change nobody on the floor or in the office would notice gets no entry. A
 `main` push that touches the product without an entry gets one warning line
 from the language gate (`scripts/check_changes_entry.py`), never a failure.

@@ -4,8 +4,9 @@ What is pinned here:
 
 * the file `data/changes.json` -- every entry has the five fields, a kind and a
   section from the vocabulary, a time with its offset that is not ahead of the
-  clock, a sentence of at most 400 characters, and the file runs oldest to
-  newest; the backfill of «Р-24»'s list is all there;
+  clock, ONE sentence of at most 120 characters with optional `details` of one
+  to four plain lines («Ю-8»), and the file runs oldest to newest; nothing of
+  the history was lost in the «Ю-8» rewrite;
 * `GET /api/v1/changes` -- the version, the list newest first, the vocabulary
   and the person's own «Прочитано»; the panel's door, not a rank;
 * «Прочитано» lands on the list (`tests/test_changes_seen.py` pins its rules);
@@ -75,18 +76,20 @@ def raw_file() -> list[dict]:
 
 def test_the_file_parses_and_keeps_every_backfilled_entry():
     entries = changes.entries()
-    # 71 from «Р-24»'s list plus «Ю»'s own; only ever more.
-    assert len(entries) >= 72
+    # 125 when «Ю-8» rewrote them into the short shape; only ever more.
+    assert len(entries) >= 125
     assert {e.by for e in entries} == {"Стас, програміст"}
 
 
 def test_every_entry_uses_the_vocabulary_and_fits_one_sentence():
     for index, item in enumerate(raw_file()):
-        assert set(item) == {"at", "kind", "section", "text", "by"}, index
+        assert set(item) - {"details"} == {"at", "kind", "section", "text", "by"}, index
         assert item["kind"] in changes.KINDS, index
         assert item["section"] in changes.SECTIONS, index
-        at = datetime.fromisoformat(item["at"])
-        assert 0 < len(item["text"]) <= changes.text_limit(at), index
+        assert 0 < len(item["text"]) <= changes.MAX_TEXT == 120, index
+        assert changes.sentence_problem(item["text"]) is None, (index, item["text"])
+        if "details" in item:
+            assert changes.details_problem(item["details"], item["text"]) is None, index
         assert datetime.fromisoformat(item["at"]).tzinfo is not None, index
 
 
@@ -102,18 +105,33 @@ def test_the_sections_are_the_panel_and_the_places_outside_it():
     assert not set(PANEL_SECTIONS) & set(changes.OUTSIDE_AREAS)
 
 
-def test_from_ju_on_a_sentence_keeps_to_400_and_the_history_is_kept_whole():
-    assert changes.text_limit(changes.STRICT_FROM) == changes.MAX_TEXT == 400
-    older = [e for e in changes.entries() if e.at < changes.STRICT_FROM]
-    assert max(len(e.text) for e in older) > changes.MAX_TEXT  # nothing was cut
-    assert all(
-        len(e.text) <= changes.MAX_TEXT for e in changes.entries() if e.at >= changes.STRICT_FROM
-    )
+def test_the_rewrite_lost_nothing_the_long_ones_keep_their_detail():
+    entries = changes.entries()
+    # The oldest entry still opens the file and the order is the file's own.
+    assert entries[0].at == datetime.fromisoformat(raw_file()[0]["at"])
+    # The longest sentences of the history (401-532 characters before «Ю-8»)
+    # moved their facts into details rather than losing them.
+    assert sum(1 for e in entries if e.details) >= 100
+    assert all(1 <= len(e.detail_lines) <= changes.MAX_DETAIL_LINES for e in entries if e.details)
 
 
 def test_ju_writes_its_own_entry():
     texts = [e.text for e in changes.entries()]
-    assert any(t.startswith("«Нововведення» тепер окремий розділ панелі") for t in texts)
+    assert any(t.startswith("«Нововведення» — окремий розділ панелі") for t in texts)
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("Люди: нова кнопка.", None),
+        ("x" * 121, "longer than 120"),
+        ("Люди: нова кнопка. Друге речення тут.", "more than one sentence"),
+        ("Тепер у «Люди» є кнопка.", "opener"),
+    ],
+)
+def test_the_sentence_is_one_and_short(text, problem):
+    found = changes.sentence_problem(text)
+    assert (found is None) if problem is None else (problem in (found or ""))
 
 
 @pytest.mark.parametrize(
@@ -163,7 +181,7 @@ def test_ju_writes_its_own_entry():
                     "at": "2026-10-20T10:00+03:00",
                     "kind": "new",
                     "section": "main",
-                    "text": "x" * 401,
+                    "text": "x" * 121,
                     "by": "b",
                 }
             ],
@@ -187,6 +205,84 @@ def test_ju_writes_its_own_entry():
                 },
             ],
             "older than",
+        ),
+        (
+            [
+                {
+                    "at": "2026-10-20T10:00+03:00",
+                    "kind": "new",
+                    "section": "main",
+                    "text": "Кнопка в «Люди».",
+                    "by": "b",
+                    "details": "x" * 601,
+                }
+            ],
+            "details longer than 600",
+        ),
+        (
+            [
+                {
+                    "at": "2026-10-20T10:00+03:00",
+                    "kind": "new",
+                    "section": "main",
+                    "text": "Кнопка в «Люди».",
+                    "by": "b",
+                    "details": "\n".join(["a"] * 5),
+                }
+            ],
+            "more than 4 lines",
+        ),
+        (
+            [
+                {
+                    "at": "2026-10-20T10:00+03:00",
+                    "kind": "new",
+                    "section": "main",
+                    "text": "Кнопка в «Люди».",
+                    "by": "b",
+                    "details": "Було: в меню.\nТепер праворуч.",
+                }
+            ],
+            "opener",
+        ),
+        (
+            [
+                {
+                    "at": "2026-10-20T10:00+03:00",
+                    "kind": "new",
+                    "section": "main",
+                    "text": "Кнопка в «Люди».",
+                    "by": "b",
+                    "details": "Кнопка в «Люди».",
+                }
+            ],
+            "repeats the text",
+        ),
+        (
+            [
+                {
+                    "at": "2026-10-20T10:00+03:00",
+                    "kind": "new",
+                    "section": "main",
+                    "text": "Кнопка в «Люди».",
+                    "by": "b",
+                    "details": "a\n\nb",
+                }
+            ],
+            "empty or padded",
+        ),
+        (
+            [
+                {
+                    "at": "2026-10-20T10:00+03:00",
+                    "kind": "new",
+                    "section": "main",
+                    "text": "Кнопка в «Люди».",
+                    "by": "b",
+                    "details": 42,
+                }
+            ],
+            "non-empty string",
         ),
     ],
 )
@@ -219,6 +315,11 @@ async def test_the_list_answers_the_version_the_entries_newest_first_and_the_voc
     assert sections["station"]["panel"] is False
     stamps = [datetime.fromisoformat(e["at"]) for e in body["entries"]]
     assert len(stamps) == len(changes.entries())
+    assert all("details" in e for e in body["entries"])
+    assert any(e["details"] for e in body["entries"])
+    assert any(e["details"] is None for e in body["entries"]) or all(
+        e.details for e in changes.entries()
+    )
     assert stamps == sorted(stamps, reverse=True)
 
 
@@ -328,7 +429,8 @@ async def test_the_workbook_has_the_title_the_summary_and_the_table(
     assert first[3] == changes.KINDS[newest.kind]
     assert first[4] == changes.SECTIONS[newest.section]
     assert first[5] == newest.text
-    assert first[6] == "Стас, програміст"
+    assert first[6] == (newest.details or None)
+    assert first[7] == "Стас, програміст"
 
 
 @pytest.mark.db

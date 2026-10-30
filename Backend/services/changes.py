@@ -10,8 +10,11 @@ workbook, and so the dots are computed beside the `seen_at` they compare with.
 **The file.** `Backend/data/changes.json`, one object per entry, newest LAST
 (new entries are appended): `at` the exact time the sentence was written, with
 its offset (Kyiv); `kind` one of `KINDS`; `section` one of `SECTIONS`; `text`
-one Ukrainian sentence of at most `MAX_TEXT` characters, in the words of the
-person it changed things for; `by` the signature. The rule that keeps it
+ONE short Ukrainian sentence of at most `MAX_TEXT` characters saying what
+changed and where, in the words of the person it changed things for; `details`
+(optional) one to `MAX_DETAIL_LINES` plain lines -- the before, the how, where
+to click -- that the tab folds out under the sentence («Ю-8»); `by` the
+signature. The rule that keeps it
 complete: **an entry lands in the same commit as the change it describes**, so
 it reaches the plant with the build that carries it, and never dated ahead of
 the clock (a person's «Прочитано» stores the newest entry shown; one dated in
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -72,12 +76,18 @@ OUTSIDE_AREAS: dict[str, str] = {
 # outside it. The frontend reads it from the payload and never retypes it.
 SECTIONS: dict[str, str] = {**PANEL_SECTIONS, **OUTSIDE_AREAS}
 
-MAX_TEXT = 400
-# The list kept before «Ю» («Р-24») had no limit, and six of its sentences run
-# 401-532 characters. They are history and stay word for word under this
-# looser cap; every entry from «Ю» on keeps to `MAX_TEXT`.
-HISTORY_MAX_TEXT = 600
-STRICT_FROM = datetime.fromisoformat("2026-10-18T00:00:00+03:00")
+# The owner, 30.10.2026 («Ю-8»): the list read as a wall of text. Every entry,
+# the history included, is one short sentence; whatever a person needs beyond
+# it goes to `details`, which the tab folds out on a click. The history was
+# rewritten into this shape with every fact kept -- nothing was cut.
+MAX_TEXT = 120
+MAX_DETAILS = 600
+MAX_DETAIL_LINES = 4
+# Words that open a line without saying anything: the sentence and each line
+# of the details start with the fact itself.
+OPENERS = ("Тепер", "Відтепер", "У цьому оновленні", "Зверніть увагу", "Ми ")
+# A full stop, «!» or «?» followed by a capital means a second sentence.
+_SECOND_SENTENCE = re.compile(r"[.!?…]\s+[A-ZА-ЯІЇЄҐ«]")
 DEV_VERSION = "dev"
 
 RELEASE_ACTOR = "Система"
@@ -94,20 +104,56 @@ class Entry:
     section: str
     text: str
     by: str
+    details: str | None = None
 
-    def as_payload(self) -> dict[str, str]:
+    def as_payload(self) -> dict[str, str | None]:
         return {
             "at": self.at.isoformat(),
             "kind": self.kind,
             "section": self.section,
             "text": self.text,
+            "details": self.details,
             "by": self.by,
         }
 
+    @property
+    def detail_lines(self) -> list[str]:
+        return self.details.split("\n") if self.details else []
 
-def text_limit(at: datetime) -> int:
-    """The longest sentence an entry written at `at` may carry."""
-    return MAX_TEXT if at >= STRICT_FROM else HISTORY_MAX_TEXT
+
+def _opens_with_filler(line: str) -> bool:
+    return line.startswith(OPENERS)
+
+
+def sentence_problem(text: str) -> str | None:
+    """Why `text` is not one short sentence, or None when it is."""
+    if len(text) > MAX_TEXT:
+        return f"text longer than {MAX_TEXT}"
+    if "\n" in text or _SECOND_SENTENCE.search(text):
+        return "text is more than one sentence"
+    if _opens_with_filler(text):
+        return "text starts with an opener"
+    return None
+
+
+def details_problem(details: str, text: str) -> str | None:
+    """Why `details` breaks the fold-out's rules, or None when it keeps them."""
+    if len(details) > MAX_DETAILS:
+        return f"details longer than {MAX_DETAILS}"
+    lines = details.split("\n")
+    if len(lines) > MAX_DETAIL_LINES:
+        return f"details has more than {MAX_DETAIL_LINES} lines"
+    for line in lines:
+        if not line.strip() or line != line.strip():
+            return "details has an empty or padded line"
+        if _opens_with_filler(line):
+            return "details line starts with an opener"
+        if line == text:
+            return "details line repeats the text"
+    return None
+
+
+REQUIRED = {"at", "kind", "section", "text", "by"}
 
 
 class ChangesFileError(ValueError):
@@ -121,8 +167,8 @@ def parse(raw: Any) -> tuple[Entry, ...]:
     out: list[Entry] = []
     for index, item in enumerate(raw):
         where = f"entry {index}"
-        if not isinstance(item, dict) or set(item) != {"at", "kind", "section", "text", "by"}:
-            raise ChangesFileError(f"{where}: exactly at, kind, section, text, by")
+        if not isinstance(item, dict) or set(item) - {"details"} != REQUIRED:
+            raise ChangesFileError(f"{where}: exactly at, kind, section, text, by (+ details)")
         if not all(isinstance(item[key], str) and item[key].strip() for key in item):
             raise ChangesFileError(f"{where}: every field is a non-empty string")
         try:
@@ -135,12 +181,15 @@ def parse(raw: Any) -> tuple[Entry, ...]:
             raise ChangesFileError(f"{where}: unknown kind {item['kind']!r}")
         if item["section"] not in SECTIONS:
             raise ChangesFileError(f"{where}: unknown section {item['section']!r}")
-        limit = text_limit(at)
-        if len(item["text"]) > limit:
-            raise ChangesFileError(f"{where}: text longer than {limit}")
+        problem = sentence_problem(item["text"])
+        details = item.get("details")
+        if problem is None and details is not None:
+            problem = details_problem(details, item["text"])
+        if problem:
+            raise ChangesFileError(f"{where}: {problem}")
         if out and at < out[-1].at:
             raise ChangesFileError(f"{where}: older than the entry before it (newest last)")
-        out.append(Entry(at, item["kind"], item["section"], item["text"], item["by"]))
+        out.append(Entry(at, item["kind"], item["section"], item["text"], item["by"], details))
     return tuple(out)
 
 

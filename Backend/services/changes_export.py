@@ -5,7 +5,8 @@ director's «Завантажити Excel» on the tab, with the tab's own filte
 sheet, the title, a line with the version and the counts, then the table with
 a frozen header and an autofilter, so the director filters in Excel rather
 than asking for another export. Dates are real dates, the weekday is spelled
-in Ukrainian, the sentence wraps in a wide column.
+in Ukrainian, the sentence and its «Докладніше» lines («Ю-8», one line per
+row of the cell) wrap in wide columns.
 
 xlsxwriter in memory with `SAFE_STRINGS`, as every workbook this server writes:
 a sentence that begins with `=` opens as text, never as a formula.
@@ -25,8 +26,8 @@ from services import changes
 from services.excel_service import SAFE_STRINGS
 
 SHEET = "Нововведення"
-HEADERS = ["Дата", "День", "Час", "Тип", "Розділ", "Що зроблено", "Хто"]
-WIDTHS = [12, 12, 7, 12, 22, 90, 20]
+HEADERS = ["Дата", "День", "Час", "Тип", "Розділ", "Що зроблено", "Докладніше", "Хто"]
+WIDTHS = [12, 12, 7, 12, 22, 60, 80, 20]
 WEEKDAYS = ["Понеділок", "Вівторок", "Середа", "Четвер", "П'ятниця", "Субота", "Неділя"]
 TITLE = "Нововведення сайту за {start} – {end}"
 SUMMARY = (
@@ -103,7 +104,8 @@ def build(export: Export) -> io.BytesIO:
         sheet.write(r, 3, changes.KINDS[entry.kind], cell)
         sheet.write(r, 4, changes.SECTIONS[entry.section], cell)
         sheet.write(r, 5, entry.text, wrapped)
-        sheet.write(r, 6, entry.by, cell)
+        sheet.write(r, 6, entry.details or "", wrapped)
+        sheet.write(r, 7, entry.by, cell)
     sheet.freeze_panes(3, 0)
     sheet.autofilter(2, 0, 2 + len(export.rows), len(HEADERS) - 1)
     sheet.set_landscape()

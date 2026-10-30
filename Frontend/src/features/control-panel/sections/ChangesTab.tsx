@@ -1,8 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { AlertTriangle, FileSpreadsheet } from 'lucide-react';
+import { AlertTriangle, ChevronDown, FileSpreadsheet } from 'lucide-react';
 
-import { changesApi, exportFileName, type ChangesFilter } from '@/api/changes.api';
+import {
+    changesApi,
+    exportFileName,
+    type ChangeEntry,
+    type ChangesFilter,
+} from '@/api/changes.api';
 import {
     Badge,
     Button,
@@ -210,29 +215,14 @@ export default function ChangesTab() {
                         <Card padding="none">
                             <ul className="m-0 list-none p-0">
                                 {group.entries.map((entry) => (
-                                    <li
+                                    <ChangeRow
                                         key={`${entry.at} ${entry.text}`}
-                                        className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-sm last:border-b-0"
-                                    >
-                                        <span className="tnum w-12 shrink-0 text-ink-muted">
-                                            {kyivParts(entry.at).time}
-                                        </span>
-                                        <span className="shrink-0 md:w-28">
-                                            <Badge
-                                                tone={KIND_TONE[entry.kind] ?? 'neutral'}
-                                                size="sm"
-                                            >
-                                                {kindNames.get(entry.kind) ?? entry.kind}
-                                            </Badge>
-                                        </span>
-                                        <span className="shrink-0 font-semibold text-ink-muted md:w-40">
-                                            {sectionNames.get(entry.section) ?? entry.section}
-                                        </span>
-                                        <span className="min-w-0 basis-full text-ink md:basis-0 md:flex-1">
-                                            {entry.text}
-                                        </span>
-                                        <span className="shrink-0 text-ink-subtle">{entry.by}</span>
-                                    </li>
+                                        entry={entry}
+                                        kindName={kindNames.get(entry.kind) ?? entry.kind}
+                                        sectionName={
+                                            sectionNames.get(entry.section) ?? entry.section
+                                        }
+                                    />
                                 ))}
                             </ul>
                         </Card>
@@ -240,5 +230,63 @@ export default function ChangesTab() {
                 ))
             )}
         </div>
+    );
+}
+
+interface ChangeRowProps {
+    entry: ChangeEntry;
+    kindName: string;
+    sectionName: string;
+}
+
+/**
+ * One entry: time, kind chip, section, the one sentence and the signature
+ * («Ю-8»). An entry with details ends in «Докладніше», which opens its lines
+ * in place under the sentence; the open state lives here and is never kept.
+ */
+function ChangeRow({ entry, kindName, sectionName }: ChangeRowProps) {
+    const [open, setOpen] = useState(false);
+    const lines = entry.details ? entry.details.split('\n') : [];
+    const detailsId = useId();
+    return (
+        <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-sm last:border-b-0">
+            <span className="tnum w-12 shrink-0 text-ink-muted">{kyivParts(entry.at).time}</span>
+            <span className="shrink-0 md:w-28">
+                <Badge tone={KIND_TONE[entry.kind] ?? 'neutral'} size="sm">
+                    {kindName}
+                </Badge>
+            </span>
+            <span className="shrink-0 font-semibold text-ink-muted md:w-40">{sectionName}</span>
+            <span className="min-w-0 basis-full text-ink md:basis-0 md:flex-1">{entry.text}</span>
+            <span className="shrink-0 text-ink-subtle">{entry.by}</span>
+            {lines.length > 0 && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="shrink-0"
+                    aria-expanded={open}
+                    aria-controls={detailsId}
+                    onClick={() => setOpen((was) => !was)}
+                >
+                    {open ? 'Згорнути' : 'Докладніше'}
+                    <ChevronDown
+                        size={14}
+                        aria-hidden="true"
+                        className={open ? 'rotate-180' : undefined}
+                    />
+                </Button>
+            )}
+            {open && (
+                <ul
+                    id={detailsId}
+                    className="m-0 basis-full list-disc pl-5 text-ink-muted md:ml-[calc(3rem+7rem+10rem+2.25rem)]"
+                >
+                    {lines.map((line, index) => (
+                        // The lines never move; their order is their identity.
+                        <li key={index}>{line}</li>
+                    ))}
+                </ul>
+            )}
+        </li>
     );
 }

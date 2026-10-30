@@ -44,6 +44,7 @@ const LIST: ChangesList = {
             kind: 'new',
             section: 'people',
             text: 'Люди: нова кнопка.',
+            details: 'Була лише в меню.\nКнопка праворуч над таблицею.',
             by: 'Стас, програміст',
         },
         {
@@ -213,5 +214,31 @@ describe('ChangesTab («Ю»)', () => {
         renderTab();
         expect(await screen.findByText('Не вдалося завантажити нововведення')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Спробувати ще раз' })).toBeInTheDocument();
+    });
+
+    it('shows no «Докладніше» on an entry without details', async () => {
+        renderTab();
+        const friday = await screen.findByRole('region', { name: "П'ятниця, 16 жовтня 2026" });
+        const rows = within(friday).getAllByRole('listitem');
+        expect(within(rows[1]!).queryByRole('button', { name: /Докладніше/ })).toBeNull();
+        expect(screen.getAllByRole('button', { name: /Докладніше/ })).toHaveLength(1);
+    });
+
+    it('opens the details in place on «Докладніше» and hides them on «Згорнути»', async () => {
+        renderTab();
+        await screen.findByText('Люди: нова кнопка.');
+        expect(screen.queryByText('Була лише в меню.')).not.toBeInTheDocument();
+        const more = screen.getByRole('button', { name: /Докладніше/ });
+        expect(more).toHaveAttribute('aria-expanded', 'false');
+
+        await userEvent.click(more);
+        expect(screen.getByText('Була лише в меню.')).toBeInTheDocument();
+        expect(screen.getByText('Кнопка праворуч над таблицею.')).toBeInTheDocument();
+        const less = screen.getByRole('button', { name: /Згорнути/ });
+        expect(less).toHaveAttribute('aria-expanded', 'true');
+
+        await userEvent.click(less);
+        expect(screen.queryByText('Була лише в меню.')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Докладніше/ })).toBeInTheDocument();
     });
 });
