@@ -64,6 +64,8 @@ PUBLIC = {
     ("POST", "/api/v1/hik/events/webhook"),
     ("GET", "/"),
     ("GET", "/health"),
+    # «СК-20»: the deploy asks it on the plant's loopback before the swap.
+    ("GET", "/api/v1/health/floor-quiet"),
 }
 
 # FastAPI's own schema pages; «M2-20l» turns them off in production.

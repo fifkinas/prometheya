@@ -77,6 +77,7 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 | GET, POST | `/api/v1/hik/events/webhook` | The portal's event push («ХК-6»): no cookie can come from the cloud, so the door is the HMAC-SHA256 of `timestamp.body` under `HIK_WEBHOOK_SECRET` in constant time, the timestamp within ±5 min; the GET handshake signs under the derived key `HMAC(secret, "verify")` and only a digit timestamp with a plain batch id — 503 unset or `QUARANTINE=1`, 401 wrong or stale, 413 past 64 KB, 600 / min per address; writes `door_events` only (`docs/hik-connect.md`) |
 | GET | `/` | Liveness |
 | GET | `/health` | Database, Redis and scheduler state for the deploy gate |
+| GET | `/api/v1/health/floor-quiet` | Whether a scan or a refusal was written in the last 60 s, and when the last one was — the deploy waits on it before the swap, asked on the plant's loopback and failing open («СК-20»); two primary-key reads, no person, no serial |
 
 ## Gaps → rows
 

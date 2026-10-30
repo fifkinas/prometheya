@@ -75,6 +75,7 @@ from database.models import (
     ProductionOrder,
     ProductionOrderItem,
     ProductionSettings,
+    ScanRefusal,
     Specialization,
     StageEvent,
     StageEventCorrection,
@@ -90,6 +91,8 @@ from services import (
     credit_reads,
     day_plan,
     norms_service,
+    production_reads,
+    scan_replay,
     scan_write_off,
     station_tablets,
     unit_labels,
@@ -290,6 +293,22 @@ WORKPLACE_CODE_RULE = "Код столу — латиниця, цифри й п�
 UNKNOWN_STATION_KIND = "Невідомий тип робочого місця"
 
 # --- Sentences this lane wrote (reported to the owner as NEW COPY) ---
+
+# «СК-22» (30.10.2026): the ready verdict twice at the testing table. A packer scans a pack before
+# boxing it and a tester after the decision, so a second beep within minutes
+# is the same pack scanned again, not a second test.
+READY_REPEAT_MINUTES = 10
+# The journal line of a queued scan paid by the binding at its bench time («СК-20»).
+SYSTEM_ACTOR = "Система"
+CREDIT_BY_BINDING = (
+    "Скан {serial} зараховано {name} за прив'язкою на {at}; пристрій надіслав о {sent}; "
+    "за столом зараз {now}"
+)
+NOBODY_AT_TABLE = "нікого"
+READY_REPEAT = "Виріб уже готовий о {time} — повторний тест можливий через {minutes} хв"
+# The refusals a queued scan may be meeting only because its previous stage is
+# still in another device's queue («СК-20», `scan_replay.ChainWaitError`).
+CHAIN_REFUSALS = frozenset({NOT_ASSEMBLED, NOT_WELDED, NOT_SOLDERED})
 
 TESTING_NEEDS_VERDICT = (
     "Це стіл ВТК: скан на екрані стола записує «Готово», а для браку спершу натисніть «Брак»."
@@ -2654,8 +2673,148 @@ async def _scan_result(
     }
 
 
+async def _replayed(
+    db: AsyncSession, clock: scan_replay.BenchClock | None, *, scan: bool
+) -> dict[str, Any] | None:
+    """What this `client_id` was answered the first time, or None for a new beep («СК-20»).
+
+    An event it wrote is answered again as a success, `replayed: true`; a
+    refusal kept for it is raised again with its own status and sentence
+    (`ReplayedRefusalError`, which the refusal counter passes untouched). Read
+    before anything else about the table: a table retired since, or a holder
+    gone, must not turn the device's own earlier write into a refusal.
+    """
+    if clock is None or clock.client_id is None:
+        return None
+    event = (
+        await db.execute(select(StageEvent).where(StageEvent.client_id == clock.client_id))
+    ).scalar_one_or_none()
+    if event is not None:
+        unit = await db.get(BatteryUnit, event.unit_id)
+        assert unit is not None  # noqa: S101 — the event's FK is RESTRICT
+        worker = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
+        workplace = (
+            await db.get(Workplace, event.workplace_id) if event.workplace_id is not None else None
+        )
+        result = await _scan_result(
+            db, unit, event, worker, workplace.code if workplace is not None else ""
+        )
+        if scan:
+            result["stock_shortage"] = []
+        result.update(clock.fields())
+        result["replayed"] = True
+        return result
+    refusal = (
+        await db.execute(
+            select(ScanRefusal.http_status, ScanRefusal.detail).where(
+                ScanRefusal.client_id == clock.client_id
+            )
+        )
+    ).first()
+    if refusal is not None:
+        raise scan_replay.ReplayedRefusalError(refusal.http_status or 409, refusal.detail)
+    return None
+
+
+async def _holder(
+    db: AsyncSession, workplace_id: int, clock: scan_replay.BenchClock | None
+) -> Worker | None:
+    """The person this scan pays: the holder at the bench time when it was taken, else now."""
+    if clock is not None and clock.taken:
+        return await production_reads.binding_at(db, workplace_id, clock.at)
+    return await _credited_worker(db, workplace_id)
+
+
+async def _held_back(refused: ConflictError, clock: scan_replay.BenchClock | None) -> ConflictError:
+    """A chain refusal of a queued scan becomes «retry in a minute» («СК-20»); the rest stand.
+
+    Only with the evidence (`BenchClock.waits_for_chain`): a device the
+    server heard from at the bench time has nothing in a queue to wait for.
+    Each answer counts one attempt for the beep, said as `attempts`.
+    """
+    if clock is not None and refused.detail in CHAIN_REFUSALS and clock.waits_for_chain():
+        return scan_replay.ChainWaitError(await scan_replay.count_chain_wait(clock.client_id))
+    return refused
+
+
+async def _clamped(
+    db: AsyncSession, serial: str, clock: scan_replay.BenchClock | None
+) -> scan_replay.BenchClock | None:
+    """A taken bench time never earlier than the pack's previous step («СК-20»).
+
+    A device whose clock ran behind would otherwise file a solder before the
+    weld it follows. A read without the lock: the pack's row lock comes later,
+    and a step that lands in between is refused or replayed by the chain rule.
+    """
+    # Not `_clean_serial`: a malformed serial is refused later, in today's order.
+    clean = (serial or "").strip()
+    if clock is None or not clock.taken or not SERIAL_RE.fullmatch(clean):
+        return clock
+    floor = (
+        await db.execute(
+            select(func.max(StageEvent.scanned_at))
+            .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+            .where(BatteryUnit.serial == clean, StageEvent.stage != "reprint")
+        )
+    ).scalar_one_or_none()
+    return clock if floor is None else clock.clamped(floor)
+
+
+async def _credit_note(
+    db: AsyncSession,
+    workplace_id: int,
+    serial: str,
+    worker: Worker | None,
+    clock: scan_replay.BenchClock | None,
+) -> None:
+    """Journal a queued scan paid to someone who no longer holds the table («СК-20»).
+
+    The one case a person could dispute: the binding at the bench time paid
+    one name while another (or nobody) stands at the table as the queue
+    flushes. Silent when the two are the same person.
+    """
+    if clock is None or not clock.taken or worker is None:
+        return
+    holder = await _credited_worker(db, workplace_id)
+    if holder is not None and holder.id == worker.id:
+        return
+    db.add(
+        AdminActionLog(
+            admin_name=SYSTEM_ACTOR,
+            action_type=JOURNAL_ACTION,
+            description=CREDIT_BY_BINDING.format(
+                serial=serial,
+                name=worker.full_name,
+                at=to_kyiv(clock.at).strftime("%H:%M"),
+                sent=to_kyiv(clock.arrived).strftime("%H:%M"),
+                now=holder.full_name if holder is not None else NOBODY_AT_TABLE,
+            ),
+        )
+    )
+
+
+def _with_clock(result: dict[str, Any], clock: scan_replay.BenchClock | None) -> None:
+    """Add the bench clock's fields to a fresh answer, and log a corrected time."""
+    if clock is None:
+        return
+    result.update(clock.fields())
+    result["replayed"] = False
+    if clock.corrected:
+        logger.warning(
+            "[PRODUCTION] Scan %s at %s: the device clock said %s, outside the window; "
+            "stored at the arrival time",
+            result["unit"]["serial"],
+            result["event"]["workplace_code"],
+            clock.client_at.isoformat() if clock.client_at is not None else None,
+        )
+
+
 async def record_scan(
-    db: AsyncSession, serial: str, workplace_code: str, source: ScanSource = "station"
+    db: AsyncSession,
+    serial: str,
+    workplace_code: str,
+    source: ScanSource = "station",
+    clock: scan_replay.BenchClock | None = None,
 ) -> dict[str, Any]:
     """A plain scan at an assembly, welding or soldering table.
 
@@ -2663,14 +2822,23 @@ async def record_scan(
     `specialization_code` is that person's post now — a promotion next month
     must not reprice this scan. `pass_no` is the pack's rework pass, so the
     second weld after a rework is a new fact and a second beep is a duplicate.
+
+    `clock` is the record at the bench («СК-20», `services/scan_replay.py`):
+    a scan the station kept through an outage is answered with what its first
+    send recorded, stored at its bench time and credited to whoever held the
+    table then. None is today's path.
     """
+    replay = await _replayed(db, clock, scan=True)
+    if replay is not None:
+        return replay
     workplace = await _active_workplace(db, workplace_code)
+    clock = await _clamped(db, serial, clock)
     # Read before the stage and not after it: on a table whose kind was never
     # set, the person standing there is what decides which stage this is. One
     # read for both answers, so the scan is credited to the same person whose
     # post named the stage -- two reads around the pack's row lock could
     # disagree, and the event would say a stage nobody at the table works.
-    worker = await _credited_worker(db, workplace.id)
+    worker = await _holder(db, workplace.id, clock)
     kind = await _effective_kind(db, workplace, worker)
     if kind == "testing":
         raise ConflictError(TESTING_NEEDS_VERDICT)
@@ -2679,6 +2847,10 @@ async def record_scan(
     assert kind is not None  # noqa: S101 — narrowed by the membership test above
 
     unit = await _unit_for_update(db, serial)
+    # A resend that waited on the pack's lock behind its own first send.
+    replay = await _replayed(db, clock, scan=True)
+    if replay is not None:
+        return replay
     _assert_live(unit)
     # Assembly takes both `printed` and `assembled` to `assembled`, so the
     # transition table cannot tell a blank from a repeat and the caller asks
@@ -2692,6 +2864,8 @@ async def record_scan(
         target = _next_stage(unit.current_stage, kind)
     except _SamePassError as same:
         raise await _duplicate_refusal(db, unit, same.stage) from None
+    except ConflictError as refused:
+        raise await _held_back(refused, clock) from None
 
     event = StageEvent(
         unit_id=unit.id,
@@ -2700,8 +2874,9 @@ async def record_scan(
         worker_id=worker.id if worker is not None else None,
         specialization_code=worker.specialization if worker is not None else None,
         workplace_id=workplace.id,
-        scanned_at=now_kyiv(),
+        scanned_at=clock.at if clock is not None else now_kyiv(),
         source=source,
+        client_id=clock.client_id if clock is not None else None,
     )
     # The unique index is the backstop for a race the row lock above did not
     # see (a pack whose stage cache disagrees with its events). A savepoint, so
@@ -2725,12 +2900,41 @@ async def record_scan(
     )
     result = await _scan_result(db, unit, event, worker, workplace.code)
     result["stock_shortage"] = shortage
+    _with_clock(result, clock)
+    await _credit_note(db, workplace.id, unit.serial, worker, clock)
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "scan")
     # «Ж-4a»: an open «Склад» refetches when the scan moved a shelf.
     await warehouse_ledger.announce(db)
     return result
+
+
+async def _ready_repeat(db: AsyncSession, unit: BatteryUnit, at: datetime) -> None:
+    """Refuse a second «Готово» for a ready pack within READY_REPEAT_MINUTES («СК-22»).
+
+    Only while the pack is `ready`: a pack the tester failed in between is
+    re-tested as freely as ever. Past the window a re-test stays what the
+    11.09.2026 decision allows -- a ready pack may be checked again.
+    """
+    if unit.current_stage != "ready":
+        return
+    last = (
+        await db.execute(
+            select(func.max(StageEvent.scanned_at)).where(
+                StageEvent.unit_id == unit.id, StageEvent.stage == "tested_ok"
+            )
+        )
+    ).scalar_one_or_none()
+    window = timedelta(minutes=READY_REPEAT_MINUTES)
+    if last is None or at - last >= window:
+        return
+    raise ConflictError(
+        READY_REPEAT.format(
+            time=to_kyiv(last).strftime("%H:%M"),
+            minutes=scan_replay.minutes_left(last + window, now_kyiv()),
+        )
+    )
 
 
 async def record_test_result(
@@ -2740,15 +2944,21 @@ async def record_test_result(
     verdict: Verdict,
     defect_reason: str | None = None,
     defect_stage: str | None = None,
+    clock: scan_replay.BenchClock | None = None,
 ) -> dict[str, Any]:
     """The testing table's verdict: «Готово» moves the pack to ready, «Брак» to defect.
 
     A defect pack may be tested again as often as anyone likes (re-test is
     free); an ok verdict clears its defect fields. Only a testing table gives a
-    verdict.
+    verdict. A second «Готово» within ten minutes is the same pack scanned
+    twice and is refused («СК-22»). `clock` is `record_scan`'s («СК-20»).
     """
+    replay = await _replayed(db, clock, scan=False)
+    if replay is not None:
+        return replay
     workplace = await _active_workplace(db, workplace_code)
-    worker = await _credited_worker(db, workplace.id)
+    clock = await _clamped(db, serial, clock)
+    worker = await _holder(db, workplace.id, clock)
     kind = await _effective_kind(db, workplace, worker)
     if kind != "testing":
         if kind in _SCAN_STAGE:
@@ -2762,8 +2972,17 @@ async def record_test_result(
         reason, stage = await _defect_fields(db, defect_reason, defect_stage)
 
     unit = await _unit_for_update(db, serial)
+    replay = await _replayed(db, clock, scan=False)
+    if replay is not None:
+        return replay
     _assert_live(unit)
-    target = _next_stage(unit.current_stage, "testing", verdict)
+    try:
+        target = _next_stage(unit.current_stage, "testing", verdict)
+    except ConflictError as refused:
+        raise await _held_back(refused, clock) from None
+    at = clock.at if clock is not None else now_kyiv()
+    if ok:
+        await _ready_repeat(db, unit, at)
 
     event = StageEvent(
         unit_id=unit.id,
@@ -2772,10 +2991,11 @@ async def record_test_result(
         worker_id=worker.id if worker is not None else None,
         specialization_code=worker.specialization if worker is not None else None,
         workplace_id=workplace.id,
-        scanned_at=now_kyiv(),
+        scanned_at=at,
         source="station",
         defect_reason=reason,
         defect_stage=stage,
+        client_id=clock.client_id if clock is not None else None,
     )
     db.add(event)
     unit.current_stage = target
@@ -2783,6 +3003,8 @@ async def record_test_result(
     unit.defect_stage = stage
     await db.flush()
     result = await _scan_result(db, unit, event, worker, workplace.code)
+    _with_clock(result, clock)
+    await _credit_note(db, workplace.id, unit.serial, worker, clock)
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "scan" if ok else "defect")

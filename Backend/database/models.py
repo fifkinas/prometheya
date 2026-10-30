@@ -3912,6 +3912,9 @@ class WorkplaceBinding(Base):
             unique=True,
             postgresql_where=sa_text("released_at IS NULL"),
         ),
+        # «Who held table X at time T» (`production_reads.binding_at`, «СК-20»):
+        # the closed rows are the history, and a replayed scan reads them.
+        Index("ix_workplace_bindings_workplace_bound", "workplace_id", "bound_at"),
     )
 
 
@@ -4106,6 +4109,10 @@ class StageEvent(Base):
     source: Mapped[str] = mapped_column(String(12), nullable=False)
     defect_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     defect_stage: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The id the station minted for this beep («СК-20»): a scan the device kept
+    # through an outage and sent again is answered with this row, never with a
+    # second one. NULL for every scan sent without it.
+    client_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -4137,6 +4144,12 @@ class StageEvent(Base):
             "pass_no",
             unique=True,
             postgresql_where=sa_text("stage IN ('assembled', 'welded', 'soldered')"),
+        ),
+        Index(
+            "uq_stage_events_client_id",
+            "client_id",
+            unique=True,
+            postgresql_where=sa_text("client_id IS NOT NULL"),
         ),
     )
 
@@ -4318,6 +4331,12 @@ class ScanRefusal(Base):
     reason: Mapped[str] = mapped_column(String(16), nullable=False)
     detail: Mapped[str] = mapped_column(String(400), nullable=False)
     source: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    # «СК-20»: the station's id for the beep, so a resend is answered with this
+    # row; and the status the station was answered, so the answer repeats
+    # exactly. A `rate` refusal never keeps the id -- the scan behind it is
+    # still to be recorded.
+    client_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    http_status: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -4334,11 +4353,21 @@ class ScanRefusal(Base):
             "source IS NULL OR source IN ('station', 'handheld', 'manual')",
             name="ck_scan_refusals_source",
         ),
+        CheckConstraint(
+            "http_status IS NULL OR http_status BETWEEN 400 AND 499",
+            name="ck_scan_refusals_http_status",
+        ),
         # The period report, one person's, one table's, one pack's.
         Index("ix_scan_refusals_at", "at"),
         Index("ix_scan_refusals_worker_at", "worker_id", "at"),
         Index("ix_scan_refusals_workplace_at", "workplace_id", "at"),
         Index("ix_scan_refusals_unit_at", "unit_id", "at"),
+        Index(
+            "uq_scan_refusals_client_id",
+            "client_id",
+            unique=True,
+            postgresql_where=sa_text("client_id IS NOT NULL"),
+        ),
     )
 
 

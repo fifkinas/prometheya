@@ -22,7 +22,11 @@ import services.ws_manager as wm
 from api.routers import websocket as websocket_module
 from api.routers.websocket import websocket_endpoint
 from core.security import create_access_token, create_kiosk_token
+from services.changes import app_version
 from services.ws_manager import manager
+
+# «СК-21»: every `subscribed` carries the running build.
+BUILD = app_version()
 
 KIOSK_PASSWORD = "correct-horse-battery"
 
@@ -339,7 +343,7 @@ async def test_a_station_topic_is_refused_off_the_factory_lan(wired, make_worker
     assert ws.sent == [
         {"type": "subscribe_error", "topic": "station:weld_1", "message": OFF_LAN},
         # The production panel is a manager's screen too; that one may watch.
-        {"type": "subscribed", "topic": "production"},
+        {"type": "subscribed", "build_id": BUILD, "topic": "production"},
     ]
     assert ws.closed_with is None
 
@@ -393,7 +397,7 @@ async def test_an_unknown_topic_is_refused_and_the_socket_stays_open(wired, topi
     # answered: a typo in a topic must not cost the kiosk its socket.
     assert ws.sent == [
         {"type": "subscribe_error", "topic": topic, "message": "Невідомий канал"},
-        {"type": "subscribed", "topic": "production"},
+        {"type": "subscribed", "build_id": BUILD, "topic": "production"},
     ]
     assert ws.closed_with is None
 
@@ -414,7 +418,7 @@ async def test_a_kiosk_gets_the_ack_and_is_subscribed_while_connected(wired, mon
 
     await websocket_endpoint(ws)
 
-    assert ws.sent == [{"type": "subscribed", "topic": "station:weld_1"}]
+    assert ws.sent == [{"type": "subscribed", "build_id": BUILD, "topic": "station:weld_1"}]
     assert checked == {"subscribed": True}
     # ...and the subscription does not outlive the socket.
     assert "station:weld_1" not in manager.topic_subscribers
@@ -431,13 +435,15 @@ async def test_a_topic_past_the_cap_is_refused_and_the_socket_stays_open(wired, 
 
     await websocket_endpoint(ws)
 
-    assert ws.sent == [{"type": "subscribed", "topic": topic} for topic in held] + [
+    assert ws.sent == [
+        {"type": "subscribed", "build_id": BUILD, "topic": topic} for topic in held
+    ] + [
         {
             "type": "subscribe_error",
             "topic": "station:extra",
             "message": "Забагато каналів на одному з'єднанні. Оновіть сторінку.",
         },
-        {"type": "subscribed", "topic": held[0]},
+        {"type": "subscribed", "build_id": BUILD, "topic": held[0]},
     ]
     assert ws.closed_with is None
     assert manager.topics_by_socket == {}
@@ -456,4 +462,21 @@ async def test_production_needs_a_station_or_a_manager(wired, monkeypatch, make_
 
     # A worker's phone on the factory wifi is neither a station nor management.
     assert phone.sent == [{"type": "subscribe_error", "topic": "production", "message": LOCKED}]
-    assert office.sent == [{"type": "subscribed", "topic": "production"}]
+    assert office.sent == [{"type": "subscribed", "build_id": BUILD, "topic": "production"}]
+
+
+@pytest.mark.db
+async def test_the_ping_carries_the_running_build(wired, monkeypatch):
+    """«СК-21»: a station page left open across a deploy hears the new build here."""
+    monkeypatch.setenv("TABLET_KIOSK_PASSWORD", KIOSK_PASSWORD)
+    monkeypatch.setattr(websocket_module, "PING_SECONDS", 0.01)
+    ws = _ScriptedSocket(
+        [subscribe("station:weld_1"), lambda: asyncio.sleep(0.1)],
+        cookies={"kiosk_token": create_kiosk_token()},
+    )
+
+    await websocket_endpoint(ws)
+
+    assert ws.sent[0] == {"type": "subscribed", "build_id": BUILD, "topic": "station:weld_1"}
+    pings = [m for m in ws.sent if m["type"] == "ping"]
+    assert pings and all(m == {"type": "ping", "build_id": BUILD} for m in pings)

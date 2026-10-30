@@ -1771,6 +1771,43 @@ async def rack_units(db: AsyncSession, stage: str, battery_id: int) -> dict[str,
 
 
 # =============================================================================
+# Who held a table at a moment («СК-20», 30.10.2026)
+# =============================================================================
+
+
+async def binding_at(db: AsyncSession, workplace_id: int, at: datetime) -> Worker | None:
+    """Whoever held this table at `at` -- the person a scan beeped then is credited to.
+
+    The table's first interval read: every other read of `workplace_bindings`
+    asks who holds a table NOW (`released_at IS NULL`). A row is closed and
+    never rewritten, so the closed ones are the history: the binding in force
+    at `at` is the one with `bound_at <= at` and either still open or released
+    after `at`. A scan the station kept through an outage («СК-20») is paid to
+    the person who stood there when it beeped, not to whoever sits there when
+    the server returns. The two partial uniques allow one open row per table,
+    and a release and the next bind never overlap, so at most one row
+    matches; the latest `bound_at` wins should history ever say otherwise.
+    None for a free table or a deleted card (`worker_id` SET NULL). «КЯ-13»
+    reads the same intervals for the tempo.
+    """
+    worker_id = (
+        await db.execute(
+            select(WorkplaceBinding.worker_id)
+            .where(
+                WorkplaceBinding.workplace_id == workplace_id,
+                WorkplaceBinding.bound_at <= at,
+                or_(WorkplaceBinding.released_at.is_(None), WorkplaceBinding.released_at > at),
+            )
+            .order_by(WorkplaceBinding.bound_at.desc(), WorkplaceBinding.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if worker_id is None:
+        return None
+    return await db.get(Worker, worker_id)
+
+
+# =============================================================================
 # Whose production a reader may read («КЯ-16», 30.10.2026)
 # =============================================================================
 

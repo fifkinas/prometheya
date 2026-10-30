@@ -55,7 +55,7 @@ from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.redis_client import redis_client
 from database.models import Workplace
-from services import station_touches
+from services import scan_replay, station_touches
 
 # A page silent this long is gone from the list: three missed beats.
 PAGE_TTL_SECONDS = 180
@@ -85,6 +85,17 @@ NO_SUCH_PAGE = "Такої сторінки вже немає — оновіть
 TABLE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте ПК."
 ALREADY_THERE = "ПК уже стоїть за столом «{label}»."
 TABLE_OFF = "Стіл «{label}» вимкнено — ПК на нього не перенести."
+
+
+# «СК-20»: what a beat may say about the page's outbox and clock. A count past
+# these is a page bug, clamped rather than refused -- a strange number must not
+# cost the beat (the «Т-6a» touches rule).
+OUTBOX_MAX = 100_000
+DRIFT_MAX_SECONDS = 7 * 86_400
+
+
+def clamp(value: int, high: int, *, low: int = 0) -> int:
+    return max(low, min(high, value))
 
 
 def page_key(device_id: str) -> str:
@@ -122,13 +133,21 @@ def _json(value: object) -> dict | None:
 
 
 async def beat(
-    db: AsyncSession, code: str, device_id: str, address: str | None, touches: int = 0
+    db: AsyncSession,
+    code: str,
+    device_id: str,
+    address: str | None,
+    touches: int = 0,
+    outbox: int = 0,
+    clock_drift_seconds: int = 0,
 ) -> dict:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
 
     `touches` is the page's count since its last beat («Т-6a»), added to the
     table's day after the line is written -- a Redis hiccup costs the count,
-    never the beat.
+    never the beat. `outbox` and `clock_drift_seconds` («СК-20») are the
+    scans the page still holds and how far its clock is from the server's,
+    kept on the line for «Пристрої».
     """
     wanted = (code or "").strip().lower()
     table = (
@@ -136,8 +155,16 @@ async def beat(
     ).scalar_one_or_none()
     if table is None:
         raise NotFoundError(NO_SUCH_TABLE.format(code=code))
-    result = await record_beat(device_id, table.code, address)
+    result = await record_beat(
+        device_id,
+        table.code,
+        address,
+        outbox=clamp(outbox, OUTBOX_MAX),
+        drift=clamp(clock_drift_seconds, DRIFT_MAX_SECONDS, low=-DRIFT_MAX_SECONDS),
+    )
     await station_touches.add_touches(table.code, touches)
+    # The server's record of contact with this table («СК-20», the evidence).
+    await scan_replay.record_contact(table.code)
     return result
 
 
@@ -175,7 +202,13 @@ async def _held_elsewhere(device_id: str, address: str | None) -> bool:
 
 
 async def record_beat(
-    device_id: str, code: str | None, address: str | None, *, same_address_only: bool = False
+    device_id: str,
+    code: str | None,
+    address: str | None,
+    *,
+    same_address_only: bool = False,
+    outbox: int = 0,
+    drift: int = 0,
 ) -> dict:
     """Keep the page's line and hand it the move waiting for it, if any.
 
@@ -209,6 +242,10 @@ async def record_beat(
     line: dict = {"code": code, "address": address, "seen_at": _now().isoformat()}
     if move_to:
         line["moving_to"] = move_to
+    if outbox:
+        line["outbox"] = outbox
+    if drift:
+        line["clock_drift_seconds"] = drift
     try:
         pipe = redis_client.pipeline(transaction=False)
         pipe.set(page_key(device_id), json.dumps(line), ex=PAGE_TTL_SECONDS)
@@ -221,7 +258,13 @@ async def record_beat(
         logger.warning(f"[ПРИСТРОЇ] page line of table {code} not written: {exc}")
     # The panel polls; a push is for what changes its line -- a new page, a
     # page at another table, a move just taken.
-    if before is None or before.code != code or move_to or before.moving_to:
+    if (
+        before is None
+        or before.code != code
+        or move_to
+        or before.moving_to
+        or (before.outbox > 0) != (outbox > 0)
+    ):
         await _repaint()
     return {"command": {"move_to": move_to} if move_to else None}
 
@@ -242,6 +285,9 @@ class Page:
     moving_to: str | None = None
     # A move written and not yet taken by a beat.
     waiting: str | None = None
+    # «СК-20»: scans the page still holds, and its clock minus the server's.
+    outbox: int = 0
+    clock_drift_seconds: int = 0
 
 
 @dataclass
@@ -270,12 +316,16 @@ def _page(device_id: str, raw: object) -> Page | None:
         return None
     address = data.get("address")
     moving = data.get("moving_to")
+    outbox = data.get("outbox")
+    drift = data.get("clock_drift_seconds")
     return Page(
         device_id=device_id,
         code=code,
         address=address if isinstance(address, str) else None,
         seen_at=seen if seen.tzinfo else seen.replace(tzinfo=UTC),
         moving_to=moving if isinstance(moving, str) else None,
+        outbox=outbox if isinstance(outbox, int) and not isinstance(outbox, bool) else 0,
+        clock_drift_seconds=drift if isinstance(drift, int) and not isinstance(drift, bool) else 0,
     )
 
 
@@ -377,4 +427,6 @@ def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -
         "seconds_ago": max(0, int((moment - page.seen_at).total_seconds())),
         "move_to": target,
         "move_to_label": labels.get(target) if target else None,
+        "outbox": page.outbox,
+        "clock_drift_seconds": page.clock_drift_seconds,
     }

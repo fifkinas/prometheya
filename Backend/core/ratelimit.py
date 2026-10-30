@@ -80,6 +80,10 @@ def client_ip(request: HTTPConnection) -> str:
     return request.headers.get("x-real-ip") or peer
 
 
+# Whether the current Redis outage has been logged yet (see `RateLimit.__call__`).
+_redis_down_logged = False
+
+
 class RateLimit:
     """
     FastAPI dependency: at most `limit` requests from one address per `window` seconds.
@@ -124,6 +128,7 @@ class RateLimit:
         self.message = message
 
     async def __call__(self, request: Request) -> None:
+        global _redis_down_logged
         if self.limit <= 0:
             return
 
@@ -152,8 +157,14 @@ class RateLimit:
                 await redis_client.expire(key, self.window)
                 ttl = self.window
         except Exception as e:
-            logger.error("[RATE LIMIT] Redis недоступний, пропускаю запит: %s", e)
+            # Once per outage, not once per request: a dead Redis under the
+            # station doors would otherwise write a line for every scan
+            # («СК-20», D10-5 -- the scan itself always goes through).
+            if not _redis_down_logged:
+                _redis_down_logged = True
+                logger.error("[RATE LIMIT] Redis is unreachable, letting requests through: %s", e)
             return
+        _redis_down_logged = False
 
         if hits > self.limit:
             logger.warning(

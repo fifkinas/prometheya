@@ -149,6 +149,10 @@ export const StationPageSchema = z.object({
      * server's clock; null while the table is free.
      */
     quiet_minutes: z.number().int().nullish(),
+    /** «СК-20»: scans the page still holds for the server, by its last beat. */
+    outbox: z.number().int().optional(),
+    /** «СК-20»: the page's clock minus the server's, in seconds. */
+    clock_drift_seconds: z.number().int().optional(),
 });
 export type StationPage = z.infer<typeof StationPageSchema>;
 

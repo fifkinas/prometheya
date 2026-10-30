@@ -2922,7 +2922,15 @@ Item «КЯ-2» (25.10.2026; `down_revision` `a9d3f7c1e5b2`). The Redis counters
 - **Columns**: `at` (timestamptz, `now()`), `workplace_id` → `workplaces` SET NULL (`fk_scan_refusals_workplace`) with `workplace_code String(16)` copied, `worker_id` → `workers` SET NULL (`fk_scan_refusals_worker`) with `worker_name String(120)` copied — the holder at that moment, NULL for a free table — `unit_id` → `battery_units` SET NULL (`fk_scan_refusals_unit`), `serial String(10)`, `scanned_text String(64)` (a table sticker's address verbatim, anything else only its shape — never a value that could be a token), `route`, `reason`, `detail String(400) NOT NULL` (the station's sentence), `source`. Copies, because a deleted card or a deleted test pack («КЯ-8») must not take its refusals with it.
 - **CHECKs**, each in `CONSTRAINT_MESSAGES`: `ck_scan_refusals_route` (scan / test-result / station-badge), `ck_scan_refusals_reason` (the eight classes of `scan_refusals.REASONS`), `ck_scan_refusals_serial` (NULL or ten digits), `ck_scan_refusals_one_text` (a serial or a text, never both), `ck_scan_refusals_source` (NULL or station / handheld / manual).
 - **Indexes**: `ix_scan_refusals_at`, `(worker_id, at)`, `(workplace_id, at)`, `(unit_id, at)` — the period read, the person's card, the table filter, the pack's timeline.
+- **Since «СК-20»** (`a6d4f2c8e135`, 30.10.2026): `client_id` UUID NULL, unique where set (`uq_scan_refusals_client_id`, partial), and `http_status` SMALLINT NULL, a 4xx when set (`ck_scan_refusals_http_status`) — so a resend of the same beep is answered with this row and its status. A `rate` row never keeps the id.
 - **The write** is `scan_refusals.keep`, in its own session after the request's rolled back, `SET LOCAL lock_timeout = '2s'`, and it never raises. A new table, so there is nothing to repair; the downgrade counts the rows it drops («Буде втрачено записаних відмов сканування: N»).
+
+## The station's id for a beep (`stage_events.client_id`, `a6d4f2c8e135`)
+
+Item «СК-20» (30.10.2026; `down_revision` `c4e7a2d9f316`). A scan the station kept through an outage carries a `client_id`, and a resend must be answered with what the first send wrote, never with a second row (`docs/stations.md`, «Scans that survive an outage»).
+
+- `stage_events.client_id` UUID NULL, `uq_stage_events_client_id` a partial unique index `WHERE client_id IS NOT NULL`; the two `scan_refusals` columns above; `ix_workplace_bindings_workplace_bound (workplace_id, bound_at)` for the first read of a table's closed bindings (`production_reads.binding_at`).
+- Every name has its sentence in `CONSTRAINT_MESSAGES`. **No repair**: every column arrives NULL, which the CHECK and both partial uniques accept. The downgrade counts the ids it forgets; the rows stay.
 
 ## Corrections of the production book (`stage_event_corrections`, `c9e4a7d2f158`)
 

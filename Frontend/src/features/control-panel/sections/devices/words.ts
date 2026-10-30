@@ -484,6 +484,31 @@ export function quietLine(page: StationPage): string | null {
     return `сканів немає ${minutes} хв`;
 }
 
+/**
+ * «СК-20»: «Стіл w1_0: 3 у черзі» while the page still holds scans the
+ * server has not taken — the server was away, and the page sends them by
+ * itself. Null once the queue is empty.
+ */
+export function outboxLine(page: StationPage): string | null {
+    const waiting = page.outbox ?? 0;
+    if (waiting <= 0 || page.code === null) return null;
+    return `Стіл ${page.code}: ${waiting} у черзі`;
+}
+
+/** «СК-20»: how far a page's clock may be off before «Пристрої» says so. */
+export const DRIFT_SAID_AFTER_SECONDS = 120;
+
+/**
+ * «СК-20»: «годинник розходиться з сервером на N хв» for a page whose clock
+ * is more than two minutes off. The server stores a scan at the page's own
+ * time, so a wrong clock moves scans in time, and nothing else shows it.
+ */
+export function driftLine(page: StationPage): string | null {
+    const drift = Math.abs(page.clock_drift_seconds ?? 0);
+    if (drift <= DRIFT_SAID_AFTER_SECONDS) return null;
+    return `годинник розходиться з сервером на ${Math.round(drift / 60)} хв`;
+}
+
 /** «Т-6a»: said instead of the two numbers when Redis cannot count them. */
 export const TOUCHES_UNAVAILABLE = 'Redis недоступний';
 

@@ -501,6 +501,34 @@ jobs:
             echo "✅ Backend/logs створено для uid 1000"
           fi
 
+      # «СК-20» (D10-2): the swap leaves the backend away for 10-20 s, so it
+      # waits for a gap between scans -- asked of the backend still running,
+      # on the loopback, every 15 s for at most 10 minutes. Fail-open: an old
+      # build without the route, a backend that does not answer, or the
+      # ceiling all go on to the swap and say why. The stations keep a scan
+      # through the swap anyway; this only makes that rarer. No checkout, no
+      # container: the workspace is production (docs/ci.md).
+      - name: ⏳ Wait for a quiet floor before the swap
+        run: |
+          url=http://127.0.0.1:8000/api/v1/health/floor-quiet
+          deadline=$(( $(date +%s) + 600 ))
+          while :; do
+            body=$(curl -fsS --max-time 5 "$url" 2>/dev/null) || {
+              echo "ℹ️  $url не відповідає (стара збірка без цього маршруту або бекенд не працює) — підміняємо без очікування."
+              break
+            }
+            if echo "$body" | grep -q '"quiet":true'; then
+              echo "✅ На лінії тихо: $body"
+              break
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "⚠️  За 10 хвилин тиші так і не було ($body) — підміняємо все одно; станції збережуть скани в черзі."
+              break
+            fi
+            echo "… на лінії сканують ($body), чекаємо 15 с"
+            sleep 15
+          done
+
       - name: 🔄 Swap to the new images
         run: |
           echo "================================================="

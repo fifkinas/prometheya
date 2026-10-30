@@ -24,8 +24,9 @@ is a PNG.
 """
 
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -54,6 +55,7 @@ from services import (
     order_reads,
     production_reads,
     scan_refusals,
+    scan_replay,
     station_pages,
     station_tablets,
     station_touches,
@@ -136,7 +138,7 @@ async def _refused(request: Request, status: int, detail: object) -> None:
         await scan_refusals.count(code, reason)
     route = scan_refusals.route_of(request.url.path)
     if route is not None:
-        await scan_refusals.keep(route, reason, detail, body, client_ip(request))
+        await scan_refusals.keep(route, reason, detail, body, client_ip(request), status)
 
 
 async def count_refusals(request: Request) -> AsyncIterator[None]:
@@ -151,6 +153,10 @@ async def count_refusals(request: Request) -> AsyncIterator[None]:
         yield
     except HTTPException as exc:
         await _refused(request, exc.status_code, exc.detail)
+        raise
+    except (scan_replay.ChainWaitError, scan_replay.ReplayedRefusalError):
+        # «СК-20»: a queued scan told to retry is no refusal yet, and a replayed
+        # one was counted and kept the first time it was refused.
         raise
     except DomainError as exc:
         await _refused(request, exc.status_code, exc.detail)
@@ -283,13 +289,31 @@ class ReprintBody(BaseModel):
     workplace_code: str
 
 
-class ScanBody(BaseModel):
+class BenchFields(BaseModel):
+    """The record at the bench («СК-20», `services/scan_replay.py`): all three optional.
+
+    `client_id` is the station's id for one beep, sent again with every retry;
+    `scanned_at` the station's clock at the beep and `sent_at` at this send,
+    ISO with an offset. A body with none of them is today's path.
+    """
+
+    client_id: UUID | None = None
+    scanned_at: datetime | None = None
+    sent_at: datetime | None = None
+
+    async def clock(self, workplace_code: str) -> scan_replay.BenchClock | None:
+        return await scan_replay.read_clock(
+            workplace_code, self.client_id, self.scanned_at, self.sent_at
+        )
+
+
+class ScanBody(BenchFields):
     serial: str
     workplace_code: str
     source: Literal["station", "handheld", "manual"] = "station"
 
 
-class TestResultBody(BaseModel):
+class TestResultBody(BenchFields):
     serial: str
     workplace_code: str
     verdict: Literal["ok", "defect"]
@@ -490,6 +514,8 @@ async def tablet_beat(
     )
     # After the row: `record_beat` has proved the table exists («Т-6a»).
     await station_touches.add_touches(code, data.touches)
+    # The server's record of contact with this table («СК-20», the evidence).
+    await scan_replay.record_contact(code)
     return _ok(result)
 
 
@@ -500,6 +526,10 @@ class PcBeat(BaseModel):
     # «Т-6a»: `pointerdown` on the page since the last beat; clamped by the
     # service, never refused -- a strange count must not cost the beat.
     touches: int = 0
+    # «СК-20»: the scans the page still holds for the server, and its clock
+    # minus the server's (read off the scan answers). Clamped, never refused.
+    outbox: int = 0
+    clock_drift_seconds: int = 0
 
 
 @router.post("/station/{code}/pc-beat", dependencies=[_station, _pc_beat_rate])
@@ -507,7 +537,17 @@ async def pc_beat(
     code: str, data: PcBeat, request: Request, db: AsyncSession = Depends(get_db)
 ) -> dict:
     """The PC page's heartbeat: its table on «Пристрої», and the move waiting for it."""
-    return _ok(await station_pages.beat(db, code, data.device_id, client_ip(request), data.touches))
+    return _ok(
+        await station_pages.beat(
+            db,
+            code,
+            data.device_id,
+            client_ip(request),
+            data.touches,
+            outbox=data.outbox,
+            clock_drift_seconds=data.clock_drift_seconds,
+        )
+    )
 
 
 def station_lan_gate(request: Request) -> None:
@@ -627,7 +667,15 @@ async def finish_run(run_id: int, body: ReprintBody, db: AsyncSession = Depends(
 
 @router.post("/scan", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
 async def scan(body: ScanBody, db: AsyncSession = Depends(get_db)) -> dict:
-    return _ok(await production.record_scan(db, body.serial, body.workplace_code, body.source))
+    return _ok(
+        await production.record_scan(
+            db,
+            body.serial,
+            body.workplace_code,
+            body.source,
+            clock=await body.clock(body.workplace_code),
+        )
+    )
 
 
 @router.post("/test-result", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
@@ -640,6 +688,7 @@ async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) 
             body.verdict,
             body.defect_reason,
             body.defect_stage,
+            clock=await body.clock(body.workplace_code),
         )
     )
 

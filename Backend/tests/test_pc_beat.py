@@ -679,3 +679,38 @@ async def test_devices_carries_the_seat_and_the_quiet_on_every_page_line(
     assert page["quiet_minutes"] == 0 and page["seated_since"] is not None
     [loose] = data["pages"]["without_pc"]
     assert (loose["seated"], loose["quiet_minutes"], loose["last_scan_at"]) == (False, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_beat_carries_the_outbox_and_the_clock_drift_to_the_line(db, client):
+    """«СК-20»: «Пристрої» says how many scans a page still holds and how far its clock is."""
+    await a_table(db, "pb_1", "Пайка 1")
+
+    resp = await client.post(
+        beat_url("pb_1"),
+        json={"device_id": PAGE, "outbox": 3, "clock_drift_seconds": -240},
+        headers=station(),
+    )
+
+    assert resp.status_code == 200
+    line = json.loads(await redis_client.get(f"pc:{PAGE}"))
+    assert (line["outbox"], line["clock_drift_seconds"]) == (3, -240)
+    page = (await station_pages.read_pages()).by_id[PAGE]
+    shown = station_pages.page_dict(page, {"pb_1": "Пайка 1"})
+    assert (shown["outbox"], shown["clock_drift_seconds"]) == (3, -240)
+
+
+@pytest.mark.asyncio
+async def test_a_beat_without_them_and_a_strange_count_cost_nothing(db, client):
+    await a_table(db, "pb_1", "Пайка 1")
+
+    await beat(client)
+    plain = json.loads(await redis_client.get(f"pc:{PAGE}"))
+    resp = await client.post(
+        beat_url("pb_1"), json={"device_id": PAGE, "outbox": -7}, headers=station()
+    )
+
+    assert "outbox" not in plain and "clock_drift_seconds" not in plain
+    assert resp.status_code == 200
+    page = (await station_pages.read_pages()).by_id[PAGE]
+    assert (page.outbox, page.clock_drift_seconds) == (0, 0)

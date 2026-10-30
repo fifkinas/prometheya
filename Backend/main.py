@@ -6,10 +6,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TypedDict
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.routers import (
     accesses,
@@ -57,9 +58,10 @@ from core.security import (
     session_security_warnings,
 )
 from core.spec_registry import refresh_specs
-from database.config import AsyncSessionLocal
+from database.config import AsyncSessionLocal, get_db
 from services import changes as changes_service
 from services import telegram_service
+from services.health_service import floor_quiet as floor_quiet_read
 from services.health_service import health_snapshot
 from services.printer_service import condition_poller, print_worker
 from services.production_service import close_stale_bindings
@@ -567,6 +569,9 @@ CONSTRAINT_MESSAGES = {
     "ck_scan_refusals_serial": "Номер виробу у відмові — рівно 10 цифр",
     "ck_scan_refusals_one_text": "Відмова зберігає або номер виробу, або відсканований текст",
     "ck_scan_refusals_source": "Невідоме джерело сканування у відмові",
+    "ck_scan_refusals_http_status": "Код відповіді відмови — лише від 400 до 499",
+    "uq_scan_refusals_client_id": "Цю відмову сканування вже записано",
+    "uq_stage_events_client_id": "Це сканування вже записано",
     "fk_scan_refusals_workplace": "Такого столу немає — відмову не записано",
     "fk_scan_refusals_worker": "Такої людини немає — відмову не записано",
     "fk_scan_refusals_unit": "Такого виробу немає — відмову не записано",
@@ -1195,6 +1200,19 @@ async def health() -> Response:
             "routes": api_route_count(),
         },
     )
+
+
+@app.get("/api/v1/health/floor-quiet")
+async def floor_quiet(db: AsyncSession = Depends(get_db)) -> dict[str, object]:
+    """Whether the floor is between scans -- the deploy waits for it («СК-20», D10-2).
+
+    No gate, like `/health`: the deploy step asks it on the plant's own
+    loopback, before the swap, and fails open on any answer but `quiet`
+    (`.github/workflows/deploy.yml`, `docs/monitoring.md`). The body is a
+    yes/no and the time of the last scan, nothing a stranger can use beyond
+    «the plant is working», which the plant's lights already say.
+    """
+    return await floor_quiet_read(db)
 
 
 def api_route_count() -> int:

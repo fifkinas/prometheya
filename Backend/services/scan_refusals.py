@@ -97,7 +97,8 @@ from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
 from services import production_service as production
-from services.production_reads import _within, scope_mask
+from services.production_reads import _within, binding_at, scope_mask
+from services.scan_replay import clock_of_body
 from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
 from services.worker_badges import BADGE_REFUSED
 
@@ -124,6 +125,8 @@ _SENTENCES: dict[str, tuple[str, ...]] = {
         production.DUPLICATE_SCAN,
         production.ASSEMBLED_ALREADY,
         production.ALREADY_PASSED,
+        # «СК-22»: the ready verdict twice at the testing table within ten minutes.
+        production.READY_REPEAT,
     ),
     STAGE: (
         production.NOT_WELDED,
@@ -376,7 +379,12 @@ async def _first_rate_row(route: str, who: str) -> bool:
 
 
 async def keep(
-    route: str, reason: str, detail: object, body: object, address: str | None = None
+    route: str,
+    reason: str,
+    detail: object,
+    body: object,
+    address: str | None = None,
+    status: int | None = None,
 ) -> None:
     """Write one refusal row. Never raises -- the station's answer comes first.
 
@@ -384,6 +392,12 @@ async def keep(
     back by `get_db` on the way out, and may have been the one that failed.
     The table, its holder and the pack are read here, at the moment of the
     refusal, so the row says who held the table then.
+
+    «СК-20»: a body carrying the bench fields (`services/scan_replay.py`) is
+    kept at its bench time, with the holder at that time and its `client_id`,
+    so a resend of the same beep is answered with this row and its `status`.
+    A `rate` refusal keeps no `client_id`: the scan behind it was never looked
+    at, and its retry must be recorded, not refused again.
     """
     if route not in ROUTES or reason not in REASONS or not isinstance(body, dict):
         return
@@ -392,6 +406,7 @@ async def keep(
     if reason == RATE and not await _first_rate_row(route, code or f"ip:{address}"):
         return
     serial, scanned_text = _scanned(route, body)
+    clock = await clock_of_body(body) if route != ROUTE_BADGE else None
     source = None
     if route == ROUTE_SCAN:
         raw_source = body.get("source")
@@ -406,7 +421,11 @@ async def keep(
                     await session.execute(select(Workplace.id).where(Workplace.code == code))
                 ).scalar_one_or_none()
                 if workplace_id is not None:
-                    worker = await production._credited_worker(session, workplace_id)
+                    worker = (
+                        await binding_at(session, workplace_id, clock.at)
+                        if clock is not None and clock.taken
+                        else await production._credited_worker(session, workplace_id)
+                    )
             unit_id = None
             if serial is not None:
                 unit_id = (
@@ -414,21 +433,24 @@ async def keep(
                         select(BatteryUnit.id).where(BatteryUnit.serial == serial)
                     )
                 ).scalar_one_or_none()
-            session.add(
-                ScanRefusal(
-                    workplace_id=workplace_id,
-                    workplace_code=code,
-                    worker_id=worker.id if worker is not None else None,
-                    worker_name=(worker.full_name or "")[:120] if worker is not None else None,
-                    unit_id=unit_id,
-                    serial=serial,
-                    scanned_text=scanned_text,
-                    route=route,
-                    reason=reason,
-                    detail=_detail_text(detail),
-                    source=source,
-                )
+            row = ScanRefusal(
+                workplace_id=workplace_id,
+                workplace_code=code,
+                worker_id=worker.id if worker is not None else None,
+                worker_name=(worker.full_name or "")[:120] if worker is not None else None,
+                unit_id=unit_id,
+                serial=serial,
+                scanned_text=scanned_text,
+                route=route,
+                reason=reason,
+                detail=_detail_text(detail),
+                source=source,
+                client_id=clock.client_id if clock is not None and reason != RATE else None,
+                http_status=status if status is not None and 400 <= status < 500 else None,
             )
+            if clock is not None and clock.taken:
+                row.at = clock.at
+            session.add(row)
             await session.commit()
     except Exception as exc:
         logger.warning(f"[ВІДМОВИ] Відмову столу «{code}» не записано в журнал відмов: {exc}")

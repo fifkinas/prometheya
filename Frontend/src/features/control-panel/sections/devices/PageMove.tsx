@@ -11,6 +11,8 @@ import {
     PAGE_NOT_MATCHED,
     PAGE_NOT_SEEN,
     MOVE_SENT,
+    driftLine,
+    outboxLine,
     pageLine,
     quietLine,
 } from './words';
@@ -39,6 +41,10 @@ import {
  * minutes says «сканів немає N хв» under its line («СК-26b»): the page is
  * alive and the scanner is not reaching it, which nothing else on the panel
  * can show.
+ *
+ * «СК-20»: a page still holding scans the server has not taken says
+ * «Стіл w1_0: 3 у черзі», and one whose clock is more than two minutes off
+ * says by how much — the server stores a scan at the page's own time.
  */
 export default function PageMove({
     subject,
@@ -83,6 +89,8 @@ export default function PageMove({
         .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));
     const blocked = reason !== null || pending;
     const quiet = page && reason === null ? quietLine(page) : null;
+    const queued = page && reason === null ? outboxLine(page) : null;
+    const drift = page && reason === null ? driftLine(page) : null;
 
     return (
         <div className="flex flex-col gap-2">
@@ -90,6 +98,8 @@ export default function PageMove({
                 {reason ?? (page ? pageLine(page) : '')}
             </span>
             {quiet && <span className="text-sm font-semibold text-warning">{quiet}</span>}
+            {queued && <span className="text-sm font-semibold text-ink">{queued}</span>}
+            {drift && <span className="text-sm font-semibold text-warning">{drift}</span>}
             {pending && (
                 <span role="status" className="text-sm font-semibold text-ink">
                     {MOVE_SENT}

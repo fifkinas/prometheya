@@ -239,3 +239,31 @@ describe('PcGroup — a seated table that scans nothing («СК-26b»)', () => {
         expect(screen.queryByText(/сканів немає/)).toBeNull();
     });
 });
+
+describe('PcGroup — the outbox and the clock of the page («СК-20»)', () => {
+    it('says how many scans the page still holds', () => {
+        renderRow(stationPc({ page: aPage({ code: 'w1_0', outbox: 3 }) }));
+
+        expect(screen.getByText('Стіл w1_0: 3 у черзі')).toBeInTheDocument();
+    });
+
+    it('says nothing once the queue is empty', () => {
+        renderRow(stationPc({ page: aPage({ outbox: 0 }) }));
+
+        expect(screen.queryByText(/у черзі/)).toBeNull();
+    });
+
+    it('names a clock more than two minutes off, either way', () => {
+        renderRow(stationPc({ page: aPage({ clock_drift_seconds: -300 }) }));
+
+        expect(screen.getByText('годинник розходиться з сервером на 5 хв')).toHaveClass(
+            'text-warning',
+        );
+    });
+
+    it('leaves a clock within two minutes alone', () => {
+        renderRow(stationPc({ page: aPage({ clock_drift_seconds: 120 }) }));
+
+        expect(screen.queryByText(/годинник/)).toBeNull();
+    });
+});

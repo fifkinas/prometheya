@@ -33,11 +33,15 @@ from core.security import (
 from core.sessions import session_still_open
 from database.config import AsyncSessionLocal
 from database.models import Worker
+from services.changes import app_version
 from services.ws_manager import (
     WS_MAX_MESSAGE_BYTES,
     WS_MAX_MESSAGES_PER_MINUTE,
     manager,
 )
+
+# The server's keep-alive, which since «СК-21» also carries the running build.
+PING_SECONDS = 20.0
 
 router = APIRouter()
 
@@ -199,7 +203,9 @@ async def _handle_subscribe(
             {"type": "subscribe_error", "topic": topic, "message": _TOO_MANY_TOPICS}
         )
         return
-    await websocket.send_json({"type": "subscribed", "topic": topic})
+    # «СК-21»: the running build, so a station page left open across a deploy
+    # learns it is out of date from the channel it already holds.
+    await websocket.send_json({"type": "subscribed", "topic": topic, "build_id": app_version()})
 
 
 async def _handle_print(websocket: WebSocket, payload: dict) -> None:
@@ -327,8 +333,8 @@ async def websocket_endpoint(websocket: WebSocket):
     async def keep_alive():
         try:
             while True:
-                await asyncio.sleep(20)
-                await websocket.send_json({"type": "ping"})
+                await asyncio.sleep(PING_SECONDS)
+                await websocket.send_json({"type": "ping", "build_id": app_version()})
         except Exception:  # noqa: S110 — the socket died; the main loop reports the disconnect
             pass
 

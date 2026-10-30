@@ -10,12 +10,17 @@ things it asks about, and core is not allowed to know about services.
 
 import asyncio
 from collections.abc import Awaitable
+from datetime import datetime
+from typing import Any
 
 from sqlalchemy import literal, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
 from core.redis_client import redis_client
+from core.timeutils import now_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
+from database.models import ScanRefusal, StageEvent
 
 # Each probe gets its own deadline, because the failure worth catching is the
 # one that hangs, not the one that raises. On 24.08.2026 the plant looked at a
@@ -84,3 +89,39 @@ async def health_snapshot() -> dict[str, bool]:
             _probe("scheduler", _scheduler_answers()),
         )
     )
+
+
+# =============================================================================
+# The deploy waits for a quiet floor («СК-20», D10-2, 30.10.2026)
+# =============================================================================
+
+# The floor is quiet when nothing was scanned or refused for this long.
+FLOOR_QUIET_SECONDS = 60
+
+
+async def floor_quiet(db: AsyncSession, now: datetime | None = None) -> dict[str, Any]:
+    """Whether the stations are between scans: the deploy swaps the containers then.
+
+    The newest `stage_events` and `scan_refusals` row by id -- the primary
+    key, so two index reads whatever the tables' size -- and the later of
+    their two times. Quiet when that is more than `FLOOR_QUIET_SECONDS` ago,
+    or when there is no row at all. The station's outbox («СК-20») keeps a
+    scan through a swap anyway; waiting for a gap only makes it rarer.
+    """
+    times = [
+        (await db.execute(select(column).order_by(key.desc()).limit(1))).scalar_one_or_none()
+        for column, key in (
+            (StageEvent.scanned_at, StageEvent.id),
+            (ScanRefusal.at, ScanRefusal.id),
+        )
+    ]
+    seen = [to_kyiv(t) for t in times if t is not None]
+    if not seen:
+        return {"quiet": True, "last_scan_at": None, "seconds_since": None}
+    last = max(seen)
+    since = max(0, int(((now or now_kyiv()) - last).total_seconds()))
+    return {
+        "quiet": since >= FLOOR_QUIET_SECONDS,
+        "last_scan_at": last.isoformat(),
+        "seconds_since": since,
+    }
