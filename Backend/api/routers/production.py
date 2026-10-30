@@ -52,6 +52,7 @@ from database.config import get_db
 from database.models import Worker
 from services import (
     canvas_service,
+    norm_balance,
     order_reads,
     production_reads,
     scan_refusals,
@@ -486,6 +487,11 @@ class DefectBody(BaseModel):
 
 class RecreditBody(BaseModel):
     worker_id: int
+    reason: str | None = None
+
+
+class NormBalanceResetBody(BaseModel):
+    reset_from: date
     reason: str | None = None
 
 
@@ -1085,6 +1091,17 @@ async def recredit_event(
 ) -> dict:
     """Credit one work scan to the person who actually did it («КЯ-4», 25.10.2026)."""
     return _ok(await production.recredit_event(db, event_id, body.worker_id, body.reason, user))
+
+
+@router.post("/people/{worker_id}/norm-balance/reset")
+async def reset_norm_balance(
+    worker_id: int,
+    body: NormBalanceResetBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_correct),
+) -> dict:
+    """«Скинути баланс з дати…» («КЯ-12», 30.10.2026): a correction of the production book."""
+    return _ok(await norm_balance.reset_balance(db, worker_id, body.reset_from, body.reason, user))
 
 
 @router.delete("/units/{serial}")

@@ -271,7 +271,7 @@ export default function ProductionPanel({
                 </div>
                 {peopleSpan === 'period' ? (
                     <Card padding="lg" className="min-w-0">
-                        <ProductivityView />
+                        <ProductivityView canCorrect={canCorrect} />
                     </Card>
                 ) : (
                     dashboardBody((d) => (

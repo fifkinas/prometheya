@@ -11,28 +11,47 @@ starts a new run, so the walk from the welding bench to the soldering one is
 never timed as a weld. A reprint is a label, not work, and a desk decision is
 not a scan (the rules of `services/production_reads`); both are skipped.
 
-**Intervals.** The seconds between two consecutive events inside a run: the
-time the second pack took.
+**Batches** («КЯ-11», the owner on 29.10.2026:
+«когда люди паяют они могут там по 7 батарей паять за раз»). A solderer who solders seven packs and then scans the
+pile gives six gaps of a few seconds and one gap of seven packs' work; timed
+scan by scan, the median was the scanner's cadence and every real work gap
+read as a break. So inside a run, consecutive events less than
+`BATCH_GAP_SECONDS` apart are one batch of k units: no stage's real per-unit
+time on this plant is under a minute (a gap of a whole minute may still be a
+pack), and a scanner walks a pile at 3–5 s a label. A run's first batch stays untimed, as a run's first scan always was —
+the plant has no shift-hours setting to time it from.
+
+**Intervals.** The gap before a batch — from the previous batch's last scan to
+this batch's first — less the plant's deducted breaks that fall inside it
+(`work_breaks`, «ХК-7»; the caller passes them as aware `(start, end)` spans),
+divided by k: each of the batch's k units took that long. One scan is a batch
+of one, so a day scanned pack by pack reads exactly as before. A gap that lies
+wholly inside one scheduled break keeps its seconds: two scans in the middle
+of lunch are somebody working through it, not zero seconds a pack.
 
 **The median, and why.** A lunch is one long gap among dozens of short ones, so
 it moves the median by nothing — which is why the median is the tempo and not
-the mean. A gap is a break when it exceeds
-`max(BREAK_FACTOR × median, BREAK_MIN_SECONDS)`: a 20-minute pack and a
-2-minute pack get different thresholds by themselves, and no number has been
-measured on this plant yet. The owner chose the rule over a setting on
-26.09.2026: a setting would be one value for every article, set before
-anybody knows it. Revisit after a month of intervals.
+the mean. It is read over the per-unit intervals. A gap is a break when its
+per-unit value exceeds `max(BREAK_FACTOR × median, BREAK_MIN_SECONDS)`: a
+20-minute pack and a 2-minute pack get different thresholds by themselves, and
+60 minutes before seven packs is work (514 s a pack) where 60 minutes before
+one pack against a 300 s median is a break. A batch is one break at most — it
+is marked on the batch's first event. The owner chose the rule over a setting
+on 26.09.2026: a setting would be one value for every article, set before
+anybody knows it. Revisit both constants after a month of intervals.
 
-Fewer than two intervals is no tempo at all — `None`, never 0.
+Fewer than two intervals is no tempo at all — `None`, never 0; `n` counts the
+units timed, not the scans.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import pairwise
 from statistics import median
-from typing import TypedDict
+from typing import NamedTuple, TypedDict
 
 # A gap three times the person's own median is not a slow pack, it is a pause.
 BREAK_FACTOR = 3
@@ -45,6 +64,10 @@ BREAK_MIN_SECONDS = 600
 # pack's time dressed up as a rate.
 MIN_INTERVALS = 2
 
+# Two scans of one run closer than this are one pile walked by the scanner,
+# not two packs made («КЯ-11»).
+BATCH_GAP_SECONDS = 60
+
 FAMILY_OF_STAGE: dict[str, str] = {
     "assembled": "assembled",
     "welded": "welded",
@@ -55,6 +78,9 @@ FAMILY_OF_STAGE: dict[str, str] = {
 
 # The line's order, for a tie between two families of one day.
 FAMILY_ORDER: tuple[str, ...] = ("assembled", "welded", "soldered", "testing")
+
+# A deducted break of the plant's day, as two aware datetimes.
+Span = tuple[datetime, datetime]
 
 
 @dataclass(frozen=True)
@@ -71,11 +97,25 @@ class TempoEvent:
 
 @dataclass(frozen=True)
 class Interval:
-    """The time `event` took after the previous event of its run."""
+    """The time `event` took after the previous batch of its run.
+
+    Every event of a batch of k carries the same per-unit seconds;
+    `opens_batch` is the batch's first event, the one a break is marked on.
+    """
 
     event: TempoEvent
     family: str
     seconds: float
+    batch_size: int = 1
+    opens_batch: bool = True
+
+
+class Mark(NamedTuple):
+    """A timed event as a person's day lists it; `batch_size` on a batch's first event only."""
+
+    seconds: float
+    is_break: bool
+    batch_size: int | None
 
 
 class TempoSummary(TypedDict):
@@ -121,20 +161,51 @@ def runs(events: list[TempoEvent]) -> list[list[TempoEvent]]:
     return out
 
 
-def intervals(day_runs: list[list[TempoEvent]]) -> list[Interval]:
-    """The seconds between consecutive events inside each run."""
+def batches(run: list[TempoEvent]) -> list[list[TempoEvent]]:
+    """A run cut wherever two consecutive events are `BATCH_GAP_SECONDS` or more apart."""
+    out: list[list[TempoEvent]] = []
+    for event in run:
+        if out and (event.scanned_at - out[-1][-1].scanned_at).total_seconds() < (
+            BATCH_GAP_SECONDS
+        ):
+            out[-1].append(event)
+        else:
+            out.append([event])
+    return out
+
+
+def worked_seconds(since: datetime, until: datetime, breaks: Sequence[Span] = ()) -> float:
+    """The seconds of `[since, until]` less the deducted breaks that fall inside it.
+
+    `breaks` are disjoint (`presence.merged_spans`). A gap wholly inside a
+    scheduled break keeps all its seconds — see the module docstring.
+    """
+    gap = (until - since).total_seconds()
+    taken = sum(
+        max(0.0, (min(until, end) - max(since, start)).total_seconds()) for start, end in breaks
+    )
+    return gap if taken >= gap else gap - taken
+
+
+def intervals(day_runs: list[list[TempoEvent]], breaks: Sequence[Span] = ()) -> list[Interval]:
+    """Each run's batches after its first, every unit of a batch at the per-unit seconds."""
     out: list[Interval] = []
     for run in day_runs:
         family = family_of(run[0])
         assert family is not None  # noqa: S101 — runs() keeps only events with a family
-        for previous, event in pairwise(run):
-            out.append(
-                Interval(
-                    event=event,
-                    family=family,
-                    seconds=(event.scanned_at - previous.scanned_at).total_seconds(),
+        for previous, batch in pairwise(batches(run)):
+            worked = worked_seconds(previous[-1].scanned_at, batch[0].scanned_at, breaks)
+            per_unit = worked / len(batch)
+            for index, event in enumerate(batch):
+                out.append(
+                    Interval(
+                        event=event,
+                        family=family,
+                        seconds=per_unit,
+                        batch_size=len(batch),
+                        opens_batch=index == 0,
+                    )
                 )
-            )
     return out
 
 
@@ -142,8 +213,12 @@ def break_threshold(median_seconds: float) -> float:
     return max(BREAK_FACTOR * median_seconds, float(BREAK_MIN_SECONDS))
 
 
-def summarise(seconds: list[float]) -> TempoSummary | None:
-    """The median of a day's intervals and the breaks it cuts out; None under two."""
+def summarise(seconds: Sequence[float]) -> TempoSummary | None:
+    """The median of plain intervals and the breaks it cuts out; None under two.
+
+    Every value here is its own break; a person's day goes through
+    `summarise_intervals`, which counts a batch's break once.
+    """
     if len(seconds) < MIN_INTERVALS:
         return None
     mid = float(median(seconds))
@@ -159,10 +234,28 @@ def summarise(seconds: list[float]) -> TempoSummary | None:
     }
 
 
-def by_family(events: list[TempoEvent]) -> dict[str, list[Interval]]:
+def summarise_intervals(items: Sequence[Interval]) -> TempoSummary | None:
+    """`summarise` over a day's per-unit intervals, one break per batch rather than per unit."""
+    summary = summarise([i.seconds for i in items])
+    if summary is None:
+        return None
+    threshold = summary["threshold_seconds"]
+    summary["breaks"] = sum(1 for i in items if i.opens_batch and i.seconds > threshold)
+    return summary
+
+
+def without_breaks(items: Sequence[Interval]) -> list[Interval]:
+    """One person's day of one family with its breaks cut out — what a pooled median reads."""
+    summary = summarise_intervals(items)
+    if summary is None:
+        return list(items)
+    return [i for i in items if i.seconds <= summary["threshold_seconds"]]
+
+
+def by_family(events: list[TempoEvent], breaks: Sequence[Span] = ()) -> dict[str, list[Interval]]:
     """One person's day: their intervals, split by stage family."""
     out: dict[str, list[Interval]] = {}
-    for interval in intervals(runs(events)):
+    for interval in intervals(runs(events), breaks):
         out.setdefault(interval.family, []).append(interval)
     return out
 
@@ -179,27 +272,41 @@ def main_family(events: list[TempoEvent]) -> str | None:
     return max(counts, key=lambda f: (counts[f], -FAMILY_ORDER.index(f)))
 
 
-def person_tempo(events: list[TempoEvent]) -> dict[str, object] | None:
+def person_tempo(events: list[TempoEvent], breaks: Sequence[Span] = ()) -> dict[str, object] | None:
     """The board's and the cabinet's figure: the person's main family, summarised."""
     family = main_family(events)
     if family is None:
         return None
-    summary = summarise([i.seconds for i in by_family(events).get(family, [])])
+    summary = summarise_intervals(by_family(events, breaks).get(family, []))
     if summary is None:
         return None
     return {"stage": family, **summary}
 
 
-def marked_intervals(events: list[TempoEvent]) -> dict[int, tuple[float, bool]]:
-    """Every timed event's interval and whether it closed a break, by `key`.
+def marked_intervals(events: list[TempoEvent], breaks: Sequence[Span] = ()) -> dict[int, Mark]:
+    """Every timed event's per-unit interval and whether it closed a break, by `key`.
 
     The threshold is the person's own for that family; a family with fewer
     than two intervals marks no break, because it has no median to cut by.
+    A batch is marked on its first event only — one «перерва» before the
+    pile, not seven — and that event carries the batch's size.
     """
-    out: dict[int, tuple[float, bool]] = {}
-    for family_intervals in by_family(events).values():
-        summary = summarise([i.seconds for i in family_intervals])
+    out: dict[int, Mark] = {}
+    for family_intervals in by_family(events, breaks).values():
+        summary = summarise_intervals(family_intervals)
         for interval in family_intervals:
-            is_break = summary is not None and interval.seconds > summary["threshold_seconds"]
-            out[interval.event.key] = (interval.seconds, is_break)
+            is_break = (
+                summary is not None
+                and interval.opens_batch
+                and interval.seconds > summary["threshold_seconds"]
+            )
+            out[interval.event.key] = Mark(
+                interval.seconds, is_break, interval.batch_size if interval.opens_batch else None
+            )
     return out
+
+
+def batch_sizes(events: list[TempoEvent]) -> list[int]:
+    """The day's piles of two or more in time order, a run's first included: «пачками по 7, 5»."""
+    piles = [(batch[0].scanned_at, len(batch)) for run in runs(events) for batch in batches(run)]
+    return [size for _, size in sorted(piles, key=lambda pile: pile[0]) if size > 1]

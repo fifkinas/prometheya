@@ -2943,6 +2943,15 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 - **No repair.** The table is new and the seed only adds.
 - **The downgrade** counts the corrections it drops (the scans keep the person they were repointed to — what goes is the history of the repoint), drops the table, takes the right off every bundle and both per-person arrays, and takes the door, the read and the section back off the senior bundles, which held none of the three before this file.
 
+## The norm balance resets (`norm_balance_resets`, `f3a9c6e2d814`)
+
+«КЯ-12» (30.10.2026; `down_revision` `e2b7c4f9a531`). «Скинути баланс з дати…»: the norm balance («КЯ-5», `docs/orders.md`) counts only days on or after the person's latest reset.
+
+- **`norm_balance_resets`** — one row per reset: `worker_id` → `workers` (`fk_norm_balance_resets_worker`, SET NULL, as `paid_days.worker_id`); `reset_from` Date NOT NULL; `reason` String(200), at least three characters after trimming (`ck_norm_balance_resets_reason`, «Напишіть причину скидання балансу — щонайменше 3 символи»); `by_id` (`fk_norm_balance_resets_by`, SET NULL) with `by_name` frozen; `at` TIMESTAMPTZ default `now()`. `ck_norm_balance_resets_from` — `reset_from <= (timezone('Europe/Kyiv', at))::date + 1`: tomorrow in Kyiv at the latest, read from the row's own `at` so the rule does not drift with the clock. `ix_norm_balance_resets_worker_at` on `(worker_id, at)` is every read's «latest row per person». Every named constraint has its sentence in `CONSTRAINT_MESSAGES`.
+- **Never edited, never deleted** (Ш): a wrong reset is undone by a newer one with an earlier date.
+- **No repair.** The table is new.
+- **The downgrade** counts the resets it forgets, drops the index and the table; the balances read as before «КЯ-12».
+
 ## The management shift (`shifts.is_management`, `e7b3d9f2a614`)
 
 «Х-10» (29.10.2026). A manager's override of a person no shift of the date holds, written while the manager's own shift is a draft with a real crew, has nowhere honest to go: the crew's draft would carry it into a statement the foreman has not handed in, and a new shift of the manager's own is impossible beside the draft (`uq_shifts_foreman_date`). So each date may have **one management shift**: `is_management = true`, `foreman_id NULL`, `closed`, `submitted_at NULL`.

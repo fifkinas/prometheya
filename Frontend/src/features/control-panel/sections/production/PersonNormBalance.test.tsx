@@ -1,9 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionChartsApi, type PersonNormBalance as Balance } from '@/api/productionCharts.api';
+import { ToastProvider } from '@/components/ui';
+import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 
 import PersonNormBalance from './PersonNormBalance';
 import type { ChartSpec } from './chartSeries';
@@ -12,7 +15,11 @@ vi.mock('@/api/productionCharts.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/productionCharts.api')>();
     return {
         ...actual,
-        productionChartsApi: { ...actual.productionChartsApi, personNormBalance: vi.fn() },
+        productionChartsApi: {
+            ...actual.productionChartsApi,
+            personNormBalance: vi.fn(),
+            resetNormBalance: vi.fn(),
+        },
     };
 });
 vi.mock('./ProductionChart', () => ({
@@ -22,6 +29,7 @@ vi.mock('./ProductionChart', () => ({
 }));
 
 const read = vi.mocked(productionChartsApi.personNormBalance);
+const reset = vi.mocked(productionChartsApi.resetNormBalance);
 
 const day = (date: string, percent: number, paid: boolean): Balance['days'][number] => ({
     date,
@@ -62,14 +70,17 @@ const balance = (over: Partial<Balance> = {}): Balance => ({
     ...over,
 });
 
-function renderBlock() {
+function renderBlock(canReset = false) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        <QueryClientProvider client={client}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
     );
-    return render(<PersonNormBalance workerId={4} start="2026-10-01" end="2026-10-25" />, {
-        wrapper,
-    });
+    return render(
+        <PersonNormBalance workerId={4} start="2026-10-01" end="2026-10-25" canReset={canReset} />,
+        { wrapper },
+    );
 }
 
 beforeEach(() => {
@@ -147,5 +158,81 @@ describe('PersonNormBalance («КЯ-5», «КЯ-6»)', () => {
             (await screen.findAllByText('Усі дні з нормою за цей час оплачено — балансу немає.'))
                 .length,
         ).toBeGreaterThan(0);
+    });
+
+    it('lists a debit-only day with its units and no day percent («КЯ-5b»)', async () => {
+        read.mockResolvedValue(
+            balance({
+                days: [
+                    day('2026-10-22', 80, false),
+                    {
+                        ...day('2026-10-24', 0, false),
+                        percent: null,
+                        delta_percent: -2.5,
+                        debit_only: true,
+                        debit_units: -1,
+                    },
+                ],
+            }),
+        );
+        renderBlock();
+
+        const debit = await screen.findByRole('row', { name: /^24\.10\.2026/ });
+        expect(
+            within(debit).getByText('брак знайдено: −1 шт → −2,5 % (день без сканів)'),
+        ).toBeInTheDocument();
+        expect(within(debit).getByText('—')).toBeInTheDocument();
+        expect(within(debit).getByText('−2,5 %')).toBeInTheDocument();
+    });
+
+    it('marks the days a reset took out and names the reset in the line («КЯ-12»)', async () => {
+        read.mockResolvedValue(
+            balance({
+                since: '2026-10-23',
+                reset_from: '2026-10-23',
+                reset_note: 'скинуто 30.10.2026, Іваненко О.: розмова',
+                days: [
+                    { ...day('2026-10-22', 80, false), before_reset: true },
+                    day('2026-10-23', 80, false),
+                ],
+            }),
+        );
+        renderBlock();
+
+        const before = await screen.findByRole('row', { name: /^22\.10\.2026/ });
+        expect(within(before).getByText('до скидання')).toBeInTheDocument();
+        expect(within(before).getByText('−20 %')).not.toHaveClass('text-danger');
+        expect(
+            screen.getAllByText('(скинуто 30.10.2026, Іваненко О.: розмова)').length,
+        ).toBeGreaterThan(0);
+        expect(screen.queryByRole('button', { name: 'Скинути баланс з дати…' })).toBeNull();
+    });
+
+    it('resets from tomorrow by default with a reason, and closes only on the yes', async () => {
+        const user = userEvent.setup();
+        read.mockResolvedValue(balance());
+        reset.mockRejectedValueOnce(new Error('Скинути власний баланс не можна'));
+        reset.mockResolvedValueOnce(balance());
+        renderBlock(true);
+
+        await user.click(await screen.findByRole('button', { name: 'Скинути баланс з дати…' }));
+        const dialog = await screen.findByRole('dialog');
+        const save = within(dialog).getByRole('button', { name: 'Скинути баланс' });
+        expect(within(dialog).getByLabelText('Рахувати з')).toHaveValue(
+            daysBeforeISO(todayKyivISO(), -1),
+        );
+        expect(save).toBeDisabled();
+
+        await user.type(within(dialog).getByLabelText('Причина'), 'ok');
+        expect(save).toBeDisabled();
+        await user.type(within(dialog).getByLabelText('Причина'), '  розмова');
+        await user.click(save);
+
+        expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+        expect(screen.getByRole('dialog')).toBeInTheDocument();
+        expect(reset).toHaveBeenLastCalledWith(4, daysBeforeISO(todayKyivISO(), -1), 'ok розмова');
+
+        await user.click(save);
+        await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     });
 });

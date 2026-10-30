@@ -93,7 +93,7 @@ function BalanceCell({ balance }: { balance: NormBalanceSummary | undefined }) {
     return (
         <td
             className={`tnum px-3 py-2 text-right font-semibold ${TONE_CLASS[balanceTone(balance.balance_days)]}`}
-            title={`${since}${balance.text ?? ''}`}
+            title={`${since}${balance.text ?? ''}${balance.reset_note ? ` (${balance.reset_note})` : ''}`}
         >
             {balanceDays(balance.balance_days)}
         </td>

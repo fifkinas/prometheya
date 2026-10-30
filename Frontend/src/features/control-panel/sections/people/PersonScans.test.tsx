@@ -147,6 +147,52 @@ describe('PersonScans', () => {
         expect(rows[after + 1]).toBe('перерва 1 год');
     });
 
+    it('says a pile once, per pack, and the day’s batch sizes («КЯ-11»)', async () => {
+        vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
+            worker: { id: 7, full_name: 'Коваль Марія' },
+            // Newest first: three packs scanned within seconds after 30 min of
+            // work, so each took ten minutes; the pile's first scan says so.
+            events: [
+                scanEvent({ id: 4, scanned_at: '2026-09-11T06:10:20Z', interval_seconds: 600 }),
+                scanEvent({ id: 3, scanned_at: '2026-09-11T06:10:10Z', interval_seconds: 600 }),
+                scanEvent({
+                    id: 2,
+                    scanned_at: '2026-09-11T06:10:00Z',
+                    interval_seconds: 600,
+                    is_break: false,
+                    batch_size: 3,
+                }),
+                scanEvent({ id: 1, scanned_at: '2026-09-11T05:40:00Z', interval_seconds: null }),
+            ],
+            counts: { assembled: 0, welded: 4, soldered: 0, tested_ok: 0, tested_defect: 0 },
+            tempo: {
+                stage: 'welded',
+                n: 3,
+                median_seconds: 600,
+                threshold_seconds: 1800,
+                active_seconds: 1800,
+                break_seconds: 0,
+                breaks: 0,
+            },
+            batch_sizes: [3],
+        });
+        vi.mocked(productionApi.getNorms).mockResolvedValue({
+            date: DAY,
+            worker_id: 7,
+            source: 'scans',
+            tasks: [],
+            bonus_enabled: false,
+            threshold: 100,
+        });
+        renderScans();
+
+        expect(await screen.findByText(/3 шт за 30 хв · 10,0 хв\/шт/)).toBeInTheDocument();
+        expect(screen.getAllByText(/шт за/)).toHaveLength(1);
+        expect(
+            screen.getByText('Темп (зварювання): 10,0 хв/шт, медіана з 3 · пачками по 3'),
+        ).toBeInTheDocument();
+    });
+
     it('says the day had no scans instead of drawing five zeros', async () => {
         vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
             worker: { id: 7, full_name: 'Коваль Марія' },

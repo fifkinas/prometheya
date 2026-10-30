@@ -19,6 +19,8 @@ interface PersonProductivityProps {
     name: string;
     start: string;
     end: string;
+    /** correct_production: «Скинути баланс з дати…» on the balance («КЯ-12»). */
+    canCorrect?: boolean;
     onClose: () => void;
 }
 
@@ -34,6 +36,7 @@ export default function PersonProductivity({
     name,
     start,
     end,
+    canCorrect = false,
     onClose,
 }: PersonProductivityProps) {
     const toast = useToast();
@@ -80,7 +83,12 @@ export default function PersonProductivity({
                         За ці дні ця людина нічого не сканувала.
                     </p>
                     {/* A day from the foreman's book still has a norm. */}
-                    <PersonNormBalance workerId={workerId} start={start} end={end} />
+                    <PersonNormBalance
+                        workerId={workerId}
+                        start={start}
+                        end={end}
+                        canReset={canCorrect}
+                    />
                 </div>
             ) : (
                 <div className="flex flex-col gap-5">
@@ -136,7 +144,12 @@ export default function PersonProductivity({
                                 : ''}
                         </p>
                     )}
-                    <PersonNormBalance workerId={workerId} start={start} end={end} />
+                    <PersonNormBalance
+                        workerId={workerId}
+                        start={start}
+                        end={end}
+                        canReset={canCorrect}
+                    />
                 </div>
             )}
         </Modal>

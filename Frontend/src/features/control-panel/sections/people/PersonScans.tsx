@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { productionApi } from '@/api/production.api';
+import { productionApi, type ScanEvent } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Skeleton, StatCard } from '@/components/ui';
 import NormBar from '@/features/control-panel/sections/production/NormBar';
@@ -14,6 +14,16 @@ import { stepText } from '@/features/control-panel/sections/production/rackAge';
 import { perPack, spanText, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
+
+/**
+ * «7 шт за 35 хв · 5,0 хв/шт» on a pile's first scan («КЯ-11»); after a
+ * break the pile is untimed, so only its size is said.
+ */
+function batchText(event: ScanEvent): string {
+    const size = event.batch_size ?? 1;
+    if (event.interval_seconds == null || event.is_break) return `пачка ${size} шт`;
+    return `${size} шт за ${spanText(event.interval_seconds * size)} · ${perPack(event.interval_seconds)}`;
+}
 
 const COUNTED = ['assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
 
@@ -58,7 +68,7 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
         );
     }
 
-    const { events, counts, tempo } = scans.data;
+    const { events, counts, tempo, batch_sizes: batchSizes = [] } = scans.data;
     const tasks = norms.data?.tasks ?? [];
 
     return (
@@ -87,6 +97,8 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                         `Темп (${TEMPO_FAMILY_LABELS[tempo.stage].toLowerCase()}): ${perPack(tempo.median_seconds)}, медіана з ${tempo.n}`,
                         tempo.breaks > 0 &&
                             `перерв: ${tempo.breaks}, разом ${spanText(tempo.break_seconds)}`,
+                        // «КЯ-11»: the habit is visible — a pile is timed per pack.
+                        batchSizes.length > 0 && `пачками по ${batchSizes.join(', ')}`,
                     ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -168,6 +180,12 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                                 {event.source === 'manual' && (
                                     <span className="text-xs text-ink-subtle"> вручну</span>
                                 )}
+                                {(event.batch_size ?? 1) > 1 && (
+                                    <span className="text-xs text-ink-subtle">
+                                        {' '}
+                                        {batchText(event)}
+                                    </span>
+                                )}
                                 {/* «КЯ-1»: listed, and counted for nobody. */}
                                 {event.source === 'found' && (
                                     <span className="text-xs text-ink-subtle">
@@ -192,7 +210,7 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                                 key={`${event.id}-break`}
                                 className="border-t border-line bg-surface-hover px-3 py-1.5 text-xs text-ink-muted"
                             >
-                                {`перерва ${spanText(event.interval_seconds)}`}
+                                {`перерва ${spanText(event.interval_seconds * (event.batch_size ?? 1))}`}
                             </li>
                         ),
                     ])}

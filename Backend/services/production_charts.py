@@ -324,13 +324,12 @@ async def _tempo_by_week(db: AsyncSession, start: date, end: date) -> list[dict[
             )
         )
     seconds: dict[tuple[int, str], dict[date, list[float]]] = defaultdict(lambda: defaultdict(list))
+    # «КЯ-11»: the deducted breaks come off a gap before a pile's units share it.
+    breaks = await norms_service.break_spans(db, start, end) if per_day else []
     for (_, day), events in per_day.items():
         week = _monday(day)
-        for family, family_intervals in tempo.by_family(events).items():
-            summary = tempo.summarise([i.seconds for i in family_intervals])
-            for interval in family_intervals:
-                if summary is not None and interval.seconds > summary["threshold_seconds"]:
-                    continue
+        for family, family_intervals in tempo.by_family(events, breaks).items():
+            for interval in tempo.without_breaks(family_intervals):
                 battery_id = interval.event.battery_id
                 assert battery_id is not None  # noqa: S101 — every event above carries one
                 seconds[(battery_id, family)][week].append(interval.seconds)

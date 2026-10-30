@@ -14,12 +14,29 @@ the timesheet's business (an absence, a day off), never −100, and a day whose
 output carries no norm at all says nothing about the norm. Per article the Δ is
 also given in units, `count − norm`, where the article has a norm.
 
+**A debit-only day** («КЯ-5b», 30.10.2026). «КЯ-3» charges a defect −1 on the
+day it was FOUND, so a producer with no scan that day used to lose the −1 from
+the balance (it did reach that day's net count). Such a day is listed with its
+debits as day-fractions — Δ = Σ −units / norm × 100 — WITHOUT the −100 base:
+it is not a worked day, it has no day percent, and it is not counted in
+`unpaid_days`. «29.10 — брак знайдено: −1 шт → −2,5 % (день без сканів)». The
+window, the payouts and the resets treat it like any counted day.
+
 **Paid days are frozen.** A day is paid when a `paid_days` line of a live payout
 names it (`paid_days.voided_at IS NULL` and `payouts.voided_at IS NULL` — a
 voided receipt settles nothing, «Ш-6»). A paid day is listed, marked
 «оплачено», and left out of the balance: what was handed over was handed over,
 and a good day after the payout does not reopen it. The balance is Σ Δ over the
 UNPAID counted days of the range; `since` is the first of them.
+
+**A reset** («КЯ-12», 30.10.2026, «Скинути баланс з дати…»). A dated row of
+`norm_balance_resets`, never an edit. The person's row with the latest `at`
+whose `reset_from` is on or before the range's end decides; the days before
+`reset_from` are listed, marked «до скидання», and left out, exactly as paid
+days are. With a reset in force and nothing counted after it the balance is 0
+from `reset_from` — the figure starts again. A wrong reset is undone by a newer
+reset with an earlier date; nothing is deleted (the «Ш» rule). The right is «КЯ-4»'s
+CORRECT_PRODUCTION, own people only (`foreman_service.reaches`), never oneself.
 
 **The units.** The balance in days is Δ ÷ 100 (−40 % reads «−0,4 дня»). In units it
 is counted in the dominant article — the (task, article) pair with the most
@@ -34,8 +51,9 @@ the person's own phone, which have no period of their own.
 that, and the net rule of «КЯ-3» lands there, inherited here. It pays nothing:
 `piece_bonus_enabled` is untouched and nothing reads this for money.
 
-Cost: one `day_norms` (five queries) per counted day. The board and the phone
-skip every day already paid for everybody it concerns.
+Cost: one `day_norms` (six queries) per counted day. The board and the phone
+skip every day already paid for everybody it concerns, and every day before
+the person's reset.
 """
 
 from __future__ import annotations
@@ -48,9 +66,22 @@ from typing import Any
 from sqlalchemy import Date, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.timeutils import KYIV_TZ
-from database.models import PaidDay, Payout, Shift, StageEvent, Worker, WorkLog
-from services import norms_service
+from core.credit import credit_lines
+from core.errors import ForbiddenError, NotFoundError, ValidationError
+from core.stealth import mask_person
+from core.timeutils import KYIV_TZ, now_kyiv, to_kyiv, today_kyiv
+from database.models import (
+    AdminActionLog,
+    NormBalanceReset,
+    PaidDay,
+    Payout,
+    Shift,
+    StageEvent,
+    Worker,
+    WorkLog,
+)
+from services import credit_reads, norms_service
+from services.foreman_service import print_reach_of, reaches
 from services.norms_service import LEGACY_TASK, STAGE_TASK, NormDay, day_bounds, day_percent
 from services.spec_order import spec_priority_map, worker_sort_key
 
@@ -60,6 +91,18 @@ from services.spec_order import spec_priority_map, worker_sort_key
 WINDOW_DAYS = 31
 
 MINUS = "−"
+
+# «КЯ-12»: the journal's section for a reset, and the reason's bounds (the
+# schema says the lower one too, `ck_norm_balance_resets_reason`).
+JOURNAL_ACTION = "Баланс норми"
+RESET_REASON_MIN = 3
+RESET_REASON_MAX = 200
+RESET_REASON_SHORT = "Напишіть причину скидання балансу — щонайменше 3 символи"
+RESET_REASON_LONG = "Причина скидання балансу — не довше 200 символів"
+RESET_TOO_LATE = "Скинути баланс можна з дати не пізніше завтрашньої — виберіть іншу дату"
+RESET_SELF = "Скинути власний баланс не можна — попросіть іншого, хто виправляє облік."
+RESET_OFF_SECTION = "{name} — не ваша дільниця; баланс скидає бригадир або керівник зміни."
+RESET_PERSON_NOT_FOUND = "Картку працівника не знайдено — її могли видалити. Оновіть список людей."
 
 
 def _number(value: float, digits: int = 1) -> str:
@@ -84,6 +127,16 @@ def balance_text(summary: dict[str, Any]) -> str | None:
     if summary.get("balance_units") is not None and summary.get("unit_article"):
         text += f" ≈ {_number(summary['balance_units'], 0)} шт {summary['unit_article']}"
     return text
+
+
+def short_name(full_name: str) -> str:
+    """«Шевченко О.» from «Шевченко Олена Петрівна» — the surname is stored first."""
+    words = (full_name or "").split()
+    if not words:
+        return "—"
+    if len(words) == 1:
+        return words[0]
+    return f"{words[0]} {words[1][0]}."
 
 
 async def _active_days(
@@ -129,6 +182,26 @@ async def _active_days(
     return out
 
 
+async def _debit_days(
+    db: AsyncSession, start: date, end: date, worker_ids: list[int] | None
+) -> dict[int, set[date]]:
+    """Who was charged a defect found on which Kyiv day of the range («КЯ-5b»).
+
+    A debit lands on the day its defect was found (`core/credit.py`), so only
+    the packs with a `tested_defect` in the range can carry one: an empty
+    person list asks `pack_histories` for exactly those packs.
+    """
+    first, _ = day_bounds(start)
+    _, last = day_bounds(end)
+    histories = await credit_reads.pack_histories(db, first, last, worker_ids=())
+    wanted = None if worker_ids is None else set(worker_ids)
+    out: dict[int, set[date]] = defaultdict(set)
+    for line in credit_lines(histories, first, last):
+        if line.delta < 0 and (wanted is None or line.worker_id in wanted):
+            out[line.worker_id].add(to_kyiv(line.at).date())
+    return out
+
+
 async def paid_days(
     db: AsyncSession, worker_ids: Iterable[int], start: date, end: date
 ) -> dict[int, set[date]]:
@@ -157,8 +230,42 @@ async def paid_days(
     return out
 
 
-def _day_line(norm_day: NormDay, paid: bool) -> dict[str, Any] | None:
-    """One counted day as the card lists it, or None when the day has no norm."""
+async def latest_resets(
+    db: AsyncSession, worker_ids: Iterable[int], end: date
+) -> dict[int, dict[str, Any]]:
+    """Each person's reset in force on `end`: the latest `at` whose `reset_from` ≤ `end`.
+
+    One query for everybody (`ix_norm_balance_resets_worker_at`, person then
+    time); a newer reset with an earlier date re-widens the balance.
+    """
+    ids = sorted(set(worker_ids))
+    out: dict[int, dict[str, Any]] = {}
+    if not ids:
+        return out
+    rows = (
+        await db.execute(
+            select(NormBalanceReset)
+            .where(NormBalanceReset.worker_id.in_(ids), NormBalanceReset.reset_from <= end)
+            .order_by(NormBalanceReset.worker_id, NormBalanceReset.at, NormBalanceReset.id)
+        )
+    ).scalars()
+    for row in rows:
+        assert row.worker_id is not None  # noqa: S101 — the WHERE names the person
+        out[row.worker_id] = {
+            "reset_from": row.reset_from,
+            "reset_at": to_kyiv(row.at),
+            "reset_by": row.by_name,
+            "reset_reason": row.reason,
+        }
+    return out
+
+
+def _day_line(norm_day: NormDay, paid: bool, debit_only: bool = False) -> dict[str, Any] | None:
+    """One counted day as the card lists it, or None when the day has no norm.
+
+    A debit-only day («КЯ-5b») has no day percent: its Δ is the debits alone
+    in day-fractions, without the −100 base.
+    """
     percent, _ = day_percent(norm_day)
     if percent is None:
         return None
@@ -174,7 +281,9 @@ def _day_line(norm_day: NormDay, paid: bool) -> dict[str, Any] | None:
                         "count": article["count"],
                         "norm": article["norm"],
                         "delta_units": (
-                            None if article["norm"] is None else article["count"] - article["norm"]
+                            None
+                            if article["norm"] is None
+                            else article["count"] - (0 if debit_only else article["norm"])
                         ),
                     }
                     for article in task["articles"]
@@ -184,24 +293,44 @@ def _day_line(norm_day: NormDay, paid: bool) -> dict[str, Any] | None:
     return {
         "date": norm_day["date"],
         "paid": paid,
+        "before_reset": False,
+        "debit_only": debit_only,
+        "debit_units": (
+            sum(a["count"] for t in norm_day["tasks"] for a in t["articles"])
+            if debit_only
+            else None
+        ),
         "source": norm_day["source"],
-        "percent": round(percent, 1),
-        "delta_percent": round(percent - 100, 1),
+        "percent": None if debit_only else round(percent, 1),
+        "delta_percent": round(percent if debit_only else percent - 100, 1),
         "tasks": tasks,
     }
 
 
-def summarise(lines: list[dict[str, Any]]) -> dict[str, Any]:
-    """The balance of a person's counted days: Σ Δ over the unpaid ones, and its units.
+def reset_note(reset: dict[str, Any] | None) -> str | None:
+    """«скинуто 30.10.2026, Іваненко О.: причина», or None without a reset."""
+    if reset is None:
+        return None
+    return (
+        f"скинуто {reset['reset_at']:%d.%m.%Y}, {short_name(reset['reset_by'])}: "
+        f"{reset['reset_reason']}"
+    )
+
+
+def summarise(lines: list[dict[str, Any]], reset: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The balance of a person's counted days: Σ Δ over the unpaid ones after the reset.
 
     `lines` are `_day_line` results in date order. The dominant article is
     read from every counted day of the range, paid or not — it names the work
-    the person does, which a payout does not change.
+    the person does, which a payout does not change. With a reset in force
+    and no counted day after it the balance is 0 from `reset_from`.
     """
-    unpaid = [line for line in lines if not line["paid"]]
+    counted = [line for line in lines if not line["paid"] and not line["before_reset"]]
     units: dict[tuple[str, str], int] = defaultdict(int)
     norms: dict[tuple[str, str], int] = {}
     for line in lines:
+        if line["debit_only"]:
+            continue
         for task in line["tasks"]:
             for article in task["articles"]:
                 if article["norm"] is None:
@@ -209,22 +338,37 @@ def summarise(lines: list[dict[str, Any]]) -> dict[str, Any]:
                 key = (task["task"], article["battery_name"])
                 units[key] += article["count"]
                 norms[key] = article["norm"]
-    balance_percent = round(sum(line["delta_percent"] for line in unpaid), 1) if unpaid else None
+    if counted:
+        balance_percent: float | None = round(sum(line["delta_percent"] for line in counted), 1)
+    else:
+        balance_percent = 0.0 if reset is not None else None
     dominant = max(units, key=lambda key: (units[key], key[1], key[0])) if units else None
     balance_units = (
         round(balance_percent / 100 * norms[dominant])
         if balance_percent is not None and dominant is not None
         else None
     )
+    if counted:
+        since: str | None = counted[0]["date"]
+    else:
+        since = reset["reset_from"].isoformat() if reset is not None else None
+    worked = [line for line in lines if not line["debit_only"]]
     return {
         "balance_percent": balance_percent,
         "balance_days": None if balance_percent is None else round(balance_percent / 100, 2),
         "balance_units": balance_units,
         "unit_article": dominant[1] if dominant and balance_units is not None else None,
         "unit_task": dominant[0] if dominant and balance_units is not None else None,
-        "since": unpaid[0]["date"] if unpaid else None,
-        "unpaid_days": len(unpaid),
-        "paid_days": len(lines) - len(unpaid),
+        "since": since,
+        "unpaid_days": sum(1 for line in counted if not line["debit_only"]),
+        "paid_days": sum(1 for line in worked if line["paid"]),
+        "debit_days": sum(1 for line in counted if line["debit_only"]),
+        "before_reset_days": sum(1 for line in lines if line["before_reset"] and not line["paid"]),
+        "reset_from": None if reset is None else reset["reset_from"].isoformat(),
+        "reset_at": None if reset is None else reset["reset_at"].isoformat(),
+        "reset_by": None if reset is None else reset["reset_by"],
+        "reset_reason": None if reset is None else reset["reset_reason"],
+        "reset_note": reset_note(reset),
     }
 
 
@@ -233,14 +377,17 @@ async def person_balance(
 ) -> dict[str, Any]:
     """One person's counted days over `[start, end]`, each marked paid or not, and the balance."""
     active = (await _active_days(db, start, end, [worker_id])).get(worker_id, set())
+    debits = (await _debit_days(db, start, end, [worker_id])).get(worker_id, set()) - active
     paid = (await paid_days(db, [worker_id], start, end)).get(worker_id, set())
+    reset = (await latest_resets(db, [worker_id], end)).get(worker_id)
     lines: list[dict[str, Any]] = []
-    for day in sorted(active):
+    for day in sorted(active | debits):
         norm_day = (await norms_service.day_norms(db, day, [worker_id]))[worker_id]
-        line = _day_line(norm_day, day in paid)
+        line = _day_line(norm_day, day in paid, debit_only=day in debits)
         if line is not None:
+            line["before_reset"] = reset is not None and day < reset["reset_from"]
             lines.append(line)
-    summary = summarise(lines)
+    summary = summarise(lines, reset)
     return {
         "worker_id": worker_id,
         "start": start.isoformat(),
@@ -261,10 +408,10 @@ async def window_balances(
 ) -> dict[int, dict[str, Any]]:
     """Everybody's balance over the window ending on `day` — the board's column.
 
-    Only the days still unpaid for somebody with output on them are read:
-    a day paid for everybody adds nothing to any balance, so it costs no
-    `day_norms`. The dominant article is therefore read from the unpaid days
-    here, which is the work the balance is about.
+    Only the days still unpaid for somebody with output on them, and on or
+    after that person's reset, are read: such a day adds nothing to any
+    balance, so it costs no `day_norms`. The dominant article is therefore
+    read from the counted days here, which is the work the balance is about.
 
     `visible_only` leaves out people in stealth (`is_hidden`, `.isnot(True)`,
     invariant 4) before anything is counted — the board is a list of people,
@@ -273,35 +420,46 @@ async def window_balances(
     """
     start, end = window(day)
     active = await _active_days(db, start, end, worker_ids)
-    if visible_only and active:
+    debits = await _debit_days(db, start, end, worker_ids)
+    people = set(active) | set(debits)
+    if visible_only and people:
         visible = set(
             (
                 await db.execute(
                     select(Worker.id).where(
-                        Worker.id.in_(list(active)), Worker.is_hidden.isnot(True)
+                        Worker.id.in_(list(people)), Worker.is_hidden.isnot(True)
                     )
                 )
             )
             .scalars()
             .all()
         )
-        active = {worker_id: days for worker_id, days in active.items() if worker_id in visible}
-    paid = await paid_days(db, active, start, end)
+        people &= visible
+    paid = await paid_days(db, people, start, end)
+    resets = await latest_resets(db, people, end)
     owed: dict[date, list[int]] = defaultdict(list)
-    for worker_id, days in active.items():
-        for active_day in days:
-            if active_day not in paid.get(worker_id, set()):
-                owed[active_day].append(worker_id)
+    debit_only: set[tuple[int, date]] = set()
+    for worker_id in people:
+        worked = active.get(worker_id, set())
+        for owed_day in worked | debits.get(worker_id, set()):
+            if owed_day in paid.get(worker_id, set()):
+                continue
+            reset = resets.get(worker_id)
+            if reset is not None and owed_day < reset["reset_from"]:
+                continue
+            owed[owed_day].append(worker_id)
+            if owed_day not in worked:
+                debit_only.add((worker_id, owed_day))
     lines: dict[int, list[dict[str, Any]]] = defaultdict(list)
     for owed_day in sorted(owed):
         norm_days = await norms_service.day_norms(db, owed_day, sorted(owed[owed_day]))
         for worker_id, norm_day in norm_days.items():
-            line = _day_line(norm_day, paid=False)
+            line = _day_line(norm_day, paid=False, debit_only=(worker_id, owed_day) in debit_only)
             if line is not None:
                 lines[worker_id].append(line)
     out: dict[int, dict[str, Any]] = {}
-    for worker_id, worker_lines in lines.items():
-        summary = summarise(worker_lines)
+    for worker_id in set(lines) | set(resets):
+        summary = summarise(lines.get(worker_id, []), resets.get(worker_id))
         out[worker_id] = {
             "worker_id": worker_id,
             **summary,
@@ -330,19 +488,62 @@ async def own_balance(db: AsyncSession, worker_id: int, day: date) -> dict[str, 
     return {"window_start": start.isoformat(), **found}
 
 
+async def reset_balance(
+    db: AsyncSession, worker_id: int, reset_from: date, reason: str | None, actor: Worker
+) -> dict[str, Any]:
+    """«Скинути баланс з дати…» («КЯ-12»): a dated row, the journal line, the new summary.
+
+    Refused: a reason under three characters or over 200, a date after
+    tomorrow (the schema says both too), the actor's own balance at any rank,
+    and a person who is not one of the actor's people (`reaches`). The answer
+    is the person's balance over the window ending today.
+    """
+    text = " ".join((reason or "").split())
+    if len(text) < RESET_REASON_MIN:
+        raise ValidationError(RESET_REASON_SHORT)
+    if len(text) > RESET_REASON_MAX:
+        raise ValidationError(RESET_REASON_LONG)
+    today = today_kyiv()
+    if reset_from > today + timedelta(days=1):
+        raise ValidationError(RESET_TOO_LATE)
+    if worker_id == actor.id:
+        raise ForbiddenError(RESET_SELF)
+    person = await db.get(Worker, worker_id)
+    if person is None:
+        raise NotFoundError(RESET_PERSON_NOT_FOUND)
+    reach, own_posts = await print_reach_of(db, actor)
+    if not reaches(actor, person, reach, own_posts):
+        raise ForbiddenError(RESET_OFF_SECTION.format(name=mask_person(actor, person)["full_name"]))
+
+    db.add(
+        NormBalanceReset(
+            worker_id=person.id,
+            reset_from=reset_from,
+            reason=text,
+            by_id=actor.id,
+            by_name=actor.full_name,
+            at=now_kyiv(),
+        )
+    )
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL_ACTION,
+            description=(
+                f"Скинуто баланс норми: {person.full_name}, з {reset_from:%d.%m.%Y}, "
+                f"причина: {text}"
+            ),
+        )
+    )
+    await db.flush()
+    await db.commit()
+    start, end = window(today)
+    return await person_balance(db, person.id, start, end)
+
+
 # Telegram's ceiling is 4 096 characters a message; a line of a hundred names
 # would take most of it. Past this many the line names the count of the rest.
 BELOW_NORM_NAMES = 30
-
-
-def short_name(full_name: str) -> str:
-    """«Шевченко О.» from «Шевченко Олена Петрівна» — the surname is stored first."""
-    words = (full_name or "").split()
-    if not words:
-        return "—"
-    if len(words) == 1:
-        return words[0]
-    return f"{words[0]} {words[1][0]}."
 
 
 async def below_norm_today(db: AsyncSession, day: date) -> list[tuple[str, float]]:
@@ -389,11 +590,17 @@ def below_norm_line(people: list[tuple[str, float]]) -> str | None:
 
 
 def sheet_line(summary: dict[str, Any]) -> str | None:
-    """The person sheet's line under the days («Ж-6»), or None when no day had a norm."""
+    """The person sheet's line under the days («Ж-6»), or None when no day had a norm.
+
+    After a reset («КЯ-12»): «… з 31.10.2026 (скинуто 30.10.2026): …».
+    """
     text = balance_text(summary)
     if text is not None:
         since = date.fromisoformat(summary["since"])
-        return f"Баланс норми за неоплачені дні з {since:%d.%m.%Y}: {text}"
+        reset = ""
+        if summary.get("reset_at"):
+            reset = f" (скинуто {date.fromisoformat(summary['reset_at'][:10]):%d.%m.%Y})"
+        return f"Баланс норми за неоплачені дні з {since:%d.%m.%Y}{reset}: {text}"
     if summary.get("paid_days"):
         return "Баланс норми: усі дні з нормою оплачено"
     return None

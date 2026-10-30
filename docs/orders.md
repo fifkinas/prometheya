@@ -328,6 +328,52 @@ is inherited from there).
   `norm_balance`); one line on the «Ж-6» sheet; the 17:40 Telegram line
   (`docs/shifts-and-exports.md`). Nothing is paid by it.
 
+- **A day with a debit and no work («КЯ-5b», 30.10.2026).** «КЯ-3» charges
+  a defect on the day it was **found**; a producer with no scan and no book
+  line that day never saw the −1. Such a day is now listed and counted: its
+  Δ is the units it carries over the norm of their article, −units ÷ norm ×
+  100 % (one found weld of a 40-a-shift card = −2,5 %), **without** the −100
+  base, without a day percent (`percent` null, «—» on the card), and not a
+  worked day — `unpaid_days` and the dominant article leave it out,
+  `debit_days` counts it. The card's row reads «брак знайдено: −1 шт → −2,5 %
+  (день без сканів)». Paid days and resets treat it like any counted day. The
+  debits are `credit_reads.pack_histories` → `credit.credit_lines` with
+  Δ < 0, grouped by the Kyiv day of the find.
+
+### «Скинути баланс з дати…» («КЯ-12»)
+
+The owner, 29.10.2026: «нужно будет добавить возможность убрать, очистить,
+сбросить баланс». Until then only a payout closed it.
+
+- **A reset is a dated row** in `norm_balance_resets` (`docs/database.md`):
+  the person, `reset_from` — the first day that counts again, tomorrow at the
+  latest — the reason (3–200 characters, required), who and when. It is
+  never edited and never deleted: a wrong one is undone by a newer reset with
+  an earlier date.
+- **The arithmetic.** The reset in force is the person's latest row by `at`
+  whose `reset_from` ≤ the range's end (`norm_balance.latest_resets`, one query
+  for everybody). The card, the board and the phone count only unpaid days
+  on or after `reset_from`; the days before stay listed, marked «до скидання»,
+  exactly as paid days stay marked «оплачено». `since` is the first counted
+  day, else `reset_from`; with a reset in force and nothing counted yet the
+  balance is 0 («0 днів»), not silence. The summary carries `reset_from`,
+  `reset_at`, `reset_by`, `reset_reason` and the server's sentence
+  `reset_note`, «скинуто 30.10.2026, Іваненко О.: причина».
+- **Who.** `POST /production/people/{id}/norm-balance/reset` on
+  CORRECT_PRODUCTION, the right of «КЯ-4»'s corrections, with its reach: a
+  senior resets his own people only, nobody resets himself («Скинути власний
+  баланс не можна — попросіть іншого, хто виправляє облік.»), a person outside
+  the reach is refused by name. A journal line under «Баланс норми»: «Скинуто
+  баланс норми: {ПІБ}, з {дата}, причина: {текст}».
+- **Where it shows.** The person card's «Баланс норми» has «Скинути баланс з
+  дати…» for holders of the right (`ResetNormBalanceModal.tsx`: the date,
+  tomorrow by default; the reason with a counter; the sentence «Дні до цієї
+  дати перестануть рахуватися в балансі і залишаться в списку як «до
+  скидання». Оплачених днів це не стосується.»); its line reads «Баланс за
+  неоплачені дні з 31.10.2026 (скинуто 30.10.2026, Іваненко О.: причина)».
+  The board's cell names the reset on hover, the phone says «(з 31.10)», the
+  «Ж-6» sheet line ends «… з 31.10.2026 (скинуто 30.10.2026)».
+
 ## The write-off by scan («У-7»)
 
 **The switch.** `warehouse_settings.auto_spend_by_scan`, off from the migration,

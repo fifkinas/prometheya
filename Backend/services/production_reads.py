@@ -1009,18 +1009,24 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
         )
     # «П-6»: each row says how long its pack took after the previous scan of
     # the same run, and whether that gap was a break by the person's median.
-    marks = tempo.marked_intervals(timed)
+    # «КЯ-11»: a pile scanned in one go shares the gap before it, per unit,
+    # and its first row carries the pile's size and the one break mark.
+    breaks = await norms_service.break_spans(db, day, day) if timed else []
+    marks = tempo.marked_intervals(timed, breaks)
     for event in events:
-        seconds, is_break = marks.get(event["id"], (None, False))
-        event["interval_seconds"] = seconds
-        event["is_break"] = is_break
+        mark = marks.get(event["id"])
+        event["interval_seconds"] = mark.seconds if mark else None
+        event["is_break"] = mark.is_break if mark else False
+        event["batch_size"] = mark.batch_size if mark else None
     by_battery = await _printed_by_battery(db, worker_id, start, end)
     counts["printed"] = sum(row["count"] for row in by_battery)
     return {
         "worker": {"id": worker.id, "full_name": worker.full_name},
         "events": events,
         "counts": counts,
-        "tempo": tempo.person_tempo(timed),
+        "tempo": tempo.person_tempo(timed, breaks),
+        # «КЯ-11»: the day's piles, so the habit is visible — «пачками по 7, 5, 7».
+        "batch_sizes": tempo.batch_sizes(timed),
         "printed_by_battery": by_battery,
         "labels": await _label_slices(db, worker_id, start, end, counts["printed"]),
     }
@@ -1077,15 +1083,16 @@ async def _tempo(
     people: dict[int, dict[str, Any]] = {}
     article_seconds: dict[tuple[int, str], list[float]] = defaultdict(list)
     article_people: dict[tuple[int, str], set[int]] = defaultdict(set)
+    # «КЯ-11»: the board's day is one Kyiv day; its deducted breaks come off
+    # a gap before the gap is shared among a pile's units.
+    day = start.astimezone(KYIV_TZ).date()
+    breaks = await norms_service.break_spans(db, day, day) if per_worker else []
     for worker_id, events in per_worker.items():
-        figure = tempo.person_tempo(events)
+        figure = tempo.person_tempo(events, breaks)
         if figure is not None:
             people[worker_id] = figure
-        for family, family_intervals in tempo.by_family(events).items():
-            summary = tempo.summarise([i.seconds for i in family_intervals])
-            for interval in family_intervals:
-                if summary is not None and interval.seconds > summary["threshold_seconds"]:
-                    continue
+        for family, family_intervals in tempo.by_family(events, breaks).items():
+            for interval in tempo.without_breaks(family_intervals):
                 battery_id = interval.event.battery_id
                 assert battery_id is not None  # noqa: S101 — every event above carries one
                 article_seconds[(battery_id, family)].append(interval.seconds)

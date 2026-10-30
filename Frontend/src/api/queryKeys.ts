@@ -566,6 +566,11 @@ export const productionKeys = {
     /** One person's card across all their trades («У-3b»). */
     personProductivity: (workerId: number, start: string, end: string) =>
         ['production', 'person-productivity', workerId, start, end] as const,
+    /**
+     * Every norm-balance read — the person's, the board's — under one prefix:
+     * a reset («КЯ-12») moves them all.
+     */
+    normBalance: () => ['production', 'norm-balance'] as const,
     /** One person's norm balance over a period, day by day («КЯ-5»). */
     personNormBalance: (workerId: number, start: string, end: string) =>
         ['production', 'norm-balance', 'person', workerId, start, end] as const,

@@ -14,7 +14,7 @@ import uuid
 from datetime import date, datetime, timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from core.serials import mint_serial
 from core.timeutils import start_of_day_kyiv
@@ -556,3 +556,24 @@ async def test_the_day_in_segments(db, make_worker, make_card, scan):
         (first.id, 1, 0.1),
     ]
     assert datetime.fromisoformat(segments[0]["start"]) == at(0)
+
+
+async def test_the_clock_reads_the_per_unit_median_of_a_pile(db, make_worker, make_card, scan):
+    """«КЯ-11»: one weld, then five scanned in one go 25 minutes later — 300 s a pack."""
+    worker = await make_worker()
+    card = await make_card(norm_weld=10)
+    await scan(worker, card, "welded", 1)
+    pile = await scan(worker, card, "welded", 5, first=25)
+    for i, event_unit in enumerate(pile):
+        event = (
+            await db.execute(select(StageEvent).where(StageEvent.unit_id == event_unit.id))
+        ).scalar_one()
+        event.scanned_at = at(25) + timedelta(seconds=5 * i)
+    await db.flush()
+
+    day = await norms_service.worker_norms(db, worker.id, DAY)
+
+    clock = day["clock"]
+    assert clock["tempo_seconds"] == 300.0
+    assert clock["packs_left"] == 4
+    assert clock["seconds_left"] == 4 * 300

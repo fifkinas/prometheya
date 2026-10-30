@@ -257,10 +257,16 @@ export const ScanEventSchema = z.object({
     source: ScanSourceSchema,
     defect_reason: z.string().nullable(),
     defect_stage: z.string().nullable(),
-    /** A person's day only («П-6»): the seconds since the previous scan of the same run. */
+    /**
+     * A person's day only («П-6»): the seconds one pack took. Since «КЯ-11» a
+     * pile scanned within a minute is one batch, and every pack of it carries
+     * the gap before the pile, breaks deducted, divided by the pile's size.
+     */
     interval_seconds: z.number().nullable().optional(),
-    /** …and whether that gap was a break by the person's own median. */
+    /** …and whether that gap was a break by the person's own median — on the pile's first scan only. */
     is_break: z.boolean().optional(),
+    /** «КЯ-11»: on the first scan of a batch, how many packs it holds; null on the rest. */
+    batch_size: z.number().int().nullable().optional(),
 });
 export type ScanEvent = z.infer<typeof ScanEventSchema>;
 
@@ -1091,6 +1097,8 @@ export const WorkerScansSchema = z.object({
     events: z.array(ScanEventSchema),
     counts: EventCountsSchema,
     tempo: TempoSchema.nullable().optional(),
+    /** «КЯ-11»: the day's piles over one pack, in time order — «пачками по 7, 5, 7». */
+    batch_sizes: z.array(z.number().int()).optional(),
 });
 export type WorkerScans = z.infer<typeof WorkerScansSchema>;
 

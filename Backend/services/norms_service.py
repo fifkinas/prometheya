@@ -79,7 +79,7 @@ from database.models import (
     Worker,
     WorkLog,
 )
-from services import credit_reads
+from services import credit_reads, presence
 
 TASKS: tuple[Task, ...] = ("assembly", "welding", "soldering", "testing")
 
@@ -162,6 +162,29 @@ def day_bounds(day: date) -> tuple[datetime, datetime]:
     start = start_of_day_kyiv(day)
     end = start_of_day_kyiv(day + timedelta(days=1))
     return start.astimezone(UTC), end.astimezone(UTC)
+
+
+async def break_spans(db: AsyncSession, first: date, last: date) -> list[tempo.Span]:
+    """The plant's deducted breaks of every Kyiv day in `[first, last]`, as aware spans.
+
+    «КЯ-11»: the tempo takes a scheduled break off a gap before it divides
+    the gap among a batch's units. The «ХК-7» dictionary is read once
+    (`presence.load_breaks`) and each day keeps only the rows in force on it,
+    merged as the day's arithmetic merges them (`presence.merged_spans`).
+    """
+    rules = await presence.load_breaks(db)
+    spans: list[tempo.Span] = []
+    day = first
+    while day <= last:
+        for starts, ends in presence.merged_spans(rules, day, deducted_only=True):
+            spans.append(
+                (
+                    datetime.combine(day, starts, tzinfo=KYIV_TZ),
+                    datetime.combine(day, ends, tzinfo=KYIV_TZ),
+                )
+            )
+        day += timedelta(days=1)
+    return spans
 
 
 async def foreman_net(
@@ -478,6 +501,7 @@ async def day_norms(
 
     enabled, threshold = await _bonus_settings(db)
     day_start = start_of_day_kyiv(day)
+    breaks = await break_spans(db, day, day) if events else []
 
     result: dict[int, NormDay] = {}
     for worker_id in people:
@@ -541,11 +565,9 @@ async def day_norms(
         clock_view = None
         if clock_scans:
             current_task = clock_scans[-1].task
-            family_seconds = [
-                i.seconds
-                for i in tempo.by_family(events[worker_id]).get(FAMILY_OF_TASK[current_task], [])
-            ]
-            summary = tempo.summarise(family_seconds)
+            summary = tempo.summarise_intervals(
+                tempo.by_family(events[worker_id], breaks).get(FAMILY_OF_TASK[current_task], [])
+            )
             clock = norm_clock(
                 clock_scans,
                 summary["median_seconds"] if summary else None,

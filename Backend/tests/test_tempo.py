@@ -183,12 +183,122 @@ def test_each_row_is_marked_with_its_interval_and_whether_it_closed_a_break():
     marks = tempo.marked_intervals(events)
 
     assert 0 not in marks  # the first scan of a run took no measured time
-    assert marks[1] == (120, False)
-    assert marks[4] == (34 * 60, True)
-    assert marks[5] == (120, False)
+    assert marks[1] == (120, False, 1)
+    assert marks[4] == (34 * 60, True, 1)
+    assert marks[5] == (120, False, 1)
 
 
 def test_a_family_under_two_intervals_marks_no_break():
     marks = tempo.marked_intervals(day([0, 45]))
 
-    assert marks == {1: (45 * 60, False)}
+    assert marks == {1: (45 * 60, False, 1)}
+
+
+# --- «КЯ-11»: piles scanned in one go (owner 29.10.2026) -------------------
+
+
+def at_seconds(seconds: list[float], workplace_id: int = 1, first_key: int = 0) -> list[TempoEvent]:
+    return [
+        TempoEvent(
+            key=first_key + i,
+            stage="soldered",
+            workplace_id=workplace_id,
+            scanned_at=T0 + timedelta(seconds=s),
+            source="station",
+        )
+        for i, s in enumerate(seconds)
+    ]
+
+
+def a_pile(after: float, size: int = 7, spread: float = 40) -> list[float]:
+    """`size` scans within `spread` seconds, the first `after` seconds into the day."""
+    return [after + spread * i / (size - 1) for i in range(size)]
+
+
+def test_seven_packs_scanned_in_forty_seconds_after_35_minutes_are_300_s_each():
+    events = at_seconds([0, *a_pile(35 * 60)])
+
+    summary = tempo.person_tempo(events)
+
+    assert summary is not None
+    assert summary["median_seconds"] == 300
+    assert summary["n"] == 7
+    assert summary["breaks"] == 0
+    marks = tempo.marked_intervals(events)
+    assert marks[1] == (300, False, 7)
+    assert all(marks[k] == (300, False, None) for k in range(2, 8))
+
+
+def test_a_deducted_break_inside_the_gap_comes_off_before_the_pile_shares_it():
+    events = at_seconds([0, *a_pile(60 * 60)])
+    lunch = (T0 + timedelta(minutes=15), T0 + timedelta(minutes=45))
+
+    summary = tempo.person_tempo(events, [lunch])
+
+    assert summary is not None
+    assert round(summary["median_seconds"]) == 257
+    assert summary["breaks"] == 0
+
+
+def test_one_pack_after_an_hour_against_a_300_s_median_is_a_break():
+    events = at_seconds([0, 300, 600, 900, 1200, 1200 + 3600])
+
+    summary = tempo.person_tempo(events)
+
+    assert summary is not None
+    assert summary["median_seconds"] == 300
+    assert summary["breaks"] == 1
+    assert summary["break_seconds"] == 3600
+
+
+def test_a_pile_scanned_across_a_table_change_is_two_batches():
+    first = at_seconds([0, 5, 10, 15], workplace_id=1)
+    second = at_seconds([20, 25, 30], workplace_id=2, first_key=10)
+
+    day_runs = tempo.runs(first + second)
+
+    assert [len(r) for r in day_runs] == [4, 3]
+    assert [[len(b) for b in tempo.batches(r)] for r in day_runs] == [[4], [3]]
+    assert tempo.batch_sizes(first + second) == [4, 3]
+
+
+def test_the_timeline_marks_one_break_before_a_pile_not_one_per_pack():
+    events = at_seconds([*every(300, 10), *a_pile(2700 + 3 * 3600, size=3, spread=10)])
+
+    marks = tempo.marked_intervals(events)
+    summary = tempo.person_tempo(events)
+
+    assert marks[10] == (3600, True, 3)
+    assert marks[11] == (3600, False, None)
+    assert marks[12] == (3600, False, None)
+    assert summary is not None
+    assert summary["breaks"] == 1
+    assert summary["break_seconds"] == 3 * 3600
+
+
+def test_a_day_scanned_pack_by_pack_reads_as_before():
+    minutes = every(2, 11)
+    events = day(minutes)
+
+    assert tempo.batch_sizes(events) == []
+    assert tempo.person_tempo(events) == tempo.person_tempo(events, [])
+    assert all(i.batch_size == 1 for i in tempo.intervals(tempo.runs(events)))
+
+
+def test_a_gap_wholly_inside_a_scheduled_break_keeps_its_seconds():
+    lunch = (T0, T0 + timedelta(hours=1))
+
+    assert (
+        tempo.worked_seconds(T0 + timedelta(minutes=5), T0 + timedelta(minutes=9), [lunch]) == 240
+    )
+    assert (
+        tempo.worked_seconds(T0 + timedelta(minutes=50), T0 + timedelta(minutes=70), [lunch]) == 600
+    )
+
+
+def test_a_pooled_median_cuts_a_piles_break_as_a_whole():
+    events = at_seconds([*every(300, 10), *a_pile(2700 + 3 * 3600, size=3, spread=10)])
+
+    kept = tempo.without_breaks(tempo.by_family(events)["soldered"])
+
+    assert [i.seconds for i in kept] == [300] * 9

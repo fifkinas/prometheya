@@ -550,6 +550,13 @@ CONSTRAINT_MESSAGES = {
     "fk_stage_event_corrections_from_worker": "Такої людини немає",
     "fk_stage_event_corrections_to_worker": "Такої людини немає",
     "fk_stage_event_corrections_corrected_by": "Такої людини немає",
+    # «КЯ-12»: «Скинути баланс з дати…».
+    "ck_norm_balance_resets_reason": ("Напишіть причину скидання балансу — щонайменше 3 символи"),
+    "ck_norm_balance_resets_from": (
+        "Скинути баланс можна з дати не пізніше завтрашньої — виберіть іншу дату"
+    ),
+    "fk_norm_balance_resets_worker": "Такої людини немає — оновіть сторінку",
+    "fk_norm_balance_resets_by": "Такої людини немає — оновіть сторінку",
     # Batch «П»: a printed label is a blank until somebody scans it on a pack
     # («П-1»), and one nobody used is thrown away and later erased («П-8»).
     "ck_battery_units_discarded_fields": (

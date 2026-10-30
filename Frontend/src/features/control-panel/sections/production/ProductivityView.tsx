@@ -23,7 +23,12 @@ function matches(person: ProductivityPerson, query: string): boolean {
  * so far, the question it is usually asked; the server holds it to 92 days and
  * says so in its own sentence. A name opens that person's card.
  */
-export default function ProductivityView() {
+export default function ProductivityView({
+    canCorrect = false,
+}: {
+    /** correct_production: the card's «Скинути баланс з дати…» («КЯ-12»). */
+    canCorrect?: boolean;
+}) {
     const today = todayKyivISO();
     const [start, setStart] = useState(`${today.slice(0, 8)}01`);
     const [end, setEnd] = useState(today);
@@ -111,6 +116,7 @@ export default function ProductivityView() {
                     name={open.full_name}
                     start={start}
                     end={end}
+                    canCorrect={canCorrect}
                     onClose={() => setOpen(null)}
                 />
             )}

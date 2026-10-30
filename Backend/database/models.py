@@ -5517,6 +5517,58 @@ class PaidDay(Base):
     )
 
 
+class NormBalanceReset(Base):
+    """«Скинути баланс з дати…»: the norm balance counts again from a date («КЯ-12», 30.10.2026).
+
+    The owner (29.10.2026):
+    «нужно будет добавить возможность убрать, очистить, сбросить баланс».
+    Until this only a payout closed a person's balance
+    (`services/norm_balance.py`), so a debt after a bad fortnight followed the
+    person to pay day. A reset is a dated row, never an edit: the person's row
+    with the latest `at` whose `reset_from` is on or before the range's end
+    decides, and the days before `reset_from` stay listed, marked
+    «до скидання» and not counted, exactly as a paid day is. A wrong reset is
+    undone by a newer one with an earlier date; nothing here is ever deleted
+    (the «Ш» rule).
+
+    `worker_id` and `by_id` are SET NULL with `by_name` frozen, the journal's
+    convention and `paid_days.worker_id`'s. The reason is required
+    (`ck_norm_balance_resets_reason`, three characters at least), and the date
+    is tomorrow at the latest (`ck_norm_balance_resets_from`): «з завтра» is the
+    natural use, further ahead is a figure nobody can read yet.
+    """
+
+    __tablename__ = "norm_balance_resets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_norm_balance_resets_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reset_from: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str] = mapped_column(String(200), nullable=False)
+    by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_norm_balance_resets_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(reason)) >= 3", name="ck_norm_balance_resets_reason"),
+        CheckConstraint(
+            "reset_from <= (timezone('Europe/Kyiv', at))::date + 1",
+            name="ck_norm_balance_resets_from",
+        ),
+        # Everybody's latest reset is read per request: by person, then time.
+        Index("ix_norm_balance_resets_worker_at", "worker_id", "at"),
+    )
+
+
 class WorkerRequest(Base):
     """A worker's own ask, from the phone: pay me, raise me, or this day is wrong.
 

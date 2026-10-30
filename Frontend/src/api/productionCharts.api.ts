@@ -28,6 +28,17 @@ export const NormBalanceSummarySchema = z.object({
     paid_days: z.number().int(),
     /** The server's own sentence, «−0,4 дня ≈ −9 шт PRO-6S3P». */
     text: z.string().nullable(),
+    /** «КЯ-5b»: unpaid days that carry only a debit (no work that day). */
+    debit_days: z.number().int().optional(),
+    /** «КЯ-12»: listed days that a reset took out of the balance. */
+    before_reset_days: z.number().int().optional(),
+    /** «КЯ-12»: the latest reset in force — the first day that counts again. */
+    reset_from: z.string().nullable().optional(),
+    reset_at: z.string().nullable().optional(),
+    reset_by: z.string().nullable().optional(),
+    reset_reason: z.string().nullable().optional(),
+    /** The server's sentence, «скинуто 30.10.2026, Іваненко О.: причина». */
+    reset_note: z.string().nullable().optional(),
 });
 export type NormBalanceSummary = z.infer<typeof NormBalanceSummarySchema>;
 
@@ -41,8 +52,15 @@ export const NormBalanceDaySchema = z.object({
     date: z.string(),
     paid: z.boolean(),
     source: z.enum(['scans', 'foreman']),
-    percent: z.number(),
+    /** Null on a debit-only day («КЯ-5b»): no work, so no day percent. */
+    percent: z.number().nullable(),
     delta_percent: z.number(),
+    /** «КЯ-5b»: the day carries only defects found in earlier work. */
+    debit_only: z.boolean().optional(),
+    /** The units that debit takes off, negative («−1»); null on a work day. */
+    debit_units: z.number().int().nullable().optional(),
+    /** «КЯ-12»: the day is listed but a reset took it out of the balance. */
+    before_reset: z.boolean().optional(),
     tasks: z.array(
         z.object({
             task: z.string(),
@@ -162,6 +180,22 @@ export const productionChartsApi = {
             params: { start, end },
         });
         return validate(PersonNormBalanceSchema, res.data, 'production/person-norm-balance');
+    },
+
+    /**
+     * «Скинути баланс з дати…» («КЯ-12»): a dated row; the answer is the
+     * person's balance over the window ending today, already after the reset.
+     */
+    resetNormBalance: async (
+        workerId: number,
+        resetFrom: string,
+        reason: string,
+    ): Promise<PersonNormBalance> => {
+        const res = await api.post<Envelope>(`${BASE}/people/${workerId}/norm-balance/reset`, {
+            reset_from: resetFrom,
+            reason,
+        });
+        return validate(PersonNormBalanceSchema, res.data, 'production/norm-balance-reset');
     },
 
     boardNormBalance: async (date: string): Promise<BoardNormBalance> => {

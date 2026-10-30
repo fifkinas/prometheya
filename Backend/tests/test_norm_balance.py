@@ -16,6 +16,7 @@ from decimal import Decimal
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from core.permissions import Permission
 from core.role_registry import refresh_roles
@@ -24,6 +25,7 @@ from core.timeutils import start_of_day_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
     BatteryUnit,
+    NormBalanceReset,
     PaidDay,
     Payout,
     Role,
@@ -393,3 +395,261 @@ async def test_the_evening_message_is_unchanged_when_nobody_is_below(
 
     assert len(drive) == 1
     assert "Нижче норми" not in drive[0]
+
+
+# --- «КЯ-5b»: a day with a debit and no work --------------------------------
+
+
+async def a_found_defect(db, card, welder, tester, welded_ago: int, found_ago: int) -> None:
+    """A pack `welder` welded, failed at «ВТК» `found_ago` days back on «Зварювання»."""
+    n = (await db.execute(text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    unit = BatteryUnit(serial=mint_serial(n), battery_id=card.id, current_stage="defect")
+    db.add(unit)
+    await db.flush()
+    for stage, person, days_ago, hour in (
+        ("welded", welder, welded_ago, 9),
+        ("tested_defect", tester, found_ago, 10),
+    ):
+        db.add(
+            StageEvent(
+                unit_id=unit.id,
+                stage=stage,
+                pass_no=1,
+                worker_id=person.id,
+                scanned_at=start_of_day_kyiv(today_kyiv() - timedelta(days=days_ago))
+                + timedelta(hours=hour),
+                source="station",
+                defect_stage="Зварювання" if stage == "tested_defect" else None,
+            )
+        )
+    await db.flush()
+
+
+async def a_debit_only_day(db, make_worker):
+    """Eight welds of a 40-a-shift card three days back; a ninth fails, found one day back."""
+    card = await a_card(db, norm_weld=40)
+    welder = await make_worker("worker", full_name="Дебет Олег Петрович")
+    tester = await make_worker("worker")
+    await scans(db, card, welder, "welded", 8, days_ago=3)
+    await a_found_defect(db, card, welder, tester, welded_ago=3, found_ago=1)
+    return card, welder
+
+
+def window_of(days: int = 6):
+    return today_kyiv() - timedelta(days=days), today_kyiv()
+
+
+async def test_a_debit_on_a_day_without_scans_reaches_the_balance_without_the_base(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520011")
+    card, welder = await a_debit_only_day(db, make_worker)
+
+    data = await norm_balance.person_balance(db, welder.id, *window_of())
+
+    # Nine welds of 40 on the work day = −77,5 %; the find day carries −1 of 40
+    # = −2,5 %, and no −100 of its own.
+    work, found = data["days"]
+    assert (work["date"], work["debit_only"], work["delta_percent"]) == (ago(3), False, -77.5)
+    assert found["date"] == ago(1)
+    assert found["debit_only"] is True
+    assert found["percent"] is None
+    assert found["delta_percent"] == -2.5
+    assert found["debit_units"] == -1
+    assert data["balance_percent"] == -80.0
+    assert data["unpaid_days"] == 1
+    assert data["debit_days"] == 1
+    assert norm_balance.sheet_line(data) == (
+        f"Баланс норми за неоплачені дні з {today_kyiv() - timedelta(days=3):%d.%m.%Y}: "
+        f"{norm_balance.MINUS}0,8 дня ≈ {norm_balance.MINUS}32 шт {card.name}"
+    )
+
+    phone = await client.get(PRODUCTION, headers=auth_cookie(welder))
+    assert phone.status_code == 200, phone.text
+    assert phone.json()["data"]["norm_balance"]["balance_percent"] == -80.0
+    board = await client.get(
+        f"{PEOPLE}/norm-balance", params={"date": ago(0)}, headers=auth_cookie(director)
+    )
+    mine = next(p for p in board.json()["data"]["people"] if p["worker_id"] == welder.id)
+    assert mine["balance_percent"] == -80.0
+
+
+# --- «КЯ-12»: «Скинути баланс з дати…» --------------------------------------
+
+REASON = "Розмова з бригадиром"
+
+
+async def reset(client, headers, worker_id: int, reset_from: str, reason: str = REASON):
+    return await client.post(
+        f"/api/v1/production/people/{worker_id}/norm-balance/reset",
+        json={"reset_from": reset_from, "reason": reason},
+        headers=headers,
+    )
+
+
+async def test_a_reset_cuts_the_days_before_it_and_keeps_them_listed(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520012", full_name="Іваненко Олег")
+    _, person = await a_week(db, make_worker)
+
+    answer = await reset(client, auth_cookie(director), person.id, ago(3))
+
+    assert answer.status_code == 200, answer.text
+    data = answer.json()["data"]
+    # −20 % four days back is before the reset; +30 % three back counts; the
+    # paid day stays paid.
+    assert data["balance_percent"] == 30.0
+    assert data["since"] == ago(3)
+    assert data["reset_from"] == ago(3)
+    assert data["reset_by"] == director.full_name
+    assert data["reset_note"] == f"скинуто {today_kyiv():%d.%m.%Y}, Іваненко О.: {REASON}"
+    assert [(d["date"], d["before_reset"], d["paid"]) for d in data["days"]] == [
+        (ago(4), True, False),
+        (ago(3), False, False),
+        (ago(2), False, True),
+    ]
+    line = norm_balance.sheet_line(data)
+    assert line is not None
+    assert line.startswith(
+        f"Баланс норми за неоплачені дні з {today_kyiv() - timedelta(days=3):%d.%m.%Y} "
+        f"(скинуто {today_kyiv():%d.%m.%Y}): +0,3 дня"
+    )
+    journal = (
+        await db.execute(
+            text(
+                "SELECT description FROM admin_action_logs WHERE action_type = 'Баланс норми' "
+                "ORDER BY id DESC LIMIT 1"
+            )
+        )
+    ).scalar_one()
+    assert journal == (
+        f"Скинуто баланс норми: {person.full_name}, з "
+        f"{today_kyiv() - timedelta(days=3):%d.%m.%Y}, причина: {REASON}"
+    )
+
+    # The board and the phone read the same figure.
+    board = await client.get(
+        f"{PEOPLE}/norm-balance", params={"date": ago(0)}, headers=auth_cookie(director)
+    )
+    mine = next(p for p in board.json()["data"]["people"] if p["worker_id"] == person.id)
+    assert (mine["balance_percent"], mine["since"]) == (30.0, ago(3))
+    phone = await client.get(PRODUCTION, headers=auth_cookie(person))
+    assert phone.json()["data"]["norm_balance"]["balance_percent"] == 30.0
+
+
+async def test_a_reset_from_tomorrow_starts_the_figure_at_zero(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520013")
+    _, person = await a_week(db, make_worker)
+    tomorrow = today_kyiv() + timedelta(days=1)
+
+    answer = await reset(client, auth_cookie(director), person.id, tomorrow.isoformat())
+
+    assert answer.status_code == 200, answer.text
+    # Read on tomorrow's window the reset is in force and nothing counts yet.
+    ahead = await norm_balance.window_balances(db, tomorrow, [person.id])
+    assert ahead[person.id]["balance_percent"] == 0.0
+    assert ahead[person.id]["since"] == tomorrow.isoformat()
+    # Today's window does not reach it yet.
+    now = await norm_balance.window_balances(db, today_kyiv(), [person.id])
+    assert now[person.id]["balance_percent"] == 10.0
+
+
+async def test_the_latest_reset_decides_and_an_earlier_date_widens_again(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520014")
+    _, person = await a_week(db, make_worker)
+
+    await reset(client, auth_cookie(director), person.id, ago(1))
+    answer = await reset(client, auth_cookie(director), person.id, ago(4), "Помилкова дата")
+
+    data = answer.json()["data"]
+    assert data["reset_from"] == ago(4)
+    assert data["balance_percent"] == 10.0
+    rows = (
+        await db.execute(
+            text("SELECT count(*) FROM norm_balance_resets WHERE worker_id = :id"),
+            {"id": person.id},
+        )
+    ).scalar_one()
+    assert rows == 2  # nothing is deleted
+
+
+async def test_a_debit_only_day_before_a_reset_is_out(db, make_worker):
+    _, welder = await a_debit_only_day(db, make_worker)
+    db.add(
+        NormBalanceReset(
+            worker_id=welder.id,
+            reset_from=today_kyiv(),
+            reason=REASON,
+            by_name="Тест",
+            at=start_of_day_kyiv(today_kyiv()),
+        )
+    )
+    await db.flush()
+
+    data = await norm_balance.person_balance(db, welder.id, *window_of())
+
+    assert [d["before_reset"] for d in data["days"]] == [True, True]
+    assert data["balance_percent"] == 0.0
+
+
+async def test_a_senior_resets_own_people_only_and_never_himself(
+    db, client, auth_cookie, make_worker
+):
+    senior = await make_worker("senior", specialization="senior_welder")
+    welder = await make_worker(specialization="welder")
+    solderer = await make_worker(specialization="solderer", full_name="Паяльник Іван")
+
+    own = await reset(client, auth_cookie(senior), welder.id, ago(0))
+    other = await reset(client, auth_cookie(senior), solderer.id, ago(0))
+    himself = await reset(client, auth_cookie(senior), senior.id, ago(0))
+    worker = await reset(client, auth_cookie(welder), solderer.id, ago(0))
+
+    assert own.status_code == 200, own.text
+    assert other.status_code == 403
+    assert other.json()["detail"] == (
+        "Паяльник Іван — не ваша дільниця; баланс скидає бригадир або керівник зміни."
+    )
+    assert himself.status_code == 403
+    assert himself.json()["detail"] == norm_balance.RESET_SELF
+    assert worker.status_code == 403
+
+
+async def test_a_short_reason_and_a_far_date_are_refused_in_words(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520015")
+    person = await make_worker("worker")
+    far_day = (today_kyiv() + timedelta(days=2)).isoformat()
+
+    short = await reset(client, auth_cookie(director), person.id, ago(0), "ok")
+    far = await reset(client, auth_cookie(director), person.id, far_day)
+
+    assert short.status_code == 422
+    assert short.json()["detail"] == norm_balance.RESET_REASON_SHORT
+    assert far.status_code == 422
+    assert far.json()["detail"] == norm_balance.RESET_TOO_LATE
+
+
+@pytest.mark.parametrize(
+    ("days_ahead", "reason"), [(0, " ab "), (3, "Розмова з бригадиром")], ids=["reason", "date"]
+)
+async def test_the_schema_refuses_a_short_reason_and_a_far_date(
+    db, make_worker, days_ahead, reason
+):
+    person = await make_worker("worker")
+    with pytest.raises(IntegrityError):
+        async with db.begin_nested():
+            db.add(
+                NormBalanceReset(
+                    worker_id=person.id,
+                    reset_from=today_kyiv() + timedelta(days=days_ahead),
+                    reason=reason,
+                    by_name="Тест",
+                )
+            )
+            await db.flush()

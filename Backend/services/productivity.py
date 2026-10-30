@@ -81,6 +81,8 @@ class _Tally:
         self.days: dict[str, set[date]] = defaultdict(set)
         self.by_day: dict[date, list[tempo.TempoEvent]] = defaultdict(list)
         self.day_packs: dict[date, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        # «КЯ-11»: the range's deducted breaks, taken off a gap before a pile shares it.
+        self.breaks: list[tempo.Span] = []
 
     def add(self, event: tempo.TempoEvent, family: str) -> None:
         day = to_kyiv(event.scanned_at).date()
@@ -100,11 +102,8 @@ class _Tally:
         """Each family's tempo over the range, breaks of each day left out first."""
         seconds: dict[str, list[float]] = defaultdict(list)
         for events in self.by_day.values():
-            for family, family_intervals in tempo.by_family(events).items():
-                summary = tempo.summarise([i.seconds for i in family_intervals])
-                for interval in family_intervals:
-                    if summary is not None and interval.seconds > summary["threshold_seconds"]:
-                        continue
+            for family, family_intervals in tempo.by_family(events, self.breaks).items():
+                for interval in tempo.without_breaks(family_intervals):
                     seconds[family].append(interval.seconds)
         out: dict[str, dict[str, Any] | None] = {}
         for family in self.days:
@@ -164,6 +163,10 @@ async def _tallies(
         family = tempo.family_of(event)
         if family is not None:
             tallies[row.worker_id].add(event, family)
+    if tallies:
+        breaks = await norms_service.break_spans(db, start, end)
+        for tally in tallies.values():
+            tally.breaks = breaks
     return tallies
 
 

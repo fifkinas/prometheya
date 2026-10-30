@@ -7,15 +7,15 @@ fixed past day, one article per test, so nothing else in the database joins in.
 """
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 from sqlalchemy import text
 
 from core.serials import mint_serial
 from core.timeutils import start_of_day_kyiv
-from database.models import BatteryConfig, BatteryUnit, StageEvent
-from services import self_production
+from database.models import BatteryConfig, BatteryUnit, StageEvent, WorkBreak
+from services import productivity, self_production
 
 pytestmark = pytest.mark.db
 
@@ -23,7 +23,7 @@ DAY = date(2026, 9, 5)
 BASE = "/api/v1/production"
 
 
-def at(minute: int) -> datetime:
+def at(minute: float) -> datetime:
     return start_of_day_kyiv(DAY) + timedelta(hours=8, minutes=minute)
 
 
@@ -149,3 +149,62 @@ async def test_the_cabinet_carries_the_persons_own_tempo(db, make_worker, card, 
 
     assert own["tempo"]["median_seconds"] == 180
     assert own["tempo"]["n"] == 3
+
+
+# --- «КЯ-11»: piles scanned in one go -------------------------------------
+
+# Seven scans six seconds apart: a pile walked by the scanner.
+PILE = [round(0.1 * i, 1) for i in range(7)]
+
+
+async def test_a_persons_day_marks_a_pile_once_and_names_its_size(
+    client, make_worker, auth_cookie, card, scans
+):
+    solderer = await make_worker("worker")
+    events = await scans(await card(), solderer, [0, *(35 + m for m in PILE)], stage="soldered")
+
+    resp = await client.get(
+        f"{BASE}/worker/{solderer.id}?date={DAY.isoformat()}",
+        headers=auth_cookie(await make_worker(role="sub_admin")),
+    )
+
+    data = resp.json()["data"]
+    rows = {
+        e["id"]: (e["interval_seconds"], e["is_break"], e["batch_size"]) for e in data["events"]
+    }
+    assert rows[events[0].id] == (None, False, None)
+    assert rows[events[1].id] == (300, False, 7)
+    assert all(rows[e.id] == (300, False, None) for e in events[2:])
+    assert data["batch_sizes"] == [7]
+    assert data["tempo"]["median_seconds"] == 300
+    assert data["tempo"]["n"] == 7
+    assert data["tempo"]["breaks"] == 0
+
+
+async def test_the_plants_break_comes_off_before_a_pile_shares_the_gap(
+    db, client, make_worker, auth_cookie, card, scans
+):
+    db.add(
+        WorkBreak(
+            name="Тест",
+            starts=time(8, 15),
+            ends=time(8, 45),
+            days_mask=127,
+            deducted=True,
+            valid_from=DAY - timedelta(days=1),
+        )
+    )
+    solderer = await make_worker("worker")
+    battery = await card()
+    await scans(battery, solderer, [0, *(60 + m for m in PILE)], stage="soldered")
+
+    data = await board(client, auth_cookie(await make_worker(role="sub_admin")))
+    card_view = await productivity.person(db, solderer.id, DAY, DAY)
+
+    [row] = [p for p in data["people"] if p["worker_id"] == solderer.id]
+    # An hour, less the half-hour break, shared by seven packs.
+    assert round(row["tempo"]["median_seconds"]) == 257
+    assert row["tempo"]["breaks"] == 0
+    # «Продуктивність» reads the same day the same way.
+    [stage] = card_view["stages"]
+    assert stage["tempo"]["median_seconds"] == row["tempo"]["median_seconds"]

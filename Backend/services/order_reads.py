@@ -40,7 +40,13 @@ from database.models import (
     StageEvent,
     Worker,
 )
-from services import catalog_media_service, order_stock, production_service, productivity
+from services import (
+    catalog_media_service,
+    norms_service,
+    order_stock,
+    production_service,
+    productivity,
+)
 
 logger = logging.getLogger(f"prometheya.{__name__}")
 
@@ -641,12 +647,11 @@ async def _read_window(db: AsyncSession, today: date) -> eta.Window:
         window.scans[key] = window.scans.get(key, 0) + 1
         if row.worker_id is not None:
             per_day[(row.worker_id, day)].append(event)
+    # «КЯ-11»: the deducted breaks come off a gap before a pile's units share it.
+    breaks = await norms_service.break_spans(db, min(days), today) if per_day else []
     for events in per_day.values():
-        for family, family_intervals in tempo.by_family(events).items():
-            summary = tempo.summarise([i.seconds for i in family_intervals])
-            for interval in family_intervals:
-                if summary is not None and interval.seconds > summary["threshold_seconds"]:
-                    continue
+        for family, family_intervals in tempo.by_family(events, breaks).items():
+            for interval in tempo.without_breaks(family_intervals):
                 battery_id = interval.event.battery_id
                 assert battery_id is not None  # noqa: S101 — every event above carries one
                 window.article_seconds.setdefault((family, battery_id), []).append(interval.seconds)
