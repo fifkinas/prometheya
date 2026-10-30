@@ -1300,6 +1300,40 @@ only the fields sent, a 422 when nothing differs — with one journal line namin
 what changed. `tests/test_workspace_admin.py`; the `no_outbound_workspace`
 autouse guard keeps every test off Google.
 
+**The shared mailbox rotated by hand behind a link («И-5f», 30.10.2026 —
+decision «В-45» ★ a, plan P-3).** The automatic path above stays in the code
+and stays dark: `GOOGLE_WORKSPACE_SA_JSON` is never created, so
+`workspace_admin.ready()` is false and no step carries `auto`; Ш-16 and the
+billed admin user fall away. Why: the API path is a standing domain-wide
+user-admin credential on the very server the security pass treats as the
+attack surface (a taken server = every mailbox's password), for an act that
+happens a few times a year and costs a person two pastes. The designed path:
+archiving opens the step «Змінити пароль скриньки {address}» for a `mailbox`
+access (the access's name when it has no address; other kinds keep «Змінити
+пароль: {name}»), and the step's row, for whoever may act on it, is four lines
+in order — «Згенерувати пароль»: `POST /accesses/steps/{id}/password`
+(`offboarding.mailbox_password`, the assignee or `MANAGE_ACCESSES`, the step
+open on an open list, the access a mailbox that is not `retrieve`) returns 20
+characters from `secrets` (`workspace_admin.generate_password`) with
+`Cache-Control: no-store` and writes nothing: no column, no journal line, no
+log. The screen shows it once with «Копіювати пароль» and drops it after 60 s
+or when the row leaves the screen; a second press is a new password. Then the
+link to the mailbox in the admin console (`workspace_admin.console_url`, the
+users list `https://admin.google.com/ac/users` when no address is recorded —
+the `?q=` search form is the one «И-5c-fix» ships and was not checked against
+a live console), then «Збережіть той самий пароль у сховищі паролів: запис …»
+(the `bw` bridge «И-5d» stays deferred, so the vault paste is a hand step
+too), then «Пароль змінено» — the ordinary `/done` under its real name, which
+stamps `last_rotated_at`, `last_rotated_by_id` (migration `c4e7a2d9f316`) and
+`rotation = 'manual'`, closes the holder row, and journals «Пароль скриньки
+{address} змінено вручну за посиланням; {person}: «{step}» — виконано» —
+the mailbox and the person, never the password. «Відмічено: пароль змінено»
+on the card stamps the author too, and the registry row prints who. The
+migration re-labels every `api_google` row `manual` (idempotent, counted; the
+CHECK still admits `api_google`, the card no longer offers it), and the card
+asks for the address of every mailbox, saying «ротація — вручну за посиланням
+(рішення В-45)». `tests/test_accesses.py` («И-5f» block).
+
 **A bundle's own section list — `roles.control_panel_sections` («Р-16»).** The
 two rights above decide which sections a person *may* open; the list decides
 which of those a bundle's panel *draws*. NULL is «every section the rights

@@ -110,6 +110,7 @@ NEW_KEYS = (
     "ck_shared_accesses_kind",
     "ck_shared_accesses_rotation",
     "fk_shared_accesses_owner",
+    "fk_shared_accesses_rotated_by",
     "uq_shared_access_holder_open",
     "ck_shared_access_holders_span",
     "fk_shared_access_holders_access",
@@ -313,14 +314,16 @@ async def test_one_step_per_held_access_with_its_due_time_and_owner(db, make_wor
     steps = [s for s in await steps_of(db, row.id) if s.kind == "access"]
     by_title = {s.title: s for s in steps}
     assert set(by_title) == {
-        "Змінити пароль: Пошта складу",
+        "Змінити пароль скриньки Пошта складу",
         "Забрати: Ключ від складу",
         "Змінити пароль: Кабінет постачальника",
     }, "a switched-off access is not asked to be closed"
     archived_at = leaver.archived_at
-    assert by_title["Змінити пароль: Пошта складу"].due_at == archived_at + timedelta(hours=24)
+    assert by_title["Змінити пароль скриньки Пошта складу"].due_at == archived_at + timedelta(
+        hours=24
+    )
     assert by_title["Забрати: Ключ від складу"].due_at == archived_at + timedelta(days=7)
-    assert by_title["Змінити пароль: Пошта складу"].assignee_worker_id == keeper.id
+    assert by_title["Змінити пароль скриньки Пошта складу"].assignee_worker_id == keeper.id
     # The owner IS the leaver: the step lands on whoever pressed the button.
     assert by_title["Змінити пароль: Кабінет постачальника"].assignee_worker_id == boss.id
     assert all(s.status == "open" for s in steps)
@@ -509,7 +512,10 @@ async def test_the_assignee_completes_their_step_and_the_holder_row_closes(
             select(AdminActionLog.description).where(AdminActionLog.action_type == "Доступи")
         )
     ).scalars()
-    assert "Пішов Петро: «Змінити пароль: Пошта складу» — виконано" in list(logged)
+    assert (
+        "Пароль скриньки Пошта складу змінено вручну за посиланням; "
+        "Пішов Петро: «Змінити пароль скриньки Пошта складу» — виконано"
+    ) in list(logged)
 
 
 async def test_a_manage_accesses_holder_completes_anybodys_step(
@@ -582,7 +588,9 @@ async def test_the_person_card_shows_a_stranger_only_their_own_steps(
     )
 
     assert len(whole.json()["data"][0]["steps"]) > 1
-    assert [s["title"] for s in mine.json()["data"][0]["steps"]] == ["Змінити пароль: Пошта складу"]
+    assert [s["title"] for s in mine.json()["data"][0]["steps"]] == [
+        "Змінити пароль скриньки Пошта складу"
+    ]
     assert mine.json()["data"][0]["steps"][0]["can_act"] is True
     assert none.json()["data"] == []
 
@@ -620,7 +628,7 @@ async def test_the_reminder_groups_the_overdue_steps_per_assignee(db, make_worke
     assert counts["assignees"] == 1
     to_keeper = [t for chat, t in outbox if chat == "5000002"]
     assert len(to_keeper) == 1
-    assert "Змінити пароль: Пошта складу" in to_keeper[0]
+    assert "Змінити пароль скриньки Пошта складу" in to_keeper[0]
     assert "Забрати: Ключ" not in to_keeper[0]
     to_boss = [t for chat, t in outbox if chat == "5000001"]
     assert len(to_boss) == 1, "one summary to the registry keeper"
@@ -924,3 +932,182 @@ async def test_a_hidden_person_is_never_named_in_an_access_line(db, make_worker)
     # MANAGE_ACCESSES grant below the stealth gate included -- can read it.
     assert all("Прихований Павло" not in line for line in lines)
     assert all("приховано" in line for line in lines)
+
+
+# --------------------------------------------------------------------------
+# «И-5f»: the shared mailbox rotated by hand behind a link («В-45» ★ a)
+# --------------------------------------------------------------------------
+
+
+async def _mailbox_leaver(db, make_worker, *, address="sklad@prometeya.test", rotation="manual"):
+    boss = await make_worker("super_admin")
+    owner = await make_worker("sub_admin", full_name="Власник Скриньки")
+    leaver = await make_worker(full_name="Пішов Петро")
+    access = SharedAccess(
+        name="Пошта складу",
+        kind="mailbox",
+        rotation=rotation,
+        owner_worker_id=owner.id,
+        account_address=address,
+        vault_item_hint="Офіс / Пошта складу",
+    )
+    db.add(access)
+    await db.flush()
+    await hold(db, access, leaver)
+    await archive(db, leaver, actor=boss, reason=DISMISSED)
+    await db.commit()
+    row = await checklist_of(db, leaver.id)
+    step = next(s for s in await steps_of(db, row.id) if s.kind == "access")
+    return boss, owner, leaver, access, step
+
+
+async def _drawn_access_step(client, headers, leaver_id):
+    answer = await client.get(f"{BASE}/offboardings/worker/{leaver_id}", headers=headers)
+    assert answer.status_code == 200, answer.text
+    return next(s for s in answer.json()["data"][0]["steps"] if s["kind"] == "access")
+
+
+async def test_a_mailbox_step_names_the_address_and_draws_the_hand_rotation(
+    db, client, make_worker, auth_cookie
+):
+    boss, _, leaver, _, step = await _mailbox_leaver(db, make_worker)
+
+    assert step.title == "Змінити пароль скриньки sklad@prometeya.test"
+    drawn = await _drawn_access_step(client, auth_cookie(boss), leaver.id)
+    assert drawn["mailbox"] == {
+        "address": "sklad@prometeya.test",
+        "console_url": "https://admin.google.com/ac/users?q=sklad@prometeya.test",
+        "vault_item_hint": "Офіс / Пошта складу",
+    }
+    assert drawn["auto"] is None, "the API path stays dark (В-45)"
+
+
+async def test_a_mailbox_without_an_address_links_to_the_users_list(
+    db, client, make_worker, auth_cookie
+):
+    boss, _, leaver, _, step = await _mailbox_leaver(db, make_worker, address=None)
+
+    assert step.title == "Змінити пароль скриньки Пошта складу"
+    drawn = await _drawn_access_step(client, auth_cookie(boss), leaver.id)
+    assert drawn["mailbox"]["address"] is None
+    assert drawn["mailbox"]["console_url"] == "https://admin.google.com/ac/users"
+
+
+async def test_a_service_step_has_no_hand_rotation(db, client, make_worker, auth_cookie):
+    boss = await make_worker("super_admin")
+    leaver = await make_worker(full_name="Пішов Петро")
+    cabinet = await make_access(db, boss, "Кабінет постачальника", kind="site_account")
+    await hold(db, cabinet, leaver)
+    await archive(db, leaver, actor=boss, reason=DISMISSED)
+    await db.commit()
+    row = await checklist_of(db, leaver.id)
+    step = next(s for s in await steps_of(db, row.id) if s.kind == "access")
+
+    drawn = await _drawn_access_step(client, auth_cookie(boss), leaver.id)
+    assert drawn["mailbox"] is None
+    refused = await client.post(f"{BASE}/steps/{step.id}/password", headers=auth_cookie(boss))
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == offboarding.NOT_A_MAILBOX
+
+
+async def test_the_password_is_read_once_and_written_nowhere(db, client, make_worker, auth_cookie):
+    boss, owner, leaver, _, step = await _mailbox_leaver(db, make_worker)
+
+    first = await client.post(f"{BASE}/steps/{step.id}/password", headers=auth_cookie(owner))
+    assert first.status_code == 200, first.text
+    assert first.headers["cache-control"] == "no-store"
+    password = first.json()["data"]["password"]
+    assert len(password) == 20
+    second = await client.post(f"{BASE}/steps/{step.id}/password", headers=auth_cookie(owner))
+    again = second.json()["data"]["password"]
+    assert again != password, "a second press is a new password"
+
+    done = await client.post(f"{BASE}/steps/{step.id}/done", headers=auth_cookie(owner))
+    assert done.status_code == 200, done.text
+    for answer in (
+        done,
+        await client.get(BASE, headers=auth_cookie(boss)),
+        await client.get(f"{BASE}/offboardings/worker/{leaver.id}", headers=auth_cookie(boss)),
+        await client.get(f"{BASE}/offboardings", headers=auth_cookie(boss)),
+    ):
+        assert password not in answer.text
+        assert again not in answer.text
+    dump = (
+        await db.execute(
+            text(
+                "SELECT string_agg(t::text, ' ') FROM ("
+                "SELECT row_to_json(a) AS t FROM shared_accesses a UNION ALL "
+                "SELECT row_to_json(s) FROM offboarding_steps s UNION ALL "
+                "SELECT row_to_json(l) FROM admin_action_logs l UNION ALL "
+                "SELECT row_to_json(j) FROM worker_journal j) everything"
+            )
+        )
+    ).scalar_one()
+    assert password not in dump
+    assert again not in dump
+
+
+async def test_the_password_needs_the_assignee_or_the_right_and_an_open_step(
+    db, client, make_worker, auth_cookie
+):
+    boss, owner, _, _, step = await _mailbox_leaver(db, make_worker)
+    stranger = await make_worker("sub_admin")
+
+    refused = await client.post(f"{BASE}/steps/{step.id}/password", headers=auth_cookie(stranger))
+    assert refused.status_code == 403
+    by_boss = await client.post(f"{BASE}/steps/{step.id}/password", headers=auth_cookie(boss))
+    assert by_boss.status_code == 200
+
+    await client.post(f"{BASE}/steps/{step.id}/done", headers=auth_cookie(owner))
+    closed = await client.post(f"{BASE}/steps/{step.id}/password", headers=auth_cookie(owner))
+    assert closed.status_code == 409
+    assert closed.json()["detail"] == offboarding.STEP_CLOSED
+
+
+async def test_password_changed_records_when_who_and_manual(db, client, make_worker, auth_cookie):
+    # A row the old card left automatic: done by a person, it is done by hand.
+    boss, owner, _, access, step = await _mailbox_leaver(db, make_worker, rotation="api_google")
+
+    done = await client.post(f"{BASE}/steps/{step.id}/done", headers=auth_cookie(owner))
+
+    assert done.status_code == 200, done.text
+    row = await fresh(db, SharedAccess, access.id)
+    assert row.last_rotated_at is not None
+    assert row.last_rotated_by_id == owner.id
+    assert row.rotation == "manual"
+    logged = list(
+        (
+            await db.execute(
+                select(AdminActionLog.description).where(AdminActionLog.action_type == "Доступи")
+            )
+        ).scalars()
+    )
+    assert (
+        "Пароль скриньки sklad@prometeya.test змінено вручну за посиланням; Пішов Петро: "
+        "«Змінити пароль скриньки sklad@prometeya.test» — виконано"
+    ) in logged
+    card = (await client.get(BASE, headers=auth_cookie(boss))).json()["data"]["accesses"][0]
+    assert card["rotation"] == "manual"
+    assert card["last_rotated_by"]["full_name"] == "Власник Скриньки"
+
+
+async def test_marked_on_the_card_records_who(db, client, make_worker, auth_cookie):
+    director = await make_worker("super_admin", full_name="Директор Іван")
+    mail = await make_access(db, director)
+    await db.commit()
+
+    marked = await client.post(f"{BASE}/{mail.id}/rotated", headers=auth_cookie(director))
+
+    assert marked.status_code == 200
+    assert (await fresh(db, SharedAccess, mail.id)).last_rotated_by_id == director.id
+    card = (await client.get(BASE, headers=auth_cookie(director))).json()["data"]["accesses"][0]
+    assert card["last_rotated_by"]["full_name"] == "Директор Іван"
+
+
+async def test_a_never_rotated_access_names_nobody(db, client, make_worker, auth_cookie):
+    director = await make_worker("super_admin")
+    await make_access(db, director)
+    await db.commit()
+
+    card = (await client.get(BASE, headers=auth_cookie(director))).json()["data"]["accesses"][0]
+    assert card["last_rotated_by"] is None

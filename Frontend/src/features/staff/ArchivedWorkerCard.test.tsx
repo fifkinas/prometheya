@@ -146,6 +146,7 @@ describe('ArchivedWorkerCard', () => {
                         account: null,
                         auto: null,
                         google_account: null,
+                        mailbox: null,
                     },
                 ],
             },

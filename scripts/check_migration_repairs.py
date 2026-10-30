@@ -419,6 +419,13 @@ BEFORE_ACCESSES = "d6a2f8c4b519"
 # (the addresses counted, the step folded into `drive`) and up again.
 BEFORE_ACCOUNT_ADDRESS = "e3b7c9d2a614"
 
+# «И-5f» (c4e7a2d9f316): who changed a password last, and every `api_google`
+# row re-labelled `manual` (decision «В-45»: the API path stays dark). The tail of
+# [60/63] plants an automatic row with its address and an author at head, goes
+# down to this revision (the author counted and dropped) and up (the row
+# manual, counted), then down and up once more: the second fix finds nothing.
+BEFORE_MANUAL_ROTATION = "e2b7c4f9a531"
+
 # «КЯ-1» + «КЯ-7» (a9d3f7c1e5b2): `ck_stage_events_source` gains `found` (a
 # defect found at a work table) and `ck_workplace_bindings_reason` gains
 # `badge` (the holder freed the table with their own badge). [61/63] plants a
@@ -5697,6 +5704,44 @@ def main() -> int:
             # The way down dropped the address of the one automatic row, so the
             # way up finds it without one again and makes it manual: counted.
             verify_account_address(conn, result.stdout, repaired=1)
+            conn.execute(AUTOMATIC_ROW_AT_HEAD)
+        for relabelled in (1, 0):
+            result = subprocess.run(
+                ["alembic", "downgrade", BEFORE_MANUAL_ROTATION],
+                cwd=backend,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            print(result.stdout.rstrip())
+            if result.returncode != 0:
+                print(result.stderr.rstrip())
+                print("\nFAIL: c4e7a2d9f316 could not be taken back down.")
+                return 1
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_manual_rotation_downgrade(conn, result.stdout, authors=1)
+            result = subprocess.run(
+                ["alembic", "upgrade", "head"],
+                cwd=backend,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            print(result.stdout.rstrip())
+            if result.returncode != 0:
+                print(result.stderr.rstrip())
+                print("\nFAIL: an automatic Workspace access could not be re-labelled manual.")
+                print("On the plant's server that is the backend refusing to start.")
+                return 1
+            with psycopg.connect(scratch_url, autocommit=True) as conn:
+                verify_manual_rotation(conn, result.stdout, relabelled=relabelled)
+                if relabelled:
+                    # The author went with the column; plant one again for the
+                    # second way down to count, and nothing automatic.
+                    conn.execute(
+                        "UPDATE shared_accesses SET last_rotated_by_id = 9431 WHERE id = 9432"
+                    )
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
             conn.execute(FORGET_WORKSPACE_ROWS)
 
         # «КЯ-1» + «КЯ-7» (a9d3f7c1e5b2): a found defect and a badge release at
@@ -6735,6 +6780,63 @@ DELETE FROM offboardings WHERE id = 9431;
 DELETE FROM shared_accesses WHERE id BETWEEN 9431 AND 9433;
 DELETE FROM workers WHERE id = 9431;
 """
+
+
+# «И-5f», the tail of [60/63]: at head one mailbox left automatic with its
+# address, and an author on it.
+AUTOMATIC_ROW_AT_HEAD = """
+UPDATE shared_accesses
+    SET account_address = 'office@prometeya.test', rotation = 'api_google',
+        last_rotated_at = TIMESTAMPTZ '2026-10-29 10:00+02', last_rotated_by_id = 9431
+    WHERE id = 9432;
+"""
+
+
+def rotated_by_column(conn: psycopg.Connection) -> int:
+    return conn.execute(
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name = 'shared_accesses' AND column_name = 'last_rotated_by_id'"
+    ).fetchone()[0]
+
+
+def verify_manual_rotation(conn: psycopg.Connection, log: str, *, relabelled: int) -> None:
+    """What c4e7a2d9f316 made: the author column with its FK, and no automatic row left."""
+    one = lambda sql: conn.execute(sql).fetchone()[0]  # noqa: E731
+
+    print("\n «И-5f»: the shared mailbox rotated by hand, and who rotated it")
+    check(rotated_by_column(conn) == 1, "shared_accesses has last_rotated_by_id")
+    check(
+        "Доступів «через Google Workspace» переведено на зміну пароля вручну за "
+        f"посиланням: {relabelled}" in log,
+        f"the re-label is counted in the log ({relabelled}) -- a second run finds nothing",
+    )
+    check(
+        one("SELECT count(*) FROM shared_accesses WHERE rotation = 'api_google'") == 0
+        and one("SELECT rotation FROM shared_accesses WHERE id = 9432") == "manual"
+        and one("SELECT account_address FROM shared_accesses WHERE id = 9432")
+        == "office@prometeya.test"
+        and one("SELECT count(*) FROM shared_accesses WHERE id BETWEEN 9431 AND 9433") == 3,
+        "no access is automatic any more; the mailbox kept its address and its stamp, "
+        "and no row was lost",
+    )
+    check(
+        refused(
+            conn,
+            "UPDATE shared_accesses SET last_rotated_by_id = 999999 WHERE id = 9432",
+        ),
+        "and the author is a person who exists (fk_shared_accesses_rotated_by)",
+    )
+
+
+def verify_manual_rotation_downgrade(
+    conn: psycopg.Connection, log: str, *, authors: int
+) -> None:
+    """c4e7a2d9f316 taken back down: the author counted and dropped, the rotation kept."""
+    check(rotated_by_column(conn) == 0, "below c4e7a2d9f316 last_rotated_by_id is gone")
+    check(
+        f"Буде втрачено записів, хто змінив пароль доступу: {authors}" in log,
+        f"the authors dropped are counted ({authors})",
+    )
 
 
 def account_address_column(conn: psycopg.Connection) -> int:

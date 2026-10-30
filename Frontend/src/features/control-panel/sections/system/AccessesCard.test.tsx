@@ -30,6 +30,7 @@ vi.mock('@/api/accesses.api', async (importOriginal) => {
             skipStep: vi.fn(),
             updateAccess: vi.fn(),
             rotate: vi.fn(),
+            mailboxPassword: vi.fn(),
         },
     };
 });
@@ -50,6 +51,7 @@ const MAIL: SharedAccess = {
     vault_item_hint: 'Офіс / Пошта складу',
     account_address: null,
     last_rotated_at: null,
+    last_rotated_by: null,
     notes: null,
     is_active: true,
     created_at: '2026-10-23T10:00:00+03:00',
@@ -95,6 +97,7 @@ const step = (over: Partial<OffboardingStep>): OffboardingStep => ({
     account: null,
     auto: null,
     google_account: null,
+    mailbox: null,
     ...over,
 });
 
@@ -364,40 +367,37 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         steps,
     });
 
-    it('the address field appears only for a Workspace access and the form waits for it', async () => {
+    it('a mailbox asks for its address and «через Google Workspace» is not offered («В-45»)', async () => {
         vi.mocked(accessesApi.createAccess).mockResolvedValue(4);
         const user = userEvent.setup();
         renderCard();
 
         await user.click(await screen.findByRole('button', { name: 'Додати доступ' }));
         const dialog = await screen.findByRole('dialog');
-        expect(within(dialog).queryByLabelText('Адреса акаунта Google')).not.toBeInTheDocument();
+        const rotation = within(dialog).getByLabelText('Як закривати, коли людина йде');
+        expect(
+            within(rotation).queryByRole('option', { name: 'Закривати через Google Workspace' }),
+        ).not.toBeInTheDocument();
+        expect(
+            within(dialog).getByText(/ротація — вручну за посиланням \(рішення В-45\)/),
+        ).toBeInTheDocument();
 
         await user.type(within(dialog).getByLabelText('Назва'), 'Пошта офісу');
         await user.selectOptions(within(dialog).getByLabelText('Відповідальний'), '7');
-        await user.selectOptions(
-            within(dialog).getByLabelText('Як закривати, коли людина йде'),
-            'api_google',
-        );
-        const address = within(dialog).getByLabelText('Адреса акаунта Google');
-        const submit = within(dialog).getByRole('button', { name: 'Додати доступ' });
-        expect(submit).toBeDisabled();
-        expect(within(dialog).getByText(/Вкажіть адресу акаунта Google/)).toBeInTheDocument();
-        expect(within(dialog).getByText(/Акаунт у домені prometeya\.test/)).toBeInTheDocument();
-
-        await user.type(address, 'office@prometeya.test');
-        await user.click(submit);
+        await user.type(within(dialog).getByLabelText('Адреса скриньки'), 'office@prometeya.test');
+        await user.click(within(dialog).getByRole('button', { name: 'Додати доступ' }));
 
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(accessesApi.createAccess).toHaveBeenCalledWith(
             expect.objectContaining({
-                rotation: 'api_google',
+                kind: 'mailbox',
+                rotation: 'manual',
                 account_address: 'office@prometeya.test',
             }),
         );
     });
 
-    it('a manual access sends no address even if one was typed before switching back', async () => {
+    it('an access that is not a mailbox sends no address even if one was typed before', async () => {
         vi.mocked(accessesApi.createAccess).mockResolvedValue(4);
         const user = userEvent.setup();
         renderCard();
@@ -406,10 +406,9 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         const dialog = await screen.findByRole('dialog');
         await user.type(within(dialog).getByLabelText('Назва'), 'Кабінет');
         await user.selectOptions(within(dialog).getByLabelText('Відповідальний'), '7');
-        const rotation = within(dialog).getByLabelText('Як закривати, коли людина йде');
-        await user.selectOptions(rotation, 'api_google');
-        await user.type(within(dialog).getByLabelText('Адреса акаунта Google'), 'x@prometeya.test');
-        await user.selectOptions(rotation, 'manual');
+        await user.type(within(dialog).getByLabelText('Адреса скриньки'), 'x@prometeya.test');
+        await user.selectOptions(within(dialog).getByLabelText('Вид'), 'site_account');
+        expect(within(dialog).queryByLabelText('Адреса скриньки')).not.toBeInTheDocument();
         await user.click(within(dialog).getByRole('button', { name: 'Додати доступ' }));
 
         await waitFor(() =>
@@ -417,6 +416,14 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
                 expect.objectContaining({ rotation: 'manual', account_address: '' }),
             ),
         );
+    });
+
+    it('the card says the mailboxes are rotated by hand behind a link («В-45»)', async () => {
+        renderCard();
+
+        expect(
+            await screen.findByText(/Спільні скриньки Google: ротація — вручну за посиланням/),
+        ).toBeInTheDocument();
     });
 
     it('the registry prints the Google account under the access name', async () => {
@@ -631,5 +638,119 @@ describe('AccessesCard: Workspace address, editing, automatic steps («И-5c»)'
         renderCard();
 
         expect(await screen.findByText('Змін цієї адреси в журналі немає')).toBeInTheDocument();
+    });
+});
+
+describe('AccessesCard: a shared mailbox rotated by hand behind a link («И-5f»)', () => {
+    const mailboxStep = step({
+        id: 103,
+        title: 'Змінити пароль скриньки sklad@prometeya.test',
+        mailbox: {
+            address: 'sklad@prometeya.test',
+            console_url: 'https://admin.google.com/ac/users?q=sklad@prometeya.test',
+            vault_item_hint: 'Офіс / Пошта складу',
+        },
+    });
+
+    beforeEach(() => {
+        vi.mocked(accessesApi.getChecklists).mockResolvedValue([
+            { ...CHECKLIST, open_steps: 1, total_steps: 1, steps: [mailboxStep] },
+        ]);
+    });
+
+    it('draws the four steps in order: generate, the console link, the vault, «Пароль змінено»', async () => {
+        renderCard();
+
+        const link = await screen.findByRole('link', {
+            name: 'Відкрити sklad@prometeya.test у консолі Google',
+        });
+        expect(link).toHaveAttribute(
+            'href',
+            'https://admin.google.com/ac/users?q=sklad@prometeya.test',
+        );
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(screen.getByRole('button', { name: 'Згенерувати пароль' })).toBeInTheDocument();
+        expect(screen.getByText(/запис «Офіс \/ Пошта складу»/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Пароль змінено' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Виконано' })).not.toBeInTheDocument();
+    });
+
+    it('shows the generated password once, copies it, and hides it after 60 s', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            vi.mocked(accessesApi.mailboxPassword).mockResolvedValue('Aa1!Aa1!Aa1!Aa1!Aa1!');
+            const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+            const writeText = vi.fn().mockResolvedValue(undefined);
+            Object.defineProperty(navigator, 'clipboard', {
+                value: { writeText },
+                configurable: true,
+            });
+            renderCard();
+
+            await user.click(await screen.findByRole('button', { name: 'Згенерувати пароль' }));
+            expect(accessesApi.mailboxPassword).toHaveBeenCalledWith(103);
+            expect(await screen.findByLabelText('Новий пароль')).toHaveTextContent(
+                'Aa1!Aa1!Aa1!Aa1!Aa1!',
+            );
+            await user.click(screen.getByRole('button', { name: 'Копіювати пароль' }));
+            expect(writeText).toHaveBeenCalledWith('Aa1!Aa1!Aa1!Aa1!Aa1!');
+            expect(screen.getByRole('button', { name: 'Скопійовано' })).toBeInTheDocument();
+
+            await vi.advanceTimersByTimeAsync(60_000);
+            await waitFor(() =>
+                expect(screen.queryByLabelText('Новий пароль')).not.toBeInTheDocument(),
+            );
+            expect(screen.queryByText('Aa1!Aa1!Aa1!Aa1!Aa1!')).not.toBeInTheDocument();
+            expect(
+                screen.getByRole('button', { name: 'Згенерувати новий пароль' }),
+            ).toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('a refused generation says the server sentence and shows no password', async () => {
+        vi.mocked(accessesApi.mailboxPassword).mockRejectedValue(
+            new ApiError(409, { detail: 'Цей крок уже закрито — оновіть сторінку' }),
+        );
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Згенерувати пароль' }));
+
+        expect(
+            await screen.findByText('Цей крок уже закрито — оновіть сторінку'),
+        ).toBeInTheDocument();
+        expect(screen.queryByLabelText('Новий пароль')).not.toBeInTheDocument();
+    });
+
+    it('«Пароль змінено» closes the step on the server', async () => {
+        vi.mocked(accessesApi.completeStep).mockResolvedValue({
+            status: 'done',
+            checklist_closed: true,
+        });
+        const user = userEvent.setup();
+        renderCard();
+
+        await user.click(await screen.findByRole('button', { name: 'Пароль змінено' }));
+
+        await waitFor(() => expect(accessesApi.completeStep).toHaveBeenCalledWith(103));
+    });
+
+    it('the registry row says who changed the password last', async () => {
+        vi.mocked(accessesApi.getRegistry).mockResolvedValue({
+            ...REGISTRY,
+            accesses: [
+                {
+                    ...MAIL,
+                    last_rotated_at: '2026-10-30T14:00:00+02:00',
+                    last_rotated_by: person(7, 'Комірник Олег'),
+                },
+            ],
+        });
+        renderCard();
+
+        const row = (await screen.findByText('Офіс / Пошта складу')).closest('li') as HTMLElement;
+        expect(within(row).getByText('· Комірник Олег')).toBeInTheDocument();
     });
 });

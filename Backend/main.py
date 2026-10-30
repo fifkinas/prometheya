@@ -803,6 +803,8 @@ CONSTRAINT_MESSAGES = {
     "fk_shared_accesses_owner": (
         "Назвіть відповідального за цей доступ — оновіть список людей і оберіть його ще раз"
     ),
+    # «И-5f»: who changed the password last points at a person that exists.
+    "fk_shared_accesses_rotated_by": "Людину, яка змінила пароль, не знайдено — оновіть сторінку",
     "uq_shared_access_holder_open": "Ця людина вже тримає цей доступ",
     "ck_shared_access_holders_span": "Тримача не можна закрити раніше, ніж йому дали доступ",
     "fk_shared_access_holders_access": "Доступ не знайдено — оновіть сторінку і повторіть",

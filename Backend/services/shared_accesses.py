@@ -210,7 +210,10 @@ async def registry(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
     accesses.sort(key=lambda a: (name_sort_key(a.name), a.id))
 
     owners: dict[int, Worker] = {}
-    owner_ids = {a.owner_worker_id for a in accesses}
+    # «И-5f»: the person who changed a password last is a chip like the owner.
+    owner_ids = {a.owner_worker_id for a in accesses} | {
+        a.last_rotated_by_id for a in accesses if a.last_rotated_by_id is not None
+    }
     if owner_ids:
         rows = await db.execute(select(Worker).where(Worker.id.in_(owner_ids)))
         owners = {w.id: w for w in rows.scalars().all()}
@@ -251,6 +254,11 @@ async def registry(db: AsyncSession, viewer: Worker) -> dict[str, Any]:
                 "vault_item_hint": a.vault_item_hint,
                 "account_address": a.account_address,
                 "last_rotated_at": _iso(a.last_rotated_at),
+                "last_rotated_by": (
+                    person_chip(owners.get(a.last_rotated_by_id), ranks, visible=visible)
+                    if a.last_rotated_by_id is not None
+                    else None
+                ),
                 "notes": a.notes,
                 "is_active": bool(a.is_active),
                 "created_at": _iso(a.created_at),
@@ -404,6 +412,7 @@ async def mark_rotated(db: AsyncSession, actor: Worker, access_id: int) -> str:
         raise ValidationError(RETRIEVE_NOT_ROTATED.format(name=access.name))
     moment = now_kyiv()
     access.last_rotated_at = moment
+    access.last_rotated_by_id = actor.id
     owner = await db.get(Worker, access.owner_worker_id)
     journal(
         db,

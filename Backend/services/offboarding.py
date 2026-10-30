@@ -30,6 +30,12 @@ list and the proof:
     only). The new password goes back in the one response and is never
     written anywhere; every rotation tells the MANAGE_ACCESSES holders by
     Telegram, without the password («И-5c-fix»).
+  * `mailbox_password` — «И-5f» (decision «В-45» ★ a, 30.10.2026): the designed
+    path for a shared mailbox. The step generates a 20-character password from
+    `secrets` and returns it in that one response; the person pastes it in the
+    admin console behind the step's link and into the vault, and
+    «Пароль змінено» (`complete_step`) records when, by whom and `manual`. The ERP
+    never stores the password and the journal names the mailbox only.
   * The leaver's own Google account is a HAND step since «И-5c-fix»: the
     step shows the address, who last changed it on the card and when (the
     journal's contact-edit line), and the admin-console link; the director
@@ -100,6 +106,8 @@ BADGE_TITLE = "Бейдж відкликано"
 SEAT_TITLE = "Звільнено стіл {code}"
 HIK_TITLE = "Закрити прохід у Hik-Connect"
 ROTATE_TITLE = "Змінити пароль: {name}"
+# «И-5f»: a shared mailbox's step names the mailbox by its address when it has one.
+MAILBOX_TITLE = "Змінити пароль скриньки {address}"
 RETRIEVE_TITLE = "Забрати: {name}"
 VAULT_TITLE = "Прибрати з організації у сховищі паролів"
 DRIVE_TITLE = "Відкликати доступи до папок Google Диска"
@@ -113,6 +121,13 @@ STILL_SUSPENDED = "; акаунт Google лишається призупинен
 ROTATED_NOTE = "змінено автоматично"
 NOT_THIS_STEP = "Цей крок не про цей доступ — оновіть сторінку"
 NOT_AUTOMATIC = "Цей доступ закривають вручну — автоматично змінюють лише акаунти Google Workspace"
+
+# «И-5f»: the hand rotation of a shared mailbox.
+MAILBOX = "mailbox"
+NOT_A_MAILBOX = "Цей крок не про спільну скриньку — пароль для нього тут не генерується"
+HAND_ROTATED = "Пароль скриньки {address} змінено вручну за посиланням"
+# The users list of the admin console: the link when the access names no address.
+CONSOLE_USERS = "https://admin.google.com/ac/users"
 
 # «И-5c-fix»: the second pair of eyes on every rotation, and never the password.
 ROTATED_TELEGRAM = "Пароль скриньки {address} змінено — {who}, {time}"
@@ -268,6 +283,9 @@ async def open_checklist(
             todo(
                 "access", RETRIEVE_TITLE.format(name=access.name), assignee, RETRIEVE_DUE, access.id
             )
+        elif access.kind == MAILBOX:
+            address = access.account_address or access.name
+            todo("access", MAILBOX_TITLE.format(address=address), assignee, ROTATE_DUE, access.id)
         else:
             todo("access", ROTATE_TITLE.format(name=access.name), assignee, ROTATE_DUE, access.id)
 
@@ -360,8 +378,9 @@ async def complete_step(
     nobody else (403). The write is one UPDATE with the open test in its WHERE,
     so two presses close the step once. An access step closes the person's
     holder row whichever way it ends — they have left either way — and a done
-    rotation stamps the access's `last_rotated_at`. The checklist closes with
-    its last open step.
+    rotation stamps the access's `last_rotated_at`, `last_rotated_by_id` and the
+    rotation `manual` («И-5f»: done by a person is done by hand). The checklist
+    closes with its last open step.
     """
     found = (
         await db.execute(
@@ -419,7 +438,7 @@ async def complete_step(
             await db.execute(
                 update(SharedAccess)
                 .where(SharedAccess.id == step.access_id, SharedAccess.rotation != "retrieve")
-                .values(last_rotated_at=moment)
+                .values(last_rotated_at=moment, last_rotated_by_id=actor.id, rotation="manual")
                 .execution_options(synchronize_session=False)
             )
 
@@ -427,15 +446,64 @@ async def complete_step(
 
     person = await db.get(Worker, offboarding.worker_id)
     outcome = f"пропущено: {reason}" if skip else "виконано"
+    plant = f"{journal_name(person)}: «{step.title}» — {outcome}"
+    access = await db.get(SharedAccess, step.access_id) if step.access_id is not None else None
+    if not skip and access is not None and access.kind == MAILBOX:
+        # «И-5f»: the line names the mailbox and the person, never the password.
+        address = access.account_address or access.name
+        plant = f"{HAND_ROTATED.format(address=address)}; {plant}"
     journal(
         db,
         actor=actor,
         about=person,
-        plant=f"{journal_name(person)}: «{step.title}» — {outcome}",
+        plant=plant,
         person=f"Офбординг: «{step.title}» — {outcome}",
     )
     await db.commit()
     return {"status": SKIPPED if skip else DONE, "checklist_closed": bool(finished)}
+
+
+async def mailbox_password(db: AsyncSession, actor: Worker, step_id: int) -> dict[str, Any]:
+    """«Згенерувати пароль» on a shared mailbox's step («И-5f»). Writes nothing.
+
+    The same two people as «Виконано» (the step's assignee, a MANAGE_ACCESSES
+    holder); the step open on an open list; the access a mailbox closed by a
+    password. Twenty characters from `secrets` — the one generator
+    `workspace_admin` already has — returned here and nowhere else: no column,
+    no journal line, no log. A second press is a new password; the first is
+    gone for good, and the step says so.
+    """
+    step, _ = await _open_step(db, step_id)
+    if step.assignee_worker_id != actor.id and Permission.MANAGE_ACCESSES not in permissions_for(
+        actor
+    ):
+        raise ForbiddenError(NOT_YOURS)
+    access = (
+        await db.get(SharedAccess, step.access_id, populate_existing=True)
+        if step.kind == "access" and step.access_id is not None
+        else None
+    )
+    if access is None or access.kind != MAILBOX or access.rotation == "retrieve":
+        raise ValidationError(NOT_A_MAILBOX)
+    return {"password": workspace_admin.generate_password()}
+
+
+def _mailbox(step: OffboardingStep, access: SharedAccess | None) -> dict[str, Any] | None:
+    """«И-5f»: what the hand rotation of a shared mailbox draws, or None.
+
+    The address (None when the access names none), the admin console's search
+    for it — the users list when there is no address — and the vault item's name.
+    """
+    if step.kind != "access" or access is None:
+        return None
+    if access.kind != MAILBOX or access.rotation == "retrieve":
+        return None
+    address = access.account_address
+    return {
+        "address": address,
+        "console_url": workspace_admin.console_url(address) if address else CONSOLE_USERS,
+        "vault_item_hint": access.vault_item_hint,
+    }
 
 
 async def _close_if_finished(
@@ -772,6 +840,8 @@ async def _shape(
                 "auto": auto,
                 # «И-5c-fix»: the leaver's own account, for the hand step only.
                 "google_account": google_account,
+                # «И-5f»: the shared mailbox's hand rotation, open steps only.
+                "mailbox": _mailbox(step, access) if step.status == OPEN else None,
                 "_open": step.status == OPEN,
                 "_mine": step.assignee_worker_id == viewer.id,
                 "_due": step.due_at,

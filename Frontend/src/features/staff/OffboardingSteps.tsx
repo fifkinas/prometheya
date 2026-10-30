@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import {
     accessesApi,
     type GoogleAccount,
+    type MailboxRotation,
     type OffboardingChecklist,
     type OffboardingStep,
     type RotationResult,
@@ -42,7 +43,110 @@ import { day, stamp } from '@/features/staff/offboardingDates';
  * suspending anything — and links to the admin console's search for it. The
  * director suspends the account there and presses «Виконано» like any manual
  * step; no button here acts on it.
+ *
+ * «И-5f» (decision «В-45» ★ a): a shared mailbox's step is the hand rotation, in
+ * the row and in order — «Згенерувати пароль» (20 characters from the server,
+ * shown once with «Копіювати пароль», gone after 60 s or when the row leaves
+ * the screen), the mailbox in the admin console, the same password into the
+ * vault item, then «Пароль змінено», which is «Виконано» under its real name.
+ * The password lives in this row's state only: no query cache, no storage.
  */
+
+/** How long a generated password stays on screen («И-5f»). */
+export const PASSWORD_SHOWN_MS = 60_000;
+
+/** The hand rotation of a shared mailbox, drawn under its open step («И-5f»). */
+function MailboxSteps({ step, mailbox }: { step: OffboardingStep; mailbox: MailboxRotation }) {
+    const [password, setPassword] = useState<string | null>(null);
+    const [copied, setCopied] = useState<Copied>('idle');
+    const [shownOnce, setShownOnce] = useState(false);
+    const generate = useMutation({
+        mutationFn: () => accessesApi.mailboxPassword(step.id),
+        onSuccess: (value) => {
+            setPassword(value);
+            setCopied('idle');
+            setShownOnce(true);
+        },
+    });
+
+    useEffect(() => {
+        if (password === null) return undefined;
+        const timer = window.setTimeout(() => setPassword(null), PASSWORD_SHOWN_MS);
+        return () => window.clearTimeout(timer);
+    }, [password]);
+
+    const copy = async () => {
+        if (!password) return;
+        try {
+            await navigator.clipboard.writeText(password);
+            setCopied('copied');
+        } catch {
+            setCopied('failed');
+        }
+    };
+
+    const where = mailbox.address ?? 'скриньку';
+    return (
+        <ol className="m-0 mt-2 flex list-decimal flex-col gap-2 pl-5 text-sm text-ink">
+            <li>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        isLoading={generate.isPending}
+                        onClick={() => generate.mutate()}
+                    >
+                        {shownOnce ? 'Згенерувати новий пароль' : 'Згенерувати пароль'}
+                    </Button>
+                    {password !== null && (
+                        <>
+                            <output
+                                aria-label="Новий пароль"
+                                className="rounded-lg border border-line bg-surface-raised px-3 py-1 font-mono text-base text-ink select-all break-all"
+                            >
+                                {password}
+                            </output>
+                            <Button size="sm" variant="secondary" onClick={() => void copy()}>
+                                {copied === 'copied' ? 'Скопійовано' : 'Копіювати пароль'}
+                            </Button>
+                        </>
+                    )}
+                </div>
+                <p className="m-0 mt-1 text-xs text-ink-muted">
+                    {password !== null
+                        ? 'Показано один раз: через 60 с пароль зникне, і сайт його більше не покаже'
+                        : shownOnce
+                          ? 'Пароль сховано. Якщо ще не вставили його в Google — згенеруйте новий'
+                          : '20 знаків. Сайт пароль не зберігає'}
+                </p>
+                {copied === 'failed' && (
+                    <p role="alert" className="m-0 text-sm text-danger">
+                        Браузер не дав скопіювати — виділіть пароль і скопіюйте вручну
+                    </p>
+                )}
+                <ErrorText error={generate.error} />
+            </li>
+            <li>
+                <a
+                    href={mailbox.console_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-accent-text underline"
+                >
+                    {mailbox.address
+                        ? `Відкрити ${mailbox.address} у консолі Google`
+                        : 'Відкрити список акаунтів у консолі Google'}
+                </a>{' '}
+                — відкрийте {where}, «Скинути пароль», вставте новий
+            </li>
+            <li>
+                Збережіть той самий пароль у сховищі паролів
+                {mailbox.vault_item_hint ? `: запис «${mailbox.vault_item_hint}»` : ''}
+            </li>
+            <li>Натисніть «Пароль змінено» — сайт запише, коли і хто змінив</li>
+        </ol>
+    );
+}
 
 /** The hand step's three facts, drawn under an open «Призупинити акаунт Google» step. */
 function GoogleAccountFacts({ account }: { account: GoogleAccount }) {
@@ -143,6 +247,9 @@ function StepRow({
                     {step.status === 'open' && step.google_account && (
                         <GoogleAccountFacts account={step.google_account} />
                     )}
+                    {step.status === 'open' && step.can_act && step.mailbox && (
+                        <MailboxSteps step={step} mailbox={step.mailbox} />
+                    )}
                 </div>
                 {step.overdue && (
                     <Badge tone="danger" size="sm">
@@ -167,7 +274,7 @@ function StepRow({
                             disabled={busy}
                             onClick={() => done.mutate()}
                         >
-                            Виконано
+                            {step.mailbox ? 'Пароль змінено' : 'Виконано'}
                         </Button>
                         <Button
                             size="sm"

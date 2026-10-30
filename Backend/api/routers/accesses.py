@@ -17,6 +17,11 @@ from its offboarding step, returned in that one response with
 /steps/{id}/suspend`, left with «И-5c-fix»: the leaver's own account is a hand
 step suspended in the admin console.
 
+«И-5f» (decision «В-45» ★ a): `POST /steps/{id}/password` — a shared mailbox's
+new password generated for the hand rotation, for the same two people as
+`/done`, with `Cache-Control: no-store`, written nowhere. «Пароль змінено» is
+`/done` itself: it records when, by whom and `manual`.
+
 The work and the commits are the services' (`services/shared_accesses.py`,
 `services/offboarding.py`, Google in `services/workspace_admin.py`); this file
 only opens the doors. Every write is journaled «Доступи» there, in the
@@ -195,6 +200,19 @@ async def complete_step(
 ) -> dict:
     """«Виконано» — by the step's assignee or a MANAGE_ACCESSES holder."""
     data = await offboarding.complete_step(db, current_user, step_id, skip=False, note=None)
+    return {"status": "success", "data": data}
+
+
+@router.post("/steps/{step_id}/password")
+async def mailbox_password(
+    step_id: int,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict:
+    """«Згенерувати пароль» — a shared mailbox's new password, this once, never cached."""
+    response.headers["Cache-Control"] = "no-store"
+    data = await offboarding.mailbox_password(db, current_user, step_id)
     return {"status": "success", "data": data}
 
 

@@ -42,6 +42,11 @@ import { compareWorkers } from '@/lib/roles';
  * access («Закривати через Google Workspace») must name its Google account —
  * the field appears with that choice and the form waits for it — and the
  * registry prints the address under the name.
+ *
+ * «И-5f» (decision «В-45»): a shared mailbox is rotated by hand behind a link, so
+ * the address is asked for every mailbox — the leaver's step opens it in the
+ * admin console — and «через Google Workspace» is no longer offered; a row
+ * still carrying it keeps the choice so the form can show what it is.
  */
 
 const KIND_LABELS: Record<AccessKind, string> = {
@@ -111,14 +116,16 @@ function missingField(draft: NewAccess): string | null {
     return null;
 }
 
-function addressHint(workspace: Workspace | undefined): string {
-    if (workspace?.domain && workspace.ready) {
-        return `Акаунт у домені ${workspace.domain}: сайт змінить його пароль, коли тримач піде`;
-    }
-    if (workspace?.domain) {
-        return `Акаунт у домені ${workspace.domain}. Ключ Workspace ще не встановлено — до того крок лишається ручним`;
-    }
-    return 'Ключ Workspace ще не налаштовано — до того крок лишається ручним';
+/** «И-5f»: the API path stays dark by decision «В-45»; the hint says what happens instead. */
+const HAND_ROTATION = 'ротація — вручну за посиланням (рішення В-45)';
+
+function addressHint(): string {
+    return `Адреса скриньки: крок офбордингу відкриє її в консолі Google; ${HAND_ROTATION}`;
+}
+
+/** Whether the form asks for the mailbox's address. */
+function asksAddress(draft: NewAccess): boolean {
+    return draft.kind === 'mailbox' || draft.rotation === 'api_google';
 }
 
 function AccessFields({
@@ -153,7 +160,9 @@ function AccessFields({
                 <Select
                     label="Як закривати, коли людина йде"
                     value={draft.rotation}
-                    options={ACCESS_ROTATIONS.map((r) => ({
+                    options={ACCESS_ROTATIONS.filter(
+                        (r) => r !== 'api_google' || draft.rotation === 'api_google',
+                    ).map((r) => ({
                         value: r,
                         label: ROTATION_LABELS[r],
                     }))}
@@ -162,16 +171,16 @@ function AccessFields({
                     }
                 />
             </div>
-            {draft.rotation === 'api_google' && (
+            {asksAddress(draft) && (
                 <Input
-                    label="Адреса акаунта Google"
+                    label="Адреса скриньки"
                     type="email"
                     autoComplete="off"
                     placeholder={workspace?.domain ? `sklad@${workspace.domain}` : 'name@domain'}
-                    hint={addressHint(workspace)}
+                    hint={addressHint()}
                     value={draft.account_address}
                     maxLength={254}
-                    required
+                    required={draft.rotation === 'api_google'}
                     onChange={(e) => setDraft((d) => ({ ...d, account_address: e.target.value }))}
                 />
             )}
@@ -207,7 +216,7 @@ function AccessFields({
 
 /** What «Додати доступ» sends: the address only where it is asked for. */
 function forCreate(draft: NewAccess): NewAccess {
-    return draft.rotation === 'api_google' ? draft : { ...draft, account_address: '' };
+    return asksAddress(draft) ? draft : { ...draft, account_address: '' };
 }
 
 function CreateDialog({
@@ -282,14 +291,14 @@ function draftOf(access: SharedAccess): NewAccess {
  * The fields that differ from the row, trimmed as the server will store them.
  * The owner is sent only when it changed: an archived or masked owner is not
  * in the picker, and resending them would be refused for a field nobody
- * touched. Leaving Workspace clears the address, so the row cannot keep an
- * account it no longer acts on.
+ * touched. Leaving the mailbox kind (and Workspace) clears the address, so the
+ * row cannot keep an account it no longer acts on.
  */
 function changesOf(access: SharedAccess, draft: NewAccess): AccessChanges {
     const before = draftOf(access);
     const after: NewAccess = {
         ...draft,
-        account_address: draft.rotation === 'api_google' ? draft.account_address.trim() : '',
+        account_address: asksAddress(draft) ? draft.account_address.trim() : '',
     };
     const changes: AccessChanges = {};
     if (after.name.trim() !== before.name) changes.name = after.name;
@@ -572,7 +581,15 @@ function AccessRow({ access, open }: { access: SharedAccess; open: (d: Dialog) =
                         {access.rotation === 'retrieve' ? (
                             <span className="text-ink-muted">пароля немає — забирають</span>
                         ) : access.last_rotated_at ? (
-                            day(access.last_rotated_at)
+                            <>
+                                {day(access.last_rotated_at)}
+                                {access.last_rotated_by && (
+                                    <span className="text-ink-muted">
+                                        {' · '}
+                                        {access.last_rotated_by.full_name}
+                                    </span>
+                                )}
+                            </>
                         ) : (
                             <span className="text-ink-muted">ще не відмічали</span>
                         )}
@@ -694,6 +711,9 @@ export default function AccessesCard() {
                     <h4 id="registry-heading" className="m-0 text-sm font-semibold text-ink">
                         Реєстр доступів
                     </h4>
+                    <p className="m-0 text-xs text-ink-muted">
+                        Спільні скриньки Google: {HAND_ROTATION} — пароль генерує крок офбордингу.
+                    </p>
                     {registry.isLoading && <Skeleton lines={4} />}
                     {registry.isError && !registry.data && (
                         <p className="m-0 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-ink">

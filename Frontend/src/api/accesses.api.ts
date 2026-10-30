@@ -20,6 +20,11 @@ import { validate } from '@/api/validate';
  * here. «И-5c-fix»: the leaver's own account is a hand step; the server sends
  * its address, who last changed it and the admin-console link
  * (`google_account`), and nothing suspends it automatically any more.
+ *
+ * «И-5f» (30.10.2026, decision «В-45» ★ a): a shared mailbox is rotated by hand.
+ * Its step carries `mailbox` (the address, the console link, the vault item);
+ * `mailboxPassword` returns a generated password once and nothing keeps it;
+ * «Пароль змінено» is `completeStep`, which records when, by whom and `manual`.
  */
 
 export const ACCESS_KINDS = ['mailbox', 'service', 'device', 'key', 'site_account'] as const;
@@ -54,6 +59,8 @@ const AccessSchema = z.object({
     /** The Google account an `api_google` rotation acts on; required there. */
     account_address: z.string().nullable(),
     last_rotated_at: z.string().nullable(),
+    /** «И-5f»: who changed the password last; null before anybody was recorded. */
+    last_rotated_by: PersonChipSchema.nullable(),
     notes: z.string().nullable(),
     is_active: z.boolean(),
     created_at: z.string().nullable(),
@@ -80,6 +87,15 @@ const GoogleAccountSchema = z.object({
 });
 export type GoogleAccount = z.infer<typeof GoogleAccountSchema>;
 
+/** «И-5f»: a shared mailbox's hand rotation, on its open step only. */
+const MailboxSchema = z.object({
+    /** Null when the access names no address: the link opens the users list. */
+    address: z.string().nullable(),
+    console_url: z.string(),
+    vault_item_hint: z.string().nullable(),
+});
+export type MailboxRotation = z.infer<typeof MailboxSchema>;
+
 const StepSchema = z.object({
     id: z.number(),
     title: z.string(),
@@ -100,6 +116,7 @@ const StepSchema = z.object({
     auto: z.enum(['rotate']).nullable(),
     /** «И-5c-fix»: the leaver's own account on a `google` hand step; null elsewhere. */
     google_account: GoogleAccountSchema.nullable(),
+    mailbox: MailboxSchema.nullable(),
 });
 export type OffboardingStep = z.infer<typeof StepSchema>;
 
@@ -207,6 +224,16 @@ export const accessesApi = {
     getWorkerChecklists: async (workerId: number): Promise<OffboardingChecklist[]> => {
         const res = await api.get<Envelope>(`/api/v1/accesses/offboardings/worker/${workerId}`);
         return validate(z.array(ChecklistSchema), res.data, 'accesses/offboardings/worker');
+    },
+
+    /**
+     * «Згенерувати пароль» on a shared mailbox's step: 20 characters, this once.
+     * The caller shows it and forgets it; nothing here keeps it.
+     */
+    mailboxPassword: async (stepId: number): Promise<string> => {
+        const res = await api.post<Envelope>(`/api/v1/accesses/steps/${stepId}/password`);
+        return validate(z.object({ password: z.string().min(1) }), res.data, 'accesses password')
+            .password;
     },
 
     completeStep: async (stepId: number): Promise<StepResult> => {

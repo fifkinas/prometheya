@@ -5861,7 +5861,10 @@ class SharedAccess(Base):
     «-» in the holder column for most rows, and «a credential with no named
     holder is the one nobody rotates»; the schema now refuses that row.
     `rotation` says what closing it to a leaver means: `manual` — somebody
-    changes the password; `api_google` — the Workspace API can («И-5c»);
+    changes the password (since «И-5f» the designed path for a shared mailbox:
+    generated on the step, pasted by hand behind the console link);
+    `api_google` — the Workspace API can («И-5c»; dark by decision «В-45», every
+    such row re-labelled `manual` by c4e7a2d9f316);
     `retrieve` — a physical key or a device is taken back, not rotated. Never
     deleted («Ш»): `is_active` switches one off.
     """
@@ -5881,6 +5884,11 @@ class SharedAccess(Base):
     # mailbox's own address, required for that rotation and only name@domain.
     account_address: Mapped[str | None] = mapped_column(String(254), nullable=True)
     last_rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Who changed the password last («И-5f», c4e7a2d9f316): «Пароль змінено» on
+    # the leaver's step or «Відмічено» on the card. NULL before that revision.
+    last_rotated_by_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("workers.id", name="fk_shared_accesses_rotated_by"), nullable=True
+    )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=sa_text("true"), nullable=False
