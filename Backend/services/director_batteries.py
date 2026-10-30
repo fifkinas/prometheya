@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.battery_article import ArticleParts, parse
 from core.battery_colors import color_of
 from core.errors import ValidationError
+from core.printer_registry import printer_for_kind
 from database.models import (
     AdminActionLog,
     BatteryCell,
@@ -47,6 +48,7 @@ from database.models import (
     WorkLog,
 )
 from services import catalog_media_service
+from services.label_render import LabelOverflowError, TitleSetting, plan_label
 
 
 def _battery_dict(
@@ -112,7 +114,55 @@ def _battery_dict(
             else None
         ),
         "color_override": bat.color_override,
+        # «Ж-1f»: the card's own layout for its article, and how many lines the
+        # article takes on the big label with it (None: the label refuses).
+        "label_title_break": bat.label_title_break,
+        "label_title_font": bat.label_title_font,
+        "label_title_lines": _spec_title_lines(bat),
     }
+
+
+def _spec_title_lines(bat: BatteryConfig) -> int | None:
+    """How many lines the article takes on the 58 x 40 spec label, for the list's note.
+
+    Laid out by `plan_label` itself on the roll the kind goes to today, with
+    the card's own setting; None when that label would refuse the name.
+    """
+    try:
+        plan = plan_label(
+            bat.name,
+            [],
+            printer_for_kind("battery_spec"),
+            TitleSetting(bat.label_title_break, bat.label_title_font),
+        )
+    except (LabelOverflowError, KeyError):
+        return None
+    return 2 if plan.title_cont else 1
+
+
+async def _check_title_setting(name: str, data) -> None:
+    """Refuse an article setting the stickers cannot print («Ж-1f»), in their words.
+
+    Asked of the label builders on the rolls the kinds go to today
+    (`printer_service.title_setting_refusal`), so the refusal says the count
+    the print would: «Перший рядок 28 символів, на наклейці 58×40 входить 27».
+    """
+    from services import printer_service
+
+    setting = TitleSetting(data.label_title_break, data.label_title_font)
+    refusal = printer_service.title_setting_refusal(name, setting)
+    if refusal is not None:
+        raise ValidationError(refusal)
+
+
+def _title_note(data) -> str:
+    """The article setting for the journal line."""
+    parts = []
+    if data.label_title_break:
+        parts.append(f"артикул переноситься після {data.label_title_break}-го слова")
+    if data.label_title_font:
+        parts.append(f"шрифт артикула {data.label_title_font}")
+    return ", ".join(parts) if parts else "артикул автоматично"
 
 
 def _card_spec_rows(bat: BatteryConfig):
@@ -450,7 +500,10 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         balancer_length_mm=data.balancer_length_mm,
         weld_strip=data.weld_strip,
         preferred_label_kind=data.preferred_label_kind,
+        label_title_break=data.label_title_break,
+        label_title_font=data.label_title_font,
     )
+    await _check_title_setting(data.name, data)
     # Before the row is added to the session, so a form factor that contradicts
     # the cell is refused with a sentence instead of leaving a half-built card
     # for the request's rollback to clean up.
@@ -470,7 +523,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Створення",
-            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, {_sticker_note(data.preferred_label_kind)})",
+            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
         )
     )
     try:
@@ -529,6 +582,9 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
     bat.balancer_length_mm = data.balancer_length_mm
     bat.weld_strip = data.weld_strip
     bat.preferred_label_kind = data.preferred_label_kind
+    await _check_title_setting(bat.name, data)
+    bat.label_title_break = data.label_title_break
+    bat.label_title_font = data.label_title_font
     # Re-derived even though the name cannot have moved: a card named by hand
     # before its cell existed in the directory becomes structured on its next
     # save, without anybody being told to retype anything. Parts the request
@@ -545,7 +601,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Редагування",
-            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)})",
+            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
         )
     )
     try:
@@ -823,6 +879,13 @@ async def rename_battery_config(
     # A name off the scheme keeps the card's parts: «-01» renamed to
     # «-01 (стрлк)» is still the same pack.
     await _apply_article(bat, new_name, db, keep_stored=True)
+    # «Ж-1f»: a break counts the OLD name's words, so it goes back to
+    # «Автоматично» rather than splitting the new name somewhere nobody chose.
+    # The face is about the whole article and stays.
+    break_note = ""
+    if bat.label_title_break is not None:
+        bat.label_title_break = None
+        break_note = " Перенесення артикула на наклейці скинуто на «Автоматично»."
     db.add(
         BatteryRename(
             battery_id=battery_id,
@@ -836,7 +899,7 @@ async def rename_battery_config(
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Перейменування",
-            description=f"Перейменував батарею «{old_name}» → «{new_name}» (позицій специфікації перенесено: {usage['specs']}). Виробіток за минулі зміни лишається під «{old_name}».",
+            description=f"Перейменував батарею «{old_name}» → «{new_name}» (позицій специфікації перенесено: {usage['specs']}). Виробіток за минулі зміни лишається під «{old_name}».{break_note}",
         )
     )
     try:

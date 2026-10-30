@@ -348,6 +348,11 @@ CONSTRAINT_MESSAGES = {
     "ck_battery_color_groups_name_not_blank": "Назва колірної групи не може бути порожньою",
     "uq_battery_color_groups_name": "Колірна група з такою назвою вже є",
     "ck_battery_configs_color_override": "Свій колір картки задається як #rrggbb",
+    # «Ж-1f»: the card's own layout for its article on the stickers.
+    "ck_battery_configs_label_title_break": "Артикул переноситься на другий рядок після "
+    "1–7-го слова, або оберіть «Автоматично»",
+    "ck_battery_configs_label_title_font": "Дрібніший шрифт артикула — B або C, або оберіть "
+    "«Автоматично»",
     "fk_battery_configs_color_group": (
         "Такої колірної групи вже немає — оновіть сторінку і виберіть групу ще раз"
     ),

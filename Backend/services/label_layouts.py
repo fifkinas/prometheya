@@ -43,7 +43,9 @@ from core.label_layout_registry import active_layout
 from core.plural import plural
 from core.printer_registry import UNIT_QR_KIND, PrinterRecord
 from core.serials import SERIAL_RE
+from services import label_render
 from services.label_render import (
+    AUTO_TITLE,
     DOTS_PER_MM,
     EZPL_CELLS,
     LINE_PITCH,
@@ -58,9 +60,10 @@ from services.label_render import (
     LabelOverflowError,
     QrItem,
     TextItem,
+    TitleSettingError,
     ezpl_field,
+    fit_title,
     qr_matrix,
-    title_lines,
     unit_qr_mode,
 )
 
@@ -70,8 +73,11 @@ EDITABLE_KINDS = (UNIT_QR_KIND, BATTERY_SMALL_KIND, BOX_KIND)
 
 # Font G's cell is a reconstruction (`label_render.EZPL_CELLS`), so a layout in G
 # would be measured against a guess. Until somebody holds a caliper to a printed
-# worker sticker the editor offers D alone; the measurement adds "G" here.
-MEASURED_FONTS = ("D",)
+# worker sticker the editor offers D alone. The list itself lives in
+# `label_render.MEASURED_FONTS` since «Ж-1f» -- the stickers' fit order reads it
+# too -- and is read from there at call time; this name is the editor's view
+# of it at import, kept for the routes that list it.
+MEASURED_FONTS = label_render.MEASURED_FONTS
 KNOWN_FONTS = tuple(EZPL_CELLS)
 
 # A line the person types beside the fields, the owner's
@@ -222,7 +228,7 @@ def clean_items(kind: str, raw: Any) -> list[dict[str, Any]]:
         font = item.get("font", "D")
         if font not in KNOWN_FONTS:
             raise ValidationError(f"Шрифт поля «{spec.caption}» — D або G")
-        if font not in MEASURED_FONTS:
+        if font not in label_render.MEASURED_FONTS:
             raise ValidationError(f"Розмір шрифту {font} ще не виміряно — оберіть D")
         mult = item.get("mult", 1)
         if not _whole(mult) or not 1 <= mult <= MAX_MULTIPLIER:
@@ -494,7 +500,16 @@ def fill_layout(
     line that would leave the roll or land on another element is refused here,
     in a sentence the print form shows. Without it, as before «Ж-1e», the name
     is one line.
+
+    `data["title_setting"]` is the card's own article setting («Ж-1f»), the
+    `label_render.TitleSetting` the builders take; absent is «Автоматично».
+    The title goes through `fit_title` at the room its field has, in the
+    field's face and size, so a layout follows the same order as the code's
+    stickers. A setting that does not fit refuses the job here — except on the
+    unit label, which falls back to the automatic fit and drops the article
+    only when that fails too.
     """
+    setting = data.get("title_setting") or AUTO_TITLE
     values = field_values(kind, data)
     placed: list[LabelItem] = []
     continued: list[TextItem] = []
@@ -523,11 +538,22 @@ def fill_layout(
                 TextItem(item["font"], item["x"], item["y"], item["mult"], text, item["bold"])
             )
             continue
-        cell_w, cell_h = EZPL_CELLS[item["font"]]
+        font = item["font"]
+        cell_w = EZPL_CELLS[font][0]
         lines: tuple[str, ...] = (text,)
         if roll is not None:
-            room = (roll[0] * DOTS_PER_MM - item["x"]) // (cell_w * item["mult"])
-            split = title_lines(text, room)
+            room_dots = roll[0] * DOTS_PER_MM - item["x"]
+            room = room_dots // (cell_w * item["mult"])
+            roll_name = f"{roll[0]}×{roll[1]}"
+            try:
+                fit = fit_title(text, room_dots, setting, roll_name, item["mult"], font)
+            except TitleSettingError:
+                if kind != UNIT_QR_KIND:
+                    raise
+                fit = fit_title(text, room_dots, AUTO_TITLE, roll_name, item["mult"], font)
+            split = fit[1] if fit is not None else None
+            if fit is not None:
+                font = fit[0]
             if split is None and kind == UNIT_QR_KIND:
                 # The unit builder's rule: the serial identifies the pack, the
                 # article is a courtesy, so one that cannot fit is left off.
@@ -539,11 +565,12 @@ def fill_layout(
                     "Скоротіть назву в картці батареї або змініть макет."
                 )
             lines = split
-        args = (item["font"], item["x"], item["y"], item["mult"], lines[0], item["bold"])
+        cell_h = EZPL_CELLS[font][1]
+        args = (font, item["x"], item["y"], item["mult"], lines[0], item["bold"])
         placed.append(TextItem(*args, role="title"))
         if len(lines) > 1:
             cont = TextItem(
-                item["font"],
+                font,
                 item["x"],
                 item["y"] + round(cell_h * item["mult"] * LINE_PITCH),
                 item["mult"],

@@ -85,6 +85,9 @@ class Payload:
         self.weld_strip = kw.get("weld_strip")
         # «Р-19»: which sticker the print tab offers first; None = not chosen.
         self.preferred_label_kind = kw.get("preferred_label_kind")
+        # «Ж-1f»: the card's own layout for its article; None is «Автоматично».
+        self.label_title_break = kw.get("label_title_break")
+        self.label_title_font = kw.get("label_title_font")
         self.label_lines = kw.get("label_lines", [])
 
 

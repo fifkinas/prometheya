@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { devicesApi, type StationCard } from '@/api/devices.api';
 import { productionKeys, staffKeys } from '@/api/queryKeys';
-import { staffApi, type EnrollmentCode, type UnitQrMode } from '@/api/staff.api';
+import { staffApi, type EnrollmentCode, type TestPrintMode } from '@/api/staff.api';
 import { useConfirm, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
@@ -72,7 +72,7 @@ export function usePcActions() {
     // Slow on purpose: the answer is whether a label came out, which a queue
     // receipt does not give.
     const testPrint = useMutation({
-        mutationFn: ({ code, mode }: { code: string; mode: UnitQrMode | undefined }) =>
+        mutationFn: ({ code, mode }: { code: string; mode: TestPrintMode | undefined }) =>
             staffApi.testPrint(code, mode),
         onSuccess: (result, { mode }) => {
             refresh();

@@ -253,4 +253,7 @@ def test_the_report_says_two_lines_for_the_starlink_card():
     report = printer_service.title_fit_report(STARLINK)
     assert [label["lines"] for label in report["labels"]] == [2, 2, 2, 2]
     assert report["labels"][0]["rows"] == 7
-    assert report["labels"][2]["note"] == "Батарея (мала) 65×20: 2 рядки"
+    assert (
+        report["labels"][2]["note"]
+        == "Батарея (мала) 65×20: 2 рядки (після «PRO-6S3P-21700-EVE50E-01»)"
+    )

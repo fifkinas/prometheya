@@ -680,6 +680,13 @@ export type PrinterProbe = z.infer<typeof PrinterProbeSchema>;
  */
 export type UnitQrMode = 'native' | 'bitmap';
 
+/**
+ * Everything «Тестовий друк» can print: the plain pair (undefined), the unit QR
+ * in one mode, or the «лінійка шрифтів» («Ж-1f») — one label of the faces B, C
+ * and D, photographed to measure the narrower two.
+ */
+export type TestPrintMode = UnitQrMode | 'ruler';
+
 export const PrinterCardSchema = z.object({
     code: z.string(),
     label_uk: z.string(),
@@ -1210,9 +1217,11 @@ export const staffApi = {
      * answering «поставлено в чергу», because «did anything come out» is the
      * whole question and a queue receipt does not answer it.
      */
-    testPrint: (code: string, unitQrMode?: UnitQrMode) =>
+    testPrint: (code: string, mode?: TestPrintMode) =>
         api.post<{ status: string; state: PrinterProbe['state']; device: string }>(
-            `/api/v1/admin/printers/${code}/test${unitQrMode ? `?unit_qr_mode=${unitQrMode}` : ''}`,
+            `/api/v1/admin/printers/${code}/test${
+                mode === 'ruler' ? '?ruler=true' : mode ? `?unit_qr_mode=${mode}` : ''
+            }`,
             {},
         ),
 
@@ -1329,6 +1338,9 @@ export const staffApi = {
         traineeNumber?: number;
         role?: PrintRole | 'trainee';
         startFrom?: number;
+        /** «Ж-1f»: the card editor's article setting, read beside `lines`. */
+        titleBreak?: number | null;
+        titleFont?: 'B' | 'C' | null;
     }) =>
         api.postBlob('/api/v1/print/preview', {
             kind: payload.kind,
@@ -1342,5 +1354,7 @@ export const staffApi = {
             trainee_number: payload.traineeNumber ?? null,
             role: payload.role ?? 'solderer',
             start_from: payload.startFrom ?? 1,
+            title_break: payload.titleBreak ?? null,
+            title_font: payload.titleFont ?? null,
         }),
 };

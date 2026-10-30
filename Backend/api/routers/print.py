@@ -143,6 +143,12 @@ class LabelPreviewRequest(BaseModel):
     # it is the only thing that differs from the rest.
     start_from: int = Field(default=1, gt=0, le=100000)
 
+    # «Ж-1f»: the card editor's article setting, drawn before it is saved.
+    # Read only beside `lines` (the draft); a battery id prints what its card
+    # says. A face nobody has measured is refused by the service in words.
+    title_break: int | None = Field(default=None, ge=1, le=7)
+    title_font: Literal["B", "C"] | None = None
+
     @model_validator(mode="after")
     def something_to_draw(self):
         if self.kind == "people":

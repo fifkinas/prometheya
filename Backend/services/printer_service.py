@@ -35,6 +35,7 @@ from core.security import Permission, permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
+    AdminActionLog,
     BatteryCell,
     BatteryConfig,
     BatteryLabelLine,
@@ -51,8 +52,13 @@ from services.foreman_service import (
 )
 from services.label_layouts import BATTERY_SMALL_KIND, BOX_KIND, items_for
 from services.label_render import (
+    AUTO_TITLE,
+    DOTS_PER_MM,
+    EZPL_CELLS,
+    EZPL_FONT,
     FIXED_LABEL_REPAIR,
     QR_INPUT_MODES_TRIED,
+    TITLE_FONTS,
     UNIT_QR_BITMAP,
     UNIT_QR_MODES,
     UNIT_QR_NATIVE,
@@ -60,17 +66,22 @@ from services.label_render import (
     LabelOverflowError,
     LabelRow,
     TextItem,
+    TitleSetting,
+    TitleSettingError,
     assert_items_fit,
+    effective_title,
     ezpl_field,
     ezpl_graphic,
     ezpl_items,
     ezpl_text_label,
+    fit_title,
+    font_measured,
     label_png,
+    narrower_fonts,
     plan_label,
     render_items,
     render_label,
     rows_from_pairs,
-    title_lines,
     unit_qr_items,
 )
 
@@ -411,7 +422,11 @@ def generate_ezpl_command(
 
 
 def battery_small_items(
-    name: str, weight: str | None, date_str: str, unit: str | None = None
+    name: str,
+    weight: str | None,
+    date_str: str,
+    unit: str | None = None,
+    title: TitleSetting = AUTO_TITLE,
 ) -> list[TextItem]:
     """One small battery sticker, as the strings the head is told to burn.
 
@@ -438,29 +453,53 @@ def battery_small_items(
     naming one «Тягова™», and an encoder that raises here takes the whole run
     down inside the print worker. `ezpl_field` on the date for the same reason
     the name gets it — the router's pattern is not the last line of defence.
+
+    The name follows `fit_title`'s order («Ж-1f»): the card's `title` setting,
+    one line of D (every name of up to 30 characters, at the literal positions
+    above), a measured narrower face on one line, the «Ж-1e» split. A setting
+    whose line runs past the room raises `TitleSettingError`.
     """
     full_text = ezpl_field(name)
     weight_value = ezpl_field(weight or "")
     unit_value = ezpl_field(unit or "") or "кг"
     date_line = f"Дата виробництва: {ezpl_field(date_str)}"
 
-    name_lines = title_lines(full_text, SMALL_LABEL_MAX) or (full_text,)
+    font, name_lines = _small_title(full_text, title)
     if len(name_lines) == 2:
         return _two_line_name(
-            name_lines, [f"Вага: {weight_value} {unit_value}"] if weight_value else [], date_line
+            name_lines,
+            [f"Вага: {weight_value} {unit_value}"] if weight_value else [],
+            date_line,
+            font,
         )
     if weight_value:
-        rows = [(20, full_text), (60, f"Вага: {weight_value} {unit_value}"), (100, date_line)]
+        rows = [(20, name_lines[0]), (60, f"Вага: {weight_value} {unit_value}"), (100, date_line)]
     else:
-        rows = [(30, full_text), (85, date_line)]
+        rows = [(30, name_lines[0]), (85, date_line)]
     return [
-        TextItem("D", 40, y, 1, text, role="title" if index == 0 else "")
+        TextItem(font if index == 0 else "D", 40, y, 1, text, role="title" if index == 0 else "")
         for index, (y, text) in enumerate(rows)
     ]
 
 
+# The room a name has on the two 65 x 20 stickers: 30 characters of D from
+# x = 40, the width their GoLabel templates were written for. In dots, so a
+# narrower face's count follows from its own cell («Ж-1f»).
+SMALL_TITLE_ROOM = SMALL_LABEL_MAX * EZPL_CELLS[EZPL_FONT][0]
+SMALL_ROLL = "65×20"
+
+
+def _small_title(text: str, title: TitleSetting) -> tuple[str, tuple[str, ...]]:
+    """The face and lines of a name on the 65 x 20 stickers; past two lines, one long line.
+
+    The long line is what `assert_items_fit` then refuses before the queue, in
+    the sentence it has always used.
+    """
+    return fit_title(text, SMALL_TITLE_ROOM, title, SMALL_ROLL) or (EZPL_FONT, (text,))
+
+
 def _two_line_name(
-    name_lines: tuple[str, ...], middle: list[str], date_line: str
+    name_lines: tuple[str, ...], middle: list[str], date_line: str, font: str = EZPL_FONT
 ) -> list[TextItem]:
     """A 65 x 20 sticker whose name takes two lines («Ж-1e»).
 
@@ -469,7 +508,8 @@ def _two_line_name(
     The two name lines are one title line step apart (30 dots, the step
     `label_render` and a saved layout put a second line at), and the rows
     under them keep the 10-dot air the three-row sticker has; four rows end at
-    130, where the three-row layout's last glyph ends too.
+    130, where the three-row layout's last glyph ends too. A narrower `font`
+    («Ж-1f») takes the same positions: its cell is no taller than D's.
     """
     first, cont = name_lines
     if middle:
@@ -481,22 +521,28 @@ def _two_line_name(
         ]
     else:
         placed = [(20, first, "title"), (50, cont, "title-cont"), (100, date_line, "")]
-    return [TextItem("D", 40, y, 1, text, role=role) for y, text, role in placed]
+    return [TextItem(font if role else "D", 40, y, 1, text, role=role) for y, text, role in placed]
 
 
 def battery_small_label(
-    name: str, weight: str | None, date_str: str, unit: str | None, printer: PrinterRecord
+    name: str,
+    weight: str | None,
+    date_str: str,
+    unit: str | None,
+    printer: PrinterRecord,
+    title: TitleSetting = AUTO_TITLE,
 ) -> list[LabelItem]:
     """The small battery sticker as it prints on this printer's roll.
 
     The layout saved for the roll in «Принтери» → «Макети наклейок» («П-9»),
     or `battery_small_items` when nobody has saved one -- today's bytes.
+    `title` is the card's own article setting («Ж-1f»).
     """
     return items_for(
         BATTERY_SMALL_KIND,
         printer,
-        {"name": name, "weight": weight, "unit": unit, "date": date_str},
-        lambda: battery_small_items(name, weight, date_str, unit),
+        {"name": name, "weight": weight, "unit": unit, "date": date_str, "title_setting": title},
+        lambda: battery_small_items(name, weight, date_str, unit, title),
     )
 
 
@@ -507,13 +553,14 @@ def generate_battery_ezpl_command(
     amount: int,
     printer: PrinterRecord | None = None,
     unit: str | None = None,
+    title: TitleSetting = AUTO_TITLE,
 ) -> bytes:
     # All three come from the battery card. They used to be a format string —
     # `PRO-{тип}-21700-EVE50E-01` — and a two-branch if/elif that knew «6s3p»
     # and «3s9p» and printed «Вага: --- кг» for every battery the plant added
     # afterwards. The unit joined them on 04.09.2026, after a month of «кг кг».
     printer = printer or printer_for_kind("battery_small")
-    items = battery_small_label(name, weight, date_str, unit, printer)
+    items = battery_small_label(name, weight, date_str, unit, printer, title)
     return ezpl_items([items] * amount, printer, extra="^I8\r\n")
 
 
@@ -1158,9 +1205,13 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
     """
     row = (
         await db.execute(
-            select(BatteryConfig.name, BatteryConfig.weight, BatteryConfig.weight_unit).where(
-                BatteryConfig.id == request.battery_id
-            )
+            select(
+                BatteryConfig.name,
+                BatteryConfig.weight,
+                BatteryConfig.weight_unit,
+                BatteryConfig.label_title_break,
+                BatteryConfig.label_title_font,
+            ).where(BatteryConfig.id == request.battery_id)
         )
     ).first()
     if row is None:
@@ -1168,6 +1219,7 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
     name: str = row[0]
     weight: str | None = row[1]
     weight_unit: str | None = row[2]
+    title = TitleSetting(row[3], row[4])
 
     # Before the queue, not inside the drain task («Р-3»). The layout is fixed
     # for a 65 x 20 roll and nothing in it reads the printer's width, so a kind
@@ -1177,7 +1229,7 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
     printer = printer_for_kind("battery_small")
     try:
         assert_items_fit(
-            battery_small_label(name, weight, request.date_str, weight_unit, printer),
+            battery_small_label(name, weight, request.date_str, weight_unit, printer, title),
             printer,
             FIXED_LABEL_REPAIR,
         )
@@ -1190,6 +1242,7 @@ async def submit_battery_print_job(db: AsyncSession, request, current_user: Work
             "battery_name": name,
             "battery_weight": weight,
             "battery_weight_unit": weight_unit,
+            "title_setting": title,
             "date_str": request.date_str,
             "amount": request.amount,
         }
@@ -1276,6 +1329,7 @@ async def _run_one_job(job: dict) -> None:
             job.get("amount", 1),
             printer,
             job.get("battery_weight_unit"),
+            job.get("title_setting") or AUTO_TITLE,
         )
         await _attempt_print(ezpl_bytes, printer, websocket, title, job.get("run_id"))
         await _notify(websocket, {"type": "print_success", "message": "Готово: Батареї"})
@@ -1398,6 +1452,8 @@ class BatteryLabelCard:
     # here — the print route has always taken them straight off the row.
     weight: str | None = None
     weight_unit: str | None = None
+    # «Ж-1f»: the card's own layout for its article on every sticker.
+    title: TitleSetting = AUTO_TITLE
 
 
 async def list_printable_batteries(db: AsyncSession) -> list[dict]:
@@ -1499,12 +1555,14 @@ async def load_battery_card(
                 BatteryConfig.units_per_box,
                 BatteryConfig.weight,
                 BatteryConfig.weight_unit,
+                BatteryConfig.label_title_break,
+                BatteryConfig.label_title_font,
             ).where(BatteryConfig.id == battery_id)
         )
     ).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Батарею не знайдено")
-    name, units_per_box, weight, weight_unit = row
+    name, units_per_box, weight, weight_unit, title_break, title_font = row
 
     lines = (
         await db.execute(
@@ -1524,6 +1582,7 @@ async def load_battery_card(
         rows=rows_from_pairs(pairs),
         weight=weight,
         weight_unit=weight_unit,
+        title=TitleSetting(title_break, title_font),
     )
 
 
@@ -1538,7 +1597,9 @@ def default_production_month() -> str:
     return f"{today.month:02d}.{today.year}"
 
 
-def box_items(name: str, units: int, date_str: str) -> list[TextItem]:
+def box_items(
+    name: str, units: int, date_str: str, title: TitleSetting = AUTO_TITLE
+) -> list[TextItem]:
     """One box label, as the three strings the head is told to burn.
 
     Deliberately the twin of `battery_small_items` above: same font, same size,
@@ -1566,27 +1627,33 @@ def box_items(name: str, units: int, date_str: str) -> list[TextItem]:
     """
     full_text = ezpl_field(name)
     date_line = f"Дата виробництва: {ezpl_field(date_str)}"
-    name_lines = title_lines(full_text, SMALL_LABEL_MAX) or (full_text,)
+    font, name_lines = _small_title(full_text, title)
     if len(name_lines) == 2:
-        return _two_line_name(name_lines, [f"Кількість: {units}"], date_line)
+        return _two_line_name(name_lines, [f"Кількість: {units}"], date_line, font)
     rows = [
-        (20, full_text),
+        (20, name_lines[0]),
         (60, f"Кількість: {units}"),
         (100, date_line),
     ]
     return [
-        TextItem("D", 40, y, 1, text, role="title" if index == 0 else "")
+        TextItem(font if index == 0 else "D", 40, y, 1, text, role="title" if index == 0 else "")
         for index, (y, text) in enumerate(rows)
     ]
 
 
-def box_label(name: str, units: int, date_str: str, printer: PrinterRecord) -> list[LabelItem]:
+def box_label(
+    name: str,
+    units: int,
+    date_str: str,
+    printer: PrinterRecord,
+    title: TitleSetting = AUTO_TITLE,
+) -> list[LabelItem]:
     """The box label as it prints on this printer's roll: the saved layout («П-9») or `box_items`."""
     return items_for(
         BOX_KIND,
         printer,
-        {"name": name, "units": units, "date": date_str},
-        lambda: box_items(name, units, date_str),
+        {"name": name, "units": units, "date": date_str, "title_setting": title},
+        lambda: box_items(name, units, date_str, title),
     )
 
 
@@ -1612,28 +1679,40 @@ def _title_lines_in(items: Sequence[LabelItem]) -> int:
     return sum(1 for item in items if isinstance(item, TextItem) and item.role)
 
 
-def _spec_rows_fit(name: str, printer: PrinterRecord) -> int:
+def _title_shape(items: Sequence[LabelItem]) -> tuple[str, tuple[str, ...]]:
+    """The face and the lines the name was set in on a built label."""
+    titles = [item for item in items if isinstance(item, TextItem) and item.role]
+    font = titles[0].font if titles else EZPL_FONT
+    return font, tuple(item.text for item in titles)
+
+
+def _spec_rows_fit(name: str, printer: PrinterRecord, title: TitleSetting = AUTO_TITLE) -> int:
     """How many characteristic rows fit under this name on the spec roll."""
     fits = 0
     for count in range(1, _PROBE_ROWS_MAX + 1):
         try:
-            plan_label(name, [_PROBE_ROW] * count, printer)
+            plan_label(name, [_PROBE_ROW] * count, printer, title)
         except LabelOverflowError:
             break
         fits = count
     return fits
 
 
-def title_fit_report(name: str) -> dict:
-    """How this name prints on each of the four stickers, computed by the builders themselves.
+def _shape_note(name: str, font: str, lines: tuple[str, ...]) -> str:
+    """«1 рядок», «2 рядки (після «…»)», «1 рядок, шрифт C» — how the name lies."""
+    if len(lines) <= 1:
+        note = "1 рядок"
+    elif f"{lines[0]} {lines[1]}" == name and lines[0].split():
+        note = f"2 рядки (після «{lines[0].split()[-1]}»)"
+    else:
+        note = "2 рядки"
+    if font != EZPL_FONT:
+        note += f", шрифт {font}"
+    return note
 
-    Every note is the label actually being laid out for the roll in the
-    machine its kind goes to today — the saved layout where there is one — so
-    the card editor never shows a count of its own that the print could
-    contradict. «1 рядок» is the label as it always was; «2 рядки» is the
-    «Ж-1e» second line; anything else is the sentence the print would refuse
-    with, said before anybody saves.
-    """
+
+def _title_fit_labels(name: str, title: TitleSetting) -> list[dict[str, object]]:
+    """Every sticker the name lands on, laid out by its own builder with this setting."""
     labels: list[dict[str, object]] = []
     for kind, caption in TITLE_FIT_KINDS:
         printer = printer_for_kind(kind)
@@ -1641,21 +1720,26 @@ def title_fit_report(name: str) -> dict:
         rows: int | None = None
         try:
             if kind == "battery_spec":
-                plan = plan_label(name, [], printer)
-                lines = 2 if plan.title_cont else 1
-                rows = _spec_rows_fit(name, printer)
+                plan = plan_label(name, [], printer, title)
+                font = plan.title_font
+                lines: tuple[str, ...] = (
+                    (plan.title, plan.title_cont) if plan.title_cont else (plan.title,)
+                )
+                rows = _spec_rows_fit(name, printer, title)
             elif kind == UNIT_QR_KIND:
-                lines = _title_lines_in(
-                    unit_qr_items("0000000000", name, "00.00.0000", printer, UNIT_QR_NATIVE)
+                font, lines = _title_shape(
+                    unit_qr_label(
+                        "0000000000", name, "00.00.0000", printer, UNIT_QR_NATIVE, None, title
+                    )
                 )
             elif kind == BATTERY_SMALL_KIND:
-                items = battery_small_label(name, "1,95", "08.2026", "кг", printer)
+                items = battery_small_label(name, "1,95", "08.2026", "кг", printer, title)
                 assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
-                lines = _title_lines_in(items)
+                font, lines = _title_shape(items)
             else:
-                items = box_label(name, 9, "08.2026", printer)
+                items = box_label(name, 9, "08.2026", printer, title)
                 assert_items_fit(items, printer, FIXED_LABEL_REPAIR)
-                lines = _title_lines_in(items)
+                font, lines = _title_shape(items)
         except LabelOverflowError as exc:
             labels.append(
                 {
@@ -1664,14 +1748,16 @@ def title_fit_report(name: str) -> dict:
                     "roll": roll,
                     "lines": None,
                     "rows": None,
+                    "font": None,
+                    "by_setting": isinstance(exc, TitleSettingError),
                     "note": str(exc),
                 }
             )
             continue
-        if lines == 0:
+        if not lines:
             note = f"{caption} {roll}: артикул не друкується — на цьому рулоні йому немає місця"
         else:
-            note = f"{caption} {roll}: {'1 рядок' if lines == 1 else '2 рядки'}"
+            note = f"{caption} {roll}: {_shape_note(name, font, lines)}"
             if rows is not None:
                 note += f", рядків характеристик уміщається {rows}"
         labels.append(
@@ -1679,16 +1765,102 @@ def title_fit_report(name: str) -> dict:
                 "kind": kind,
                 "caption": caption,
                 "roll": roll,
-                "lines": lines,
+                "lines": len(lines),
                 "rows": rows,
+                "font": font,
+                "by_setting": False,
                 "note": note,
             }
         )
-    return {"chars": len(name), "labels": labels}
+    return labels
+
+
+def title_fit_report(name: str, title: TitleSetting = AUTO_TITLE) -> dict:
+    """How this name prints on each of the four stickers, computed by the builders themselves.
+
+    Every note is the label actually being laid out for the roll in the
+    machine its kind goes to today — the saved layout where there is one — so
+    the card editor never shows a count of its own that the print could
+    contradict. «1 рядок» is the label as it always was;
+    «2 рядки (після «…»)» is the «Ж-1e» second line, naming the word it breaks
+    after; «1 рядок, шрифт C» a measured narrower face («Ж-1f»); anything else
+    is the sentence the print would refuse with, said before anybody saves.
+
+    `title` is the card's setting as the editor holds it. The answer carries
+    the setting as it applies to this name (`setting`: a break past the last
+    word, or a face nobody measured, reads as automatic), whether the
+    AUTOMATIC layout splits the name on any sticker (`auto_split`, the editor's
+    amber note), and which narrower faces are measured (`measured_fonts`,
+    empty until a «лінійка шрифтів» is read).
+    """
+    labels = _title_fit_labels(name, title)
+    applied = effective_title(name, title)
+    auto_labels = labels if applied == AUTO_TITLE else _title_fit_labels(name, AUTO_TITLE)
+    return {
+        "chars": len(name),
+        "labels": labels,
+        "setting": {"break": applied.break_after, "font": applied.font},
+        "auto_split": any(label["lines"] == 2 for label in auto_labels),
+        "measured_fonts": measured_title_fonts(),
+    }
+
+
+def measured_title_fonts() -> list[str]:
+    """The faces a card may choose for its article today, widest first («Ж-1f»)."""
+    return [font for font in narrower_fonts() if font in TITLE_FONTS]
+
+
+# What the card's save and the preview say about a face nobody has measured.
+FONT_UNMEASURED = (
+    "Шрифт {font} ще не виміряно на принтері — надрукуйте «лінійку шрифтів» на принтері етикеток"
+)
+
+
+def font_refusal(font: str | None) -> str | None:
+    """The refusal for a face the card may not choose yet, or None."""
+    if font is None or font_measured(font):
+        return None
+    return FONT_UNMEASURED.format(font=font)
+
+
+def title_setting_refusal(name: str, title: TitleSetting) -> str | None:
+    """Why the card's save refuses this article setting, or None («Ж-1f»).
+
+    Two refusals. A face nobody has measured. And a line the setting puts past
+    the room of a sticker that refuses rather than drops — the spec label and
+    the two 65 x 20 stickers, laid out by their own builders on the roll each
+    kind goes to today; the unit label falls back on its own and is not asked.
+    Anything else these builders would refuse — a name too long even for the
+    automatic layout, a kind pointed at a narrow roll — is not the setting's
+    doing, and the print says it as it always has.
+    """
+    refusal = font_refusal(title.font)
+    if refusal is not None:
+        return refusal
+    if effective_title(name, title) == AUTO_TITLE:
+        return None
+    for kind in ("battery_spec", BATTERY_SMALL_KIND, BOX_KIND):
+        printer = printer_for_kind(kind)
+        try:
+            if kind == "battery_spec":
+                plan_label(name, [], printer, title)
+            elif kind == BATTERY_SMALL_KIND:
+                battery_small_label(name, "1,95", "08.2026", "кг", printer, title)
+            else:
+                box_label(name, 9, "08.2026", printer, title)
+        except TitleSettingError as exc:
+            return str(exc)
+        except LabelOverflowError:
+            continue
+    return None
 
 
 def _build_label_job(
-    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int
+    title: str,
+    rows: list[LabelRow],
+    printer: PrinterRecord,
+    copies: int,
+    setting: TitleSetting = AUTO_TITLE,
 ) -> bytes:
     """Spell one label as printer commands and repeat it. Runs in a thread.
 
@@ -1698,14 +1870,18 @@ def _build_label_job(
     same afternoon — see the `label_render` docstring for why blank rules out
     a polarity mistake and points at the command itself.
     """
-    return ezpl_text_label(title, rows, printer, copies)
+    return ezpl_text_label(title, rows, printer, copies, setting)
 
 
 async def _render_job(
-    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int
+    title: str,
+    rows: list[LabelRow],
+    printer: PrinterRecord,
+    copies: int,
+    setting: TitleSetting = AUTO_TITLE,
 ) -> bytes:
     try:
-        return await asyncio.to_thread(_build_label_job, title, rows, printer, copies)
+        return await asyncio.to_thread(_build_label_job, title, rows, printer, copies, setting)
     except LabelOverflowError as exc:
         # The message is already Ukrainian and already addressed to the person
         # at the print form, who is the only one who can act on it.
@@ -1719,14 +1895,15 @@ def unit_qr_label(
     printer: PrinterRecord,
     mode: str | None = None,
     input_mode: str | None = None,
+    title: TitleSetting = AUTO_TITLE,
 ) -> list[LabelItem]:
     """One unit label as it prints on this printer's roll: the saved layout («П-9»)
     or `unit_qr_items`, the three tiers the roll decides between."""
     return items_for(
         UNIT_QR_KIND,
         printer,
-        {"serial": serial, "article": article, "date": date_text},
-        lambda: unit_qr_items(serial, article, date_text, printer, mode, input_mode),
+        {"serial": serial, "article": article, "date": date_text, "title_setting": title},
+        lambda: unit_qr_items(serial, article, date_text, printer, mode, input_mode, title),
         mode,
         input_mode,
     )
@@ -1738,6 +1915,7 @@ def build_unit_qr_job(
     date_text: str,
     printer: PrinterRecord,
     mode: str | None = None,
+    title: TitleSetting = AUTO_TITLE,
 ) -> bytes:
     """One unit label as a complete job. Runs in a thread.
 
@@ -1751,7 +1929,9 @@ def build_unit_qr_job(
     The older kinds keep theirs — see `ezpl_items`.
     """
     return ezpl_items(
-        [unit_qr_label(serial, article, date_text, printer, mode)], printer, trailer=False
+        [unit_qr_label(serial, article, date_text, printer, mode, None, title)],
+        printer,
+        trailer=False,
     )
 
 
@@ -1761,10 +1941,13 @@ async def render_unit_qr_job(
     date_text: str,
     printer: PrinterRecord,
     mode: str | None = None,
+    title: TitleSetting = AUTO_TITLE,
 ) -> bytes:
     """`_render_job` for the unit label: off the event loop, an overflow as a 422."""
     try:
-        return await asyncio.to_thread(build_unit_qr_job, serial, article, date_text, printer, mode)
+        return await asyncio.to_thread(
+            build_unit_qr_job, serial, article, date_text, printer, mode, title
+        )
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1779,7 +1962,7 @@ async def submit_battery_spec_print_job(db: AsyncSession, request, current_user:
         )
 
     printer = printer_for_kind("battery_spec")
-    ezpl_bytes = await _render_job(card.name, card.rows, printer, request.amount)
+    ezpl_bytes = await _render_job(card.name, card.rows, printer, request.amount, card.title)
     await print_queue.put({"label_kind": "battery_spec", "ezpl": ezpl_bytes, "title": card.name})
 
     logger.info(
@@ -1809,7 +1992,9 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
     # them and no run is queued if the next would overflow («Р-3»).
     try:
         assert_items_fit(
-            box_label(card.name, runs[0].units, date_text, printer), printer, FIXED_LABEL_REPAIR
+            box_label(card.name, runs[0].units, date_text, printer, card.title),
+            printer,
+            FIXED_LABEL_REPAIR,
         )
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1818,7 +2003,7 @@ async def submit_box_print_job(db: AsyncSession, request, current_user: Worker) 
         # overflow — the job is built here rather than through `_render_job`,
         # which exists to turn a `LabelOverflowError` into a 422 the big label
         # can raise and this one cannot.
-        items = box_label(card.name, run.units, date_text, printer)
+        items = box_label(card.name, run.units, date_text, printer, card.title)
         ezpl_bytes = ezpl_items([items] * run.labels, printer)
         await print_queue.put({"label_kind": "box", "ezpl": ezpl_bytes, "title": card.name})
 
@@ -1887,38 +2072,61 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
         items = worker_label_items(final_text, specific_x, max(request.start_from, 1))
         return await _preview_png(items, printer_for_kind("people"))
 
+    # «Ж-1f»: a face nobody has measured is refused before anything is drawn —
+    # the picture would be laid out by a cell this code does not know.
+    refusal = font_refusal(getattr(request, "title_font", None))
+    if refusal is not None:
+        raise HTTPException(status_code=422, detail=refusal)
+
     if request.kind == "battery_small":
         if request.battery_id is None:
             raise HTTPException(status_code=422, detail="Оберіть батарею")
         card = await load_battery_card(db, request.battery_id)
         small_printer = printer_for_kind("battery_small")
-        sticker = battery_small_label(
-            card.name,
-            card.weight,
-            request.date_str or default_production_month(),
-            card.weight_unit,
-            small_printer,
-        )
+        try:
+            sticker = battery_small_label(
+                card.name,
+                card.weight,
+                request.date_str or default_production_month(),
+                card.weight_unit,
+                small_printer,
+                card.title,
+            )
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return await _fixed_preview(sticker, small_printer)
 
     if request.lines is not None:
         title = (request.title or "").strip()
         card_rows = rows_from_pairs([(line.label, line.value) for line in request.lines])
         per_box = request.units_per_box
+        # The card editor's draft carries the setting on screen, so a chip
+        # pressed is a picture redrawn before anybody saves.
+        setting = TitleSetting(
+            getattr(request, "title_break", None), getattr(request, "title_font", None)
+        )
     else:
         card = await load_battery_card(db, request.battery_id, request.include_positions)
         title = card.name
         card_rows = card.rows
         per_box = request.units_per_box or card.units_per_box
+        setting = card.title
 
     if not title:
         raise HTTPException(status_code=422, detail="Вкажіть назву батареї")
 
     if request.kind == "box":
         box_printer = printer_for_kind("box")
-        box = box_label(
-            title, per_box or 1, request.date_str or default_production_month(), box_printer
-        )
+        try:
+            box = box_label(
+                title,
+                per_box or 1,
+                request.date_str or default_production_month(),
+                box_printer,
+                setting,
+            )
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return await _fixed_preview(box, box_printer)
 
     rows = card_rows
@@ -1929,7 +2137,7 @@ async def render_label_preview(db: AsyncSession, request) -> bytes:
     # a name before it has values. The old 422 made the screen whose only job
     # is showing what will print show «тут ничего не рисуется» instead.
     try:
-        image = await asyncio.to_thread(render_label, title, rows, printer)
+        image = await asyncio.to_thread(render_label, title, rows, printer, setting)
     except LabelOverflowError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await asyncio.to_thread(label_png, image, 3)
@@ -1988,6 +2196,76 @@ def _build_test_print(printer: PrinterRecord, device_row: LabelRow) -> bytes:
     spelled = ezpl_text_label(*_test_layout(printer, device_row, TEST_TEXT_MARK), printer)
     drawn = render_label(*_test_layout(printer, device_row, TEST_GRAPHIC_MARK), printer)
     return spelled + ezpl_graphic(drawn, printer)
+
+
+# «Лінійка шрифтів» («Ж-1f», 30.10.2026). The owner wants a long article on
+# one line, and the only faces narrower than D on these heads are the internal
+# B and C, whose cells nobody here has measured -- and this module does not lay
+# text out by a number it guessed (see `EZPL_CELLS`).
+RULER_DIGITS = "0123456789" * 4
+RULER_CYRILLIC = "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЬЮЯ"
+RULER_FONTS = ("B", "C", "D")
+# The rolls the battery stickers print on; a ruler is a question about them.
+RULER_ROLLS = ((58, 40), (65, 20))
+RULER_X = 16
+# One D cell of height and two dots of air: the tightest a row is set. The
+# other two faces are not known to be taller than D -- if one is, the photo
+# shows its rows touching, which is itself the measurement.
+RULER_ROW_MIN = 26
+RULER_ROW_MAX = 48
+
+
+def ruler_items(printer: PrinterRecord) -> list[TextItem]:
+    """The «лінійка шрифтів» test label: what the narrower faces measure on this head.
+
+    For each of B, C and D at multiplier 1: a row of forty digits from x = 16
+    and a row of the Ukrainian capitals, the pair's letter printed in D at
+    x = 0 in front of the digits (D is sixteen dots wide, so the letter ends
+    where the digits start). Forty digits are wider than either roll even in a
+    face half as wide as D, so every row runs off the right edge: the count
+    of whole digits left on the paper, and the millimetres ten of them span,
+    are the cell's width; a caliper on one digit is its height. The capitals
+    show whether the face carries Cyrillic in cp1251 at all.
+
+    Laid out to the roll's height, from 1 mm down, the rows spread evenly up
+    to 48 dots apart: six rows on 58 x 40 (48 dots apart), and on 65 x 20 the
+    six rows would be 24 dots apart — tighter than D's own cell — so the
+    Cyrillic row of B is dropped there and five rows go 28 apart. B is the
+    narrowest face and the least likely to be chosen; its digits still print.
+
+    The reading becomes TWO lines in `services/label_render.py`:
+    `EZPL_CELLS["C"] = (width, height)` and `"C"` added to `MEASURED_FONTS`.
+    From then on the card's «Дрібніший шрифт» is enabled and the fit order
+    tries C on one line before splitting.
+    """
+    height = printer.height_mm * DOTS_PER_MM
+    top = DOTS_PER_MM
+    rows: list[tuple[str, str]] = []
+    for font in RULER_FONTS:
+        rows.append((font, RULER_DIGITS))
+        rows.append((font, RULER_CYRILLIC))
+    step = (height - 2 * top) // len(rows)
+    if step < RULER_ROW_MIN:
+        rows.remove(("B", RULER_CYRILLIC))
+        step = (height - 2 * top) // len(rows)
+    if step < RULER_ROW_MIN:
+        raise LabelOverflowError(
+            "Наклейка занадто низька для лінійки шрифтів. Перевірте розміри в картці принтера."
+        )
+    step = min(step, RULER_ROW_MAX)
+    items: list[TextItem] = []
+    y = top
+    for font, text in rows:
+        if text == RULER_DIGITS:
+            items.append(TextItem(EZPL_FONT, 0, y, 1, font))
+        items.append(TextItem(font, RULER_X, y, 1, text))
+        y += step
+    return items
+
+
+def _build_ruler_print(printer: PrinterRecord) -> bytes:
+    """The ruler as one job: one label, then the trailer every job of the older kinds ends with."""
+    return ezpl_items([ruler_items(printer)], printer)
 
 
 def _build_unit_qr_test_print(printer: PrinterRecord, mode: str, date_text: str) -> bytes:
@@ -2145,7 +2423,11 @@ async def print_and_wait(
 
 
 async def queue_test_print(
-    db: AsyncSession, printer_code: str, unit_qr_mode: str | None = None
+    db: AsyncSession,
+    printer_code: str,
+    unit_qr_mode: str | None = None,
+    ruler: bool = False,
+    actor: Worker | None = None,
 ) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
 
@@ -2165,7 +2447,14 @@ async def queue_test_print(
     per mode on the printer day, nothing written to the database; which label
     comes off the roll readable, and scans, is the verdict docs/printing.md
     records.
+
+    `ruler` («Ж-1f», 30.10.2026) prints the «лінійка шрифтів» instead
+    (`ruler_items`): one label, on the two battery rolls only, journalled under
+    «Принтери» with who pressed it, because its photograph becomes two numbers
+    in the code and the journal is where «which machine, when» is read.
     """
+    if ruler and unit_qr_mode is not None:
+        raise HTTPException(status_code=422, detail="Оберіть один тест: лінійку шрифтів або QR")
     if unit_qr_mode is not None and unit_qr_mode not in UNIT_QR_MODES:
         # The route types the parameter, so reaching this is a caller bug.
         raise ValueError(f"unknown unit QR mode: {unit_qr_mode!r}")
@@ -2173,6 +2462,15 @@ async def queue_test_print(
         printer = printer_for(printer_code)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Такого принтера немає") from exc
+
+    if ruler and (printer.width_mm, printer.height_mm) not in RULER_ROLLS:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Лінійка шрифтів друкується на рулонах 58 × 40 і 65 × 20, а в картці "
+                f"«{printer.label_uk}» — {printer.width_mm} × {printer.height_mm}"
+            ),
+        )
 
     probe = await refuse_unless_ready(db, printer)
 
@@ -2190,7 +2488,13 @@ async def queue_test_print(
     # still be told apart after the fact.
     device_row = LabelRow("Пристрій", probe["device"])
     title = f"Тест: {printer.label_uk}"
-    if unit_qr_mode is not None:
+    if ruler:
+        try:
+            ezpl_bytes = await asyncio.to_thread(_build_ruler_print, printer)
+        except LabelOverflowError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        title = f"Лінійка шрифтів: {printer.label_uk}"
+    elif unit_qr_mode is not None:
         # Addressed by `printer_code` like the pair below, not by the unit_qr
         # kind: the printer day asks what THIS machine does with a QR, which
         # includes the batteries machine the kind does not point at yet.
@@ -2208,6 +2512,19 @@ async def queue_test_print(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     await print_and_wait(printer, ezpl_bytes, title, "test", probe)
+
+    if ruler and actor is not None:
+        db.add(
+            AdminActionLog(
+                admin_name=actor.full_name,
+                action_type="Принтери",
+                description=(
+                    f"Надрукував лінійку шрифтів на «{printer.label_uk}» "
+                    f"({printer.width_mm} × {printer.height_mm} мм, {probe['device']})"
+                ),
+            )
+        )
+        await db.commit()
 
     logger.info(f"[ДРУК] Тестова наклейка «{printer.label_uk}» -> {probe['device']}")
     return {"state": probe["state"], "device": probe["device"]}

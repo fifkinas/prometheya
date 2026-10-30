@@ -9,7 +9,7 @@ import {
     type PrinterCreatePayload,
     type PrinterProbe,
     type PrinterUpdatePayload,
-    type UnitQrMode,
+    type TestPrintMode,
 } from '@/api/staff.api';
 import {
     Badge,
@@ -244,7 +244,7 @@ export default function PrintersTab() {
     // reporting the queue, because «Готово» that means «queued» is exactly the
     // answer that made three dead printers look healthy.
     const testMutation = useMutation({
-        mutationFn: ({ code, mode }: { code: string; mode: UnitQrMode | undefined }) =>
+        mutationFn: ({ code, mode }: { code: string; mode: TestPrintMode | undefined }) =>
             staffApi.testPrint(code, mode),
         onSuccess: (res, { mode }) => {
             void refresh();
@@ -729,6 +729,7 @@ export default function PrintersTab() {
                         {editing && (
                             <TestPrintControl
                                 variant="outline"
+                                roll={editing}
                                 testing={testMutation.isPending}
                                 onTest={(mode) => testMutation.mutate({ code: editing.code, mode })}
                             />

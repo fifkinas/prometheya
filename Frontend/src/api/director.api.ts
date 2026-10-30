@@ -189,6 +189,13 @@ export const BatteryLabelLineSchema = z.object({
 });
 export type BatteryLabelLine = z.infer<typeof BatteryLabelLineSchema>;
 
+/**
+ * A narrower internal face the card may print its article in («Ж-1f»). Mirrors
+ * `label_render.TITLE_FONTS` and `ck_battery_configs_label_title_font`.
+ */
+export const TitleFontSchema = z.enum(['B', 'C']);
+export type TitleFont = z.infer<typeof TitleFontSchema>;
+
 export const BatteryConfigSchema = z.object({
     id: z.number(),
     name: z.string(),
@@ -268,6 +275,12 @@ export const BatteryConfigSchema = z.object({
     color: BatteryColorSchema.nullable().optional(),
     color_group: z.object({ id: z.number(), name: z.string() }).nullable().optional(),
     color_override: z.string().nullable().optional(),
+    // «Ж-1f»: the card's own layout for its article on the stickers, and how
+    // many lines the article takes on the big label with it (null: the label
+    // refuses the name). Optional: a card cached before the columns.
+    label_title_break: z.number().nullable().optional(),
+    label_title_font: TitleFontSchema.nullable().optional(),
+    label_title_lines: z.number().nullable().optional(),
 });
 export type BatteryConfig = z.infer<typeof BatteryConfigSchema>;
 
@@ -415,12 +428,32 @@ export const TitleFitLabelSchema = z.object({
     caption: z.string(),
     lines: z.number().nullable(),
     note: z.string(),
+    // «Ж-1f»: the face the article prints in on this sticker, and whether the
+    // card's own setting laid it out (false: the automatic order did).
+    font: z.string().optional(),
+    by_setting: z.boolean().optional(),
 });
+/** The card's own layout for its article: both null is «Автоматично». */
+export interface TitleSettingDraft {
+    /** How many words print on the first line; 1..7. */
+    break: number | null;
+    font: TitleFont | null;
+}
+
 export const TitleFitSchema = z.object({
     chars: z.number(),
     by_scheme: z.boolean(),
     problem: z.string().nullable(),
     labels: z.array(TitleFitLabelSchema),
+    // «Ж-1f». The setting as it applies to this name (a break past the last
+    // word reads as automatic), whether the AUTOMATIC layout splits the name
+    // on any sticker, and the faces measured on the plant's heads. Optional:
+    // an empty name is answered without them.
+    setting: z
+        .object({ break: z.number().nullable(), font: TitleFontSchema.nullable() })
+        .optional(),
+    auto_split: z.boolean().optional(),
+    measured_fonts: z.array(z.string()).optional(),
 });
 export type TitleFit = z.infer<typeof TitleFitSchema>;
 
@@ -1070,6 +1103,9 @@ export interface BatteryConfigPayload {
     weld_strip: string | null;
     // «Р-19»: which sticker the print tab offers first; null = «не задано».
     preferred_label_kind: BatteryLabelKind | null;
+    // «Ж-1f»: the article on the stickers; both null is «Автоматично».
+    label_title_break: number | null;
+    label_title_font: TitleFont | null;
     // The whole list every time: the server replaces it wholesale, so a line
     // left out here is a line deleted.
     label_lines: BatteryLabelLine[];
@@ -2019,10 +2055,17 @@ export const directorApi = {
      * per-card answer, fetched when a modal opens.
      */
     /** «Ж-1e»: the notes under the article field — how this name prints. */
-    getBatteryTitleFit: async (name: string): Promise<TitleFit> => {
+    getBatteryTitleFit: async (
+        name: string,
+        setting: TitleSettingDraft = { break: null, font: null },
+    ): Promise<TitleFit> => {
+        // «Ж-1f»: the card's setting as the editor holds it, unsaved.
+        const params: Record<string, string | number> = { name };
+        if (setting.break !== null) params.break = setting.break;
+        if (setting.font !== null) params.font = setting.font;
         const res = await api.get<{ status: string; data: unknown }>(
             '/api/v1/director/batteries/title-fit',
-            { params: { name } },
+            { params },
         );
         return validate(TitleFitSchema, res.data, 'director/battery-title-fit');
     },

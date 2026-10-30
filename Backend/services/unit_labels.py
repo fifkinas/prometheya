@@ -52,6 +52,7 @@ from core.logger import logger
 from core.printer_registry import UNIT_QR_KIND, PrinterRecord, printer_for_kind
 from database.models import BatteryConfig
 from services import printer_service
+from services.label_render import TitleSetting
 from services.print_agent_service import (
     abort_run,
     agent_and_state,
@@ -256,7 +257,13 @@ async def queue_unit_labels(
 
     date_text = f"{made_on:%d.%m.%Y}"
     jobs = [
-        await printer_service.render_unit_qr_job(serial, battery.name, date_text, printer)
+        await printer_service.render_unit_qr_job(
+            serial,
+            battery.name,
+            date_text,
+            printer,
+            title=TitleSetting(battery.label_title_break, battery.label_title_font),
+        )
         for serial in serials
     ]
 

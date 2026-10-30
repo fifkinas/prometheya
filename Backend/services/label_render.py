@@ -108,6 +108,26 @@ EZPL_CELLS: dict[str, tuple[int, int]] = {
     "G": (38, 57),
 }
 
+# The faces whose cell is a measurement off a printed label rather than a
+# reconstruction, and so the only ones anything here may lay out or refuse by.
+# `D` alone today: `G` is the reconstruction above, and `B` / `C` -- the head's
+# narrower internal faces, the «Ж-1f» candidates for a long article on one
+# line -- have never been printed here at all. The «лінійка шрифтів» test
+# label (`printer_service.ruler_items`) is how they get measured; the reading
+# lands as two lines: the cell in `EZPL_CELLS`, the letter here. Read at call
+# time everywhere (never bound by `from … import`), so that a test can
+# monkeypatch a measurement in.
+MEASURED_FONTS: tuple[str, ...] = ("D",)
+
+# «Ж-1f» (the owner, 30.10.2026): the narrower faces a battery card may ask its
+# article to print in, the schema's `ck_battery_configs_label_title_font`.
+TITLE_FONTS = ("B", "C")
+
+# The highest «перенести після N-го слова» a card can store,
+# `ck_battery_configs_label_title_break`. Seven words is past any article the
+# plant writes: the 48-character name holds about that many short words.
+TITLE_BREAK_MAX = 7
+
 # Leading, as a share of the cell: the tightest the rows are ever set, and what
 # the size search below measures a layout against.
 LINE_PITCH = 1.25
@@ -170,19 +190,25 @@ def assert_items_fit(items: Sequence[LabelItem], printer: PrinterRecord, repair:
     name longer than the roll takes, and a label kind pointed at a machine with
     a narrower roll than the layout was written for.
 
-    Font D only. Its cell is measured off two labels the plant has printed for
-    years; font G's is a reconstruction (see `EZPL_CELLS`), and a guard built on
-    a reconstruction would start refusing the worker badges the plant prints
-    every morning. A G item is skipped, and so is anything at a negative x —
-    neither is a shape this system emits. A QR is not text and is not measured
+    Measured fonts only (`MEASURED_FONTS`, D today). D's cell is measured off
+    two labels the plant has printed for years; font G's is a reconstruction
+    (see `EZPL_CELLS`), and a guard built on a reconstruction would start
+    refusing the worker badges the plant prints every morning. An unmeasured
+    item -- G, and B or C until the «лінійка шрифтів» is read -- is skipped,
+    and so is anything at a negative x; neither is a shape this system emits. A QR is not text and is not measured
     here: a saved layout's symbol was placed inside the roll when it was saved
     («П-9», `label_layouts.validate_layout`).
     """
     limit = printer.width_mm * DOTS_PER_MM
-    cell = EZPL_CELLS["D"][0]
     for item in items:
-        if not isinstance(item, TextItem) or item.font != "D" or item.x < 0:
+        if (
+            not isinstance(item, TextItem)
+            or item.font not in MEASURED_FONTS
+            or item.font not in EZPL_CELLS
+            or item.x < 0
+        ):
             continue
+        cell = EZPL_CELLS[item.font][0]
         width = len(item.text) * cell * item.mult
         if item.x + width <= limit:
             continue
@@ -297,6 +323,156 @@ def title_note(text: str, chars: int) -> str:
     return "2 рядки"
 
 
+# ==========================================
+# THE CARD'S OWN SETTING («Ж-1f», 30.10.2026)
+# ==========================================
+# The owner, looking at «PRO-6S3P-21700-EVE50E-01 (стрлк)» split by «Ж-1e»:
+# the article should go on one line, with a custom setting right on the card
+# to shrink it or to carry a few words over to the next line.
+# So a card may say where its article breaks, or that it prints in a narrower
+# measured face, and every sticker the name lands on asks `fit_title` in one
+# order: the card's setting, then font D on one line (every name of up to
+# 27 / 30 characters, byte for byte as before), then a measured narrower face
+# on one line, then the «Ж-1e» split, then the refusal.
+
+
+@dataclass(frozen=True)
+class TitleSetting:
+    """What a battery card says about its article's layout. Both None is «Автоматично».
+
+    `break_after` is how many words go on the first line; `font` a narrower
+    face the whole article prints in. Both may be set: two lines of that face.
+    """
+
+    break_after: int | None = None
+    font: str | None = None
+
+
+AUTO_TITLE = TitleSetting()
+
+
+class TitleSettingError(LabelOverflowError):
+    """The card's own article setting does not fit this roll.
+
+    A subclass so that every print path that already turns an overflow into a
+    422 says this sentence too, and so that the card's save can tell «your
+    setting does not fit» from «the name itself is too long».
+    """
+
+
+def font_measured(font: str) -> bool:
+    """Whether a face's cell is a measurement this code may lay out by."""
+    return font in MEASURED_FONTS and font in EZPL_CELLS
+
+
+def narrower_fonts() -> list[str]:
+    """The measured faces narrower than D, widest first — none until a ruler is read."""
+    faces = [
+        font
+        for font in MEASURED_FONTS
+        if font in EZPL_CELLS and EZPL_CELLS[font][0] < EZPL_CELLS[EZPL_FONT][0]
+    ]
+    return sorted(faces, key=lambda font: -EZPL_CELLS[font][0])
+
+
+def effective_title(text: str, setting: TitleSetting) -> TitleSetting:
+    """The setting as it applies to this text: what cannot apply reads as automatic.
+
+    A break at or past the last word has nothing to put on the second line, so
+    it is automatic (the card editor then shows its amber note); a face that
+    is not measured is automatic too, because laying text out by a cell nobody
+    measured is the reconstruction this module refuses to print by. The save
+    and the preview refuse an unmeasured face outright; this is the floor for
+    a card stored before a measurement was withdrawn.
+    """
+    words = text.split()
+    brk = setting.break_after
+    if brk is None or not 1 <= brk < len(words):
+        brk = None
+    font = setting.font
+    if font is None or font == EZPL_FONT or not font_measured(font):
+        font = None
+    return TitleSetting(brk, font)
+
+
+def setting_lines(text: str, setting: TitleSetting) -> tuple[str, tuple[str, ...]] | None:
+    """The face and the lines the card's setting asks for, or None for automatic."""
+    applied = effective_title(text, setting)
+    if applied == AUTO_TITLE:
+        return None
+    font = applied.font or EZPL_FONT
+    if applied.break_after is None:
+        return font, (text,)
+    words = text.split()
+    return font, (
+        " ".join(words[: applied.break_after]),
+        " ".join(words[applied.break_after :]),
+    )
+
+
+def setting_overflow(
+    font: str, lines: tuple[str, ...], chars: int, roll: str
+) -> TitleSettingError | None:
+    """The sentence a card's setting is refused with on a roll of `chars` a line."""
+    for index, line in enumerate(lines):
+        if len(line) <= chars:
+            continue
+        if len(lines) == 1:
+            return TitleSettingError(
+                f"Артикул шрифтом {font} — {len(line)} символів, на наклейці {roll} "
+                f"входить {max(chars, 0)}. Оберіть перенесення на другий рядок."
+            )
+        which, repair = ("Перший", "попереднього") if index == 0 else ("Другий", "наступного")
+        return TitleSettingError(
+            f"{which} рядок {len(line)} символів, на наклейці {roll} входить "
+            f"{max(chars, 0)}. Перенесіть артикул після {repair} слова."
+        )
+    return None
+
+
+def fit_title(
+    text: str,
+    room: int,
+    setting: TitleSetting = AUTO_TITLE,
+    roll: str = "",
+    mult: int = 1,
+    base_font: str = EZPL_FONT,
+) -> tuple[str, tuple[str, ...]] | None:
+    """The face and the lines a title prints in within `room` dots, in the «Ж-1f» order.
+
+    1. The card's own setting, when it applies; one that does not fit raises
+       `TitleSettingError` naming the line and the count — the caller decides
+       whether that refuses (the battery stickers) or falls back (the unit
+       label, whose article is a courtesy).
+    2. `base_font` on one line — every title the plant printed before «Ж-1e»
+       comes out of this step exactly as it always did.
+    3. A measured narrower face on one line (`narrower_fonts`; none today).
+    4. The «Ж-1e» two-line split in `base_font` (`title_lines`).
+    5. None: two lines cannot hold it either, and the caller refuses or drops.
+
+    `roll` is only for the sentence («58×40»). `mult` scales every cell.
+    """
+
+    def chars(font: str) -> int:
+        return room // (EZPL_CELLS[font][0] * mult)
+
+    forced = setting_lines(text, setting)
+    if forced is not None:
+        font, lines = forced
+        refusal = setting_overflow(font, lines, chars(font), roll)
+        if refusal is not None:
+            raise refusal
+        return forced
+    if len(text) <= chars(base_font):
+        return base_font, (text,)
+    if base_font == EZPL_FONT:
+        for font in narrower_fonts():
+            if len(text) <= chars(font):
+                return font, (text,)
+    split = title_lines(text, chars(base_font))
+    return (base_font, split) if split is not None else None
+
+
 @dataclass(frozen=True)
 class LabelPlan:
     """Where every string lands, at the size that won the search.
@@ -318,6 +494,9 @@ class LabelPlan:
     # at `title_x`, one title line step under `title_y`, in the same font and
     # multiplier as the first.
     title_cont: str = ""
+    # «Ж-1f»: the face the title is set in — D, or a measured narrower one the
+    # card chose or the fit order reached. The rows stay in D.
+    title_font: str = EZPL_FONT
 
 
 def _body_lines(rows: list[LabelRow]) -> tuple[str, ...]:
@@ -355,13 +534,21 @@ def _leading(
     return None
 
 
-def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> LabelPlan:
+def plan_label(
+    title: str,
+    rows: list[LabelRow],
+    printer: PrinterRecord,
+    setting: TitleSetting = AUTO_TITLE,
+) -> LabelPlan:
     """The largest size whose layout still fits the roll in that machine.
 
     Body rows share one multiplier, which is what the owner asked for:
     «чтобы при добавлении пункта весь текст уменьшался до одного размера».
     The title is allowed one step above them, which is what makes the model
     name the thing read from across the room.
+
+    The title follows `fit_title`'s order («Ж-1f»): the card's `setting`, one
+    line of D, one line of a measured narrower face, two lines of D, refusal.
     """
     width = printer.width_mm * DOTS_PER_MM
     height = printer.height_mm * DOTS_PER_MM
@@ -376,14 +563,41 @@ def plan_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Labe
     heading = ezpl_field(title)
     lines = _body_lines(rows)
 
+    # The card's own setting first («Ж-1f»). A line it puts past the roll is
+    # refused in its own sentence; one that fits but leaves no room for the
+    # rows falls to the general refusal at the bottom.
+    forced = setting_lines(heading, setting)
+    if forced is not None:
+        font, parts = forced
+        refusal = setting_overflow(
+            font,
+            parts,
+            avail_width // EZPL_CELLS[font][0],
+            f"{printer.width_mm}×{printer.height_mm}",
+        )
+        if refusal is not None:
+            raise refusal
+        plan = _search(heading, parts, lines, margin, avail_width, avail_height, font)
+        if plan is not None:
+            return plan
+        raise LabelOverflowError(
+            "Текст не вміщається на наклейку. Скоротіть значення або приберіть рядок."
+        )
+
     # One title line first, exactly the search this function always ran, so a
     # title that fits one line comes out byte for byte as before «Ж-1e». Only a
-    # title too wide for one line at multiplier 1 is tried on two.
+    # title too wide for one line at multiplier 1 is tried in a narrower
+    # measured face, and then on two.
     plan = _search(heading, (heading,), lines, margin, avail_width, avail_height)
     if plan is not None:
         return plan
     chars = avail_width // CELL_W
     if len(heading) > chars:
+        for font in narrower_fonts():
+            if len(heading) * EZPL_CELLS[font][0] <= avail_width:
+                plan = _search(heading, (heading,), lines, margin, avail_width, avail_height, font)
+                if plan is not None:
+                    return plan
         split = title_lines(heading, chars)
         if split is None:
             raise LabelOverflowError(
@@ -407,20 +621,22 @@ def _search(
     margin: int,
     avail_width: int,
     avail_height: int,
+    title_font: str = EZPL_FONT,
 ) -> LabelPlan | None:
     """The largest size at which this title, on one line or two, and the rows fit."""
     longest = max((len(line) for line in lines), default=0)
     title_chars = max(len(part) for part in title)
+    title_cell_w, title_cell_h = EZPL_CELLS[title_font]
 
     for body_mult in range(MAX_MULTIPLIER, 0, -1):
         if longest * CELL_W * body_mult > avail_width:
             continue
 
         for title_mult in range(min(MAX_MULTIPLIER, body_mult + 1), body_mult - 1, -1):
-            title_width = title_chars * CELL_W * title_mult
+            title_width = title_chars * title_cell_w * title_mult
             if title_width > avail_width:
                 continue
-            title_height = round(CELL_H * title_mult * LINE_PITCH) * len(title)
+            title_height = round(title_cell_h * title_mult * LINE_PITCH) * len(title)
 
             leading = _leading(title_height, len(lines), body_mult, avail_height)
             if leading is None:
@@ -457,6 +673,7 @@ def _search(
                 body_y=top + title_height + gap,
                 line_pitch=pitch,
                 title_cont=title[1] if len(title) > 1 else "",
+                title_font=title_font,
             )
     return None
 
@@ -601,14 +818,17 @@ def ezpl_items(
 def plan_items(plan: LabelPlan) -> list[TextItem]:
     """A searched layout, as the same placed strings a fixed one is made of."""
     items = [
-        TextItem(EZPL_FONT, plan.title_x, plan.title_y, plan.title_mult, plan.title, True, "title")
+        TextItem(
+            plan.title_font, plan.title_x, plan.title_y, plan.title_mult, plan.title, True, "title"
+        )
     ]
     if plan.title_cont:
+        title_cell_h = EZPL_CELLS[plan.title_font][1]
         items.append(
             TextItem(
-                EZPL_FONT,
+                plan.title_font,
                 plan.title_x,
-                plan.title_y + round(CELL_H * plan.title_mult * LINE_PITCH),
+                plan.title_y + round(title_cell_h * plan.title_mult * LINE_PITCH),
                 plan.title_mult,
                 plan.title_cont,
                 True,
@@ -623,13 +843,17 @@ def plan_items(plan: LabelPlan) -> list[TextItem]:
 
 
 def ezpl_text_label(
-    title: str, rows: list[LabelRow], printer: PrinterRecord, copies: int = 1
+    title: str,
+    rows: list[LabelRow],
+    printer: PrinterRecord,
+    copies: int = 1,
+    setting: TitleSetting = AUTO_TITLE,
 ) -> bytes:
     """A complete print job for one big label, repeated `copies` times."""
     if copies < 1:
         raise ValueError("copies must be at least 1")
 
-    items = plan_items(plan_label(title, rows, printer))
+    items = plan_items(plan_label(title, rows, printer, setting))
     return ezpl_items([items] * copies, printer)
 
 
@@ -733,9 +957,14 @@ def render_items(items: Sequence[LabelItem], printer: PrinterRecord) -> Image.Im
     return image
 
 
-def render_label(title: str, rows: list[LabelRow], printer: PrinterRecord) -> Image.Image:
+def render_label(
+    title: str,
+    rows: list[LabelRow],
+    printer: PrinterRecord,
+    setting: TitleSetting = AUTO_TITLE,
+) -> Image.Image:
     """The searched layout, as pixels."""
-    plan = plan_label(title, rows, printer)
+    plan = plan_label(title, rows, printer, setting)
     image = render_items(plan_items(plan), printer)
     # Carried on the image itself: the size that won the search is the one thing
     # about a rendered label that cannot be read back off the pixels, and «the
@@ -924,6 +1153,7 @@ def unit_qr_items(
     printer: PrinterRecord,
     mode: str | None = None,
     input_mode: str | None = None,
+    title: TitleSetting = AUTO_TITLE,
 ) -> list[LabelItem]:
     """One unit label, laid out for the roll in whichever machine it goes to.
 
@@ -957,7 +1187,11 @@ def unit_qr_items(
     multiplier 1, on one line or — since «Ж-1e» — two (`title_lines`), when the
     second still fits the roll's height; one that fits neither is left off
     rather than run off the edge — the serial is what identifies the pack, the
-    article is a courtesy to a person.
+    article is a courtesy to a person. Since «Ж-1f» the card's own `title`
+    setting is tried first and honoured when its lines fit the width and the
+    height; when they do not, the automatic order is tried, and only then is
+    the article dropped — a setting made for the stickers never costs this
+    label its article where the automatic layout would have printed one.
 
     `mode` and `input_mode` are for the diagnostic label; everything else
     passes None and gets `UNIT_QR_RENDER` and `QR_MODE`.
@@ -975,7 +1209,22 @@ def unit_qr_items(
     modules = len(qr_matrix(serial))
 
     heading = ezpl_field(article)
-    article_lines = title_lines(heading, avail_w // CELL_W) if heading else None
+    roll = f"{printer.width_mm}×{printer.height_mm}"
+    # Candidates in the «Ж-1f» order: the card's setting, then the automatic
+    # fit. The full layout below takes the first whose lines also fit the
+    # roll's height.
+    candidates: list[tuple[str, tuple[str, ...]]] = []
+    if heading:
+        try:
+            chosen_fit = fit_title(heading, avail_w, title, roll)
+        except TitleSettingError:
+            chosen_fit = None
+        if chosen_fit is not None:
+            candidates.append(chosen_fit)
+        if title != AUTO_TITLE:
+            auto_fit = fit_title(heading, avail_w, AUTO_TITLE, roll)
+            if auto_fit is not None and auto_fit not in candidates:
+                candidates.append(auto_fit)
     date_line = ezpl_field(date_text)
     column_chars = max(len(serial), len(date_line))
 
@@ -1004,18 +1253,22 @@ def unit_qr_items(
         gap = QR_QUIET_MODULES * full
         mult = _unit_text_mult(column_chars, 2, avail_w - side - gap, side) or 1
         pitch = round(CELL_H * mult * LINE_PITCH)
-        article_pitch = round(CELL_H * LINE_PITCH)
-        if article_lines is not None and (
-            side + gap + CELL_H + (len(article_lines) - 1) * article_pitch > avail_h
-        ):
-            article_lines = None
+        article_font = EZPL_FONT
+        article_lines: tuple[str, ...] | None = None
+        for font, parts in candidates:
+            cell_h = EZPL_CELLS[font][1]
+            if side + gap + cell_h + (len(parts) - 1) * round(cell_h * LINE_PITCH) <= avail_h:
+                article_font, article_lines = font, parts
+                break
+        article_w, article_h = EZPL_CELLS[article_font]
+        article_pitch = round(article_h * LINE_PITCH)
         show_article = article_lines is not None
         article_chars = max((len(line) for line in article_lines or ()), default=0)
-        block_w = max(side + gap + column_chars * CELL_W * mult, article_chars * CELL_W)
+        block_w = max(side + gap + column_chars * CELL_W * mult, article_chars * article_w)
         if not show_article:
             block_w = side + gap + column_chars * CELL_W * mult
         block_h = side + (
-            gap + CELL_H + (len(article_lines) - 1) * article_pitch if article_lines else 0
+            gap + article_h + (len(article_lines) - 1) * article_pitch if article_lines else 0
         )
         left = margin + (avail_w - block_w) // 2
         top = margin + (avail_h - block_h) // 2
@@ -1030,7 +1283,7 @@ def unit_qr_items(
         for index, line in enumerate(article_lines or ()):
             items.append(
                 TextItem(
-                    EZPL_FONT,
+                    article_font,
                     left,
                     top + side + gap + index * article_pitch,
                     1,

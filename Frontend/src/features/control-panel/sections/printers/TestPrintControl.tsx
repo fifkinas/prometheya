@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import type { UnitQrMode } from '@/api/staff.api';
+import type { TestPrintMode } from '@/api/staff.api';
 import { Button, Select } from '@/components/ui';
 
 /**
@@ -11,9 +11,18 @@ import { Button, Select } from '@/components/ui';
  * 11.09.2026 (`POST /admin/printers/{code}/test?unit_qr_mode=`); what was
  * missing is a way to ask without DevTools. The plain test stays the default,
  * so a press that nobody thought about prints what it always printed.
+ *
+ * «Лінійка шрифтів» («Ж-1f», 30.10.2026) is offered only on the two battery
+ * rolls (58 × 40, 65 × 20) — the server refuses it elsewhere — and only where
+ * the caller knows the roll (`roll`).
  */
 
-type Choice = '' | UnitQrMode;
+type Choice = '' | TestPrintMode;
+
+const RULER_ROLLS: [number, number][] = [
+    [58, 40],
+    [65, 20],
+];
 
 const OPTIONS: { value: Choice; label: string }[] = [
     { value: '', label: 'Звичайний тест — текст і растр' },
@@ -21,7 +30,13 @@ const OPTIONS: { value: Choice; label: string }[] = [
     { value: 'bitmap', label: 'QR виробу растром — 1 етикетка' },
 ];
 
-const HINT: Record<UnitQrMode, string> = {
+const RULER_OPTION: { value: Choice; label: string } = {
+    value: 'ruler',
+    label: 'Лінійка шрифтів — 1 етикетка',
+};
+
+const HINT: Record<TestPrintMode, string> = {
+    ruler: 'Одна етикетка: цифри й літери шрифтами B, C і D. Сфотографуйте її рівно, з лінійкою поруч, і надішліть програмісту — після цього стане доступним «Дрібніший шрифт» артикула.',
     native: 'Три етикетки з серійним 0000000000 — режими 1, 3 і 5 по черзі. Такого виробу немає, у базу нічого не пишеться. Скануйте сканером столу, не телефоном.',
     bitmap: 'Одна етикетка «Тест QR: РАСТР» з серійним 0000000000. Такого виробу немає, у базу нічого не пишеться. Скануйте сканером столу, не телефоном.',
 };
@@ -30,12 +45,19 @@ export default function TestPrintControl({
     testing,
     onTest,
     variant = 'secondary',
+    roll,
 }: {
     testing: boolean;
-    onTest: (mode: UnitQrMode | undefined) => void;
+    onTest: (mode: TestPrintMode | undefined) => void;
     variant?: 'secondary' | 'outline';
+    /** The card's roll, millimetres; the ruler is offered on the battery rolls only. */
+    roll?: { width_mm: number; height_mm: number };
 }) {
     const [choice, setChoice] = useState<Choice>('');
+    const rulerFits =
+        roll !== undefined &&
+        RULER_ROLLS.some(([w, h]) => w === roll.width_mm && h === roll.height_mm);
+    const options = rulerFits ? [...OPTIONS, RULER_OPTION] : OPTIONS;
 
     return (
         <div className="flex flex-col gap-2">
@@ -45,7 +67,7 @@ export default function TestPrintControl({
                         label="Що надрукує тест"
                         selectSize="sm"
                         value={choice}
-                        options={OPTIONS}
+                        options={options}
                         onChange={(e) => setChoice(e.target.value as Choice)}
                     />
                 </div>

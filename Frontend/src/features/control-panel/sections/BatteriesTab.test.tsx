@@ -22,6 +22,7 @@ vi.mock('@/api/director.api', () => ({
         getMaterialKinds: vi.fn(),
         replaceBatteryComponents: vi.fn(),
         replaceBatteryBonuses: vi.fn(),
+        getBatteryTitleFit: vi.fn(),
     },
 }));
 
@@ -74,6 +75,28 @@ const BATTERY: BatteryConfig = {
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
 };
 
+// «Ж-1f»: the card the owner pointed at — «(стрлк)» alone on line 2 of every
+// sticker, which is what the automatic split of «Ж-1e» does to it.
+const STARLINK = 'PRO-6S3P-21700-EVE50E-01 (стрлк)';
+
+/** What the server says of that name with no setting: two lines, nothing measured. */
+const AUTO_SPLIT_FIT = {
+    chars: 32,
+    by_scheme: false,
+    problem: null,
+    labels: [
+        {
+            kind: 'battery_spec',
+            caption: 'Характеристики',
+            lines: 2,
+            note: 'Характеристики 58×40: 2 рядки (після «PRO-6S3P-21700-EVE50E-01»)',
+        },
+    ],
+    setting: { break: null, font: null },
+    auto_split: true,
+    measured_fonts: [],
+};
+
 /** One row of the directory the second section maintains. */
 const CELL: BatteryCell = {
     id: 3,
@@ -120,6 +143,7 @@ beforeEach(() => {
     vi.mocked(directorApi.getWeightUnits).mockResolvedValue([{ id: 1, code: 'кг' }]);
     vi.mocked(directorApi.getMaterials).mockResolvedValue([]);
     vi.mocked(directorApi.getMaterialKinds).mockResolvedValue([]);
+    vi.mocked(directorApi.getBatteryTitleFit).mockResolvedValue(AUTO_SPLIT_FIT);
 });
 
 function renderTab() {
@@ -215,6 +239,8 @@ describe('BatteriesTab', () => {
                     kind: 'battery_spec',
                     title: 'PRO-6S3P-21700-EVE50E-01',
                     lines: [],
+                    titleBreak: null,
+                    titleFont: null,
                 }),
             // The preview is debounced by 350 ms on purpose: every keystroke
             // is a different label and the answer to the one before it is
@@ -322,6 +348,8 @@ describe('BatteriesTab', () => {
                 balancer_length_mm: null,
                 weld_strip: null,
                 preferred_label_kind: 'battery_spec',
+                label_title_break: null,
+                label_title_font: null,
                 label_lines: [{ label: 'Ємність', value: '15 Ah' }],
             }),
         );
@@ -396,5 +424,79 @@ describe('what the catalogue offers without the right to write it', () => {
         expect(screen.queryByRole('button', { name: /В архів/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /^Видалити$/ })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Перейменувати/ })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * «Ж-1f» (owner, 30.10.2026): the article on one line, with a custom setting
+ * right on the card to shrink it or carry a few words over to the next line.
+ * The break is a word clicked on the card, drawn by the
+ * preview before a save; the narrower face waits for a measurement.
+ */
+describe('«Артикул на наклейці»', () => {
+    async function openStarlink() {
+        vi.mocked(directorApi.getBatteries).mockResolvedValue([{ ...BATTERY, name: STARLINK }]);
+        renderTab();
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: /PRO-6S3P-21700/ }));
+        return user;
+    }
+
+    it('puts the clicked word into the preview request as the break', async () => {
+        const user = await openStarlink();
+
+        expect(
+            await screen.findByText(/Артикул друкується у два рядки — оберіть/),
+        ).toBeInTheDocument();
+        await user.click(screen.getByLabelText(/Перенести на другий рядок після слова/));
+        await user.click(screen.getByRole('button', { name: 'PRO-6S3P-21700-EVE50E-01' }));
+
+        expect(screen.getByRole('button', { name: 'PRO-6S3P-21700-EVE50E-01' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        await waitFor(
+            () =>
+                expect(staffApi.previewLabel).toHaveBeenLastCalledWith(
+                    expect.objectContaining({ title: STARLINK, titleBreak: 1, titleFont: null }),
+                ),
+            { timeout: 3000 },
+        );
+        await waitFor(() =>
+            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK, {
+                break: 1,
+                font: null,
+            }),
+        );
+
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+        await waitFor(() =>
+            expect(directorApi.updateBattery).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ label_title_break: 1, label_title_font: null }),
+            ),
+        );
+    });
+
+    it('offers the narrower face disabled, with the reason, until it is measured', async () => {
+        await openStarlink();
+
+        const font = await screen.findByLabelText(/Дрібніший шрифт/);
+        expect(font).toBeDisabled();
+        expect(screen.getByText(/шрифти B і C ще не виміряно на принтері/)).toBeInTheDocument();
+    });
+
+    it('says a refused save in the server words and keeps the card open', async () => {
+        vi.mocked(directorApi.updateBattery).mockRejectedValue(
+            new Error('Перший рядок 28 символів, на наклейці 58×40 входить 27'),
+        );
+        const user = await openStarlink();
+
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        expect(
+            await screen.findByText(/Перший рядок 28 символів, на наклейці 58×40 входить 27/),
+        ).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Зберегти/ })).toBeInTheDocument();
     });
 });

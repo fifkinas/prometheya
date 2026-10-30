@@ -2323,6 +2323,16 @@ class BatteryConfig(Base):
         index=True,
     )
     color_override: Mapped[str | None] = mapped_column(CHAR(7), nullable=True)
+
+    # «Ж-1f» (owner, 30.10.2026): the card's own layout for its article on
+    # every sticker. `label_title_break` is how many words print on the first
+    # line (1..7, `ck_battery_configs_label_title_break`); `label_title_font`
+    # a narrower internal face the article prints in, B or C
+    # (`ck_battery_configs_label_title_font`), chosen only once that face is
+    # measured (`label_render.MEASURED_FONTS`). Both NULL is «Автоматично»,
+    # which is every card until somebody chooses (`label_render.fit_title`).
+    label_title_break: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    label_title_font: Mapped[str | None] = mapped_column(CHAR(1), nullable=True)
     color_group: Mapped["BatteryColorGroup | None"] = relationship(
         "BatteryColorGroup", lazy="joined"
     )
@@ -2455,6 +2465,16 @@ class BatteryConfig(Base):
         CheckConstraint(
             "color_override IS NULL OR color_override ~ '^#[0-9a-f]{6}$'",
             name="ck_battery_configs_color_override",
+        ),
+        # «Ж-1f»: the article's break and face (`label_render.TITLE_BREAK_MAX`,
+        # `TITLE_FONTS`). Messages in CONSTRAINT_MESSAGES.
+        CheckConstraint(
+            "label_title_break IS NULL OR label_title_break BETWEEN 1 AND 7",
+            name="ck_battery_configs_label_title_break",
+        ),
+        CheckConstraint(
+            "label_title_font IS NULL OR label_title_font IN ('B', 'C')",
+            name="ck_battery_configs_label_title_font",
         ),
     )
 

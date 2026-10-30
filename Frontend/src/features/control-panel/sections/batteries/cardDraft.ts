@@ -21,6 +21,7 @@ import type {
     BatteryConfigPayload,
     BatteryLabelLine,
     BatteryRoleBonusInput,
+    TitleFont,
 } from '@/api/director.api';
 import type { BatteryLabelKind } from '@/api/staff.api';
 import type { ArticleParts } from '@/features/control-panel/sections/batteries/article';
@@ -59,6 +60,10 @@ export interface CardDraft {
     weld_strip: string;
     /** «Р-19»: the sticker the print tab offers first; null = «не задано». */
     preferred_label_kind: BatteryLabelKind | null;
+    /** «Ж-1f»: words on the article's first line; null = «Автоматично». */
+    label_title_break: number | null;
+    /** «Ж-1f»: a narrower measured face for the article; null = font D. */
+    label_title_font: TitleFont | null;
     label_lines: BatteryLabelLine[];
 }
 
@@ -156,6 +161,8 @@ export const draftFromCard = (card: BatteryConfig): CardDraft => ({
     balancer_length_cm: mmToCm(card.balancer_length_mm),
     weld_strip: card.weld_strip ?? '',
     preferred_label_kind: card.preferred_label_kind ?? null,
+    label_title_break: card.label_title_break ?? null,
+    label_title_font: card.label_title_font ?? null,
     // Copied, not aliased: the editor rewrites this list on every keystroke, and
     // the cached query result must not move under it.
     label_lines: card.label_lines.map((line) => ({ ...line })),
@@ -183,6 +190,8 @@ export const emptyCardDraft = (): CardDraft => ({
     balancer_length_cm: '',
     weld_strip: '',
     preferred_label_kind: null,
+    label_title_break: null,
+    label_title_font: null,
     label_lines: [],
 });
 
@@ -243,6 +252,8 @@ export function buildPayload(
         balancer_length_mm: cmToMm(draft.balancer_length_cm),
         weld_strip: orNull(draft.weld_strip),
         preferred_label_kind: draft.preferred_label_kind,
+        label_title_break: draft.label_title_break,
+        label_title_font: draft.label_title_font,
         // A line with no wording is a row somebody added and left blank; it
         // would print as «: значення». The value may be empty — that is how a
         // line is switched off.

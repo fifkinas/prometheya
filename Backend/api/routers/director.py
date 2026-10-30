@@ -66,6 +66,7 @@ from services.announce_service import speak_text
 from services.broadcast_service import audio_selfcheck, send_telegram_broadcast
 from services.director_attendance import OVERRIDE_FUTURE_REFUSAL
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
+from services.label_render import TitleSetting
 from services.scheduler_service import job_guard
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
@@ -236,6 +237,12 @@ class BatteryConfigPayload(BaseModel):
     # («Р-19», owner 20.09.2026). None is «не задано» and the tab then asks the
     # person to choose; the two label kinds and their printers are untouched.
     preferred_label_kind: Literal["battery_small", "battery_spec"] | None = None
+    # «Ж-1f»: the card's own layout for its article on the stickers. None is
+    # «Автоматично». The validators mirror `ck_battery_configs_label_title_*`;
+    # whether the setting fits the rolls is the service's question, asked of
+    # the label builders (`printer_service.title_setting_refusal`).
+    label_title_break: int | None = None
+    label_title_font: str | None = None
     # The whole list, every time: the screen edits a card as one thing, and a
     # wholesale replace is the only shape that cannot leave a reorder half done.
     # 20 lines is far past anything that fits on a 58x40 sticker.
@@ -255,6 +262,22 @@ class BatteryConfigPayload(BaseModel):
         no longer become a second product beside the first.
         """
         return _checked_name(value)
+
+    @field_validator("label_title_break")
+    @classmethod
+    def _break_after_a_word(cls, value: int | None) -> int | None:
+        if value is not None and not 1 <= value <= 7:
+            raise ValueError(
+                "Артикул переноситься на другий рядок після 1–7-го слова, або оберіть «Автоматично»"
+            )
+        return value
+
+    @field_validator("label_title_font")
+    @classmethod
+    def _a_narrower_face(cls, value: str | None) -> str | None:
+        if value is not None and value not in ("B", "C"):
+            raise ValueError("Дрібніший шрифт артикула — B або C, або оберіть «Автоматично»")
+        return value
 
     @model_validator(mode="after")
     def _the_parts_come_together(self) -> "BatteryConfigPayload":
@@ -1773,6 +1796,10 @@ async def parse_battery_article(
 @router.get("/batteries/title-fit")
 async def battery_title_fit(
     name: str = Query(max_length=200),
+    # «Ж-1f»: the card's article setting as the editor holds it — `break` is
+    # the number of words on the first line, `font` a narrower face.
+    title_break: int | None = Query(default=None, alias="break", ge=1, le=7),
+    title_font: Literal["B", "C"] | None = Query(default=None, alias="font"),
     # The right the parse route asks for, for the same reason: this answers
     # «як надрукується ця назва», which whoever sees a card may ask.
     current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
@@ -1796,8 +1823,11 @@ async def battery_title_fit(
             "data": {"chars": len(name), "by_scheme": False, "problem": str(exc), "labels": []},
         }
     problem = name_problem(normalised)
+    setting = TitleSetting(title_break, title_font)
     report = (
-        printer_service.title_fit_report(normalised) if normalised else {"chars": 0, "labels": []}
+        printer_service.title_fit_report(normalised, setting)
+        if normalised
+        else {"chars": 0, "labels": []}
     )
     return {
         "status": "success",

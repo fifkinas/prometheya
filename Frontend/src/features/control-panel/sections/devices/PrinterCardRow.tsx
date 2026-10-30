@@ -1,5 +1,5 @@
 import type { PcState, StationCard } from '@/api/devices.api';
-import type { UnitQrMode } from '@/api/staff.api';
+import type { TestPrintMode } from '@/api/staff.api';
 import { Badge } from '@/components/ui';
 
 import TestPrintControl from '../printers/TestPrintControl';
@@ -22,7 +22,7 @@ export default function PrinterCardRow({
     card: StationCard;
     pcState: PcState;
     testing: boolean;
-    onTest: (code: string, mode: UnitQrMode | undefined) => void;
+    onTest: (code: string, mode: TestPrintMode | undefined) => void;
 }) {
     const state = cardState(card.state);
     const repair = cardRepair(card.state);

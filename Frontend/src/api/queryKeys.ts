@@ -326,7 +326,8 @@ export const directorKeys = {
      * `batteries()`: the answer depends on the roll each label kind goes to,
      * not on the catalogue, so a card save has no reason to refetch it.
      */
-    batteryTitleFit: (name: string) => ['director', 'battery-title-fit', name] as const,
+    batteryTitleFit: (name: string, titleBreak: number | null = null, font: string | null = null) =>
+        ['director', 'battery-title-fit', name, titleBreak, font] as const,
     /** The units a battery's weight may be given in. */
     weightUnits: () => ['director', 'weight-units'] as const,
     /**

@@ -715,6 +715,7 @@ async def new_print_agent_code(
 async def test_print(
     code: str,
     unit_qr_mode: Literal["native", "bitmap"] | None = None,
+    ruler: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRINTERS)),
 ):
@@ -728,8 +729,14 @@ async def test_print(
     `unit_qr_mode` is the printer-day diagnostic («З-0», 11.09.2026): the unit QR
     label in one render mode on this machine, so the verdict in
     docs/printing.md is read off paper and not off a job file.
+
+    `ruler` is the «лінійка шрифтів» («Ж-1f»): one label of the faces B, C and
+    D on a 58 x 40 or 65 x 20 roll, photographed to measure the narrower two.
     """
-    return {"status": "success", **await printer_service.queue_test_print(db, code, unit_qr_mode)}
+    return {
+        "status": "success",
+        **await printer_service.queue_test_print(db, code, unit_qr_mode, ruler, current_user),
+    }
 
 
 @router.put("/label-kinds/{code}")

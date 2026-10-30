@@ -223,6 +223,14 @@ export default function ModelsPanel({
                                                             {maker}
                                                         </span>
                                                     )}
+                                                    {/* «Ж-1f»: the server's own layout of
+                                                        the big label, with the card's
+                                                        setting — a card to open and fix. */}
+                                                    {b.label_title_lines === 2 && (
+                                                        <span className="w-full truncate text-sm text-warning">
+                                                            артикул у 2 рядки
+                                                        </span>
+                                                    )}
                                                     <Badge
                                                         tone={b.is_active ? 'success' : 'danger'}
                                                         size="sm"

@@ -31,6 +31,7 @@ import ColorField from '@/features/control-panel/sections/batteries/ColorField';
 import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
 import RenameBatteryModal from '@/features/control-panel/sections/batteries/RenameBatteryModal';
 import TitleFitNotes from '@/features/control-panel/sections/batteries/TitleFitNotes';
+import TitleSettingField from '@/features/control-panel/sections/batteries/TitleSettingField';
 import {
     derivedLines,
     nameProblem,
@@ -490,8 +491,15 @@ export default function BatteryCardModal({
         });
     };
 
+    // «Ж-1f»: the card's own layout for its article, as the draft holds it.
+    const titleSetting = {
+        break: draft.label_title_break,
+        font: draft.label_title_font,
+    };
+
     // A name alone draws: the preview is the only box on this screen whose whole
-    // job is showing what would come out of the printer at this moment.
+    // job is showing what would come out of the printer at this moment — with
+    // the article setting, so a chip click redraws the label before a save.
     const previewRequest = article.name.trim()
         ? {
               kind: 'battery_spec' as const,
@@ -499,6 +507,8 @@ export default function BatteryCardModal({
               lines: draft.label_lines
                   .filter((line) => line.label.trim())
                   .map((line) => ({ label: line.label.trim(), value: line.value.trim() })),
+              titleBreak: draft.label_title_break,
+              titleFont: draft.label_title_font,
           }
         : null;
 
@@ -629,7 +639,7 @@ export default function BatteryCardModal({
                                         {problem}. Виправте через «Перейменувати»
                                     </span>
                                 ) : (
-                                    <TitleFitNotes name={article.name} />
+                                    <TitleFitNotes name={article.name} setting={titleSetting} />
                                 )}
                                 {details?.renames.map((rename) => (
                                     <span
@@ -695,6 +705,20 @@ export default function BatteryCardModal({
                             placeholder="Оберіть елемент — і артикул складеться сам"
                             caption="Малюється тим самим кодом, що й наклейка на принтері."
                         />
+                        {article.name.trim() && !problem && (
+                            <TitleSettingField
+                                name={article.name.trim()}
+                                value={titleSetting}
+                                canManage={canManage}
+                                onChange={(next) =>
+                                    setDraft((current) => ({
+                                        ...current,
+                                        label_title_break: next.break,
+                                        label_title_font: next.font,
+                                    }))
+                                }
+                            />
+                        )}
                         {/* Edit mode only: a card being created has no id yet,
                             and an upload needs somewhere to go. */}
                         {card !== null && (

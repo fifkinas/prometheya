@@ -137,7 +137,10 @@ describe('the article field («Ж-1e»)', () => {
             ),
         ).toBeInTheDocument();
         await waitFor(() =>
-            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK),
+            expect(directorApi.getBatteryTitleFit).toHaveBeenLastCalledWith(STARLINK, {
+                break: null,
+                font: null,
+            }),
         );
     });
 

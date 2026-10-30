@@ -1,11 +1,8 @@
-import { useEffect, useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-
-import { directorApi } from '@/api/director.api';
-import { directorKeys } from '@/api/queryKeys';
-
-/** How long the field has to be still before the server is asked again. */
-const ASK_AFTER_MS = 300;
+import type { TitleSettingDraft } from '@/api/director.api';
+import {
+    AUTO_TITLE_SETTING,
+    useTitleFit,
+} from '@/features/control-panel/sections/batteries/useTitleFit';
 
 /**
  * «Ж-1e»: how this name prints, one line per sticker, in the server's words.
@@ -14,25 +11,21 @@ const ASK_AFTER_MS = 300;
  * builders themselves (`printer_service.title_fit_report`) on the roll each
  * kind goes to today, so «2 рядки» under the field is what the printer will
  * do — a roll change in «Принтери та формати» moves this note without a
- * deploy. A note, not a gate: the save is refused only by the name rule, and
- * a sticker two lines cannot hold is refused when it is printed, in a
- * sentence naming the name.
+ * deploy. A note, not a gate: the save is refused only by the name rule and
+ * by a card setting («Ж-1f») a sticker cannot hold, and a sticker two lines
+ * cannot hold is refused when it is printed, in a sentence naming the name.
+ *
+ * `setting` is the card's own layout for the article, unsaved, so the notes
+ * say what the card would print with it.
  */
-export default function TitleFitNotes({ name }: { name: string }) {
-    const [asked, setAsked] = useState(name);
-
-    useEffect(() => {
-        const timer = window.setTimeout(() => setAsked(name), ASK_AFTER_MS);
-        return () => window.clearTimeout(timer);
-    }, [name]);
-
-    const { data, isError } = useQuery({
-        queryKey: directorKeys.batteryTitleFit(asked),
-        queryFn: () => directorApi.getBatteryTitleFit(asked),
-        enabled: asked !== '',
-        placeholderData: keepPreviousData,
-        staleTime: 60_000,
-    });
+export default function TitleFitNotes({
+    name,
+    setting = AUTO_TITLE_SETTING,
+}: {
+    name: string;
+    setting?: TitleSettingDraft;
+}) {
+    const { data, isError } = useTitleFit(name, setting);
 
     if (name === '') return null;
     if (isError) {
