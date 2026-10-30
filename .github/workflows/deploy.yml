@@ -621,4 +621,11 @@ jobs:
       - name: 🧹 Clean up Docker space
         run: |
           echo "Видаляємо старі завислі образи..."
+          # `image prune -f` removes dangling (untagged) images only, so the
+          # `:previous` rollback tags made by «Tag what is running now» stay.
           docker image prune -f
+          # CI-3 ("И-10"): the build cache was never pruned and reached 49 GB in
+          # 1 096 layers by 30.10.2026. Keep 10 GB so the next build still
+          # finds the recent layers; everything older goes.
+          echo "Чистимо кеш збирання, лишаємо 10 GB..."
+          docker builder prune -f --keep-storage 10GB

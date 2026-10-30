@@ -39,6 +39,8 @@ An `if: always()` step then removes the run's containers by name and its network
 
 **Trust.** Dev code runs in unprivileged containers on production's Docker, with outbound internet and the plant LAN reachable, but without the host's files, socket or secrets. The workflow YAML of a dev push runs on the host as the runner user — inherent to a self-hosted runner, acceptable while only the owner and his agents push. The structural fix, for later and with the owner's hands on the plant: a second runner instance with its own workspace, so the gates never share one with production.
 
+**The build cache (CI-3, «И-10», 30.10.2026).** Every deploy builds its images on this runner, and nothing ever pruned the build cache: on 30.10.2026 it held 49 GB in 1 096 layers. Pruned by hand that day at the owner's word (`docker builder prune -f --keep-storage 10GB` reclaimed 38.8 GB, the disk went from 74 to 40 GB of 109). Since then the deploy job's last step «Clean up Docker space» runs the same command after `docker image prune -f`. 10 GB is kept so the next build still finds the recent layers and stays fast; only the older ones go. `image prune -f` takes dangling images only, so the `:previous` rollback tags survive.
+
 **Adding a gate:** a script in `scripts/ci/` (`set -euo pipefail`, run from the repo root, one `==> step` line per step) and one `include:` entry in `pr.yml`'s matrix with its image; a gate that needs a service starts it in the host step, on the run's network, without `-p`.
 
 ## The site's version («Ю», 17.10.2026)
