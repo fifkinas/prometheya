@@ -32,7 +32,7 @@ export function ConnectionBadge({ isLive, isError, updatedAt }: ConnectionBadgeP
     if (isLive) {
         return (
             <span className={`${BADGE} text-success`} role="status">
-                <span aria-hidden="true" className={`${DOT} animate-pulse bg-success`} />
+                <span aria-hidden="true" className={`${DOT} bg-success`} />
                 <span className={WORDS}>Наживо</span>
             </span>
         );

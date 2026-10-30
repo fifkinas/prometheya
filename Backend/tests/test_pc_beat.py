@@ -10,18 +10,28 @@ PC commands' three a minute; and Redis down costs the line, never the beat.
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from core.netpolicy import STATION_OFF_LAN_DETAIL
 from core.redis_client import redis_client
 from core.security import create_kiosk_token
-from core.timeutils import now_kyiv
-from database.models import AdminActionLog, PrintAgent, Workplace, WorkplaceBinding
+from core.serials import mint_serial
+from core.timeutils import now_kyiv, start_of_day_kyiv
+from database.models import (
+    AdminActionLog,
+    BatteryConfig,
+    BatteryUnit,
+    PrintAgent,
+    ScanRefusal,
+    StageEvent,
+    Workplace,
+    WorkplaceBinding,
+)
+from services import device_admin, station_pages
 from services import print_agent_service as agents
-from services import station_pages
 
 pytestmark = pytest.mark.db
 
@@ -563,3 +573,109 @@ async def test_a_fresh_id_beats_from_any_lan_address(client):
     assert resp.json()["data"] == {"command": None}
     line = json.loads(await redis_client.get(f"pc:{OTHER_PAGE}"))
     assert (line["code"], line["address"]) == (None, "192.168.0.50")
+
+
+# --------------------------------------------------------------------------
+# «СК-26b»: a seated table that scans nothing
+# --------------------------------------------------------------------------
+
+QUIET_DAY = date(2026, 9, 7)
+
+
+def at_noon(minutes: int) -> datetime:
+    """A moment `minutes` after noon of a fixed past Kyiv day -- no calendar time bomb."""
+    return start_of_day_kyiv(QUIET_DAY) + timedelta(hours=12, minutes=minutes)
+
+
+async def a_scan(db, table: Workplace, when: datetime, stage: str = "soldered") -> None:
+    card = BatteryConfig(name=f"PRO-QUIET-{when.timestamp():.0f}-{stage}", norm=1)
+    db.add(card)
+    await db.flush()
+    n = (await db.execute(text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
+    unit = BatteryUnit(serial=mint_serial(n), battery_id=card.id, current_stage="soldered")
+    db.add(unit)
+    await db.flush()
+    db.add(
+        StageEvent(
+            unit_id=unit.id, stage=stage, workplace_id=table.id, scanned_at=when, source="station"
+        )
+    )
+    await db.flush()
+
+
+def a_refusal(table: Workplace, when: datetime) -> ScanRefusal:
+    return ScanRefusal(
+        at=when,
+        workplace_id=table.id,
+        workplace_code=table.code,
+        route="scan",
+        reason="duplicate",
+        detail="Цей виріб уже відскановано.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_quiet_runs_from_the_later_of_the_last_scan_and_the_seat(db, make_worker):
+    seated = await a_table(db, "pq_1", "Пайка 1")
+    fresh = await a_table(db, "pq_2", "Пайка 2")
+    silent = await a_table(db, "pq_3", "Пайка 3")
+    free = await a_table(db, "pq_4", "Пайка 4")
+    for i, table, bound in ((1, seated, -120), (2, fresh, -10), (3, silent, -50)):
+        person = await make_worker(role="worker", tg_chat_id=f"353010{i}")
+        db.add(
+            WorkplaceBinding(workplace_id=table.id, worker_id=person.id, bound_at=at_noon(bound))
+        )
+    # Pq_1: an accepted scan an hour ago, a refused one 20 minutes ago -- the refusal is
+    # the table answering too. Pq_2: a scan before the person sat down does not count.
+    await a_scan(db, seated, at_noon(-60))
+    db.add(a_refusal(seated, at_noon(-20)))
+    await a_scan(db, fresh, at_noon(-90))
+    # A reprint is the label's, and yesterday's scan is not today's.
+    await a_scan(db, silent, at_noon(-5), stage="reprint")
+    await a_scan(db, silent, at_noon(-24 * 60))
+    await a_scan(db, free, at_noon(-30))
+    await db.flush()
+
+    quiet = await device_admin._scan_quiet(
+        db, {"pq_1", "pq_2", "pq_3", "pq_4", "pq_none"}, at_noon(0)
+    )
+
+    assert quiet["pq_1"]["seated"] is True and quiet["pq_1"]["quiet_minutes"] == 20
+    assert quiet["pq_1"]["last_scan_at"] == at_noon(-20)
+    assert quiet["pq_2"]["quiet_minutes"] == 10
+    assert quiet["pq_3"]["last_scan_at"] is None and quiet["pq_3"]["quiet_minutes"] == 50
+    assert quiet["pq_4"] == {
+        "seated": False,
+        "seated_since": None,
+        "last_scan_at": at_noon(-30),
+        "quiet_minutes": None,
+    }
+    assert "pq_none" not in quiet
+
+
+@pytest.mark.asyncio
+async def test_devices_carries_the_seat_and_the_quiet_on_every_page_line(
+    db, client, make_worker, auth_cookie
+):
+    headers = await keeper(make_worker, auth_cookie, "3530110")
+    held = await a_table(db, "pb_1", "Пайка 1")
+    await a_table(db, "pb_2", "Пайка 2")
+    agent = await a_pc(db)
+    welder = await make_worker(role="worker", tg_chat_id="3530111")
+    db.add(WorkplaceBinding(workplace_id=held.id, worker_id=welder.id, bound_at=now_kyiv()))
+    await db.flush()
+    await beat(client, "pb_1")
+    await redis_client.set(
+        f"pc:{OTHER_PAGE}",
+        json.dumps(
+            {"code": "pb_2", "address": "192.168.0.99", "seen_at": datetime.now(UTC).isoformat()}
+        ),
+        ex=180,
+    )
+
+    data = (await client.get(DEVICES, headers=headers)).json()["data"]
+    page = {pc["agent_id"]: pc for pc in data["pcs"]}[agent.id]["page"]
+    assert page["seated"] is True and page["last_scan_at"] is None
+    assert page["quiet_minutes"] == 0 and page["seated_since"] is not None
+    [loose] = data["pages"]["without_pc"]
+    assert (loose["seated"], loose["quiet_minutes"], loose["last_scan_at"]) == (False, None, None)

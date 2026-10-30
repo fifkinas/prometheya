@@ -132,7 +132,10 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
 2. **No tone, but the screen answers** — the sound is off: the speaker's cable or volume on a PC; on a
    tablet «Autoplay of media» in Fully, or the tablet's volume. The scans are recorded; only the tone
    is missing.
-3. **Nothing changes at all** — the keys are not reaching the page. A text field that has the focus
+3. **Nothing changes at all** — the keys are not reaching the page. First look at the top of the
+   screen: «Екран не слухає сканер — торкніться екрана» («СК-26», `docs/stations.md`) means the
+   browser window has lost the keyboard focus — after a reboot, or to another window. Tap the screen
+   anywhere; the line goes and the next scan lands. A text field that has the focus
    takes a person's typing (the run quantity and the typed serial hand a scan back to the station; any
    other field does not): tap an empty part of the screen. A browser dialog in front of the page (the
    offer to restore pages after a power cut, a permission prompt) takes the keys: close it. On a
@@ -151,6 +154,12 @@ When the scanner beeps and the station neither sounds nor changes, go in this or
    list in `docs/stations.md`).
 7. **The scanner itself.** Scan a label at the bench that works; if the same label fails here, swap in
    the spare and write the swap in the register.
+8. **What the office sees («СК-26b»).** Nobody at the table may notice that nothing is being recorded.
+   «Пристрої» names it from the other side: under the PC's page line, «сканів немає N хв» in the
+   warning colour once a seated table whose page beats has had no scan — accepted or refused — for
+   45 minutes. Walk to that table, or call it: the line on its screen (step 3), the scanner's cable,
+   then the scanner. A free table never draws the line, and a page that does not beat has its own,
+   «Сторінку не бачили понад 3 хв».
 
 A welding or soldering PC with no screen has only the tone. An accepted scan also reaches the person's
 phone within ten seconds while the cabinet's «Стіл» tab is open; a refused scan writes no event, so it

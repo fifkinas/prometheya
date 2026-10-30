@@ -23,7 +23,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.devices import (
@@ -38,10 +38,13 @@ from core.devices import (
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.logger import logger
 from core.printer_registry import refresh_printers
+from core.timeutils import as_aware, start_of_day_kyiv, to_kyiv
 from database.models import (
     AdminActionLog,
     PrintAgent,
     Printer,
+    ScanRefusal,
+    StageEvent,
     StationDevice,
     StationTablet,
     Worker,
@@ -220,6 +223,84 @@ def _device_order(row: StationDevice) -> tuple:
     return (1, -since, row.id)
 
 
+# «СК-26b»: the stages a person's scan at a table records -- a reprint is the
+# label's, not a scan, so it does not count as the table answering.
+_SCAN_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
+
+_NOT_SEATED = {"seated": False, "seated_since": None, "last_scan_at": None, "quiet_minutes": None}
+
+
+async def _scan_quiet(db: AsyncSession, codes: set[str], now: datetime) -> dict[str, dict]:
+    """«СК-26b»: for each table, whether somebody holds it and how long it has said nothing.
+
+    30.10.2026 the soldering laptop's page beat for 50 minutes while no key of
+    the scanner reached it, the table seated: the server saw a healthy station
+    and nobody in the office could tell. This is what lets «Пристрої» say so.
+
+    One statement for the whole page: the tables, their open binding, and the
+    latest accepted (`stage_events`) and refused (`scan_refusals`) scan there
+    since Kyiv midnight -- an open binding never outlives the 23:50 release, so
+    an older scan can never be the one that counts. The two aggregates are
+    bounded by the day and filtered in the indexes' order (`stage, scanned_at`
+    and `workplace_id, at`).
+
+    `quiet_minutes` runs from the later of the last scan and the seat: a person
+    who sat down ten minutes ago has had ten minutes to scan, whatever the
+    table did before him. None for a free table.
+    """
+    if not codes:
+        return {}
+    since = start_of_day_kyiv(to_kyiv(now).date())
+    wanted = select(Workplace.id).where(Workplace.code.in_(codes)).scalar_subquery()
+    accepted = (
+        select(
+            StageEvent.workplace_id.label("workplace_id"),
+            func.max(StageEvent.scanned_at).label("at"),
+        )
+        .where(
+            StageEvent.stage.in_(_SCAN_STAGES),
+            StageEvent.scanned_at >= since,
+            StageEvent.workplace_id.in_(wanted),
+        )
+        .group_by(StageEvent.workplace_id)
+        .subquery()
+    )
+    refused = (
+        select(ScanRefusal.workplace_id.label("workplace_id"), func.max(ScanRefusal.at).label("at"))
+        .where(ScanRefusal.workplace_id.in_(wanted), ScanRefusal.at >= since)
+        .group_by(ScanRefusal.workplace_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(Workplace.code, WorkplaceBinding.bound_at, accepted.c.at, refused.c.at)
+        .select_from(Workplace)
+        .outerjoin(
+            WorkplaceBinding,
+            (WorkplaceBinding.workplace_id == Workplace.id)
+            & WorkplaceBinding.released_at.is_(None),
+        )
+        .outerjoin(accepted, accepted.c.workplace_id == Workplace.id)
+        .outerjoin(refused, refused.c.workplace_id == Workplace.id)
+        .where(Workplace.code.in_(codes))
+    )
+    quiet: dict[str, dict] = {}
+    for code, bound_at, accepted_at, refused_at in rows.all():
+        scans = [as_aware(t) for t in (accepted_at, refused_at) if t is not None]
+        last_scan = max(scans) if scans else None
+        seated_since = as_aware(bound_at) if bound_at is not None else None
+        minutes = None
+        if seated_since is not None:
+            start = max(seated_since, last_scan) if last_scan else seated_since
+            minutes = max(0, int((now - start).total_seconds() // 60))
+        quiet[code] = {
+            "seated": seated_since is not None,
+            "seated_since": seated_since,
+            "last_scan_at": last_scan,
+            "quiet_minutes": minutes,
+        }
+    return quiet
+
+
 async def list_devices(db: AsyncSession) -> dict:
     """The whole page in one answer: the server, then every PC and what hangs on it.
 
@@ -293,6 +374,12 @@ async def list_devices(db: AsyncSession) -> dict:
         # waiting for somebody to seat it.
         key=lambda p: (labels.get(p.code or "", p.code or ""), p.address or "", p.device_id),
     )
+    without_pc_lines = [station_pages.page_dict(p, labels, now) for p in without_pc]
+    # «СК-26b»: a beating page at a table -- is somebody seated, and since when silent.
+    page_lines = [pc["page"] for pc in pcs if pc["page"]] + without_pc_lines
+    quiet = await _scan_quiet(db, {str(p["code"]) for p in page_lines if p["code"]}, now)
+    for line in page_lines:
+        line.update(quiet.get(str(line["code"]), _NOT_SEATED) if line["code"] else _NOT_SEATED)
 
     # «Т-6a»: today's touches and phone opens of each device's table -- the
     # tablet's own table; the PC's is the one its page shows, else its first
@@ -331,7 +418,7 @@ async def list_devices(db: AsyncSession) -> dict:
         "tablets": tablets,
         "pages": {
             "available": pages.available,
-            "without_pc": [station_pages.page_dict(p, labels, now) for p in without_pc],
+            "without_pc": without_pc_lines,
         },
         "tables": [{"code": t.code, "label_uk": t.label_uk} for t in tables if t.is_active],
     }

@@ -6,7 +6,14 @@ import { staffKeys } from '@/api/queryKeys';
 import { Button, Select, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { PAGES_UNAVAILABLE, PAGE_NOT_MATCHED, PAGE_NOT_SEEN, MOVE_SENT, pageLine } from './words';
+import {
+    PAGES_UNAVAILABLE,
+    PAGE_NOT_MATCHED,
+    PAGE_NOT_SEEN,
+    MOVE_SENT,
+    pageLine,
+    quietLine,
+} from './words';
 
 /**
  * The table a PC's page shows, and «Перенести на стіл…» («О-4b» door 2).
@@ -27,6 +34,11 @@ import { PAGES_UNAVAILABLE, PAGE_NOT_MATCHED, PAGE_NOT_SEEN, MOVE_SENT, pageLine
  * says «ПК ще не знає свого стола», and every active table is offered,
  * because there is no current table to leave out. This is the first seat of
  * a PC whose scanner never homed it.
+ *
+ * A page that beats at a seated table which has scanned nothing for 45
+ * minutes says «сканів немає N хв» under its line («СК-26b»): the page is
+ * alive and the scanner is not reaching it, which nothing else on the panel
+ * can show.
  */
 export default function PageMove({
     subject,
@@ -70,12 +82,14 @@ export default function PageMove({
         .filter((table) => table.code !== page?.code)
         .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));
     const blocked = reason !== null || pending;
+    const quiet = page && reason === null ? quietLine(page) : null;
 
     return (
         <div className="flex flex-col gap-2">
             <span className={reason ? 'text-sm text-ink-muted' : 'text-sm text-ink'}>
                 {reason ?? (page ? pageLine(page) : '')}
             </span>
+            {quiet && <span className="text-sm font-semibold text-warning">{quiet}</span>}
             {pending && (
                 <span role="status" className="text-sm font-semibold text-ink">
                     {MOVE_SENT}

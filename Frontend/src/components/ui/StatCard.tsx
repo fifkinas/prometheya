@@ -48,10 +48,7 @@ export function StatCard({
             <div className="flex items-center justify-between gap-2">
                 <span className="overline">{label}</span>
                 {live && (
-                    <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 animate-pulse rounded-full bg-success"
-                    />
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
                 )}
                 {icon}
             </div>

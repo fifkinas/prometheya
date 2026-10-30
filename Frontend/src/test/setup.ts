@@ -75,6 +75,12 @@ if (typeof window !== 'undefined') {
     HTMLMediaElement.prototype.play = () => Promise.resolve();
     HTMLMediaElement.prototype.pause = () => {};
 
+    // jsdom does not implement `window.focus()` either and says so on the
+    // console. Every station page asks for the focus on load («СК-26»), so
+    // every station test would print that line; a test that needs the call
+    // spies on it.
+    window.focus = () => {};
+
     // Modal moves focus inward through requestAnimationFrame; jsdom provides it
     // but guarantees no frame, so we call back immediately and keep the tests
     // independent of timing.

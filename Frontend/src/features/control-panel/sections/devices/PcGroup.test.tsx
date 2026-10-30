@@ -196,3 +196,46 @@ describe('PcGroup: a PC whose page knows no table yet («О-4c»)', () => {
         expect(devicesApi.movePc).toHaveBeenCalledWith(1, '1_2');
     });
 });
+
+describe('PcGroup — a seated table that scans nothing («СК-26b»)', () => {
+    const seated = (quiet_minutes: number | null, over: Partial<StationPage> = {}) =>
+        aPage({
+            seated: true,
+            seated_since: '2026-10-30T09:00:00+02:00',
+            last_scan_at: null,
+            quiet_minutes,
+            ...over,
+        });
+
+    it('names the minutes once a seated table has said nothing for 45', () => {
+        renderRow(stationPc({ page: seated(48) }));
+
+        const line = screen.getByText('сканів немає 48 хв');
+        expect(line).toHaveClass('text-warning');
+    });
+
+    it('says nothing while the silence is shorter', () => {
+        renderRow(stationPc({ page: seated(44) }));
+
+        expect(screen.queryByText(/сканів немає/)).toBeNull();
+    });
+
+    it('says nothing for a free table, however long it has been quiet', () => {
+        renderRow(stationPc({ page: aPage({ seated: false, quiet_minutes: null }) }));
+
+        expect(screen.queryByText(/сканів немає/)).toBeNull();
+    });
+
+    it('leaves a page that does not beat to its own line', () => {
+        renderRow(stationPc({ page: null }));
+
+        expect(screen.getByText(/Сторінку не бачили/)).toBeInTheDocument();
+        expect(screen.queryByText(/сканів немає/)).toBeNull();
+    });
+
+    it('reads an answer from before the field existed as nothing to say', () => {
+        renderRow(stationPc({ page: aPage() }));
+
+        expect(screen.queryByText(/сканів немає/)).toBeNull();
+    });
+});

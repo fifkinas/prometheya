@@ -138,6 +138,17 @@ export const StationPageSchema = z.object({
     seconds_ago: z.number().int(),
     move_to: z.string().nullable(),
     move_to_label: z.string().nullable(),
+    /** «СК-26b»: somebody holds the page's table now (an open binding). */
+    seated: z.boolean().optional(),
+    /** When that person sat down; null while the table is free. */
+    seated_since: z.string().nullish(),
+    /** The latest scan at the table today, accepted or refused; null for none. */
+    last_scan_at: z.string().nullish(),
+    /**
+     * Whole minutes since the later of that scan and the seat, on the
+     * server's clock; null while the table is free.
+     */
+    quiet_minutes: z.number().int().nullish(),
 });
 export type StationPage = z.infer<typeof StationPageSchema>;
 

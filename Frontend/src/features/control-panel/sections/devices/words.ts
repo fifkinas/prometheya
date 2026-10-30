@@ -463,6 +463,27 @@ export function pageLine(page: StationPage): string {
     return `Сторінка: стіл «${page.label_uk ?? page.code}», бачили ${page.seconds_ago} с тому`;
 }
 
+/**
+ * «СК-26b»: how long a seated table may say nothing before «Пристрої» names it.
+ * 30.10.2026 the soldering laptop's page beat for 50 minutes while no scan
+ * reached it, and the table looked healthy; a working table scans every few
+ * minutes, and a lunch break frees the table, so 45 minutes is not a pause.
+ */
+export const QUIET_AFTER_MINUTES = 45;
+
+/**
+ * «СК-26b»: «сканів немає N хв» for a page that beats at a seated table that
+ * has scanned nothing — accepted or refused — for `QUIET_AFTER_MINUTES`.
+ * Null otherwise: a free table is allowed its silence, and a page that does
+ * not beat has its own line (`PAGE_NOT_SEEN`), so it never reaches here.
+ */
+export function quietLine(page: StationPage): string | null {
+    if (!page.seated || page.code === null) return null;
+    const minutes = page.quiet_minutes;
+    if (minutes === null || minutes === undefined || minutes < QUIET_AFTER_MINUTES) return null;
+    return `сканів немає ${minutes} хв`;
+}
+
 /** «Т-6a»: said instead of the two numbers when Redis cannot count them. */
 export const TOUCHES_UNAVAILABLE = 'Redis недоступний';
 

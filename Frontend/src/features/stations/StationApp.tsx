@@ -36,6 +36,7 @@ import {
 } from './stationStyles';
 import TestingStation from './TestingStation';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
+import { NOT_LISTENING, useScreenListens } from './useScreenListens';
 import { useStationHoming, type StationHoming } from './useStationHoming';
 import { StationButton } from './StationButton';
 import { useWedgeScanner } from './useWedgeScanner';
@@ -47,6 +48,15 @@ import WeldSolderStation from './WeldSolderStation';
  * the server refused — so a station is never more than half a minute stale.
  */
 const STATION_POLL_MS = 30_000;
+
+/**
+ * «СК-26»: the line of a page that hears no scanner. An opaque raised ground
+ * with the warning colour on the edge and in the words, as `ViewAsBanner`'s
+ * (a solid `bg-warning` under text measures 1.8:1). Under the scan flash's
+ * rung, so a scan's own answer is never covered by it.
+ */
+const NOT_LISTENING_LINE =
+    'fixed inset-x-0 top-0 z-[999996] m-0 border-b-2 border-warning bg-surface-raised px-[2vmin] py-[1vmin] text-center text-st-header font-semibold text-warning';
 
 /**
  * One wall PC at one table, at `/station/:code` — or at the bare `/station`,
@@ -124,6 +134,11 @@ export default function StationApp() {
     // «СК-17»: the station is a kiosk screen — no zoom, no page scroll, and
     // the `html.kiosk` class the stylesheet keys that on. Restored on leave.
     useEffect(applyKioskViewport, []);
+
+    // «СК-26»: a page without the keyboard focus hears no scanner; the line
+    // at the top says so, and a tap anywhere gives the focus back.
+    const rootRef = useRef<HTMLDivElement>(null);
+    const { listening } = useScreenListens(rootRef);
 
     // Read once, at mount: where this PC was left. The homing hook navigates
     // by itself when a sticker moves it, so nothing here has to watch the key
@@ -222,7 +237,12 @@ export default function StationApp() {
     // strip row; every other screen gets the word in the header's row here.
     return (
         <ScanFlashContext.Provider value={raiseFlash}>
-            <div data-testid="station-root" className={STATION_ROOT}>
+            <div
+                ref={rootRef}
+                data-testid="station-root"
+                tabIndex={-1}
+                className={`${STATION_ROOT} outline-none`}
+            >
                 {!working && (
                     <div className={STATION_TOP}>
                         <HomingNotice homing={homing} />
@@ -230,6 +250,13 @@ export default function StationApp() {
                 )}
                 {content}
             </div>
+            {/* Fixed over the header row, so it takes no height from the one
+                screen («СК-17») and never sits on the scan's answer below. */}
+            {!listening && (
+                <p role="alert" className={NOT_LISTENING_LINE}>
+                    {NOT_LISTENING}
+                </p>
+            )}
             <ScanFlash event={flashEvent} />
         </ScanFlashContext.Provider>
     );
