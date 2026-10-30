@@ -39,6 +39,11 @@ day before anything is pooled). The series:
 A named series leaves out people in stealth (`is_hidden`, `.isnot(True)`):
 stealth hides a person from every list. The totals — output, reasons,
 reworks — still count their scans, because the packs were made.
+
+The two named series are the trade's own business («КЯ-16»,
+`production_reads.person_scope`): a reader who does not lead the whole plant
+reads them for his own people only, and the eight lines are the eight of
+his. Everything else on the tab is the plant's for everybody.
 """
 
 from __future__ import annotations
@@ -58,7 +63,7 @@ from core.timeutils import KYIV_TZ, to_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryUnit, StageEvent, Worker, Workplace
 from services import norms_service, scan_refusals
 from services.norms_service import day_bounds, day_percent
-from services.production_reads import _AT_A_TABLE, defects_made
+from services.production_reads import _AT_A_TABLE, defects_made, in_scope
 from services.productivity import bounded
 from services.spec_order import spec_priority_map, worker_sort_key
 
@@ -130,7 +135,11 @@ async def _output_by_day(
 
 
 async def _norm_by_person(
-    db: AsyncSession, start: date, end: date, output: dict[int, int]
+    db: AsyncSession,
+    start: date,
+    end: date,
+    output: dict[int, int],
+    scope: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Every scanning person's day percent, a day at a time, by the plant's own rule."""
     first, _ = day_bounds(start)
@@ -173,6 +182,7 @@ async def _norm_by_person(
         .scalars()
         .all()
     )
+    workers = [worker for worker in workers if in_scope(scope, worker.id)]
     top = set(
         sorted(
             (worker.id for worker in workers),
@@ -194,7 +204,7 @@ async def _norm_by_person(
 
 
 async def _defects(
-    db: AsyncSession, start: date, end: date
+    db: AsyncSession, start: date, end: date, scope: set[int] | None = None
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     first, _ = day_bounds(start)
     _, last = day_bounds(end)
@@ -240,7 +250,7 @@ async def _defects(
     producers: list[dict[str, Any]] = [
         {"worker_id": worker_id, "full_name": names[worker_id], "count": count}
         for worker_id, count in counts.items()
-        if worker_id in visible
+        if worker_id in visible and in_scope(scope, worker_id)
     ]
     producers.sort(key=lambda row: (-row["count"], row["full_name"], row["worker_id"]))
     return by_reason, {"people": producers, "unattributed": unattributed}
@@ -382,16 +392,21 @@ async def _reworks_by_week(db: AsyncSession, start: date, end: date) -> list[dic
     return [{"week": monday.isoformat(), "count": counts.get(monday, 0)} for monday in weeks]
 
 
-async def charts(db: AsyncSession, start: date, end: date) -> dict[str, Any]:
-    """Every series of «Графіки» for `[start, end]`, Kyiv days, both ends included."""
+async def charts(
+    db: AsyncSession, start: date, end: date, scope: set[int] | None = None
+) -> dict[str, Any]:
+    """Every series of «Графіки» for `[start, end]`, Kyiv days, both ends included.
+
+    `scope` narrows the two named series to the reader's people («КЯ-16»).
+    """
     start, end = bounded(start, end)
     output, per_person = await _output_by_day(db, start, end)
-    by_reason, by_producer = await _defects(db, start, end)
+    by_reason, by_producer = await _defects(db, start, end, scope)
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
         "output_by_day": output,
-        "norm_by_person_by_day": await _norm_by_person(db, start, end, per_person),
+        "norm_by_person_by_day": await _norm_by_person(db, start, end, per_person, scope),
         "defects_by_reason": by_reason,
         "defects_by_producer": by_producer,
         "refusals_by_day": await _refusals(db, today_kyiv()),

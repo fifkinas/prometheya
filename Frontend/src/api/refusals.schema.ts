@@ -66,13 +66,16 @@ const ByReasonSchema = z.record(z.string(), z.number().int());
 
 /**
  * «Відмови за період» (GET /production/refusals): the rows newest first, cut
- * at the server's cap (`capped`, with the real `total`), and the totals per
- * person — in the plant's order of people, the free table last — and per table.
+ * at the server's cap (`capped`, with `rows_total` the reader's rows before
+ * the cut), and the totals per person — in the plant's order of people, the
+ * free table last — and per table. Since «КЯ-16» the rows and the totals per
+ * person are the reader's own people; `total` and the tables stay the plant's.
  */
 export const PeriodRefusalsSchema = z.object({
     start: z.string(),
     end: z.string(),
     total: z.number().int(),
+    rows_total: z.number().int().optional(),
     capped: z.boolean(),
     rows: z.array(RefusalRowSchema),
     by_person: z.array(

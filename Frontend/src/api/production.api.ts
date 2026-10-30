@@ -921,6 +921,8 @@ export const TestUnitDeletedSchema = z.object({
     battery_name: z.string(),
     stage: z.string(),
     events: z.number().int(),
+    // «КЯ-8b»: the corrections of the pack's scans went with them.
+    corrections: z.number().int().default(0),
 });
 export type TestUnitDeleted = z.infer<typeof TestUnitDeletedSchema>;
 

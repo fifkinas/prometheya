@@ -184,6 +184,30 @@ describe('«Видалити назавжди (тестовий виріб)»', 
         expect(screen.queryByText(/1 подію/)).not.toBeInTheDocument();
     });
 
+    it('names the corrections that go with the scans («КЯ-8b»)', async () => {
+        const correction = {
+            from_worker_name: 'Коваль Ірина',
+            to_worker_name: 'Шевченко Марія',
+            reason: 'Зварювала вона',
+            corrected_at: '2026-10-20T07:00:00Z',
+            corrected_by_name: 'Старший Іван',
+        };
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue({
+            ...TIMELINE,
+            events: TIMELINE.events.map((event, i) =>
+                i === 1 ? { ...event, corrections: [correction] } : event,
+            ),
+        });
+        renderCard(true);
+        await find();
+
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Видалити назавжди (тестовий виріб)' }),
+        );
+
+        expect(screen.getByText(/а з ними 1 виправлення зарахування/)).toBeInTheDocument();
+    });
+
     it('deletes on the matching digits and the card answers the tombstone', async () => {
         vi.mocked(productionApi.getUnitTimeline)
             .mockResolvedValueOnce(TIMELINE)
@@ -193,6 +217,7 @@ describe('«Видалити назавжди (тестовий виріб)»', 
             battery_name: 'ПА-48',
             stage: 'welded',
             events: 2,
+            corrections: 0,
         });
         renderCard(true);
         await find();

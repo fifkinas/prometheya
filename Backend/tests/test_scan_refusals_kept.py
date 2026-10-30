@@ -17,11 +17,8 @@ import pytest_asyncio
 from sqlalchemy import select
 from sqlalchemy import text as sa_text
 
-import core.security
 import services.production_service as production
-from api.routers import production_reads
 from api.routers.production import _scan_rate
-from core.permissions import Permission
 from core.redis_client import redis_client
 from core.security import create_kiosk_token
 from core.serials import mint_serial
@@ -592,30 +589,8 @@ async def test_the_timeline_carries_the_packs_own_refusals(client, db, make_work
     assert data["refusals"][0]["workplace_label"] == table.label_uk
 
 
-async def test_one_persons_refusals_need_view_all_logs_and_the_board_does_not(
-    client, db, make_worker, auth_cookie, monkeypatch
-):
-    viewer = await make_worker(role="super_admin", tg_chat_id="5420107")
-    await db.commit()
-
-    def production_only(user):
-        return [Permission.VIEW_PRODUCTION]
-
-    monkeypatch.setattr(core.security, "permissions_for", production_only)
-    monkeypatch.setattr(production_reads, "permissions_for", production_only)
-
-    board = await client.get(REFUSALS, headers=auth_cookie(viewer))
-    person = await client.get(
-        REFUSALS, params={"worker_id": viewer.id}, headers=auth_cookie(viewer)
-    )
-    sheet = await client.get(
-        f"{REFUSALS}.xlsx", params={"worker_id": viewer.id}, headers=auth_cookie(viewer)
-    )
-
-    assert board.status_code == 200, board.text
-    assert person.status_code == 403
-    assert person.json()["detail"] == production_reads.REFUSALS_PERSON_RIGHT
-    assert sheet.status_code == 403
+# One person's refusals: the filter follows the reader's scope since «КЯ-16»
+# (`tests/test_person_scope.py`), not VIEW_ALL_LOGS.
 
 
 # --------------------------------------------------------------------------

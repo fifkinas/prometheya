@@ -62,6 +62,14 @@ himself. The station's sentence a row keeps may name a hidden person too
 per person put every hidden person in one «приховано» line: a line each
 would still say how many there are. `person_summary` and `for_day` name
 nobody.
+
+**Scope («КЯ-16»).** A refusal names a person, so it is the trade's own
+business (`production_reads.person_scope`): a reader who does not lead the
+whole plant reads the rows and the totals per person of his own people only,
+plus the refusals at a free table, which name nobody. `total` and the totals
+per table stay the plant's -- tables are not people -- and `rows_total` is
+how many rows this reader's list holds before the cap. On a pack's timeline
+a refusal outside the scope stays, its person «інша дільниця» with no id.
 """
 
 from __future__ import annotations
@@ -72,7 +80,7 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,6 +93,7 @@ from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
 from services import production_service as production
+from services.production_reads import _within
 from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
 from services.worker_badges import BADGE_REFUSED
 
@@ -489,6 +498,23 @@ def _filters(
     return clauses
 
 
+def _scoped(clauses: list[Any], scope: set[int] | None) -> list[Any]:
+    """The filters narrowed to the reader's people, and the free tables that name nobody.
+
+    A deleted card (no id, its copied name kept) is nobody's reach any more, so
+    a narrowed reader does not read it.
+    """
+    if scope is None:
+        return clauses
+    return [
+        *clauses,
+        or_(
+            ScanRefusal.worker_id.in_(sorted(scope)),
+            and_(ScanRefusal.worker_id.is_(None), ScanRefusal.worker_name.is_(None)),
+        ),
+    ]
+
+
 def _iso(value: datetime | None) -> str | None:
     return to_kyiv(value).isoformat() if value is not None else None
 
@@ -599,13 +625,20 @@ async def _tables(db: AsyncSession, clauses: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _holder(refusal: ScanRefusal, mask: StealthMask) -> tuple[int | None, str | None]:
+def _holder(
+    refusal: ScanRefusal, mask: StealthMask, scope: set[int] | None = None
+) -> tuple[int | None, str | None]:
     """(worker_id, worker_name) of the row as this reader may read them."""
-    return mask.person(refusal.worker_id, refusal.worker_name)
+    return _within(scope, refusal.worker_id, mask.person(refusal.worker_id, refusal.worker_name))
 
 
-def _row(refusal: ScanRefusal, label: str | None, mask: StealthMask = NO_MASK) -> dict[str, Any]:
-    worker_id, worker_name = _holder(refusal, mask)
+def _row(
+    refusal: ScanRefusal,
+    label: str | None,
+    mask: StealthMask = NO_MASK,
+    scope: set[int] | None = None,
+) -> dict[str, Any]:
+    worker_id, worker_name = _holder(refusal, mask, scope)
     return {
         "id": refusal.id,
         "at": _iso(refusal.at),
@@ -652,6 +685,7 @@ async def period(
     end: date,
     *,
     viewer: Worker | None = None,
+    scope: set[int] | None = None,
     worker_id: int | None = None,
     workplace_id: int | None = None,
     reason: str | None = None,
@@ -660,26 +694,35 @@ async def period(
 
     The totals per person and per table cover the whole filtered period, so a
     capped list never makes a count smaller than it is; `capped` says the list
-    was cut and `total` how many there are. `viewer` decides the stealth mask;
-    none is the mask for everybody.
+    was cut and `rows_total` how many rows there are, `total` the plant's
+    count. `viewer` decides the stealth mask; none is the mask for everybody.
+    `scope` is the reader's people (`production_reads.person_scope`); None is
+    the plant.
     """
     check_period(start, end, reason)
     clauses = _filters(start, end, worker_id, workplace_id, reason)
+    own = _scoped(clauses, scope)
     mask = await stealth_mask(db, viewer)
-    total = int(
-        (
-            await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
-        ).scalar_one()
-    )
+    total = await _count(db, clauses)
+    rows_total = total if scope is None else await _count(db, own)
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
         "total": total,
-        "capped": total > ROW_CAP,
-        "rows": await _rows(db, clauses, ROW_CAP, mask),
-        "by_person": await _people(db, clauses, mask),
+        "rows_total": rows_total,
+        "capped": rows_total > ROW_CAP,
+        "rows": await _rows(db, own, ROW_CAP, mask),
+        "by_person": await _people(db, own, mask),
         "by_table": await _tables(db, clauses),
     }
+
+
+async def _count(db: AsyncSession, clauses: list[Any]) -> int:
+    return int(
+        (
+            await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
+        ).scalar_one()
+    )
 
 
 async def person_summary(db: AsyncSession, worker_id: int, start: date, end: date) -> dict:
@@ -702,18 +745,18 @@ async def sheet(
     end: date,
     *,
     viewer: Worker | None = None,
+    scope: set[int] | None = None,
     worker_id: int | None = None,
     workplace_id: int | None = None,
     reason: str | None = None,
 ) -> tuple[list[str], list[list[Any]]]:
-    """The workbook «Відмови сканування»: one line a refusal, newest first, bounded."""
+    """The workbook «Відмови сканування»: one line a refusal, newest first, bounded.
+
+    The reader's own rows only, as on the panel (`scope`, «КЯ-16»).
+    """
     check_period(start, end, reason)
-    clauses = _filters(start, end, worker_id, workplace_id, reason)
-    total = int(
-        (
-            await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
-        ).scalar_one()
-    )
+    clauses = _scoped(_filters(start, end, worker_id, workplace_id, reason), scope)
+    total = await _count(db, clauses)
     if total > EXPORT_CAP:
         raise PeriodTooWideError(EXPORT_TOO_MANY.format(cap=f"{EXPORT_CAP:,}".replace(",", " ")))
     mask = await stealth_mask(db, viewer)
@@ -734,17 +777,21 @@ async def sheet(
 
 
 async def unit_rows(
-    db: AsyncSession, serial: str, viewer: Worker | None = None
+    db: AsyncSession,
+    serial: str,
+    viewer: Worker | None = None,
+    scope: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """One pack's own refusals, oldest first, for its timeline.
 
     By the pack's key, not the text: a refusal is the pack's only once the
     serial named a pack that existed, and a deleted test pack («КЯ-8») takes
     its refusals' link with it (SET NULL) while the rows stay in the report.
+    Outside `scope` the row stays and its person reads «інша дільниця».
     """
     mask = await stealth_mask(db, viewer)
     return [
-        _row(refusal, label, mask)
+        _row(refusal, label, mask, scope)
         for refusal, label in (
             await db.execute(
                 select(ScanRefusal, Workplace.label_uk)

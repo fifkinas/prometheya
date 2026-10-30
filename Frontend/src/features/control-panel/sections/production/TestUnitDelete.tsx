@@ -15,13 +15,17 @@ const SERIAL_DIGITS = /^\d{10}$/;
 // sentences need («КЯ-10» — the dialog said «1 подію»).
 const eventsWord = (n: number) => plural(n, 'подія', 'події', 'подій');
 const eventsWith = (n: number) => plural(n, 'подією', 'подіями', 'подіями');
+// «КЯ-8b»: «і 2 виправлення зарахування», «разом із 1 виправленням».
+const correctionsWord = (n: number) => plural(n, 'виправлення', 'виправлення', 'виправлень');
+const correctionsWith = (n: number) => plural(n, 'виправленням', 'виправленнями', 'виправленнями');
 
 /**
  * «Видалити назавжди (тестовий виріб)» — the programmer's alone («КЯ-8», 25.10.2026).
  *
  * The owner: the pilot's packs were tests, and they go one at a time. The
- * dialog says what goes (the pack and its scans, counted) and what stays (the
- * record that the label existed, the write-offs, the refused scans), and the
+ * dialog says what goes (the pack, its scans and, since «КЯ-8b», the
+ * corrections of those scans, counted) and what stays (the record that the
+ * label existed, the write-offs, the refused scans), and the
  * button stays dead until the ten digits are typed again. It reads the same
  * timeline the card above draws, so the count it names is the one on screen;
  * after the delete that timeline answers the tombstone.
@@ -43,8 +47,12 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
         onSuccess: (result) => {
             setOpen(false);
             setTyped('');
+            const corrections =
+                result.corrections > 0
+                    ? ` і ${result.corrections} ${correctionsWith(result.corrections)} зарахування`
+                    : '';
             toast.success(
-                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування.`,
+                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування${corrections}.`,
                 6000,
             );
             void queryClient.invalidateQueries({ queryKey: productionKeys.all });
@@ -55,6 +63,9 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
     if (!unit) return null;
 
     const events = timeline.data?.events.length ?? 0;
+    const corrections =
+        timeline.data?.events.reduce((sum, event) => sum + (event.corrections?.length ?? 0), 0) ??
+        0;
     const matches = typed.trim() === unit.serial;
     const close = () => {
         if (remove.isPending) return;
@@ -99,6 +110,8 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
                         {events === 0
                             ? 'жодної події сканування — його ще ніде не сканували'
                             : `${events} ${eventsWord(events)} сканування`}
+                        {corrections > 0 &&
+                            `, а з ними ${corrections} ${correctionsWord(corrections)} зарахування — це теж тестові дані`}
                         . Повернути це не можна.
                     </p>
                     <p className="m-0 text-ink-muted">

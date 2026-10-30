@@ -28,6 +28,7 @@ from database.models import (
     ErasedLabel,
     ScanRefusal,
     StageEvent,
+    StageEventCorrection,
     Workplace,
 )
 from services.ws_manager import manager
@@ -202,3 +203,82 @@ async def test_the_timeline_answers_the_tombstone_and_a_second_delete_the_erased
     assert data["refusals"] == []
     assert second.status_code == 409
     assert second.json()["detail"].startswith(f"Етикетку {serial} стерто назавжди")
+
+
+# --------------------------------------------------------------------------
+# «КЯ-8b»: the delete takes the pack's corrections with it
+# --------------------------------------------------------------------------
+
+
+async def test_a_pack_with_two_corrections_deletes_and_the_journal_names_them(
+    client, db, make_worker, auth_cookie
+):
+    programmer = await make_worker(role="programmer", full_name="Стас Програміст")
+    senior = await make_worker(full_name="Старший Іван")
+    welder = await make_worker(full_name="Зварник Петро")
+    unit, _ = await make_pack(db, stage="welded", events=["assembled", "welded"])
+    events = (
+        (await db.execute(select(StageEvent).where(StageEvent.unit_id == unit.id))).scalars().all()
+    )
+    for event, by in zip(events, (senior, programmer), strict=True):
+        db.add(
+            StageEventCorrection(
+                event_id=event.id,
+                from_worker_name=None,
+                to_worker_id=welder.id,
+                to_worker_name=welder.full_name,
+                reason="Зварював він, а не стіл",
+                corrected_by_id=by.id,
+                corrected_by_name=by.full_name,
+            )
+        )
+    await db.commit()
+    unit_id, serial = unit.id, unit.serial
+    event_ids = [event.id for event in events]
+
+    resp = await delete(client, serial, serial, auth_cookie(programmer))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["corrections"] == 2
+    db.expire_all()
+    assert await db.get(BatteryUnit, unit_id) is None
+    left = await db.execute(
+        select(func.count())
+        .select_from(StageEventCorrection)
+        .where(StageEventCorrection.event_id.in_(event_ids))
+    )
+    assert left.scalar_one() == 0
+    assert (
+        await db.execute(select(ErasedLabel).where(ErasedLabel.serial == serial))
+    ).scalar_one() is not None
+    line = (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.description.like(f"Видалено тестовий виріб {serial}%")
+            )
+        )
+    ).scalar_one()
+    assert "подій 2, виправлень: 2 (Старший Іван, Стас Програміст); видалив(ла)" in line
+
+
+async def test_a_pack_without_corrections_keeps_its_journal_line(
+    client, db, make_worker, auth_cookie
+):
+    programmer = await make_worker(role="programmer", full_name="Стас Програміст")
+    unit, _ = await make_pack(db, stage="assembled", events=["assembled"])
+    await db.commit()
+    serial = unit.serial
+
+    resp = await delete(client, serial, serial, auth_cookie(programmer))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["corrections"] == 0
+    line = (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.description.like(f"Видалено тестовий виріб {serial}%")
+            )
+        )
+    ).scalar_one()
+    assert "подій 1; видалив(ла): Стас Програміст" in line
+    assert "виправлень" not in line

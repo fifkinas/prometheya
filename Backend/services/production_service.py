@@ -2515,10 +2515,17 @@ async def delete_test_unit(
     only the programmer, the route's door -- deletes one «точечно». One pack a
     call, and its ten digits typed twice: the path and `confirm_serial`.
 
-    What goes, in one transaction: the pack's `stage_events` (deleted by name,
-    because their key is RESTRICT -- the one place besides «П-8» a scan row is
-    deleted, and the reason is the same: the object never existed for real)
-    and the `battery_units` row. What stays: an `erased_labels` tombstone
+    What goes, in one transaction: the corrections of the pack's scans
+    (`stage_event_corrections`, «КЯ-8b», 30.10.2026 -- a test pack's
+    corrections are test data too, and until then their RESTRICT key refused
+    the delete with 409 on any pack whose scan was ever re-credited), the
+    pack's `stage_events` (deleted by name, because their key is RESTRICT --
+    the one place besides «П-8» a scan row is deleted, and the reason is the
+    same: the object never existed for real) and the `battery_units` row.
+    Both keys stay RESTRICT: the delete is explicit and counted, never a
+    cascade. The journal line names how many corrections went and who made
+    them («виправлень: 2 (ПІБ, …)») -- the tombstone row has no column for
+    them, and the journal is kept for all time («Ш»). What stays: an `erased_labels` tombstone
     filled as «Стерти назавжди» fills it, with the bin and the erase both now
     and both by the programmer, so «надруковано» for that day keeps its number
     and a later scan of the number answers ERASED_SERIAL; the refusals that
@@ -2541,6 +2548,17 @@ async def delete_test_unit(
         ).all()
     }
     events = sum(counts.values())
+    corrected_by = [
+        name
+        for (name,) in (
+            await db.execute(
+                select(StageEventCorrection.corrected_by_name)
+                .join(StageEvent, StageEvent.id == StageEventCorrection.event_id)
+                .where(StageEvent.unit_id == unit.id)
+                .order_by(StageEventCorrection.corrected_at, StageEventCorrection.id)
+            )
+        ).all()
+    ]
     battery_name = (await _battery_names(db, [unit.battery_id]))[unit.battery_id]
     printed_by = await _worker_names(db, [unit.created_by_id])
     moment = now_kyiv()
@@ -2561,6 +2579,16 @@ async def delete_test_unit(
         )
     )
     await db.flush()
+    if corrected_by:
+        await db.execute(
+            delete(StageEventCorrection)
+            .where(
+                StageEventCorrection.event_id.in_(
+                    select(StageEvent.id).where(StageEvent.unit_id == unit.id)
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
     await db.execute(
         delete(StageEvent)
         .where(StageEvent.unit_id == unit.id)
@@ -2571,15 +2599,30 @@ async def delete_test_unit(
         .where(BatteryUnit.id == unit.id)
         .execution_options(synchronize_session=False)
     )
+    corrections = len(corrected_by)
+    # «КЯ-8b»: how many corrections went and who made them, once each, in the
+    # order they did; a pack with none keeps the line it always had.
+    went = (
+        f", виправлень: {corrections} ({', '.join(dict.fromkeys(corrected_by))})"
+        if corrected_by
+        else ""
+    )
     _journal(
         db,
         actor,
         f"Видалено тестовий виріб {clean} («{battery_name}»), етап "
-        f"«{_UNIT_STAGE_WORDS.get(stage, stage)}», подій {events}; видалив(ла): {actor.full_name}",
+        f"«{_UNIT_STAGE_WORDS.get(stage, stage)}», подій {events}{went}; "
+        f"видалив(ла): {actor.full_name}",
     )
     await db.commit()
     await _notify(["production"], "printed")
-    return {"serial": clean, "battery_name": battery_name, "stage": stage, "events": events}
+    return {
+        "serial": clean,
+        "battery_name": battery_name,
+        "stage": stage,
+        "events": events,
+        "corrections": corrections,
+    }
 
 
 # =============================================================================

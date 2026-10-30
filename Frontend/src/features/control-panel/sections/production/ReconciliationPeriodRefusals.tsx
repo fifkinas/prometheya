@@ -49,8 +49,9 @@ const idOrNull = (value: string): number | null => (value === '' ? null : Number
  * the whole period, so a filter never hides the other names. A refusal is a
  * fact about a scan, not a verdict on a person, and the words stay plain.
  *
- * The person filter is drawn only for view_all_logs: one person's refusals
- * are that person's detail, and the server answers 403 to it without the right.
+ * The person filter is drawn only for view_all_logs, as before «КЯ-16». Since
+ * then the server narrows the whole report to the reader's people and answers
+ * 403 only to a person outside them.
  */
 export default function ReconciliationPeriodRefusals({
     attDate,
@@ -183,8 +184,8 @@ export default function ReconciliationPeriodRefusals({
                 </div>
                 {data.capped && (
                     <p className="m-0 text-sm text-ink-muted">
-                        Показано {data.rows.length} найновіших з {data.total}. Усі рядки — у файлі
-                        Excel.
+                        Показано {data.rows.length} найновіших з {data.rows_total ?? data.total}.
+                        Усі рядки — у файлі Excel.
                     </p>
                 )}
             </div>

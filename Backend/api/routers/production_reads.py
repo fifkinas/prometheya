@@ -7,6 +7,14 @@ signed-in management read: the board and the reconciliation need
 VIEW_PRODUCTION, and the two per-person reads need VIEW_ALL_LOGS, because a
 named person's day is the same kind of thing the logs right already opens.
 
+Since «КЯ-16» (30.10.2026) VIEW_PRODUCTION is the door and not the reach:
+every figure the TV leaderboard does not show -- the board's people,
+«За період», the balance column, the charts' named series, the refusals, the
+names on a pack's timeline -- is narrowed to `production_reads.person_scope`
+of the reader, his own trade for a senior and the plant for a LEAD_EVERYONE
+holder. The flow, the racks, the article counts and the per-table figures
+stay the plant's for everybody.
+
 `?date=YYYY-MM-DD` is the Kyiv calendar day; absent means today in Kyiv. The
 one route that reads a range takes `?start=` and `?end=`, both Kyiv days and
 both inclusive.
@@ -20,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
-from core.security import Permission, RequirePermission, get_current_user, permissions_for
+from core.security import Permission, RequirePermission, get_current_user
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import Worker
@@ -51,12 +59,23 @@ _start = Query(None, alias="start")
 _end = Query(None, alias="end")
 
 
+def _own_people(rows: list[dict[str, Any]], scope: set[int] | None) -> list[dict[str, Any]]:
+    """The rows of a per-person list the reader may read («КЯ-16»): his people, or all."""
+    return [row for row in rows if production_reads.in_scope(scope, row.get("worker_id"))]
+
+
 @router.get("/dashboard", dependencies=[_view])
 async def get_dashboard(
-    day: date | None = _day, db: AsyncSession = Depends(get_db)
+    day: date | None = _day,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
+    """The floor for one day. Its `people` (the «Люди» board: credit, norm %,
+    tempo, defects made) are the reader's people («КЯ-16»); the flow, the
+    racks, the shelf and the unattributed counts are the plant's."""
     board = await production_reads.dashboard(db, day or today_kyiv())
     data = await production.mark_idle(db, board)
+    data["people"] = _own_people(data["people"], await production_reads.person_scope(db, user))
     return {"status": "success", "data": data}
 
 
@@ -76,10 +95,14 @@ async def get_productivity(
     end: date | None = _end,
     fmt: Literal["json", "xlsx"] = Query("json", alias="format"),
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any] | StreamingResponse:
-    """«Люди» → «За період»: every person × stage of the range («У-3»)."""
+    """«Люди» → «За період»: every person × stage of the range («У-3») -- the
+    reader's people («КЯ-16»), on screen and in the workbook alike."""
     first, last = _period(start, end)
-    rows = await productivity.people(db, first, last)
+    rows = _own_people(
+        await productivity.people(db, first, last), await production_reads.person_scope(db, user)
+    )
     if fmt == "xlsx":
         headers, lines = productivity.sheet_rows(rows)
         return await excel_service.table_response(
@@ -124,10 +147,15 @@ _charts_rate = Depends(RateLimit("production_charts", limit=60, window=600))
 
 @router.get("/people/norm-balance", dependencies=[_view, _charts_rate])
 async def get_board_norm_balance(
-    day: date | None = _day, db: AsyncSession = Depends(get_db)
+    day: date | None = _day,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The «Баланс» column of «Люди» («КЯ-5»): the unpaid days of the window ending on the day."""
+    """The «Баланс» column of «Люди» («КЯ-5»): the unpaid days of the window ending on the day.
+
+    The reader's people only («КЯ-16»), as the board it is a column of."""
     data = await norm_balance.board(db, day or today_kyiv())
+    data["people"] = _own_people(data["people"], await production_reads.person_scope(db, user))
     return {"status": "success", "data": data}
 
 
@@ -154,11 +182,15 @@ async def get_charts(
     start: date | None = _start,
     end: date | None = _end,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """«Графіки» («КЯ-6»): every series of the tab for one period, the last 30 days by default."""
+    """«Графіки» («КЯ-6»): every series of the tab for one period, the last 30 days by default.
+
+    The norm per person and the defects per producer are the reader's people («КЯ-16»)."""
     today = today_kyiv()
     first = start or today - timedelta(days=29)
-    data = await production_charts.charts(db, first, end or today)
+    scope = await production_reads.person_scope(db, user)
+    data = await production_charts.charts(db, first, end or today, scope)
     return {"status": "success", "data": data}
 
 
@@ -182,20 +214,26 @@ _worker = Query(None, alias="worker_id")
 _workplace = Query(None, alias="workplace_id")
 
 
-REFUSALS_PERSON_RIGHT = (
-    "Відмови однієї людини показуються лише з правом "
-    f"{Permission.VIEW_ALL_LOGS.value} — без вибраної людини звіт відкривається як завжди"
+REFUSALS_OUTSIDE_SCOPE = (
+    "Ця людина не з вашої ділянки — її відмови бачить той, хто веде її дільницю. "
+    "Без вибраної людини звіт показує ваших людей"
 )
 
 
-def _person_filter(user: Worker, worker_id: int | None) -> None:
-    """One person's refusals are that person's detail: VIEW_ALL_LOGS, as `/worker/{id}`.
+async def _person_filter(db: AsyncSession, user: Worker, worker_id: int | None) -> set[int] | None:
+    """The reader's scope, refusing a `worker_id` outside it («КЯ-16»).
 
-    Without `worker_id` the report is the board's parity -- every table, every
-    holder -- and stays on VIEW_PRODUCTION.
+    Since «КЯ-16» the whole report is narrowed to the reader's people, so the
+    filter needs no right of its own: a person inside the scope is one the
+    unfiltered report already shows, and one outside it is refused with 403
+    rather than answered with an empty list that would read «no refusals».
+    Until then the filter asked VIEW_ALL_LOGS while the unfiltered rows named
+    everybody -- the 26.10.2026 review's MEDIUM.
     """
-    if worker_id is not None and Permission.VIEW_ALL_LOGS not in permissions_for(user):
-        raise HTTPException(status_code=403, detail=REFUSALS_PERSON_RIGHT)
+    scope = await production_reads.person_scope(db, user)
+    if worker_id is not None and not production_reads.in_scope(scope, worker_id):
+        raise HTTPException(status_code=403, detail=REFUSALS_OUTSIDE_SCOPE)
+    return scope
 
 
 def _refusal_period(start: date | None, end: date | None) -> tuple[date, date]:
@@ -217,15 +255,17 @@ async def get_refusals(
     """«Звірка» → «Відмови за період» («КЯ-2»): the rows newest first and the totals.
 
     Bounded at the panel's 92 days (413 past it, 422 reversed); the list is
-    cut at `scan_refusals.ROW_CAP` and says so, the totals never are.
+    cut at `scan_refusals.ROW_CAP` and says so, the totals never are. The rows
+    and the totals per person are the reader's people («КЯ-16»).
     """
-    _person_filter(user, worker_id)
+    scope = await _person_filter(db, user, worker_id)
     first, last = _refusal_period(start, end)
     data = await scan_refusals.period(
         db,
         first,
         last,
         viewer=user,
+        scope=scope,
         worker_id=worker_id,
         workplace_id=workplace_id,
         reason=reason,
@@ -243,14 +283,17 @@ async def export_refusals(
     db: AsyncSession = Depends(get_db),
     user: Worker = Depends(get_current_user),
 ) -> StreamingResponse:
-    """«Завантажити Excel»: «Відмови сканування», one sheet, one line a refusal, bounded."""
-    _person_filter(user, worker_id)
+    """«Завантажити Excel»: «Відмови сканування», one sheet, one line a refusal, bounded.
+
+    The reader's own rows, as on the panel («КЯ-16»)."""
+    scope = await _person_filter(db, user, worker_id)
     first, last = _refusal_period(start, end)
     headers, lines = await scan_refusals.sheet(
         db,
         first,
         last,
         viewer=user,
+        scope=scope,
         worker_id=worker_id,
         workplace_id=workplace_id,
         reason=reason,
@@ -385,9 +428,13 @@ async def get_rack(
 async def get_unit_timeline(
     serial: str, db: AsyncSession = Depends(get_db), user: Worker = Depends(get_current_user)
 ) -> dict[str, Any]:
-    """«Знайти виріб»: one pack's whole history by its serial («О-8», built with «П-2»)."""
+    """«Знайти виріб»: one pack's whole history by its serial («О-8», built with «П-2»).
+
+    Every step is shown to every reader; a person outside the reader's people
+    reads «інша дільниця» («КЯ-16»)."""
+    scope = await production_reads.person_scope(db, user)
     try:
-        data = await production_reads.unit_timeline(db, serial, user)
+        data = await production_reads.unit_timeline(db, serial, user, scope)
     except ValueError as refusal:
         status = 422 if str(refusal) == production_reads.NOT_A_SERIAL else 404
         raise HTTPException(status_code=status, detail=str(refusal)) from refusal
@@ -396,5 +443,7 @@ async def get_unit_timeline(
     # from the production service, and the refusals do.
     unit = data.get("unit")
     # «КЯ-10»: a person in stealth is «приховано» below the stealth gate.
-    data["refusals"] = await scan_refusals.unit_rows(db, unit["serial"], user) if unit else []
+    data["refusals"] = (
+        await scan_refusals.unit_rows(db, unit["serial"], user, scope) if unit else []
+    )
     return {"status": "success", "data": data}

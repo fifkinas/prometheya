@@ -1756,8 +1756,74 @@ async def rack_units(db: AsyncSession, stage: str, battery_id: int) -> dict[str,
     }
 
 
+# =============================================================================
+# Whose production a reader may read («КЯ-16», 30.10.2026)
+# =============================================================================
+
+# What a pack's timeline calls a person outside the reader's reach: the step
+# is the pack's and stays on it, the name and the id are another trade's.
+OTHER_SECTION = "інша дільниця"
+
+
+async def person_scope(db: AsyncSession, actor: Worker) -> set[int] | None:
+    """The people whose production figures `actor` may read, or None for the whole plant.
+
+    The rule («КЯ-16», P-4 ★ b): what the TV leaderboard shows -- names and
+    counts -- is the floor's open scoreboard; everything it does not show (the
+    norm %, the balance, the tempo, the defects a person made, the refused
+    scans, the corrections) is the trade's own business. A LEAD_EVERYONE
+    holder (the director, the shift lead, HR, the group leader) reads the
+    plant: None. Anybody else reads the people `foreman_service.reaches` gives
+    him -- his trade and its trainees, «усі інші» with LEAD_OUTSIDE_TRADES --
+    and himself, as `reaches` always answers for the caller. A post that leads
+    nobody is the holder alone: a set, never None.
+
+    One helper for every read it narrows (`docs/auth.md` «Who reads whose
+    production»), so the board, the period table, the charts, the refusals
+    and a pack's timeline cannot come to disagree about one senior's people.
+    The stealth mask (`core.stealth`) stays above it: a hidden person inside
+    the scope is still «приховано» below the stealth gate.
+    """
+    # Imported here: foreman_service reaches production_service, which imports
+    # this module.
+    from services.foreman_service import print_reach_of
+
+    reach, posts = await print_reach_of(db, actor)
+    if reach.kind == "plant":
+        return None
+    scope = {actor.id}
+    if posts:
+        scope.update(
+            (await db.execute(select(Worker.id).where(Worker.specialization.in_(sorted(posts)))))
+            .scalars()
+            .all()
+        )
+    return scope
+
+
+def in_scope(scope: set[int] | None, worker_id: int | None) -> bool:
+    """Whether a row about `worker_id` is the reader's to read; None reads everybody."""
+    return scope is None or (worker_id is not None and worker_id in scope)
+
+
+def _within(
+    scope: set[int] | None, worker_id: int | None, shown: tuple[int | None, str | None]
+) -> tuple[int | None, str | None]:
+    """(worker_id, name) after the stealth mask, narrowed to the reader's people.
+
+    A person the mask already hid stays «приховано» -- the mask is above the
+    scope -- and a row naming nobody stays as it is.
+    """
+    if worker_id is None or shown[0] is None or in_scope(scope, worker_id):
+        return shown
+    return None, OTHER_SECTION
+
+
 async def unit_timeline(
-    db: AsyncSession, serial: str, viewer: Worker | None = None
+    db: AsyncSession,
+    serial: str,
+    viewer: Worker | None = None,
+    scope: set[int] | None = None,
 ) -> dict[str, Any]:
     """Everything the scan log knows about one pack, oldest first («Знайти виріб», «О-8»).
 
@@ -1775,6 +1841,11 @@ async def unit_timeline(
     the label -- is «приховано» with no id, and their names are scrubbed out
     of a correction's reason, by the mask the refusal rows use
     (`core.stealth.stealth_mask`). `viewer=None` is the mask for everybody.
+
+    Scope («КЯ-16»): `scope` is `person_scope` of the reader. Whose scan an
+    event is, and whom a correction moved it from and to, read
+    «інша дільниця» with no id outside it -- the steps stay, the pack is
+    everybody's. None (the default) is the whole plant.
     """
     serial = serial.strip()
     if not SERIAL_RE.fullmatch(serial):
@@ -1830,10 +1901,16 @@ async def unit_timeline(
     ).scalars():
         corrections[correction.event_id].append(
             {
-                "from_worker_name": mask.name(
-                    correction.from_worker_id, correction.from_worker_name
-                ),
-                "to_worker_name": mask.name(correction.to_worker_id, correction.to_worker_name),
+                "from_worker_name": _within(
+                    scope,
+                    correction.from_worker_id,
+                    mask.person(correction.from_worker_id, correction.from_worker_name),
+                )[1],
+                "to_worker_name": _within(
+                    scope,
+                    correction.to_worker_id,
+                    mask.person(correction.to_worker_id, correction.to_worker_name),
+                )[1],
                 "reason": mask.scrub(correction.reason),
                 "corrected_at": _iso(correction.corrected_at),
                 "corrected_by_name": mask.name(
@@ -1853,7 +1930,9 @@ async def unit_timeline(
             .order_by(StageEvent.scanned_at, StageEvent.id)
         )
     ).all():
-        worker_id, worker_name = mask.person(event.worker_id, full_name)
+        worker_id, worker_name = _within(
+            scope, event.worker_id, mask.person(event.worker_id, full_name)
+        )
         events.append(
             {
                 "id": event.id,
