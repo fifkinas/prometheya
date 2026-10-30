@@ -86,28 +86,33 @@ def mask_person(
 
 @dataclass(frozen=True)
 class StealthMask:
-    """Who a reader may not read by name: the hidden people's ids and names."""
+    """Who a reader may not read by name: the hidden people's ids and names.
+
+    `word` is what stands in for them: «приховано» for the stealth mask, and
+    «інша дільниця» for the scope's (`production_reads.scope_mask`, «КЯ-16»).
+    """
 
     ids: frozenset[int] = frozenset()
     # Longest first, so a name that contains another is replaced whole.
     names: tuple[str, ...] = ()
+    word: str = HIDDEN_NAME
 
     def hides(self, worker_id: int | None) -> bool:
         return worker_id is not None and worker_id in self.ids
 
     def scrub(self, value: str) -> str:
         for name in self.names:
-            value = value.replace(name, HIDDEN_NAME)
+            value = value.replace(name, self.word)
         return value
 
     def person(self, worker_id: int | None, name: str | None) -> tuple[int | None, str | None]:
-        """(worker_id, name) as this reader may read them: (None, «приховано») for a hidden id.
+        """(worker_id, name) as this reader may read them: (None, `word`) for a hidden id.
 
         A name kept without an id (a copied name, a deleted card) is scrubbed,
         so a hidden person's copied name is masked as well.
         """
         if self.hides(worker_id):
-            return None, HIDDEN_NAME
+            return None, self.word
         return worker_id, self.scrub(name) if name is not None else None
 
     def name(self, worker_id: int | None, name: str | None) -> str | None:

@@ -70,6 +70,10 @@ plus the refusals at a free table, which name nobody. `total` and the totals
 per table stay the plant's -- tables are not people -- and `rows_total` is
 how many rows this reader's list holds before the cap. On a pack's timeline
 a refusal outside the scope stays, its person «інша дільниця» with no id.
+The station's sentence of a row names a person too
+(«Цей пакет зібрали …, {name}»), so every name outside the scope is replaced
+in it by «інша дільниця» (`production_reads.scope_mask`), after the stealth
+mask.
 """
 
 from __future__ import annotations
@@ -93,7 +97,7 @@ from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
 from services import production_service as production
-from services.production_reads import _within
+from services.production_reads import _within, scope_mask
 from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
 from services.worker_badges import BADGE_REFUSED
 
@@ -637,6 +641,7 @@ def _row(
     label: str | None,
     mask: StealthMask = NO_MASK,
     scope: set[int] | None = None,
+    outside: StealthMask = NO_MASK,
 ) -> dict[str, Any]:
     worker_id, worker_name = _holder(refusal, mask, scope)
     return {
@@ -650,7 +655,7 @@ def _row(
         "scanned_text": refusal.scanned_text,
         "route": refusal.route,
         "reason": refusal.reason,
-        "detail": mask.scrub(refusal.detail),
+        "detail": outside.scrub(mask.scrub(refusal.detail)),
         "source": refusal.source,
     }
 
@@ -674,9 +679,16 @@ async def _found(
 
 
 async def _rows(
-    db: AsyncSession, clauses: list[Any], limit: int, mask: StealthMask
+    db: AsyncSession,
+    clauses: list[Any],
+    limit: int,
+    mask: StealthMask,
+    outside: StealthMask = NO_MASK,
 ) -> list[dict[str, Any]]:
-    return [_row(refusal, label, mask) for refusal, label in await _found(db, clauses, limit)]
+    return [
+        _row(refusal, label, mask, outside=outside)
+        for refusal, label in await _found(db, clauses, limit)
+    ]
 
 
 async def period(
@@ -711,7 +723,7 @@ async def period(
         "total": total,
         "rows_total": rows_total,
         "capped": rows_total > ROW_CAP,
-        "rows": await _rows(db, own, ROW_CAP, mask),
+        "rows": await _rows(db, own, ROW_CAP, mask, await scope_mask(db, scope)),
         "by_person": await _people(db, own, mask),
         "by_table": await _tables(db, clauses),
     }
@@ -760,6 +772,7 @@ async def sheet(
     if total > EXPORT_CAP:
         raise PeriodTooWideError(EXPORT_TOO_MANY.format(cap=f"{EXPORT_CAP:,}".replace(",", " ")))
     mask = await stealth_mask(db, viewer)
+    outside = await scope_mask(db, scope)
     headers = ["Час", "Стіл", "Людина", "Номер або текст", "Клас", "Двері", "Що сказала станція"]
     lines = [
         [
@@ -769,7 +782,7 @@ async def sheet(
             refusal.serial or refusal.scanned_text or "",
             REASON_WORDS.get(refusal.reason, refusal.reason),
             ROUTE_WORDS.get(refusal.route, refusal.route),
-            mask.scrub(refusal.detail),
+            outside.scrub(mask.scrub(refusal.detail)),
         ]
         for refusal, label in await _found(db, clauses, EXPORT_CAP)
     ]
@@ -790,8 +803,9 @@ async def unit_rows(
     Outside `scope` the row stays and its person reads «інша дільниця».
     """
     mask = await stealth_mask(db, viewer)
+    outside = await scope_mask(db, scope)
     return [
-        _row(refusal, label, mask, scope)
+        _row(refusal, label, mask, scope, outside)
         for refusal, label in (
             await db.execute(
                 select(ScanRefusal, Workplace.label_uk)

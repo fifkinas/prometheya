@@ -72,10 +72,12 @@ async def get_dashboard(
 ) -> dict[str, Any]:
     """The floor for one day. Its `people` (the «Люди» board: credit, norm %,
     tempo, defects made) are the reader's people («КЯ-16»); the flow, the
-    racks, the shelf and the unattributed counts are the plant's."""
-    board = await production_reads.dashboard(db, day or today_kyiv())
+    racks, the shelf's packs and the unattributed counts are the plant's, the
+    shelf's names (who made, who found) the reader's people."""
+    scope = await production_reads.person_scope(db, user)
+    board = await production_reads.dashboard(db, day or today_kyiv(), scope)
     data = await production.mark_idle(db, board)
-    data["people"] = _own_people(data["people"], await production_reads.person_scope(db, user))
+    data["people"] = _own_people(data["people"], scope)
     return {"status": "success", "data": data}
 
 

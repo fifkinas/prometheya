@@ -54,7 +54,7 @@ from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
 from core.schemas import post_label
 from core.serials import SERIAL_RE
-from core.stealth import stealth_mask
+from core.stealth import NO_MASK, StealthMask, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     BatteryColorGroup,
@@ -294,7 +294,7 @@ async def _binding_totals(db: AsyncSession, start: datetime, end: datetime) -> t
     return int(row[0]), int(row[1])
 
 
-async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
+async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) -> dict[str, Any]:
     """The foreman's floor for one day, in the contract's `Dashboard` shape.
 
     `people` is everybody with a work-stage scan on the day (a panel defect
@@ -307,6 +307,10 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
     task — so a pass-through weld shows in `counts.welded` and not in
     `credit.welding`. `norm` is `norms_service.day_percent` over that net
     count, the whole day across every task.
+
+    `scope` («КЯ-16», `person_scope`) narrows the names on the defect shelf;
+    the router narrows `people`. Everything else here is a count or an
+    article. None is the whole plant.
     """
     start, end = day_bounds(day)
     is_today = day == today_kyiv()
@@ -379,7 +383,7 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
         "current_battery": await current_battery(db),
         "wip": sorted(wip.values(), key=lambda r: (r["battery_name"], r["battery_id"])),
         "ready_today": ready_today,
-        "defect_shelf": await _defect_shelf(db),
+        "defect_shelf": await _defect_shelf(db, scope),
         "people": await _people(db, day, start, end, is_today, made_counts, tempo_of, lines),
         "unattributed": unattributed,
         "defects_unattributed": defects_unattributed,
@@ -387,13 +391,16 @@ async def dashboard(db: AsyncSession, day: date) -> dict[str, Any]:
     }
 
 
-async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
+async def _defect_shelf(db: AsyncSession, scope: set[int] | None = None) -> list[dict[str, Any]]:
     """Units on the defect shelf, newest defect first, each with who found it and when.
 
     `defect_at` and `found_by_name` are the unit's LATEST `tested_defect`
     event: a pack re-tested on the shelf and failed again was found again.
     A pack in `defect` with no such event (only a hand-edited row could be)
     falls back to its own creation time and no name.
+
+    «КЯ-16»: who made the defect and who found it are people's work, so both
+    read «інша дільниця» outside `scope`; the pack stays on everybody's shelf.
     """
     units = (
         await db.execute(
@@ -416,11 +423,12 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
         return []
 
     found: dict[int, tuple[datetime, str | None, str | None]] = {}
-    for unit_id, scanned_at, full_name, source, table in (
+    for unit_id, scanned_at, finder_id, full_name, source, table in (
         await db.execute(
             select(
                 StageEvent.unit_id,
                 StageEvent.scanned_at,
+                StageEvent.worker_id,
                 Worker.full_name,
                 StageEvent.source,
                 Workplace.label_uk,
@@ -437,7 +445,11 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
     ).all():
         # «КЯ-1»: a defect found at a work table names that table, so the
         # shelf can say «знайшов(ла) на столі …» rather than a tester's word.
-        found[unit_id] = (scanned_at, full_name, table if source == "found" else None)
+        found[unit_id] = (
+            scanned_at,
+            _within(scope, finder_id, (finder_id, full_name))[1],
+            table if source == "found" else None,
+        )
 
     made = await _producers(
         db,
@@ -453,6 +465,8 @@ async def _defect_shelf(db: AsyncSession) -> list[dict[str, Any]]:
         defect_at, found_by, found_at_table = found.get(u.id, (u.created_at, None, None))
         made_stage = producer_stage(u.defect_stage)
         made_by = made.get((u.id, u.rework_pass, made_stage), (None, None)) if made_stage else None
+        if made_by is not None:
+            made_by = _within(scope, made_by[0], made_by)
         shelf.append(
             {
                 "id": u.id,
@@ -1801,6 +1815,29 @@ async def person_scope(db: AsyncSession, actor: Worker) -> set[int] | None:
     return scope
 
 
+async def scope_mask(db: AsyncSession, scope: set[int] | None) -> StealthMask:
+    """The scrubber for free text a scoped reader reads: every name outside his people.
+
+    A correction's reason and a refusal's station sentence are typed or built
+    with a person in them («…о 10:14, {name}»), so narrowing the named fields
+    alone would hand the reader the names those fields just hid. Every card
+    outside the scope -- hidden or not, archived included; a deleted card
+    leaves no name to match -- becomes «інша дільниця», longest name first,
+    names of two characters and more only. Applied after the stealth mask,
+    so a hidden person reads «приховано», never «інша дільниця».
+    """
+    if scope is None:
+        return NO_MASK
+    rows = (
+        await db.execute(select(Worker.id, Worker.full_name).where(Worker.id.notin_(sorted(scope))))
+    ).all()
+    names = {(name or "").strip() for _, name in rows}
+    return StealthMask(
+        names=tuple(sorted((n for n in names if len(n) >= 2), key=len, reverse=True)),
+        word=OTHER_SECTION,
+    )
+
+
 def in_scope(scope: set[int] | None, worker_id: int | None) -> bool:
     """Whether a row about `worker_id` is the reader's to read; None reads everybody."""
     return scope is None or (worker_id is not None and worker_id in scope)
@@ -1845,12 +1882,17 @@ async def unit_timeline(
     Scope («КЯ-16»): `scope` is `person_scope` of the reader. Whose scan an
     event is, and whom a correction moved it from and to, read
     «інша дільниця» with no id outside it -- the steps stay, the pack is
-    everybody's. None (the default) is the whole plant.
+    everybody's -- and so do their names inside a correction's reason
+    (`scope_mask`, after the stealth mask). None (the default) is the whole
+    plant. Who made a correction (`corrected_by_name`) is not narrowed: the
+    corrector is an administrative actor, as who printed, binned or erased
+    the label is, not a production figure of anybody's.
     """
     serial = serial.strip()
     if not SERIAL_RE.fullmatch(serial):
         raise ValueError(NOT_A_SERIAL)
     mask = await stealth_mask(db, viewer)
+    outside = await scope_mask(db, scope)
 
     unit = (
         await db.execute(
@@ -1911,7 +1953,7 @@ async def unit_timeline(
                     correction.to_worker_id,
                     mask.person(correction.to_worker_id, correction.to_worker_name),
                 )[1],
-                "reason": mask.scrub(correction.reason),
+                "reason": outside.scrub(mask.scrub(correction.reason)),
                 "corrected_at": _iso(correction.corrected_at),
                 "corrected_by_name": mask.name(
                     correction.corrected_by_id, correction.corrected_by_name

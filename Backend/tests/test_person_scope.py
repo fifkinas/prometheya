@@ -362,3 +362,105 @@ async def test_the_tv_leaderboard_is_unchanged(client, floor):
     resp = await client.get("/api/v1/public/leaderboard")
 
     assert resp.status_code == 200, resp.text
+
+
+# --------------------------------------------------------------------------
+# Free text: a correction's reason and a refusal's sentence name people too
+# --------------------------------------------------------------------------
+
+
+async def _name_in_reason(db, floor) -> None:
+    correction = (await db.execute(select(StageEventCorrection))).scalars().all()
+    for row in correction:
+        if row.to_worker_id == floor["welder"].id:
+            row.reason = f"з {floor['solderer'].full_name} на {floor['welder'].full_name}"
+    await db.commit()
+
+
+async def test_a_reason_naming_another_trade_reads_other_section(client, db, auth_cookie, floor):
+    await _name_in_reason(db, floor)
+    serial = floor["units"][0].serial
+
+    mine = (await _get(client, auth_cookie, floor["senior"], f"/units/{serial}/timeline")).json()
+    lead = (await _get(client, auth_cookie, floor["lead"], f"/units/{serial}/timeline")).json()
+
+    [correction] = mine["data"]["events"][0]["corrections"]
+    assert correction["reason"] == f"з {production_reads.OTHER_SECTION} на Зварник Андрій"
+    [shown] = lead["data"]["events"][0]["corrections"]
+    assert shown["reason"] == "з Паяльник Василь на Зварник Андрій"
+
+
+async def test_a_station_sentence_naming_another_trade_reads_other_section(
+    client, db, auth_cookie, floor
+):
+    sentence = "Цей пакет зібрали 30.10 о 10:14, {name}."
+    row = (
+        await db.execute(select(ScanRefusal).where(ScanRefusal.worker_id == floor["welder"].id))
+    ).scalar_one()
+    row.detail = sentence.format(name=floor["solderer"].full_name)
+    await db.commit()
+    day = today_kyiv().isoformat()
+    params = {"start": day, "end": day, "workplace_id": floor["table"].id}
+
+    mine = (await _get(client, auth_cookie, floor["senior"], "/refusals", **params)).json()
+    sheet = await _get(client, auth_cookie, floor["senior"], "/refusals.xlsx", **params)
+    lead = (await _get(client, auth_cookie, floor["lead"], "/refusals", **params)).json()
+
+    [own] = [r for r in mine["data"]["rows"] if r["worker_id"] == floor["welder"].id]
+    assert own["detail"] == sentence.format(name=production_reads.OTHER_SECTION)
+    cells = [
+        str(c.value)
+        for line in openpyxl.load_workbook(io.BytesIO(sheet.content))[
+            "Відмови сканування"
+        ].iter_rows()
+        for c in line
+    ]
+    assert not any("Паяльник" in cell for cell in cells)
+    assert sentence.format(name=production_reads.OTHER_SECTION) in cells
+    assert sentence.format(name="Паяльник Василь") in {r["detail"] for r in lead["data"]["rows"]}
+
+
+async def test_a_hidden_person_in_a_reason_reads_hidden_not_other_section(
+    client, db, auth_cookie, floor
+):
+    floor["solderer"].is_hidden = True
+    await _name_in_reason(db, floor)
+    serial = floor["units"][0].serial
+
+    mine = (await _get(client, auth_cookie, floor["senior"], f"/units/{serial}/timeline")).json()
+
+    [correction] = mine["data"]["events"][0]["corrections"]
+    assert correction["reason"] == f"з {HIDDEN_NAME} на Зварник Андрій"
+
+
+async def test_the_defect_shelf_names_another_trades_maker_other_section(
+    client, db, auth_cookie, floor
+):
+    unit = floor["units"][1]
+    unit.current_stage = "defect"
+    unit.rework_pass = 1
+    unit.defect_stage = "Паяння"
+    db.add(
+        StageEvent(
+            unit_id=unit.id,
+            stage="tested_defect",
+            pass_no=1,
+            worker_id=floor["welder"].id,
+            workplace_id=floor["table"].id,
+            scanned_at=_at(70),
+            source="station",
+            defect_reason="Обрив",
+            defect_stage="Паяння",
+        )
+    )
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    mine = (await _get(client, auth_cookie, floor["senior"], "/dashboard", date=day)).json()
+    lead = (await _get(client, auth_cookie, floor["lead"], "/dashboard", date=day)).json()
+
+    [row] = [r for r in mine["data"]["defect_shelf"] if r["serial"] == unit.serial]
+    assert row["made_by_name"] == production_reads.OTHER_SECTION
+    assert row["found_by_name"] == "Зварник Андрій"
+    [shown] = [r for r in lead["data"]["defect_shelf"] if r["serial"] == unit.serial]
+    assert shown["made_by_name"] == "Паяльник Василь"
