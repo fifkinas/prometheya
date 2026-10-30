@@ -619,6 +619,41 @@ async def test_a_senior_resets_own_people_only_and_never_himself(
     assert worker.status_code == 403
 
 
+async def test_a_hidden_person_is_answered_as_missing_and_nothing_is_written(
+    db, client, auth_cookie, make_worker
+):
+    director = await make_worker("super_admin", tg_chat_id="5520016")
+    hidden = await make_worker("worker", full_name="Схований Петро")
+    hidden.is_hidden = True
+    await db.flush()
+    journal_before = (
+        await db.execute(
+            text("SELECT count(*) FROM admin_action_logs WHERE action_type = 'Баланс норми'")
+        )
+    ).scalar_one()
+
+    stealth = await reset(client, auth_cookie(director), hidden.id, ago(0))
+    missing = await reset(client, auth_cookie(director), 99_999_999, ago(0))
+
+    assert stealth.status_code == 404, stealth.text
+    assert stealth.json()["detail"] == norm_balance.RESET_PERSON_NOT_FOUND
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == norm_balance.RESET_PERSON_NOT_FOUND
+    rows = (
+        await db.execute(
+            text("SELECT count(*) FROM norm_balance_resets WHERE worker_id = :id"),
+            {"id": hidden.id},
+        )
+    ).scalar_one()
+    assert rows == 0
+    journal_after = (
+        await db.execute(
+            text("SELECT count(*) FROM admin_action_logs WHERE action_type = 'Баланс норми'")
+        )
+    ).scalar_one()
+    assert journal_after == journal_before
+
+
 async def test_a_short_reason_and_a_far_date_are_refused_in_words(
     db, client, auth_cookie, make_worker
 ):

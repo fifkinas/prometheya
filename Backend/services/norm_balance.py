@@ -81,7 +81,7 @@ from database.models import (
     WorkLog,
 )
 from services import credit_reads, norms_service
-from services.foreman_service import print_reach_of, reaches
+from services.foreman_service import on_the_floor_today, print_reach_of, reaches
 from services.norms_service import LEGACY_TASK, STAGE_TASK, NormDay, day_bounds, day_percent
 from services.spec_order import spec_priority_map, worker_sort_key
 
@@ -495,8 +495,11 @@ async def reset_balance(
 
     Refused: a reason under three characters or over 200, a date after
     tomorrow (the schema says both too), the actor's own balance at any rank,
-    and a person who is not one of the actor's people (`reaches`). The answer
-    is the person's balance over the window ending today.
+    and a person who is not one of the actor's people (`reaches`). The person
+    must be on the floor today (`on_the_floor_today`): a hidden, archived or
+    not-yet-started card is answered as missing, like `recredit_event` — one
+    answer, no oracle — so the journal line names only floor people. The
+    answer is the person's balance over the window ending today.
     """
     text = " ".join((reason or "").split())
     if len(text) < RESET_REASON_MIN:
@@ -508,7 +511,9 @@ async def reset_balance(
         raise ValidationError(RESET_TOO_LATE)
     if worker_id == actor.id:
         raise ForbiddenError(RESET_SELF)
-    person = await db.get(Worker, worker_id)
+    person = (
+        await db.execute(select(Worker).where(Worker.id == worker_id, *on_the_floor_today()))
+    ).scalar_one_or_none()
     if person is None:
         raise NotFoundError(RESET_PERSON_NOT_FOUND)
     reach, own_posts = await print_reach_of(db, actor)

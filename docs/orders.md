@@ -363,7 +363,10 @@ The owner, 29.10.2026: «нужно будет добавить возможно
   CORRECT_PRODUCTION, the right of «КЯ-4»'s corrections, with its reach: a
   senior resets his own people only, nobody resets himself («Скинути власний
   баланс не можна — попросіть іншого, хто виправляє облік.»), a person outside
-  the reach is refused by name. A journal line under «Баланс норми»: «Скинуто
+  the reach is refused by name. The person must be on the floor today
+  (`foreman_service.on_the_floor_today`): a hidden, archived or
+  not-yet-started card is answered as missing, as «КЯ-4»'s recredit does —
+  one answer, no oracle — so the journal names floor people only. A journal line under «Баланс норми»: «Скинуто
   баланс норми: {ПІБ}, з {дата}, причина: {текст}».
 - **Where it shows.** The person card's «Баланс норми» has «Скинути баланс з
   дати…» for holders of the right (`ResetNormBalanceModal.tsx`: the date,

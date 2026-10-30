@@ -1,7 +1,7 @@
 """«Скинути баланс з дати…»: the norm balance resets as dated rows («КЯ-12»)
 
 Revision ID: f3a9c6e2d814
-Revises: e2b7c4f9a531
+Revises: c4e7a2d9f316
 Create Date: 2026-10-30
 
 The owner, 29.10.2026:
@@ -38,7 +38,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "f3a9c6e2d814"
-down_revision: str | None = "e2b7c4f9a531"
+down_revision: str | None = "c4e7a2d9f316"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
