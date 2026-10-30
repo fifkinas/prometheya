@@ -166,13 +166,26 @@ def test_the_flood_guard_covers_both_api_locations():
             _blocks(server, r"\blocation\b[^{]*\{"),
             strict=True,
         )
-        if "/api/" in opener
+        # A location that only answers 404 reaches no backend and needs no guard.
+        if "/api/" in opener and "proxy_pass" in body
     ]
     assert len(api) == 3, "the /api/ prefix and the two upload regexes (instructions, «Р-25»)"
     for body in api:
         assert "limit_req zone=api_per_address" in body
     assert "limit_req_status 429;" in _own_lines(server)
     assert "limit_req" not in _read("nginx.conf"), "the plain-http LAN path stays unguarded"
+
+
+@pytest.mark.parametrize("conf", ["nginx.conf", "nginx-ssl.conf"])
+def test_the_floor_quiet_probe_is_not_served_from_outside(conf):
+    # «СК-20»: the deploy asks the backend on the host's 127.0.0.1:8000; from
+    # outside the path does not exist (the security review of 30.10.2026).
+    probe = [
+        body
+        for opener, body in _locations(_read(conf))
+        if opener.startswith("location = /api/v1/health/floor-quiet")
+    ]
+    assert len(probe) == 1 and probe[0].strip() == "return 404;"
 
 
 def test_no_source_map_reaches_the_docroot():

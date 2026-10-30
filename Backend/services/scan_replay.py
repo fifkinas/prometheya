@@ -21,16 +21,17 @@ the tablet's, once a minute -- are the server's record of contact per table:
 `record_contact` keeps the last beat (`station:lastbeat:{code}`) and, when a
 beat arrives more than `CONTACT_GAP_SECONDS` after the previous one, the gap
 between them (`station:gaps:{code}`, a sorted set scored by the gap's start,
-kept 72 h). `device_was_silent_at` is true inside a recorded gap, or after
-the last beat plus `CONTACT_GAP_SECONDS` (a gap still open: the device is
-only now back, and its first request may be the flush itself); a table with
-no beat history is never silent.
+kept 72 h). `device_was_silent_at` is true inside a recorded gap, or between
+the last beat plus `CONTACT_GAP_SECONDS` and now (a gap still open: the
+device is only now back, and its first request may be the flush itself); a
+table with no beat history is never silent. Only the server's own record
+decides -- never `sent_at` or any other time in the body.
 
 **The time.** The device's `scanned_at`, less the device's drift
 (`sent_at` - arrival, 0 without `sent_at`), is the bench time. Within
 `LIVE_TOLERANCE` of the arrival it is a live send and the arrival is stored,
 as today. Otherwise it is TAKEN only when it lies inside [arrival - 72 h,
-arrival + 5 min] AND the device was silent then; anything else stores the
+arrival] -- never later than the arrival -- AND the device was silent then; anything else stores the
 arrival time and says `time_corrected: true`. A taken time is never earlier
 than the pack's previous step (`production_service`, the clamp), which also
 says `time_corrected: true`. Every answer to a body that carries the fields
@@ -73,10 +74,9 @@ from core.logger import logger
 from core.redis_client import redis_client
 from core.timeutils import KYIV_TZ, now_kyiv
 
-# The window a device's clock is believed in.
+# The window a device's clock is believed in: the past three days, never the future.
 CLIENT_TIME_PAST = timedelta(hours=72)
-CLIENT_TIME_FUTURE = timedelta(minutes=5)
-# A bench time this close to the arrival is a live send: the arrival is stored.
+# A bench time this little before the arrival is a live send: the arrival is stored.
 LIVE_TOLERANCE = timedelta(seconds=120)
 # A beat later than this after the previous one leaves a contact gap.
 CONTACT_GAP_SECONDS = 120
@@ -154,14 +154,19 @@ async def record_contact(workplace_code: str, now: datetime | None = None) -> No
         logger.warning("[СК-20] contact of table %s not recorded: %s", code, exc)
 
 
-async def device_was_silent_at(redis: Any, workplace_code: str, at: datetime) -> bool:
+async def device_was_silent_at(
+    redis: Any, workplace_code: str, at: datetime, now: datetime | None = None
+) -> bool:
     """Whether the server heard nothing from this table at `at` (see the module docstring).
 
-    Redis that cannot answer reads as «no»: without the evidence a device's
-    time is not believed.
+    Inside a recorded gap, or after the last beat plus the gap and no later
+    than `now` (the server's clock, never the device's). Redis that cannot
+    answer reads as «no»: without the evidence a device's time is not believed.
     """
     code = _code(workplace_code)
     moment = at.timestamp()
+    if moment > (now or now_kyiv()).timestamp():
+        return False
     try:
         raw_last = await redis.get(_LAST_BEAT.format(code=code))
         if raw_last is None:
@@ -273,9 +278,9 @@ def bench_clock(
     client_at = _aware(scanned_at) if scanned_at is not None else None
     clock = BenchClock(client_id, client_at, arrived, drift, arrived, False, silent=silent)
     bench = clock.bench()
-    if bench is None or abs(arrived - bench) <= LIVE_TOLERANCE:
+    if bench is None or arrived - LIVE_TOLERANCE <= bench <= arrived:
         return clock
-    if silent and arrived - CLIENT_TIME_PAST <= bench <= arrived + CLIENT_TIME_FUTURE:
+    if silent and arrived - CLIENT_TIME_PAST <= bench <= arrived:
         return replace(clock, at=bench.astimezone(KYIV_TZ), from_bench=True)
     return replace(clock, corrected=True)
 
@@ -294,7 +299,7 @@ async def read_clock(
     bench = first.bench()
     if bench is None:
         return first
-    silent = await device_was_silent_at(redis_client, workplace_code, bench)
+    silent = await device_was_silent_at(redis_client, workplace_code, bench, first.arrived)
     return bench_clock(client_id, scanned_at, sent_at, first.arrived, silent=silent)
 
 

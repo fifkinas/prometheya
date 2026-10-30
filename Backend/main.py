@@ -1208,11 +1208,23 @@ async def floor_quiet(db: AsyncSession = Depends(get_db)) -> dict[str, object]:
 
     No gate, like `/health`: the deploy step asks it on the plant's own
     loopback, before the swap, and fails open on any answer but `quiet`
-    (`.github/workflows/deploy.yml`, `docs/monitoring.md`). The body is a
-    yes/no and the time of the last scan, nothing a stranger can use beyond
-    «the plant is working», which the plant's lights already say.
+    (`.github/workflows/deploy.yml`, `docs/monitoring.md`). The body is
+    `{"quiet": true|false}` and nothing else; the detail goes to the log.
+    nginx answers 404 for this path, so it is reachable only on the host.
+
+    Deliberately NO loopback check on `request.client.host`: the backend runs
+    in a container, and the deploy's curl to the published port arrives from
+    the Docker bridge gateway, not from 127.0.0.1 -- such a check would
+    silently disable the fail-open deploy wait.
     """
-    return await floor_quiet_read(db)
+    read = await floor_quiet_read(db)
+    logger.info(
+        "[HEALTH] floor-quiet: quiet=%s, last scan %s, %s s ago",
+        read["quiet"],
+        read["last_scan_at"],
+        read["seconds_since"],
+    )
+    return {"quiet": read["quiet"]}
 
 
 def api_route_count() -> int:

@@ -210,7 +210,8 @@ def test_the_device_time_is_taken_only_inside_the_window_and_the_silence():
         "drift_seconds": 0,
     }
     heard = clock(now - timedelta(hours=1), silent=False)
-    future = clock(now + timedelta(minutes=6))
+    # Never a time later than the arrival, however silent the device was.
+    future = clock(now + timedelta(minutes=2))
     past = clock(now - timedelta(hours=73))
     for made in (heard, future, past):
         assert made.corrected and not made.taken and made.at == now
@@ -268,7 +269,15 @@ async def test_the_evidence_is_a_recorded_gap_or_one_still_open():
     assert not await scan_replay.device_was_silent_at(redis_client, code, at(minutes=30))
     # The last beat a minute ago: silence only past it plus the gap.
     assert not await scan_replay.device_was_silent_at(redis_client, code, now)
-    assert await scan_replay.device_was_silent_at(redis_client, code, at(seconds=-90))
+    # Nor a moment after the server's now: the device's future is no silence.
+    assert not await scan_replay.device_was_silent_at(redis_client, code, at(seconds=-90))
+
+    quiet = f"r_{uuid.uuid4().hex[:10]}"
+    await scan_replay.record_contact(quiet, now - timedelta(minutes=10))
+    # Quiet since a beat ten minutes ago: a gap still open, up to now.
+    assert await scan_replay.device_was_silent_at(redis_client, quiet, at(minutes=5), now)
+    assert not await scan_replay.device_was_silent_at(redis_client, quiet, at(minutes=9), now)
+    assert not await scan_replay.device_was_silent_at(redis_client, quiet, at(seconds=-90), now)
 
 
 # --------------------------------------------------------------------------
@@ -384,6 +393,36 @@ async def test_a_device_the_server_kept_hearing_gets_the_arrival_time(client, db
     [event] = await events_of(db, unit)
     assert event.scanned_at >= before - timedelta(seconds=1)
     assert await credit_notes(db, unit) == []
+
+
+async def test_a_bench_time_in_the_future_gets_the_arrival_time(client, db):
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="assembled")
+    await db.commit()
+    await out_of_contact(table, since=timedelta(hours=1))
+    before = now_kyiv()
+
+    resp = await scan(client, unit, table, client_id=str(uuid.uuid4()), scanned_at=ago(minutes=-2))
+
+    assert resp.json()["data"]["time_corrected"] is True
+    [event] = await events_of(db, unit)
+    assert before - timedelta(seconds=1) <= event.scanned_at <= now_kyiv()
+
+
+async def test_a_device_beating_all_along_gets_the_arrival_time(client, db):
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="assembled")
+    await db.commit()
+    now = now_kyiv()
+    for minutes in range(15, 0, -1):
+        await scan_replay.record_contact(table.code, now - timedelta(minutes=minutes))
+    await scan_replay.record_contact(table.code, now - timedelta(seconds=20))
+
+    resp = await scan(client, unit, table, client_id=str(uuid.uuid4()), scanned_at=ago(minutes=10))
+
+    assert resp.json()["data"]["time_corrected"] is True
+    [event] = await events_of(db, unit)
+    assert event.scanned_at >= now - timedelta(seconds=1)
 
 
 async def test_a_device_with_no_beat_history_gets_the_arrival_time(client, db):
@@ -653,9 +692,8 @@ async def test_the_floor_is_loud_after_a_scan_and_quiet_a_minute_later(client, d
     later = await health_service.floor_quiet(db, now=now_kyiv() + timedelta(seconds=61))
 
     assert loud.status_code == 200
-    body = loud.json()
-    assert body["quiet"] is False and body["seconds_since"] < 60
-    assert body["last_scan_at"] is not None
+    # Yes or no and nothing else: no count, no table, no time (the security review).
+    assert loud.json() == {"quiet": False}
     assert later["quiet"] is True and later["seconds_since"] >= 60
 
 
