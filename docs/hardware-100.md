@@ -87,6 +87,21 @@ and «250+» are ceilings in a clean room, not a planning figure.
 | Risk | consumer firmware and the app as the single management plane; the seventh node is over the vendor's recommendation | ₴50–73k more for 100 places (2–3 % of the budget); somebody configures the controller once |
 | Verdict | good for exactly 100 places and no further | **★** — 200 is already on the owner's table and Deco ends at a hundred. The honest alternative: Deco for the first 100 and Omada at 200 buys the hall's Wi-Fi twice |
 
+**The parallel path (c) — the owner's question of 30.10.2026 ≈ 15:55, «можно сейчас сделать систему на Deco,
+чтобы они не пропали, а потом параллельно Omada?»: yes, with «the Deco system» meaning the three X50
+already standing and nothing bought in their line.** Cabled (Deco 2 and Deco 3 on Ethernet backhaul, the
+server on `eno1`) the three nodes carry ≈ 90 clients by the 30-per-node rule — the first 30–60 tables,
+more once СК-24 takes the phones to 4G — for ₴0 in radios; the two 2-packs are the only part of A that
+would be bought twice, and the seventh node is past TP-Link's recommendation. Omada starts beside them
+as a second system on the same LAN: the OC200 and the first zone's EAPs behind the same gateway and DHCP
+(the AX53 today, the RB5009 in wave 3 — the controller never runs DHCP), its own SSID for the tables, the
+Decos' SSID for the pilot and the office; the controller plans its channels around the Decos, which it
+sees as foreign access points; tablets move zone by zone by SSID, and the server does not care which
+radio a tablet hangs on. The Decos end as the office, warehouse and guest access points — the role the
+table above already gives them. The Omada core is bought at the owner's word, or when the third node's
+client list in a peak shift nears thirty. The work common to A, B and (c) — the cables, the server on
+copper, the addressing — is below and does not wait.
+
 Common to both, without which neither carries a hundred tablets:
 
 1. **The server on a cable** before the first thirty tablets: today the server itself sits on Wi-Fi
