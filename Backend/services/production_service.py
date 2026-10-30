@@ -3745,6 +3745,53 @@ async def _seat_clock(db: AsyncSession, binding: WorkplaceBinding | None) -> dic
     return norms_service.clock_without_money(clock)
 
 
+# How far back «Останній на цьому столі» looks («СК-19»). Bounded, so the read
+# walks `ix_stage_events_stage_scanned` backwards over a month at most even
+# for a table that never assembled anything.
+TABLE_LAST_DAYS = 30
+
+
+async def _table_last_battery(db: AsyncSession, workplace: Workplace) -> dict[str, Any] | None:
+    """The article of the last pack assembled at this table, with when («СК-19»).
+
+    The first of the two offers the assembly station opens with since
+    30.10.2026, when the station stopped pre-picking the plant-wide current
+    battery (13 packs of another article on 28.10.2026). A unit carries no
+    table and a label run no article, so the newest fact the server can pin to
+    THIS table is its last «Зібрано» scan; the page adds the run it printed
+    itself from its own memory. None for any table but assembly.
+    """
+    if workplace.station_kind != "assembly":
+        return None
+    row = (
+        await db.execute(
+            select(
+                BatteryConfig.id,
+                BatteryConfig.name,
+                BatteryConfig.display_name,
+                StageEvent.scanned_at,
+            )
+            .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
+            .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .where(
+                StageEvent.stage == "assembled",
+                StageEvent.scanned_at >= now_kyiv() - timedelta(days=TABLE_LAST_DAYS),
+                StageEvent.workplace_id == workplace.id,
+            )
+            .order_by(StageEvent.scanned_at.desc(), StageEvent.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "name": row.name,
+        "display_name": row.display_name,
+        "at": to_kyiv(row.scanned_at).isoformat(),
+    }
+
+
 async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     """Everything one station's screen shows, in one read.
 
@@ -3815,6 +3862,8 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         "binding": await _bound_worker(db, binding, None),
         "norm_clock": await _seat_clock(db, binding),
         "current_battery": battery_dict(battery) if battery else None,
+        # «СК-19»: an offer on the assembly station, never its pick.
+        "table_last_battery": await _table_last_battery(db, workplace),
         "printer": await printer_state(db, workplace),
         "today": {
             "printed": int(printed),

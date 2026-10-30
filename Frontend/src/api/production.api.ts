@@ -338,6 +338,19 @@ export const StationViewSchema = z.object({
     /** «У-5»: «до норми» for whoever sits here, without money; null with nobody. */
     norm_clock: NormClockSchema.nullable().default(null),
     current_battery: CurrentBatterySchema.nullable(),
+    /**
+     * «СК-19»: the article of the last pack assembled at THIS table and when —
+     * the assembly station's first offer, never its pick. Null for any other
+     * table, and for one that assembled nothing in thirty days.
+     */
+    table_last_battery: z
+        .object({
+            id: z.number().int(),
+            name: z.string(),
+            display_name: z.string().nullable(),
+            at: z.string(),
+        })
+        .nullish(),
     today: EventCountsSchema.extend({ printed: z.number().int() }),
     last_scan: ScanEventSchema.nullable(),
     printer: TablePrinterSchema.nullable(),

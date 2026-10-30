@@ -598,6 +598,8 @@ for (const viewport of VIEWPORTS) {
                     station: ok(assemblyBound()),
                 });
                 await page.goto('/station/asm_1');
+                // «СК-19»: nothing is picked after a load; the offer is one tap.
+                await page.getByRole('button', { name: `Поточний на заводі: ${ARTICLE}` }).click();
                 await expect(
                     page.getByRole('group', { name: 'Звірте з тим, що на столі' }),
                 ).toBeVisible();

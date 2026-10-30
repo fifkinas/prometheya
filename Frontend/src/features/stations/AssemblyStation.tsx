@@ -22,7 +22,15 @@ import { isStationGesture } from './scans';
 import { StationButton } from './StationButton';
 import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
-import { STATION_ACTIONS, STATION_SCROLL, STATION_WORK_MAIN } from './stationStyles';
+import {
+    CHOICE_BASE,
+    CHOICE_OFF,
+    CHOICE_ON,
+    STATION_ACTIONS,
+    STATION_SCROLL,
+    STATION_WORK_MAIN,
+} from './stationStyles';
+import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -61,11 +69,16 @@ interface AssemblyStationProps {
  * and a label that will not read seconds after coming off the roll is
  * repaired by «Передрукувати» below rather than by typing.
  *
- * The article is the plant's current battery unless the assembler picks
- * another card. Either way the request names the article the screen shows,
- * rather than leaving it to the server's «current» — a foreman changing the
- * current battery between the last poll and the press must not turn a
- * roll of labels into another product's.
+ * The article is whatever the assembler tapped, and nothing until he taps:
+ * since «СК-19» (30.10.2026) the page opens with no article chosen after
+ * every load, «Друк» disabled and saying why, and two offers on top of
+ * «За виробом» — the article last made at this table and the plant's
+ * current one. On 28.10.2026 the station pre-picked the current battery and
+ * thirteen packs were labelled as another article; a name on the screen
+ * that nobody has to touch is a name nobody reads. The request names the
+ * article the screen shows, rather than leaving it to the server's
+ * «current» — a foreman changing the current battery between the last poll
+ * and the press must not turn a roll of labels into another product's.
  *
  * The serials just minted stay listed with a reprint each, for the label that
  * came out creased. A reprint keeps the serial: it is the same unit, and a new
@@ -100,8 +113,13 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     /** Where the confirmation card puts its print button: the actions row. */
     const [printSlot, setPrintSlot] = useState<HTMLSpanElement | null>(null);
     const freeTile = useFreeTableTile(view.binding !== null);
-    /** «За виробом»: null is the plant's current battery, '' is «nothing picked». */
-    const [batteryPick, setBatteryPick] = useState<string | null>(null);
+    /**
+     * «За виробом»: the card the assembler tapped, '' until he taps one
+     * («СК-19»). It lives for the page's life — a refetch of the view keeps
+     * it, a reload asks again — and is never filled from memory or from the
+     * plant's current battery.
+     */
+    const [batteryPick, setBatteryPick] = useState('');
     const [orderPick, setOrderPick] = useState<{ orderId: number; batteryId: number } | null>(null);
     /** Bumped by every printed run, so the card's ticks are asked for again. */
     const [runCount, setRunCount] = useState(0);
@@ -134,6 +152,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
     });
 
     const current = view.current_battery;
+    /** «Останній на цьому столі», offered only while the card is still in production. */
+    const tableLast = lastAtTable(code, view);
+    const lastOffer =
+        tableLast && batteries.data?.some((b) => b.id === String(tableLast.id)) ? tableLast : null;
     const mode = orders.data?.mode ?? 'both';
     const placed = orders.data?.orders ?? [];
     const defaultPick: PickTab = mode === 'order' || placed.length > 0 ? 'orders' : 'battery';
@@ -148,11 +170,10 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         const order = orderPick ? placed.find((o) => o.id === orderPick.orderId) : undefined;
         const item = order?.items.find((i) => i.battery_id === orderPick?.batteryId);
         if (order && item) subject = subjectOfOrderItem(order, item);
-    } else if (!batteries.isPending) {
-        const id = batteryPick ?? (current ? String(current.id) : '');
-        const row = batteries.data?.find((b) => b.id === id);
+    } else if (!batteries.isPending && batteryPick !== '') {
+        const row = batteries.data?.find((b) => b.id === batteryPick);
         if (row) subject = subjectOfBattery(row);
-        else if (current && String(current.id) === id) subject = subjectOfCurrent(current);
+        else if (current && String(current.id) === batteryPick) subject = subjectOfCurrent(current);
     }
 
     const invalidateStation = () =>
@@ -256,6 +277,13 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 ...(view.binding ? { expected_worker_id: view.binding.worker_id } : {}),
             }),
         onSuccess: (result) => {
+            // The next load's first offer, never its pick («СК-19»).
+            rememberArticle(code, {
+                id: result.battery.id,
+                name: result.battery.name,
+                displayName: result.battery.display_name,
+                at: new Date().toISOString(),
+            });
             setBatch(result);
             setReprints({});
             setOwed(result.unprinted);
@@ -378,18 +406,29 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                 )
                             ) : (
                                 <>
-                                    <div className="flex flex-col gap-[0.5vmin]">
-                                        <span className="overline">Поточний виріб</span>
+                                    {/* «СК-19»: two offers, and a tap on one is the pick.
+                                        Neither is chosen for the assembler. */}
+                                    <div className="flex flex-col gap-[1vmin]">
+                                        <span className="overline">Оберіть виріб</span>
+                                        {lastOffer && (
+                                            <button
+                                                type="button"
+                                                aria-pressed={batteryPick === String(lastOffer.id)}
+                                                className={`${CHOICE_BASE} ${batteryPick === String(lastOffer.id) ? CHOICE_ON : CHOICE_OFF}`}
+                                                onClick={() => pickBattery(String(lastOffer.id))}
+                                            >
+                                                {`Останній на цьому столі: ${lastOffer.name} (${offerWhen(lastOffer.at)})`}
+                                            </button>
+                                        )}
                                         {current ? (
-                                            <p className="text-st-header font-semibold text-ink">
-                                                {current.name}
-                                                {current.display_name &&
-                                                    current.display_name !== current.name && (
-                                                        <span className="ml-[1.5vmin] text-st-body font-normal text-ink-muted">
-                                                            {current.display_name}
-                                                        </span>
-                                                    )}
-                                            </p>
+                                            <button
+                                                type="button"
+                                                aria-pressed={batteryPick === String(current.id)}
+                                                className={`${CHOICE_BASE} ${batteryPick === String(current.id) ? CHOICE_ON : CHOICE_OFF}`}
+                                                onClick={() => pickBattery(String(current.id))}
+                                            >
+                                                {`Поточний на заводі: ${current.name}`}
+                                            </button>
                                         ) : (
                                             <p className="text-st-body text-warning">
                                                 Поточний виріб не вибрано. Виберіть батарею зі
@@ -541,6 +580,23 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 {/* The confirmation card puts its print button here, so the
                     run is printed from the row every other action is in. */}
                 <span ref={setPrintSlot} className="contents" />
+                {/* «СК-19»: with nothing picked the print button is still in
+                    its place, disabled, and says why under itself. */}
+                {(pane === 'orders' || pane === 'battery') && !subject && (
+                    <div className="flex flex-col gap-[0.5vmin]">
+                        <StationButton
+                            size="header"
+                            className="grow"
+                            disabled
+                            aria-describedby="station-print-reason"
+                        >
+                            Друкувати етикетки
+                        </StationButton>
+                        <p id="station-print-reason" className="text-st-body text-ink-muted">
+                            Оберіть виріб — нічого не вибрано
+                        </p>
+                    </div>
+                )}
                 <div className="ml-auto flex flex-wrap gap-[1.5vmin]">
                     {/* «лише за замовленням» takes «За виробом» away
                         altogether: a button that is there and refuses is a

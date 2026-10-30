@@ -348,3 +348,33 @@ async def test_the_station_screen_counts_today_at_its_own_table(db, make_worker,
     assert at_assembly["today"]["welded"] == 0
     assert at_assembly["binding"] is None
     assert at_assembly["norm_clock"] is None
+
+
+async def test_the_assembly_screen_offers_the_article_last_assembled_at_its_own_table(db, printer):
+    """«СК-19»: the first offer is THIS table's last «Зібрано», never another table's."""
+    assembly = await make_workplace(db)
+    other = await make_workplace(db)
+    welding = await make_workplace(db, "welding")
+    older = await make_battery(db)
+    newer = await make_battery(db)
+    elsewhere = await make_battery(db)
+
+    view = await production.station_view(db, assembly.code)
+    assert view["table_last_battery"] is None
+
+    first = (await production.create_units(db, assembly.code, older.id, 1))["units"][0]
+    await production.record_scan(db, first["serial"], assembly.code)
+    second = (await production.create_units(db, assembly.code, newer.id, 1))["units"][0]
+    await production.record_scan(db, second["serial"], assembly.code)
+    # Minted here but assembled at the other table: that table's fact, not this one's.
+    third = (await production.create_units(db, assembly.code, elsewhere.id, 1))["units"][0]
+    await production.record_scan(db, third["serial"], other.code)
+
+    last = (await production.station_view(db, assembly.code))["table_last_battery"]
+    assert last is not None
+    assert (last["id"], last["name"]) == (newer.id, newer.name)
+    assert last["at"].endswith(("+02:00", "+03:00"))
+    other_last = (await production.station_view(db, other.code))["table_last_battery"]
+    assert other_last is not None and other_last["id"] == elsewhere.id
+    # A table that mints nothing is offered nothing.
+    assert (await production.station_view(db, welding.code))["table_last_battery"] is None

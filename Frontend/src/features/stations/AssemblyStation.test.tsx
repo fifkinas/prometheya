@@ -46,6 +46,10 @@ const BATTERIES: StationBattery[] = [
 
 const NO_ORDERS: StationOrders = { mode: 'both', orders: [] };
 
+/** The plant-wide «Поточний виріб» as the picker offers it («СК-19»). */
+const CURRENT_OFFER = 'Поточний на заводі: 16S2P Scooter';
+const NOTHING_PICKED = 'Оберіть виріб — нічого не вибрано';
+
 /** A constructor article: a cell code and a scheme the bench can count. */
 const CARD: BatteryCard = {
     id: 12,
@@ -117,27 +121,36 @@ function scanBurst(serial: string, target: Element = document.body) {
 const unscanned = (serials: string[]): UnitState[] =>
     serials.map((serial) => ({ serial, current_stage: 'printed', assembled_at: null }));
 
+function assemblyView(over: Partial<StationView> = {}): StationView {
+    return makeStationView(
+        { code: 'asm_1', station_kind: 'assembly', label_uk: 'Збірка 1' },
+        {
+            current_battery: {
+                id: 9,
+                name: '16S2P Scooter',
+                display_name: null,
+                norm: 10,
+                norm_weld: null,
+            },
+            ...over,
+        },
+    );
+}
+
 function renderStation(over: Partial<StationView> = {}) {
     return render(
         <QueryClientProvider client={makeQueryClient()}>
-            <AssemblyStation
-                code="asm_1"
-                view={makeStationView(
-                    { code: 'asm_1', station_kind: 'assembly', label_uk: 'Збірка 1' },
-                    {
-                        current_battery: {
-                            id: 9,
-                            name: '16S2P Scooter',
-                            display_name: null,
-                            norm: 10,
-                            norm_weld: null,
-                        },
-                        ...over,
-                    },
-                )}
-            />
+            <AssemblyStation code="asm_1" view={assemblyView(over)} />
         </QueryClientProvider>,
     );
+}
+
+/** Yesterday at 14:50 on the station's clock, as the server would send it. */
+function yesterdayAt1450(): string {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    d.setHours(14, 50, 0, 0);
+    return d.toISOString();
 }
 
 describe('AssemblyStation', () => {
@@ -151,6 +164,99 @@ describe('AssemblyStation', () => {
             Promise.resolve(unscanned(serials)),
         );
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
+        window.localStorage.clear();
+    });
+
+    // ── «СК-19»: nothing is picked after a load ─────────────────────────────
+
+    it('opens with no article picked and a disabled print that says why', async () => {
+        renderStation();
+
+        expect(await screen.findByRole('button', { name: CURRENT_OFFER })).toHaveAttribute(
+            'aria-pressed',
+            'false',
+        );
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        const print = screen.getByRole('button', { name: 'Друкувати етикетки' });
+        expect(print).toBeDisabled();
+        expect(print).toHaveAccessibleDescription(NOTHING_PICKED);
+        expect(screen.getByText(NOTHING_PICKED)).toBeInTheDocument();
+    });
+
+    it('offers the table’s last article and the plant’s current one, and a tap picks', async () => {
+        const user = userEvent.setup();
+        renderStation({
+            table_last_battery: {
+                id: 7,
+                name: '13S4P Ebike',
+                display_name: null,
+                at: yesterdayAt1450(),
+            },
+        });
+
+        const last = await screen.findByRole('button', {
+            name: 'Останній на цьому столі: 13S4P Ebike (вчора 14:50)',
+        });
+        expect(screen.getByRole('button', { name: CURRENT_OFFER })).toBeInTheDocument();
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+
+        await user.click(last);
+
+        expect(screen.getByRole('checkbox', { name: 'Виріб — 13S4P Ebike' })).toBeInTheDocument();
+        expect(last).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.queryByText(NOTHING_PICKED)).not.toBeInTheDocument();
+    });
+
+    it('keeps the pick when the view is fetched again', async () => {
+        const user = userEvent.setup();
+        const client = makeQueryClient();
+        const { rerender } = render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
+        expect(screen.getByRole('checkbox', { name: 'Виріб — 16S2P Scooter' })).toBeInTheDocument();
+
+        rerender(
+            <QueryClientProvider client={client}>
+                <AssemblyStation
+                    code="asm_1"
+                    view={assemblyView({ today: { ...assemblyView().today, assembled: 3 } })}
+                />
+            </QueryClientProvider>,
+        );
+
+        expect(screen.getByRole('checkbox', { name: 'Виріб — 16S2P Scooter' })).toBeInTheDocument();
+        expect(screen.queryByText(NOTHING_PICKED)).not.toBeInTheDocument();
+    });
+
+    it('remembers the printed article as the first offer and never as the pick', async () => {
+        vi.spyOn(productionApi, 'createUnits').mockResolvedValue(
+            run(['0000000017'], { id: 7, name: '13S4P Ebike' }),
+        );
+        const user = userEvent.setup();
+        const first = renderStation();
+
+        await user.click(await screen.findByRole('button', { name: '13S4P Ebike' }));
+        await tickAll(user);
+        await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
+        await screen.findByText('0000000017');
+        const kept: unknown = JSON.parse(
+            window.localStorage.getItem('station.lastArticle.asm_1') ?? 'null',
+        );
+        expect(kept).toMatchObject({ id: 7, name: '13S4P Ebike' });
+        first.unmount();
+
+        // The reload: the memory names the first offer, and nothing is picked.
+        renderStation();
+        expect(
+            await screen.findByRole('button', {
+                name: /^Останній на цьому столі: 13S4P Ebike \(сьогодні /,
+            }),
+        ).toHaveAttribute('aria-pressed', 'false');
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Друкувати етикетки' })).toBeDisabled();
     });
 
     it('prints the chosen number of labels for the picked article', async () => {
@@ -206,8 +312,8 @@ describe('AssemblyStation', () => {
         const user = userEvent.setup();
         renderStation();
 
-        // The current battery is the article until another card is picked.
-        await screen.findByRole('button', { name: '16S2P Scooter' });
+        // Since «СК-19» the current battery is an offer: one tap picks it.
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
         expect(createUnits).toHaveBeenCalledWith({
@@ -253,7 +359,7 @@ describe('AssemblyStation', () => {
             },
         });
 
-        await screen.findByRole('button', { name: '16S2P Scooter' });
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
 
@@ -352,7 +458,7 @@ describe('AssemblyStation', () => {
         const user = userEvent.setup();
         renderStation();
 
-        await screen.findByRole('button', { name: '16S2P Scooter' });
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '3' } });
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 3 етикетки' }));
@@ -479,7 +585,7 @@ describe('AssemblyStation', () => {
         const user = userEvent.setup();
         renderStation();
 
-        await screen.findByRole('button', { name: '16S2P Scooter' });
+        await user.click(await screen.findByRole('button', { name: CURRENT_OFFER }));
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '2' } });
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 2 етикетки' }));
