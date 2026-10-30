@@ -1,160 +1,309 @@
-# The hundred places — hardware architecture and the buyer's list («P-34», 29.10.2026)
+# The hundred places — tablets over Wi-Fi, and the buyer's list («P-42», 30.10.2026)
 
-The owner's word of 29.10.2026: the architecture for a hundred tables is decided today from what the
-pilot has already shown, and the buyers get a requirements list they can source in China. This document
-is the engineering record of that decision. The buyer-facing list in Russian, with two price tiers per
-item, is the page «Закупка на 100 мест» (the session's artifact registry has the link); when the two
-disagree, the page is the one the buyers read and this file is the one the code follows.
+The owner's word of 30.10.2026 replaced the architecture decided the day before: «я не хочу такую
+архитектуру … собери на планшетах по вайфай, так дешевле и удобнее … прикинь цену на 100 и 200 рабочих
+мест … до какого максимума планшетов наша сеть может дойти … если нужно будет до 1000 мест … что планшеты
+живут до 5 лет — нам всё равно, главное чтобы всё работало стабильно». This document is the engineering
+record of the tablet architecture. The buyer-facing list in Russian, with two price tiers per item and the
+two networks compared side by side, is the page «Закупка на 100 мест» (the session's artifact registry has
+the link); when the two disagree, the page is the one the buyers read and this file is the one the code
+follows.
 
-What it supersedes: the «decide after the pilot» stance of 11–12.10.2026 (stage 1 = a headless PC + a
-scanner + the phone, the touch monitor later) and the Ф-W1/W2/W3 purchase waves of `docs/roadmap.md`.
-The pilot now confirms the decision rather than making it. Everything in `docs/network-100.md` about
-cabling a hundred tables is history since the «Т» amendment of 03.10.2026: the table device is on Wi-Fi.
+What it supersedes: «P-34» of 29.10.2026 — a fanless mini-PC + a PCAP touch monitor per table, kept below
+as the rejected alternative — and, through it, the Ф-W1/W2/W3 purchase waves of `docs/roadmap.md`. What it
+builds on: the Batch Т tablet workstation of 27.09–03.10.2026 (`docs/stations.md`, «The tablet
+workstation»; `scripts/station-tablet/install.md`), whose software is already on the plant.
 
 ## One place
 
 ```
-            Deco X50 node (Wi-Fi 6, 5 GHz)  . . . . . . . . . . . . . . .
-                                                                         .
-   +----------------------------------+                                  .
-   |  15.6" PCAP touch monitor (FHD)  |   <- HDMI + USB (touch) ---+     .
-   |  on a desk-clamp VESA arm        |                            |     .
-   +----------------------------------+        fanless mini-PC  <--+ . . .
-            |  (the mini-PC hangs on the arm's VESA plate)  |
-            |                                                +-- USB --> 2D scanner on its stand
-            |                                                +-- USB --> Godex G500 (assembly pair only)
-   table ---+------------------------------------------------+
-            power strip, 4 x Schuko with surge, screwed under the table
-   the worker's own phone: scans the table's login QR, nothing to buy
+   ceiling: Omada EAP (PoE, 5 GHz)  . . . . . . . . . . . . . . . . . .
+                                                                      .
+   +----------------------------------------+                         .
+   | 11" Android tablet, 1920 x 1200        |  <- Wi-Fi . . . . . . . .
+   | in a lockable VESA enclosure, glass on |
+   | Device Owner, Fully Kiosk PLUS         |--- USB-C ---> PD hub (>= 60 W pass-through)
+   +----------------------------------------+                  |         |
+            | desk-clamp VESA arm                               |         +-- USB-A --> 2D scanner on its stand
+   table ---+---------------------------------------------------+         +-- USB-C <-- 25-30 W PD charger
+            one mains socket per place                                     (assembly pair only:)
+   the worker's own phone: scans the table's login QR, nothing to buy      Godex G500 UES on its own Cat6 drop,
+                                                                           the SERVER prints to it on TCP 9100
 ```
 
-- **The PC** runs the Debian 13 kiosk of `docs/stations.md` (`scripts/station-kiosk/setup.sh`): Chromium
-  full screen on `https://svarog.net.ua/station`, the one-year kiosk cookie in `/var/lib/station-kiosk`.
-  It is signed in as nobody; the person is whoever holds the table (phone QR, badge or the table PIN).
-- **The monitor** is a touch screen because the tables are small and a mouse is refused (the owner,
-  12.10.2026); the touch is projected-capacitive and the controller is one HID multitouch digitizer
-  (`hid-multitouch`), because the pilot's eGalax `0eef:0001` taught what a second input node does to a
-  finger (`docs/stations.md`, «The touch monitor at a1_0 lagged»).
-- **The scanner** is the wired Syble XB-D30 class on a stand in «Sensing Mode» (`docs/scanners.md`): a
-  USB keyboard that types the label's ten digits and Enter into the page.
-- **The printer** is a Godex G500 on the assembly PC's USB, one per pair of assembly tables, driven by
-  the print agent (`docs/printing.md`, «The printer on the table's own PC»). Only EZPL is spoken.
-- **The network** is the Deco X50 mesh: the PC joins on Wi-Fi 6 at 5 GHz; its RJ45 is the fallback for
-  a zone the ping test refuses (welding, decided on the pilot bench). Cables go to the nodes' backhaul,
-  the server, the TV and the server-room printers — about twenty drops in the hall, not a hundred.
+- **The tablet** runs `/station/<code>` full screen in Fully Kiosk Browser, provisioned as Device Owner by
+  QR at first boot (Т-4, `scripts/station-tablet/install.md`): no navigation bar, no notifications,
+  battery protection on, «Перезавантажити планшет» from «Пристрої». It is signed in as nobody; the person
+  is whoever holds the table (the phone's QR — СК-9a puts the login QR on the station page itself — or the
+  table PIN). It stores nothing but the one-year kiosk cookie; a dead tablet is swapped by re-running the
+  provisioning QR, ten minutes.
+- **The enclosure and arm**: a lockable VESA 75/100 enclosure (metal or polycarbonate, key lock, keyed
+  alike across the lot, a cable cut-out, the buttons covered) on a desk-clamp arm, so the screen stands
+  above the hands and outside the spark cone; tempered glass on every screen.
+- **Power**: a USB-C PD hub with ≥ 60 W pass-through and a USB-A port, fed by a 25–30 W PD charger — the
+  tablet charges and hosts the scanner at the same time. **The tablet's battery is the table's UPS**: a
+  power blip and the 10–20 s deploy gap pass with the screen on, which is what «P-32» (store-and-forward
+  of scans) builds on. A place draws 10–15 W average, ≈ 30 W while charging; a hundred places are
+  1,5–3 kW, against ≈ 8 kW for the mini-PC plan.
+- **The scanner** is the wired Syble XB-D30 class on a stand in «Sensing Mode» (`docs/scanners.md`): a USB
+  keyboard that types the label's ten digits and Enter into the page; English layout on the tablet.
+- **The printer** is a Godex G500 **UES** (Ethernet) per pair of assembly tables, each on its own drop with
+  a DHCP reservation; the server prints to it over `printers.transport = tcp`, port 9100
+  (`docs/printing.md`, «TCP printers»). The tablet prints nothing itself — Android's WebView has no
+  WebUSB — so there is no print agent at the table and no USB printer.
+- **The network** is the hall's Wi-Fi at 5 GHz; every place is **two clients** (the tablet and the
+  worker's phone). Cables go to the access points, the assembly printers, the server and the TV — about
+  28 drops, not a hundred.
 
 ## The hall
 
-| Zone | Tables | Touch PCs | Scanners | Printers | Deco nodes |
-|---|---|---|---|---|---|
-| Soldering | 32 | 32 | 32 | — | 2 |
-| Welding | 24 | 24 | 24 | — | 2 |
-| Assembly | 14 | 14 | 14 | 7 (one per pair) | 1 |
-| Second hall: preparation 8, tunnel 2, packing 12, ВТК 2 | 24 | 24 | 24 | — | 1 |
-| Server room | — | — | — | 3 (existing) | 1 |
-| **Order** | 94 → **100** | **100 + 5** | **100 + 10** | **7 + 1** | 7 = 3 standing + 4 |
+| Zone | Tables | Tablets | Scanners | Printers | Omada APs (B) | Deco nodes (A) |
+|---|---|---|---|---|---|---|
+| Soldering | 32 | 32 | 32 | — | 3 | 2 |
+| Welding | 24 | 24 | 24 | — | 2 | 2 |
+| Assembly | 14 | 14 | 14 | 7 (one per pair) | 1 | 1 |
+| Second hall: preparation 8, tunnel 2, packing 12, ВТК 2 | 24 | 24 | 24 | — | 2 | 1 |
+| Server room and office | — | — | — | 3 (existing) | the 3 Decos stay | 1 |
+| **Order** | 94 → **100** | **100 + 10** | **100 + 10** | **7 + 1** | **8 + 1** | 7 = 3 standing + 4 |
 
-The hall book counts 92 tables plus the two ВТК benches; the order is a hundred places by the owner's
-word, and the places over 94 are boxed spares. Node counts follow the 30-clients-per-node rule of
-`docs/network-100.md` with a phone beside every PC; two more 2-packs make seven. The welding zone's
-Wi-Fi is the one open measurement; its fallback is a drop into the PC's own RJ45 — no adapter is bought.
+The hall book counts 92 tables plus the two ВТК benches; the order is a hundred places by the owner's word,
+the places over 94 are boxed spares. Spares: tablets 10, enclosures 5, arms 5, hubs 10, chargers 10,
+glass 20, scanners 10 (the standard's one in ten), printer 1, access point 1. AP counts follow the
+≈ 30-clients-per-radio rule of `docs/network-100.md` with ≈ 200 clients on the floor; the vendors' «150+»
+and «250+» are ceilings in a clean room, not a planning figure.
 
-Power: a place draws about 60–80 W (PC ≈ 36 W, monitor 20–30 W, scanner 2.5 W, a printing G500 ≈ 50 W);
-a hundred places are ≈ 8 kW across the hall. That is the electrician's line plan, not a purchase row.
+## The two networks, compared (the owner's word: «сделай мне 2 системы … и сравни»)
+
+| | A — four more Deco X50 | B — TP-Link Omada (★) |
+|---|---|---|
+| Bought for 100 places | two 2-packs → 7 nodes with the three standing, every node on an Ethernet drop | 8 + 1 ceiling EAP653 (or EAP670 with headroom), one OC200 controller, one 16-port PoE+ switch; the three Decos stay for the office and guests |
+| Price for 100 places | ₴16 618 (jabko, 28.10) | ₴66 735 (EAP653) · ₴90 135 (EAP670) |
+| Clients at the shift peak | 7 × 30 = 210 — a hundred places at the edge | 9 × 30 = 270 at the rule, ≈ 50 light clients per AP practical — 1,5× headroom |
+| 200 places | 14 nodes. TP-Link: «for most Deco models … up to six units in a single Deco mesh network»; the X50 is not among the models allowed more; Ethernet backhaul lifts the limit only «theoretically». **Not recommended.** | 16 + 1 APs, the same controller, two switches: ₴122 594 · ₴166 794 |
+| Management | the Deco phone app: one SSID, no VLAN, no per-node client limit, no «who is on which node» | the controller: separate networks for tables / phones / office / guests (VLAN), per-AP client limits, 802.11k/v/r roaming, central firmware and logs |
+| Powering the radios | a 220 V socket at every node — seven more power runs in the hall | PoE over the same Cat6 — no power cable at the AP |
+| TP-Link's own words | FAQ 1588: «For most Deco models, TP-Link recommends using up to six units in a single Deco mesh network»; Ethernet backhaul: «theoretically no unit limit». X50: «Connects Over 150 Devices†», «not guaranteed and will vary» | EAP650/653/670: «250+ concurrent clients», footnoted as environment-dependent; EAP653 PoE 802.3at |
+| The road to 1000 | none — the line's ceiling | add APs and PoE switches zone by zone under the same controller class; the software is unchanged |
+| Risk | consumer firmware and the app as the single management plane; the seventh node is over the vendor's recommendation | ₴50–73k more for 100 places (2–3 % of the budget); somebody configures the controller once |
+| Verdict | good for exactly 100 places and no further | **★** — 200 is already on the owner's table and Deco ends at a hundred. The honest alternative: Deco for the first 100 and Omada at 200 buys the hall's Wi-Fi twice |
+
+Common to both, without which neither carries a hundred tablets:
+
+1. **The server on a cable** before the first thirty tablets: today the server itself sits on Wi-Fi
+   (`wlp1s0`; `eno1` has no carrier) and every scan crosses its radio twice. The script is on the server
+   (`/home/svob/to_cable.sh`); it runs at the owner's word, on site.
+2. DHCP reservations for the printers and the access points; **re-addressing** `192.168.0.0/24 → /22` at
+   ≈ 200 clients (254 addresses do not hold 100 tablets + 100 phones + printers + APs), with
+   `FACTORY_LAN_CIDRS` widened — `docs/network-100.md`.
+3. A 5 GHz-only SSID for the tables; the workers' phones on their own.
+4. The **НГ-1 load run** (200 stations against the staging copy, `scripts/loadtest/`) before the order —
+   the stand has stood on the server since 28.10; ★ today 18:30 at the owner's word.
+5. ≈ 28 Cat6 drops to the APs, the assembly printers, the server and the TV — the electrician's quote, not
+   in the sums.
+
+## The ceiling — how many tablets the network takes, and what stops it
+
+| State | Places | What limits it |
+|---|---|---|
+| Today: three Deco X50, the third on wireless backhaul, the server on Wi-Fi | ≈ 30–35 | the server's radio and the third node's; 3 × 30 clients with the phones |
+| A: seven Decos cabled, the server cabled | ≈ 100 | 30 clients per node; the seventh node past TP-Link's recommendation |
+| The Deco line's ceiling | ≈ 100–120 | TP-Link promises nothing further: no per-node limit, no VLAN, no controller |
+| B: Omada 8 + 1 APs | 100 with headroom | nothing — 1,5× on clients |
+| B: 16 + 1 APs, two PoE switches, /22, the server by НГ-1 | 200 | the i3-7100T: НГ-1 says whether it carries 200; a replacement is ₴20–29k |
+| B: 60–80 APs, 4–6 PoE switches by zone, a 10G core, a VLAN per zone, a new server (≥ 8 cores, 32 GB, NVMe), two backend replicas behind nginx + pgbouncer, store-and-forward (P-32), a cabling contractor | 1000 | our software is unchanged; the server, the addressing and the hall change |
+
+Throughput never limits: a table tablet averages under 2 kbit/s (a view poll every 30 s, a beat every
+60 s, one idle WebSocket, a scan every 4–5 minutes — at soldering in bursts of seven), so a thousand
+tablets are under 2 Mbit/s. What limits, in order: clients per radio (our 30-per-node rule), the number of
+units in the Deco line, the server (the i3-7100T carries 200 stations — НГ-1 measures it), the /24 pool,
+and the server's uplink, which is Wi-Fi today and therefore the bottleneck.
 
 ## The decisions, with the alternative named
 
 | # | Decision | Alternative, and why not |
 |---|---|---|
-| D1 | Separate parts: fanless x86 mini-PC + PCAP touch monitor + scanner | A 15.6" N100 panel PC: one brick, fewer cables — but the Wi-Fi card is rarely choosable, a dead panel takes the PC and its cookie with it, and the kiosk image is proven on separate PCs. Priced for comparison only; bought only if a sample passes the same Linux checks. |
-| D2 | Touch on every table, 15.6" FHD on a VESA arm | Plain monitors at the 56 scanner-only tables save the touch premium but leave the table PIN and «Увійти паролем» unusable there. Rejected by the owner's 12.10 word. 21.5" priced too; the owner picks per zone. |
-| D3 | Wi-Fi 6 per table, seven Deco nodes, ≈ 20 drops | Cabling every table (`docs/network-100.md`, ≈ ₴190k of switches, cable and labour) — refused by the owner 29.10 («minimum wires»). |
-| D4 | Wired XB-D30 class on a stand, 100 + 10 | Radio scanners: the owner's wireless unit sleeps after minutes and Bluetooth is invisible to the device agent. |
-| D5 | Godex G500 USB per assembly pair, 7 + 1 | Any other printer family: the queue speaks EZPL and nothing else. The UES (Ethernet) variant only where no PC hosts the printer. |
-| D6 | Desk-clamp VESA arm + a 4-socket surge strip per table | Wall tilt brackets for tables against a wall — decided on site, bought locally. |
-| D7 | Spares: PCs 5, monitors 5, scanners 10, printers 1, arms 5, strips 5 | A larger electronics spare share buys nothing in year one; scanners keep the standard's one-in-ten. |
+| D1 | One brand 11" tablet per table, chosen by specification (Android ≥ 14 with Device Owner by QR, an OS charge limiter, USB-C that charges through a PD hub while hosting OTG, 1920 × 1200 ≥ 400 nits, ≥ 4 GB, 5 GHz, a speaker, Ukrainian warranty) — ★ Galaxy Tab A11+ 6/128, tier 1 Redmi Pad 2 4/128 | No-name Alibaba tablets ($45–52): Device Owner, the limiter and updates unverifiable — refused by the owner's word (brand). Tab A9+ and Lenovo Tab M11, the Т candidates of 27.09: out of stock everywhere on 30.10, cannot be bought ×100. Tab Active5: rugged but 8" — the one screen (СК-17) is laid out for 1280 × 800 at 11". |
+| D2 | A lockable VESA enclosure on a desk-clamp arm, tempered glass | Bare «claw» holders or desk stands without a lock: a tablet walks; a wall mount with a lock only for tables against a wall. |
+| D3 | A PD pass-through hub (≥ 60 W) + a 25–30 W PD charger | An OTG adapter without power: the tablet dies before the shift ends. |
+| D4 | The wired XB-D30 class on a stand, 100 + 10 | Radio scanners: they sleep and lose pairing (16.10), invisible to the device inventory. |
+| D5 | Godex G500 **UES** over TCP 9100 per assembly pair, bought in Ukraine (₴11 699), 7 + 1 | The G500 U (USB-only) needs a PC at the table — there is none; Alibaba shows no G500 with Ethernet confirmed. Other printer families: the queue speaks EZPL and nothing else. |
+| D6 | Omada (B) for the hall's Wi-Fi | Four more Decos (A): ₴50–73k cheaper and good for exactly 100; past that the line ends and the Wi-Fi is bought again. |
+| D7 | The server on a cable, /22, DHCP reservations, НГ-1 before the order | Leaving the server on Wi-Fi: it is the bottleneck of every design above. |
+| D8 | Device Owner + Fully Kiosk PLUS (8,90 € once per tablet; a volume licence for 10+), an MDM past ≈ 20 tablets — ★ Headwind MDM Community (free, self-hosted) | Samsung Knox Manage: ≈ $24–32 per device per year from resellers → ₴120–178k a year for 110; chosen only if Headwind fails the pilot. |
+| D9 | Spares: tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, printer 1, AP 1 | A larger electronics spare share buys nothing in year one. |
+
+## Why the 11.10 verdict («the tablet nowhere») is reversed
+
+The 11–12.10 analysis rejected tablets on five-year cost per bench (a tablet replaced in year 3) and on
+«no consumer tablet on a stand in big plants». The owner struck the lifetime criterion on 30.10, and the
+pilot showed the PC path's own fragility: the RTPOS eGalax touch that sent a finger twice (СК-16, three
+days), a Debian image per table, ≈ 8 kW. What makes the tablet table stable is a short list, every item
+already built or on this page: one sealed device without a fan or a disk, its battery as the UPS, Device
+Owner's lock, the enclosure and the glass, the wired scanner, network printers, the server on a cable, a
+planned WLAN, the load test, and P-32.
 
 ## The buyer's specification
 
-Every «must» below is a property the plant's software already depends on. The price tiers (the minimum
-that works, and the one with headroom) live on the page, each with its source URL and date.
+Every «must» below is a property the plant's software already depends on. The price tiers live on the
+page, each with its source URL and date (30.10.2026 unless noted).
 
-### A. Fanless mini-PC — 105
+### A. Tablet 11" — 110
 
-- x86-64, Intel N100 / N97 / N5095 / J4125 class; **passive cooling, no fan** (the hall's dust).
-- 8 GB RAM; 128 GB SSD (M.2 SATA or NVMe), **not eMMC**; no operating system (the image is ours).
-- **Wi-Fi 6 (802.11ax, 2×2, 5 GHz) on an Intel AX200/AX201/AX210/AX211 or MediaTek MT7921/MT7922 M.2
-  card** — Debian ships their firmware; a Realtek RTL8852/RTL8821 card is refused or replaced before shipping.
-- Gigabit Ethernet RJ45; two video outputs, at least one HDMI; ≥ 4 × USB-A; HDMI audio or a 3.5 mm jack.
-- 12 V DC input with a 220 V adapter and an EU (CEE 7/7) plug; a socketed CR2032 for the RTC.
-- BIOS: «Restore on AC power loss: power on»; Secure Boot off or Debian-signed; USB boot.
-- VESA 75/100 plate or holes, so the box hangs behind the monitor on the arm.
-- Refused: a fan, eMMC, ARM «TV boxes», VGA-only, two USB ports, a Realtek radio.
-- Sample check: boot a Debian 13 live stick; `lspci -nn | grep -i net` names Intel or MediaTek; `iw list`
-  lists HE capabilities; every USB port and both video outputs work; pull the plug and put it back — it
-  boots unasked; `scripts/station-kiosk/setup.sh` brings the station page up over Wi-Fi.
+- Android ≥ 14, provisionable as **Device Owner by QR at first boot** (Android Enterprise QR provisioning;
+  Fully Kiosk Browser as the DPC). The unit must be **new and never set up** — a tablet somebody signed
+  into cannot become Device Owner without a factory reset.
+- An **OS charge limiter** (Samsung «Захист батареї» 85 %, or the vendor's equivalent) — the tablet lives
+  on the charger around the clock.
+- USB-C that **charges through a PD hub while hosting OTG** at the same time.
+- 11", 1920 × 1200, ≥ 400 cd/m²; ≥ 4 GB RAM (★ 6–8 GB), 128 GB; Wi-Fi 5 GHz (802.11ac; Wi-Fi 6 preferred
+  for 200 places); a speaker (the refusal tone); an official Ukrainian warranty; one revision per lot.
+- Refused: no-name tablets; no charge limiter; 2,4 GHz-only; < 400 nits; 8" or 10,1" 1280 × 800;
+  refurbished.
+- Sample check: `dpm set-device-owner` succeeds on a fresh unit; the limiter exists; 24 h on the hub with
+  the scanner plugged in — the charge rises; the station page fits without scrolling; readable at the
+  soldering bench; the speaker plays the tone.
 
-### B. PCAP touch monitor — 105 (15.6"; 21.5" priced as the alternative)
+### B. Lockable enclosure, VESA 75/100 — 105
 
-- 1920 × 1080 IPS, ≥ 250 cd/m², anti-glare glass, ≥ 3 mm tempered.
-- **Projected-capacitive, ≥ 10 points, the controller a standard USB HID multitouch digitizer**
-  (Windows «HID-compliant touch screen», Linux `hid-multitouch`, no vendor driver). Thin-glove mode welcome.
-- HDMI in; USB-B or USB-C for the touch; built-in speakers ≥ 2 × 1.5 W (the station's refusal tone);
-  12 V adapter, EU plug; VESA 75 or 100.
-- Tier 2: industrial open-frame or desktop in metal with an IP65 front.
-- Refused: resistive (4/5-wire), SAW, infrared frames; the eGalax `0eef:0001` or any single-touch /
-  mouse-emulation controller; two-point controllers; Windows-only drivers; VGA-only.
-- Sample check: on Debian `xinput list` shows exactly one touchscreen device and **no mouse twin**;
-  `evtest` reports `ABS_MT_SLOT` and `ABS_MT_POSITION_X/Y`; a finger drag scrolls the station page without
-  selecting text; ten fingers register in a multitouch test page; the speaker plays the refusal tone.
+- Sized to the chosen tablet; metal or polycarbonate; a key lock, **keyed alike** across the lot; a
+  USB-C cable cut-out; the power and volume buttons covered; VESA 75/100 for the arm.
+- Refused: claw holders without a lock, desk stands without VESA, snap-fit plastic.
+- Sample check: mounts on the arm; the tablet cannot be removed without the key; the cable reaches the
+  hub; no button can be pressed through the shell.
+- The weak line: Ukraine sells no VESA enclosure with a lock on 30.10 (a wall mount with a lock ₴1 899,
+  VESA unstated); Alibaba's metal VESA enclosure is $11,80–12,54 at MOQ 300; the fallback is a local
+  metal shop.
 
-### C. Wired 2D scanner with a stand — 110
+### C. Desk-clamp VESA arm — 105
 
-- USB, **USB-KBW (HID keyboard)**, Enter (CR) suffix and an empty prefix, both set by the manual's codes.
-- Reads QR model 2 at a 0.625 mm module (a 13.1 mm symbol) from the working distance; Code 128 and
-  DataMatrix for the setup sheets and the 25-digit badge.
-- **A stand in the box and hands-free reading on it** (auto-sense / «Sensing Mode»: reads when a label is
-  raised under the head, no trigger); the same-code re-read delay adjustable 1–3 s.
-- Class: Syble XB-D30 (the plant's standard) or an OEM twin with the same modes; tier 2 Zebra DS2208 + stand.
-- Refused: Bluetooth / 2.4 GHz radio; no stand; a fixed Tab or empty suffix; 1D-only (laser); a forced prefix.
-- Sample check: the `docs/scanners.md` acceptance — ten of ten reads of the 30 × 20 label at the bench
-  distance, each exactly ten digits and Enter (the station counts them: «Замір пілоту»); on the stand in
-  Sensing Mode one beep, one read.
+- Clamp for a 10–80 mm table edge, VESA 75/100, rated 2–8 kg (enclosure + tablet ≈ 2 kg), tilt and swivel;
+  the screen above the hands and outside the spark cone. Tables against a wall: a wall tilt bracket,
+  decided on site. Refused: plastic, VESA 200-only, no tilt.
 
-### D. Label printer Godex G500 — 8
+### D. PD hub and charger — 110 + 110
 
-- Godex G500 or G500 UES: **EZPL**, 203 dpi, 104 mm print width, thermal transfer and direct thermal, USB-B;
-  EU adapter, a USB cable ≥ 1.8 m.
-- Refused: Zebra, TSC, Xprinter and every other language (ZPL/TSPL/ESC-POS); receipt printers; 300 dpi units.
-- Sample check: on the assembly PC through the print agent, «Тестовий друк» prints three labels in the
-  native mode with no blank label between them (`docs/printing.md`, «Running the diagnostic»).
-- Bought abroad only if cheaper than the Ukrainian seller with shipping (G500 UES ₴11 559 on 11.10.2026).
+- Hub: **PD pass-through ≥ 60 W**, at least one USB-A (USB 2.0 suffices) for the scanner, USB working
+  while charging. Charger: USB-C PD 25–30 W, EU plug (CEE 7/7), cable ≥ 1 m; both hidden behind the
+  enclosure. Refused: hubs without PD, unpowered OTG adapters, 10 W USB-A chargers.
+- Sample check: scanner plugged in, screen on — the charge rises over an hour.
 
-### E. Consumables for the G500 — by monthly use (the owner's number)
+### E. Tempered glass — 120
 
-- Labels 30 × 20 mm (the unit label's roll, the «tight» layout) and 58 × 40 mm (the `spec` fallback),
-  1" (25.4 mm) core, roll outer diameter ≤ 127 mm; wax/resin ribbon 110 mm × 300 m on a 1" core, the ink
-  side as the G500 takes it (confirm against the Godex manual at order time).
-- Hypothesis from the database (180 units 27–29.10.2026, ≈ 90 a day): ≈ 2 000 unit labels a month.
+- For the chosen model, applied before the tablet goes into the enclosure. The ₴154 price is the 27.09
+  read for the Lenovo M11 — re-read at order time.
 
-### F. Monitor arm — 105
+### F. Wired 2D scanner with a stand — 110
 
-- Desk clamp for a 10–80 mm table edge, VESA 75/100, rated 2–8 kg (monitor + the mini-PC on its plate),
-  tilt and swivel; tier 1 a fixed arm with tilt, tier 2 a gas-spring arm. Refused: plastic, VESA 200-only, no tilt.
+- USB, **USB-KBW (HID keyboard)**, Enter (CR) suffix and an empty prefix set by the manual's codes; reads
+  QR model 2 at a 0,625 mm module (a 13,1 mm symbol) from the working distance; Code 128 and DataMatrix
+  for the setup sheets and the badge; **a stand in the box and hands-free reading on it** («Sensing
+  Mode»); cable ≥ 1,8 m. Class: Syble XB-D30 (the plant's standard, proven 24.10).
+- Refused: Bluetooth / 2,4 GHz radio; no stand; 1D-only; a forced prefix.
+- Sample check: the `docs/scanners.md` acceptance — ten of ten reads of the 30 × 20 label, each exactly
+  ten digits and Enter; one beep, one read on the stand; the Sensing recipe survives a power cycle.
 
-### G. Power strip — 105
+### G. Label printer Godex G500 UES — 8
 
-- 4–5 Schuko (type F) sockets, 16 A, 1.8–3 m cable with a CEE 7/7 plug, surge protection, screw holes for
-  mounting under the table, CE-marked; tier 2 adds a switch and two USB-C PD ports.
+- **Godex G500 UES** (USB + RS232 + Ethernet): EZPL, 203 dpi, 104 mm print width, thermal transfer, new;
+  an EU adapter; a Cat6 drop to the assembly pair and a DHCP reservation. Bought in Ukraine (₴11 699,
+  TOPSCAN; 12 370–12 544 elsewhere, all in stock) — Alibaba's G500 listings ($90–190) do not confirm
+  Ethernet.
+- Refused: the G500 U (USB-only — no PC at the table); Zebra, TSC, Xprinter and every other language
+  (ZPL/TSPL/ESC-POS); 300 dpi units.
+- Sample check: answers on TCP 9100; «Тестовий друк» from the server prints three labels with no blank
+  between them; Ukrainian text in cp1251 intact (`docs/printing.md`, «Running the diagnostic»).
+
+### H. Consumables for the G500 — by monthly use (the owner's number)
+
+- Labels 30 × 20 mm (the unit label) and 58 × 40 mm (the `spec` fallback), 1" core, roll OD ≤ 127 mm;
+  wax/resin ribbon 110 mm × 300 m on a 1" core, the ink side as the G500 takes it. Hypothesis from the
+  database (≈ 90 units a day): ≈ 2 000 unit labels a month. Chinese listings found on 29.10 are direct
+  thermal — the plant needs thermal transfer stock, so this is a factory enquiry, not a listing.
+
+### I. The network
+
+- **A**: Deco X50 2-pack ₴8 309 (jabko, 28.10) × 2.
+- **B**: EAP653 ₴4 999–5 270 (PoE 802.3at; EAP650 ₴5 112–5 399; EAP670 ₴7 599–8 079) × 9; OC200
+  ₴5 877–5 999; a PoE+ switch with ≥ 9 PoE ports and a ≥ 150 W budget — TL-SG2218P ₴15 867 (port count
+  and budget to be confirmed in writing) or 2 × TL-SG2210MP (8 PoE+, 150 W) ₴8 274–9 929 each; the
+  TL-SG2016P (8 PoE, 120 W) fails the budget. For 200: 17 APs and two switches.
+
+### J. Software and licences
+
+- Fully Kiosk Browser PLUS: «Single License costs 8.90 €» per device plus tax, one-time, lifetime
+  (≈ ₴451 at NBU 50,68); a volume licence for 10+ devices exists with an unquoted discount — ask for 110
+  (979 € ≈ ₴49 600 before the discount).
+- MDM past ≈ 20 tablets: ★ Headwind MDM Community — «Free & Open Source», runs on-premises; the
+  alternative Samsung Knox Manage ≈ $24–30 / €31,97 per device per year from resellers (no price on
+  Samsung's page) → ≈ ₴120–178k a year for 110.
+
+### K. The server (for 200 and 1000, by НГ-1)
+
+- Class prices, not a choice: a new i5-12400 / 32 GB / 1 TB desktop ₴19 599–20 099 (PowerCube, unavailable
+  on 30.10; NVMe unstated); a used HP ProLiant ML30 Gen10 ₴28 499–28 500 (OLX, Kyiv); a used Dell
+  PowerEdge T340 ₴56 500 (OLX); a new T340 from ₴42 096 (unavailable). For 1000: ≥ 8 cores, 32 GB, NVMe,
+  two backend replicas behind nginx, pgbouncer, Postgres tuned — a separate design.
+
+### L. One socket per place — 105
+
+- A 220 V socket in the table from the electrician, or a 4–5-socket Schuko strip with surge protection
+  under the top (Alibaba 29.10: $2,00 ≈ ₴90; LDNIO SC5415 $8,54 ≈ ₴390).
+
+## The budget (UA prices incl. VAT and in stock on 30.10; Chinese rows ex-shipping and duties)
+
+| | Minimum, ₴ | With headroom ★, ₴ |
+|---|---|---|
+| One place (tablet, enclosure, arm, hub, charger, glass, scanner, socket strip) | 14 626 | 20 450 |
+| 100 places | 1 462 600 | 2 045 000 |
+| Spares (tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, strips 5) | 140 505 | 189 950 |
+| Printers G500 UES 7 + 1 at ₴11 699 | 93 592 | 93 592 |
+| Network A (four Decos) | 16 618 | 16 618 |
+| Network B (9 APs + OC200 + PoE switch) | 66 735 | 90 135 |
+| **100 places with A** | **1 713 315 (≈ $37 600)** | **2 345 160 (≈ $51 500)** |
+| **100 places with B ★** | **1 763 432 (≈ $38 700)** | **2 418 677 (≈ $53 100)** |
+| Fully Kiosk PLUS, 110 × 8,90 € | 979 € ≈ 49 600 | 979 € ≈ 49 600 |
+| **200 places with B** (places × 2, spares × 2, printers 14 + 1, 17 APs + 2 switches) | **3 504 289 (≈ $77 000)** | **4 812 179 (≈ $105 700)** |
+
+Plus, for 200: the server by НГ-1 (₴20–29k), the /22 re-addressing, the cabling by quote. Versus P-34
+(Alibaba ex-VAT/shipping; landed ≈ +25–35 %, a hypothesis): the PC minimum ₴1 730k → ≈ ₴2 160–2 340k
+landed against the tablets' ₴1 713k incl. VAT; the PC ★ 21,5" IP65 ₴2 270k → ≈ ₴2 840–3 060k against the
+tablets' ★ ₴2 419k — the tablet architecture is 20–25 % cheaper at equal tier once import costs are
+counted, at 1,5–3 kW instead of 8.
+
+## Samples before the main order
+
+One tablet of each tier (Device Owner, the limiter, 24 h on the hub with the scanner, the page without
+scrolling, readable at the bench, the tone); one enclosure + arm (no removal without the key, the cable
+reaches, the buttons covered); one hub + charger (the charge rises with the scanner working); one scanner
+of the lot (ten of ten, Sensing after a power cycle); one G500 UES (TCP 9100, three labels, cp1251); one
+EAP653 + the OC200 on the pilot's three tables (adopted, PoE, the pilot's tablets and phones hold) —
+then the hundred.
 
 ## Not in this list
 
-The four Deco X50 nodes (two 2-packs, a Ukrainian shop), the UPS, ≈ 20 Cat6 drops and patch cords,
-three USB keyboards for the brigadiers (the unlock after a reboot), badges (Ц, deferred), the server
-(the НГ-1 load test says whether it needs memory), phones (the workers' own).
+The UPS for the server, the gateway and the switches; ≈ 28 Cat6 drops and patch cords (the electrician's
+quote); badges (Ц, deferred); the workers' phones (their own); the server for 200 (НГ-1 decides).
 
 ## What the owner owes
 
-1. 15.6" everywhere or 21.5" at assembly and ВТК — by the two price reads.
-2. The monthly label use, for the consumables line.
-3. One sample of A, B and C bought first and checked by the lists above before the main order.
+1. The network: B Omada (★) or A four more Decos — card В-54.
+2. The tablet tier: Galaxy Tab A11+ 6/128 (★) or Redmi Pad 2 4/128 — card В-55.
+3. The samples above before the main order; the enclosure's path (MOQ 300 abroad, or a local metal shop).
+4. The monthly label use, for line H.
+5. The day the server moves to the cable (the script is ready; the owner on site) and the НГ-1 slot —
+   ★ 30.10 18:30.
+6. The MDM at order time: ★ Headwind, or Knox Manage.
+
+## Appendix — the rejected alternative: «P-34», a mini-PC and a touch monitor per table (29.10.2026)
+
+The kit: a fanless x86 mini-PC (N100, 8/128, an Intel Wi-Fi 6 card) + a 15,6" PCAP 10-point touch monitor
+(21,5" priced too) + a desk-clamp arm + the XB-D30 + a surge strip; a Godex G500 on the assembly PC's USB
+through the print agent; the Debian 13 kiosk image (`scripts/station-kiosk/setup.sh`) on every table.
+Prices read on Alibaba 29.10 (ex-shipping and taxes): PC ₴6 030–7 070, monitor ₴7 200 (15,6"), ₴17 690
+(15,6" IP65), ₴9 350 (21,5" IP65), scanner ₴2 100 (Ukraine), arm ₴550–910, strip ₴90–390 → a place
+₴15 970–29 430 → 100 places ₴1 730 000–3 150 000 (≈ $38 000–69 000); ≈ 8 kW across the hall. Rejected
+30.10 by the owner's word; on the merits: three devices and an OS image per table instead of one sealed
+tablet, the touch controller as a separate failure source (the a1_0 eGalax lesson), no battery against a
+power blip, 8 kW, and — once duties and VAT are counted — 20–25 % dearer than the tablets at equal tier.
+What survives from it: the scanner, the Godex printer, Wi-Fi at the tables, one socket per table, and the
+sample-acceptance lists.
