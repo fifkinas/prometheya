@@ -12,16 +12,19 @@ they are named at the end.
 per Wi-Fi node — the table itself is on Wi-Fi.** A table tablet has no PC and needs no cable; what
 still needs a cable is a network printer (a Godex G500 UES on its own drop, `docs/printing.md`) and
 every Deco node on Ethernet backhaul. The node rule below — a node is full at roughly 30 clients in a
-peak shift — then counts the tablets with the phones: a hundred tablets and a hundred phones is about
-seven nodes (an estimate, read from the mesh app once tablets stand, never assumed). Whether a
+peak shift — counts the tablets alone since 30.10.2026 (СК-24 takes the workers' phones off the plant LAN;
+the fresh code on the station screen is the presence proof): a hundred tablets is four nodes by the rule,
+and the three standing nodes carry about ninety (an estimate, read from the mesh app once tablets stand,
+never assumed). Until 30.10 the count added a phone per place and came to «about seven nodes». Whether a
 welding zone needs a node of its own is the pilot's ping test on a welding bench, owed until a tablet
 stands there. Where that test fails, a USB-C hub with Ethernet and PD at the tablet is the fallback,
 and that bench gets its drop back. The port counts and the cable formula below were written for a
 drop per table and are an upper bound now.
 
 **Counted 03.10.2026 from the hall book («Ф-3»): six nodes and about twenty drops.** Hall 1 takes
-three nodes (soldering — 32 tablets and 32 phones; welding — 24 and 24; assembly — 14 and 14 with the
-foremen), hall 2 two (preparation, ВТК, the tunnel, packing and the warehouse — about 25 clients), and
+three nodes (soldering — 32 tablets; welding — 24; assembly — 14 with the foremen; the phones are off the
+LAN since 30.10.2026, СК-24), hall 2 two (preparation, ВТК, the tunnel, packing and the warehouse — about
+25 clients), and
 the main node stands in the server room; «about seven» above stays as the upper bound. The drops: one
 per network printer (the seven G500 UES on the assembly shelves, «Ф-6»; the server room's three stay
 on the server's USB), one per node (six), the server, the PCs that stay (the «И-2» standby), the TV —
@@ -51,8 +54,10 @@ devices — a rule of thumb, read from the Deco app, never assumed.
 
 ## Addressing — the one change that cannot wait for the cable
 
-`192.168.0.0/24` holds 254 addresses. A hundred stations plus about a hundred phones plus
-printers, access points, switches, tablets and the server are past it.
+`192.168.0.0/24` holds 254 addresses. A hundred tablets, eight printers, nine access points, the
+switches, the server, the standby and the TV are about 125 — inside it, since the workers' phones left
+the LAN on 30.10.2026 (СК-24). Two hundred places are past it, so the change below is the 200-place
+step, not the 100-place one.
 
 The network becomes **`192.168.0.0/22`** on the gateway's cut-over day — wave 3 since 03.10.2026, when the RB5009 arrives (the AX53 serves wave 2). The DHCP
 scope widens, every reservation keeps its address, and on the plant `FACTORY_LAN_CIDRS` becomes

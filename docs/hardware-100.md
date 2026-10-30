@@ -51,9 +51,11 @@ workstation»; `scripts/station-tablet/install.md`), whose software is already o
   a DHCP reservation; the server prints to it over `printers.transport = tcp`, port 9100
   (`docs/printing.md`, «TCP printers»). The tablet prints nothing itself — Android's WebView has no
   WebUSB — so there is no print agent at the table and no USB printer.
-- **The network** is the hall's Wi-Fi at 5 GHz; every place is **two clients** (the tablet and the
-  worker's phone). Cables go to the access points, the assembly printers, the server and the TV — about
-  28 drops, not a hundred.
+- **The network** is the hall's Wi-Fi at 5 GHz; every place is **one client** — the tablet. The workers'
+  phones are off the plant LAN since 30.10.2026 (СК-24: the fresh code on the station screen is the
+  presence proof, the phone stays on its own 4G); until that day the count was two clients a place.
+  Cables go to the access points, the assembly printers, the server and the TV — about 28 drops, not a
+  hundred.
 
 ## The hall
 
@@ -78,7 +80,7 @@ and «250+» are ceilings in a clean room, not a planning figure.
 |---|---|---|
 | Bought for 100 places | two 2-packs → 7 nodes with the three standing, every node on an Ethernet drop | 8 + 1 ceiling EAP653 (or EAP670 with headroom), one OC200 controller, one 16-port PoE+ switch; the three Decos stay for the office and guests |
 | Price for 100 places | ₴16 618 (jabko, 28.10) | ₴66 735 (EAP653) · ₴90 135 (EAP670) |
-| Clients at the shift peak | 7 × 30 = 210 — a hundred places at the edge | 9 × 30 = 270 at the rule, ≈ 50 light clients per AP practical — 1,5× headroom |
+| Clients at the shift peak (tablets only since 30.10.2026, СК-24) | 7 × 30 = 210 for 100 tablets — ≈ 14 a node; by clients the three standing nodes (90) would nearly do — the line's limit is TP-Link's six nodes, not the clients | 9 × 30 = 270 for 100 tablets — ≈ 11 an AP, almost 3× headroom; 200 places on 17 APs ≈ 12 an AP |
 | 200 places | 14 nodes. TP-Link: «for most Deco models … up to six units in a single Deco mesh network»; the X50 is not among the models allowed more; Ethernet backhaul lifts the limit only «theoretically». **Not recommended.** | 16 + 1 APs, the same controller, two switches: ₴122 594 · ₴166 794 |
 | Management | the Deco phone app: one SSID, no VLAN, no per-node client limit, no «who is on which node» | the controller: separate networks for tables / phones / office / guests (VLAN), per-AP client limits, 802.11k/v/r roaming, central firmware and logs |
 | Powering the radios | a 220 V socket at every node — seven more power runs in the hall | PoE over the same Cat6 — no power cable at the AP |
@@ -108,9 +110,10 @@ Common to both, without which neither carries a hundred tablets:
    (`wlp1s0`; `eno1` has no carrier) and every scan crosses its radio twice. The script is on the server
    (`/home/svob/to_cable.sh`); it runs at the owner's word, on site.
 2. DHCP reservations for the printers and the access points; **re-addressing** `192.168.0.0/24 → /22` at
-   ≈ 200 clients (254 addresses do not hold 100 tablets + 100 phones + printers + APs), with
+   200 places (254 addresses hold 100 tablets + printers + APs + the server ≈ 125, not 200 tablets), with
    `FACTORY_LAN_CIDRS` widened — `docs/network-100.md`.
-3. A 5 GHz-only SSID for the tables; the workers' phones on their own.
+3. A 5 GHz-only SSID for the tables; the workers' phones are not on the LAN at all (СК-24) — the office
+   and guests get their own SSID.
 4. The **НГ-1 load run** (200 stations against the staging copy, `scripts/loadtest/`) before the order —
    the stand has stood on the server since 28.10; ★ today 18:30 at the owner's word.
 5. ≈ 28 Cat6 drops to the APs, the assembly printers, the server and the TV — the electrician's quote, not
@@ -120,10 +123,10 @@ Common to both, without which neither carries a hundred tablets:
 
 | State | Places | What limits it |
 |---|---|---|
-| Today: three Deco X50, the third on wireless backhaul, the server on Wi-Fi | ≈ 30–35 | the server's radio and the third node's; 3 × 30 clients with the phones |
-| A: seven Decos cabled, the server cabled | ≈ 100 | 30 clients per node; the seventh node past TP-Link's recommendation |
-| The Deco line's ceiling | ≈ 100–120 | TP-Link promises nothing further: no per-node limit, no VLAN, no controller |
-| B: Omada 8 + 1 APs | 100 with headroom | nothing — 1,5× on clients |
+| Today: three Deco X50, the third on wireless backhaul, the server on Wi-Fi | ≈ 30–35 (an estimate) | the server's radio (every scan crosses it twice) and the third node's; by clients the three nodes hold ≈ 90 tablets |
+| A: seven Decos cabled, the server cabled | 100 (by clients up to ≈ 200) | ≈ 14 tablets per node — the limit is the seventh node past TP-Link's recommendation and the app as the only management, not the clients |
+| The Deco line's ceiling | ≈ 180 by clients on the six recommended nodes | TP-Link promises nothing further: no per-node limit, no VLAN, no controller |
+| B: Omada 8 + 1 APs | 100 with headroom | nothing — ≈ 11 tablets per AP, almost 3× on clients |
 | B: 16 + 1 APs, two PoE switches, /22, the server by НГ-1 | 200 | the i3-7100T: НГ-1 says whether it carries 200; a replacement is ₴20–29k |
 | B: 60–80 APs, 4–6 PoE switches by zone, a 10G core, a VLAN per zone, a new server (≥ 8 cores, 32 GB, NVMe), two backend replicas behind nginx + pgbouncer, store-and-forward (P-32), a cabling contractor | 1000 | our software is unchanged; the server, the addressing and the hall change |
 
