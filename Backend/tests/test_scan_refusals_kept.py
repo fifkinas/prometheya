@@ -10,7 +10,7 @@ database down still answers the scan exactly as before.
 """
 
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -18,12 +18,13 @@ from sqlalchemy import select
 from sqlalchemy import text as sa_text
 
 import services.production_service as production
+from api.routers import production_reads as production_reads_router
 from api.routers.production import _scan_rate
 from core.redis_client import redis_client
 from core.security import create_kiosk_token
 from core.serials import mint_serial
 from core.stealth import HIDDEN_NAME
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
     BatteryUnit,
@@ -417,9 +418,25 @@ async def _refusal(db, table, *, worker=None, reason="stage", at=None, serial=No
     return row
 
 
+# The wall clock, and two fixed moments either side of midnight: the rows sit at
+# fixed hours of the day that is asked for, so no hour of the run moves one of
+# them onto yesterday (CI run 446 at 00:28 Kyiv saw 1 of 5).
+READ_CLOCKS = [
+    pytest.param(None, id="wall-clock"),
+    pytest.param(datetime(2026, 10, 31, 0, 30, tzinfo=KYIV_TZ), id="00:30-kyiv"),
+    pytest.param(datetime(2026, 10, 31, 23, 30, tzinfo=KYIV_TZ), id="23:30-kyiv"),
+]
+
+
+@pytest.mark.parametrize("clock", READ_CLOCKS)
 async def test_the_period_read_has_rows_newest_first_and_totals_by_person_and_table(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, auth_cookie, monkeypatch, clock
 ):
+    if clock is not None:
+        monkeypatch.setattr(production_reads_router, "now_kyiv", lambda: clock)
+        monkeypatch.setattr(production_reads_router, "today_kyiv", lambda: clock.date())
+    day = clock.date() if clock is not None else today_kyiv()
+    morning = start_of_day_kyiv(day) + timedelta(hours=9)
     boss = await make_worker(role="super_admin", tg_chat_id="5420101")
     table = await make_workplace(db, "welding")
     other = await make_workplace(db, "soldering")
@@ -427,15 +444,17 @@ async def test_the_period_read_has_rows_newest_first_and_totals_by_person_and_ta
     # whatever their totals.
     first = await make_worker(full_name="Андрієнко Ганна")
     second = await make_worker(full_name="Шевчук Петро")
-    await _refusal(db, table, worker=second, reason="duplicate", at=now_kyiv() - timedelta(hours=3))
-    await _refusal(db, table, worker=second, reason="duplicate", at=now_kyiv() - timedelta(hours=2))
-    await _refusal(db, other, worker=second, reason="stage", at=now_kyiv() - timedelta(hours=1))
-    await _refusal(db, table, worker=first, reason="label", at=now_kyiv() - timedelta(minutes=30))
-    await _refusal(db, other, reason="stage", at=now_kyiv() - timedelta(minutes=10))
+    await _refusal(db, table, worker=second, reason="duplicate", at=morning)
+    await _refusal(db, table, worker=second, reason="duplicate", at=morning + timedelta(hours=1))
+    await _refusal(db, other, worker=second, reason="stage", at=morning + timedelta(hours=2))
+    await _refusal(db, table, worker=first, reason="label", at=morning + timedelta(minutes=150))
+    await _refusal(db, other, reason="stage", at=morning + timedelta(minutes=170))
     await db.commit()
-    day = today_kyiv().isoformat()
+    asked = day.isoformat()
 
-    resp = await client.get(REFUSALS, params={"start": day, "end": day}, headers=auth_cookie(boss))
+    resp = await client.get(
+        REFUSALS, params={"start": asked, "end": asked}, headers=auth_cookie(boss)
+    )
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]

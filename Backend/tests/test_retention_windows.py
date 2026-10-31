@@ -22,7 +22,7 @@ import pytest_asyncio
 from sqlalchemy import delete, func, select
 from stock_helpers import default_warehouse_id
 
-from core.timeutils import now_kyiv, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -111,8 +111,8 @@ async def system_lines(db) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-async def old_journal_rows(db, person, days_old: int) -> None:
-    stamp = now_kyiv() - timedelta(days=days_old)
+async def old_journal_rows(db, person, days_old: int, now: datetime | None = None) -> None:
+    stamp = (now or now_kyiv()) - timedelta(days=days_old)
     db.add(
         WorkerJournalEntry(
             worker_id=person.id,
@@ -125,7 +125,7 @@ async def old_journal_rows(db, person, days_old: int) -> None:
     db.add(
         AttendanceHistory(
             worker_id=person.id,
-            work_date=today_kyiv() - timedelta(days=days_old),
+            work_date=stamp.astimezone(KYIV_TZ).date(),
             actor_name="Директор",
             action="reset",
             details="скинув явку",
@@ -600,14 +600,30 @@ async def test_a_window_on_exported_shifts_takes_the_day_with_it(
     ]
 
 
-async def test_windows_on_the_three_journal_kinds(db, make_worker, run_job, no_rows):
+# The night job's clock: the wall clock, and two fixed moments either side of
+# midnight whose 60-day cutoff reaches back across the 25.10.2026 DST change.
+# The window is 60 x 24 h of real time, so at 23:30 Kyiv (+02:00) the cutoff
+# lands at 00:30 (+03:00) of the next calendar day -- the line prints that day.
+JOB_CLOCKS = [
+    pytest.param(None, None, id="wall-clock"),
+    pytest.param(datetime(2026, 10, 31, 23, 30, tzinfo=KYIV_TZ), "02.09.2026", id="23:30-kyiv"),
+    pytest.param(datetime(2026, 11, 1, 0, 30, tzinfo=KYIV_TZ), "02.09.2026", id="00:30-kyiv"),
+]
+
+
+@pytest.mark.parametrize(("clock", "printed"), JOB_CLOCKS)
+async def test_windows_on_the_three_journal_kinds(
+    db, make_worker, run_job, no_rows, clock, printed
+):
+    # In UTC, as the scheduler's job reads its clock (`datetime.now(UTC)`).
+    moment = (clock or datetime.now(UTC)).astimezone(UTC)
     person = await make_worker("worker")
-    await old_journal_rows(db, person, days_old=100)
-    await old_journal_rows(db, person, days_old=10)
+    await old_journal_rows(db, person, days_old=100, now=moment)
+    await old_journal_rows(db, person, days_old=10, now=moment)
     for code in ("attendance_history", "worker_journal", "cosmetic_journal"):
         await choose(db, code, 60)
 
-    removed = await run_job()
+    removed = await run_job(moment)
 
     assert removed["attendance_history"] == 1
     assert removed["worker_journal"] == 1
@@ -617,7 +633,8 @@ async def test_windows_on_the_three_journal_kinds(db, make_worker, run_job, no_r
     # The cosmetic window reaches the cosmetic line only; «Явка» is kept forever.
     assert await count(db, AdminActionLog, AdminActionLog.description == "Замінено фото 100") == 0
     assert await count(db, AdminActionLog, AdminActionLog.description == "Виправлено явку 100") == 1
-    until = (now_kyiv() - timedelta(days=60)).strftime("%d.%m.%Y")
+    # The printed day is the Kyiv date of the cutoff instant, never wall-clock hour arithmetic.
+    until = printed or (moment - timedelta(days=60)).astimezone(KYIV_TZ).strftime("%d.%m.%Y")
     assert (await system_lines(db))[-1] == (
         "Нічне очищення за вікнами зберігання: "
         f"1 запис історії правок явки до {until}, "
