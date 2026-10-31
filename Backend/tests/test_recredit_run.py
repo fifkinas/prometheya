@@ -293,7 +293,12 @@ async def test_the_actor_as_the_person_refuses_every_scan_and_writes_nothing(
 async def test_a_senior_is_refused_a_person_outside_his_trade(client, db, make_worker, auth_cookie):
     senior = await make_worker("senior", specialization="senior_solderer")
     welder = await make_worker(specialization="welder")
-    table, _ = await owners_run(db)
+    # His own trade's stage («КЯ-17»): only the person is outside his reach.
+    table = await make_table(db)
+    card = await make_card(db)
+    for minute in (51, 56, 61):
+        await scan(db, card, table, at(8, minute), stage="soldered")
+    await db.commit()
 
     resp = await client.post(
         f"{API}/unattributed/recredit",

@@ -59,6 +59,7 @@ from core.errors import (
 )
 from core.logger import logger
 from core.plural import plural
+from core.print_roles import ProductionRole
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
 from core.serials import BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
@@ -430,6 +431,15 @@ RECREDIT_SELF = "Зарахувати скан собі не можна — по
 RECREDIT_PAID_DAY = "{day} у {name} вже оплачено — виправлення змінило б оплачений день."
 CORRECTION_OFF_SECTION = (
     "{name} — не ваша дільниця; виправлення робить бригадир або керівник зміни."
+)
+# «КЯ-17»: a nobody's scan has no «before» side to reach, so it is the
+# senior's only by its stage -- his trade's stage, never another's, and
+# assembly and «ВТК» (no post of their own) never.
+RECREDIT_NOBODYS_OTHER_TRADE = (
+    "Нічий скан не з вашої дільниці: зарахувати його може старший тієї дільниці або керівник зміни"
+)
+RECREDIT_NOBODYS_SHARED_STAGE = (
+    "Нічий скан збирання чи ВТК зараховує лише керівник зміни або директор"
 )
 WORKPLACE_LABEL_EMPTY = "Вкажіть назву столу."
 WORKPLACE_LABEL_LONG = "Назва столу — не довше 80 символів."
@@ -3508,6 +3518,51 @@ async def _assert_days_unpaid(
             )
 
 
+class NobodysScanError(ForbiddenError):
+    """A nobody's scan outside the actor's trade («КЯ-17»): a run of them is refused whole."""
+
+
+# The stage a trade's own scan makes; assembly and the tester's verdicts have
+# no post of their own, so no senior's trade owns them.
+_STAGE_PRODUCTION_ROLE: dict[str, ProductionRole] = {
+    "welded": "welding",
+    "soldered": "soldering",
+}
+
+
+async def _nobodys_scan_refusal(
+    db: AsyncSession, event: StageEvent, actor: Worker
+) -> NobodysScanError | None:
+    """Why `actor` may not credit this nobody's scan at all, or None («КЯ-17», 31.10.2026).
+
+    A named scan asks `_assert_reached` about both sides; a nobody's has no
+    «before», so without this a senior with a trade reach could credit a
+    welded scan nobody signed for to one of his solderers. A plant reach
+    (`lead_everyone`: the shift lead, the director) credits any stage. Any
+    other reach credits only the stage its trade scans: the production roles
+    of the posts it covers -- the trade, its trainees (a trainee counts as
+    the post he trains for), the actor's own post -- read off the dictionary
+    (`post_roles.post_trades`). A `no_trade` reach has no role. Fails closed:
+    a post the dictionary does not know gives no role.
+    """
+    reach, own_posts = await print_reach_of(db, actor)
+    if reach.kind == "plant":
+        return None
+    stage_role = _STAGE_PRODUCTION_ROLE.get(event.stage)
+    if stage_role is None:
+        return NobodysScanError(RECREDIT_NOBODYS_SHARED_STAGE)
+    roles: set[ProductionRole] = set()
+    if reach.kind == "trade":
+        trades = await post_trades(db)
+        for code in reach.trade | own_posts | {str(actor.specialization or "")}:
+            trade = trades.get(code)
+            if trade is not None and trade.production_role is not None:
+                roles.add(trade.production_role)
+    if stage_role not in roles:
+        return NobodysScanError(RECREDIT_NOBODYS_OTHER_TRADE)
+    return None
+
+
 async def _recredit_refusal(
     db: AsyncSession,
     event: StageEvent,
@@ -3524,7 +3579,9 @@ async def _recredit_refusal(
     rather than raised so the batch keeps the status each refusal has always
     had on the single route. In the single route's order: not a work scan,
     the actor himself, off the floor, the person it already counts for, a
-    side outside the actor's reach, a paid day on either side.
+    nobody's scan of a stage outside the actor's trade («КЯ-17»,
+    `_nobodys_scan_refusal`), a side outside the actor's reach, a paid day on
+    either side.
     """
     if event.stage not in RECREDIT_STAGES:
         return ValidationError(RECREDIT_NOT_WORK)
@@ -3534,6 +3591,11 @@ async def _recredit_refusal(
         return ValidationError(RECREDIT_PERSON_NOT_FOUND)
     if event.worker_id == person.id:
         return ConflictError(RECREDIT_SAME_PERSON)
+
+    if event.worker_id is None:
+        nobodys = await _nobodys_scan_refusal(db, event, actor)
+        if nobodys is not None:
+            return nobodys
 
     before = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
     sides = [p for p in (before, person) if p is not None]
@@ -3680,7 +3742,11 @@ async def recredit_unattributed(
     `stage_event_corrections` row each with one `corrected_at`, the event
     repointed as the single route does it, one journal line for the batch and
     one signal. The refused stay nobody's and are listed in the answer. Over
-    `RECREDIT_BATCH_MAX` scans the call is refused whole.
+    `RECREDIT_BATCH_MAX` scans the call is refused whole, and so is a run
+    holding one scan of a stage outside the actor's trade («КЯ-17»): the
+    first such scan aborts it, preview and commit alike, with its sentence
+    and its position («…: скан 14 з 37») -- nothing credited, no correction
+    row, no journal line.
     """
     text = " ".join((reason or "").split())
     if len(text) < REASON_MIN:
@@ -3739,11 +3805,14 @@ async def recredit_unattributed(
         for battery_id in {unit.battery_id for unit in units.values()}
     }
     verdicts: list[tuple[StageEvent, str | None]] = []
-    for event in sorted(events, key=lambda e: (e.scanned_at, e.id)):
+    ordered = sorted(events, key=lambda e: (e.scanned_at, e.id))
+    for position, event in enumerate(ordered, start=1):
         if event.worker_id is not None:
             verdicts.append((event, RECREDIT_ALREADY_CREDITED))
             continue
         refusal = await _recredit_refusal(db, event, to_worker_id, person, actor)
+        if isinstance(refusal, NobodysScanError):
+            raise NobodysScanError(f"{refusal.detail}: скан {position} з {len(ordered)}")
         verdicts.append((event, refusal.detail if refusal is not None else None))
 
     passed = [event for event, refusal in verdicts if refusal is None]
