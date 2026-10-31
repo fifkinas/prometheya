@@ -45,7 +45,7 @@ describe('ScanTile («СК-17»)', () => {
 
         rerender(<ScanTile {...BASE} article={null} />);
         expect(screen.queryByTestId('scan-tile-article')).toBeNull();
-        expect(screen.getByText('0000000017')).toBeInTheDocument();
+        expect(screen.getByText('№ 17')).toBeInTheDocument();
     });
 
     it('dims the tile it is told is no longer the answer', () => {

@@ -1,3 +1,4 @@
+import { serialForPeople } from '@/lib/serial';
 import { MyDayTimeline } from './MyDayTimeline';
 import { NormClockLines } from './NormClockLines';
 import { useQuery } from '@tanstack/react-query';
@@ -81,7 +82,7 @@ function CreditCard({ lines }: { lines: CreditLine[] }) {
                         </span>
                         <span className="text-sm text-ink-muted">
                             {[
-                                `${CREDIT_TASK_WORDS[line.task] ?? line.task}, виріб ${line.serial}`,
+                                `${CREDIT_TASK_WORDS[line.task] ?? line.task}, виріб ${serialForPeople(line.serial)}`,
                                 line.battery_name,
                                 line.kind === 'debit' &&
                                     line.made_at &&
@@ -217,7 +218,7 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                                     >
                                         <span className="flex flex-wrap items-baseline gap-x-3">
                                             <span className="text-base font-semibold tnum text-ink">
-                                                {defect.serial}
+                                                {serialForPeople(defect.serial)}
                                             </span>
                                             <span className="text-sm text-ink">
                                                 {defect.battery_name}
@@ -280,7 +281,7 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                                         className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3"
                                     >
                                         <span className="text-base font-semibold tnum text-ink">
-                                            {event.serial}
+                                            {serialForPeople(event.serial)}
                                         </span>
                                         <span className="text-sm text-ink-muted">
                                             {`${STAGE_LABELS[event.stage] ?? event.stage} · ${formatKyivMoment(event.scanned_at)}`}

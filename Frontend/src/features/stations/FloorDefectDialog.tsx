@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { productionApi, type MyTableDefectBody } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Input, Modal } from '@/components/ui';
+import { padSerial } from '@/lib/serial';
 import { stationErrorText } from './stationErrors';
 import {
     FLOOR_DEFECT_DEFAULT,
@@ -69,10 +70,16 @@ export default function FloorDefectDialog({
     const reasons = reasonsAt(kind, options.data?.reasons ?? []);
     const trimmed = serial.trim();
 
+    // «З-12»: a person types the short form («2808», «№ 2808»); the server
+    // takes the ten digits. Text that is not a pack number goes as typed,
+    // and the server's refusal names the repair. A run that starts with a
+    // zero and is not ten digits long is no person's typing — it is a wedge
+    // read that lost digits — and is never padded into another pack's number.
+    const lostDigits = trimmed.startsWith('0') && trimmed.length !== 10;
     const submit = () => {
         if (trimmed === '') return;
         onSubmit({
-            serial: trimmed,
+            serial: lostDigits ? trimmed : (padSerial(trimmed) ?? trimmed),
             defect_stage: stage,
             ...(reason === null ? {} : { defect_reason: reason }),
         });

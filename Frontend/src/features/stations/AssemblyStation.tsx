@@ -6,6 +6,7 @@ import { productionKeys } from '@/api/queryKeys';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
+import { serialForPeople } from '@/lib/serial';
 import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
@@ -556,7 +557,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                         className="flex flex-wrap items-center justify-between gap-x-[3vmin] gap-y-[0.5vmin] py-[1vmin]"
                                     >
                                         <span className="text-st-header font-semibold tnum text-ink">
-                                            {serial}
+                                            {serialForPeople(serial)}
                                         </span>
                                         {row.text && (
                                             <span
@@ -568,7 +569,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                         {row.reprintable && (
                                             <StationButton
                                                 size="header"
-                                                aria-label={`Передрукувати ${serial}`}
+                                                aria-label={`Передрукувати ${serialForPeople(serial)}`}
                                                 isLoading={busy}
                                                 onClick={() => reprint.mutate(serial)}
                                             >

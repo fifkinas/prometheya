@@ -541,7 +541,7 @@ for (const viewport of VIEWPORTS) {
                 await page.goto('/station/weld_1');
                 await expect(page.locator('header')).toContainText('Коваленко Олег');
                 await wedgeScan(page, '0000000017');
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
                 await proveOneScreen(page, name('station-scan-ok'), 'station-root', unanswered);
             });
@@ -560,7 +560,7 @@ for (const viewport of VIEWPORTS) {
                 await page.goto('/station/weld_1');
                 await expect(page.locator('header')).toContainText('Коваленко Олег');
                 await wedgeScan(page, '0000000017');
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
                 await wedgeScan(page, '0000000033');
                 await expect(page.getByTestId('scan-tile')).toHaveAttribute('data-dimmed', 'true');
@@ -641,7 +641,7 @@ for (const viewport of VIEWPORTS) {
                 });
                 await vtkReady(page);
                 await wedgeScan(page, '0000000017');
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await expect(page.getByTestId('scan-tile')).toContainText('ВТК: готово');
                 await flashGone(page);
                 expect(sent).toEqual([
@@ -658,7 +658,7 @@ for (const viewport of VIEWPORTS) {
                 });
                 await vtkReady(page);
                 await wedgeScan(page, '0000000017');
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
                 await vtkArmDefect(page);
                 await proveOneScreen(page, name('vtk-defect-armed'), 'station-root', unanswered);
@@ -677,12 +677,12 @@ for (const viewport of VIEWPORTS) {
                 });
                 await vtkReady(page);
                 await wedgeScan(page, '0000000017');
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
                 await vtkArmDefect(page);
                 await wedgeScan(page, '0000000025');
                 await expect(page.getByRole('dialog')).toHaveCount(0);
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000025');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 25');
                 await expect(page.getByTestId('scan-tile')).toContainText('ВТК: брак');
                 await flashGone(page);
                 expect(sent[1]).toEqual({
@@ -703,7 +703,7 @@ for (const viewport of VIEWPORTS) {
                 });
                 await vtkReady(page);
                 await wedgeScan(page, '0000000017');
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
                 await wedgeScan(page, '0000000052');
                 await expect(page.getByTestId('scan-tile')).toHaveAttribute('data-dimmed', 'true');
@@ -931,7 +931,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     `${name('scan-ok-peak')}.png`,
                 );
                 await flashGone(page);
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await proveOneScreen(page, name('scan-ok-settled'), 'station-root', unanswered);
 
                 await scanAndShootPeak(
@@ -974,7 +974,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     `${name('vtk-ok-peak')}.png`,
                 );
                 await flashGone(page);
-                await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await proveOneScreen(page, name('vtk-ok-settled'), 'station-root', unanswered);
 
                 await scanAndShootPeak(
@@ -1046,7 +1046,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     await hold(1500);
 
                     await wedgeScan(page, '0000000017');
-                    await expect(page.getByTestId('scan-tile')).toContainText('0000000017');
+                    await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                     await hold(1800);
 
                     await wedgeScan(page, '0000000033');
@@ -1057,7 +1057,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     await hold(2200);
 
                     await wedgeScan(page, '0000000041');
-                    await expect(page.getByTestId('scan-tile')).toContainText('0000000041');
+                    await expect(page.getByTestId('scan-tile')).toContainText('№ 41');
                     // The tile draws the article without its revision, which
                     // stands beside it as «рев. 01».
                     await expect(page.getByTestId('scan-tile')).toContainText(
@@ -1131,7 +1131,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     await hold(2000);
 
                     await wedgeScan(page, '0000000041');
-                    await expect(page.getByTestId('scan-tile')).toContainText('0000000041');
+                    await expect(page.getByTestId('scan-tile')).toContainText('№ 41');
                     await hold(1800);
 
                     expect(unanswered, 'requests the spec did not answer').toEqual([]);

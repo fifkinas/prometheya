@@ -216,7 +216,7 @@ describe('the day strip («КЯ-15»)', () => {
         fireEvent.click(screen.getByTestId('tick'));
 
         expect(
-            screen.getByText(`08:12 · ${events[0]?.serial} · Зварено · PRO-48V`),
+            screen.getByText(`08:12 · № ${events[0]?.serial} · Зварено · PRO-48V`),
         ).toBeInTheDocument();
     });
 

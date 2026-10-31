@@ -32,7 +32,7 @@ from stock_helpers import default_warehouse_id, shelf, shelve
 
 from core.errors import InsufficientStockError, ValidationError
 from core.schemas import MaterialTxCreate, TransferCreate
-from core.timeutils import KYIV_TZ, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Material,
@@ -1220,3 +1220,42 @@ class TestTheGate:
             .where(MaterialStock.material_id == material.id)
         )
         assert left == 0
+
+
+def test_the_pack_column_is_the_short_number_as_a_number(monkeypatch):
+    """«З-12»: «Виріб» is 2808, a number cell — what the label says, with no zeros to mangle."""
+
+    def row(serial):
+        return {
+            "at": None,
+            "type_label": "Списання",
+            "material": {"name": "Комірка", "unit": "шт"},
+            "amount": 1.0,
+            "warehouse": {"name": "Склад"},
+            "transfer": None,
+            "actor": {"name": None},
+            "counterparty": None,
+            "comment": None,
+            "order_id": None,
+            "unit_serial": serial,
+        }
+
+    monkeypatch.setattr(
+        warehouse_service, "shape_ledger", lambda *_a, **_k: [row("0000002808"), row(None)]
+    )
+    export = warehouse_export.Export(
+        start=today_kyiv(),
+        end=today_kyiv(),
+        at=now_kyiv(),
+        scope="усі склади",
+        warehouses=[],
+        stock=[],
+        moves=warehouse_service.LedgerRead(rows=[], legs={}, versions={}),
+        sees_hidden=False,
+    )
+
+    moves = sheets(warehouse_export.build(export).getvalue())["Рухи"]
+
+    assert moves[2][12] == "Виріб"
+    assert moves[3][12] == 2808
+    assert moves[4][12] in (None, "")

@@ -4,6 +4,7 @@ import { productionApi } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { useConfirm, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { serialForPeople, shortSerial } from '@/lib/serial';
 
 export type Exit = 'rework' | 'scrap';
 
@@ -31,8 +32,8 @@ export function useDefectExit() {
         onSuccess: (unit, { to }) => {
             toast.success(
                 to === 'rework'
-                    ? `Виріб ${unit.serial} відкрито на повторний прохід.`
-                    : `Виріб ${unit.serial} списано.`,
+                    ? `Виріб ${serialForPeople(unit.serial)} відкрито на повторний прохід.`
+                    : `Виріб ${serialForPeople(unit.serial)} списано.`,
             );
         },
         onError: (error) => toast.error(stationErrorText(error)),
@@ -43,11 +44,12 @@ export function useDefectExit() {
 
     const scrap = async ({ serial, battery_name }: { serial: string; battery_name: string }) => {
         const agreed = await confirm({
-            title: `Списати виріб ${serial}?`,
+            title: `Списати виріб ${serialForPeople(serial)}?`,
             message: `«${battery_name}» зникне з полиці браку назавжди: списаний номер більше не сканується і на переробку не повертається.`,
             confirmLabel: 'Списати',
             danger: true,
-            requireText: serial,
+            // «З-12»: typed back as the label prints it, «2808».
+            requireText: shortSerial(serial),
         });
         if (agreed) exit.mutate({ serial, to: 'scrap' });
     };

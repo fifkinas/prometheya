@@ -11,6 +11,7 @@ import BatteryName from '@/components/BatteryName';
 import { Badge, Button, Input, Modal, Select, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import { serialForPeople } from '@/lib/serial';
 import { composeReason } from './changeReason';
 import { kyivDayClock } from './kyivClock';
 
@@ -244,7 +245,9 @@ export default function ChangeArticleModal({ items, onClose, onChanged }: Change
                                 key={item.serial}
                                 className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-3 py-1.5 text-sm first:border-t-0"
                             >
-                                <span className="tnum font-mono text-ink">{item.serial}</span>
+                                <span className="tnum font-mono text-ink">
+                                    {serialForPeople(item.serial)}
+                                </span>
                                 <span className="text-ink">{item.battery_name}</span>
                                 <span className="text-ink-muted">{item.stage}</span>
                                 <span className="text-ink-muted">{item.maker ?? 'нікого'}</span>
@@ -411,7 +414,7 @@ function RefusedList({ rows, title }: { rows: ChangeBatteryResult['rows']; title
             <ul className="m-0 list-none p-0 text-sm">
                 {rows.map((row) => (
                     <li key={row.serial}>
-                        <span className="tnum font-mono">{row.serial}</span>{' '}
+                        <span className="tnum font-mono">{serialForPeople(row.serial)}</span>{' '}
                         <span className="text-danger">{row.detail}</span>
                     </li>
                 ))}

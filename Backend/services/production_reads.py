@@ -56,7 +56,10 @@ from core.printer_registry import UNIT_QR_KIND
 from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.schemas import post_label
 from core.security import permissions_for
-from core.serials import SERIAL_RE
+
+# NOT_A_SERIAL is re-exported: the router and the tests read it from here.
+from core.serials import NOT_A_SERIAL as NOT_A_SERIAL
+from core.serials import pad_serial, serial_for_people
 from core.stealth import NO_MASK, StealthMask, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
 from database.models import (
@@ -1968,7 +1971,6 @@ RACK_AGE_WARN_DAYS = 7
 RACK_LIST_LIMIT = 500
 
 UNIT_NOT_FOUND = "Виріб {serial} не знайдено — перевірте цифри на етикетці."
-NOT_A_SERIAL = "Серійний номер — це десять цифр з етикетки виробу."
 
 
 def _since() -> ColumnElement[datetime]:
@@ -2228,9 +2230,9 @@ async def unit_timeline(
     corrector is an administrative actor, as who printed, binned or erased
     the label is, not a production figure of anybody's.
     """
-    serial = serial.strip()
-    if not SERIAL_RE.fullmatch(serial):
-        raise ValueError(NOT_A_SERIAL)
+    # «З-12»: the number is typed here, so the short form a person reads
+    # («2808», «№ 2808») is padded back to the ten digits the row carries.
+    serial = pad_serial(serial)
     mask = await stealth_mask(db, viewer)
     outside = await scope_mask(db, scope)
 
@@ -2246,7 +2248,7 @@ async def unit_timeline(
             await db.execute(select(ErasedLabel).where(ErasedLabel.serial == serial))
         ).scalar_one_or_none()
         if erased is None:
-            raise ValueError(UNIT_NOT_FOUND.format(serial=serial))
+            raise ValueError(UNIT_NOT_FOUND.format(serial=serial_for_people(serial)))
         return {
             "unit": None,
             "erased": {

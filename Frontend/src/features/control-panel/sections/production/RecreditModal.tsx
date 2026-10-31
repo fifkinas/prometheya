@@ -7,6 +7,7 @@ import { Button, Modal, useToast } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import { serialForPeople } from '@/lib/serial';
 import CreditablePicker from './CreditablePicker';
 import { cleanReason, tradeOf } from './creditTrades';
 import { kyivDayClock } from './kyivClock';
@@ -50,7 +51,7 @@ export default function RecreditModal({ serial, event, onClose }: RecreditModalP
             }),
         onSuccess: (result) => {
             toast.success(
-                `«${eventStageLabel(result.stage)}» виробу ${result.serial} тепер зараховано: ${result.to_worker_name}.`,
+                `«${eventStageLabel(result.stage)}» виробу ${serialForPeople(result.serial)} тепер зараховано: ${result.to_worker_name}.`,
             );
             void queryClient.invalidateQueries({ queryKey: productionKeys.all });
             onClose();
@@ -65,7 +66,7 @@ export default function RecreditModal({ serial, event, onClose }: RecreditModalP
             isOpen
             onClose={onClose}
             size="md"
-            title={`Зарахувати іншому: виріб ${serial}`}
+            title={`Зарахувати іншому: виріб ${serialForPeople(serial)}`}
             description={`«${eventStageLabel(event.stage)}»${event.pass_no > 1 ? `, прохід ${event.pass_no}` : ''}, ${kyivDayClock(event.scanned_at)} — зараз зараховано: ${event.worker_name ?? 'нікому (стіл не був закріплений)'}.`}
             footer={
                 <div className="flex justify-end gap-2">

@@ -8,6 +8,7 @@ import { Button, Card, StatCard, useConfirm } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
 import { plural } from '@/lib/plural';
+import { serialForPeople } from '@/lib/serial';
 
 /** Accusative after a number: «викинути 1 етикетку», «2 етикетки», «5 етикеток». */
 const labelsWord = (n: number) => plural(n, 'етикетку', 'етикетки', 'етикеток');
@@ -179,7 +180,7 @@ export function MyLabelsBlock({ day }: MyLabelsBlockProps) {
                                         checked={ticked.has(serial)}
                                         onChange={() => toggle(serial)}
                                     />
-                                    <span className="tnum text-ink">{serial}</span>
+                                    <span className="tnum text-ink">{serialForPeople(serial)}</span>
                                 </label>
                             ))}
                         </div>

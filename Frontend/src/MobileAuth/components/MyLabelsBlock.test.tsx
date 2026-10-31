@@ -174,7 +174,7 @@ describe('MyLabelsBlock', () => {
 
         await openPicker(user);
         // The middle sticker went onto a holder after the list was drawn.
-        await user.click(screen.getByLabelText('0000000025'));
+        await user.click(screen.getByLabelText('№ 25'));
 
         expect(screen.getByText('Обрано 2 з 3')).toBeInTheDocument();
 

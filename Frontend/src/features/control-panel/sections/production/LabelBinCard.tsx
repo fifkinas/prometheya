@@ -14,6 +14,7 @@ import { Badge, Button, Card, CardHeader, Skeleton, useConfirm } from '@/compone
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { daysBeforeISO, daysInRange, formatFullDate, todayKyivISO } from '@/lib/date';
 import { plural } from '@/lib/plural';
+import { serialForPeople } from '@/lib/serial';
 import { kyivDayClock } from './kyivClock';
 
 /** The server's own ceiling, so the screen refuses before the request does. */
@@ -84,7 +85,9 @@ function LabelLine({ row, stamp }: { row: BinnedRow; stamp: string }) {
     return (
         <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="tnum text-sm font-semibold text-ink">{row.serial}</span>
+                <span className="tnum text-sm font-semibold text-ink">
+                    {serialForPeople(row.serial)}
+                </span>
                 <span className="min-w-0 break-words text-sm text-ink-muted">
                     {row.battery_name}
                 </span>

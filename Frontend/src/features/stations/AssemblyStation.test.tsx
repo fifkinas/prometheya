@@ -254,7 +254,7 @@ describe('AssemblyStation', () => {
         await user.click(await screen.findByRole('button', { name: '13S4P Ebike' }));
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 1 етикетку' }));
-        await screen.findByText('0000000017');
+        await screen.findByText('№ 17');
         const kept: unknown = JSON.parse(
             window.localStorage.getItem('station.lastArticle.asm_1') ?? 'null',
         );
@@ -295,7 +295,7 @@ describe('AssemblyStation', () => {
             battery_id: 7,
             quantity: 3,
         });
-        expect(await screen.findByText('0000000033')).toBeInTheDocument();
+        expect(await screen.findByText('№ 33')).toBeInTheDocument();
     });
 
     it('reprints a label under the serial it already has', async () => {
@@ -335,11 +335,11 @@ describe('AssemblyStation', () => {
             quantity: 1,
         });
 
-        await user.click(await screen.findByRole('button', { name: 'Передрукувати 0000000017' }));
+        await user.click(await screen.findByRole('button', { name: 'Передрукувати №\u00a017' }));
 
         expect(reprint).toHaveBeenCalledWith('0000000017', 'asm_1');
         expect(await screen.findByText('Надіслано ще раз: Godex цех')).toBeInTheDocument();
-        expect(screen.getByText('0000000017')).toBeInTheDocument();
+        expect(screen.getByText('№ 17')).toBeInTheDocument();
         expect(createUnits).toHaveBeenCalledTimes(1);
     });
 
@@ -432,7 +432,7 @@ describe('AssemblyStation', () => {
         scanBurst('0000000033');
 
         expect(await screen.findByText(sentence)).toBeInTheDocument();
-        expect(screen.getByText('0000000033')).toBeInTheDocument();
+        expect(screen.getByText('№ 33')).toBeInTheDocument();
     });
 
     it('offers no manual serial field, like every table since 29.10.2026', async () => {
@@ -483,11 +483,9 @@ describe('AssemblyStation', () => {
         expect(screen.getByText('Викинуто')).toBeInTheDocument();
         // A label in the bin has no pack to reprint for: its number is
         // closed, and the holder it was meant for takes a fresh one.
+        expect(screen.getByRole('button', { name: 'Передрукувати №\u00a017' })).toBeInTheDocument();
         expect(
-            screen.getByRole('button', { name: 'Передрукувати 0000000017' }),
-        ).toBeInTheDocument();
-        expect(
-            screen.queryByRole('button', { name: 'Передрукувати 0000000033' }),
+            screen.queryByRole('button', { name: 'Передрукувати №\u00a033' }),
         ).not.toBeInTheDocument();
     });
 
@@ -604,7 +602,7 @@ describe('AssemblyStation', () => {
         fireEvent.change(screen.getByLabelText('Кількість етикеток'), { target: { value: '2' } });
         await tickAll(user);
         await user.click(screen.getByRole('button', { name: 'Друкувати 2 етикетки' }));
-        await screen.findByText('0000000025');
+        await screen.findByText('№ 25');
 
         scanBurst('0000000017');
         expect(

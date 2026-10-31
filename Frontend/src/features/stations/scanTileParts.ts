@@ -1,30 +1,17 @@
 import { parse } from '@/features/control-panel/sections/batteries/article';
+import { serialForPeople } from '@/lib/serial';
 
 /**
- * How the unit label prints a serial: one unbroken run of ten digits
- * (`Backend/services/label_render.py`, `unit_qr_items` — the compact and the
- * full layout both draw the serial as a single text item, and the tight roll
- * draws none). The screen groups the digits exactly as the label does, so a
- * worker comparing the two reads the same shape; were the label ever to split
- * the number, this list is the one place the screen follows it.
- */
-export const LABEL_SERIAL_GROUPS: readonly number[] = [10];
-
-/**
- * The serial cut into the label's groups. Anything that is not a whole label
- * serial — a refused scan of some other code — is returned as it was read, in
- * one piece: there is no label to imitate.
+ * The serial on the scan tile, as the unit label prints it beside its symbol
+ * (`Backend/services/label_render.py`, `unit_serial_line`): since «З-12» the
+ * short form in one piece, «№ 2808» for `0000002808`, so a worker comparing
+ * the screen with the label in hand reads the same figure. Anything that is
+ * not a whole label serial — a refused read of some other code — is returned
+ * as it was read: there is no label to imitate. One element, so a label that
+ * ever splits the number again changes this list and nothing else.
  */
 export function serialGroups(serial: string): string[] {
-    const total = LABEL_SERIAL_GROUPS.reduce((sum, n) => sum + n, 0);
-    if (!/^[0-9]+$/.test(serial) || serial.length !== total) return [serial];
-    const groups: string[] = [];
-    let at = 0;
-    for (const size of LABEL_SERIAL_GROUPS) {
-        groups.push(serial.slice(at, at + size));
-        at += size;
-    }
-    return groups;
+    return [serialForPeople(serial)];
 }
 
 export interface ArticleTitle {

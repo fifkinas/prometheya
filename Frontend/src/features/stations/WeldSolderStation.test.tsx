@@ -51,7 +51,7 @@ describe('WeldSolderStation', () => {
             source: 'station',
             ...CLOCK,
         });
-        expect(screen.getByText('0000000017')).toBeInTheDocument();
+        expect(screen.getByText('№ 17')).toBeInTheDocument();
         expect(screen.getByText('13S4P Ebike')).toBeInTheDocument();
     });
 
@@ -63,7 +63,7 @@ describe('WeldSolderStation', () => {
         scanBurst('0000000025');
 
         expect(await screen.findByText(sentence)).toBeInTheDocument();
-        expect(screen.getByText('0000000025')).toBeInTheDocument();
+        expect(screen.getByText('№ 25')).toBeInTheDocument();
     });
 
     it('keeps the scan on the device, amber, when the proxy answers 502 («СК-20»)', async () => {
@@ -99,15 +99,15 @@ describe('WeldSolderStation', () => {
 
         scanBurst('0000000017');
         scanBurst('0000000025');
-        expect(await screen.findByText('0000000025')).toBeInTheDocument();
+        expect(await screen.findByText('№ 25')).toBeInTheDocument();
 
         await act(async () => {
             answerFirst?.(makeScanResult('0000000017'));
             await Promise.resolve();
         });
 
-        expect(screen.getByText('0000000025')).toBeInTheDocument();
-        expect(screen.queryByText('0000000017')).not.toBeInTheDocument();
+        expect(screen.getByText('№ 25')).toBeInTheDocument();
+        expect(screen.queryByText('№ 17')).not.toBeInTheDocument();
     });
 
     it('says in amber that a scan with nobody at the table is paid to no one («КЯ-13»)', async () => {
@@ -138,11 +138,11 @@ describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => 
         scanBurst('0000000041');
 
         expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
-        expect(screen.getAllByText('0000000041').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('№ 41').length).toBeGreaterThan(0);
         expect(screen.queryByText('Зараховано: Коваленко Олег.')).not.toBeInTheDocument();
         expect(outboxState().rows.map((row) => row.serial)).toEqual(['0000000041']);
         // The list under the tile names it, with its state.
-        expect(screen.getByText(/0000000041 · \d\d:\d\d — очікує/)).toBeInTheDocument();
+        expect(screen.getByText(/№ 41 · \d\d:\d\d — очікує/)).toBeInTheDocument();
     });
 
     it('never keeps a refusal: the server answered, and the line stays red', async () => {

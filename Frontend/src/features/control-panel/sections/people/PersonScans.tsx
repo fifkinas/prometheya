@@ -18,6 +18,7 @@ import { stepText } from '@/features/control-panel/sections/production/rackAge';
 import { perPack, spanText, TEMPO_FAMILY_LABELS } from '@/features/production/tempo';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
+import { serialForPeople } from '@/lib/serial';
 
 /**
  * «7 шт за 35 хв · 5,0 хв/шт» on a pile's first scan («КЯ-11»); after a
@@ -288,7 +289,7 @@ export default function PersonScans({ workerId, attDate, canCorrect = false }: P
                             {canCorrect && several && (
                                 <input
                                     type="checkbox"
-                                    aria-label={`Обрати ${event.serial}`}
+                                    aria-label={`Обрати ${serialForPeople(event.serial)}`}
                                     checked={chosen.has(event.serial)}
                                     // The row's tap toggles it; the box only shows it.
                                     readOnly
@@ -340,7 +341,7 @@ export default function PersonScans({ workerId, attDate, canCorrect = false }: P
                                 </span>
                             )}
                             <span className="shrink-0 font-mono text-xs text-ink-muted">
-                                {event.serial}
+                                {serialForPeople(event.serial)}
                             </span>
                         </li>,
                         // Newest first: the gap lies between this scan and the

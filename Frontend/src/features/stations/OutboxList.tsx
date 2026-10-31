@@ -1,5 +1,6 @@
 import { plural } from '@/lib/plural';
 
+import { serialForPeople } from '@/lib/serial';
 import { heldWord, hmOf } from './outboxWords';
 import { useOutbox } from './useOutbox';
 
@@ -27,7 +28,7 @@ export default function OutboxList() {
                     <ul>
                         {rows.slice(0, ROWS_SHOWN).map((row) => (
                             <li key={row.client_id} className="tnum">
-                                {`${row.serial} · ${hmOf(row.scanned_at)} — ${heldWord(row)}`}
+                                {`${serialForPeople(row.serial)} · ${hmOf(row.scanned_at)} — ${heldWord(row)}`}
                             </li>
                         ))}
                     </ul>
@@ -36,7 +37,7 @@ export default function OutboxList() {
             )}
             {refused.map((entry) => (
                 <p key={`${entry.serial}-${entry.at}`} className="font-semibold text-danger">
-                    {`№ ${entry.serial} не прийнято (${hmOf(entry.at)}): ${entry.message}`}
+                    {`${serialForPeople(entry.serial)} не прийнято (${hmOf(entry.at)}): ${entry.message}`}
                 </p>
             ))}
         </div>

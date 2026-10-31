@@ -7,6 +7,7 @@ import { eventStageLabel } from '@/features/production/stageLabels';
 import BatteryPreview from '@/features/stations/BatteryPreview';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
+import { serialForPeople } from '@/lib/serial';
 
 /**
  * The person's newest scan, the way the station draws it («У-4», 02.10.2026).
@@ -43,11 +44,13 @@ export default function LatestScanCard() {
         <Card padding="md" className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">
                 <span className="overline">Останнє сканування</span>
-                <p className="text-2xl font-semibold tnum text-ink">{latest.serial}</p>
+                <p className="text-2xl font-semibold tnum text-ink">
+                    {serialForPeople(latest.serial)}
+                </p>
                 <p className="text-base text-ink">
                     {latest.stage === 'assembled'
-                        ? `Присвоєно № ${latest.serial}`
-                        : `№ ${latest.serial} — ${eventStageLabel(latest.stage)}`}
+                        ? `Присвоєно ${serialForPeople(latest.serial)}`
+                        : `${serialForPeople(latest.serial)} — ${eventStageLabel(latest.stage)}`}
                     <span className="text-ink-muted">{` · ${formatKyivMoment(latest.scanned_at)}`}</span>
                 </p>
                 <p className="text-base font-semibold text-ink">{latest.battery.name}</p>

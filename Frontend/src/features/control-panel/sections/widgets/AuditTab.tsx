@@ -6,6 +6,7 @@ import { directorApi, type ActionLog, type ActionLogPeriod } from '@/api/directo
 import { directorKeys } from '@/api/queryKeys';
 import { Button, Card, EmptyState, Input, Pagination, TabPanel, Tabs } from '@/components/ui';
 import { todayKyivISO } from '@/lib/date';
+import { serialNeedle } from '@/lib/serial';
 
 /**
  * «Журнал дій» — who did what, and when.
@@ -221,7 +222,10 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
     // rather than what the journal holds. A badge reading 12 beside a tab
     // showing nothing is worse than no badge at all.
     const found = useMemo(() => {
-        const needle = query.trim().toLowerCase();
+        // «З-12»: the journal keeps the ten digits («Скан 0000002808 …»), and a
+        // person searches by the short number off the label — «№ 2808» is
+        // padded to them; a bare «2808» already sits inside the ten digits.
+        const needle = (serialNeedle(query) ?? query.trim()).toLowerCase();
         if (!needle) return logs;
         return logs.filter((log) => haystack(log).includes(needle));
     }, [logs, query]);

@@ -34,6 +34,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import NotFoundError, ValidationError
+from core.serials import SERIAL_RE
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import Material, MaterialStock, Warehouse, Worker
 from services import warehouse_service
@@ -265,7 +266,12 @@ def build(export: Export) -> io.BytesIO:
             moves.write_number(r, 11, row["order_id"], cell)
         else:
             moves.write(r, 11, "", cell)
-        moves.write(r, 12, row["unit_serial"] or "", cell)
+        # «З-12»: the pack's short number, as a number — what a person reads
+        # off the label, and a cell Excel cannot strip leading zeros from.
+        if row["unit_serial"] and SERIAL_RE.fullmatch(row["unit_serial"]):
+            moves.write_number(r, 12, int(row["unit_serial"]), cell)
+        else:
+            moves.write(r, 12, row["unit_serial"] or "", cell)
     moves.freeze_panes(3, 0)
     moves.autofilter(2, 0, 2 + len(rows), len(MOVES_HEADERS) - 1)
     moves.set_landscape()

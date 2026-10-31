@@ -218,7 +218,7 @@ describe('MyProductionBlock', () => {
         expect(await screen.findByText('Ваш брак за день')).toBeInTheDocument();
         expect(screen.queryByText('Сканувань за цей день ще немає.')).toBeNull();
         expect(within(stat('Брак')).getByText('1')).toBeInTheDocument();
-        expect(screen.getByText('0000000017')).toBeInTheDocument();
+        expect(screen.getByText('№ 17')).toBeInTheDocument();
         expect(screen.getByText('Непровар, етап: Зварювання')).toBeInTheDocument();
         expect(screen.getByText('виявив Коваль Олена · 10:40')).toBeInTheDocument();
     });
@@ -324,12 +324,12 @@ describe('MyProductionBlock', () => {
         // The count stands on the fold, so a person knows whether opening it is
         // worth the tap; the list itself is unmounted until it is.
         expect(toggle).toHaveTextContent('2');
-        expect(screen.queryByText('0000000017')).toBeNull();
+        expect(screen.queryByText('№ 17')).toBeNull();
 
         await openScans(user);
 
-        expect(screen.getByText('0000000017')).toBeInTheDocument();
-        expect(screen.getByText('0000000025')).toBeInTheDocument();
+        expect(screen.getByText('№ 17')).toBeInTheDocument();
+        expect(screen.getByText('№ 25')).toBeInTheDocument();
     });
 
     it('reads a scan as the pack, the stage and the plant’s own time', async () => {
@@ -339,7 +339,7 @@ describe('MyProductionBlock', () => {
 
         await openScans(user);
 
-        expect(screen.getByText('0000000017')).toBeInTheDocument();
+        expect(screen.getByText('№ 17')).toBeInTheDocument();
         // 05:12 UTC is 08:12 in Kyiv, and a scan made today carries no date.
         expect(screen.getByText('Зібрано · 08:12')).toBeInTheDocument();
         expect(screen.getByText('ПА-48')).toBeInTheDocument();

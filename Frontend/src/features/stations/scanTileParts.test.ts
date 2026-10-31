@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { LABEL_SERIAL_GROUPS, articleTitle, serialGroups } from './scanTileParts';
+import { articleTitle, serialGroups } from './scanTileParts';
 
-describe('serialGroups — the serial as the label prints it («СК-17»)', () => {
-    it('keeps a label serial in the one unbroken run the label draws', () => {
-        expect(LABEL_SERIAL_GROUPS).toEqual([10]);
-        expect(serialGroups('0000000017')).toEqual(['0000000017']);
+describe('serialGroups — the serial as the label prints it («СК-17», «З-12»)', () => {
+    it('shows a label serial as the short line the label prints, in one piece', () => {
+        expect(serialGroups('0000000017')).toEqual(['№\u00a017']);
+        expect(serialGroups('0000002808')).toEqual(['№\u00a02808']);
     });
 
     it('returns anything that is not a label serial as it was read', () => {

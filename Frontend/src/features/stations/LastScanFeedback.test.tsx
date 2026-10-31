@@ -50,7 +50,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
             />,
         );
 
-        expect(screen.getByText('Присвоєно № 0000000017')).toBeInTheDocument();
+        expect(screen.getByText('Присвоєно № 17')).toBeInTheDocument();
         expect(screen.getByText('Перевірте: той самий виріб?')).toBeInTheDocument();
         expect(await screen.findByTestId('model-viewer')).toHaveTextContent(
             '/api/v1/catalog/battery/7/model3d?v=abc',
@@ -74,7 +74,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         expect(preview.parentElement).not.toHaveClass('sm:flex-row');
         expect(await screen.findByTestId('model-viewer')).toBeInTheDocument();
         expect(screen.getByText('Перевірте: той самий виріб?')).toBeInTheDocument();
-        expect(screen.getByText('Присвоєно № 0000000017')).toBeInTheDocument();
+        expect(screen.getByText('Присвоєно № 17')).toBeInTheDocument();
     });
 
     it('names the stage on a later scan and falls back to the photo', () => {
@@ -88,7 +88,7 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
             />,
         );
 
-        expect(screen.getByText(/^№ 0000000017 — /)).toBeInTheDocument();
+        expect(screen.getByText(/^№ 17 — /)).toBeInTheDocument();
         expect(screen.getByRole('img', { name: 'Фото: 13S4P Ebike' })).toHaveAttribute(
             'src',
             '/api/v1/catalog/battery/7/photo?v=p1',
@@ -179,10 +179,10 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         );
 
         expect(screen.getByText('Не той номер')).toBeInTheDocument();
-        expect(screen.getByText('0000000033')).toBeInTheDocument();
+        expect(screen.getByText('№ 33')).toBeInTheDocument();
         const tile = screen.getByTestId('scan-tile');
         expect(tile).toHaveClass('opacity-40');
-        expect(tile).toHaveTextContent('0000000017');
+        expect(tile).toHaveTextContent('№ 17');
         // The tile is no longer the answer, so it asks nothing of the worker.
         expect(screen.queryByText('Перевірте: той самий виріб?')).not.toBeInTheDocument();
     });

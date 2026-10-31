@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission, get_current_user
+from core.serials import SerialRefusedError
 from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
@@ -470,7 +471,8 @@ async def get_unit_timeline(
     try:
         data = await production_reads.unit_timeline(db, serial, user, scope)
     except ValueError as refusal:
-        status = 422 if str(refusal) == production_reads.NOT_A_SERIAL else 404
+        # A typed number that is not one (`pad_serial`) is the request's fault.
+        status = 422 if isinstance(refusal, SerialRefusedError) else 404
         raise HTTPException(status_code=status, detail=str(refusal)) from refusal
     # «КЯ-2»: the pack's own refusals, which the panel draws among its steps.
     # Composed here for the reconciliation's reason: the reads import nothing

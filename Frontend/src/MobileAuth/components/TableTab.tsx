@@ -11,6 +11,7 @@ import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatKyivMoment } from '@/features/workplace/kyivTime';
 import { todayKyivISO } from '@/lib/date';
+import { serialForPeople } from '@/lib/serial';
 import LatestScanCard from './LatestScanCard';
 
 /** The route's own ceiling (`quantity: 1..200`), said here so the button can refuse first. */
@@ -358,7 +359,7 @@ export function TableTab({ table, onReleased, atStation = false }: TableTabProps
                                             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3"
                                         >
                                             <span className="text-lg font-semibold tnum text-ink">
-                                                {serial}
+                                                {serialForPeople(serial)}
                                             </span>
                                             {row.text && (
                                                 <span
@@ -371,7 +372,7 @@ export function TableTab({ table, onReleased, atStation = false }: TableTabProps
                                                 <Button
                                                     variant="secondary"
                                                     size="sm"
-                                                    aria-label={`Передрукувати ${serial}`}
+                                                    aria-label={`Передрукувати ${serialForPeople(serial)}`}
                                                     isLoading={
                                                         reprint.isPending &&
                                                         reprint.variables === serial
@@ -422,7 +423,7 @@ export function TableTab({ table, onReleased, atStation = false }: TableTabProps
                                     className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3"
                                 >
                                     <span className="text-lg font-semibold tnum text-ink">
-                                        {event.serial}
+                                        {serialForPeople(event.serial)}
                                     </span>
                                     <span className="text-sm text-ink-muted">
                                         {`${STAGE_LABELS[event.stage] ?? event.stage} · ${formatKyivMoment(event.scanned_at)}`}

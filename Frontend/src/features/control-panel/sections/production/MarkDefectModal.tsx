@@ -5,6 +5,7 @@ import { productionApi } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal, Select, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { serialForPeople } from '@/lib/serial';
 
 interface MarkDefectModalProps {
     serial: string;
@@ -39,7 +40,9 @@ export default function MarkDefectModal({ serial, batteryName, onClose }: MarkDe
                 defect_stage: stage || null,
             }),
         onSuccess: (unit) => {
-            toast.success(`Виріб ${unit.serial} позначено як брак і покладено на полицю браку.`);
+            toast.success(
+                `Виріб ${serialForPeople(unit.serial)} позначено як брак і покладено на полицю браку.`,
+            );
             void queryClient.invalidateQueries({ queryKey: productionKeys.all });
             onClose();
         },
@@ -50,7 +53,7 @@ export default function MarkDefectModal({ serial, batteryName, onClose }: MarkDe
             isOpen
             onClose={onClose}
             size="md"
-            title={`Позначити брак: виріб ${serial}`}
+            title={`Позначити брак: виріб ${serialForPeople(serial)}`}
             description={`«${batteryName}» ляже на полицю браку. Звідти його відкривають на переробку або списують.`}
             footer={
                 <div className="flex justify-end gap-2">

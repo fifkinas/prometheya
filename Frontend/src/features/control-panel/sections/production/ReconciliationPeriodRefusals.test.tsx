@@ -134,7 +134,7 @@ describe('ReconciliationPeriodRefusals', () => {
         expect(rows).toHaveLength(3);
         expect(within(rows[0]!).getByText('https://svarog.net.ua/w/a1_1')).toBeInTheDocument();
         expect(within(rows[0]!).getByText('стіл вільний')).toBeInTheDocument();
-        expect(within(rows[1]!).getByText('0000012345')).toBeInTheDocument();
+        expect(within(rows[1]!).getByText('№ 12345')).toBeInTheDocument();
         expect(within(rows[1]!).getByText('Цей виріб уже зібрано.')).toBeInTheDocument();
     });
 

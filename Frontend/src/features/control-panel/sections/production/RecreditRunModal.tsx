@@ -13,6 +13,7 @@ import { eventStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { plural } from '@/lib/plural';
 
+import { serialForPeople } from '@/lib/serial';
 import CreditablePicker from './CreditablePicker';
 import { cleanReason, stagesLine, tradeOfStages } from './creditTrades';
 import { kyivClock, kyivDate, kyivISODate } from './kyivClock';
@@ -48,7 +49,7 @@ function VerdictList({ result, done }: { result: RecreditRunResult; done: boolea
                     className="flex flex-wrap items-baseline gap-x-3 border-t border-line px-3 py-1.5 first:border-t-0"
                 >
                     <span className="tnum text-ink-muted">{kyivClock(row.scanned_at)}</span>
-                    <span className="tnum font-mono text-ink">{row.serial}</span>
+                    <span className="tnum font-mono text-ink">{serialForPeople(row.serial)}</span>
                     <span className="text-ink-muted">{eventStageLabel(row.stage)}</span>
                     {row.refusal === null ? (
                         <span className="ml-auto text-success">

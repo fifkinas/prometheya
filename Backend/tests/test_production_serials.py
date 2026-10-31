@@ -9,7 +9,18 @@ other battery already carries.
 
 import pytest
 
-from core.serials import SERIAL_RE, luhn_digit, mint_serial, serial_is_wellformed
+from core.serials import (
+    BAD_CHECK_DIGIT,
+    NOT_A_SERIAL,
+    SERIAL_RE,
+    SerialRefusedError,
+    luhn_digit,
+    mint_serial,
+    pad_serial,
+    serial_for_people,
+    serial_is_wellformed,
+    short_serial,
+)
 
 
 @pytest.mark.parametrize("n", [1, 2, 9, 10, 12_345, 424_242, 999_999_998, 999_999_999])
@@ -74,3 +85,65 @@ def test_luhn_refuses_anything_but_ascii_digits():
         luhn_digit("12a")
     with pytest.raises(ValueError):
         luhn_digit("")
+
+
+# --- «З-12»: the short form a person reads and types -------------------------
+
+
+@pytest.mark.parametrize("n", [1, 2, 9, 10, 28, 101, 280, 12_345, 424_242, 99_999_999, 999_999_999])
+def test_luhn_ignores_leading_zeros_so_the_short_form_carries_its_check_digit(n):
+    # A zero doubled is still zero: the check digit of `000000280` is the one
+    # of `280`, which is why «2808» needs no padding to be checked.
+    serial = mint_serial(n)
+    assert luhn_digit(str(n)) == serial[-1]
+    assert serial_is_wellformed(pad_serial(short_serial(serial)))
+    assert pad_serial(short_serial(serial)) == serial
+
+
+def test_the_short_form_drops_the_leading_zeros_and_nothing_else():
+    assert short_serial("0000002808") == "2808"
+    assert short_serial("1000000006") == "1000000006"
+    assert short_serial(mint_serial(1)) == "18"
+    with pytest.raises(ValueError):
+        short_serial("0000000000")  # the diagnostic label: no short form
+    with pytest.raises(ValueError):
+        short_serial("2808")
+
+
+def test_a_person_reads_the_number_after_a_sign_and_a_non_breaking_space():
+    assert serial_for_people("0000002808") == "№\u00a02808"
+    # The diagnostic label and anything that is not a serial stay as read.
+    assert serial_for_people("0000000000") == "0000000000"
+    assert serial_for_people("12ab") == "12ab"
+
+
+@pytest.mark.parametrize(
+    "typed", ["2808", "№ 2808", "№2808", " 28 08 ", "№\u00a02808", "0000002808", "002808"]
+)
+def test_a_typed_short_number_is_padded_to_the_ten_digits(typed):
+    assert pad_serial(typed) == "0000002808"
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "",
+        "№",
+        "12345678901",  # eleven digits
+        "28a8",
+        "2808№",
+        "№№2808",
+        "٢٨٠٨",  # Arabic-Indic digits are not the label's
+        "-2808",
+    ],
+)
+def test_text_that_is_not_a_typed_number_is_refused_in_the_existing_sentence(typed):
+    with pytest.raises(SerialRefusedError) as refused:
+        pad_serial(typed)
+    assert str(refused.value) == NOT_A_SERIAL
+
+
+def test_a_typed_number_with_a_wrong_check_digit_is_refused_by_name():
+    with pytest.raises(SerialRefusedError) as refused:
+        pad_serial("№ 2809")
+    assert str(refused.value) == BAD_CHECK_DIGIT.format(serial="2809")

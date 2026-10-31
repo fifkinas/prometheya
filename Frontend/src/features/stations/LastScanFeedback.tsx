@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ScanEvent, ScanResult } from '@/api/production.api';
 import { plural } from '@/lib/plural';
 import { eventStageLabel, STATION_KIND_LABELS } from '@/features/production/stageLabels';
+import { serialForPeople } from '@/lib/serial';
 import type { FloorDefectKind } from './floorDefect';
 import BatteryPreview from './BatteryPreview';
 import ScanTile from './ScanTile';
@@ -424,7 +425,7 @@ export default function LastScanFeedback({
                                 <p className="text-st-body">
                                     {'Прочитано: '}
                                     <span className="font-semibold tnum">
-                                        {refusal.read.serial}
+                                        {serialForPeople(refusal.read.serial)}
                                     </span>
                                     <span className="tnum">{` · ${timeOf(refusal.read.at)}`}</span>
                                 </p>
@@ -522,8 +523,8 @@ export default function LastScanFeedback({
                         <div className="flex shrink-0 flex-col gap-[0.5vmin] text-st-body">
                             <p className="text-ink">
                                 {pictured.result.event.stage === 'assembled'
-                                    ? `Присвоєно № ${pictured.result.unit.serial}`
-                                    : `№ ${pictured.result.unit.serial} — ${eventStageLabel(pictured.result.event.stage)}`}
+                                    ? `Присвоєно ${serialForPeople(pictured.result.unit.serial)}`
+                                    : `${serialForPeople(pictured.result.unit.serial)} — ${eventStageLabel(pictured.result.event.stage)}`}
                             </p>
                             <p className="font-semibold text-ink">Перевірте: той самий виріб?</p>
                         </div>

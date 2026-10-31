@@ -286,7 +286,7 @@ describe('TableTab', () => {
 
         await userEvent.click(await screen.findByRole('button', { name: 'Друкувати 1 етикетки' }));
         await userEvent.click(
-            await screen.findByRole('button', { name: 'Передрукувати 0000000002' }),
+            await screen.findByRole('button', { name: 'Передрукувати №\u00a02' }),
         );
 
         await waitFor(() =>
@@ -336,11 +336,11 @@ describe('TableTab', () => {
             }),
         );
 
-        expect(await screen.findByText('0000000041')).toBeInTheDocument();
+        expect(await screen.findByText('№ 41')).toBeInTheDocument();
         // The other scan of the same day belongs to another bench: this block
         // answers «що я зробив ТУТ», and mixing the two makes the figure
         // useless to the person checking their own stand.
-        expect(screen.queryByText('0000000042')).toBeNull();
+        expect(screen.queryByText('№ 42')).toBeNull();
         expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
         expect(productionApi.getMyTableBatteries).not.toHaveBeenCalled();
     });

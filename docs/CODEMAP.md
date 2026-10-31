@@ -307,7 +307,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/role_registry.py` — the permission bundles as data, with the builtin set as the floor — `refresh_roles`, `BUILTIN_ROLES`
 - `Backend/core/schemas.py` — the request and response models, and the post label formatter — `post_label`
 - `Backend/core/security.py` — the cookie, the token, the kiosk, and the permission dependency — `get_current_user`, `create_session_token`, `RequirePermission`, `RequireProgrammer`
-- `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`
+- `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`; the short form a person reads and types («З-12») — `short_serial`, `pad_serial`, `serial_for_people`; its screen twin is `Frontend/src/lib/serial.ts`
 - `Backend/core/sessions.py` — a person's signed-in devices, and revoking them — `open_session`, `revoke_others`
 - `Backend/core/spec_registry.py` — the post dictionary cache: label, group, base bundle, trainee next posts — `refresh_specs`, `spec_facts`, `spec_label`
 - `Backend/core/stealth.py` — «И-6j»: the stealth gate in one place — the mask word, who sees a hidden person (rank ≥ 5), and a table occupant as a hall screen names him (the person himself and a supervisor read the name; everybody else «приховано», the id kept); «КЯ-10»: the reports' mask — the scan refusals and a pack's timeline drop a hidden person's id and name for a reader below the gate — `HIDDEN_NAME`, `sees_hidden`, `is_masked_for`, `mask_person`, `StealthMask`, `NO_MASK`, `stealth_mask`

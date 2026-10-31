@@ -9,11 +9,12 @@ each step took.
 
 import uuid
 from datetime import datetime, timedelta
+from urllib.parse import quote
 
 import pytest
 from sqlalchemy import text
 
-from core.serials import mint_serial
+from core.serials import BAD_CHECK_DIGIT, mint_serial, serial_for_people
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, ErasedLabel, StageEvent, Workplace
 from services import production_reads
@@ -222,6 +223,35 @@ async def test_a_serial_nobody_printed_is_named_in_the_refusal(client, make_work
     resp = await client.get(f"{BASE}/units/12ab/timeline", headers=headers)
     assert resp.status_code == 422
     assert resp.json()["detail"] == NOT_A_SERIAL
+
+
+async def test_find_a_pack_takes_the_short_number_a_person_reads(
+    client, make_worker, auth_cookie, make_card, make_unit
+):
+    """«З-12»: «2808» and «№ 2808» find `0000002808`; a wrong check digit is refused by name."""
+    unit = await make_unit(await make_card(), "assembled")
+    short = unit.serial.lstrip("0")
+    headers = auth_cookie(await make_worker(role="sub_admin"))
+
+    for typed in (short, f"№ {short}", unit.serial):
+        resp = await client.get(f"{BASE}/units/{quote(typed)}/timeline", headers=headers)
+        assert resp.status_code == 200, (typed, resp.text)
+        assert resp.json()["data"]["unit"]["serial"] == unit.serial
+
+    wrong = short[:-1] + str((int(short[-1]) + 1) % 10)
+    resp = await client.get(f"{BASE}/units/{wrong}/timeline", headers=headers)
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == BAD_CHECK_DIGIT.format(serial=wrong)
+
+    resp = await client.get(f"{BASE}/units/{'1' * 11}/timeline", headers=headers)
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == NOT_A_SERIAL
+
+    # A well-formed number nobody printed is named in the form a person reads.
+    nobody = mint_serial(999_999_998)
+    resp = await client.get(f"{BASE}/units/{nobody.lstrip('0')}/timeline", headers=headers)
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == UNIT_NOT_FOUND.format(serial=serial_for_people(nobody))
 
 
 async def test_an_erased_label_answers_with_its_tombstone(

@@ -58,6 +58,12 @@ describe('readSerial', () => {
         expect(readSerial(' 00000 12345 ')).toEqual({ serial: '0000012345' });
     });
 
+    it('pads the short number a person reads off the label («З-12»)', () => {
+        expect(readSerial('2808')).toEqual({ serial: '0000002808' });
+        expect(readSerial('№ 2808')).toEqual({ serial: '0000002808' });
+        expect(readSerial('12345')).toEqual({ serial: '0000012345' });
+    });
+
     it('names a table sticker and the login QR for what they are', () => {
         expect(readSerial('https://svarog.net.ua/w/s4_8')).toEqual({ refusal: SCANNED_A_TABLE });
         expect(readSerial('https://svarog.net.ua/cabinet?session=abc')).toEqual({
@@ -67,7 +73,8 @@ describe('readSerial', () => {
 
     it('refuses anything else with the serial rule', () => {
         expect(readSerial('')).toEqual({ refusal: SERIAL_RULE });
-        expect(readSerial('12345')).toEqual({ refusal: SERIAL_RULE });
+        expect(readSerial('12345678901')).toEqual({ refusal: SERIAL_RULE });
+        expect(readSerial('28a8')).toEqual({ refusal: SERIAL_RULE });
         expect(readSerial('https://evil.example/0000012345')).toEqual({ refusal: SERIAL_RULE });
     });
 });

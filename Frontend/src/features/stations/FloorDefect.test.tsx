@@ -88,7 +88,7 @@ describe('«Брак» at a work table («КЯ-1»)', () => {
         await screen.findByText('Зараховано: Коваленко Олег.');
         await user.click(screen.getByRole('button', { name: 'Брак' }));
 
-        expect(within(dialog()).getByLabelText('Серійний номер')).toHaveValue('0000000017');
+        expect(within(dialog()).getByLabelText('Серійний номер')).toHaveValue('17');
         expect(await within(dialog()).findByRole('button', { name: 'Пробій' })).toHaveAttribute(
             'aria-pressed',
             'false',
@@ -125,9 +125,43 @@ describe('«Брак» at a work table («КЯ-1»)', () => {
         scanBurst('0000000025');
 
         await waitFor(() =>
-            expect(within(dialog()).getByLabelText('Серійний номер')).toHaveValue('0000000025'),
+            expect(within(dialog()).getByLabelText('Серійний номер')).toHaveValue('25'),
         );
         expect(scan).not.toHaveBeenCalled();
+    });
+
+    it('takes the short number off the label and sends the ten digits («З-12»)', async () => {
+        const record = vi
+            .spyOn(productionApi, 'floorDefect')
+            .mockResolvedValue(defectResult('0000002808', 'Пробій', 'Зварювання'));
+        const user = userEvent.setup();
+        renderWeld();
+
+        await user.click(screen.getByRole('button', { name: 'Брак' }));
+        await user.type(within(dialog()).getByLabelText('Серійний номер'), '№ 2808');
+        await user.click(
+            within(dialog()).getByRole('button', { name: 'Записати брак без причини' }),
+        );
+
+        expect(record).toHaveBeenCalledWith(
+            expect.objectContaining({ serial: '0000002808', workplace_code: 'weld_1' }),
+        );
+    });
+
+    it('never pads a read that lost its digits into another pack («З-12»)', async () => {
+        const record = vi
+            .spyOn(productionApi, 'floorDefect')
+            .mockResolvedValue(defectResult('0000002808', null, 'Зварювання'));
+        const user = userEvent.setup();
+        renderWeld();
+
+        await user.click(screen.getByRole('button', { name: 'Брак' }));
+        await user.type(within(dialog()).getByLabelText('Серійний номер'), '000000280');
+        await user.click(
+            within(dialog()).getByRole('button', { name: 'Записати брак без причини' }),
+        );
+
+        expect(record).toHaveBeenCalledWith(expect.objectContaining({ serial: '000000280' }));
     });
 
     it('records the defect and leaves the notice on the screen', async () => {

@@ -255,7 +255,8 @@ async def test_a_saved_layout_is_what_the_unit_label_spells(db, make_worker):
     spec = printer_for("spec")
     job = printer_service.build_unit_qr_job("0000000123", ARTICLE, "10.10.2026", spec)
     assert b"W16,16,1,2,M,8,8,10,0\r\n0000000123\r\n" in job
-    assert b"AD,216,40,1,1,0,0,0000000123\r\n" in job
+    # «З-12»: the text element prints the short form, the symbol the ten digits.
+    assert b"AD,216,40,1,1,0,0," + "№ 123".encode("cp1251") + b"\r\n" in job
     assert ARTICLE.encode("ascii") not in job, "the article was switched off"
 
     # Another roll keeps the code's own layout: the key is the roll.

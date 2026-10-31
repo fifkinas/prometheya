@@ -15,6 +15,8 @@ export const TABLE_CODE_RE = /^[0-9a-z_]{1,16}$/;
 
 /** A unit label carries its bare ten-digit serial (`SERIAL_RE`, `core/serials.py`). */
 const SERIAL_RE = /^[0-9]{10}$/;
+/** What a person may type for a pack: its short form, one to ten digits («З-12»). */
+const TYPED_SERIAL_RE = /^[0-9]{1,10}$/;
 
 export const SCANNED_A_UNIT = 'Це етикетка виробу, а не стола. Наведіть камеру на наклейку стола.';
 export const SCANNED_A_LOGIN = 'Це код входу з планшета, а не стіл.';
@@ -89,6 +91,11 @@ export type ScannedSerial = { serial: string } | { refusal: string };
  * ten digits, and a person looking for a pack may just as well point the
  * camera at the table sticker beside it — that is named, not called garbage.
  * Spaces a person types between digit groups are dropped.
+ *
+ * Since «З-12» a person types the short form the label prints — «2808» or
+ * «№ 2808» — and it is left-padded to the ten digits the row carries. The
+ * check digit is the server's to judge (`pad_serial`): its refusal names the
+ * number, and a second wording here would drift from it.
  */
 export function readSerial(raw: string): ScannedSerial {
     const text = raw.trim();
@@ -98,7 +105,8 @@ export function readSerial(raw: string): ScannedSerial {
         if (url.searchParams.has('session')) return { refusal: SCANNED_A_LOGIN };
         return { refusal: SERIAL_RULE };
     }
-    const digits = text.replace(/\s+/g, '');
-    if (SERIAL_RE.test(digits)) return { serial: digits };
+    let digits = text.replace(/\s+/g, '');
+    if (digits.startsWith('№')) digits = digits.slice(1);
+    if (TYPED_SERIAL_RE.test(digits)) return { serial: digits.padStart(10, '0') };
     return { refusal: SERIAL_RULE };
 }

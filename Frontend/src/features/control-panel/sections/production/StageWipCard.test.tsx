@@ -106,7 +106,7 @@ describe('StageWipCard', () => {
             screen.getByRole('button', { name: 'Показати вироби: ПА-48, чекає на паяння' }),
         );
 
-        expect(await screen.findByText('0000000018')).toBeInTheDocument();
+        expect(await screen.findByText('№ 18')).toBeInTheDocument();
         expect(screen.getByText('Шевчук Андрій · w1_4')).toBeInTheDocument();
         expect(productionApi.getRack).toHaveBeenCalledWith('welded', 3);
     });

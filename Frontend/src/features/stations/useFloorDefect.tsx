@@ -4,10 +4,16 @@ import { useState, type ReactNode } from 'react';
 import { ApiError } from '@/api/client';
 import { productionApi, type MyTableDefectBody } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
+import { SERIAL_RE, shortSerial } from '@/lib/serial';
 import FloorDefectDialog from './FloorDefectDialog';
 import type { FloorDefectKind } from './floorDefect';
 import type { StationFeedback } from './LastScanFeedback';
 import { stationErrorText } from './stationErrors';
+
+/** A whole label serial as its short form; any other read stays as it was read. */
+function fieldSerial(serial: string): string {
+    return SERIAL_RE.test(serial) && /[1-9]/.test(serial) ? shortSerial(serial) : serial;
+}
 
 interface UseFloorDefectOptions {
     code: string;
@@ -70,8 +76,10 @@ export function useFloorDefect({
             void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) }),
     });
 
+    // «З-12»: the field shows the number as a person reads it; the dialog
+    // pads it back to the ten digits on the way out.
     const open = () => {
-        setSerial(lastSerial ?? '');
+        setSerial(lastSerial ? fieldSerial(lastSerial) : '');
         setError(null);
         setOpen(true);
     };
@@ -88,5 +96,5 @@ export function useFloorDefect({
         />
     ) : null;
 
-    return { isOpen, open, takeScan: setSerial, dialog };
+    return { isOpen, open, takeScan: (scanned) => setSerial(fieldSerial(scanned)), dialog };
 }

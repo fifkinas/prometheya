@@ -14,6 +14,7 @@ import { Badge, Button, Skeleton } from '@/components/ui';
 import { eventStageLabel, unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import { serialForPeople } from '@/lib/serial';
 import ChangeArticleModal from './ChangeArticleModal';
 import { kyivDayClock, kyivISODate } from './kyivClock';
 import MarkDefectModal from './MarkDefectModal';
@@ -252,8 +253,8 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
         const e = data.erased;
         return (
             <p className="text-sm text-ink">
-                Виріб <span className="tnum font-mono">{e.serial}</span> («{e.battery_name}»)
-                видалено назавжди як тестовий {kyivDayClock(e.erased_at)} (
+                Виріб <span className="tnum font-mono">{serialForPeople(e.serial)}</span> («
+                {e.battery_name}») видалено назавжди як тестовий {kyivDayClock(e.erased_at)} (
                 {e.erased_by_name ?? 'невідомо'}). Надрукував {e.printed_by_name ?? 'невідомо'}{' '}
                 {kyivDayClock(e.printed_at)}. Номер більше не діє — станція відхилить його скан.
             </p>
@@ -263,10 +264,11 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
         const e = data.erased;
         return (
             <p className="text-sm text-ink">
-                Етикетку <span className="tnum font-mono">{e.serial}</span> («{e.battery_name}»)
-                стерто назавжди {kyivDayClock(e.erased_at)} ({e.erased_by_name ?? 'невідомо'}).
-                Надрукував {e.printed_by_name ?? 'невідомо'} {kyivDayClock(e.printed_at)}, викинув{' '}
-                {e.discarded_by_name ?? 'невідомо'} {kyivDayClock(e.discarded_at)}.
+                Етикетку <span className="tnum font-mono">{serialForPeople(e.serial)}</span> («
+                {e.battery_name}») стерто назавжди {kyivDayClock(e.erased_at)} (
+                {e.erased_by_name ?? 'невідомо'}). Надрукував {e.printed_by_name ?? 'невідомо'}{' '}
+                {kyivDayClock(e.printed_at)}, викинув {e.discarded_by_name ?? 'невідомо'}{' '}
+                {kyivDayClock(e.discarded_at)}.
             </p>
         );
     }
@@ -278,7 +280,9 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
     return (
         <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="tnum font-mono text-lg font-semibold text-ink">{unit.serial}</span>
+                <span className="tnum font-mono text-lg font-semibold text-ink">
+                    {serialForPeople(unit.serial)}
+                </span>
                 <span className="text-sm text-ink">{unit.battery_name}</span>
                 <Badge tone={unit.current_stage === 'defect' ? 'danger' : 'neutral'} size="sm">
                     {unitStageLabel(unit.current_stage)}

@@ -9,6 +9,7 @@ import { eventStageLabel, STATION_KIND_LABELS } from '@/features/production/stag
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { formatFullDate } from '@/lib/date';
 import { timePeriodLabel } from '@/types';
+import { serialForPeople } from '@/lib/serial';
 import { kyivClock } from './kyivClock';
 
 export interface DrilldownSubject {
@@ -167,7 +168,7 @@ export default function ReconciliationDrilldown({
                                         )}
                                     </span>
                                     <span className="shrink-0 font-mono text-xs text-ink-muted">
-                                        {event.serial}
+                                        {serialForPeople(event.serial)}
                                     </span>
                                 </li>
                             ))}

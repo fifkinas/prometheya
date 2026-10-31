@@ -20,6 +20,7 @@ import {
     type TempoFamily,
 } from '@/features/production/tempo';
 import { formatFullDate } from '@/lib/date';
+import { serialForPeople } from '@/lib/serial';
 
 /**
  * A person's day as a strip («КЯ-15», owner 28.10.2026: the whole day,
@@ -88,7 +89,7 @@ function tickTitle(tick: Tick): string {
     const e = tick.event;
     return [
         kyivClock(e.scanned_at),
-        e.serial,
+        serialForPeople(e.serial),
         eventStageLabel(e.stage),
         e.battery_name,
         e.interval_seconds != null && !e.is_break

@@ -10,6 +10,7 @@ import { REFUSAL_REASONS, refusalBreakdown, refusalWord } from '@/features/produ
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
 
+import { serialForPeople } from '@/lib/serial';
 import { kyivDayClock } from './kyivClock';
 
 const FREE_TABLE = 'стіл вільний';
@@ -187,7 +188,9 @@ export default function ReconciliationPeriodRefusals({
                                         {row.worker_name ?? FREE_TABLE}
                                     </td>
                                     <td className="py-1 pr-3 font-mono text-ink">
-                                        {row.serial ?? row.scanned_text ?? '—'}
+                                        {row.serial
+                                            ? serialForPeople(row.serial)
+                                            : (row.scanned_text ?? '—')}
                                     </td>
                                     <td className="py-1 pr-3 text-ink">
                                         {refusalWord(row.reason)}

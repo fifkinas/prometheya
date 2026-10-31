@@ -4,6 +4,7 @@ import { Camera, Search } from 'lucide-react';
 import { Button, Card, CardHeader } from '@/components/ui';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import { readSerial } from '@/features/workplace/scannedCode';
+import { shortSerial } from '@/lib/serial';
 
 import TestUnitDelete from './TestUnitDelete';
 import UnitTimeline from './UnitTimeline';
@@ -20,7 +21,8 @@ const canScan = () =>
  * «Знайти виріб» — a pack's whole history by its serial («О-8», built with «П-2»).
  *
  * At a desk a wedge scanner types the ten digits into the field and presses
- * Enter itself; on a phone «Сканувати етикетку» reads the label with the
+ * Enter itself, and a person types the short number off the label, «2808»
+ * («З-12»); on a phone «Сканувати етикетку» reads the label with the
  * camera. Either way the text goes through `readSerial`, and the page never
  * follows what a QR says.
  *
@@ -49,7 +51,8 @@ export default function FindUnitCard({
             return;
         }
         setRefusal(null);
-        setText(read.serial);
+        // «З-12»: the field keeps the number as a person reads it, «2808».
+        setText(/[1-9]/.test(read.serial) ? shortSerial(read.serial) : read.serial);
         setSerial(read.serial);
     };
 
@@ -79,7 +82,7 @@ export default function FindUnitCard({
                         autoComplete="off"
                         spellCheck={false}
                         enterKeyHint="search"
-                        placeholder="0000000000"
+                        placeholder="2808"
                         className="tnum rounded-lg border border-line-strong bg-surface-raised/50 px-3 py-2 font-mono text-base text-ink outline-none focus:border-accent"
                     />
                 </label>

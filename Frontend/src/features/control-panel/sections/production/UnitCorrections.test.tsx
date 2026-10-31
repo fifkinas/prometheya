@@ -261,7 +261,7 @@ describe('«Зарахувати іншому»', () => {
         });
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
         expect(
-            await screen.findByText('«Зварено» виробу 0000012345 тепер зараховано: Петренко Олег.'),
+            await screen.findByText('«Зварено» виробу № 12345 тепер зараховано: Петренко Олег.'),
         ).toBeInTheDocument();
     });
 
@@ -324,7 +324,7 @@ describe('«Змінити виріб» on one pack («КЯ-14»)', () => {
         const dialog = await screen.findByRole('dialog');
         expect(dialog).toHaveTextContent('Змінити виріб: 1 шт');
         expect(within(dialog).getByRole('list', { name: 'Обрані вироби' })).toHaveTextContent(
-            `${SERIAL}ПА-48ЗвареноІваненко Петро26.09 о 09:00`,
+            `№ ${SERIAL.replace(/^0+/, '')}ПА-48ЗвареноІваненко Петро26.09 о 09:00`,
         );
     });
 

@@ -6,6 +6,7 @@ import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import { serialForPeople } from '@/lib/serial';
 import { kyivDayClock } from './kyivClock';
 import { ageText } from './rackAge';
 import { RACK_WAITS_FOR } from './rackWords';
@@ -102,7 +103,7 @@ function RackList({ rack, onOpen }: { rack: RackChoice; onOpen: (serial: string)
                             onClick={() => onOpen(unit.serial)}
                             className="tnum font-mono text-sm font-semibold text-accent underline-offset-2 hover:underline focus-visible:underline"
                         >
-                            {unit.serial}
+                            {serialForPeople(unit.serial)}
                         </button>
                         <span className="tnum text-sm text-ink">{ageText(unit.since)}</span>
                         <span className="tnum text-sm text-ink-muted">

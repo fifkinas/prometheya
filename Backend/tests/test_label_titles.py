@@ -114,6 +114,11 @@ def test_a_title_within_one_line_prints_byte_for_byte_as_before(case):
         printer = BUILTIN_PRINTERS[roll]
         items = unit_qr_items("0000000018", title, "11.09.2026", printer, UNIT_QR_NATIVE)
         job = ezpl_items([items], printer, trailer=False)
+        # «З-12»: the serial's line now reads «№ 18»; put the ten digits back
+        # and every other byte must be what it was — same place, same size.
+        line = b"," + "№ 18".encode("cp1251") + b"\r\n"
+        assert job.count(line) == 1
+        job = job.replace(line, b",0000000018\r\n")
     assert _hash(job) == GOLDEN[case]
 
 

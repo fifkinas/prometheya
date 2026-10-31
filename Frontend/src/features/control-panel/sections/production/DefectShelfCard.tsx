@@ -2,6 +2,7 @@ import { RotateCcw, ShieldAlert, Trash2 } from 'lucide-react';
 
 import { type DefectShelfUnit } from '@/api/production.api';
 import { Button, Card, CardHeader } from '@/components/ui';
+import { serialForPeople } from '@/lib/serial';
 import { kyivDayClock } from './kyivClock';
 import { useDefectExit } from './useDefectExit';
 
@@ -61,7 +62,7 @@ export default function DefectShelfCard({ units, canCorrect }: DefectShelfCardPr
                             <div className="min-w-0">
                                 <p className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
                                     <span className="font-mono text-sm font-semibold text-ink">
-                                        {unit.serial}
+                                        {serialForPeople(unit.serial)}
                                     </span>
                                     <span className="min-w-0 truncate text-sm text-ink">
                                         {unit.battery_name}

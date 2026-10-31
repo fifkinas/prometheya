@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi, type DefectShelfUnit } from '@/api/production.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
+import { shortSerial } from '@/lib/serial';
 import DefectShelfCard from './DefectShelfCard';
 import { shelfUnit } from './productionFixtures';
 
@@ -59,7 +60,10 @@ describe('DefectShelfCard', () => {
         expect(confirmButton).toBeDisabled();
         expect(productionApi.scrap).not.toHaveBeenCalled();
 
-        await userEvent.type(within(dialog).getByLabelText(/Щоб підтвердити/), UNIT.serial);
+        await userEvent.type(
+            within(dialog).getByLabelText(/Щоб підтвердити/),
+            shortSerial(UNIT.serial),
+        );
         expect(confirmButton).toBeEnabled();
         await userEvent.click(confirmButton);
 
@@ -96,7 +100,7 @@ describe('DefectShelfCard', () => {
     it('draws no exits for a viewer without correct_production («КЯ-4»)', () => {
         renderShelf(false);
 
-        expect(screen.getByText(UNIT.serial)).toBeInTheDocument();
+        expect(screen.getByText(`№ ${shortSerial(UNIT.serial)}`)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'На переробку' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Списати' })).not.toBeInTheDocument();
     });

@@ -121,7 +121,7 @@ describe('PersonScans', () => {
         expect(screen.getByText('08:12')).toBeInTheDocument();
         expect(screen.getByText(/прохід 2/)).toBeInTheDocument();
         expect(screen.getByText(/вручну/)).toBeInTheDocument();
-        expect(screen.getAllByText('0000000125')).toHaveLength(2);
+        expect(screen.getAllByText('№ 125')).toHaveLength(2);
         expect(productionApi.getWorkerScans).toHaveBeenCalledWith(7, DAY);
 
         // The four counts as tiles, the norm in words where no card has one.
@@ -302,7 +302,7 @@ describe('PersonScans', () => {
 
         fireEvent.click(rowOf('09:30'));
         expect(screen.getByText('Обрано 2')).toBeInTheDocument();
-        expect(screen.getByRole('checkbox', { name: 'Обрати 0000000126' })).toBeChecked();
+        expect(screen.getByRole('checkbox', { name: 'Обрати №\u00a0126' })).toBeChecked();
     });
 
     it('a short press is only a tap', async () => {

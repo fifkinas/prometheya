@@ -61,7 +61,7 @@ from core.logger import logger
 from core.plural import plural
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
 from core.schemas import post_label
-from core.serials import SERIAL_RE, serial_is_wellformed
+from core.serials import BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
 from core.stealth import is_masked_for, mask_person
 from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
@@ -270,10 +270,6 @@ DUPLICATE_SCAN = (
 )
 UNKNOWN_SCANNER = "невідомо ким"
 MALFORMED_SERIAL = "Номер виробу — рівно 10 цифр. Відскануйте етикетку ще раз."
-BAD_CHECK_DIGIT = (
-    "Номер {serial} не пройшов перевірку контрольної цифри. "
-    "Відскануйте етикетку ще раз або введіть номер уважно."
-)
 UNKNOWN_SERIAL = "Виріб з номером {serial} не знайдено. Перевірте етикетку."
 UNKNOWN_WORKPLACE = "Стіл «{code}» не знайдено. Перевірте QR на столі."
 INACTIVE_WORKPLACE = "Стіл «{label}» вимкнено. Попросіть керівника зміни увімкнути його."

@@ -459,7 +459,8 @@ def field_values(kind: str, data: dict[str, Any]) -> dict[str, str | None]:
     if kind == UNIT_QR_KIND:
         heading = ezpl_field(str(data.get("article") or ""))
         return {
-            "serial": str(data["serial"]),
+            # «З-12»: the human line is the short form; the QR item keeps the ten digits.
+            "serial": label_render.unit_serial_line(str(data["serial"])),
             "date": ezpl_field(str(data.get("date") or "")) or None,
             "article": heading or None,
         }

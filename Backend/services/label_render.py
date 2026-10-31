@@ -59,7 +59,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from core.logger import logger
 from core.printer_registry import PrinterRecord, ezpl_setup
-from core.serials import SERIAL_RE
+from core.serials import ALL_ZERO_SERIAL, SERIAL_RE, short_serial
 
 # 203 dpi is 7.992 dots/mm, and every coordinate in the existing labels is built
 # on the rounded 8. Keeping the same constant keeps old and new labels agreeing
@@ -1036,7 +1036,8 @@ def _graphic_command(image: Image.Image, x: int, y: int, printer: PrinterRecord)
 # THE UNIT LABEL («З-2», 11.09.2026)
 # ==========================================
 # One per assembled battery: a QR of the bare serial, the serial again for a
-# person, the article and the day it was made. Read by a wedge scanner at every
+# person (since «З-12» its short form, «№ 2808»), the article and the day it
+# was made. Read by a wedge scanner at every
 # station after this one, so the symbol is the point of the label and the text
 # is the fallback when the symbol is scuffed.
 
@@ -1144,6 +1145,26 @@ def _unit_qr_mul(
             continue
         return mul
     return None
+
+
+def unit_serial_line(serial: str) -> str:
+    """The unit label's line for a person («З-12»): «№ 2808» for `0000002808`.
+
+    The symbol keeps the ten digits — that is what every wedge reads — and the
+    line beside it carries the short form a person reads and types. Laid out in
+    the room ten digits always had (`unit_qr_items` sizes the column by the
+    serial, not by this line), so the symbol and the type size stay exactly
+    what the printer days measured. A short form too long for «№ » inside those
+    ten characters (a body past 99 999 999) drops the «№»; the diagnostic
+    label's ten zeros have no short form and print whole, as does anything that
+    is not a serial (the callers that print refuse one before this). A plain
+    space after «№»: the head's cp1251 font is not promised a non-breaking one.
+    """
+    if serial == ALL_ZERO_SERIAL or not SERIAL_RE.fullmatch(serial):
+        return serial
+    short = short_serial(serial)
+    line = f"№ {short}"
+    return line if len(line) <= len(serial) else short
 
 
 def unit_qr_items(
@@ -1276,7 +1297,7 @@ def unit_qr_items(
         column_y = top + (side - (CELL_H * mult + pitch)) // 2
         items: list[LabelItem] = [
             QrItem(left, top, full, serial, bitmap, input_mode),
-            TextItem(EZPL_FONT, column_x, column_y, mult, serial, True),
+            TextItem(EZPL_FONT, column_x, column_y, mult, unit_serial_line(serial), True),
         ]
         if date_line:
             items.append(TextItem(EZPL_FONT, column_x, column_y + pitch, mult, date_line))
@@ -1302,7 +1323,12 @@ def unit_qr_items(
     return [
         QrItem(left, top, compact, serial, bitmap, input_mode),
         TextItem(
-            EZPL_FONT, left + side + gap, top + (side - CELL_H * mult) // 2, mult, serial, True
+            EZPL_FONT,
+            left + side + gap,
+            top + (side - CELL_H * mult) // 2,
+            mult,
+            unit_serial_line(serial),
+            True,
         ),
     ]
 

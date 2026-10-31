@@ -8,6 +8,7 @@ import { Button, Modal, useToast } from '@/components/ui';
 import { unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { plural } from '@/lib/plural';
+import { serialForPeople } from '@/lib/serial';
 
 const SERIAL_DIGITS = /^\d{10}$/;
 
@@ -57,7 +58,7 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
                     ? `, ${result.article_changes} ${correctionsWith(result.article_changes)} артикула`
                     : '';
             toast.success(
-                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування${corrections}${articles}.`,
+                `Виріб ${serialForPeople(result.serial)} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування${corrections}${articles}.`,
                 6000,
             );
             void queryClient.invalidateQueries({ queryKey: productionKeys.all });
@@ -91,7 +92,7 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
             <Modal
                 isOpen={open}
                 onClose={close}
-                title={`Видалити виріб ${unit.serial} назавжди`}
+                title={`Видалити виріб ${serialForPeople(unit.serial)} назавжди`}
                 footer={
                     <div className="flex w-full flex-wrap justify-end gap-2">
                         <Button variant="secondary" onClick={close} disabled={remove.isPending}>

@@ -7,6 +7,7 @@ import { directorKeys } from '@/api/queryKeys';
 import { Button, Input, Select } from '@/components/ui';
 import { amount as quantityWords } from '@/features/control-panel/sections/orders/amount';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
+import { serialForPeople } from '@/lib/serial';
 
 /** The ledger's types in the words the server uses for them (`TX_WORDS`). */
 const TYPES = [
@@ -276,7 +277,9 @@ export default function MovesPanel({ materials, warehouses }: MovesPanelProps) {
                                                 row.order_id !== null
                                                     ? `замовлення № ${row.order_id}`
                                                     : null,
-                                                row.unit_serial ? `виріб ${row.unit_serial}` : null,
+                                                row.unit_serial
+                                                    ? `виріб ${serialForPeople(row.unit_serial)}`
+                                                    : null,
                                             ]
                                                 .filter(Boolean)
                                                 .join(' · ') || '—'}

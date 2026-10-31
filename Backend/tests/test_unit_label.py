@@ -46,6 +46,7 @@ from services.label_render import (
     ezpl_items,
     qr_matrix,
     unit_qr_items,
+    unit_serial_line,
 )
 from services.printer_service import (
     PROBE_SERIAL,
@@ -64,6 +65,8 @@ from services.printer_service import (
 from services.unit_labels import queue_unit_labels
 
 SERIAL = mint_serial(1)
+# «З-12»: the line a person reads is the short form; the symbol keeps SERIAL.
+LINE = "№ 18"
 ARTICLE = "PRO-6S3P-21700-EVE50E-01"
 DAY = "11.09.2026"
 SPEC = BUILTIN_PRINTERS["spec"]
@@ -111,7 +114,8 @@ def test_the_native_label_carries_the_bare_serial_in_the_qr_command():
     assert qr.group(5) == SERIAL.encode("ascii")
     assert int(qr.group(4)) == 10
     rows = _text_rows(job)
-    assert any(row.endswith("," + SERIAL) for row in rows)
+    assert any(row.endswith("," + LINE) for row in rows)
+    assert not any(row.endswith("," + SERIAL) for row in rows)
     assert any(row.endswith("," + ARTICLE) for row in rows)
     assert any(row.endswith("," + DAY) for row in rows)
     assert b"GW" not in job
@@ -199,7 +203,7 @@ def test_the_bitmap_label_draws_the_same_modules_and_keeps_the_text_spelled(prin
 
     # The serial a person reads is still an `A` command, whichever way the
     # symbol went.
-    assert b"," + SERIAL.encode("ascii") + b"\r\n" in job
+    assert b"," + LINE.encode("cp1251") + b"\r\n" in job
 
 
 def test_the_render_mode_is_read_from_the_environment_at_render_time(monkeypatch):
@@ -223,10 +227,10 @@ def test_the_layout_switches_with_the_roll():
 
     # 58x40: the symbol, the serial and the date beside it, the article under it.
     assert [type(item) for item in full] == [QrItem, TextItem, TextItem, TextItem]
-    assert [item.text for item in full[1:]] == [SERIAL, DAY, ARTICLE]
+    assert [item.text for item in full[1:]] == [LINE, DAY, ARTICLE]
     # 65x20: the symbol and the serial, nothing else — «З-0»'s third option.
     assert [type(item) for item in compact] == [QrItem, TextItem]
-    assert compact[1].text == SERIAL
+    assert compact[1].text == LINE
     # The symbol never shrinks to make room for text: the battery roll's height
     # gives it 6 dots a module, and a line under it would have cost two of them.
     assert full[0].mul == 8
@@ -315,7 +319,7 @@ def test_an_article_past_one_line_goes_on_two_under_the_symbol():
     items = unit_qr_items(SERIAL, starlink, DAY, SPEC, UNIT_QR_NATIVE)
     texts = [item.text for item in items if isinstance(item, TextItem)]
 
-    assert texts == [SERIAL, DAY, "PRO-6S3P-21700-EVE50E-01", "(стрлк)"]
+    assert texts == [LINE, DAY, "PRO-6S3P-21700-EVE50E-01", "(стрлк)"]
     first, second = items[-2], items[-1]
     assert (first.x, first.mult) == (second.x, second.mult) == (first.x, 1)
     assert second.y - first.y == 30
@@ -329,7 +333,7 @@ def test_an_article_two_lines_cannot_hold_is_left_off_rather_than_run_off_the_ed
     items = unit_qr_items(SERIAL, "X" * 55, DAY, SPEC, UNIT_QR_NATIVE)
     texts = [item.text for item in items if isinstance(item, TextItem)]
 
-    assert texts == [SERIAL, DAY]
+    assert texts == [LINE, DAY]
     _inside(items, SPEC)
 
 
@@ -581,3 +585,31 @@ async def test_the_panel_route_hands_the_mode_to_the_printer_day(
         "/api/v1/admin/printers/spec/test?unit_qr_mode=laser", headers=auth_cookie(director)
     )
     assert unknown.status_code == 422
+
+
+def test_the_human_line_is_the_short_number_in_the_room_ten_digits_had():
+    """«З-12» («В-52 ★ a»): «№ 2808» beside the symbol, which keeps the ten digits.
+
+    The column is still sized for ten characters, so the symbol's module size
+    and the line's multiplier are what the printer days measured; the diagnostic
+    label's ten zeros, which have no short form, print whole.
+    """
+    assert unit_serial_line("0000002808") == "№ 2808"
+    assert unit_serial_line(SERIAL) == LINE
+    assert unit_serial_line(TEST_UNIT_SERIAL) == TEST_UNIT_SERIAL
+    # A body past 99 999 999 leaves no room for «№ » inside ten characters.
+    assert unit_serial_line(mint_serial(999_999_999)) == mint_serial(999_999_999)
+    assert unit_serial_line(mint_serial(9_999_999)) == "№ " + mint_serial(9_999_999).lstrip("0")
+
+    for printer in (SPEC, SMALL):
+        items = unit_qr_items("0000002808", ARTICLE, DAY, printer, UNIT_QR_NATIVE)
+        before = unit_qr_items(SERIAL, ARTICLE, DAY, printer, UNIT_QR_NATIVE)
+        qr = items[0]
+        assert isinstance(qr, QrItem) and qr.data == "0000002808"
+        line = items[1]
+        assert isinstance(line, TextItem) and line.text == "№ 2808"
+        # Same place and size as a ten-digit line: the layout did not move.
+        assert (line.x, line.y, line.mult) == (before[1].x, before[1].y, before[1].mult)
+        _inside(items, printer)
+    # The head's code page carries «№».
+    assert "№ 2808".encode("cp1251") == b"\xb9 2808"
