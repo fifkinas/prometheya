@@ -8,6 +8,7 @@ import {
     type BatteryComponentInput,
     type BatteryConfig,
     type BatteryRoleBonusInput,
+    type NormTask,
 } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import {
@@ -27,6 +28,7 @@ import ArticleBuilder, {
     ArticlePartsBadges,
 } from '@/features/control-panel/sections/batteries/ArticleBuilder';
 import BonusesEditor from '@/features/control-panel/sections/batteries/BonusesEditor';
+import { NormHistory, NormSince } from '@/features/control-panel/sections/batteries/NormDates';
 import ColorField from '@/features/control-panel/sections/batteries/ColorField';
 import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
 import RenameBatteryModal from '@/features/control-panel/sections/batteries/RenameBatteryModal';
@@ -78,6 +80,13 @@ const SECTION_STORAGE = {
 } as const;
 
 type SectionKey = keyof typeof SECTION_STORAGE;
+
+/** The draft's «діє з» field of each norm («КЯ-18»). */
+type NormDateField =
+    | 'norm_valid_from'
+    | 'norm_weld_valid_from'
+    | 'norm_assemble_valid_from'
+    | 'norm_test_valid_from';
 
 /** What a save did, when the card itself went through and a sub-resource did not. */
 type SaveOutcome = { ok: true } | { ok: false; section: SectionKey; message: string };
@@ -240,6 +249,16 @@ export default function BatteryCardModal({
     });
     const details = detailsQuery.data;
 
+    // «КЯ-18»: the date each norm runs from, and every row the card had.
+    const normsQuery = useQuery({
+        queryKey: directorKeys.batteryNorms(card?.id ?? 0),
+        queryFn: () => directorApi.getBatteryNorms(card?.id ?? 0),
+        enabled: card !== null,
+    });
+    const normsSince = new Map<NormTask, string>(
+        (normsQuery.data?.in_force ?? []).map((row) => [row.task, row.valid_from]),
+    );
+
     const { data: weightUnits = [] } = useQuery({
         queryKey: directorKeys.weightUnits(),
         queryFn: () => directorApi.getWeightUnits(),
@@ -330,6 +349,22 @@ export default function BatteryCardModal({
             ? batteries.find((b) => b.name.toLowerCase() === built.name.toLowerCase())
             : undefined;
     const normValue = parseCount(draft.norm);
+    // «КЯ-18»: a norm moved when its number differs from the stored one; a
+    // new card runs from today and shows no date field.
+    const normMoved = (stored: number | null | undefined, typed: string): boolean =>
+        card !== null && parseCount(typed) !== (stored ?? null);
+    const sinceProps = (
+        task: NormTask,
+        field: NormDateField,
+        typed: string,
+        stored: number | null | undefined,
+    ) => ({
+        task,
+        changed: normMoved(stored, typed),
+        since: normsSince.get(task) ?? null,
+        value: draft[field],
+        onChange: (iso: string) => setDraft((current) => ({ ...current, [field]: iso })),
+    });
 
     /** Reopen a fold the server refused the contents of. */
     const expandSection = (section: SectionKey) => {
@@ -754,6 +789,14 @@ export default function BatteryCardModal({
                                             : undefined
                                     }
                                 />
+                                <NormSince
+                                    {...sinceProps(
+                                        'soldering',
+                                        'norm_valid_from',
+                                        draft.norm,
+                                        card?.norm,
+                                    )}
+                                />
                             </div>
                             <div className="min-w-0 sm:flex-1">
                                 <Input
@@ -768,6 +811,14 @@ export default function BatteryCardModal({
                                         })
                                     }
                                     hint="Можна лишити порожнім — тоді «не задана»"
+                                />
+                                <NormSince
+                                    {...sinceProps(
+                                        'welding',
+                                        'norm_weld_valid_from',
+                                        draft.norm_weld,
+                                        card?.norm_weld,
+                                    )}
                                 />
                             </div>
                         </div>
@@ -790,6 +841,14 @@ export default function BatteryCardModal({
                                     }
                                     hint="Можна лишити порожнім — тоді «не задана»"
                                 />
+                                <NormSince
+                                    {...sinceProps(
+                                        'assembly',
+                                        'norm_assemble_valid_from',
+                                        draft.norm_assemble,
+                                        card?.norm_assemble,
+                                    )}
+                                />
                             </div>
                             <div className="min-w-0 sm:flex-1">
                                 <Input
@@ -805,8 +864,18 @@ export default function BatteryCardModal({
                                     }
                                     hint="Можна лишити порожнім — тоді «не задана»"
                                 />
+                                <NormSince
+                                    {...sinceProps(
+                                        'testing',
+                                        'norm_test_valid_from',
+                                        draft.norm_test,
+                                        card?.norm_test,
+                                    )}
+                                />
                             </div>
                         </div>
+
+                        {normsQuery.data && <NormHistory history={normsQuery.data.history} />}
 
                         {/* Three weights, one unit. Three unit selectors on one
                             card invite «1,95 кг» beside «2100 г» on the same

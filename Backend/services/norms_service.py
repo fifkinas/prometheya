@@ -34,8 +34,9 @@ premium line is computed whether or not the toggle is on, because it is
 shown in reconciliation before anybody is paid from it. Nothing here writes,
 and `services/payments.py` and the salary workbook do not read this module.
 
-A card's norm for a task goes through `core.norms.norm_for`: welding reads
-`norm_weld` (NULL is «не задано», never 1), soldering reads `norm`. The live
+A card's norm for a task is the one in force on the day priced («КЯ-18»,
+`services/battery_norms.py`), then `core.norms.norm_for`: welding reads the
+welding norm (NULL is «не задано», never 1), soldering the soldering one. The live
 cards carry `norm = 1`, the form's default, and 1 is taken as the value it
 is — a soldering day over such a card can read thousands of percent until the
 cards carry measured norms. Telling a placeholder from a measurement is the
@@ -79,7 +80,7 @@ from database.models import (
     Worker,
     WorkLog,
 )
-from services import credit_reads, presence
+from services import battery_norms, credit_reads, presence
 
 TASKS: tuple[Task, ...] = ("assembly", "welding", "soldering", "testing")
 
@@ -244,6 +245,58 @@ class _Card:
         return norm_for(task, self.norm, self.norm_weld, self.norm_assemble, self.norm_test)
 
 
+async def _cards(
+    db: AsyncSession, day: date, battery_ids: set[int], battery_names: set[str]
+) -> tuple[dict[int, _Card], dict[str, _Card]]:
+    """The cards a day touches, each with the norms in force ON THAT DAY («КЯ-18»).
+
+    The norms come from `battery_norms` through `battery_norms.norms_on` -- the
+    norm a past day was worked under, not the one typed since -- so an edit
+    today re-prices no day before its own date. A card with no row for a task
+    (written straight into the table: a fixture, raw SQL) is read from its
+    column, which is what every day read before «КЯ-18».
+    """
+    conditions = []
+    if battery_ids:
+        conditions.append(BatteryConfig.id.in_(sorted(battery_ids)))
+    if battery_names:
+        conditions.append(BatteryConfig.name.in_(sorted(battery_names)))
+    cards_by_id: dict[int, _Card] = {}
+    cards_by_name: dict[str, _Card] = {}
+    if not conditions:
+        return cards_by_id, cards_by_name
+    rows = (
+        await db.execute(
+            select(
+                BatteryConfig.id,
+                BatteryConfig.name,
+                BatteryConfig.norm,
+                BatteryConfig.norm_weld,
+                BatteryConfig.norm_assemble,
+                BatteryConfig.norm_test,
+            ).where(or_(*conditions))
+        )
+    ).all()
+    dated = await battery_norms.norms_on(db, day, [row[0] for row in rows])
+    for card_id, name, *columns in rows:
+        cached = dict(zip(("soldering", "welding", "assembly", "testing"), columns, strict=True))
+        on_day = {
+            task: dated[(card_id, task)] if (card_id, task) in dated else cached[task]
+            for task in cached
+        }
+        card = _Card(
+            card_id,
+            name,
+            on_day["soldering"],
+            on_day["welding"],
+            on_day["assembly"],
+            on_day["testing"],
+        )
+        cards_by_id[card_id] = card
+        cards_by_name[name] = card
+    return cards_by_id, cards_by_name
+
+
 async def _bonus_settings(db: AsyncSession) -> tuple[bool, int]:
     row = (
         await db.execute(
@@ -346,7 +399,7 @@ async def day_norms(
     now: datetime | None = None,
     lines: list[CreditLine] | None = None,
 ) -> dict[int, NormDay]:
-    """Every requested person's `NormDay` for one Kyiv day, in five queries.
+    """Every requested person's `NormDay` for one Kyiv day, in six queries.
 
     With `worker_ids` every id gets an entry, an empty `tasks` list included;
     without it, everybody who scanned a counted stage that day or appears in
@@ -444,29 +497,7 @@ async def day_norms(
 
     battery_ids = {line.battery_id for rows in credited.values() for line in rows}
     battery_names = {name for _, name, _ in foreman}
-    cards_by_id: dict[int, _Card] = {}
-    cards_by_name: dict[str, _Card] = {}
-    conditions = []
-    if battery_ids:
-        conditions.append(BatteryConfig.id.in_(sorted(battery_ids)))
-    if battery_names:
-        conditions.append(BatteryConfig.name.in_(sorted(battery_names)))
-    if conditions:
-        for card_id, name, norm, norm_weld, norm_assemble, norm_test in (
-            await db.execute(
-                select(
-                    BatteryConfig.id,
-                    BatteryConfig.name,
-                    BatteryConfig.norm,
-                    BatteryConfig.norm_weld,
-                    BatteryConfig.norm_assemble,
-                    BatteryConfig.norm_test,
-                ).where(or_(*conditions))
-            )
-        ).all():
-            card = _Card(card_id, name, norm, norm_weld, norm_assemble, norm_test)
-            cards_by_id[card_id] = card
-            cards_by_name[name] = card
+    cards_by_id, cards_by_name = await _cards(db, day, battery_ids, battery_names)
 
     # A foreman's row can name an article no card carries (a card deleted
     # since, or the column's «Невідомо» default). It still counts, without a

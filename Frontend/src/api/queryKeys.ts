@@ -326,6 +326,8 @@ export const directorKeys = {
      * usage count from before the write it just made. One prefix moves both.
      */
     batteryDetails: (batteryId: number) => ['director', 'batteries', batteryId, 'details'] as const,
+    /** «КЯ-18»: a card's dated norms; under `batteries()` so a save refreshes it. */
+    batteryNorms: (batteryId: number) => ['director', 'batteries', batteryId, 'norms'] as const,
     /**
      * How a name prints («Ж-1e»). Keyed by the name alone and outside
      * `batteries()`: the answer depends on the roll each label kind goes to,

@@ -863,6 +863,7 @@ async def get_active_batteries(
         {
             "id": str(bat.id),
             "name": bat.name,
+            # «КЯ-18»: today -- the picker shows the norm in force now (the column).
             "norm": bat.norm,
             "weight": bat.weight,
             "manufacturer": manufacturer,

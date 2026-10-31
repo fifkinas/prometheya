@@ -27,6 +27,7 @@ from database.models import (
     AdminActionLog,
     BatteryConfig,
     BatteryLabelLine,
+    BatteryNorm,
     BatterySpec,
     Material,
     WeightUnit,
@@ -384,6 +385,9 @@ async def test_losing_the_battery_takes_its_lines_with_it(db, make_worker):
     battery = (
         await db.execute(select(BatteryConfig).where(BatteryConfig.id == created["id"]))
     ).scalar_one()
+    # «КЯ-18»: the card's norm rows are RESTRICT and leave by name, as the
+    # service's delete removes them; the label lines are what this pins.
+    await db.execute(delete(BatteryNorm).where(BatteryNorm.battery_id == created["id"]))
 
     await db.delete(battery)
     await db.flush()

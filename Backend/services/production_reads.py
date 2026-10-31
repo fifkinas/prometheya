@@ -275,6 +275,8 @@ async def current_battery(db: AsyncSession) -> dict[str, Any] | None:
                 BatteryConfig.id,
                 BatteryConfig.name,
                 BatteryConfig.display_name,
+                # «КЯ-18»: today -- the floor's current card shows today's
+                # norm, which the column caches (`services/battery_norms.py`).
                 BatteryConfig.norm,
                 BatteryConfig.norm_weld,
                 BatteryConfig.revision,

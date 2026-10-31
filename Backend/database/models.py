@@ -5632,6 +5632,78 @@ class NormBalanceReset(Base):
     )
 
 
+# The four tasks a battery card keeps a norm for -- `norms_service.TASKS`,
+# spelled out here because the model may not import a service. The CHECK below
+# and `services/battery_norms.TASK_COLUMN` hold the same set.
+BATTERY_NORM_TASKS = ("assembly", "welding", "soldering", "testing")
+
+
+class BatteryNorm(Base):
+    """A battery card's norm for one task, from a date («КЯ-18», 31.10.2026).
+
+    The owner on card «В-47» (31.10.2026) asked for a norm change to be
+    recorded independently of the days already worked. Until this
+    the four norms were columns of `battery_configs` with no history, so a
+    norm typed today re-priced every unpaid day back to the last reset and
+    every past day's percent on the board and the timeline.
+
+    The norm in force on a day is decided by `services/battery_norms.py` and
+    nowhere else: among the rows that had started by that day, the one set
+    last; a day before every row reads the row set first. The four columns on
+    the card stay as the cache of today's value, written in the same
+    transaction as the row.
+
+    `norm` NULL is «не задана» from that date -- a welding, assembly or testing
+    norm cleared on the card. `valid_from` is never in the future
+    (`ck_battery_norms_valid_from`, read from the row's own `set_at` as
+    `ck_norm_balance_resets_from` is); a past date is an explicit correction.
+    One row per card, task and date: a second write for the same day replaces
+    it (`uq_battery_norms_from`, `ON CONFLICT DO UPDATE`). Nothing here is ever
+    deleted (the «Ш» rule), except with a card nothing was recorded against
+    (`director_batteries.delete_battery_config` names them).
+    """
+
+    __tablename__ = "battery_norms"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    battery_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_battery_norms_battery", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    task: Mapped[str] = mapped_column(String(16), nullable=False)
+    norm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    valid_from: Mapped[date] = mapped_column(Date, nullable=False)
+    set_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    set_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_battery_norms_set_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    set_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "task IN ('assembly', 'welding', 'soldering', 'testing')",
+            name="ck_battery_norms_task",
+        ),
+        CheckConstraint("norm IS NULL OR norm > 0", name="ck_battery_norms_norm"),
+        # The soldering norm is NOT NULL on the card, so it is never «не задана».
+        CheckConstraint(
+            "task <> 'soldering' OR norm IS NOT NULL", name="ck_battery_norms_soldering"
+        ),
+        CheckConstraint(
+            "valid_from <= (timezone('Europe/Kyiv', set_at))::date",
+            name="ck_battery_norms_valid_from",
+        ),
+        # The index every read uses: a card's task, then its dates.
+        UniqueConstraint("battery_id", "task", "valid_from", name="uq_battery_norms_from"),
+    )
+
+
 class WorkerRequest(Base):
     """A worker's own ask, from the phone: pay me, raise me, or this day is wrong.
 

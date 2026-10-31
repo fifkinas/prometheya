@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { BatteryNormsSchema } from '@/api/director.api';
 import {
     buildPayload,
     emptyCardDraft,
@@ -59,6 +60,11 @@ describe('the payload a card is saved as', () => {
             // «У-5a»: a typed norm goes as a number, an empty one as null.
             norm_assemble: 200,
             norm_test: null,
+            // «КЯ-18»: no date typed is today, sent as null.
+            norm_valid_from: null,
+            norm_weld_valid_from: null,
+            norm_assemble_valid_from: null,
+            norm_test_valid_from: null,
             weight: '1,95',
             weight_gross: '2,10',
             weight_box: '12,4',
@@ -262,5 +268,43 @@ describe('a lead length between the bench and the column', () => {
         expect(payload.wire_length_mm).toBe(150);
         expect(payload.balancer_length_mm).toBe(75);
         expect(payload.weld_strip).toBe('Никелированная, 0.20x10 2 слоя');
+    });
+});
+
+describe('the dated norms («КЯ-18»)', () => {
+    it('sends the date a changed norm runs from, and null for today', () => {
+        const draft = { ...emptyCardDraft(), norm: '24', norm_valid_from: '2026-10-15' };
+        const payload = buildPayload(draft, 'PRO-1S1P-21700-EVE50E-01', true);
+        expect(payload.norm).toBe(24);
+        expect(payload.norm_valid_from).toBe('2026-10-15');
+        expect(payload.norm_weld_valid_from).toBeNull();
+        expect(payload.norm_assemble_valid_from).toBeNull();
+        expect(payload.norm_test_valid_from).toBeNull();
+    });
+});
+
+describe('BatteryNormsSchema', () => {
+    it("accepts the route's shape, a cleared norm included", () => {
+        const parsed = BatteryNormsSchema.parse({
+            in_force: [{ task: 'welding', norm: null, valid_from: '2026-10-31' }],
+            history: [
+                {
+                    id: 3,
+                    task: 'welding',
+                    norm: null,
+                    valid_from: '2026-10-31',
+                    set_at: '2026-10-31T12:00:00+02:00',
+                    set_by_name: 'Директор',
+                    note: null,
+                },
+            ],
+        });
+        expect(parsed.in_force[0]?.norm).toBeNull();
+        expect(() =>
+            BatteryNormsSchema.parse({
+                in_force: [{ task: 'packing', norm: 1, valid_from: '2026-10-31' }],
+                history: [],
+            }),
+        ).toThrow();
     });
 });

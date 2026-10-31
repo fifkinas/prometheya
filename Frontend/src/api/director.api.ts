@@ -465,6 +465,33 @@ export const BatteryDetailsSchema = z.object({
 });
 export type BatteryDetails = z.infer<typeof BatteryDetailsSchema>;
 
+/** «КЯ-18»: the four tasks a card keeps a norm for, as the server names them. */
+export const NormTaskSchema = z.enum(['soldering', 'welding', 'assembly', 'testing']);
+export type NormTask = z.infer<typeof NormTaskSchema>;
+
+/**
+ * A card's norms as dated rows («КЯ-18»): today's per task with the date its row
+ * runs from, and every row the card ever had, the one set last first. `norm`
+ * null is «не задана» from that date.
+ */
+export const BatteryNormsSchema = z.object({
+    in_force: z.array(
+        z.object({ task: NormTaskSchema, norm: z.number().nullable(), valid_from: z.string() }),
+    ),
+    history: z.array(
+        z.object({
+            id: z.number(),
+            task: NormTaskSchema,
+            norm: z.number().nullable(),
+            valid_from: z.string(),
+            set_at: z.string(),
+            set_by_name: z.string(),
+            note: z.string().nullable(),
+        }),
+    ),
+});
+export type BatteryNorms = z.infer<typeof BatteryNormsSchema>;
+
 /**
  * One kind of cell — «EVE50E», «50S», «P42A» — and what it can do.
  *
@@ -1078,6 +1105,13 @@ export interface BatteryConfigPayload {
     norm_weld: number | null;
     norm_assemble: number | null;
     norm_test: number | null;
+    // «КЯ-18»: the ISO date a CHANGED norm runs from; null or absent is today.
+    // A past date is a correction; the server refuses a future one. A date
+    // beside a norm that did not move writes nothing.
+    norm_valid_from?: string | null;
+    norm_weld_valid_from?: string | null;
+    norm_assemble_valid_from?: string | null;
+    norm_test_valid_from?: string | null;
     // Digits and at most one separator. The server refuses anything else rather
     // than tidying it, so what is sent here is what the sticker will say.
     weight: string | null;
@@ -2075,6 +2109,14 @@ export const directorApi = {
             `/api/v1/director/batteries/${batteryId}/details`,
         );
         return validate(BatteryDetailsSchema, res.data, 'director/battery-details');
+    },
+
+    /** «КЯ-18»: the card's norms in force today and their history. */
+    getBatteryNorms: async (batteryId: number): Promise<BatteryNorms> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            `/api/v1/director/batteries/${batteryId}/norms`,
+        );
+        return validate(BatteryNormsSchema, res.data, 'director/battery-norms');
     },
 
     /** The units a weight may be given in, for the selector beside the number. */

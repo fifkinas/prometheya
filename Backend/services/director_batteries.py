@@ -25,6 +25,8 @@ reading before changing any of it:
   for an omitted row anywhere on this card.
 """
 
+from datetime import date
+
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,12 +34,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.battery_article import ArticleParts, parse
 from core.battery_colors import color_of
 from core.errors import ValidationError
+from core.norms import Task
 from core.printer_registry import printer_for_kind
 from database.models import (
     AdminActionLog,
     BatteryCell,
     BatteryConfig,
     BatteryLabelLine,
+    BatteryNorm,
     BatteryRename,
     BatteryRoleBonus,
     BatterySpec,
@@ -47,7 +51,7 @@ from database.models import (
     Worker,
     WorkLog,
 )
-from services import catalog_media_service
+from services import battery_norms, catalog_media_service
 from services.label_render import LabelOverflowError, TitleSetting, plan_label
 
 
@@ -471,6 +475,48 @@ async def _load_card(db: AsyncSession, battery_id: int) -> BatteryConfig:
     return bat
 
 
+# The routes' name for it: `GET /batteries/{id}/norms` answers 404 the same way.
+load_card = _load_card
+
+
+# The payload's norm field and its «діє з» field, per task («КЯ-18»).
+_NORM_FIELDS: tuple[tuple[Task, str, str], ...] = (
+    ("soldering", "norm", "norm_valid_from"),
+    ("welding", "norm_weld", "norm_weld_valid_from"),
+    ("assembly", "norm_assemble", "norm_assemble_valid_from"),
+    ("testing", "norm_test", "norm_test_valid_from"),
+)
+
+
+async def _write_norms(
+    db: AsyncSession, bat: BatteryConfig, data, director: Worker, created: bool
+) -> list[str]:
+    """Every changed norm through `battery_norms.set_norm`; the journal lines of the changes.
+
+    A new card writes a row for each norm it is given (none for one
+    «не задана»). An edit writes only the norms whose number moved, from the
+    request's date or today; the date beside an unchanged norm writes nothing.
+    Every date is checked before any row is written, so a future one refuses the
+    whole save rather than half of it.
+    """
+    planned: list[tuple[Task, int | None, int | None, date]] = []
+    for task, field, from_field in _NORM_FIELDS:
+        new = getattr(data, field)
+        old = None if created else getattr(bat, battery_norms.TASK_COLUMN[task])
+        if created and new is None:
+            continue
+        if not created and new == old:
+            continue
+        starts = battery_norms.check_valid_from(getattr(data, from_field, None))
+        planned.append((task, old, new, starts))
+    lines: list[str] = []
+    for task, old, new, starts in planned:
+        written = await battery_norms.set_norm(db, bat, task, new, starts, director)
+        if not created:
+            lines.append(battery_norms.journal_line(bat.name, task, old, new, written))
+    return lines
+
+
 async def create_battery_config(db: AsyncSession, data, director: Worker) -> dict:
     # No length-on-the-label refusal any more («Ж-1e»): a name longer than one
     # line of the roll prints on two (`label_render.title_lines`), and the card
@@ -479,6 +525,8 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     if clash is not None:
         raise HTTPException(status_code=400, detail=_clash_detail(data.name, clash))
 
+    # The four norms are written as dated rows by `_write_norms` once the card
+    # has an id; the columns are set here too, as the INSERT needs `norm`.
     bat = BatteryConfig(
         norm=data.norm,
         norm_weld=data.norm_weld,
@@ -512,6 +560,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     # The lines need the battery's id, which only exists after a flush.
     await db.flush()
     await _replace_label_lines(db, bat.id, data.label_lines)
+    await _write_norms(db, bat, data, director, created=True)
 
     if bat.cell_code:
         identity = f"елемент {bat.cell_code}, {bat.cells_series}S{bat.cells_parallel}P, ревізія {bat.revision:02d}"
@@ -562,10 +611,8 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
             code="article_immutable",
         )
 
-    bat.norm = data.norm
-    bat.norm_weld = data.norm_weld
-    bat.norm_assemble = data.norm_assemble
-    bat.norm_test = data.norm_test
+    # «КЯ-18»: a changed norm is a dated row, and the column follows it.
+    norm_lines = await _write_norms(db, bat, data, director, created=False)
     bat.weight = data.weight
     bat.weight_gross = data.weight_gross
     bat.weight_box = data.weight_box
@@ -604,6 +651,12 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
             description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
         )
     )
+    for line in norm_lines:
+        db.add(
+            AdminActionLog(
+                admin_name=director.full_name, action_type="Редагування", description=line
+            )
+        )
     try:
         await db.commit()
     except Exception:
@@ -1043,6 +1096,16 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
     # survives — its `battery_id` is SET NULL and both names are stored, so
     # deleting the card does not delete the record that it was renamed.
     await db.execute(delete(BatterySpec).where(_card_spec_rows(bat)))
+    # «КЯ-18»: `fk_battery_norms_battery` is RESTRICT, so a card's norm rows
+    # are removed by name. Only here, and only because nothing was recorded
+    # against this card: its norms never priced a day.
+    norm_rows = (
+        await db.execute(
+            delete(BatteryNorm)
+            .where(BatteryNorm.battery_id == battery_id)
+            .returning(BatteryNorm.id)
+        )
+    ).all()
     await db.delete(bat)
 
     db.add(
@@ -1050,7 +1113,7 @@ async def delete_battery_config(db: AsyncSession, battery_id: int, director: Wor
             admin_name=director.full_name,
             action_type="Видалення",
             description=f"Видалив батарею «{name}» (рядків наклейки: {line_count}, "
-            f"позицій у складській специфікації: {spec_count}). "
+            f"позицій у складській специфікації: {spec_count}, записів норм: {len(norm_rows)}). "
             f"Записів виробітку за нею не було.",
         )
     )

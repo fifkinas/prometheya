@@ -54,8 +54,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.battery_article import compose, resolve
 from core.errors import ValidationError
+from core.norms import Task
 from database.models import AdminActionLog, BatteryCell, BatteryConfig, WeightUnit, Worker
+from services import battery_norms
 from services.director_batteries import _apply_article
+
+# The two norms a catalogue file carries, and the task each one is («КЯ-18»).
+NORM_TASK: dict[str, Task] = {"norm": "soldering", "norm_weld": "welding"}
 
 # A spreadsheet nobody has to scroll to understand. Two thousand rows is past
 # every catalogue the plant has ever had (the reference book holds nineteen
@@ -566,6 +571,8 @@ class RowPlan:
 
 
 def _card_values(card: BatteryConfig | None) -> dict[str, Any]:
+    # «КЯ-18»: today -- the file is compared with the norms in force now, which
+    # the columns cache; a changed one is written as a row from today in `apply`.
     if card is None:
         return {}
     return {name: getattr(card, name) for name in WRITABLE}
@@ -945,6 +952,10 @@ async def apply(
     """
     plans, unresolved, cards = await _plan(db, sheet, validate)
 
+    # «КЯ-18»: a norm the file sets is a dated row from today under the
+    # importer's name, written through `battery_norms.set_norm` with the column
+    # beside it. A norm the file repeats unchanged writes nothing.
+    norm_rows = 0
     for plan in plans:
         if plan.action == "create":
             card = BatteryConfig(name=plan.article)
@@ -956,9 +967,23 @@ async def apply(
             # anything else.
             await _apply_article(card, plan.article, db)
             db.add(card)
+            await db.flush()
+            for name, task in NORM_TASK.items():
+                if plan.values.get(name) is not None:
+                    await battery_norms.set_norm(db, card, task, plan.values[name], None, director)
+                    norm_rows += 1
         elif plan.action == "update":
+            card = cards[plan.article]
+            moved = {change.field for change in plan.changes}
             for name, value in plan.values.items():
-                setattr(cards[plan.article], name, value)
+                if name in NORM_TASK:
+                    if name in moved:
+                        await battery_norms.set_norm(
+                            db, card, NORM_TASK[name], value, None, director
+                        )
+                        norm_rows += 1
+                    continue
+                setattr(card, name, value)
 
     totals = _totals(plans)
     db.add(
@@ -968,7 +993,7 @@ async def apply(
             description=(
                 f"Імпортував каталог батарей з «{filename}»: створено {totals['create']}, "
                 f"оновлено {totals['update']}, без змін {totals['skip']}, "
-                f"з помилками {totals['error']}"
+                f"з помилками {totals['error']}; записів норм з сьогодні: {norm_rows}"
             ),
         )
     )

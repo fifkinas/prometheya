@@ -42,6 +42,7 @@ from services import (
     admin_service,
     backup_job,
     battery_import,
+    battery_norms,
     defect_service,
     director_batteries,
     director_cells,
@@ -192,6 +193,14 @@ class BatteryConfigPayload(BaseModel):
     # rule as the welding one: None is «не задана», and nothing defaults them.
     norm_assemble: int | None = Field(default=None, gt=0)
     norm_test: int | None = Field(default=None, gt=0)
+    # «КЯ-18»: the date a CHANGED norm runs from, one shape for the four. None
+    # is today; a past date is an explicit correction (the journal says so); a
+    # future one is refused by the service with its Ukrainian sentence. A date
+    # beside a norm that did not change writes nothing.
+    norm_valid_from: date | None = None
+    norm_weld_valid_from: date | None = None
+    norm_assemble_valid_from: date | None = None
+    norm_test_valid_from: date | None = None
     # The number alone. Until 04.09.2026 this was unconstrained free text, and
     # two cards filled in «1,95 кг» printed «Вага: 1,95 кг кг» on every sticker
     # for a month -- the renderer appends the unit itself. It is refused here
@@ -1853,6 +1862,23 @@ async def get_battery_details(
     a string and break the zod schema on the other end (invariant 5).
     """
     data = await director_batteries.get_battery_details(db, battery_id)
+    return {"status": "success", "data": data}
+
+
+@router.get("/batteries/{battery_id}/norms")
+async def get_battery_norms(
+    battery_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """«КЯ-18»: today's norm per task with the date it runs from, and every row, newest first.
+
+    The sibling card read's gate (`/details`): whoever may open the card may
+    read what its norms were. A card that does not exist is a 404, never an
+    empty history.
+    """
+    await director_batteries.load_card(db, battery_id)
+    data = await battery_norms.card_norms(db, battery_id)
     return {"status": "success", "data": data}
 
 

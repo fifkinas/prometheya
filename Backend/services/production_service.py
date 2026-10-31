@@ -589,6 +589,8 @@ def battery_dict(battery: BatteryConfig) -> dict[str, Any]:
         "id": battery.id,
         "name": battery.name,
         "display_name": battery.display_name,
+        # «КЯ-18»: today -- a station draws the norm it counts down now, the
+        # column's cache of the row in force today (`services/battery_norms.py`).
         "norm": battery.norm,
         "norm_weld": battery.norm_weld,
         # «Ж-8»: the colour the card is drawn in, {bg, fg} or None.
@@ -4525,6 +4527,7 @@ async def station_batteries(db: AsyncSession) -> list[dict[str, Any]]:
         {
             "id": str(battery.id),
             "name": battery.name,
+            # «КЯ-18»: today -- the picker shows the norm in force now (the column).
             "norm": battery.norm,
             "weight": battery.weight,
             "manufacturer": manufacturer,

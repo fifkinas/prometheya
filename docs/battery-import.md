@@ -94,6 +94,14 @@ on the screen instead of in a support conversation.
 
 Anything else lands in `unknown_columns`, which is never an error.
 
+**The two norms are dated rows** («КЯ-18», 31.10.2026). `norm` and `norm_weld` are written
+through `battery_norms.set_norm` — a row of `battery_norms` from Kyiv today under the importer's
+name, and the column beside it as today's cache — and only when the file's number differs from the
+card's (a new card: each norm the row carries). A norm the file repeats unchanged writes nothing,
+so re-importing the same book adds no history. The comparison reads the columns: the norm in
+force today. A file cannot back-date a norm; a past date is the card's «Діє з» field.
+`docs/database.md` «A battery's norms, dated».
+
 ### The three bench facts (`d5c9b3e7a142`)
 
 `wire_length_mm`, `balancer_length_mm` (both `CHECK (… IS NULL OR … > 0)`) and `weld_strip`
@@ -172,8 +180,8 @@ handler in `main.py`:
 workbook and reads every battery card, which is not work a screen should be able to ask for in a
 loop.
 
-An apply writes exactly **one** `AdminActionLog` line, `action_type="Імпорт"`, naming the file and
-the four counts. «Імпорт» is not in `core/journal_policy.py`'s `COSMETIC_ACTIONS`, so the line is
+An apply writes exactly **one** `AdminActionLog` line, `action_type="Імпорт"`, naming the file,
+the four counts and the norm rows written («записів норм з сьогодні: N», «КЯ-18»). «Імпорт» is not in `core/journal_policy.py`'s `COSMETIC_ACTIONS`, so the line is
 kept forever — right for a catalogue change, and it needed no migration.
 
 ## Adding a column the importer understands

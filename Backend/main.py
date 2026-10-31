@@ -565,6 +565,18 @@ CONSTRAINT_MESSAGES = {
     ),
     "fk_norm_balance_resets_worker": "Такої людини немає — оновіть сторінку",
     "fk_norm_balance_resets_by": "Такої людини немає — оновіть сторінку",
+    # «КЯ-18»: a battery's norms as dated rows.
+    "ck_battery_norms_task": "Невідомий етап для норми батареї — оновіть сторінку",
+    "ck_battery_norms_norm": "Норма має бути більшою за нуль",
+    "ck_battery_norms_soldering": "Норму паяння не можна лишити порожньою — вкажіть число",
+    "ck_battery_norms_valid_from": (
+        "Дата «діє з» не може бути пізнішою за сьогодні — виберіть сьогодні або минулу дату"
+    ),
+    "uq_battery_norms_from": "Норму з цієї дати вже записано — оновіть сторінку і спробуйте ще раз",
+    "fk_battery_norms_battery": (
+        "Батареї немає в довіднику, або за нею вже записано норми — оновіть сторінку"
+    ),
+    "fk_battery_norms_set_by": "Такої людини немає — оновіть сторінку",
     # Batch «П»: a printed label is a blank until somebody scans it on a pack
     # («П-1»), and one nobody used is thrown away and later erased («П-8»).
     "ck_battery_units_discarded_fields": (

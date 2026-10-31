@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ vi.mock('@/api/director.api', () => ({
         deleteBattery: vi.fn(),
         getCells: vi.fn(),
         getBatteryDetails: vi.fn(),
+        getBatteryNorms: vi.fn(),
         getWeightUnits: vi.fn(),
         getMaterials: vi.fn(),
         getMaterialKinds: vi.fn(),
@@ -73,6 +74,31 @@ const BATTERY: BatteryConfig = {
     // «Р-19»: set, so the save below proves it travels back unchanged.
     preferred_label_kind: 'battery_spec',
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
+};
+
+// «КЯ-18»: the card's soldering norm runs from 15.10.2026 and had one before it.
+const NORMS = {
+    in_force: [{ task: 'soldering' as const, norm: 10, valid_from: '2026-10-15' }],
+    history: [
+        {
+            id: 2,
+            task: 'soldering' as const,
+            norm: 10,
+            valid_from: '2026-10-15',
+            set_at: '2026-10-15T09:30:00+03:00',
+            set_by_name: 'Директор Тестовий',
+            note: null,
+        },
+        {
+            id: 1,
+            task: 'soldering' as const,
+            norm: 8,
+            valid_from: '2026-09-01',
+            set_at: '2026-09-01T08:00:00+03:00',
+            set_by_name: 'картка батареї',
+            note: 'перенесено з картки',
+        },
+    ],
 };
 
 // «Ж-1f»: the card the owner pointed at — «(стрлк)» alone on line 2 of every
@@ -140,6 +166,7 @@ beforeEach(() => {
         renames: [],
         usage: { work_log_shifts: 0, work_log_units: 0, specs: 3, label_lines: 1 },
     });
+    vi.mocked(directorApi.getBatteryNorms).mockResolvedValue(NORMS);
     vi.mocked(directorApi.getWeightUnits).mockResolvedValue([{ id: 1, code: 'кг' }]);
     vi.mocked(directorApi.getMaterials).mockResolvedValue([]);
     vi.mocked(directorApi.getMaterialKinds).mockResolvedValue([]);
@@ -332,6 +359,10 @@ describe('BatteriesTab', () => {
                 norm_weld: null,
                 norm_assemble: null,
                 norm_test: null,
+                norm_valid_from: null,
+                norm_weld_valid_from: null,
+                norm_assemble_valid_from: null,
+                norm_test_valid_from: null,
                 weight: '1,32',
                 weight_gross: null,
                 weight_box: null,
@@ -353,6 +384,41 @@ describe('BatteriesTab', () => {
                 label_lines: [{ label: 'Ємність', value: '15 Ah' }],
             }),
         );
+    });
+
+    it('says from when a norm runs, and asks for a date only once it is changed', async () => {
+        // «КЯ-18»: a changed norm runs from a day; the days before keep the old one.
+        const user = await openCard();
+
+        expect(await screen.findByText('діє з 15.10.2026')).toBeInTheDocument();
+        expect(screen.queryByLabelText(/Нова норма паяння діє з/)).not.toBeInTheDocument();
+
+        const norm = screen.getByLabelText('Норма паяння (шт/зміну)');
+        await user.clear(norm);
+        await user.type(norm, '12');
+        const since = screen.getByLabelText(/Нова норма паяння діє з/);
+        // A date field takes a whole date or nothing: typed key by key it is
+        // empty in between, so the value is set the way a picker sets it.
+        fireEvent.change(since, { target: { value: '2026-10-20' } });
+        await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+
+        await waitFor(() =>
+            expect(directorApi.updateBattery).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ norm: 12, norm_valid_from: '2026-10-20' }),
+            ),
+        );
+    });
+
+    it('lists the norm history, the row set last first', async () => {
+        const user = await openCard();
+
+        await user.click(await screen.findByText('Історія норм (2)'));
+        const rows = screen.getAllByText(/^з \d\d\.\d\d\.\d{4} — норма паяння/);
+        expect(rows.map((row) => row.textContent)).toEqual([
+            expect.stringContaining('з 15.10.2026 — норма паяння 10 шт. · Директор Тестовий'),
+            expect.stringContaining('з 01.09.2026 — норма паяння 8 шт. · картка батареї'),
+        ]);
     });
 
     it('saves the sticker size chosen on the card', async () => {
