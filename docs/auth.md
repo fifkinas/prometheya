@@ -723,6 +723,25 @@ holds. Printing a new one revokes the old in the same transaction
   holds (hidden, archived, not started) is the 404 a wrong id is. The
   cabinet's «Друк за працівника» calls it — «Надрукувати бейдж» under the
   person picked, behind a confirm that says the badge in hand stops working.
+- `POST /api/v1/admin/badges/sheet` `{worker_ids}` («Т-8», 31.10.2026) — the A4
+  sheet from «Люди» → «Бейджі на A4…», the third channel. The dossier's gates
+  exactly: `register_workers`, then the rank ladder for **every** id, and it
+  fails closed — one id that is unknown, above the actor or archived refuses the
+  whole sheet (403, 404, 409 in that order of gravity, one Ukrainian sentence
+  counting each reason) and nothing is issued. 1–300 ids (422 past that),
+  duplicates dropped, bucket `badge_sheet` (10/600). One transaction issues a
+  new badge per person and revokes the old one `reissued`. The answer is the
+  **only** place the plain codes ever exist — `Cache-Control: no-store`, never
+  a log line or the journal; the browser holds them in the sheet view's state
+  and drops them on close (never a query key, storage or the URL). It is the
+  one exception to «printed, then written»: the office printer is the
+  browser's, so the server cannot see the paper; a sheet that never printed is
+  issued again, which kills the codes nobody holds. The journal: a line per
+  person («Видав (новий) бейдж на A4 (аркуш №N): …») and one per sheet
+  «Видано бейджі на A4: {n} (аркуш №N)» — N is 1 + the earlier sheet lines,
+  counted under an advisory lock, so no migration and no Redis counter.
+  `GET /api/v1/admin/badges/sheet/people` (`register_workers`) is the picker:
+  everybody not archived the actor may manage, with `has_badge`, never a code.
 - Archiving revokes the badge in force (`archived`, `admin_archive`).
 
 **A table session reads no money and edits nothing of the account.** A session

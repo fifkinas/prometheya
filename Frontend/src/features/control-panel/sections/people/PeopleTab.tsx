@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Archive, GraduationCap, UserPlus, UserX, Users } from 'lucide-react';
+import { Archive, GraduationCap, Printer, UserPlus, UserX, Users } from 'lucide-react';
 
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import type { LiveAttendanceRow } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Card, EmptyState, TabPanel, Tabs, type TabItem } from '@/components/ui';
+import { Button, Card, EmptyState, TabPanel, Tabs, type TabItem } from '@/components/ui';
 import { usePersistentState } from '@/hooks/usePersistentState';
+import BadgeSheetDialog from '@/features/control-panel/sections/people/BadgeSheetDialog';
 import PeopleList from '@/features/control-panel/sections/people/PeopleList';
 import PersonCard from '@/features/control-panel/sections/people/PersonCard';
 import TraineePromotionsPanel, {
@@ -107,6 +108,8 @@ export default function PeopleTab({
     focusWorkerId = null,
 }: PeopleTabProps) {
     const [selectedId, setSelectedId] = useState<number | null>(null);
+    // «Т-8»: mounted only while open, so closing it drops the sheet's codes.
+    const [sheetOpen, setSheetOpen] = useState(false);
     // Looked up rather than stored: the roster refetches every couple of
     // minutes, and holding the object would pin a copy from before the last
     // save. Somebody archived while selected simply falls out of the list.
@@ -245,6 +248,16 @@ export default function PeopleTab({
             />
 
             <TabPanel id="roster" active={section}>
+                {/* «Т-8»: badges for many people at once, on the office
+                    printer. Behind register_workers, the route's own right. */}
+                {canRegister && (
+                    <div className="mb-4 flex justify-end">
+                        <Button size="sm" variant="outline" onClick={() => setSheetOpen(true)}>
+                            <Printer size={16} aria-hidden="true" />
+                            Бейджі на A4…
+                        </Button>
+                    </div>
+                )}
                 {/* `grid-cols-1` is `minmax(0, 1fr)`: without it the phone's one
                     implicit column grew to the cards' min-content width and
                     pushed the page to 385px on a 375 screen (16.10.2026). */}
@@ -297,6 +310,8 @@ export default function PeopleTab({
                     )}
                 </div>
             </TabPanel>
+
+            {canRegister && sheetOpen && <BadgeSheetDialog onClose={() => setSheetOpen(false)} />}
 
             {canRegister && (
                 <TabPanel id="register" active={section}>

@@ -391,6 +391,16 @@ describe('the sections of «Люди»', () => {
         );
     });
 
+    it('offers «Бейджі на A4…» only to register_workers («Т-8»)', async () => {
+        const { unmount } = renderTab();
+        expect(await screen.findByRole('button', { name: 'Бейджі на A4…' })).toBeInTheDocument();
+        unmount();
+
+        renderTab({ canRegister: false });
+        await waitFor(() => expect(sectionTabs()).toBeInTheDocument());
+        expect(screen.queryByRole('button', { name: 'Бейджі на A4…' })).toBeNull();
+    });
+
     it('counts the failed trainees beside their own tab', async () => {
         vi.mocked(adminApi.getFailedTrainees).mockResolvedValue([
             {

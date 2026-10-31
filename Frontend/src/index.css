@@ -274,10 +274,13 @@
    on paper is the colour it is on a light screen. The page itself takes the
    same values while the sheet is in it: from the dark theme the root kept
    `color-scheme: dark` and its dark canvas, and the A4 margin printed black
-   (the browser look, 17.10.2026). */
+   (the browser look, 17.10.2026). «Т-8»: the A4 badge sheet takes the same
+   paper values -- a QR on a dark card would not scan. */
 @media print {
   :root:has(.personnel-print),
-  .personnel-print {
+  .personnel-print,
+  :root:has(.badge-print),
+  .badge-print {
     color-scheme: light;
     --p-canvas: #ffffff;
     --p-surface: #ffffff;

@@ -254,6 +254,9 @@ export const staffKeys = {
     /** One person's table PIN state (GET /admin/worker/:id/station-pin), per worker like the rights. */
     workerStationPin: (workerId: number) => ['staff', 'worker-station-pin', workerId] as const,
     workerBadge: (workerId: number) => ['staff', 'worker-badge', workerId] as const,
+    /** Whom «Бейджі на A4…» may pick («Т-8»). Names and posts only — the codes
+     *  a sheet issues are never cached under any key. */
+    badgeSheetPeople: () => ['staff', 'badge-sheet-people'] as const,
     /** «Права посади»: one post's own bundle (GET /admin/specializations/:id/permissions). */
     postRights: (specId: number) => ['staff', 'post-rights', specId] as const,
     /**

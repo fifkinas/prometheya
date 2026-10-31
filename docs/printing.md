@@ -786,6 +786,39 @@ the kind at whatever `people` points at (`docs/database.md`).
   no code exists that nobody holds. The run is journalled as «Бейдж: {ПІБ}» in
   the print log, without the code.
 
+## Badges on an A4 sheet («Т-8», 31.10.2026)
+
+The director refused laminated cards (owner, 26.10.2026); the badge stays on
+paper and, beside the 30 × 20 sticker, can come out of the office printer as
+small cards on A4 — one person, a picked list or everybody. The issue and its
+gates are `docs/auth.md`, «The badge»; this is the paper.
+
+- **The layout is an Avery L7160 sheet** (`people/badgeSheetLayout.ts`): 3 × 7
+  cards of 63,5 × 38,1 mm, 21 a page, so self-adhesive sheets print without
+  scissors; on plain paper each card carries a 0,1 mm line to cut along. The
+  page margins are L7160's own — 15,15 mm top and bottom, 7,21 mm at the sides,
+  2,54 mm between columns — not a round 10 mm: with 10 mm the three columns are
+  half a millimetre wider than the paper allows and every card lands off its
+  label. One person is one card top-left with the rest of the page empty; 22
+  people are two pages.
+- **A card**: the QR of the 25 digits (numeric mode, error correction M,
+  `qrcode.react` as the tablet uses it) at 26 mm with a two-module margin, so
+  the symbol is 21,8 mm and a module about 1 mm; beside it the plant mark
+  «Прометея», the surname and initials (`badgeName`, the sticker's own
+  shortening) and the post. Unlike the sticker the card carries the post — the
+  office hands out a sheet of thirty and has to tell them apart — and still
+  nothing that names the account: no payroll number, and the code never in
+  words.
+- **Black on white whatever the theme**: the sheet takes the paper tokens of
+  the personnel board's print block in `index.css` (`.badge-print`), because a
+  QR on a dark card does not scan.
+- **Printed by the browser** (`window.print()`, once when the sheet arrives and
+  again from «Надрукувати ще раз»): only the sheet is under `body` for the
+  print dialog; the panel and the dialog are taken out of the layout. The
+  screen warns «Коди на цьому аркуші дійсні — не залишайте роздруківку без
+  нагляду», and the server cannot know whether the paper came out — a sheet
+  that never printed is issued again, which revokes the codes nobody holds.
+
 ## Label layouts («П-9»)
 
 The owner, 19.09.2026: the fields of a sticker switched on and dragged into

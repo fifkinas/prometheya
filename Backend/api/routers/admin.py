@@ -1553,6 +1553,46 @@ async def revoke_worker_badge(
     }
 
 
+class BadgeSheetBody(BaseModel):
+    # 1-300: the sheet route's own bound, so a list the service would refuse
+    # is a 422 before any row is read. Duplicates are dropped by the service.
+    worker_ids: list[int] = Field(min_length=1, max_length=worker_badges.SHEET_MAX)
+
+
+@router.get("/badges/sheet/people")
+async def badge_sheet_people(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """«Бейджі на A4…»: whom the picker offers -- not archived, within the ladder («Т-8»).
+
+    Never a code; `has_badge` is whether one is in force.
+    """
+    return {"status": "success", "data": await worker_badges.sheet_people(db, current_user)}
+
+
+@router.post(
+    "/badges/sheet",
+    dependencies=[Depends(RateLimit("badge_sheet", limit=10, window=600))],
+)
+async def issue_badge_sheet(
+    body: BadgeSheetBody,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.REGISTER_WORKERS)),
+):
+    """A new badge for each person on the list, for the office printer on A4 («Т-8»).
+
+    The dossier's gates exactly -- `register_workers`, then `assert_can_manage`
+    for every id -- and failing closed: one id that is unknown, above the
+    actor or archived refuses the whole sheet and nothing is issued. The
+    answer is the only place the plain codes ever exist, so it is never cached.
+    """
+    sheet = await worker_badges.issue_sheet(db, current_user, body.worker_ids)
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "success", "data": sheet}
+
+
 @router.post(
     "/worker/{worker_id}/reopen-first-password",
     dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],

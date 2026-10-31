@@ -511,6 +511,38 @@ export const WorkerBadgeSchema = z.object({
 });
 export type WorkerBadge = z.infer<typeof WorkerBadgeSchema>;
 
+/**
+ * Whom «Бейджі на A4…» may pick («Т-8»): not archived, within the reader's
+ * rank ladder — the server's own answer, so the picker never offers a person
+ * the print would refuse. `has_badge` is whether one is in force; never a code.
+ */
+export const BadgeSheetPersonSchema = z.object({
+    id: z.number(),
+    full_name: z.string(),
+    post: z.string(),
+    post_label: z.string(),
+    has_badge: z.boolean(),
+});
+export type BadgeSheetPerson = z.infer<typeof BadgeSheetPersonSchema>;
+
+/**
+ * An issued A4 sheet: the ONLY place the plain codes ever exist. Held in the
+ * sheet view's own state and dropped when it closes — never a query key,
+ * storage or the address.
+ */
+export const BadgeSheetSchema = z.object({
+    sheet_no: z.number(),
+    items: z.array(
+        z.object({
+            worker_id: z.number(),
+            full_name: z.string(),
+            post_label: z.string(),
+            code: z.string(),
+        }),
+    ),
+});
+export type BadgeSheet = z.infer<typeof BadgeSheetSchema>;
+
 export const adminApi = {
     getStaff: async (): Promise<StaffMember[]> => {
         const res = await api.get<{ status: string; data: unknown }>('/api/v1/admin/leaderboard');
@@ -696,6 +728,27 @@ export const adminApi = {
             {},
         );
         return validate(WorkerBadgeSchema, res.data, 'admin/worker/badge POST');
+    },
+
+    /** The people «Бейджі на A4…» may pick («Т-8»). */
+    getBadgeSheetPeople: async (): Promise<BadgeSheetPerson[]> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/badges/sheet/people',
+        );
+        return validateList(BadgeSheetPersonSchema, res.data ?? [], 'admin/badges/sheet/people');
+    },
+
+    /**
+     * A new badge for each person, for the office printer («Т-8»). Every
+     * badge in force for them stops working at once; one id the server
+     * refuses refuses the whole sheet.
+     */
+    issueBadgeSheet: async (workerIds: number[]): Promise<BadgeSheet> => {
+        const res = await api.post<{ status: string; data: unknown }>(
+            '/api/v1/admin/badges/sheet',
+            { worker_ids: workerIds },
+        );
+        return validate(BadgeSheetSchema, res.data, 'admin/badges/sheet POST');
     },
 
     /** «Бейдж загублено»: the badge in force stops working, nothing is printed. */
