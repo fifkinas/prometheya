@@ -2981,12 +2981,20 @@ async def record_scan(
     # The unique index is the backstop for a race the row lock above did not
     # see (a pack whose stage cache disagrees with its events). A savepoint, so
     # the collision can still be answered with the time and the person.
+    # «СК-27» (finding 3): a `client_id` written by a concurrent send of the
+    # same beep is that beep's replay, answered as a later retry is -- not a 500.
     try:
         async with db.begin_nested():
             db.add(event)
             await db.flush()
     except IntegrityError as exc:
-        if _constraint_name(exc) != "uq_stage_events_unit_stage_pass":
+        name = _constraint_name(exc)
+        if name == "uq_stage_events_client_id":
+            replay = await _replayed(db, clock, scan=True)
+            if replay is not None:
+                return replay
+            raise
+        if name != "uq_stage_events_unit_stage_pass":
             raise
         raise await _duplicate_refusal(db, unit, target) from None
 

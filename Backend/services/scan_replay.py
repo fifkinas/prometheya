@@ -34,7 +34,7 @@ with no beat history is never silent. Only the server's own record decides
 alone let any client that knew a table had been silent backdate any number
 of scans into it. So the seated PC beat names the scans its outbox holds
 (`outbox_ids`, at most 500), and `record_contact` keeps each one in
-`station:declared:{code}` -- a hash `client_id` -> `"{device_id} {stamp}"`,
+`station:declared:{code}` -- a hash `client_id` -> `"{device_id} {tid} {stamp}"`,
 the key's TTL 72 h refreshed by every declaring beat, and a field older than
 72 h read as absent. A bench time is believed only for a `client_id` declared
 by a beat of that table at or after the end of the gap it falls in, by the
@@ -43,6 +43,21 @@ believed. A trusted write consumes its declaration (`consume_declaration`),
 so N declared ids buy at most N backdated scans. The tablet beat declares
 nothing. A `client_id` already written is the replay and never consults the
 declaration (`BenchClock.ignoring_declaration`).
+
+**The device the server knows** («СК-27», 31.10.2026, the review of
+`f1c3be57`). `device_id` is the page's own word, so any kiosk cookie on the
+LAN could declare ids for any table. The identity the page cannot forge is
+the kiosk cookie's `tid` (`core.security.kiosk_device_id`, minted by the
+server at the unlock; `legacy-<hash>` for a cookie older than the claim): the
+seated beat and both scan routes read it off the cookie. A declaration
+stores it beside `device_id`, and the beat notes the FIRST time each `tid`
+beat for the table in `station:seen:{code}` (`HSETNX`, never overwritten, the
+hash's TTL 72 h refreshed by every beat, at most `SEEN_MAX` devices). A bench
+time is believed only when the scan's `tid` is the declaring beat's AND that
+`tid` was first seen at this table EARLIER than the start of the gap -- the
+device was at the table before the silence began. A two-field declaration
+left from before this rule never matches. No cookie, no `tid`, no bench time:
+a stack with no kiosk password trusts no bench time at all.
 
 **The time.** The device's `scanned_at`, less the device's drift
 (`sent_at` - arrival, 0 without `sent_at`), is the bench time. Within
@@ -124,6 +139,10 @@ _DECLARED = "station:declared:{code}"
 # per table; past this the hash is somebody else's, and it starts over with
 # this beat's ids (an honest page declares its whole outbox again a minute later).
 DECLARED_MAX = 2000
+# «СК-27»: the kiosk cookies (`tid`) that beat for a table, `tid` -> the FIRST stamp.
+_SEEN = "station:seen:{code}"
+# A table sees a handful of devices; past this no new `tid` is recorded (fail closed).
+SEEN_MAX = 50
 _ATTEMPTS = "scan:chainwait:{client_id}"
 _ATTEMPTS_KEPT = "scan:chainwait:kept:{client_id}"
 # The attempt that puts the waiting on the «Відмови» shelf, once per beep.
@@ -170,13 +189,15 @@ async def record_contact(
     now: datetime | None = None,
     *,
     device_id: str | None = None,
+    tid: str | None = None,
     declared: Sequence[UUID] = (),
 ) -> None:
     """Note one beat from this table, and the gap since the previous one if it was long.
 
     `declared` is the PC page's `outbox_ids` («СК-20c»): each id is kept for
-    this table under `device_id` at this beat's time, in the same pipeline.
-    A beat without a `device_id` declares nothing.
+    this table under `device_id` and the kiosk cookie's `tid` at this beat's
+    time, in the same pipeline. A beat without both declares nothing. A beat
+    with a `tid` notes the first time that device beat here («СК-27», `_SEEN`).
 
     Never raises: a beat's answer comes first, and a lost note only means a
     later replay is stored at its arrival time -- the safe side.
@@ -189,7 +210,9 @@ async def record_contact(
     declared_key = _DECLARED.format(code=code)
     # Any: redis-py's `hset` mapping type is invariant in its key.
     ids: dict[Any, Any] = (
-        {str(client_id): f"{device_id} {stamp!r}" for client_id in declared} if device_id else {}
+        {str(client_id): f"{device_id} {tid} {stamp!r}" for client_id in declared}
+        if device_id and tid
+        else {}
     )
     try:
         raw = await redis_client.getset(last_key, repr(stamp))
@@ -211,8 +234,29 @@ async def record_contact(
             pipe.hset(declared_key, mapping=ids)
             pipe.expire(declared_key, GAP_KEEP_SECONDS)
             await pipe.execute()
+        if tid:
+            await _note_seen(code, tid, stamp)
     except Exception as exc:
         logger.warning("[СК-20] contact of table %s not recorded: %s", code, exc)
+
+
+async def _note_seen(code: str, tid: str, stamp: float) -> None:
+    """Keep the first beat of this device at this table («СК-27»); never overwrite it.
+
+    The last stamp would be the beat after the outage and defeat the rule, so
+    `HSETNX`. Past `SEEN_MAX` devices a new one is not recorded: its bench
+    times land at the arrival, the safe side.
+    """
+    seen_key = _SEEN.format(code=code)
+    pipe = redis_client.pipeline(transaction=False)
+    pipe.hexists(seen_key, tid)
+    pipe.hlen(seen_key)
+    known, size = await pipe.execute()
+    pipe = redis_client.pipeline(transaction=False)
+    if not known and int(size) < SEEN_MAX:
+        pipe.hsetnx(seen_key, tid, repr(stamp))
+    pipe.expire(seen_key, GAP_KEEP_SECONDS)
+    await pipe.execute()
 
 
 async def silence_at(
@@ -260,33 +304,46 @@ async def was_declared(
     client_id: UUID | None,
     device_id: str | None,
     *,
+    tid: str | None,
     since: float,
+    before: float,
     now: datetime,
 ) -> bool:
-    """Whether `device_id` declared `client_id` for this table at `since` or later («СК-20c»).
+    """Whether this device declared `client_id` for this table at `since` or later («СК-20c»).
 
     `since` is the end of the gap the bench time falls in: a declaration
     older than the beat that closed the silence says nothing about it. A
-    declaration older than 72 h is absent. Redis that cannot answer reads as
-    «no».
+    declaration older than 72 h is absent. «СК-27»: the declaration must also
+    carry the request's kiosk `tid` (None never matches), and that `tid` must
+    have been first seen at this table earlier than `before`, the start of
+    the gap. Redis that cannot answer reads as «no».
     """
-    if client_id is None or not device_id:
+    if client_id is None or not device_id or not tid:
         return False
+    code = _code(workplace_code)
     try:
-        raw = await redis.hget(_DECLARED.format(code=_code(workplace_code)), str(client_id))
+        raw = await redis.hget(_DECLARED.format(code=code), str(client_id))
+        seen_raw = await redis.hget(_SEEN.format(code=code), tid) if raw is not None else None
     except Exception as exc:
         logger.warning("[СК-20c] declaration of %s not read: %s", client_id, exc)
         return False
-    if raw is None:
+    if raw is None or seen_raw is None:
         return False
     text = raw.decode() if isinstance(raw, bytes) else str(raw)
-    owner, _, stamp_text = text.rpartition(" ")
+    parts = text.rsplit(" ", 2)
+    if len(parts) != 3:
+        # A two-field value from before «СК-27»: fail closed.
+        return False
+    owner, owner_tid, stamp_text = parts
     try:
         stamp = float(stamp_text)
+        first_seen = float(seen_raw.decode() if isinstance(seen_raw, bytes) else seen_raw)
     except ValueError:
         return False
     fresh = stamp >= now.timestamp() - GAP_KEEP_SECONDS
-    return owner == device_id and fresh and stamp >= since
+    return (
+        owner == device_id and owner_tid == tid and fresh and stamp >= since and first_seen < before
+    )
 
 
 async def consume_declaration(workplace_code: str, client_id: UUID | None) -> None:
@@ -468,11 +525,13 @@ async def read_clock(
     now: datetime | None = None,
     *,
     device_id: str | None = None,
+    tid: str | None = None,
 ) -> BenchClock | None:
     """`bench_clock` with the evidence read for this table at the bench time.
 
     The silence first, then -- inside one -- the declaration by `device_id`
-    at or after the end of that silence («СК-20c»).
+    and the kiosk cookie's `tid` at or after the end of that silence, from a
+    `tid` this table saw before it began («СК-20c», «СК-27»).
     """
     first = bench_clock(client_id, scanned_at, sent_at, now)
     if first is None:
@@ -482,7 +541,14 @@ async def read_clock(
         return first
     gap = await silence_at(redis_client, workplace_code, bench, first.arrived)
     declared = gap is not None and await was_declared(
-        redis_client, workplace_code, client_id, device_id, since=gap[1], now=first.arrived
+        redis_client,
+        workplace_code,
+        client_id,
+        device_id,
+        tid=tid,
+        since=gap[1],
+        before=gap[0],
+        now=first.arrived,
     )
     return bench_clock(
         client_id,
@@ -512,11 +578,14 @@ def _parse_uuid(raw: object) -> UUID | None:
         return None
 
 
-async def clock_of_body(body: dict[str, Any], now: datetime | None = None) -> BenchClock | None:
+async def clock_of_body(
+    body: dict[str, Any], now: datetime | None = None, *, tid: str | None = None
+) -> BenchClock | None:
     """The same clock read off a raw JSON body -- the refusal row's path («КЯ-2»).
 
     A malformed field reads as absent: the route's own schema has refused the
-    body already, and the refusal row must never raise.
+    body already, and the refusal row must never raise. `tid` is the
+    request's kiosk cookie («СК-27»), never a body field.
     """
     code = body.get("workplace_code")
     device = body.get("device_id")
@@ -527,6 +596,7 @@ async def clock_of_body(body: dict[str, Any], now: datetime | None = None) -> Be
         _parse_time(body.get("sent_at")),
         now,
         device_id=device if isinstance(device, str) else None,
+        tid=tid,
     )
 
 

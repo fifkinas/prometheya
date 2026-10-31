@@ -46,6 +46,8 @@ from core.security import (
     RequirePermission,
     RequireProgrammer,
     get_current_user,
+    kiosk_device_id,
+    kiosk_password_is_set,
     kiosk_token_is_valid,
 )
 from core.timeutils import today_kyiv
@@ -83,6 +85,19 @@ def station_gate(request: Request, kiosk_token: str | None = Cookie(None)) -> No
         status_code=401,
         detail=STATION_STALE_COOKIE_DETAIL if kiosk_token else STATION_LOCKED_DETAIL,
     )
+
+
+def bench_tid(kiosk_token: str | None) -> str | None:
+    """The kiosk cookie's `tid`: the device the server knows, for the bench time («СК-27»).
+
+    The page's `device_id` is its own word; this is minted by the server at
+    the unlock and cannot be forged. None without a cookie, for one that no
+    longer authorises, and on a stack with no kiosk password at all -- the
+    gate lets every device through there, so no bench time is believed.
+    """
+    if not kiosk_password_is_set() or not kiosk_token_is_valid(kiosk_token):
+        return None
+    return kiosk_device_id(kiosk_token)
 
 
 def _bind_lan(request: Request) -> None:
@@ -141,7 +156,15 @@ async def _refused(request: Request, status: int, detail: object) -> None:
         await scan_refusals.count(code, reason)
     route = scan_refusals.route_of(request.url.path)
     if route is not None:
-        await scan_refusals.keep(route, reason, detail, body, client_ip(request), status)
+        await scan_refusals.keep(
+            route,
+            reason,
+            detail,
+            body,
+            client_ip(request),
+            status,
+            tid=bench_tid(request.cookies.get("kiosk_token")),
+        )
 
 
 async def _kept_waiting(request: Request, waiting: scan_replay.ChainWaitError) -> None:
@@ -167,6 +190,7 @@ async def _kept_waiting(request: Request, waiting: scan_replay.ChainWaitError) -
         anonymous,
         client_ip(request),
         waiting.status_code,
+        tid=bench_tid(request.cookies.get("kiosk_token")),
     )
 
 
@@ -330,6 +354,7 @@ class BenchFields(BaseModel):
     ISO with an offset. A body with none of the three is today's path.
     `device_id` («СК-20c») is the id the page beats with: a backdated time is
     believed only for a scan that device declared, so a scan without it never is.
+    `tid` («СК-27») is never a body field: the route reads it off the kiosk cookie.
     """
 
     client_id: UUID | None = None
@@ -337,13 +362,16 @@ class BenchFields(BaseModel):
     sent_at: datetime | None = None
     device_id: str | None = Field(default=None, min_length=8, max_length=64)
 
-    async def clock(self, workplace_code: str) -> scan_replay.BenchClock | None:
+    async def clock(
+        self, workplace_code: str, tid: str | None = None
+    ) -> scan_replay.BenchClock | None:
         return await scan_replay.read_clock(
             workplace_code,
             self.client_id,
             self.scanned_at,
             self.sent_at,
             device_id=self.device_id,
+            tid=tid,
         )
 
 
@@ -608,9 +636,17 @@ class PcBeat(BaseModel):
 
 @router.post("/station/{code}/pc-beat", dependencies=[_station, _pc_beat_rate])
 async def pc_beat(
-    code: str, data: PcBeat, request: Request, db: AsyncSession = Depends(get_db)
+    code: str,
+    data: PcBeat,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
 ) -> dict:
-    """The PC page's heartbeat: its table on «Пристрої», and the move waiting for it."""
+    """The PC page's heartbeat: its table on «Пристрої», and the move waiting for it.
+
+    «СК-27»: the declaration is kept under the kiosk cookie's `tid` too, and
+    the beat notes the first time that device beat for this table.
+    """
     return _ok(
         await station_pages.beat(
             db,
@@ -621,6 +657,7 @@ async def pc_beat(
             outbox=data.outbox,
             clock_drift_seconds=data.clock_drift_seconds,
             declared=data.outbox_ids,
+            tid=bench_tid(kiosk_token),
         )
     )
 
@@ -741,20 +778,28 @@ async def finish_run(run_id: int, body: ReprintBody, db: AsyncSession = Depends(
 
 
 @router.post("/scan", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
-async def scan(body: ScanBody, db: AsyncSession = Depends(get_db)) -> dict:
+async def scan(
+    body: ScanBody,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
+) -> dict:
     return _ok(
         await production.record_scan(
             db,
             body.serial,
             body.workplace_code,
             body.source,
-            clock=await body.clock(body.workplace_code),
+            clock=await body.clock(body.workplace_code, bench_tid(kiosk_token)),
         )
     )
 
 
 @router.post("/test-result", dependencies=[_station, _refusals, _scan_rate, _scan_addr_rate])
-async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) -> dict:
+async def test_result(
+    body: TestResultBody,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
+) -> dict:
     return _ok(
         await production.record_test_result(
             db,
@@ -763,7 +808,7 @@ async def test_result(body: TestResultBody, db: AsyncSession = Depends(get_db)) 
             body.verdict,
             body.defect_reason,
             body.defect_stage,
-            clock=await body.clock(body.workplace_code),
+            clock=await body.clock(body.workplace_code, bench_tid(kiosk_token)),
         )
     )
 

@@ -385,6 +385,8 @@ async def keep(
     body: object,
     address: str | None = None,
     status: int | None = None,
+    *,
+    tid: str | None = None,
 ) -> None:
     """Write one refusal row. Never raises -- the station's answer comes first.
 
@@ -397,7 +399,8 @@ async def keep(
     kept at its bench time, with the holder at that time and its `client_id`,
     so a resend of the same beep is answered with this row and its `status`.
     A `rate` refusal keeps no `client_id`: the scan behind it was never looked
-    at, and its retry must be recorded, not refused again.
+    at, and its retry must be recorded, not refused again. `tid` is the
+    request's kiosk cookie («СК-27»), read by the bench clock as the scan's is.
     """
     if route not in ROUTES or reason not in REASONS or not isinstance(body, dict):
         return
@@ -406,7 +409,7 @@ async def keep(
     if reason == RATE and not await _first_rate_row(route, code or f"ip:{address}"):
         return
     serial, scanned_text = _scanned(route, body)
-    clock = await clock_of_body(body) if route != ROUTE_BADGE else None
+    clock = await clock_of_body(body, tid=tid) if route != ROUTE_BADGE else None
     source = None
     if route == ROUTE_SCAN:
         raw_source = body.get("source")

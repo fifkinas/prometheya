@@ -143,6 +143,7 @@ async def beat(
     outbox: int = 0,
     clock_drift_seconds: int = 0,
     declared: Sequence[UUID] = (),
+    tid: str | None = None,
 ) -> dict:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
 
@@ -151,7 +152,8 @@ async def beat(
     never the beat. `outbox` and `clock_drift_seconds` («СК-20») are the
     scans the page still holds and how far its clock is from the server's,
     kept on the line for «Пристрої». `declared` is the page's `outbox_ids`
-    («СК-20c»): the scans it holds, kept for this table under its device id.
+    («СК-20c»): the scans it holds, kept for this table under its device id
+    and `tid`, the kiosk cookie's identity («СК-27»; None declares nothing).
     """
     wanted = (code or "").strip().lower()
     table = (
@@ -168,7 +170,7 @@ async def beat(
     )
     await station_touches.add_touches(table.code, touches)
     # The server's record of contact with this table («СК-20», the evidence).
-    await scan_replay.record_contact(table.code, device_id=device_id, declared=declared)
+    await scan_replay.record_contact(table.code, device_id=device_id, tid=tid, declared=declared)
     return result
 
 

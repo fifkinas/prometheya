@@ -29,7 +29,7 @@ from sqlalchemy import text as sa_text
 
 import services.production_service as production
 from core.redis_client import redis_client
-from core.security import create_kiosk_token
+from core.security import create_access_token, kiosk_password_fingerprint
 from core.serials import mint_serial
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
@@ -50,6 +50,8 @@ API = "/api/v1/production"
 KIOSK_PASSWORD = "оголошена-черга"
 DEVICE = "page-declared-01"
 OTHER_DEVICE = "page-declared-02"
+# The page's kiosk cookie's `tid`, the device the server knows («СК-27»).
+TID = "declared-tid-01"
 TABLET = "a1b2c3d4e5f60719"
 
 
@@ -91,6 +93,7 @@ async def clean_counts():
             "station:lastbeat:d_*",
             "station:gaps:d_*",
             "station:declared:d_*",
+            "station:seen:d_*",
             "scan:chainwait:*",
         ):
             async for key in redis_client.scan_iter(prefix):
@@ -101,8 +104,13 @@ async def clean_counts():
     await wipe()
 
 
-def station() -> dict:
-    return {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+def station(tid: str = TID) -> dict:
+    """The page's kiosk cookie, one `tid` for the whole test («СК-27»)."""
+    token = create_access_token(
+        {"sub": "kiosk", "typ": "kiosk", "tid": tid, "kiosk_ver": kiosk_password_fingerprint()},
+        expires_delta=timedelta(hours=1),
+    )
+    return {"Cookie": f"kiosk_token={token}"}
 
 
 async def make_workplace(db, kind: str = "welding") -> Workplace:
@@ -171,14 +179,20 @@ async def outage(
     device: str = DEVICE,
     closed: bool = True,
 ) -> None:
-    """A beat `hours` ago, silence, and -- when `closed` -- the beat that declares the queue."""
+    """Two beats `hours` ago, silence, and -- when `closed` -- the beat that declares the queue.
+
+    The page's `tid` beat for the table before the silence began («СК-27»).
+    """
     now = now_kyiv()
-    await scan_replay.record_contact(table.code, now - timedelta(hours=hours))
+    start = now - timedelta(hours=hours)
+    await scan_replay.record_contact(table.code, start - timedelta(minutes=1), tid=TID)
+    await scan_replay.record_contact(table.code, start, tid=TID)
     if closed:
         await scan_replay.record_contact(
             table.code,
             now - timedelta(seconds=30),
             device_id=device,
+            tid=TID,
             declared=[uuid.UUID(beep["client_id"]) for beep in declares],
         )
 
@@ -279,6 +293,7 @@ async def test_a_declaration_without_a_closed_gap_buys_nothing(client, db):
         table.code,
         now_kyiv() - timedelta(hours=3),
         device_id=DEVICE,
+        tid=TID,
         declared=[uuid.UUID(beep["client_id"])],
     )
     before = now_kyiv()
@@ -301,9 +316,12 @@ async def test_a_declaration_made_before_the_silence_closed_buys_nothing(client,
         table.code,
         now - timedelta(hours=3),
         device_id=DEVICE,
+        tid=TID,
         declared=[uuid.UUID(beep["client_id"])],
     )
-    await scan_replay.record_contact(table.code, now - timedelta(seconds=30), device_id=DEVICE)
+    await scan_replay.record_contact(
+        table.code, now - timedelta(seconds=30), device_id=DEVICE, tid=TID
+    )
 
     resp = await scan(client, unit, table, beep)
 
@@ -386,7 +404,8 @@ async def test_the_pc_beat_declares_its_outbox_for_72_hours(client, db):
     key = f"station:declared:{table.code}"
     stored = await redis_client.hgetall(key)
     assert set(stored) == set(held)
-    assert all(value.startswith(f"{DEVICE} ") for value in stored.values())
+    # «СК-27»: three fields -- the page's id, the cookie's `tid`, the stamp.
+    assert all(value.startswith(f"{DEVICE} {TID} ") for value in stored.values())
     ttl = await redis_client.ttl(key)
     assert 72 * 3600 - 10 <= ttl <= 72 * 3600
 

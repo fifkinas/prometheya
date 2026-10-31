@@ -29,7 +29,7 @@ from sqlalchemy import text as sa_text
 import core.ratelimit as ratelimit_module
 import services.production_service as production
 from core.redis_client import redis_client
-from core.security import create_kiosk_token
+from core.security import create_access_token, kiosk_password_fingerprint
 from core.serials import mint_serial
 from core.timeutils import now_kyiv, to_kyiv
 from database.models import (
@@ -50,6 +50,8 @@ API = "/api/v1/production"
 KIOSK_PASSWORD = "черга-на-пристрої"
 # The PC page's id, the one it beats with and sends with every scan («СК-20c»).
 DEVICE = "page-sk20c-0001"
+# The page's kiosk cookie's `tid`, the device the server knows («СК-27»).
+TID = "replay-tid-0001"
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +77,7 @@ async def clean_counts():
             "station:lastbeat:r_*",
             "station:gaps:r_*",
             "station:declared:r_*",
+            "station:seen:r_*",
             "scan:chainwait:*",
         ):
             async for key in redis_client.scan_iter(prefix):
@@ -85,8 +88,13 @@ async def clean_counts():
     await wipe()
 
 
-def station() -> dict:
-    return {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+def station(tid: str = TID) -> dict:
+    """The page's kiosk cookie, one `tid` for the whole test («СК-27»)."""
+    token = create_access_token(
+        {"sub": "kiosk", "typ": "kiosk", "tid": tid, "kiosk_ver": kiosk_password_fingerprint()},
+        expires_delta=timedelta(hours=1),
+    )
+    return {"Cookie": f"kiosk_token={token}"}
 
 
 async def make_workplace(db, kind: str) -> Workplace:
@@ -182,15 +190,19 @@ async def out_of_contact(
 
     The closing beat stands for the page beat the station sends, and has
     answered, before it flushes, and it declares the beeps in `declares`
-    («СК-20c»); `until=None` leaves the gap open -- no evidence.
+    («СК-20c»); `until=None` leaves the gap open -- no evidence. The page
+    beat a minute before the silence too, so the table saw its `tid` before
+    the gap began («СК-27»).
     """
     now = now_kyiv()
-    await scan_replay.record_contact(table.code, now - since)
+    await scan_replay.record_contact(table.code, now - since - timedelta(minutes=1), tid=TID)
+    await scan_replay.record_contact(table.code, now - since, tid=TID)
     if until is not None:
         await scan_replay.record_contact(
             table.code,
             now - until,
             device_id=device,
+            tid=TID,
             declared=[uuid.UUID(held["client_id"]) for held in declares],
         )
 
