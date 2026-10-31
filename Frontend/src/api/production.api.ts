@@ -406,6 +406,12 @@ export interface PcBeatBody {
     outbox?: number;
     /** «СК-20»: the page's clock minus the server's, from the latest scan answer. */
     clock_drift_seconds?: number;
+    /**
+     * «СК-20», P-32 amendment 4: the held scans' `client_id`s in FIFO order,
+     * only while the outbox holds any. The server binds a backdated bench
+     * time to the ids declared at the beat that closed the device's silence.
+     */
+    outbox_ids?: string[];
 }
 
 /**

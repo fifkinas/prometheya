@@ -18,6 +18,7 @@ vi.mock('@/api/production.api', () => ({
         ackTabletCommand: vi.fn(),
         pcBeat: vi.fn(),
         pcBeatUnseated: vi.fn(),
+        scan: vi.fn(),
     },
 }));
 
@@ -198,6 +199,7 @@ describe('useStationBeat and the scan outbox («СК-20»)', () => {
             touches: 0,
             outbox: 2,
             clock_drift_seconds: 0,
+            outbox_ids: ['id-0000000017', 'id-0000000025'],
         });
 
         await act(async () => {
@@ -205,6 +207,27 @@ describe('useStationBeat and the scan outbox («СК-20»)', () => {
         });
         // The flush beat before it sent anything.
         expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
+    });
+
+    it('lists the held scans by id, oldest first, and leaves the field out once nothing is held', async () => {
+        const store = (idb as unknown as { _store: Map<string, unknown> })._store;
+        store.set(OUTBOX_KEY, [held('0000000033'), held('0000000017')]);
+        await loadOutbox();
+        setUserAgent(DESKTOP_UA);
+        renderBeat('pc');
+        await settle();
+        const first = vi.mocked(productionApi.pcBeat).mock.lastCall?.[1];
+        expect(first?.outbox_ids).toEqual(['id-0000000033', 'id-0000000017']);
+
+        // The server takes both: the outbox is empty, and so is the beat.
+        vi.mocked(productionApi.scan).mockResolvedValue({} as never);
+        await act(async () => {
+            await flushOutbox();
+        });
+        await settle(PC_BEAT_MS);
+        const last = vi.mocked(productionApi.pcBeat).mock.lastCall?.[1];
+        expect(last?.outbox).toBe(0);
+        expect(last).not.toHaveProperty('outbox_ids');
     });
 });
 

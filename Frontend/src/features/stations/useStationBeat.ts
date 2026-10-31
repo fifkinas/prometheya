@@ -1,9 +1,15 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-import { productionApi } from '@/api/production.api';
+import { productionApi, type PcBeatBody } from '@/api/production.api';
 
-import { clockDriftSeconds, noteBeatAnswered, outboxState, setOutboxBeat } from './scanOutbox';
+import {
+    clockDriftSeconds,
+    noteBeatAnswered,
+    OUTBOX_CAP,
+    outboxState,
+    setOutboxBeat,
+} from './scanOutbox';
 import { writeHomedCode } from './stationHoming';
 import { startTouchCounter, takeTouches } from './touchCounter';
 import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
@@ -87,6 +93,20 @@ export function useStationBeat(
         // waits for that one rather than sending a second.
         let inFlight: Promise<boolean> | null = null;
 
+        // «СК-20»: the count, the drift and — while anything is held — the
+        // held scans' ids in FIFO order (P-32 amendment 4; at most the cap).
+        const seatedBeat = (body: PcBeatBody): PcBeatBody => {
+            const rows = outboxState().rows;
+            return {
+                ...body,
+                outbox: rows.length,
+                clock_drift_seconds: clockDriftSeconds(),
+                ...(rows.length > 0
+                    ? { outbox_ids: rows.slice(0, OUTBOX_CAP).map((row) => row.client_id) }
+                    : {}),
+            };
+        };
+
         const run = async (): Promise<boolean> => {
             try {
                 // «Т-6a»: the clicks since the last beat; a lost beat loses them.
@@ -96,11 +116,7 @@ export function useStationBeat(
                 const answer =
                     code === null
                         ? await productionApi.pcBeatUnseated(body)
-                        : await productionApi.pcBeat(code, {
-                              ...body,
-                              outbox: outboxState().rows.length,
-                              clock_drift_seconds: clockDriftSeconds(),
-                          });
+                        : await productionApi.pcBeat(code, seatedBeat(body));
                 if (code !== null) noteBeatAnswered();
                 const target = answer.command?.move_to;
                 if (!stopped && target && target !== code) {
