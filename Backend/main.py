@@ -1210,6 +1210,7 @@ async def floor_quiet(db: AsyncSession = Depends(get_db)) -> dict[str, object]:
     loopback, before the swap, and fails open on any answer but `quiet`
     (`.github/workflows/deploy.yml`, `docs/monitoring.md`). The body is
     `{"quiet": true|false}` and nothing else; the detail goes to the log.
+    The port is published as `127.0.0.1:8000:8000` (`docker-compose.yml`) and
     nginx answers 404 for this path, so it is reachable only on the host.
 
     Deliberately NO loopback check on `request.client.host`: the backend runs

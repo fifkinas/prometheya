@@ -21,11 +21,14 @@ the tablet's, once a minute -- are the server's record of contact per table:
 `record_contact` keeps the last beat (`station:lastbeat:{code}`) and, when a
 beat arrives more than `CONTACT_GAP_SECONDS` after the previous one, the gap
 between them (`station:gaps:{code}`, a sorted set scored by the gap's start,
-kept 72 h). `device_was_silent_at` is true inside a recorded gap, or between
-the last beat plus `CONTACT_GAP_SECONDS` and now (a gap still open: the
-device is only now back, and its first request may be the flush itself); a
-table with no beat history is never silent. Only the server's own record
-decides -- never `sent_at` or any other time in the body.
+kept 72 h). `device_was_silent_at` is true only inside a recorded, closed
+gap -- a beat before the moment and a beat after it (the session's ruling of
+31.10.2026). A table whose page merely stopped beating is not evidence: a gap
+still open reads as «no», so the station beats first (its page beat) and
+flushes its outbox only after that beat is answered -- the gap is closed on
+record before the replays arrive. The WS `subscribed` message records nothing. A table
+with no beat history is never silent. Only the server's own record decides
+-- never `sent_at` or any other time in the body.
 
 **The time.** The device's `scanned_at`, less the device's drift
 (`sent_at` - arrival, 0 without `sent_at`), is the bench time. Within
@@ -59,6 +62,13 @@ of a scan whose bench time is older than `CHAIN_WAIT_AFTER`, younger than
 `scan:chainwait:{id}`) and keeps nothing: the device retries every minute.
 Without the evidence, older than a day, or fresh, it is kept and answered as
 today -- a made-up old time buys no silence.
+
+**The waiting on record** (the session's ruling of 31.10.2026). The fifth
+«retry» of one beep keeps ONE refusal row (`CHAIN_WAIT_KEPT`, class `stage`)
+on the «Відмови» shelf, so a pack whose previous stage never arrives is
+visible to the office; the answer stays the 409 above. Once per `client_id`
+(`scan:chainwait:kept:{id}`, the attempts' TTL), and the row carries no
+`client_id`: the beep's later retries still wait or land, never replay it.
 """
 
 from __future__ import annotations
@@ -93,6 +103,10 @@ CHAIN_ATTEMPTS_TTL_SECONDS = 25 * 3600
 _LAST_BEAT = "station:lastbeat:{code}"
 _GAPS = "station:gaps:{code}"
 _ATTEMPTS = "scan:chainwait:{client_id}"
+_ATTEMPTS_KEPT = "scan:chainwait:kept:{client_id}"
+# The attempt that puts the waiting on the «Відмови» shelf, once per beep.
+CHAIN_WAIT_KEEP_AT = 5
+CHAIN_WAIT_KEPT = f"чекає на попередній етап: {CHAIN_WAIT_KEEP_AT} спроб"
 
 CHAIN_WAIT = (
     "Попередній етап цього виробу ще не надійшов на сервер — скан чекає на пристрої "
@@ -159,20 +173,17 @@ async def device_was_silent_at(
 ) -> bool:
     """Whether the server heard nothing from this table at `at` (see the module docstring).
 
-    Inside a recorded gap, or after the last beat plus the gap and no later
-    than `now` (the server's clock, never the device's). Redis that cannot
-    answer reads as «no»: without the evidence a device's time is not believed.
+    Only inside a recorded, closed gap -- a beat before `at` and a beat after
+    it -- and never later than `now` (the server's clock, never the device's).
+    The time since the last beat is not a gap: the page may simply have
+    stopped. Redis that cannot answer reads as «no»: without the evidence a
+    device's time is not believed.
     """
     code = _code(workplace_code)
     moment = at.timestamp()
     if moment > (now or now_kyiv()).timestamp():
         return False
     try:
-        raw_last = await redis.get(_LAST_BEAT.format(code=code))
-        if raw_last is None:
-            return False
-        if moment > float(raw_last) + CONTACT_GAP_SECONDS:
-            return True
         nearest = await redis.zrevrangebyscore(
             _GAPS.format(code=code), moment, "-inf", start=0, num=1
         )
@@ -203,6 +214,30 @@ async def count_chain_wait(client_id: UUID | None) -> int | None:
         logger.warning("[СК-20] chain wait of %s not counted: %s", client_id, exc)
         return None
     return int(attempts)
+
+
+async def chain_wait_row_due(body: object, attempts: int | None) -> bool:
+    """True once per beep, at its `CHAIN_WAIT_KEEP_AT`-th wait or later (see the docstring).
+
+    Redis that cannot answer keeps no row: a row per retry is what the mark
+    exists to prevent, and the waiting is still answered.
+    """
+    if attempts is None or attempts < CHAIN_WAIT_KEEP_AT or not isinstance(body, dict):
+        return False
+    client_id = _parse_uuid(body.get("client_id"))
+    if client_id is None:
+        return False
+    try:
+        marked = await redis_client.set(
+            _ATTEMPTS_KEPT.format(client_id=client_id),
+            "1",
+            nx=True,
+            ex=CHAIN_ATTEMPTS_TTL_SECONDS,
+        )
+    except Exception as exc:
+        logger.warning("[СК-20] chain wait of %s not marked: %s", client_id, exc)
+        return False
+    return bool(marked)
 
 
 # --- The clock of one request ------------------------------------------------

@@ -141,6 +141,32 @@ async def _refused(request: Request, status: int, detail: object) -> None:
         await scan_refusals.keep(route, reason, detail, body, client_ip(request), status)
 
 
+async def _kept_waiting(request: Request, waiting: scan_replay.ChainWaitError) -> None:
+    """The fifth «retry» of one beep, kept once as a refusal row («СК-20», 31.10.2026).
+
+    Without the body's `client_id`: the row is the office's record of the
+    waiting, and the beep's next retry must still wait or land, not replay it.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        return
+    if not await scan_replay.chain_wait_row_due(body, waiting.extra.get("attempts")):
+        return
+    route = scan_refusals.route_of(request.url.path)
+    if route is None:
+        return
+    anonymous = {key: value for key, value in body.items() if key != "client_id"}
+    await scan_refusals.keep(
+        route,
+        scan_refusals.STAGE,
+        scan_replay.CHAIN_WAIT_KEPT,
+        anonymous,
+        client_ip(request),
+        waiting.status_code,
+    )
+
+
 async def count_refusals(request: Request) -> AsyncIterator[None]:
     """Count every refusal of a station door for its table («СК-2», 05.10.2026).
 
@@ -154,9 +180,13 @@ async def count_refusals(request: Request) -> AsyncIterator[None]:
     except HTTPException as exc:
         await _refused(request, exc.status_code, exc.detail)
         raise
-    except (scan_replay.ChainWaitError, scan_replay.ReplayedRefusalError):
-        # «СК-20»: a queued scan told to retry is no refusal yet, and a replayed
-        # one was counted and kept the first time it was refused.
+    except scan_replay.ChainWaitError as waiting:
+        # «СК-20»: a queued scan told to retry is no refusal yet -- until its
+        # fifth wait, which is kept once on the shelf.
+        await _kept_waiting(request, waiting)
+        raise
+    except scan_replay.ReplayedRefusalError:
+        # A replayed refusal was counted and kept the first time it was refused.
         raise
     except DomainError as exc:
         await _refused(request, exc.status_code, exc.detail)

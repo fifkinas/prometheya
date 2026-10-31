@@ -167,8 +167,14 @@ async def scan(client, unit, table, **fields):
     )
 
 
-async def out_of_contact(table, *, since: timedelta, until: timedelta | None = None) -> None:
-    """The evidence of a queue: a beat `since` ago, then silence -- to `until` ago, or still."""
+async def out_of_contact(
+    table, *, since: timedelta, until: timedelta | None = timedelta(seconds=30)
+) -> None:
+    """The evidence of a queue: a beat `since` ago, silence, and a beat `until` ago.
+
+    The closing beat stands for the page beat the station sends, and has
+    answered, before it flushes; `until=None` leaves the gap open -- no evidence.
+    """
     now = now_kyiv()
     await scan_replay.record_contact(table.code, now - since)
     if until is not None:
@@ -251,7 +257,7 @@ def test_the_chain_wait_is_between_ten_minutes_and_a_day_and_needs_the_silence()
     assert not waits(timedelta(hours=2), silent=False)
 
 
-async def test_the_evidence_is_a_recorded_gap_or_one_still_open():
+async def test_the_evidence_is_a_recorded_closed_gap_only():
     code = f"r_{uuid.uuid4().hex[:10]}"
     now = now_kyiv()
 
@@ -274,9 +280,13 @@ async def test_the_evidence_is_a_recorded_gap_or_one_still_open():
 
     quiet = f"r_{uuid.uuid4().hex[:10]}"
     await scan_replay.record_contact(quiet, now - timedelta(minutes=10))
-    # Quiet since a beat ten minutes ago: a gap still open, up to now.
-    assert await scan_replay.device_was_silent_at(redis_client, quiet, at(minutes=5), now)
+    # Quiet since a beat ten minutes ago: a page that merely stopped is no evidence.
+    assert not await scan_replay.device_was_silent_at(redis_client, quiet, at(minutes=5), now)
     assert not await scan_replay.device_was_silent_at(redis_client, quiet, at(minutes=9), now)
+    # The beat after it closes the gap, and only then the minutes between are silent.
+    await scan_replay.record_contact(quiet, now - timedelta(seconds=30))
+    assert await scan_replay.device_was_silent_at(redis_client, quiet, at(minutes=5), now)
+    assert not await scan_replay.device_was_silent_at(redis_client, quiet, at(seconds=10), now)
     assert not await scan_replay.device_was_silent_at(redis_client, quiet, at(seconds=-90), now)
 
 
@@ -438,7 +448,21 @@ async def test_a_device_with_no_beat_history_gets_the_arrival_time(client, db):
     assert event.scanned_at >= before - timedelta(seconds=1)
 
 
-async def test_a_bench_time_in_a_gap_still_open_is_stored(client, db):
+async def test_a_bench_time_since_the_last_beat_with_no_beat_after_is_corrected(client, db):
+    table = await make_workplace(db, "welding")
+    unit = await make_unit(db, stage="assembled")
+    await db.commit()
+    await out_of_contact(table, since=timedelta(hours=1), until=None)
+    before = now_kyiv()
+
+    resp = await scan(client, unit, table, client_id=str(uuid.uuid4()), scanned_at=ago(minutes=40))
+
+    assert resp.json()["data"]["time_corrected"] is True
+    [event] = await events_of(db, unit)
+    assert event.scanned_at >= before - timedelta(seconds=1)
+
+
+async def test_a_bench_time_in_a_closed_gap_is_stored(client, db):
     table = await make_workplace(db, "welding")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
@@ -572,6 +596,62 @@ async def test_a_queued_chain_refusal_with_the_evidence_waits_and_counts_attempt
     assert await refusals_at(db, table) == []
     assert await events_of(db, unit) == []
     assert (await scan_refusals.read([table.code]))[table.code]["total"] == 0
+
+
+async def test_the_fifth_wait_keeps_one_refusal_row_and_a_sixth_adds_none(client, db):
+    table = await make_workplace(db, "soldering")
+    unit = await make_unit(db, stage="assembled")
+    await db.commit()
+    await out_of_contact(table, since=timedelta(hours=3))
+    beep = {"client_id": str(uuid.uuid4()), "scanned_at": ago(hours=2)}
+
+    for attempt in range(1, scan_replay.CHAIN_WAIT_KEEP_AT):
+        resp = await scan(client, unit, table, **beep)
+        assert resp.status_code == 409 and resp.json()["attempts"] == attempt
+    assert await refusals_at(db, table) == []
+
+    fifth = await scan(client, unit, table, **beep)
+    sixth = await scan(client, unit, table, **beep)
+
+    # The answer is the wait as before; the shelf has the waiting once.
+    for resp, attempts in ((fifth, 5), (sixth, 6)):
+        assert resp.status_code == 409
+        assert resp.json() == {
+            "detail": scan_replay.CHAIN_WAIT,
+            "code": "chain_wait",
+            "retry_after": scan_replay.CHAIN_RETRY_SECONDS,
+            "attempts": attempts,
+        }
+    [row] = await refusals_at(db, table)
+    assert row.detail == "чекає на попередній етап: 5 спроб"
+    assert row.reason == "stage" and row.route == "scan" and row.http_status == 409
+    assert row.serial == unit.serial and row.workplace_id == table.id
+    # No `client_id`: the beep's retries are not answered with this row.
+    assert row.client_id is None
+    assert await events_of(db, unit) == []
+
+
+async def test_an_accepted_replay_after_the_waits_keeps_the_waiting_row(client, db):
+    weld = await make_workplace(db, "welding")
+    solder = await make_workplace(db, "soldering")
+    unit = await make_unit(db, stage="assembled")
+    await db.commit()
+    await out_of_contact(weld, since=timedelta(hours=3))
+    await out_of_contact(solder, since=timedelta(hours=3))
+    solder_beep = {"client_id": str(uuid.uuid4()), "scanned_at": ago(minutes=50)}
+
+    for _ in range(scan_replay.CHAIN_WAIT_KEEP_AT):
+        held = await scan(client, unit, solder, **solder_beep)
+        assert held.status_code == 409 and held.json()["code"] == "chain_wait"
+    welded = await scan(client, unit, weld, client_id=str(uuid.uuid4()), scanned_at=ago(hours=1))
+    landed = await scan(client, unit, solder, **solder_beep)
+
+    assert welded.status_code == 200 and landed.status_code == 200
+    assert landed.json()["data"]["replayed"] is False
+    assert [e.stage for e in await events_of(db, unit)] == ["welded", "soldered"]
+    # History is never deleted: the waiting stays on the shelf.
+    [row] = await refusals_at(db, solder)
+    assert row.detail == scan_replay.CHAIN_WAIT_KEPT
 
 
 async def test_a_queued_chain_refusal_without_the_evidence_is_kept(client, db):
