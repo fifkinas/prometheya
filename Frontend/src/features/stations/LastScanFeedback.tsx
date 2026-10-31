@@ -51,6 +51,7 @@ export type StationFeedback =
           at: number;
           changedFrom?: string | null | undefined;
           firstOfRun?: boolean | undefined;
+          delivered?: { sentAt: number } | undefined;
       }
     | { kind: 'refusal'; serial: string; message: string; at: number }
     /**
@@ -319,8 +320,10 @@ const STRIP_SUCCESS = `${STRIP} bg-success/10 text-success`;
 /** An answer that recorded something: the tile draws it. */
 function recorded(
     feedback: StationFeedback,
-): feedback is Extract<StationFeedback, { kind: 'result' | 'defect' }> {
-    return feedback.kind === 'result' || feedback.kind === 'defect';
+): feedback is Extract<StationFeedback, { kind: 'result' | 'unattributed' | 'defect' }> {
+    return (
+        feedback.kind === 'result' || feedback.kind === 'unattributed' || feedback.kind === 'defect'
+    );
 }
 
 export default function LastScanFeedback({
