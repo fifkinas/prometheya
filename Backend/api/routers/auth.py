@@ -72,6 +72,7 @@ from services import (
     notification_prefs,
     payments,
     production_service,
+    productivity,
     self_attendance,
     self_production,
     self_profile,
@@ -1283,6 +1284,27 @@ async def my_production(
     data = await self_production.own_production(
         db, current_user, day or today_kyiv(), at_table=is_table_session(request)
     )
+    return {"status": "success", "data": data}
+
+
+@router.get(
+    "/profile/production/days",
+    dependencies=[Depends(RateLimit("my_production", limit=240, window=600))],
+)
+async def my_scan_days(
+    first: date | None = Query(None, alias="from"),
+    last: date | None = Query(None, alias="to"),
+    current_user: Worker = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Your own days with scans in a range («КЯ-15»): where «Мій день»'s ‹ and › go.
+
+    Self-scoped like `/profile/production` -- no worker id in the signature.
+    Absent bounds are the 92 days ending today.
+    """
+    end = last or today_kyiv()
+    start, end = productivity.bounded(first or end - timedelta(days=91), end)
+    data = await self_production.own_scan_days(db, current_user, start, end)
     return {"status": "success", "data": data}
 
 

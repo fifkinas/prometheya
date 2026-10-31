@@ -323,9 +323,36 @@ async def get_reconcile_exit(db: AsyncSession = Depends(get_db)) -> dict[str, An
 
 @router.get("/worker/{worker_id}", dependencies=[_logs])
 async def get_worker_day(
-    worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)
+    worker_id: int,
+    day: date | None = _day,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
-    data = await production_reads.worker_day(db, worker_id, day or today_kyiv())
+    """One person's day: the scans and, since «КЯ-15», what the day's strip is drawn against.
+
+    A hidden person is answered as a missing card below the stealth gate.
+    """
+    data = await production_reads.worker_day(db, worker_id, day or today_kyiv(), user)
+    if data is None:
+        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    return {"status": "success", "data": data}
+
+
+@router.get("/worker/{worker_id}/days", dependencies=[_logs])
+async def get_worker_scan_days(
+    worker_id: int,
+    first: date | None = Query(None, alias="from"),
+    last: date | None = Query(None, alias="to"),
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The days with scans in a range («КЯ-15»): where the day picker's ‹ and › go.
+
+    The day read's gate and mask; absent bounds are the 92 days ending today.
+    """
+    end = last or today_kyiv()
+    start, end = productivity.bounded(first or end - timedelta(days=91), end)
+    data = await production_reads.worker_scan_days(db, worker_id, start, end, user)
     if data is None:
         raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
     return {"status": "success", "data": data}

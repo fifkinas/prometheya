@@ -92,6 +92,8 @@ export const authKeys = {
      * one is management's door and carries the whole plant's rights with it.
      */
     myProduction: (day: string) => ['auth', 'my-production', day] as const,
+    /** «КЯ-15»: the caller's own days with scans in a range — «Мій день»'s ‹ and ›. */
+    myScanDays: (from: string, to: string) => ['auth', 'my-scan-days', from, to] as const,
     /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
     myRequests: () => ['auth', 'my-requests'] as const,
     /** Whether the caller has a table PIN, and since when (GET /auth/station-pin). */
@@ -550,6 +552,9 @@ export const productionKeys = {
     reconcileExit: () => ['production', 'reconcile-exit'] as const,
     workerScans: (workerId: number, date: string) =>
         ['production', 'worker-scans', workerId, date] as const,
+    /** «КЯ-15»: the days with scans in a range — the day strip's ‹ and ›. */
+    workerScanDays: (workerId: number, from: string, to: string) =>
+        ['production', 'worker-scan-days', workerId, from, to] as const,
     /** The foreman's raw work_logs lines for one person and day — «Звірка»'s drilldown. */
     foremanLines: (workerId: number, date: string) =>
         ['production', 'foreman-lines', workerId, date] as const,

@@ -28,7 +28,7 @@ import DossierViewAs from '@/features/control-panel/sections/dossier/DossierView
 import DossierVisibility from '@/features/control-panel/sections/dossier/DossierVisibility';
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
-import PersonScans from '@/features/control-panel/sections/people/PersonScans';
+import PersonDayTimeline from '@/features/control-panel/sections/people/PersonDayTimeline';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { EMPLOYMENT_OPTIONS, type EmploymentKind } from '@/lib/employment';
 import { digitsOnly } from '@/lib/validators';
@@ -354,7 +354,7 @@ export default function WorkerDossierModal({
 
             {canViewProduction && (
                 <TabPanel id="scans" active={activeTab}>
-                    <PersonScans workerId={d.worker.id} attDate={attDate} />
+                    <PersonDayTimeline workerId={d.worker.id} attDate={attDate} />
                 </TabPanel>
             )}
 

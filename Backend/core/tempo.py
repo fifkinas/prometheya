@@ -310,3 +310,20 @@ def batch_sizes(events: list[TempoEvent]) -> list[int]:
     """The day's piles of two or more in time order, a run's first included: «пачками по 7, 5»."""
     piles = [(batch[0].scanned_at, len(batch)) for run in runs(events) for batch in batches(run)]
     return [size for _, size in sorted(piles, key=lambda pile: pile[0]) if size > 1]
+
+
+def batch_heads(events: list[TempoEvent]) -> dict[int, int]:
+    """Every event of a pile of two or more, by `key`, mapped to the key of the pile's first.
+
+    «КЯ-15»: the day's timeline draws a pile as one bracket, a run's first
+    pile included — which `Mark.batch_size` does not carry, because that pile
+    is untimed. The same `runs` and `batches` cut it, so the drawing and the
+    tempo never disagree about where a pile begins.
+    """
+    out: dict[int, int] = {}
+    for run in runs(events):
+        for batch in batches(run):
+            if len(batch) > 1:
+                for event in batch:
+                    out[event.key] = batch[0].key
+    return out

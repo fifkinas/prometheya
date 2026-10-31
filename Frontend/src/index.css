@@ -538,3 +538,15 @@
 [data-flash="true"] {
   animation: row-flash 0.6s ease-out;
 }
+
+/* «КЯ-15»: a person's day strip fades in when the day changes, 200 ms and
+   nothing else. Opacity from 0.35, not 0: the card around it is painted
+   already, and a fully transparent first frame would read as a blink. The
+   component leaves the class off under reduced motion as well. */
+@keyframes day-fade {
+  0% { opacity: 0.35; }
+  100% { opacity: 1; }
+}
+.animate-day-fade {
+  animation: day-fade 0.2s ease-out;
+}

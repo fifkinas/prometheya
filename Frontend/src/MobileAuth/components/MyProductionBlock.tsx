@@ -1,3 +1,4 @@
+import { MyDayTimeline } from './MyDayTimeline';
 import { NormClockLines } from './NormClockLines';
 import { useQuery } from '@tanstack/react-query';
 
@@ -171,6 +172,12 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
             )}
 
             <CreditCard lines={data.credit ?? []} />
+
+            {/* «КЯ-15»: the day as a strip, with its own ‹ date ›. Folded by
+                default — the tiles below answer «скільки», the strip «як». */}
+            <Collapsible title="Мій день" storageKey="cabinet_my_day">
+                <MyDayTimeline day={day} />
+            </Collapsible>
 
             {shown.length === 0 ? (
                 <Card padding="md">

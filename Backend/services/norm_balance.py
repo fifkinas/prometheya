@@ -307,6 +307,16 @@ def _day_line(norm_day: NormDay, paid: bool, debit_only: bool = False) -> dict[s
     }
 
 
+def day_delta(norm_day: NormDay) -> float | None:
+    """One counted day's Δ on the balance, as its card line says it, or None without a norm.
+
+    «КЯ-15»: the day's strip prints the Δ under the drawing; it is read from
+    `_day_line` so the strip and «Баланс норми» cannot say two numbers.
+    """
+    line = _day_line(norm_day, paid=False)
+    return None if line is None else float(line["delta_percent"])
+
+
 def reset_note(reset: dict[str, Any] | None) -> str | None:
     """«скинуто 30.10.2026, Іваненко О.: причина», or None without a reset."""
     if reset is None:

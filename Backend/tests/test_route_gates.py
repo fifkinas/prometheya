@@ -160,3 +160,14 @@ def test_the_schema_pages_are_off_in_production():
     }
     assert schema_pages("Production")["openapi_url"] is None
     assert schema_pages("")["openapi_url"] == "/openapi.json"
+
+
+def test_the_day_timeline_reads_are_gated():
+    """«КЯ-15»: the days read sits behind the day read's gate, and the phone's behind the session."""
+    found = {(method, path): gated for method, path, gated in _routes(app.routes)}
+    for route in (
+        ("GET", "/api/v1/production/worker/{worker_id}"),
+        ("GET", "/api/v1/production/worker/{worker_id}/days"),
+        ("GET", "/api/v1/auth/profile/production/days"),
+    ):
+        assert found.get(route) is True, route

@@ -244,6 +244,74 @@ export const NormClockSchema = z.object({
 });
 export type NormClock = z.infer<typeof NormClockSchema>;
 
+/**
+ * What a person's day strip draws on every scan («КЯ-15»), on management's
+ * day read and the phone's own alike. Optional: an older server sends none.
+ */
+export const TimelineEventFields = {
+    /** The id of the first scan of the pile this one is in; null outside a pile of two or more. */
+    batch_head: z.number().int().nullable().optional(),
+    /** Whether the scan is in `counts` — a desk decision and a found defect are not. */
+    counted: z.boolean().optional(),
+    /** The stage family the tick is coloured by; null for a reprint. */
+    family: TempoFamilySchema.nullable().optional(),
+    /** The table's own name, «Зварка 1_0»; the lane's label. */
+    workplace_label: z.string().nullable().optional(),
+    battery_id: z.number().int().optional(),
+    /** «Ж-8»: the article's colour, drawn under the tick when the day holds several. */
+    battery_color: BatteryColorSchema.nullable().optional(),
+};
+
+/** The day the strip is drawn against («КЯ-15»): the same fields on both day reads. */
+export const DayFrameFields = {
+    /** The plant's breaks in force that day; the deducted ones are bands behind the strip. */
+    breaks_schedule: z
+        .array(
+            z.object({
+                name: z.string(),
+                start: z.string(),
+                end: z.string(),
+                deducted: z.boolean(),
+            }),
+        )
+        .optional(),
+    /** The article's norm per stage family; null when the day's articles of a family differ. */
+    family_norms: z.record(z.string(), z.number().int().nullable()).optional(),
+    norm_articles: z
+        .array(
+            z.object({
+                family: TempoFamilySchema,
+                battery_name: z.string(),
+                count: z.number().int(),
+                norm: z.number().int().nullable(),
+            }),
+        )
+        .optional(),
+    /** The people board's percent and the balance's Δ of the day. */
+    day_norm: z
+        .object({
+            percent: z.number().nullable(),
+            without_norm: z.number().int(),
+            delta_percent: z.number().nullable(),
+            source: z.enum(['scans', 'foreman']),
+        })
+        .optional(),
+    /** The settled mark and the door's first entry; null when neither exists. */
+    attendance: z
+        .object({
+            is_present: z.boolean().nullable(),
+            hours: z.number().int().nullable(),
+            minutes: z.number().int().nullable(),
+            start: z.string().nullable(),
+        })
+        .nullable()
+        .optional(),
+};
+
+/** «КЯ-15»: the days of a range with scans, oldest first — where ‹ and › go. */
+export const ScanDaysSchema = z.array(z.object({ day: z.string(), count: z.number().int() }));
+export type ScanDays = z.infer<typeof ScanDaysSchema>;
+
 export const ScanEventSchema = z.object({
     id: z.number().int(),
     serial: z.string(),
@@ -267,6 +335,7 @@ export const ScanEventSchema = z.object({
     is_break: z.boolean().optional(),
     /** «КЯ-11»: on the first scan of a batch, how many packs it holds; null on the rest. */
     batch_size: z.number().int().nullable().optional(),
+    ...TimelineEventFields,
 });
 export type ScanEvent = z.infer<typeof ScanEventSchema>;
 
@@ -1183,6 +1252,7 @@ export const WorkerScansSchema = z.object({
     tempo: TempoSchema.nullable().optional(),
     /** «КЯ-11»: the day's piles over one pack, in time order — «пачками по 7, 5, 7». */
     batch_sizes: z.array(z.number().int()).optional(),
+    ...DayFrameFields,
 });
 export type WorkerScans = z.infer<typeof WorkerScansSchema>;
 
@@ -2142,6 +2212,14 @@ export const productionApi = {
             `${BASE}/worker/${encodeURIComponent(String(workerId))}${dayQuery(date)}`,
         );
         return validate(WorkerScansSchema, res.data, 'production/worker');
+    },
+
+    /** «КЯ-15»: the days of `[from, to]` on which the person scanned — the day picker's arrows. */
+    getWorkerScanDays: async (workerId: number, from: string, to: string): Promise<ScanDays> => {
+        const res = await api.get<Envelope>(
+            `${BASE}/worker/${encodeURIComponent(String(workerId))}/days?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        );
+        return validate(ScanDaysSchema, res.data, 'production/worker/days');
     },
 
     /** The foreman's raw lines for one person and day. Unknown card: the server's 404 sentence. */

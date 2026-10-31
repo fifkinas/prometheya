@@ -363,7 +363,8 @@ async def test_a_persons_scans_are_their_own_and_carry_no_bookkeeping(
     event = data["events"][0]
     assert event["serial"] == units[worker.id].serial
     assert event["workplace_code"] == table.code
-    # The floor's own bookkeeping stays on the floor.
+    # The floor's own bookkeeping stays on the floor; «КЯ-15» added what
+    # «Мій день» draws, and still no pass number, source or name.
     assert set(event) == {
         "serial",
         "battery_name",
@@ -372,6 +373,16 @@ async def test_a_persons_scans_are_their_own_and_carry_no_bookkeeping(
         "scanned_at",
         "defect_reason",
         "defect_stage",
+        "id",
+        "family",
+        "workplace_label",
+        "battery_id",
+        "battery_color",
+        "interval_seconds",
+        "is_break",
+        "batch_size",
+        "batch_head",
+        "counted",
     }
 
 

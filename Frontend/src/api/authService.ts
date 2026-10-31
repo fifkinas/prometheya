@@ -12,16 +12,20 @@ import {
     BatteryCardSchema,
     BindResultSchema,
     CurrentBatterySchema,
+    DayFrameFields,
     HallItemSchema,
     LabelSweepResultSchema,
     NormClockSchema,
+    ScanDaysSchema,
     StationKindSchema,
     TablePrinterSchema,
     TempoSchema,
+    TimelineEventFields,
     WorkplaceRefSchema,
     WorkplaceSchema,
     type BindResult,
     type LabelSweepResult,
+    type ScanDays,
 } from '@/api/production.api';
 import {
     NotificationPrefsEnvelope,
@@ -403,8 +407,17 @@ export const MyProductionSchema = z.object({
             scanned_at: z.string(),
             defect_reason: z.string().nullable(),
             defect_stage: z.string().nullable(),
+            /** «КЯ-15»: what «Мій день» draws. Optional for an older server. */
+            id: z.number().int().optional(),
+            interval_seconds: z.number().nullable().optional(),
+            is_break: z.boolean().optional(),
+            batch_size: z.number().int().nullable().optional(),
+            ...TimelineEventFields,
         }),
     ),
+    /** «КЯ-11»: the day's piles over one pack — «пачками по 7, 5, 7». */
+    batch_sizes: z.array(z.number().int()).optional(),
+    ...DayFrameFields,
     /**
      * The defects this person MADE that were found on the day («П-5»): the
      * tester named the stage, and the pack's own scan of that stage is theirs.
@@ -491,6 +504,7 @@ const MyPayEnvelope = z.object({ status: z.string(), data: MyPaySchema });
 const MyTableEnvelope = z.object({ status: z.string(), data: MyTableSchema });
 const MyTablesEnvelope = z.object({ status: z.string(), data: MyTablesSchema });
 const MyProductionEnvelope = z.object({ status: z.string(), data: MyProductionSchema });
+const MyScanDaysEnvelope = z.object({ status: z.string(), data: ScanDaysSchema });
 const MyLabelDiscardEnvelope = z.object({ status: z.string(), data: LabelSweepResultSchema });
 const MyRequestsEnvelope = z.object({
     status: z.string(),
@@ -728,6 +742,14 @@ export const authApi = {
      * is showing, so «Дані за день» governs this block like it governs the
      * counters above it.
      */
+    /** «КЯ-15»: your own days with scans in `[from, to]` — «Мій день»'s ‹ and ›. */
+    getMyScanDays: async (from: string, to: string): Promise<ScanDays> => {
+        const data = await api.get<unknown>(
+            `/api/v1/auth/profile/production/days?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        );
+        return validate(MyScanDaysEnvelope, data, 'auth/profile/production/days').data;
+    },
+
     getMyProduction: async (day: string): Promise<MyProduction> => {
         const data = await api.get<unknown>(
             `/api/v1/auth/profile/production?date=${encodeURIComponent(day)}`,

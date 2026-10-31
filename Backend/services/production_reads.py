@@ -38,7 +38,7 @@ and the reconciliation's `bind_rate`, so the three agree.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from statistics import median
 from typing import Any
 
@@ -52,6 +52,7 @@ from core.battery_colors import effective_color
 from core.credit import CreditLine, PackEvent, charged_scan
 from core.defects import producer_stage
 from core.printer_registry import UNIT_QR_KIND
+from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.schemas import post_label
 from core.serials import SERIAL_RE
 from core.stealth import NO_MASK, StealthMask, stealth_mask
@@ -62,6 +63,7 @@ from database.models import (
     BatteryUnit,
     ErasedLabel,
     LabelRun,
+    PresenceDay,
     ProductionSettings,
     Shift,
     StageEvent,
@@ -72,10 +74,11 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import credit_reads, norms_service
+from services import credit_reads, norms_service, presence
 from services.norms_service import (
     BOOK_STAGE_TASK,
     BOOK_TASKS,
+    FAMILY_OF_TASK,
     LEGACY_TASK,
     ForemanKey,
     day_bounds,
@@ -1031,7 +1034,9 @@ async def _label_slices(
     }
 
 
-async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, Any] | None:
+async def worker_day(
+    db: AsyncSession, worker_id: int, day: date, viewer: Worker | None = None
+) -> dict[str, Any] | None:
     """One person's scans on one day, newest first, or None when the card does not exist.
 
     Every event of theirs is listed, reprints and panel defects included,
@@ -1046,7 +1051,22 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
     by article beside it — minting a label leaves no scan to count. What
     became of those labels is `labels`, which the phone draws as a card of its
     own, so one screen never says «зібрано» twice about two different things.
+
+    «КЯ-15» (the day drawn as a strip): every event says which pile it is in
+    (`batch_head`, the first event's id, a run's untimed first pile included),
+    whether it is counted (`counted`, the rule of `counts`), its stage
+    `family`, its table's `workplace_label`, its article's id
+    and «Ж-8» colour; beside the events come the plant's breaks in force that
+    day (`breaks_schedule`), the norm per stage family of the day's articles
+    (`family_norms`, `norm_articles`), the day's percent and its balance Δ
+    (`day_norm`) and the attendance mark with the door's first entry
+    (`attendance`). A `viewer` below the stealth gate asking for a hidden
+    person gets None -- the card is answered as missing, never as hidden, by
+    the mask a pack's timeline uses («КЯ-10»). The person's own phone passes
+    no viewer: nobody is hidden from himself.
     """
+    if viewer is not None and (await stealth_mask(db, viewer)).hides(worker_id):
+        return None
     worker = (
         await db.execute(select(Worker.id, Worker.full_name).where(Worker.id == worker_id))
     ).first()
@@ -1068,13 +1088,19 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
                 StageEvent.worker_id,
                 StageEvent.workplace_id,
                 Workplace.code,
+                Workplace.label_uk,
                 StageEvent.scanned_at,
                 StageEvent.source,
                 StageEvent.defect_reason,
                 StageEvent.defect_stage,
+                BatteryUnit.battery_id,
+                BatteryConfig.revision,
+                BatteryConfig.color_override,
+                BatteryColorGroup.color.label("group_color"),
             )
             .join(BatteryUnit, BatteryUnit.id == StageEvent.unit_id)
             .join(BatteryConfig, BatteryConfig.id == BatteryUnit.battery_id)
+            .outerjoin(BatteryColorGroup, BatteryColorGroup.id == BatteryConfig.color_group_id)
             .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
             .where(
                 StageEvent.worker_id == worker_id,
@@ -1086,7 +1112,8 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
     ).all():
         # A desk decision is listed but not counted (the module docstring); a
         # serial typed in at a table is counted like the scan it stands for.
-        if row.stage in counts and _is_work(row.source, row.workplace_id):
+        counted = row.stage in counts and _is_work(row.source, row.workplace_id)
+        if counted:
             counts[row.stage] += 1
         timed.append(
             tempo.TempoEvent(
@@ -1111,6 +1138,12 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
                 "source": row.source,
                 "defect_reason": row.defect_reason,
                 "defect_stage": row.defect_stage,
+                "counted": counted,
+                # The stage family the strip colours a tick by (`core.tempo`).
+                "family": tempo.FAMILY_OF_STAGE.get(row.stage),
+                "workplace_label": row.label_uk,
+                "battery_id": row.battery_id,
+                "battery_color": effective_color(row.group_color, row.color_override, row.revision),
             }
         )
     # «П-6»: each row says how long its pack took after the previous scan of
@@ -1119,14 +1152,18 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
     # and its first row carries the pile's size and the one break mark.
     breaks = await norms_service.break_spans(db, day, day) if timed else []
     marks = tempo.marked_intervals(timed, breaks)
+    heads = tempo.batch_heads(timed)
     for event in events:
         mark = marks.get(event["id"])
         event["interval_seconds"] = mark.seconds if mark else None
         event["is_break"] = mark.is_break if mark else False
         event["batch_size"] = mark.batch_size if mark else None
+        event["batch_head"] = heads.get(event["id"])
     by_battery = await _printed_by_battery(db, worker_id, start, end)
     counts["printed"] = sum(row["count"] for row in by_battery)
+    norm_day = (await norms_service.day_norms(db, day, [worker_id]))[worker_id]
     return {
+        **await _day_frame(db, worker_id, day, norm_day, _sees_door(viewer, worker_id)),
         "worker": {"id": worker.id, "full_name": worker.full_name},
         "events": events,
         "counts": counts,
@@ -1136,6 +1173,146 @@ async def worker_day(db: AsyncSession, worker_id: int, day: date) -> dict[str, A
         "printed_by_battery": by_battery,
         "labels": await _label_slices(db, worker_id, start, end, counts["printed"]),
     }
+
+
+def _clock(value: time) -> str:
+    return value.strftime("%H:%M")
+
+
+def _sees_door(viewer: Worker | None, worker_id: int) -> bool:
+    """Whether the day's strip may carry the door's time («КЯ-15»).
+
+    The door's own reads are a rank door (`door_events._door_rank`,
+    `RequireRank(SUPERVISOR_RANK)`), so the strip applies the very same check:
+    below that rank another person's door time stays null and the strip
+    starts from the first scan. `viewer=None` is the person's own read
+    (`self_production`), and a person reading their own day sees their own
+    door.
+    """
+    if viewer is None or viewer.id == worker_id:
+        return True
+    return role_rank(viewer.system_role) >= SUPERVISOR_RANK
+
+
+async def _day_frame(
+    db: AsyncSession,
+    worker_id: int,
+    day: date,
+    norm_day: norms_service.NormDay,
+    sees_door: bool,
+) -> dict[str, Any]:
+    """What the day's strip is drawn against («КЯ-15»): breaks, norms, the mark.
+
+    `breaks_schedule` is every `work_breaks` row in force that day
+    (`BreakRule.in_force`, the rule the tempo and the door read), deducted or
+    not, by its own name. `family_norms` is the article's norm per stage family when
+    the day's articles of that family share one (None when they differ or
+    one has none -- `norm_articles` then says each), straight from
+    `day_norms`, never a second formula. `day_norm` is the people board's
+    percent and the balance's Δ of the day (`norm_balance.day_delta`).
+    `attendance` is the settled mark (`presence.marks_of`, the one merge
+    rule) and the door's first entry, or None when neither exists. The
+    door's time is left out (and does not make the block exist) unless
+    `sees_door` (`_sees_door`, the door reads' own rank rule).
+    """
+    # Imported here: norm_balance reaches foreman_service, which reaches
+    # production_service, which imports this module.
+    from services.norm_balance import day_delta
+
+    schedule = [
+        {
+            "name": rule.name,
+            "start": _clock(rule.starts),
+            "end": _clock(rule.ends),
+            "deducted": rule.deducted,
+        }
+        for rule in await presence.load_breaks(db)
+        if rule.in_force(day)
+    ]
+    norms: dict[str, int | None] = {}
+    articles: list[dict[str, Any]] = []
+    for task in norm_day["tasks"]:
+        family = FAMILY_OF_TASK[task["task"]]
+        values = {article["norm"] for article in task["articles"]}
+        norms[family] = next(iter(values)) if len(values) == 1 else None
+        articles.extend(
+            {
+                "family": family,
+                "battery_name": article["battery_name"],
+                "count": article["count"],
+                "norm": article["norm"],
+            }
+            for article in task["articles"]
+        )
+    percent, without_norm = day_percent(norm_day)
+
+    mark = (await presence.marks_of(db, day, day, [worker_id])).get((worker_id, day))
+    door = (
+        (
+            await db.execute(
+                select(PresenceDay.first_in).where(
+                    PresenceDay.worker_id == worker_id, PresenceDay.day == day
+                )
+            )
+        ).scalar_one_or_none()
+        if sees_door
+        else None
+    )
+    attendance = None
+    if mark is not None or door is not None:
+        attendance = {
+            "is_present": bool(mark["is_present"]) if mark is not None else None,
+            "hours": int(mark["hours"] or 0) if mark is not None else None,
+            "minutes": int(mark["minutes"] or 0) if mark is not None else None,
+            "start": _iso(door),
+        }
+    return {
+        "breaks_schedule": schedule,
+        "family_norms": norms,
+        "norm_articles": articles,
+        "day_norm": {
+            "percent": None if percent is None else round(percent, 1),
+            "without_norm": without_norm,
+            "delta_percent": day_delta(norm_day),
+            "source": norm_day["source"],
+        },
+        "attendance": attendance,
+    }
+
+
+async def worker_scan_days(
+    db: AsyncSession, worker_id: int, first: date, last: date, viewer: Worker | None = None
+) -> list[dict[str, Any]] | None:
+    """The Kyiv days of `[first, last]` on which the person has a counted scan («КЯ-15»).
+
+    `[{day, count}]`, oldest first -- what the day picker's arrows skip
+    through, so ‹ and › never land on an empty day. `count` is the rule of
+    `worker_day`'s `counts` (`_AT_A_TABLE`, the work stages). None for a card
+    that does not exist and, for a `viewer` below the stealth gate, for a
+    hidden one: the same answer `worker_day` gives.
+    """
+    if viewer is not None and (await stealth_mask(db, viewer)).hides(worker_id):
+        return None
+    if not await worker_exists(db, worker_id):
+        return None
+    start, _ = day_bounds(first)
+    _, end = day_bounds(last)
+    scan_day = cast(func.timezone(KYIV_TZ.key, StageEvent.scanned_at), Date)
+    rows = (
+        await db.execute(
+            select(scan_day, func.count())
+            .where(
+                StageEvent.worker_id == worker_id,
+                StageEvent.stage.in_(WORK_STAGES),
+                StageEvent.scanned_at >= start,
+                StageEvent.scanned_at < end,
+                _AT_A_TABLE,
+            )
+            .group_by(scan_day)
+            .order_by(scan_day)
+        )
+    ).all()
+    return [{"day": value.isoformat(), "count": int(count)} for value, count in rows]
 
 
 async def _tempo(

@@ -54,7 +54,23 @@ EVENT_FIELDS = (
     "scanned_at",
     "defect_reason",
     "defect_stage",
+    # «КЯ-15»: what «Мій день» draws -- the tick's id and article, the time a
+    # pack took, the break and the pile it opens, whether it counts.
+    "id",
+    "family",
+    "workplace_label",
+    "battery_id",
+    "battery_color",
+    "interval_seconds",
+    "is_break",
+    "batch_size",
+    "batch_head",
+    "counted",
 )
+
+# The day's frame «Мій день» is drawn against, as management's day read
+# carries it («КЯ-15»): the plant's breaks, the norms, the mark.
+FRAME_FIELDS = ("breaks_schedule", "family_norms", "norm_articles", "day_norm", "attendance")
 
 # What a norm says to them: the percent the people board draws, the articles
 # behind it, and never the premium the plant does not pay yet.
@@ -164,8 +180,17 @@ async def own_production(
         "defects_made": await production_reads.defects_made_by(db, worker.id, *bounds),
         # «П-6»: the median between their own scans, or None under two intervals.
         "tempo": day_view["tempo"],
+        "batch_sizes": day_view["batch_sizes"],
+        **{field: day_view[field] for field in FRAME_FIELDS},
         "latest": await _latest_card(db, day_view["events"]),
         # «КЯ-5»: the unpaid days of the last month, a short day made up on a
         # good one; None when no such day had a norm, and the phone says nothing.
         "norm_balance": await norm_balance.own_balance(db, worker.id, day),
     }
+
+
+async def own_scan_days(db: AsyncSession, worker: Worker, first: date, last: date) -> list[Any]:
+    """The caller's own days with scans in `[first, last]` -- «Мій день»'s ‹ and › («КЯ-15»)."""
+    days = await production_reads.worker_scan_days(db, worker.id, first, last)
+    assert days is not None  # noqa: S101 — the caller's own card, just read by the session
+    return days

@@ -29,7 +29,7 @@ import DossierVisibility from '@/features/control-panel/sections/dossier/Dossier
 import { useWorkerDossier } from '@/features/control-panel/sections/dossier/useWorkerDossier';
 import PersonJournal from '@/features/control-panel/sections/people/PersonJournal';
 import PersonOutput from '@/features/control-panel/sections/people/PersonOutput';
-import PersonScans from '@/features/control-panel/sections/people/PersonScans';
+import PersonDayTimeline from '@/features/control-panel/sections/people/PersonDayTimeline';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { doorLine } from '@/features/staff/doorLine';
 import { usePersistentState } from '@/hooks/usePersistentState';
@@ -450,7 +450,7 @@ export default function PersonCard({
 
             {canViewProduction && (
                 <TabPanel id="scans" active={activeTab}>
-                    <PersonScans workerId={d.worker.id} attDate={attDate} />
+                    <PersonDayTimeline workerId={d.worker.id} attDate={attDate} />
                 </TabPanel>
             )}
 
