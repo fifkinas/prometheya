@@ -18,6 +18,9 @@ from datetime import date, datetime, time, timedelta
 import pytest
 from sqlalchemy import text
 
+from core.permissions import Permission
+from core.role_registry import SUPERVISOR_RANK, role_rank
+from core.security import permissions_for
 from core.serials import mint_serial
 from core.timeutils import start_of_day_kyiv
 from database.models import (
@@ -29,6 +32,7 @@ from database.models import (
     WorkBreak,
     Workplace,
 )
+from services import production_reads
 
 pytestmark = pytest.mark.db
 
@@ -195,6 +199,54 @@ async def test_the_door_time_is_drawn_for_a_supervisor_and_for_oneself_only(
     for resp in (above, own):
         start = resp.json()["data"]["attendance"]["start"]
         assert datetime.fromisoformat(start) == at(DAY, -10)
+
+
+async def test_the_door_time_takes_the_door_routes_two_gates(
+    db, make_worker, make_shift, card, table, scans
+):
+    """Rank AND VIEW_ALL_LOGS, as `door_events` asks (the «КЯ-15» review).
+
+    Rights are per post («Ч»): a post at the supervisor's rank without
+    VIEW_ALL_LOGS is refused by the door routes, so the strip leaves the door
+    out for it too; with both it is drawn; one's own day always has it.
+    """
+    welder = await make_worker("worker", specialization="welder")
+    battery = await card()
+    weld = await table("welding", "Зварка 4_0")
+    await scans(battery, welder, [0, 2], "welded", weld)
+    shift = await make_shift(await make_worker(role="sub_admin"), status="closed", date=DAY)
+    db.add(Attendance(shift_id=shift.id, worker_id=welder.id, is_present=True, hours=9))
+    db.add(
+        PresenceDay(
+            worker_id=welder.id,
+            day=DAY,
+            first_in=at(DAY, -10),
+            events_count=1,
+            status="closed",
+        )
+    )
+    no_logs = await make_worker(
+        role="shift_lead", revoked_permissions=[Permission.VIEW_ALL_LOGS.value]
+    )
+    lead = await make_worker(role="shift_lead")
+    await db.flush()
+    assert role_rank(no_logs.system_role) >= SUPERVISOR_RANK
+    assert Permission.VIEW_ALL_LOGS not in permissions_for(no_logs)
+    assert Permission.VIEW_ALL_LOGS in permissions_for(lead)
+
+    refused = await production_reads.worker_day(db, welder.id, DAY, viewer=no_logs)
+    drawn = await production_reads.worker_day(db, welder.id, DAY, viewer=lead)
+    own = await production_reads.worker_day(db, welder.id, DAY, viewer=welder)
+
+    assert refused is not None and drawn is not None and own is not None
+    assert refused["attendance"]["hours"] == 9
+    assert refused["attendance"]["start"] is None
+    for data in (drawn, own):
+        assert datetime.fromisoformat(data["attendance"]["start"]) == at(DAY, -10)
+
+
+def test_no_viewer_is_never_a_door_grant():
+    assert production_reads._sees_door(None, 1) is False
 
 
 async def test_a_day_without_a_mark_or_a_door_has_no_attendance(

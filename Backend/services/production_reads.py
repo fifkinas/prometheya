@@ -51,9 +51,11 @@ from core import tempo
 from core.battery_colors import effective_color
 from core.credit import CreditLine, PackEvent, charged_scan
 from core.defects import producer_stage
+from core.permissions import Permission
 from core.printer_registry import UNIT_QR_KIND
 from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.schemas import post_label
+from core.security import permissions_for
 from core.serials import SERIAL_RE
 from core.stealth import NO_MASK, StealthMask, stealth_mask
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
@@ -1183,16 +1185,22 @@ def _clock(value: time) -> str:
 def _sees_door(viewer: Worker | None, worker_id: int) -> bool:
     """Whether the day's strip may carry the door's time («КЯ-15»).
 
-    The door's own reads are a rank door (`door_events._door_rank`,
-    `RequireRank(SUPERVISOR_RANK)`), so the strip applies the very same check:
-    below that rank another person's door time stays null and the strip
-    starts from the first scan. `viewer=None` is the person's own read
-    (`self_production`), and a person reading their own day sees their own
-    door.
+    The door's own reads (`api/routers/door_events.py`) are a rank door
+    (`_door_rank`, `RequireRank(SUPERVISOR_RANK)`) AND a VIEW_ALL_LOGS door
+    (`_view`), and the strip applies both, through `permissions_for` -- the
+    helper `RequirePermission` itself reads, so the two cannot drift. Short of
+    either, another person's door time stays null and the strip starts from
+    the first scan. A person reading their own day sees their own door
+    (`self_production` passes the person as the viewer); no viewer is never a
+    grant.
     """
-    if viewer is None or viewer.id == worker_id:
+    if viewer is None:
+        return False
+    if viewer.id == worker_id:
         return True
-    return role_rank(viewer.system_role) >= SUPERVISOR_RANK
+    return role_rank(
+        viewer.system_role
+    ) >= SUPERVISOR_RANK and Permission.VIEW_ALL_LOGS in permissions_for(viewer)
 
 
 async def _day_frame(

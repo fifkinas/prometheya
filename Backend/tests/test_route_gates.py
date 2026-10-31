@@ -14,6 +14,7 @@ from typing import Any
 
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
+from api.routers import door_events
 from api.routers.instructions import instruction_reader
 from api.routers.print_agent import agent_transport_gate, authenticated_agent
 from api.routers.production import bind_gate, station_gate, station_lan_gate
@@ -160,6 +161,38 @@ def test_the_schema_pages_are_off_in_production():
     }
     assert schema_pages("Production")["openapi_url"] is None
     assert schema_pages("")["openapi_url"] == "/openapi.json"
+
+
+def test_the_door_routes_keep_both_gates_the_strip_mirrors():
+    """«КЯ-15» review: `_sees_door` copies the door routes' two gates.
+
+    Each door read carries RequireRank(SUPERVISOR_RANK) AND
+    RequirePermission(VIEW_ALL_LOGS); loosening either side here without the
+    strip (or the other way round) must fail a test.
+    """
+    from core.permissions import Permission
+    from core.role_registry import SUPERVISOR_RANK
+
+    base = door_events.router.prefix
+    wanted = {f"{base}/day", f"{base}/workers/{{worker_id}}/days"}
+    seen: set[str] = set()
+    for route in door_events.router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        if route.path not in wanted and "export" not in route.path:
+            continue
+        calls = list(_calls(route.dependant))
+        assert any(
+            isinstance(call, RequireRank) and call.rank == SUPERVISOR_RANK for call in calls
+        ), route.path
+        assert any(
+            isinstance(call, RequirePermission)
+            and call.required_permission == Permission.VIEW_ALL_LOGS
+            for call in calls
+        ), route.path
+        seen.add(route.path)
+    assert wanted <= seen
+    assert any("export" in path for path in seen)
 
 
 def test_the_day_timeline_reads_are_gated():

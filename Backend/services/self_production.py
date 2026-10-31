@@ -160,7 +160,9 @@ async def own_production(
     pack they redid, +1 (`core/credit.py`). The ordinary first scan is not
     listed — it is the tiles above.
     """
-    day_view = await production_reads.worker_day(db, worker.id, day)
+    # The person is the viewer: their own door time is theirs to read
+    # (`_sees_door`), and the stealth mask never hides a reader from himself.
+    day_view = await production_reads.worker_day(db, worker.id, day, viewer=worker)
     bounds = norms_service.day_bounds(day)
     lines = await credit_reads.window_lines(db, *bounds, [worker.id])
     assert day_view is not None  # noqa: S101 — the caller's own card, just read by the session
