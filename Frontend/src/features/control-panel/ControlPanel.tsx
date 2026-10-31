@@ -428,6 +428,7 @@ export default function ControlPanel() {
                         canArchive={permissions.includes('archive_workers')}
                         canSetEmployment={permissions.includes('export_salary')}
                         canViewProduction={permissions.includes('view_production')}
+                        canCorrectProduction={permissions.includes('correct_production')}
                         viewerCode={adminCode ?? null}
                         viewerRole={role || ''}
                         viewerRank={viewerRank}

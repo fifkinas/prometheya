@@ -27,6 +27,7 @@ vi.mock('@/api/production.api', async (importOriginal) => {
             scrap: vi.fn(),
             getDeskDefectOptions: vi.fn(),
             markDefect: vi.fn(),
+            getChangeBatteryOptions: vi.fn(),
         },
     };
 });
@@ -278,6 +279,69 @@ describe('«Зарахувати іншому»', () => {
             'Це сканування вже зараховано цій людині.',
         );
         expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+});
+
+describe('«Змінити виріб» on one pack («КЯ-14»)', () => {
+    it('lists the change among the steps for anybody who reads the pack', async () => {
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue({
+            ...timeline('welded'),
+            article_changes: [
+                {
+                    from_battery_name: 'ПА-36',
+                    to_battery_name: 'ПА-48',
+                    reason: 'Працівник обрав не той виріб',
+                    corrected_at: '2026-09-26T06:05:00Z',
+                    corrected_by_name: 'Директор Петро',
+                },
+            ],
+        });
+        renderCard(false);
+        await find();
+
+        const row = screen.getByText('Виріб змінено: ПА-36 → ПА-48').closest('li');
+        expect(row).toHaveTextContent('Директор Петро, причина: Працівник обрав не той виріб');
+        // Between the weld at 09:00 and the reprint at 09:10, by time.
+        const rows = within(row!.parentElement!).getAllByRole('listitem');
+        expect(rows.indexOf(row!)).toBe(2);
+        expect(screen.queryByRole('button', { name: /Змінити виріб/ })).not.toBeInTheDocument();
+    });
+
+    it('opens the dialog for this pack with its latest step', async () => {
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue(timeline('welded'));
+        vi.mocked(productionApi.getChangeBatteryOptions).mockResolvedValue({
+            batteries: [],
+            current_battery_id: null,
+            reasons: ['Інше…'],
+            printers: [],
+            fallback_label: null,
+        });
+        renderCard(true);
+        await find();
+
+        await userEvent.click(screen.getByRole('button', { name: /Змінити виріб/ }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Змінити виріб: 1 шт');
+        expect(within(dialog).getByRole('list', { name: 'Обрані вироби' })).toHaveTextContent(
+            `${SERIAL}ПА-48ЗвареноІваненко Петро26.09 о 09:00`,
+        );
+    });
+
+    it('offers no change on a binned label', async () => {
+        const binned = timeline('welded');
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue({
+            ...binned,
+            unit: {
+                ...binned.unit,
+                discarded_at: '2026-09-26T07:00:00Z',
+                discarded_by_name: 'Коваль Ірина',
+            },
+        });
+        renderCard(true);
+        await find();
+
+        expect(screen.queryByRole('button', { name: /Змінити виріб/ })).not.toBeInTheDocument();
     });
 });
 

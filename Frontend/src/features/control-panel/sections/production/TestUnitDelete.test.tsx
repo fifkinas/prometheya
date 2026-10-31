@@ -208,6 +208,29 @@ describe('«Видалити назавжди (тестовий виріб)»', 
         expect(screen.getByText(/а з ними 1 виправлення зарахування/)).toBeInTheDocument();
     });
 
+    it('names a changed article among what goes with the test pack', async () => {
+        vi.mocked(productionApi.getUnitTimeline).mockResolvedValue({
+            ...TIMELINE,
+            article_changes: [
+                {
+                    from_battery_name: 'ПА-48',
+                    to_battery_name: 'ПА-52',
+                    reason: 'Працівник обрав не той виріб',
+                    corrected_at: '2026-10-20T06:00:00Z',
+                    corrected_by_name: 'Директор Петро',
+                },
+            ],
+        });
+        renderCard(true);
+        await find();
+
+        await userEvent.click(
+            screen.getByRole('button', { name: 'Видалити назавжди (тестовий виріб)' }),
+        );
+
+        expect(screen.getByText(/і 1 виправлення артикула/)).toBeInTheDocument();
+    });
+
     it('deletes on the matching digits and the card answers the tombstone', async () => {
         vi.mocked(productionApi.getUnitTimeline)
             .mockResolvedValueOnce(TIMELINE)
@@ -218,6 +241,7 @@ describe('«Видалити назавжди (тестовий виріб)»', 
             stage: 'welded',
             events: 2,
             corrections: 0,
+            article_changes: 0,
         });
         renderCard(true);
         await find();

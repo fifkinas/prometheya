@@ -4219,6 +4219,69 @@ class StageEventCorrection(Base):
     )
 
 
+class UnitCorrection(Base):
+    """One pack moved to another article by hand («КЯ-14», «Змінити виріб», 30.10.2026).
+
+    The owner (28.10.2026): a group leader and above opens a person's day,
+    picks the packs that were scanned under the wrong article and changes it,
+    with a reason. The 28.10 case: thirteen packs made under 3S6P that were
+    6S3P, put right by a programmer's SQL. `battery_units.battery_id` is
+    repointed (every reader -- the board, the norm, the balance, the order's
+    bar -- reads it at read time); this row keeps what it said before, what it
+    says now, who changed it, when and why. The twin of
+    `stage_event_corrections`, and like it never deleted («Ш») -- except with
+    its pack, when the programmer deletes a test pack («КЯ-8»).
+
+    `unit_id` is RESTRICT: the pack may not disappear from under its record.
+    Both articles and the corrector are SET NULL with a frozen text copy of
+    each name, so a card deleted next year does not rewrite what the pack was
+    in October. A reason is required, at least five characters after trimming
+    (`ck_unit_corrections_reason`).
+    """
+
+    __tablename__ = "unit_corrections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    unit_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("battery_units.id", name="fk_unit_corrections_unit", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    from_battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "battery_configs.id", name="fk_unit_corrections_from_battery", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    from_battery_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    to_battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "battery_configs.id", name="fk_unit_corrections_to_battery", ondelete="SET NULL"
+        ),
+        nullable=True,
+    )
+    to_battery_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str] = mapped_column(String(300), nullable=False)
+    corrected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    corrected_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_unit_corrections_corrected_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    corrected_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(reason)) >= 5", name="ck_unit_corrections_reason"),
+        # The pack's timeline reads its changes; the journal of a period, by time.
+        Index("ix_unit_corrections_unit", "unit_id"),
+        Index("ix_unit_corrections_corrected_at", "corrected_at"),
+    )
+
+
 class ErasedLabel(Base):
     """A label erased for good: the row is gone, the fact that it existed is not.
 

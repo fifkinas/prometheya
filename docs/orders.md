@@ -441,6 +441,8 @@ Kyiv day, newest first, the packs and what they took — «03.10: 148 шт → �
 44,4 м, Провід 296 шт». Only rows with a pack; the book's own write-offs belong
 to its shift report. A day with no scan write-off is absent.
 
+**A pack moved to another article («КЯ-14»).** «Змінити виріб» (`docs/stations.md`) refuses two packs this section owns. A pack in an order with no line for the new article: «Виріб у замовленні № N (вироби: …) — спочатку змініть замовлення» — the order is put right first, so its «Зроблено» never counts a pack of an article it did not ask for. A pack with an `AUTO_SPEND` row: «Комплектацію списано зі складу за старим виробом — спочатку поверніть її на складі» — the shelf gave the old article's bill of material, and moving the pack would leave the ledger naming components the pack does not hold. A shipped order's pack is refused outright. A pack that passes keeps its `order_id`; the order's counts follow `battery_units.battery_id`.
+
 ## The word to everyone
 
 Four notification kinds (`docs/auth.md`, «Сповіщення»): `order_placed`,

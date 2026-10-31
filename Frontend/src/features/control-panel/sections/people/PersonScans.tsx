@@ -1,8 +1,12 @@
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { productionApi, type ScanEvent } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
-import { Skeleton, StatCard } from '@/components/ui';
+import { Button, Skeleton, StatCard } from '@/components/ui';
+import ChangeArticleModal, {
+    type ChangeArticleItem,
+} from '@/features/control-panel/sections/production/ChangeArticleModal';
 import NormBar from '@/features/control-panel/sections/production/NormBar';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 import {
@@ -27,10 +31,34 @@ function batchText(event: ScanEvent): string {
 
 const COUNTED = ['assembled', 'welded', 'soldered', 'tested_ok', 'tested_defect'] as const;
 
+/** How long a press must last to start choosing several packs («КЯ-14»). */
+export const LONG_PRESS_MS = 500;
+
+/**
+ * The packs behind the chosen serials, one item each: the list is newest
+ * first, so a pack scanned twice is described by its latest step.
+ */
+function chosenItems(events: ScanEvent[], chosen: Set<string>): ChangeArticleItem[] {
+    const items = new Map<string, ChangeArticleItem>();
+    for (const event of events) {
+        if (!chosen.has(event.serial) || items.has(event.serial)) continue;
+        items.set(event.serial, {
+            serial: event.serial,
+            battery_name: event.battery_name,
+            stage: eventStageLabel(event.stage),
+            maker: event.worker_name,
+            at: event.scanned_at,
+        });
+    }
+    return [...items.values()];
+}
+
 interface PersonScansProps {
     workerId: number;
     /** The day the panel is showing. */
     attDate: string;
+    /** CORRECT_PRODUCTION: the rows become choosable for «Змінити виріб» («КЯ-14»). */
+    canCorrect?: boolean;
 }
 
 /**
@@ -48,8 +76,20 @@ interface PersonScansProps {
  * book when there are none; the tab says which, because «98 %» means
  * something different in each. No money here: the piece bonus belongs to
  * «Оплати», behind export_salary, and this tab is behind view_production.
+ *
+ * With CORRECT_PRODUCTION the rows are choosable («КЯ-14»): a tap chooses
+ * one pack, a press held for half a second — or «Вибрати кілька» — turns
+ * on a column of boxes for several, and the bar over the list opens
+ * «Змінити виріб». A row chooses its pack, so the same pack scanned at two
+ * stages is one choice. The server decides who may be changed; a person's
+ * own packs are refused there in words.
  */
-export default function PersonScans({ workerId, attDate }: PersonScansProps) {
+export default function PersonScans({ workerId, attDate, canCorrect = false }: PersonScansProps) {
+    const [chosen, setChosen] = useState<Set<string>>(() => new Set());
+    const [several, setSeveral] = useState(false);
+    const [changing, setChanging] = useState(false);
+    const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pressFired = useRef(false);
     const scans = useQuery({
         queryKey: productionKeys.workerScans(workerId, attDate),
         queryFn: () => productionApi.getWorkerScans(workerId, attDate),
@@ -70,6 +110,62 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
 
     const { events, counts, tempo, batch_sizes: batchSizes = [] } = scans.data;
     const tasks = norms.data?.tasks ?? [];
+
+    const toggle = (serial: string) =>
+        setChosen((was) => {
+            const next = new Set(was);
+            if (next.has(serial)) next.delete(serial);
+            else next.add(serial);
+            return next;
+        });
+    const tap = (serial: string) => {
+        // The click that ends a long press is not a second choice.
+        if (pressFired.current) {
+            pressFired.current = false;
+            return;
+        }
+        if (several) toggle(serial);
+        else
+            setChosen((was) => (was.size === 1 && was.has(serial) ? new Set() : new Set([serial])));
+    };
+    const cancelPress = () => {
+        if (pressTimer.current !== null) clearTimeout(pressTimer.current);
+        pressTimer.current = null;
+    };
+    const startPress = (serial: string) => {
+        cancelPress();
+        pressFired.current = false;
+        pressTimer.current = setTimeout(() => {
+            pressTimer.current = null;
+            pressFired.current = true;
+            setSeveral(true);
+            setChosen((was) => new Set(was).add(serial));
+        }, LONG_PRESS_MS);
+    };
+    const clearChoice = () => {
+        setChosen(new Set());
+        setSeveral(false);
+    };
+    const rowProps = (serial: string) =>
+        canCorrect
+            ? {
+                  role: 'button' as const,
+                  tabIndex: 0,
+                  'aria-pressed': chosen.has(serial),
+                  onClick: () => tap(serial),
+                  onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return;
+                      e.preventDefault();
+                      tap(serial);
+                  },
+                  onPointerDown: () => startPress(serial),
+                  onPointerUp: cancelPress,
+                  onPointerLeave: cancelPress,
+                  onPointerCancel: cancelPress,
+                  // A held finger opens the browser's menu otherwise.
+                  onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+              }
+            : {};
 
     return (
         <div className="flex flex-col gap-4">
@@ -149,13 +245,57 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                 )
             )}
 
+            {events.length > 0 && canCorrect && (
+                <div className="flex flex-wrap items-center gap-3">
+                    {chosen.size > 0 ? (
+                        <>
+                            <span className="tnum text-sm font-semibold text-ink">
+                                Обрано {chosen.size}
+                            </span>
+                            <Button size="sm" onClick={() => setChanging(true)}>
+                                Змінити виріб…
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={clearChoice}>
+                                Зняти вибір
+                            </Button>
+                        </>
+                    ) : (
+                        <span className="text-sm text-ink-muted">
+                            Торкніться рядка, щоб змінити виріб пакета; утримайте, щоб обрати
+                            кілька.
+                        </span>
+                    )}
+                    {!several && (
+                        <Button size="sm" variant="ghost" onClick={() => setSeveral(true)}>
+                            Вибрати кілька
+                        </Button>
+                    )}
+                </div>
+            )}
+
             {events.length > 0 && (
                 <ol className="max-h-[420px] overflow-y-auto rounded-md border border-line">
                     {events.map((event) => [
                         <li
                             key={event.id}
-                            className="flex items-baseline gap-3 border-t border-line px-3 py-2 text-sm first:border-t-0"
+                            {...rowProps(event.serial)}
+                            className={`flex items-baseline gap-3 border-t border-line px-3 py-2 text-sm first:border-t-0 ${
+                                canCorrect
+                                    ? 'cursor-pointer select-none hover:bg-surface-hover'
+                                    : ''
+                            } ${chosen.has(event.serial) ? 'bg-surface-hover' : ''}`}
                         >
+                            {canCorrect && several && (
+                                <input
+                                    type="checkbox"
+                                    aria-label={`Обрати ${event.serial}`}
+                                    checked={chosen.has(event.serial)}
+                                    // The row's tap toggles it; the box only shows it.
+                                    readOnly
+                                    tabIndex={-1}
+                                    className="shrink-0 self-center"
+                                />
+                            )}
                             <span className="tnum w-12 shrink-0 text-ink-muted">
                                 {kyivClock(event.scanned_at)}
                             </span>
@@ -215,6 +355,14 @@ export default function PersonScans({ workerId, attDate }: PersonScansProps) {
                         ),
                     ])}
                 </ol>
+            )}
+
+            {changing && (
+                <ChangeArticleModal
+                    items={chosenItems(events, chosen)}
+                    onClose={() => setChanging(false)}
+                    onChanged={clearChoice}
+                />
             )}
         </div>
     );

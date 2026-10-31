@@ -86,6 +86,7 @@ from database.models import (
     StageEvent,
     StageEventCorrection,
     TaskType,
+    UnitCorrection,
     Worker,
     WorkerPhoto,
     WorkerSession,
@@ -2549,7 +2550,10 @@ async def delete_test_unit(
     same: the object never existed for real) and the `battery_units` row.
     Both keys stay RESTRICT: the delete is explicit and counted, never a
     cascade. The journal line names how many corrections went and who made
-    them («виправлень: 2 (ПІБ, …)») -- the tombstone row has no column for
+    them («виправлень: 2 (ПІБ, …)») and, since «КЯ-14», how many times the
+    pack's article was changed by hand («виправлень артикула: 1» -- its
+    `unit_corrections` rows go too, by name, their key RESTRICT as well)
+    -- the tombstone row has no column for
     them, and the journal is kept for all time («Ш»). What stays: an `erased_labels` tombstone
     filled as «Стерти назавжди» fills it, with the bin and the erase both now
     and both by the programmer, so «надруковано» for that day keeps its number
@@ -2584,6 +2588,17 @@ async def delete_test_unit(
             )
         ).all()
     ]
+    # «КЯ-14»: the pack's article changes are test data too, and their key is
+    # RESTRICT -- counted and deleted by name, as the scans' corrections are.
+    article_changes = int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(UnitCorrection)
+                .where(UnitCorrection.unit_id == unit.id)
+            )
+        ).scalar_one()
+    )
     battery_name = (await _battery_names(db, [unit.battery_id]))[unit.battery_id]
     printed_by = await _worker_names(db, [unit.created_by_id])
     moment = now_kyiv()
@@ -2614,6 +2629,12 @@ async def delete_test_unit(
             )
             .execution_options(synchronize_session=False)
         )
+    if article_changes:
+        await db.execute(
+            delete(UnitCorrection)
+            .where(UnitCorrection.unit_id == unit.id)
+            .execution_options(synchronize_session=False)
+        )
     await db.execute(
         delete(StageEvent)
         .where(StageEvent.unit_id == unit.id)
@@ -2632,6 +2653,8 @@ async def delete_test_unit(
         if corrected_by
         else ""
     )
+    if article_changes:
+        went += f", виправлень артикула: {article_changes}"
     _journal(
         db,
         actor,
@@ -2647,6 +2670,7 @@ async def delete_test_unit(
         "stage": stage,
         "events": events,
         "corrections": corrections,
+        "article_changes": article_changes,
     }
 
 

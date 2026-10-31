@@ -61,6 +61,7 @@ from services import (
     station_pages,
     station_tablets,
     station_touches,
+    unit_article,
 )
 from services import production_service as production
 
@@ -505,6 +506,21 @@ class RecreditRunBody(BaseModel):
 class NormBalanceResetBody(BaseModel):
     reset_from: date
     reason: str | None = None
+
+
+class ChangeBatteryBody(BaseModel):
+    """«КЯ-14»: the packs by serial, the card they move to, one reason, and whether to write."""
+
+    serials: list[str] = Field(default_factory=list, max_length=500)
+    to_battery_id: int
+    reason: str | None = None
+    preview: bool = False
+
+
+class ChangedReprintBody(BaseModel):
+    serials: list[str] = Field(default_factory=list, max_length=500)
+    # None prints on the plant-wide machine, as a table without its own does.
+    printer_id: int | None = None
 
 
 # =============================================================================
@@ -1138,6 +1154,45 @@ async def recredit_unattributed(
             body.preview,
         )
     )
+
+
+@router.get("/units/change-battery/options")
+async def get_change_battery_options(
+    db: AsyncSession = Depends(get_db), user: Worker = Depends(_correct)
+) -> dict:
+    """«Змінити виріб» («КЯ-14»): the active cards, the reasons and the printers it offers."""
+    return _ok(await unit_article.change_options(db))
+
+
+@router.post("/units/change-battery")
+async def change_battery(
+    body: ChangeBatteryBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_correct),
+) -> dict:
+    """Move packs to another article, pack by pack, with a reason («КЯ-14», 30.10.2026).
+
+    `preview: true` answers every pack's verdict and writes nothing.
+    """
+    return _ok(
+        await unit_article.change_battery(
+            db, user, body.serials, body.to_battery_id, body.reason, preview=body.preview
+        )
+    )
+
+
+@router.post("/units/change-battery/labels")
+async def reprint_changed(
+    body: ChangedReprintBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_correct),
+) -> dict:
+    """The moved packs' labels printed again under the article they have now («КЯ-14»).
+
+    Not `/units/{serial}/reprint`: that path is the station's, registered
+    above, and would swallow a serial spelled «change-battery».
+    """
+    return _ok(await unit_article.reprint_changed(db, user, body.serials, body.printer_id))
 
 
 @router.post("/people/{worker_id}/norm-balance/reset")

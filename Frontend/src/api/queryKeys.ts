@@ -532,6 +532,8 @@ export const productionKeys = {
     creditable: () => ['production', 'creditable'] as const,
     /** «КЯ-13»: the day's nobody's scans by table and run (GET /production/unattributed). */
     unattributed: (day: string) => ['production', 'unattributed', day] as const,
+    /** «КЯ-14»: what «Змінити виріб» offers (GET /production/units/change-battery/options). */
+    changeBatteryOptions: () => ['production', 'change-battery-options'] as const,
     /** What the phone shows at `/w/:code` before any button. */
     phoneWorkplace: (code: string) => ['production', 'phone-workplace', code] as const,
     dashboard: (date: string) => ['production', 'dashboard', date] as const,

@@ -62,6 +62,8 @@ interface PersonCardProps {
      * that forgot it would hide the tab without a type error.
      */
     canViewProduction: boolean;
+    /** correct_production — the «Сканування» rows open «Змінити виріб» («КЯ-14»). */
+    canCorrectProduction?: boolean;
     /**
      * archive_workers — whether «Архівувати» is drawn. Without the right the
      * button only teased a 403 from the server. Since «Ш-3» it is the only
@@ -131,6 +133,7 @@ export default function PersonCard({
     canEditContacts,
     canSeePay,
     canViewProduction,
+    canCorrectProduction = false,
     canArchive,
     viewerCode,
     viewerRole,
@@ -450,7 +453,11 @@ export default function PersonCard({
 
             {canViewProduction && (
                 <TabPanel id="scans" active={activeTab}>
-                    <PersonDayTimeline workerId={d.worker.id} attDate={attDate} />
+                    <PersonDayTimeline
+                        workerId={d.worker.id}
+                        attDate={attDate}
+                        canCorrect={canCorrectProduction}
+                    />
                 </TabPanel>
             )}
 

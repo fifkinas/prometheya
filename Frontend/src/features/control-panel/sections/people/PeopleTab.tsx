@@ -39,6 +39,8 @@ interface PeopleTabProps {
     canSetEmployment: boolean;
     /** view_production — the person's «Сканування» tab («З-8»). */
     canViewProduction: boolean;
+    /** correct_production — the «Сканування» rows open «Змінити виріб» («КЯ-14»). */
+    canCorrectProduction?: boolean;
     viewerCode: string | null;
     viewerRole: string;
     /** The viewer's own rank, as the server answered it («Л-2d», fix 8). */
@@ -95,6 +97,7 @@ export default function PeopleTab({
     canArchive,
     canSetEmployment,
     canViewProduction,
+    canCorrectProduction = false,
     viewerCode,
     viewerRole,
     viewerRank = null,
@@ -271,6 +274,7 @@ export default function PeopleTab({
                             // «Оплати» in the panel reads the same rows.
                             canSeePay={canSetEmployment}
                             canViewProduction={canViewProduction}
+                            canCorrectProduction={canCorrectProduction}
                             canArchive={canArchive}
                             viewerCode={viewerCode}
                             viewerRole={viewerRole}

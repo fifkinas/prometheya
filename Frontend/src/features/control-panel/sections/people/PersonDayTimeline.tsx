@@ -14,6 +14,8 @@ interface PersonDayTimelineProps {
     workerId: number;
     /** The panel's day; the strip opens on it and then follows its own picker. */
     attDate: string;
+    /** correct_production — the list's rows open «Змінити виріб» («КЯ-14»). */
+    canCorrect?: boolean;
 }
 
 /**
@@ -26,7 +28,11 @@ interface PersonDayTimelineProps {
  * behind the route's VIEW_ALL_LOGS and the stealth mask, so a hidden person
  * below the gate is the same «картку не знайдено» the board gives.
  */
-export default function PersonDayTimeline({ workerId, attDate }: PersonDayTimelineProps) {
+export default function PersonDayTimeline({
+    workerId,
+    attDate,
+    canCorrect = false,
+}: PersonDayTimelineProps) {
     const [picked, setPicked] = useState<{ base: string; day: string } | null>(null);
     // A new panel day starts the strip on it again.
     const day = picked?.base === attDate ? picked.day : attDate;
@@ -67,7 +73,7 @@ export default function PersonDayTimeline({ workerId, attDate }: PersonDayTimeli
                     <DayTimeline data={scans.data} day={day} />
                 )}
             </section>
-            <PersonScans workerId={workerId} attDate={day} />
+            <PersonScans workerId={workerId} attDate={day} canCorrect={canCorrect} />
         </div>
     );
 }

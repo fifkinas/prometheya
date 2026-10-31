@@ -550,6 +550,14 @@ CONSTRAINT_MESSAGES = {
     "fk_stage_event_corrections_from_worker": "Такої людини немає",
     "fk_stage_event_corrections_to_worker": "Такої людини немає",
     "fk_stage_event_corrections_corrected_by": "Такої людини немає",
+    # «КЯ-14»: «Змінити виріб» — a pack moved to another article by hand.
+    "ck_unit_corrections_reason": "Причина зміни виробу — щонайменше 5 символів",
+    "fk_unit_corrections_unit": (
+        "Виріб зі зміною виробу не можна видалити — записи про зміну зберігаються назавжди"
+    ),
+    "fk_unit_corrections_from_battery": "Такої батареї немає в довіднику — оновіть сторінку",
+    "fk_unit_corrections_to_battery": "Такої батареї немає в довіднику — оновіть сторінку",
+    "fk_unit_corrections_corrected_by": "Такої людини немає — оновіть сторінку",
     # «КЯ-12»: «Скинути баланс з дати…».
     "ck_norm_balance_resets_reason": ("Напишіть причину скидання балансу — щонайменше 3 символи"),
     "ck_norm_balance_resets_from": (

@@ -225,6 +225,7 @@ export default function MainTab({
                     canEditContacts={canEditContacts}
                     canSeePay={canSeePay}
                     canViewProduction={canViewProduction}
+                    canCorrectProduction={canCorrectProduction}
                     canArchive={canArchive}
                     viewerCode={viewerCode}
                     viewerRole={viewerRole}

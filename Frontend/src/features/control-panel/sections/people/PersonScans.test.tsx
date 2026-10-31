@@ -1,27 +1,70 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { productionApi } from '@/api/production.api';
+import { ToastProvider } from '@/components/ui';
 import { DAY, scanEvent } from '@/features/control-panel/sections/production/productionFixtures';
-import PersonScans from './PersonScans';
+import PersonScans, { LONG_PRESS_MS } from './PersonScans';
 
 vi.mock('@/api/production.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/production.api')>();
     return {
         ...actual,
-        productionApi: { ...actual.productionApi, getWorkerScans: vi.fn(), getNorms: vi.fn() },
+        productionApi: {
+            ...actual.productionApi,
+            getWorkerScans: vi.fn(),
+            getNorms: vi.fn(),
+            getChangeBatteryOptions: vi.fn(),
+        },
     };
 });
 
-function renderScans() {
+function renderScans(canCorrect = false) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        <QueryClientProvider client={client}>
+            <ToastProvider>{children}</ToastProvider>
+        </QueryClientProvider>
     );
-    return render(<PersonScans workerId={7} attDate={DAY} />, { wrapper });
+    return render(<PersonScans workerId={7} attDate={DAY} canCorrect={canCorrect} />, { wrapper });
 }
+
+/** Three scans of two packs: «0000000125» welded twice, «0000000126» once. */
+function threeScans() {
+    vi.mocked(productionApi.getWorkerScans).mockResolvedValue({
+        worker: { id: 7, full_name: 'Коваль Марія' },
+        events: [
+            scanEvent({ id: 3, serial: '0000000126', scanned_at: '2026-09-11T06:40:00Z' }),
+            scanEvent({ id: 2, pass_no: 2, scanned_at: '2026-09-11T06:30:00Z' }),
+            scanEvent({ id: 1 }),
+        ],
+        counts: { assembled: 0, welded: 3, soldered: 0, tested_ok: 0, tested_defect: 0 },
+    });
+    vi.mocked(productionApi.getNorms).mockResolvedValue({
+        date: DAY,
+        worker_id: 7,
+        source: 'scans',
+        tasks: [],
+        bonus_enabled: false,
+        threshold: 100,
+    });
+    vi.mocked(productionApi.getChangeBatteryOptions).mockResolvedValue({
+        batteries: [{ id: 2, name: 'ПА-52', display_name: null, color: null }],
+        current_battery_id: 2,
+        reasons: ['Працівник обрав не той виріб', 'Інше…'],
+        printers: [],
+        fallback_label: null,
+    });
+}
+
+const rowOf = (time: string) => screen.getByText(time).closest('li') as HTMLElement;
+
+afterEach(() => {
+    vi.useRealTimers();
+});
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -212,5 +255,108 @@ describe('PersonScans', () => {
         expect(await screen.findByText(/За 11\.09\.2026 сканувань немає/)).toBeInTheDocument();
         expect(screen.queryByText('ВТК: готово')).not.toBeInTheDocument();
         expect(screen.queryByText('0')).not.toBeInTheDocument();
+    });
+
+    it('draws no choosing without correct_production', async () => {
+        threeScans();
+        renderScans(false);
+
+        await screen.findByText('09:40');
+        expect(rowOf('09:40')).not.toHaveAttribute('role', 'button');
+        expect(screen.queryByRole('button', { name: 'Вибрати кілька' })).not.toBeInTheDocument();
+    });
+
+    it('a tap chooses one pack, a second tap elsewhere moves the choice', async () => {
+        threeScans();
+        renderScans(true);
+
+        await userEvent.click(await screen.findByText('09:40'));
+        expect(screen.getByText('Обрано 1')).toBeInTheDocument();
+        expect(rowOf('09:40')).toHaveAttribute('aria-pressed', 'true');
+
+        await userEvent.click(screen.getByText('09:30'));
+        expect(screen.getByText('Обрано 1')).toBeInTheDocument();
+        expect(rowOf('09:40')).toHaveAttribute('aria-pressed', 'false');
+        // The same pack's other scan is the same choice.
+        expect(rowOf('08:12')).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    });
+
+    it('a press held for half a second turns on the boxes and chooses several', async () => {
+        threeScans();
+        renderScans(true);
+        await screen.findByText('09:40');
+
+        vi.useFakeTimers();
+        fireEvent.pointerDown(rowOf('09:40'));
+        act(() => {
+            vi.advanceTimersByTime(LONG_PRESS_MS);
+        });
+        fireEvent.pointerUp(rowOf('09:40'));
+        // The click that ends the press does not undo it.
+        fireEvent.click(rowOf('09:40'));
+        vi.useRealTimers();
+
+        expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+        expect(screen.getByText('Обрано 1')).toBeInTheDocument();
+
+        fireEvent.click(rowOf('09:30'));
+        expect(screen.getByText('Обрано 2')).toBeInTheDocument();
+        expect(screen.getByRole('checkbox', { name: 'Обрати 0000000126' })).toBeChecked();
+    });
+
+    it('a short press is only a tap', async () => {
+        threeScans();
+        renderScans(true);
+        await screen.findByText('09:40');
+
+        vi.useFakeTimers();
+        fireEvent.pointerDown(rowOf('09:40'));
+        act(() => {
+            vi.advanceTimersByTime(LONG_PRESS_MS - 100);
+        });
+        fireEvent.pointerUp(rowOf('09:40'));
+        fireEvent.click(rowOf('09:40'));
+        act(() => {
+            vi.advanceTimersByTime(LONG_PRESS_MS);
+        });
+        vi.useRealTimers();
+
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+        expect(screen.getByText('Обрано 1')).toBeInTheDocument();
+    });
+
+    it('«Вибрати кілька» chooses by boxes, and the bar opens «Змінити виріб» for each pack once', async () => {
+        threeScans();
+        renderScans(true);
+        await screen.findByText('09:40');
+
+        await userEvent.click(screen.getByRole('button', { name: 'Вибрати кілька' }));
+        expect(screen.getAllByRole('checkbox')).toHaveLength(3);
+        await userEvent.click(rowOf('09:40'));
+        await userEvent.click(rowOf('09:30'));
+        await userEvent.click(rowOf('08:12'));
+        // «0000000125» was chosen and then un-chosen by its second row.
+        expect(screen.getByText('Обрано 1')).toBeInTheDocument();
+        await userEvent.click(rowOf('08:12'));
+        expect(screen.getByText('Обрано 2')).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Змінити виріб…' }));
+
+        expect(await screen.findByRole('dialog')).toHaveTextContent('Змінити виріб: 2 шт');
+        expect(screen.getByRole('list', { name: 'Обрані вироби' }).children).toHaveLength(2);
+    });
+
+    it('«Зняти вибір» empties the choice and puts the boxes away', async () => {
+        threeScans();
+        renderScans(true);
+        await screen.findByText('09:40');
+        await userEvent.click(screen.getByRole('button', { name: 'Вибрати кілька' }));
+        await userEvent.click(rowOf('09:40'));
+
+        await userEvent.click(screen.getByRole('button', { name: 'Зняти вибір' }));
+
+        expect(screen.queryByText(/Обрано/)).not.toBeInTheDocument();
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     });
 });

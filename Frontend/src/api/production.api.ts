@@ -946,6 +946,16 @@ export const EventCorrectionSchema = z.object({
 });
 export type EventCorrection = z.infer<typeof EventCorrectionSchema>;
 
+/** One «Змінити виріб» of a pack («КЯ-14», `unit_corrections`); both names frozen. */
+export const ArticleChangeSchema = z.object({
+    from_battery_name: z.string(),
+    to_battery_name: z.string(),
+    reason: z.string(),
+    corrected_at: z.string().nullable(),
+    corrected_by_name: z.string(),
+});
+export type ArticleChange = z.infer<typeof ArticleChangeSchema>;
+
 export const UnitTimelineSchema = z.object({
     unit: z
         .object({
@@ -1000,6 +1010,8 @@ export const UnitTimelineSchema = z.object({
             corrections: z.array(EventCorrectionSchema).optional(),
         }),
     ),
+    /** «КЯ-14»: the pack moved to another article by hand, oldest first. */
+    article_changes: z.array(ArticleChangeSchema).optional(),
 });
 export type UnitTimeline = z.infer<typeof UnitTimelineSchema>;
 export type TimelineEvent = UnitTimeline['events'][number];
@@ -1095,8 +1107,59 @@ export const TestUnitDeletedSchema = z.object({
     events: z.number().int(),
     // «КЯ-8b»: the corrections of the pack's scans went with them.
     corrections: z.number().int().default(0),
+    // «КЯ-14»: and the pack's article changes.
+    article_changes: z.number().int().default(0),
 });
 export type TestUnitDeleted = z.infer<typeof TestUnitDeletedSchema>;
+
+/** «Змінити виріб» («КЯ-14»): what the dialog offers (GET /units/change-battery/options). */
+export const ChangeBatteryOptionsSchema = z.object({
+    batteries: z.array(
+        z.object({
+            id: z.number().int(),
+            name: z.string(),
+            display_name: z.string().nullable(),
+            color: BatteryColorSchema.nullish(),
+        }),
+    ),
+    /** The plant-wide current article, marked «поточний». */
+    current_battery_id: z.number().int().nullable(),
+    /** The reasons in the server's order; the last asks for the person's own words. */
+    reasons: z.array(z.string()),
+    printers: z.array(TablePrinterChoiceSchema),
+    /** What prints for a table without a printer of its own. */
+    fallback_label: z.string().nullable(),
+});
+export type ChangeBatteryOptions = z.infer<typeof ChangeBatteryOptionsSchema>;
+
+/** One pack's verdict: `ok`, or refused with the server's sentence in `detail`. */
+export const ChangeBatteryRowSchema = z.object({
+    serial: z.string(),
+    from_battery_name: z.string().nullable(),
+    ok: z.boolean(),
+    detail: z.string().nullable(),
+});
+export type ChangeBatteryRow = z.infer<typeof ChangeBatteryRowSchema>;
+
+export const ChangeBatteryResultSchema = z.object({
+    preview: z.boolean(),
+    to_battery_id: z.number().int(),
+    to_battery_name: z.string(),
+    rows: z.array(ChangeBatteryRowSchema),
+    /** How many packs moved; 0 on a preview. */
+    changed: z.number().int(),
+    /** The printer of the table the first moved pack was assembled at; null is the plant's. */
+    default_printer_id: z.number().int().nullable(),
+});
+export type ChangeBatteryResult = z.infer<typeof ChangeBatteryResultSchema>;
+
+export const ChangedReprintSchema = z.object({
+    requested: z.number().int(),
+    printer_label: z.string(),
+    unprinted: z.array(z.string()),
+    detail: z.string().nullable(),
+});
+export type ChangedReprint = z.infer<typeof ChangedReprintSchema>;
 
 /** «Відмови за період»'s question: both days, and the filters a person set. */
 export interface RefusalsQuery {
@@ -2091,6 +2154,36 @@ export const productionApi = {
             body,
         );
         return validate(RecreditResultSchema, res.data, 'production/events/recredit');
+    },
+
+    /** «Змінити виріб» («КЯ-14»): the active cards, the reasons, the printers. */
+    getChangeBatteryOptions: async (): Promise<ChangeBatteryOptions> => {
+        const res = await api.get<Envelope>(`${BASE}/units/change-battery/options`);
+        return validate(ChangeBatteryOptionsSchema, res.data, 'production/change-battery/options');
+    },
+
+    /**
+     * Move packs to another article («КЯ-14»). `preview: true` answers every
+     * pack's verdict and writes nothing; a commit moves the packs that pass and
+     * lists the rest, and a batch where none passes is the server's 409.
+     */
+    changeBattery: async (body: {
+        serials: string[];
+        to_battery_id: number;
+        reason: string;
+        preview: boolean;
+    }): Promise<ChangeBatteryResult> => {
+        const res = await api.post<Envelope>(`${BASE}/units/change-battery`, body);
+        return validate(ChangeBatteryResultSchema, res.data, 'production/change-battery');
+    },
+
+    /** The moved packs' labels again, under the article they have now; null is the plant's printer. */
+    reprintChanged: async (body: {
+        serials: string[];
+        printer_id: number | null;
+    }): Promise<ChangedReprint> => {
+        const res = await api.post<Envelope>(`${BASE}/units/change-battery/labels`, body);
+        return validate(ChangedReprintSchema, res.data, 'production/change-battery/labels');
     },
 
     /**

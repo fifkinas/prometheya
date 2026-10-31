@@ -29,6 +29,7 @@ from database.models import (
     ScanRefusal,
     StageEvent,
     StageEventCorrection,
+    UnitCorrection,
     Workplace,
 )
 from services.ws_manager import manager
@@ -282,3 +283,62 @@ async def test_a_pack_without_corrections_keeps_its_journal_line(
     ).scalar_one()
     assert "подій 1; видалив(ла): Стас Програміст" in line
     assert "виправлень" not in line
+
+
+async def test_a_pack_whose_article_was_changed_deletes_and_the_line_names_both_counts(
+    client, db, make_worker, auth_cookie
+):
+    """«КЯ-14»: `unit_corrections` is a second RESTRICT child of the pack.
+
+    Without its rows going in the same transaction, the delete would answer
+    409 on any test pack whose article was ever changed by hand.
+    """
+    programmer = await make_worker(role="programmer", full_name="Стас Програміст")
+    by = await make_worker(role="super_admin", full_name="Директор Петро", tg_chat_id="6420199")
+    unit, _ = await make_pack(db, stage="welded", events=["assembled", "welded"])
+    event = (
+        await db.execute(select(StageEvent).where(StageEvent.unit_id == unit.id).limit(1))
+    ).scalar_one()
+    db.add(
+        StageEventCorrection(
+            event_id=event.id,
+            from_worker_name=None,
+            to_worker_name=by.full_name,
+            reason="Зварював він, а не стіл",
+            corrected_by_id=by.id,
+            corrected_by_name=by.full_name,
+        )
+    )
+    db.add(
+        UnitCorrection(
+            unit_id=unit.id,
+            from_battery_name="PRO-3S6P",
+            to_battery_name="PRO-6S3P",
+            reason="Працівник обрав не той виріб",
+            corrected_at=now_kyiv(),
+            corrected_by_id=by.id,
+            corrected_by_name=by.full_name,
+        )
+    )
+    await db.commit()
+    unit_id, serial = unit.id, unit.serial
+
+    resp = await delete(client, serial, serial, auth_cookie(programmer))
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["corrections"] == 1
+    assert resp.json()["data"]["article_changes"] == 1
+    db.expire_all()
+    assert await db.get(BatteryUnit, unit_id) is None
+    left = await db.execute(
+        select(func.count()).select_from(UnitCorrection).where(UnitCorrection.unit_id == unit_id)
+    )
+    assert left.scalar_one() == 0
+    line = (
+        await db.execute(
+            select(AdminActionLog.description).where(
+                AdminActionLog.description.like(f"Видалено тестовий виріб {serial}%")
+            )
+        )
+    ).scalar_one()
+    assert "виправлень: 1 (Директор Петро), виправлень артикула: 1; видалив(ла)" in line

@@ -68,6 +68,7 @@ from database.models import (
     Shift,
     StageEvent,
     StageEventCorrection,
+    UnitCorrection,
     Worker,
     WorkerPhoto,
     WorkLog,
@@ -2195,6 +2196,10 @@ async def unit_timeline(
     that nobody ever printed. An erased label answers with its tombstone: the
     row is gone, the fact that it existed is not («П-8»).
 
+    `article_changes` («КЯ-14») lists every «Змінити виріб» of the pack, oldest
+    first: the article before and after (frozen names), the reason, who and
+    when. `unit.battery_name` is the article the pack has now.
+
     Each event carries its `id` — what «Зарахувати іншому» names («КЯ-4») —
     and its `corrections`, oldest first: who it was credited to before, who
     since, by whom, when and why. `worker_name` is the person it counts for
@@ -2250,6 +2255,7 @@ async def unit_timeline(
                 "deleted_whole": erased.discarded_at == erased.erased_at,
             },
             "events": [],
+            "article_changes": [],
         }
 
     row, name, display_name = unit
@@ -2287,6 +2293,27 @@ async def unit_timeline(
                 ),
             }
         )
+
+    # «КЯ-14»: the pack moved to another article by hand, oldest first. Who
+    # changed it is an administrative actor, as a correction's corrector is:
+    # masked by stealth, not narrowed by the scope; names typed into the
+    # reason are scrubbed by both.
+    article_changes = [
+        {
+            "from_battery_name": change.from_battery_name,
+            "to_battery_name": change.to_battery_name,
+            "reason": outside.scrub(mask.scrub(change.reason)),
+            "corrected_at": _iso(change.corrected_at),
+            "corrected_by_name": mask.name(change.corrected_by_id, change.corrected_by_name),
+        }
+        for change in (
+            await db.execute(
+                select(UnitCorrection)
+                .where(UnitCorrection.unit_id == row.id)
+                .order_by(UnitCorrection.corrected_at, UnitCorrection.id)
+            )
+        ).scalars()
+    ]
 
     events: list[dict[str, Any]] = []
     previous: datetime = row.created_at
@@ -2340,6 +2367,7 @@ async def unit_timeline(
         },
         "erased": None,
         "events": events,
+        "article_changes": article_changes,
     }
 
 

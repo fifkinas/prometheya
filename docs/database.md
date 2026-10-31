@@ -2952,6 +2952,15 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 - **No repair.** The table is new.
 - **The downgrade** counts the resets it forgets, drops the index and the table; the balances read as before «КЯ-12».
 
+## Article changes (`unit_corrections`, `d8b3f6a1e472`)
+
+«КЯ-14» (31.10.2026; `down_revision` `f3a9c6e2d814`, «КЯ-12»). «Змінити виріб»: a pack scanned under the wrong article is moved to the right one by hand, with a reason, on the record (the owner, 28.10.2026 — thirteen packs under PRO-3S6P-21700-50S-01 that were 6S3P).
+
+- **`unit_corrections`** — one row per pack moved: `unit_id` NOT NULL → `battery_units` (`fk_unit_corrections_unit`, **RESTRICT** — «Виріб зі зміною виробу не можна видалити — записи про зміну зберігаються назавжди»); `from_battery_id` / `to_battery_id` → `battery_configs` (`fk_unit_corrections_from_battery`, `fk_unit_corrections_to_battery`, SET NULL) with `from_battery_name` / `to_battery_name` frozen in VARCHAR(120); `reason` String(300), at least five characters after trimming (`ck_unit_corrections_reason`, «Причина зміни виробу — щонайменше 5 символів»); `corrected_at` TIMESTAMPTZ default `now()`; `corrected_by_id` (`fk_unit_corrections_corrected_by`, SET NULL) with `corrected_by_name` frozen. `ix_unit_corrections_unit` is the timeline's read, `ix_unit_corrections_corrected_at` a period's. Every named constraint has its sentence in `CONSTRAINT_MESSAGES`.
+- **The row is the history; the pack's `battery_id` is the fact.** `services/unit_article.change_battery` writes the row and `UPDATE battery_units SET battery_id = :to WHERE id = :unit AND battery_id = :from` in the same transaction — the `WHERE` on the old article is the race guard (a pack somebody moved first answers «Виріб щойно змінив інший…» and is left alone). Every reader that counts by article — the board, the norm, «Продуктивність», the orders — follows `battery_units.battery_id` without knowing this table exists. Nothing is ever deleted (Ш), except by the programmer's test-pack delete (`production_service.delete_test_unit`), which removes the pack's rows by name in its own transaction and counts them in the journal line («, виправлень артикула: N»).
+- **No repair.** The table is new; nothing existing can violate it.
+- **The downgrade** counts the records it forgets, drops both indexes and the table; the packs keep the article they were moved to.
+
 ## The management shift (`shifts.is_management`, `e7b3d9f2a614`)
 
 «Х-10» (29.10.2026). A manager's override of a person no shift of the date holds, written while the manager's own shift is a draft with a real crew, has nowhere honest to go: the crew's draft would carry it into a statement the foreman has not handed in, and a new shift of the manager's own is impossible beside the draft (`uq_shifts_foreman_date`). So each date may have **one management shift**: `is_management = true`, `foreman_id NULL`, `closed`, `submitted_at NULL`.

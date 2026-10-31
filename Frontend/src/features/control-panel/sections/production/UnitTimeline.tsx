@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { RotateCcw, ShieldAlert, Trash2, UserRoundPen, UsersRound } from 'lucide-react';
+import { Pencil, RotateCcw, ShieldAlert, Trash2, UserRoundPen, UsersRound } from 'lucide-react';
 
 import {
     productionApi,
+    type ArticleChange,
     type TimelineEvent,
     type UnattributedRun,
     type UnitTimeline as Timeline,
@@ -13,6 +14,7 @@ import { Badge, Button, Skeleton } from '@/components/ui';
 import { eventStageLabel, unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
+import ChangeArticleModal from './ChangeArticleModal';
 import { kyivDayClock, kyivISODate } from './kyivClock';
 import MarkDefectModal from './MarkDefectModal';
 import { stepText } from './rackAge';
@@ -25,7 +27,8 @@ interface UnitTimelineProps {
     /**
      * correct_production («КЯ-4»): the four corrections are drawn —
      * «Позначити брак», «На переробку», «Списати» on the pack,
-     * «Зарахувати іншому» on each work scan. Off by default: a rack list opens the same timeline to
+     * «Зарахувати іншому» on each work scan, and «Змінити виріб…» for the
+     * pack («КЯ-14»). Off by default: a rack list opens the same timeline to
      * read it.
      */
     canCorrect?: boolean;
@@ -39,22 +42,29 @@ const MARKABLE = new Set(['assembled', 'welded', 'soldered', 'ready']);
 
 type TimelineRefusal = NonNullable<Timeline['refusals']>[number];
 type TimelineRow =
-    { kind: 'event'; event: TimelineEvent } | { kind: 'refusal'; refusal: TimelineRefusal };
+    | { kind: 'event'; event: TimelineEvent }
+    | { kind: 'refusal'; refusal: TimelineRefusal }
+    | { kind: 'article'; change: ArticleChange };
 
 /**
- * The steps and the pack's refused scans («КЯ-2») in one list by time. Both
- * come oldest first; a refusal at the same instant as a step stands after it.
+ * The steps, the pack's refused scans («КЯ-2») and its article changes
+ * («КЯ-14») in one list by time. All come oldest first; a refusal or a
+ * change at the same instant as a step stands after it.
  */
-function byTime(events: TimelineEvent[], refusals: TimelineRefusal[]): TimelineRow[] {
+function byTime(
+    events: TimelineEvent[],
+    refusals: TimelineRefusal[],
+    changes: ArticleChange[] = [],
+): TimelineRow[] {
     const at = (iso: string | null) => (iso ? Date.parse(iso) : Number.NEGATIVE_INFINITY);
     const rows: TimelineRow[] = events.map((event) => ({ kind: 'event', event }));
-    for (const refusal of refusals) {
-        const t = at(refusal.at);
+    const place = (t: number, item: TimelineRow) => {
         const later = rows.findIndex((row) => row.kind === 'event' && at(row.event.scanned_at) > t);
-        const item: TimelineRow = { kind: 'refusal', refusal };
         if (later === -1) rows.push(item);
         else rows.splice(later, 0, item);
-    }
+    };
+    for (const refusal of refusals) place(at(refusal.at), { kind: 'refusal', refusal });
+    for (const change of changes) place(at(change.corrected_at), { kind: 'article', change });
     return rows;
 }
 
@@ -91,14 +101,33 @@ export default function UnitTimeline({ serial, canCorrect = false }: UnitTimelin
  * The pack's own corrections («КЯ-4»): a defect marked by hand, and the two
  * ways off the shelf once it is there. Mounted only for a holder of the right,
  * so the confirm and the toast it needs are never asked of a reading screen.
+ *
+ * «Змінити виріб…» («КЯ-14») opens the same dialog as a person's scans for
+ * this one pack; a binned label has nothing left to change.
  */
-function UnitActions({ unit }: { unit: NonNullable<Timeline['unit']> }) {
+function UnitActions({
+    unit,
+    lastStep,
+}: {
+    unit: NonNullable<Timeline['unit']>;
+    lastStep: TimelineEvent | undefined;
+}) {
     const [marking, setMarking] = useState(false);
+    const [changing, setChanging] = useState(false);
     const { rework, scrap, busy } = useDefectExit();
 
-    if (!MARKABLE.has(unit.current_stage) && unit.current_stage !== 'defect') return null;
+    const changeable = unit.discarded_at === null;
+    if (!MARKABLE.has(unit.current_stage) && unit.current_stage !== 'defect' && !changeable) {
+        return null;
+    }
     return (
         <div className="flex flex-wrap gap-2">
+            {changeable && (
+                <Button size="sm" variant="secondary" onClick={() => setChanging(true)}>
+                    <Pencil size={14} aria-hidden="true" />
+                    Змінити виріб…
+                </Button>
+            )}
             {MARKABLE.has(unit.current_stage) && (
                 <Button size="sm" variant="secondary" onClick={() => setMarking(true)}>
                     <ShieldAlert size={14} aria-hidden="true" />
@@ -134,6 +163,20 @@ function UnitActions({ unit }: { unit: NonNullable<Timeline['unit']> }) {
                     serial={unit.serial}
                     batteryName={unit.battery_name}
                     onClose={() => setMarking(false)}
+                />
+            )}
+            {changing && (
+                <ChangeArticleModal
+                    items={[
+                        {
+                            serial: unit.serial,
+                            battery_name: unit.battery_name,
+                            stage: unitStageLabel(unit.current_stage),
+                            maker: lastStep?.worker_name ?? null,
+                            at: lastStep?.scanned_at ?? unit.printed_at,
+                        },
+                    ]}
+                    onClose={() => setChanging(false)}
                 />
             )}
         </div>
@@ -229,7 +272,8 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
     }
     const unit = data.unit;
     if (!unit) return null;
-    const rows = byTime(data.events, data.refusals ?? []);
+    const rows = byTime(data.events, data.refusals ?? [], data.article_changes ?? []);
+    const lastStep = data.events.findLast((event) => WORK_STAGES.has(event.stage));
 
     return (
         <div className="flex flex-col gap-4">
@@ -249,7 +293,7 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                     {unit.defect_stage ? `, етап: ${unit.defect_stage}` : ''}
                 </p>
             ) : null}
-            {canCorrect && <UnitActions unit={unit} />}
+            {canCorrect && <UnitActions unit={unit} lastStep={lastStep} />}
 
             <ol className="flex flex-col divide-y divide-line rounded-md border border-line">
                 <li className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm">
@@ -258,6 +302,25 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                     <span className="text-ink-muted">{unit.printed_by_name ?? ''}</span>
                 </li>
                 {rows.map((row, i) => {
+                    if (row.kind === 'article') {
+                        const c = row.change;
+                        return (
+                            <li
+                                key={`article:${c.corrected_at ?? ''}:${i}`}
+                                className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 text-sm"
+                            >
+                                <span className="tnum text-ink-muted">
+                                    {kyivDayClock(c.corrected_at)}
+                                </span>
+                                <span className="font-semibold text-ink">
+                                    Виріб змінено: {c.from_battery_name} → {c.to_battery_name}
+                                </span>
+                                <span className="text-ink-muted">
+                                    {c.corrected_by_name}, причина: {c.reason}
+                                </span>
+                            </li>
+                        );
+                    }
                     if (row.kind === 'refusal') {
                         const r = row.refusal;
                         return (

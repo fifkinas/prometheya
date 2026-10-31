@@ -51,8 +51,13 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
                 result.corrections > 0
                     ? ` і ${result.corrections} ${correctionsWith(result.corrections)} зарахування`
                     : '';
+            // «КЯ-14»: the record of a changed article goes with the test pack too.
+            const articles =
+                result.article_changes > 0
+                    ? `, ${result.article_changes} ${correctionsWith(result.article_changes)} артикула`
+                    : '';
             toast.success(
-                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування${corrections}.`,
+                `Виріб ${result.serial} видалено назавжди разом із ${result.events} ${eventsWith(result.events)} сканування${corrections}${articles}.`,
                 6000,
             );
             void queryClient.invalidateQueries({ queryKey: productionKeys.all });
@@ -66,6 +71,7 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
     const corrections =
         timeline.data?.events.reduce((sum, event) => sum + (event.corrections?.length ?? 0), 0) ??
         0;
+    const articleChanges = timeline.data?.article_changes?.length ?? 0;
     const matches = typed.trim() === unit.serial;
     const close = () => {
         if (remove.isPending) return;
@@ -112,6 +118,8 @@ export default function TestUnitDelete({ serial }: { serial: string }) {
                             : `${events} ${eventsWord(events)} сканування`}
                         {corrections > 0 &&
                             `, а з ними ${corrections} ${correctionsWord(corrections)} зарахування — це теж тестові дані`}
+                        {articleChanges > 0 &&
+                            `, і ${articleChanges} ${correctionsWord(articleChanges)} артикула`}
                         . Повернути це не можна.
                     </p>
                     <p className="m-0 text-ink-muted">

@@ -60,6 +60,8 @@ interface WorkerDossierModalProps {
      * mirrored from «Люди» («З-8»).
      */
     canViewProduction: boolean;
+    /** correct_production — the «Сканування» rows open «Змінити виріб» («КЯ-14»). */
+    canCorrectProduction?: boolean;
     /**
      * Whether the viewer holds `archive_workers` — «Архівувати». The button
      * used to be drawn for everyone who could open the dossier and let the
@@ -114,6 +116,7 @@ export default function WorkerDossierModal({
     canOverrideAttendance,
     canSeePay,
     canViewProduction,
+    canCorrectProduction = false,
     canArchive,
     viewerCode,
     viewerRole,
@@ -354,7 +357,11 @@ export default function WorkerDossierModal({
 
             {canViewProduction && (
                 <TabPanel id="scans" active={activeTab}>
-                    <PersonDayTimeline workerId={d.worker.id} attDate={attDate} />
+                    <PersonDayTimeline
+                        workerId={d.worker.id}
+                        attDate={attDate}
+                        canCorrect={canCorrectProduction}
+                    />
                 </TabPanel>
             )}
 
