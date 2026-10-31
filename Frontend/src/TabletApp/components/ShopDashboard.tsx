@@ -299,10 +299,10 @@ export default function ShopDashboard() {
                     className={`flex shrink-0 items-center gap-6 rounded-2xl px-10 py-6 ${status.surface}`}
                 >
                     {/* bg-current so the dot takes the foreground colour: it used to
-                        take the same token as the pill and was invisible too. */}
-                    <div
-                        className={`h-3 w-3 shrink-0 animate-pulse rounded-full bg-current ${status.ink}`}
-                    />
+                        take the same token as the pill and was invisible too. Static
+                        since P-39: the colour already says the state, and a pulse
+                        on a screen that is always on reads as an alarm. */}
+                    <div className={`h-3 w-3 shrink-0 rounded-full bg-current ${status.ink}`} />
                     <h1 className={`text-3xl font-semibold ${status.ink}`}>
                         <ReservedLabel options={STATUS_LABELS} active={status.label} />
                     </h1>
