@@ -2945,7 +2945,7 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 
 ## The norm balance resets (`norm_balance_resets`, `f3a9c6e2d814`)
 
-«КЯ-12» (30.10.2026; `down_revision` `c7e4a1f9d362`, «Ж-1f»). «Скинути баланс з дати…»: the norm balance («КЯ-5», `docs/orders.md`) counts only days on or after the person's latest reset.
+«КЯ-12» (30.10.2026; `down_revision` `a6d4f2c8e135`, «СК-20»). «Скинути баланс з дати…»: the norm balance («КЯ-5», `docs/orders.md`) counts only days on or after the person's latest reset.
 
 - **`norm_balance_resets`** — one row per reset: `worker_id` → `workers` (`fk_norm_balance_resets_worker`, SET NULL, as `paid_days.worker_id`); `reset_from` Date NOT NULL; `reason` String(200), at least three characters after trimming (`ck_norm_balance_resets_reason`, «Напишіть причину скидання балансу — щонайменше 3 символи»); `by_id` (`fk_norm_balance_resets_by`, SET NULL) with `by_name` frozen; `at` TIMESTAMPTZ default `now()`. `ck_norm_balance_resets_from` — `reset_from <= (timezone('Europe/Kyiv', at))::date + 1`: tomorrow in Kyiv at the latest, read from the row's own `at` so the rule does not drift with the clock. `ix_norm_balance_resets_worker_at` on `(worker_id, at)` is every read's «latest row per person». Every named constraint has its sentence in `CONSTRAINT_MESSAGES`.
 - **Never edited, never deleted** (Ш): a wrong reset is undone by a newer one with an earlier date.
