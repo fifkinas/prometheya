@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { ScanEvent, ScanResult } from '@/api/production.api';
 import { plural } from '@/lib/plural';
@@ -9,6 +9,8 @@ import ScanTile from './ScanTile';
 import { useScanFlash, type ScanFlashCue } from './scanFlashCue';
 import { playScanSound } from './scanSound';
 import { noEnterScanText } from './stationErrors';
+import OutboxList from './OutboxList';
+import { CHAIN_STUCK_TEXT, QUEUED_TEXT, chainWaitText, deliveredText } from './outboxWords';
 import { STATION_SCROLL, TONE_TEXT, type FeedbackTone } from './stationStyles';
 import type { ScannerNotice } from './useWedgeScanner';
 
@@ -31,8 +33,25 @@ export type StationFeedback =
           changedFrom?: string | null | undefined;
           /** The first pack scanned of the run this table has just printed. */
           firstOfRun?: boolean | undefined;
+          /**
+           * «СК-20»: the answer came from the outbox's flush, not the beep —
+           * `sentAt` is when this page got it. The line then says both times.
+           */
+          delivered?: { sentAt: number } | undefined;
       }
     | { kind: 'refusal'; serial: string; message: string; at: number }
+    /**
+     * «СК-20»: the server did not answer; the scan is kept on this device and
+     * goes by itself. Amber, never green: nothing is recorded yet.
+     * `waiting` is the chain rule's «retry in a minute» for it.
+     */
+    | {
+          kind: 'queued';
+          clientId: string;
+          serial: string;
+          at: number;
+          waiting: { attempts: number; stuck: boolean } | null;
+      }
     /** «КЯ-1»: «Брак» pressed at this table and written. */
     | { kind: 'defect'; result: ScanResult; at: number };
 
@@ -108,7 +127,7 @@ function shownOf(
             tone: 'idle',
         };
     }
-    if (feedback?.kind === 'refusal') {
+    if (feedback?.kind === 'refusal' || feedback?.kind === 'queued') {
         return {
             serial: feedback.serial,
             article: null,
@@ -117,8 +136,8 @@ function shownOf(
             // moment of the attempt is what the worker is looking for.
             time: timeOf(feedback.at),
             dateTime: null,
-            message: feedback.message,
-            tone: 'refused',
+            message: feedback.kind === 'refusal' ? feedback.message : QUEUED_TEXT,
+            tone: feedback.kind === 'refusal' ? 'refused' : 'unbound',
         };
     }
     // After a reload the session has heard nothing yet; the table's last
@@ -138,9 +157,15 @@ function shownOf(
     return null;
 }
 
-/** What the whole screen flashes for an answer («СК-14»): the card's own tone, in two colours. */
-function cueOf(feedback: StationFeedback): ScanFlashCue {
+/**
+ * What the whole screen flashes for an answer («СК-14»): the card's own tone,
+ * in two colours. A scan kept on the device flashes nothing: green would say
+ * it went through, red that it was refused, and neither is true yet.
+ */
+function cueOf(feedback: StationFeedback): ScanFlashCue | null {
     switch (feedback.kind) {
+        case 'queued':
+            return null;
         case 'result':
             // «ВТК-1» (29.10.2026): a defect the testing bench recorded is red
             // with its sentence, as a defect written at a work table is since
@@ -187,12 +212,30 @@ function shortText(length: number): string {
     return `Код закороткий: ${length} ${word}, не 10 — відскануйте етикетку ще раз`;
 }
 
-/** What a red strip says when the scan just read is not the answer on the tile. */
+/**
+ * What the strip above the tile says when the scan just read is not the answer
+ * on it: red for a refusal or a broken burst, amber for a scan kept on this
+ * device («СК-20»).
+ */
 function refusalOf(feedback: StationFeedback | null, notice: ScannerNotice | null) {
-    if (notice?.kind === 'short') return { text: shortText(notice.length), read: null };
-    if (notice?.kind === 'no-enter') return { text: noEnterScanText(notice.text), read: null };
+    if (notice?.kind === 'short') {
+        return { text: shortText(notice.length), read: null, queued: false };
+    }
+    if (notice?.kind === 'no-enter') {
+        return { text: noEnterScanText(notice.text), read: null, queued: false };
+    }
     if (feedback?.kind === 'refusal') {
-        return { text: feedback.message, read: { serial: feedback.serial, at: feedback.at } };
+        return {
+            text: feedback.message,
+            read: { serial: feedback.serial, at: feedback.at },
+            queued: false,
+        };
+    }
+    if (feedback?.kind === 'queued') {
+        const { waiting } = feedback;
+        let text = QUEUED_TEXT;
+        if (waiting) text = waiting.stuck ? CHAIN_STUCK_TEXT : chainWaitText(waiting.attempts);
+        return { text, read: { serial: feedback.serial, at: feedback.at }, queued: true };
     }
     return null;
 }
@@ -200,6 +243,7 @@ function refusalOf(feedback: StationFeedback | null, notice: ScannerNotice | nul
 const STRIP = 'rounded-md px-[2vmin] py-[1vmin] text-st-body font-semibold';
 const STRIP_WARNING = `${STRIP} bg-warning/10 text-warning`;
 const STRIP_DANGER = `${STRIP} bg-danger/10 text-danger`;
+const STRIP_SUCCESS = `${STRIP} bg-success/10 text-success`;
 
 /**
  * The answer to the last scan: the tile, the strips under it, the day's
@@ -242,6 +286,13 @@ const STRIP_DANGER = `${STRIP} bg-danger/10 text-danger`;
  * «ВТК-1» at the testing bench), a short burst and a burst without Enter. The card is the one place that receives every answer, so
  * the flash answers the very object the card shows and the sound plays for.
  */
+/** An answer that recorded something: the tile draws it. */
+function recorded(
+    feedback: StationFeedback,
+): feedback is Extract<StationFeedback, { kind: 'result' | 'defect' }> {
+    return feedback.kind === 'result' || feedback.kind === 'defect';
+}
+
 export default function LastScanFeedback({
     feedback,
     lastScan,
@@ -258,11 +309,11 @@ export default function LastScanFeedback({
     // rendering, React's own pattern for state that follows a prop.
     const [seen, setSeen] = useState<StationFeedback | null>(feedback);
     const [kept, setKept] = useState<StationFeedback | null>(
-        feedback && feedback.kind !== 'refusal' ? feedback : null,
+        feedback && recorded(feedback) ? feedback : null,
     );
     if (feedback !== seen) {
         setSeen(feedback);
-        if (feedback && feedback.kind !== 'refusal') setKept(feedback);
+        if (feedback && recorded(feedback)) setKept(feedback);
     }
 
     useEffect(() => {
@@ -272,19 +323,22 @@ export default function LastScanFeedback({
     }, [feedback]);
 
     // Each answer and each burst is a new object, so the same refusal twice in
-    // a row is heard twice — as it is shown twice.
+    // a row is heard twice — as it is shown twice. Keyed on `at`: the outbox
+    // re-draws a waiting scan's line every minute («СК-20»), and that is not
+    // a new answer to hear. A scan kept on the device beeps as accepted — the
+    // person must not stop. «СК-14»: the same object flashes the whole screen.
+    const heardAt = useRef<number | null>(null);
     useEffect(() => {
-        if (feedback) playScanSound(feedback.kind === 'refusal' ? 'refused' : 'accepted');
-    }, [feedback]);
+        if (!feedback || heardAt.current === feedback.at) return;
+        heardAt.current = feedback.at;
+        playScanSound(feedback.kind === 'refusal' ? 'refused' : 'accepted');
+        const cue = cueOf(feedback);
+        if (cue) flash(cue);
+    }, [feedback, flash]);
 
     useEffect(() => {
         if (notice?.kind === 'short' || notice?.kind === 'no-enter') playScanSound('refused');
     }, [notice]);
-
-    // «СК-14»: the same objects again, for the whole screen.
-    useEffect(() => {
-        if (feedback) flash(cueOf(feedback));
-    }, [feedback, flash]);
 
     useEffect(() => {
         if (notice?.kind === 'short') flash({ tone: 'refused', text: shortText(notice.length) });
@@ -296,16 +350,16 @@ export default function LastScanFeedback({
     if (idle && feedback === null && notice === null && !lead) return <>{idle}</>;
 
     const refusal = refusalOf(feedback, notice);
-    // The tile is the answer itself, or — under a refusal — the pack before it.
-    const tileSource = feedback && feedback.kind !== 'refusal' ? feedback : kept;
+    // The tile is the answer itself, or — under a refusal or a scan kept on
+    // the device — the pack before it.
+    const tileSource = feedback && recorded(feedback) ? feedback : kept;
     const shown = shownOf(tileSource, lastScan, foundAt);
     const held = refusal === null && feedback !== null && fadedAt !== feedback.at;
     const accepted = feedback?.kind === 'result' ? feedback : null;
     const pictured = tileSource?.kind === 'result' ? tileSource : null;
     const card = pictured?.result.battery ?? null;
     const defect = feedback?.kind === 'defect' ? feedback.result : null;
-    const tileColor =
-        tileSource && tileSource.kind !== 'refusal' ? tileSource.result.battery?.color : null;
+    const tileColor = tileSource && recorded(tileSource) ? tileSource.result.battery?.color : null;
 
     return (
         <div
@@ -323,7 +377,13 @@ export default function LastScanFeedback({
                 >
                     <span className="overline">Останнє сканування</span>
                     {refusal && (
-                        <div className="shrink-0 rounded-md bg-danger-solid px-[2vmin] py-[1.2vmin] text-white">
+                        <div
+                            className={`shrink-0 rounded-md px-[2vmin] py-[1.2vmin] ${
+                                refusal.queued
+                                    ? 'border-2 border-warning bg-warning/10 text-warning'
+                                    : 'bg-danger-solid text-white'
+                            }`}
+                        >
                             <p className="text-st-header font-semibold">{refusal.text}</p>
                             {refusal.read && (
                                 <p className="text-st-body">
@@ -362,6 +422,13 @@ export default function LastScanFeedback({
                             and the warning after it when nobody holds the
                             table. */}
                         {defect && <p className={STRIP_DANGER}>{defect.message}</p>}
+                        {/* «СК-20»: a scan the outbox delivered, with its two times. */}
+                        {accepted?.delivered && (
+                            <p className={STRIP_SUCCESS}>
+                                {deliveredText(accepted.result, accepted.delivered.sentAt)}
+                            </p>
+                        )}
+                        <OutboxList />
                         {notice?.kind === 'slow' && (
                             <p className={STRIP_WARNING}>
                                 Сканер повільний — перевірте кабель або USB-хаб

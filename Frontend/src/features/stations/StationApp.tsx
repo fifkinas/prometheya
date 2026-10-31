@@ -35,6 +35,7 @@ import {
     STATION_WORK_MAIN,
 } from './stationStyles';
 import TestingStation from './TestingStation';
+import { useOutboxFlusher } from './useOutbox';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
 import { NOT_LISTENING, useScreenListens } from './useScreenListens';
 import { useStationHoming, type StationHoming } from './useStationHoming';
@@ -372,6 +373,8 @@ interface StationScreenProps {
  */
 function StationScreen({ code, view, isError, updatedAt, homing }: StationScreenProps) {
     const queryClient = useQueryClient();
+    // «СК-20»: the page's one flusher of the scans kept on this device.
+    useOutboxFlusher();
     // A refused kiosk refuses the station's own GET as well: asking it again
     // turns the screen into the lock card that says why.
     const loginQr = useStationLoginQr(() => {

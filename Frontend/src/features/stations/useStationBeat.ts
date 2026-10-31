@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { productionApi } from '@/api/production.api';
 
+import { clockDriftSeconds, noteBeatAnswered, outboxState, setOutboxBeat } from './scanOutbox';
 import { writeHomedCode } from './stationHoming';
 import { startTouchCounter, takeTouches } from './touchCounter';
 import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
@@ -22,6 +23,13 @@ import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
  * the code is written to the page's storage, so the next boot opens the new
  * table, and the page navigates there. Its next beat — on that load — reports
  * the new code, which is what ends «Перенесення надіслано» on the panel.
+ *
+ * «СК-20»: the PC beat also says how many scans the page still holds and how
+ * far its clock is from the server's (the latest scan answer's
+ * `drift_seconds`), which «Пристрої» draws as «Стіл w1_0: 3 у черзі». And the
+ * beat of a seated page is the one the scan outbox sends before every flush
+ * (`setOutboxBeat`): only a beat the server answered closes the break in
+ * contact inside which the queued times are believed.
  */
 
 export type StationBeatKind = 'tablet' | 'pc';
@@ -75,37 +83,54 @@ export function useStationBeat(
         if (kind !== 'pc' || runsOnTablet()) return;
         const stopTouches = startTouchCounter();
         let stopped = false;
-        let inFlight = false;
+        // The beat on the wire: the outbox asking for one while it flies
+        // waits for that one rather than sending a second.
+        let inFlight: Promise<boolean> | null = null;
 
-        const beat = async () => {
-            if (stopped || inFlight) return;
-            inFlight = true;
+        const run = async (): Promise<boolean> => {
             try {
                 // «Т-6a»: the clicks since the last beat; a lost beat loses them.
                 const body = { device_id: pcDeviceId(), touches: takeTouches() };
+                // «СК-20»: a seated page says what it holds; an unseated one
+                // has no table to scan at, so nothing to say.
                 const answer =
                     code === null
                         ? await productionApi.pcBeatUnseated(body)
-                        : await productionApi.pcBeat(code, body);
+                        : await productionApi.pcBeat(code, {
+                              ...body,
+                              outbox: outboxState().rows.length,
+                              clock_drift_seconds: clockDriftSeconds(),
+                          });
+                if (code !== null) noteBeatAnswered();
                 const target = answer.command?.move_to;
                 if (!stopped && target && target !== code) {
                     writeHomedCode(target);
                     void navigate(`/station/${target}`, { replace: true });
                 }
+                return true;
             } catch {
                 // The next beat tries again; a page that stays silent is what
                 // «Сторінку не бачили понад 3 хв» on the panel is for.
-            } finally {
-                inFlight = false;
+                return false;
             }
         };
 
+        const beat = (): Promise<boolean> => {
+            if (stopped) return Promise.resolve(false);
+            inFlight ??= run().finally(() => {
+                inFlight = null;
+            });
+            return inFlight;
+        };
+
+        if (code !== null) setOutboxBeat(beat);
         void beat();
         const timer = setInterval(() => void beat(), PC_BEAT_MS);
         return () => {
             stopped = true;
             clearInterval(timer);
             stopTouches();
+            if (code !== null) setOutboxBeat(null);
         };
     }, [kind, code, navigate]);
 }

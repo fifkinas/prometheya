@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { productionApi, type ScanSource, type StationView } from '@/api/production.api';
+import type { ScanSource, StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
@@ -14,6 +15,7 @@ import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
 import { STATION_ACTIONS, STATION_WORK_MAIN } from './stationStyles';
 import { useFloorDefect } from './useFloorDefect';
+import { queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 type ScanTask = 'welding' | 'soldering';
@@ -68,11 +70,21 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
     // Callbacks on the hook, not on `mutate`: a second scan can leave before
     // the first one answers, and React Query runs per-call callbacks only for
     // the latest call — the first unit's answer would never reach the screen.
+    // «СК-20»: the flush's answer to a scan kept on this device.
+    useOutboxAnswers(setFeedback);
+
     const scan = useMutation({
+        // «СК-20»: an unanswered scan is kept on this device and comes back
+        // `queued`; only the server's refusal reaches `onError`.
         mutationFn: ({ serial, source }: ScanVars) =>
-            productionApi.scan({ serial, workplace_code: code, source }),
-        onSuccess: (result, { seq }) => {
+            deliver({ kind: 'scan', serial, workplace_code: code, source }),
+        onSuccess: (delivery, { seq }) => {
             if (!isNewest(seq)) return;
+            if (delivery.status === 'queued') {
+                setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            const { result } = delivery;
             // «У-4»: a pack of another article on this rack is named, never refused.
             const changedFrom = watchArticle(result);
             setFeedback({ kind: 'result', result, at: Date.now(), changedFrom });

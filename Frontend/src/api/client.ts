@@ -86,6 +86,19 @@ function withDeadline(timeoutMs: number, caller?: AbortSignal | null) {
 }
 
 /**
+ * A request that never got an answer: the fetch was rejected, or the deadline
+ * ran out. An `Error` like any other to every caller that only shows
+ * `message`; a class of its own so the station's outbox («СК-20») can tell it
+ * from a refusal without reading the sentence.
+ */
+export class NetworkError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'NetworkError';
+    }
+}
+
+/**
  * The Ukrainian sentence for a request that never came back, told apart from
  * one that could not go out at all. «Перевірте підключення» is useless advice
  * when the Wi-Fi is fine and it is the server that has gone quiet.
@@ -93,8 +106,8 @@ function withDeadline(timeoutMs: number, caller?: AbortSignal | null) {
 function networkFailure(error: unknown, expired: boolean, what: string): Error {
     log.warn(`[network] ${what} failed:`, error);
     return expired
-        ? new Error("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.")
-        : new Error("Помилка з'єднання з сервером. Перевірте підключення.");
+        ? new NetworkError("Сервер не відповідає. Перевірте зв'язок і спробуйте ще раз.")
+        : new NetworkError("Помилка з'єднання з сервером. Перевірте підключення.");
 }
 
 // STAGE 5: get rid of `any`. Use `unknown`
@@ -141,6 +154,22 @@ export class ApiError extends Error {
         this.data = data;
         this.code = typeof body.code === 'string' ? body.code : null;
     }
+}
+
+/**
+ * Whether a failed write may be sent again later, unchanged («СК-20», plan
+ * P-32 D4): the request never got an answer (a `NetworkError` — no network,
+ * or the deadline), or the answer came from the server falling, not from the
+ * server deciding — nginx's 502/503/504 while the backend container is
+ * swapped, and the application's own 5xx. Never a 4xx: an `ApiError` below
+ * 500 is the server's word about this write, and it is shown, not queued
+ * (invariant 29). Only a write the server can take twice without harm may be
+ * retried this way — the station scan, whose `client_id` makes a resend
+ * answer the first send.
+ */
+export function isRetriable(error: unknown): boolean {
+    if (error instanceof NetworkError) return true;
+    return error instanceof ApiError && error.status >= 500;
 }
 
 /**

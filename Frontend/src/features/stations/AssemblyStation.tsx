@@ -16,6 +16,7 @@ import {
     subjectOfOrderItem,
     type RunSubject,
 } from './runSubject';
+import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
@@ -32,6 +33,7 @@ import {
 } from './stationStyles';
 import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
+import { queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 interface ReprintState {
@@ -48,6 +50,9 @@ type PickTab = 'orders' | 'battery';
  * reprints. One at a time — the screen is one screen.
  */
 type AssemblyPane = 'scan' | PickTab | 'batch';
+
+/** «СК-20»: a serial whose scan this device still holds — not on the server yet. */
+const HELD_ROW = { text: 'Очікує', reprintable: true, tone: 'gone' } as const;
 
 interface AssemblyStationProps {
     code: string;
@@ -202,14 +207,26 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
         return true;
     };
 
+    // «СК-20»: the flush's answer to a scan kept on this device, and the
+    // run's rows that read «Очікує» while their scan is still held here.
+    useOutboxAnswers(setFeedback);
+    const outbox = useOutbox();
+
     const scan = useMutation({
+        // «СК-20»: an unanswered scan is kept on this device and comes back
+        // `queued`; only the server's refusal reaches `onError`.
         mutationFn: ({ serial }: { serial: string; seq: number }) =>
-            productionApi.scan({ serial, workplace_code: code, source: 'station' }),
+            deliver({ kind: 'scan', serial, workplace_code: code, source: 'station' }),
         // Hook-level callbacks, not per-call: React Query runs a per-call
         // onSuccess only for the latest mutate, and a burst of scans would
         // lose every answer but one.
-        onSuccess: (result, { seq }) => {
+        onSuccess: (delivery, { seq }) => {
             if (!isNewest(seq)) return;
+            if (delivery.status === 'queued') {
+                setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            const { result } = delivery;
             const changedFrom = watchArticle(result);
             // The first pack of the run just printed gets one more look
             // against the model while the run is still one pack deep.
@@ -528,7 +545,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             {batch.units.map(({ serial }) => {
                                 const state = reprints[serial];
                                 const busy = reprint.isPending && reprint.variables === serial;
-                                const row = unitRow(serial, unitStates.data);
+                                const row = outbox.rows.some((held) => held.serial === serial)
+                                    ? HELD_ROW
+                                    : unitRow(serial, unitStates.data);
                                 return (
                                     <li
                                         key={serial}

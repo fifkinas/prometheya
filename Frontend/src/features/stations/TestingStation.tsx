@@ -6,6 +6,7 @@ import { productionApi, type StationView, type TestResultBody } from '@/api/prod
 import { productionKeys } from '@/api/queryKeys';
 import { Button, Modal } from '@/components/ui';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
+import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
@@ -19,6 +20,7 @@ import {
     STATION_ACTIONS,
     STATION_WORK_MAIN,
 } from './stationStyles';
+import { queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
 // The inspection bench's own stage (`core.defects.QC_STAGE`), which is where a
@@ -98,22 +100,35 @@ export default function TestingStation({ code, view }: TestingStationProps) {
     // Callbacks on the hook, not on `mutate`: a second scan can leave before
     // the first one answers, and React Query runs per-call callbacks only for
     // the latest call.
+    // «СК-20»: the flush's answer to a verdict kept on this device.
+    useOutboxAnswers(setFeedback);
+
     const verdict = useMutation({
+        // «СК-20»: an unanswered verdict — «Брак» with its reason included —
+        // is kept on this device and comes back `queued`; only the server's
+        // refusal, a full outbox or storage that cannot write reach `onError`.
         mutationFn: ({ body }: VerdictVars) =>
-            productionApi.testResult({ ...body, workplace_code: code }),
-        onSuccess: (result, { body, seq }) => {
+            deliver({ kind: 'test-result', ...body, workplace_code: code }),
+        onSuccess: (delivery, { body, seq }) => {
             if (body.verdict === 'defect') closeDefect();
             if (!isNewest(seq)) return;
+            if (delivery.status === 'queued') {
+                setFeedback(queuedFeedback(delivery.row));
+                return;
+            }
+            const { result } = delivery;
             // «У-4»: a pack of another article than the one before is named.
             const changedFrom = watchArticle(result);
             setFeedback({ kind: 'result', result, at: Date.now(), changedFrom });
         },
         onError: (error, { body, seq }) => {
             const message = stationErrorText(error);
-            // «КЯ-1»: a network failure on «Брак» is not an answer — the
-            // dialog stays open with the reason inside, and the next scan
-            // tries again. A refusal is the server's word about this pack,
-            // and its sentence says what to do instead.
+            // «КЯ-1»: a failure that is not the server's answer — since
+            // «СК-20» only a full outbox or storage that cannot write, a
+            // network failure is kept and comes back `queued` — leaves the
+            // dialog open with the reason inside, and the next scan tries
+            // again. A refusal is the server's word about this pack, and
+            // its sentence says what to do instead.
             if (body.verdict === 'defect') {
                 if (!(error instanceof ApiError)) {
                     setDefectError(message);

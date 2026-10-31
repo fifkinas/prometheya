@@ -1,11 +1,25 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError } from '@/api/client';
 import { productionApi, type ScanResult } from '@/api/production.api';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
 import WeldSolderStation from './WeldSolderStation';
+import { QUEUED_TEXT } from './outboxWords';
+import { flushOutbox, OUTBOX_FULL, outboxState, resetOutboxForTests } from './scanOutbox';
+import { ApiError, NetworkError } from '@/api/client';
+
+// «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
+
+/** «СК-20»: every scan carries its beep's record. */
+const CLOCK = {
+    client_id: expect.any(String) as unknown,
+    scanned_at: expect.any(String) as unknown,
+    sent_at: expect.any(String) as unknown,
+};
+
+afterEach(() => resetOutboxForTests());
 
 /** A scanner's burst at whatever holds the focus, the way a wedge scanner types. */
 function scanBurst(serial: string, target: Element = document.body) {
@@ -35,6 +49,7 @@ describe('WeldSolderStation', () => {
             serial: '0000000017',
             workplace_code: 'weld_1',
             source: 'station',
+            ...CLOCK,
         });
         expect(screen.getByText('0000000017')).toBeInTheDocument();
         expect(screen.getByText('13S4P Ebike')).toBeInTheDocument();
@@ -51,16 +66,15 @@ describe('WeldSolderStation', () => {
         expect(screen.getByText('0000000025')).toBeInTheDocument();
     });
 
-    it('shows Ukrainian, not «API Error», when a proxy answers without a sentence', async () => {
+    it('keeps the scan on the device, amber, when the proxy answers 502 («СК-20»)', async () => {
         vi.spyOn(productionApi, 'scan').mockRejectedValue(new ApiError(502, {}));
         renderStation();
 
         scanBurst('0000000041');
 
-        expect(
-            await screen.findByText('Сервер тимчасово не відповідає. Спробуйте ще раз.'),
-        ).toBeInTheDocument();
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
         expect(screen.queryByText(/API Error/)).not.toBeInTheDocument();
+        expect(screen.queryByText('Зараховано: Коваленко Олег.')).not.toBeInTheDocument();
     });
 
     it('offers no manual serial field and no labels figure (owner, 29.10.2026)', () => {
@@ -94,5 +108,142 @@ describe('WeldSolderStation', () => {
 
         expect(screen.getByText('0000000025')).toBeInTheDocument();
         expect(screen.queryByText('0000000017')).not.toBeInTheDocument();
+    });
+});
+
+describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => {
+    const DOWN = new NetworkError("Помилка з'єднання з сервером. Перевірте підключення.");
+
+    it('keeps a scan the server did not answer: amber with its serial, never green', async () => {
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(DOWN);
+        renderStation();
+
+        scanBurst('0000000041');
+
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+        expect(screen.getAllByText('0000000041').length).toBeGreaterThan(0);
+        expect(screen.queryByText('Зараховано: Коваленко Олег.')).not.toBeInTheDocument();
+        expect(outboxState().rows.map((row) => row.serial)).toEqual(['0000000041']);
+        // The list under the tile names it, with its state.
+        expect(screen.getByText(/0000000041 · \d\d:\d\d — очікує/)).toBeInTheDocument();
+    });
+
+    it('never keeps a refusal: the server answered, and the line stays red', async () => {
+        const sentence = 'Цей виріб ще не зібрано — спершу відскануйте його на збиранні.';
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(new ApiError(409, { detail: sentence }));
+        renderStation();
+
+        scanBurst('0000000041');
+
+        expect(await screen.findByText(sentence)).toBeInTheDocument();
+        expect(screen.queryByText(QUEUED_TEXT)).not.toBeInTheDocument();
+        expect(outboxState().rows).toHaveLength(0);
+    });
+
+    it('turns the amber line green with both times once the flush is answered', async () => {
+        const scan = vi.spyOn(productionApi, 'scan').mockRejectedValueOnce(DOWN);
+        renderStation();
+        scanBurst('0000000041');
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+
+        scan.mockResolvedValue({
+            ...makeScanResult('0000000041'),
+            replayed: true,
+            time_corrected: false,
+            queued_seconds: 120,
+            drift_seconds: 0,
+        });
+        await act(async () => {
+            await flushOutbox();
+        });
+
+        expect(await screen.findByText('Зараховано: Коваленко Олег.')).toBeInTheDocument();
+        expect(
+            screen.getByText(/^Записано о \d\d:\d\d \(надіслано \d\d:\d\d\)$/),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(QUEUED_TEXT)).not.toBeInTheDocument();
+        expect(outboxState().rows).toHaveLength(0);
+    });
+
+    it('says «час сервера» when the server did not take the device time', async () => {
+        const scan = vi.spyOn(productionApi, 'scan').mockRejectedValueOnce(DOWN);
+        renderStation();
+        scanBurst('0000000041');
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+
+        scan.mockResolvedValue({ ...makeScanResult('0000000041'), time_corrected: true });
+        await act(async () => {
+            await flushOutbox();
+        });
+
+        expect(
+            await screen.findByText(/^Записано о \d\d:\d\d \(час сервера\)$/),
+        ).toBeInTheDocument();
+    });
+
+    it('turns the amber line red with the kept refusal', async () => {
+        const sentence = 'Цей виріб ще не зібрано — спершу відскануйте його на збиранні.';
+        const scan = vi.spyOn(productionApi, 'scan').mockRejectedValueOnce(DOWN);
+        renderStation();
+        scanBurst('0000000041');
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+
+        scan.mockRejectedValue(new ApiError(409, { detail: sentence, replayed: true }));
+        await act(async () => {
+            await flushOutbox();
+        });
+
+        expect((await screen.findAllByText(new RegExp(sentence))).length).toBeGreaterThan(0);
+        expect(screen.queryByText(QUEUED_TEXT)).not.toBeInTheDocument();
+        expect(outboxState().rows).toHaveLength(0);
+    });
+
+    it('says the chain-rule wait, with the count of tries the server keeps', async () => {
+        const scan = vi.spyOn(productionApi, 'scan').mockRejectedValueOnce(DOWN);
+        renderStation();
+        scanBurst('0000000041');
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+
+        scan.mockRejectedValue(
+            new ApiError(409, {
+                detail: 'Попередній етап цього виробу ще не надійшов на сервер.',
+                code: 'chain_wait',
+                retry_after: 60,
+                attempts: 2,
+            }),
+        );
+        await act(async () => {
+            await flushOutbox();
+        });
+
+        expect(
+            await screen.findByText(
+                'Чекає на попередній етап — спробує ще раз через 60 с (спроба 2)',
+            ),
+        ).toBeInTheDocument();
+        expect(outboxState().rows).toHaveLength(1);
+    });
+
+    it('says to stop and call the foreman when the outbox is full', async () => {
+        vi.spyOn(productionApi, 'scan').mockRejectedValue(DOWN);
+        renderStation();
+        // Down already, so every beep goes straight into the outbox.
+        scanBurst('0000000041');
+        expect(await screen.findByText(QUEUED_TEXT)).toBeInTheDocument();
+        const rows = Array.from({ length: 499 }, (_, i) => ({
+            ...outboxState().rows[0]!,
+            client_id: `fill-${i}`,
+        }));
+        const idb = (await import('idb-keyval')) as unknown as { _store: Map<string, unknown> };
+        idb._store.set('scan_outbox', [...outboxState().rows, ...rows]);
+        const { loadOutbox } = await import('./scanOutbox');
+        await act(async () => {
+            await loadOutbox();
+        });
+
+        scanBurst('0000000058');
+
+        expect(await screen.findByText(OUTBOX_FULL)).toBeInTheDocument();
+        expect(outboxState().rows).toHaveLength(500);
     });
 });

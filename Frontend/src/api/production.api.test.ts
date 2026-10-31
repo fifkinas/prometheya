@@ -17,6 +17,7 @@ import {
     qrSheetUrl,
     ReconciliationSchema,
     ReleaseResultSchema,
+    SCAN_TIMEOUT_MS,
     FinishRunResultSchema,
     ReprintResultSchema,
     ScanEventSchema,
@@ -578,10 +579,12 @@ describe('the calls hit the contract routes with the contract bodies', () => {
         post.mockResolvedValueOnce(envelope(SCAN_RESULT));
 
         await productionApi.scan({ serial: '0000000018', workplace_code: 'weld_1' });
-        expect(post).toHaveBeenCalledWith('/api/v1/production/scan', {
-            serial: '0000000018',
-            workplace_code: 'weld_1',
-        });
+        // «СК-20»: a scan waits 8 s, not the client's 20 — then it is kept.
+        expect(post).toHaveBeenCalledWith(
+            '/api/v1/production/scan',
+            { serial: '0000000018', workplace_code: 'weld_1' },
+            { timeoutMs: SCAN_TIMEOUT_MS },
+        );
     });
 
     it('records a test verdict with its defect', async () => {
@@ -594,13 +597,17 @@ describe('the calls hit the contract routes with the contract bodies', () => {
             defect_reason: 'Холодна пайка',
             defect_stage: 'soldering',
         });
-        expect(post).toHaveBeenCalledWith('/api/v1/production/test-result', {
-            serial: '0000000018',
-            workplace_code: 'test_1',
-            verdict: 'defect',
-            defect_reason: 'Холодна пайка',
-            defect_stage: 'soldering',
-        });
+        expect(post).toHaveBeenCalledWith(
+            '/api/v1/production/test-result',
+            {
+                serial: '0000000018',
+                workplace_code: 'test_1',
+                verdict: 'defect',
+                defect_reason: 'Холодна пайка',
+                defect_stage: 'soldering',
+            },
+            { timeoutMs: SCAN_TIMEOUT_MS },
+        );
     });
 
     it('binds without displacing unless asked to', async () => {

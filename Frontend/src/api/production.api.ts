@@ -402,6 +402,10 @@ export interface PcBeatBody {
     device_id: string;
     /** «Т-6a»: `pointerdown` on the page since the last beat. */
     touches?: number;
+    /** «СК-20»: the scans this page still holds for the server. */
+    outbox?: number;
+    /** «СК-20»: the page's clock minus the server's, from the latest scan answer. */
+    clock_drift_seconds?: number;
 }
 
 /**
@@ -468,6 +472,16 @@ export const ScanResultSchema = z.object({
     battery: BatteryCardSchema.nullable().optional(),
     /** «У-7»: what the shelf could not give this pack, one sentence a material. */
     stock_shortage: z.array(z.string()).default([]),
+    /**
+     * «СК-20», only on an answer to a body with the beep's clock: whether this
+     * `client_id` was written before (the station's own earlier send), whether
+     * the server stored its own time instead of the device's, how long the
+     * scan waited on the device, and the device clock minus the server's.
+     */
+    replayed: z.boolean().optional(),
+    time_corrected: z.boolean().optional(),
+    queued_seconds: z.number().optional(),
+    drift_seconds: z.number().optional(),
 });
 export type ScanResult = z.infer<typeof ScanResultSchema>;
 
@@ -1267,19 +1281,37 @@ export interface CreateUnitsBody {
     order_id?: number;
 }
 
-export interface ScanBody {
+/**
+ * The beep's own record («СК-20»): an id minted once per beep and sent with
+ * every retry of it, the device clock at the beep, and the device clock at
+ * this send. A body without them is the path before the outbox, byte for byte.
+ */
+export interface ScanClock {
+    client_id?: string;
+    scanned_at?: string;
+    sent_at?: string;
+}
+
+export interface ScanBody extends ScanClock {
     serial: string;
     workplace_code: string;
     source?: ScanSource;
 }
 
-export interface TestResultBody {
+export interface TestResultBody extends ScanClock {
     serial: string;
     workplace_code: string;
     verdict: 'ok' | 'defect';
     defect_reason?: string;
     defect_stage?: string;
 }
+
+/**
+ * How long a station scan may go unanswered («СК-20»). Not the client's 20 s:
+ * a scan that is not answered in 8 s is kept on the device and sent again, and
+ * the person at the bench must not wait on it.
+ */
+export const SCAN_TIMEOUT_MS = 8_000;
 
 /**
  * «Брак» at a work table («КЯ-1»). The stage may be the table's own or one
@@ -1687,13 +1719,15 @@ export const productionApi = {
     },
 
     scan: async (body: ScanBody): Promise<ScanResult> => {
-        const res = await api.post<Envelope>(`${BASE}/scan`, body);
+        const res = await api.post<Envelope>(`${BASE}/scan`, body, { timeoutMs: SCAN_TIMEOUT_MS });
         return validate(ScanResultSchema, res.data, 'production/scan');
     },
 
     /** The testing table's verdict. `defect` carries the reason and the stage it came from. */
     testResult: async (body: TestResultBody): Promise<ScanResult> => {
-        const res = await api.post<Envelope>(`${BASE}/test-result`, body);
+        const res = await api.post<Envelope>(`${BASE}/test-result`, body, {
+            timeoutMs: SCAN_TIMEOUT_MS,
+        });
         return validate(ScanResultSchema, res.data, 'production/test-result');
     },
 

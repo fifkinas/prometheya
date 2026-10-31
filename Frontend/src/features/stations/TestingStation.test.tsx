@@ -7,6 +7,19 @@ import { ApiError } from '@/api/client';
 import { productionApi } from '@/api/production.api';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
 import TestingStation from './TestingStation';
+import { resetOutboxForTests } from './scanOutbox';
+
+// «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
+
+/** «СК-20»: every scan carries its beep's record. */
+const CLOCK = {
+    client_id: expect.any(String) as unknown,
+    scanned_at: expect.any(String) as unknown,
+    sent_at: expect.any(String) as unknown,
+};
+
+afterEach(() => resetOutboxForTests());
 
 // `production_service.NOT_SOLDERED`, verbatim.
 const NOT_SOLDERED = 'Цей виріб ще не пройшов паяння — відправте його на ділянку паяння.';
@@ -58,6 +71,7 @@ describe('TestingStation («СК-15»: the scan is «Готово»)', () => {
                 serial: '0000000017',
                 workplace_code: 'vtk_1',
                 verdict: 'ok',
+                ...CLOCK,
             });
         });
         expect(await screen.findByText('Зараховано: Коваленко Олег.')).toBeInTheDocument();
@@ -93,6 +107,7 @@ describe('TestingStation («СК-15»: the scan is «Готово»)', () => {
                 verdict: 'defect',
                 defect_reason: 'Холодна пайка',
                 defect_stage: 'Паяння',
+                ...CLOCK,
             });
         });
         await waitFor(() => {
@@ -108,6 +123,7 @@ describe('TestingStation («СК-15»: the scan is «Готово»)', () => {
                 serial: '0000000018',
                 workplace_code: 'vtk_1',
                 verdict: 'ok',
+                ...CLOCK,
             });
         });
     });
@@ -127,6 +143,7 @@ describe('TestingStation («СК-15»: the scan is «Готово»)', () => {
             serial: '0000000052',
             workplace_code: 'vtk_1',
             verdict: 'ok',
+            ...CLOCK,
         });
         expect(screen.queryByText('Зараховано: Коваленко Олег.')).not.toBeInTheDocument();
     });

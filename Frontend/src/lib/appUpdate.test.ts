@@ -6,6 +6,9 @@ import { useAppUpdate } from '@/hooks/useAppUpdate';
 import {
     isSafeToReload,
     isTypingInto,
+    noteOutbox,
+    noteServerBuild,
+    SERVER_BUILD_CHECK_MS,
     startAppUpdates,
     UPDATE_CHECK_MS,
     UPDATE_IDLE_MS,
@@ -59,6 +62,7 @@ const BASE: ReloadSafety = {
     openDialogs: 0,
     mutating: 0,
     typing: false,
+    outboxEmpty: true,
 };
 
 describe('isSafeToReload', () => {
@@ -75,6 +79,9 @@ describe('isSafeToReload', () => {
         ['a dialog open', { openDialogs: 1 }, false],
         ['a write in flight', { mutating: 1 }, false],
         ['a half-typed field', { typing: true }, false],
+        // «СК-21»: scans still to deliver hold the reload, even on a hidden tab.
+        ['scans held on the device', { outboxEmpty: false }, false],
+        ['scans held on a hidden tab', { hidden: true, outboxEmpty: false }, false],
     ])('%s', (_case, patch, safe) => {
         expect(isSafeToReload({ ...BASE, ...patch })).toBe(safe);
     });
@@ -142,6 +149,7 @@ describe('startAppUpdates', () => {
         Reflect.deleteProperty(document, 'visibilityState');
         window.history.pushState({}, '', '/');
         sessionStorage.clear();
+        noteOutbox(0);
     });
 
     it('applies a waiting build at once in a hidden tab, and reloads when it takes over', () => {
@@ -262,6 +270,48 @@ describe('startAppUpdates', () => {
         window.dispatchEvent(second);
         expect(second.defaultPrevented).toBe(false);
         expect(reload).toHaveBeenCalledOnce();
+    });
+
+    it('asks for the new build at once when the server names another one («СК-21»), at most every 10 s', async () => {
+        start();
+        await vi.advanceTimersByTimeAsync(0);
+
+        // The same build as this tab's (`dev` in a test): nothing to fetch.
+        noteServerBuild('dev');
+        expect(wb().update).not.toHaveBeenCalled();
+
+        noteServerBuild('1.02.12');
+        expect(wb().update).toHaveBeenCalledOnce();
+        noteServerBuild('1.02.12');
+        expect(wb().update).toHaveBeenCalledOnce();
+
+        await vi.advanceTimersByTimeAsync(SERVER_BUILD_CHECK_MS);
+        noteServerBuild('1.02.12');
+        expect(wb().update).toHaveBeenCalledTimes(2);
+
+        // Once a build waits, the «Ю-7» rules decide; no more checks.
+        const token = Symbol('dialog');
+        dialogStack.push(token);
+        wb().emit('waiting');
+        await vi.advanceTimersByTimeAsync(SERVER_BUILD_CHECK_MS);
+        noteServerBuild('1.02.12');
+        expect(wb().update).toHaveBeenCalledTimes(2);
+        dialogStack.remove(token);
+    });
+
+    it('holds a waiting build while the station outbox holds scans, and applies it once emptied («СК-21»)', () => {
+        window.history.pushState({}, '', '/station/weld_1');
+        start();
+        noteOutbox(3);
+        wb().emit('waiting');
+
+        vi.advanceTimersByTime(UPDATE_IDLE_UNATTENDED_MS * 3);
+        expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
+        setHidden(true);
+        expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
+
+        noteOutbox(0);
+        expect(wb().messageSkipWaiting).toHaveBeenCalledOnce();
     });
 
     it('registers no worker outside a production build', () => {

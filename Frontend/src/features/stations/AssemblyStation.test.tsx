@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
 import {
@@ -15,6 +15,19 @@ import {
 } from '@/api/production.api';
 import AssemblyStation from './AssemblyStation';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
+import { resetOutboxForTests } from './scanOutbox';
+
+// «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
+
+/** «СК-20»: every scan carries its beep's record. */
+const CLOCK = {
+    client_id: expect.any(String) as unknown,
+    scanned_at: expect.any(String) as unknown,
+    sent_at: expect.any(String) as unknown,
+};
+
+afterEach(() => resetOutboxForTests());
 
 // three.js has no WebGL in jsdom; the viewer's own tests are its business.
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
@@ -384,6 +397,7 @@ describe('AssemblyStation', () => {
             serial: '0000000017',
             workplace_code: 'asm_1',
             source: 'station',
+            ...CLOCK,
         });
         expect(screen.getByText('Зібрано')).toBeInTheDocument();
     });
@@ -406,6 +420,7 @@ describe('AssemblyStation', () => {
             serial: '0000000025',
             workplace_code: 'asm_1',
             source: 'station',
+            ...CLOCK,
         });
     });
 

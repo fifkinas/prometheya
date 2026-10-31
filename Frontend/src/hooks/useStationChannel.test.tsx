@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, type QueryKey } from '@tanstack/react-query';
 
+import * as appUpdate from '@/lib/appUpdate';
+
 import { useStationChannel } from './useStationChannel';
 
 /** A minimal WebSocket that a test can drive. */
@@ -195,6 +197,18 @@ describe('useStationChannel', () => {
         socket.receive({ type: 'ping' });
 
         expect(socket.frames()).toContainEqual({ action: 'pong' });
+    });
+
+    it('hands the server build of «subscribed» and every ping to the update path («СК-21»)', () => {
+        const seen = vi.spyOn(appUpdate, 'noteServerBuild');
+        renderChannel();
+        const socket = FakeSocket.instances[0]!;
+        socket.open();
+
+        socket.receive({ type: 'subscribed', topic: STATION, build_id: '1.02.11' });
+        socket.receive({ type: 'ping', build_id: '1.02.12' });
+
+        expect(seen.mock.calls).toEqual([['1.02.11'], ['1.02.12']]);
     });
 
     it('reconnects after 3 s minus the jitter and subscribes again', () => {

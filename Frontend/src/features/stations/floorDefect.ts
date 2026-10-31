@@ -46,14 +46,15 @@ export const FLOOR_DEFECT_DEFAULT: Record<FloorDefectKind, string> = {
 
 /**
  * The serial «Брак» opens with: the last pack this screen heard about — an
- * answer in this session, a refused one included, else the table's last
+ * answer in this session, a refused one or one kept on the device («СК-20»)
+ * included, else the table's last
  * recorded event after a reload.
  */
 export function lastSerialOf(
     feedback: StationFeedback | null,
     lastScan: ScanEvent | null,
 ): string | null {
-    if (feedback?.kind === 'refusal') return feedback.serial;
+    if (feedback?.kind === 'refusal' || feedback?.kind === 'queued') return feedback.serial;
     if (feedback) return feedback.result.unit.serial;
     return lastScan?.serial ?? null;
 }

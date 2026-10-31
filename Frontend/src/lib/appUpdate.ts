@@ -3,6 +3,7 @@ import { Workbox } from 'workbox-window';
 
 import { isUnattendedRoute } from '@/App/unattendedRoutes';
 import { openDialogCount, subscribeDialogs } from '@/components/ui/dialogStack';
+import { bundleVersion } from '@/features/control-panel/changes/changesCodes';
 import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { log } from '@/lib/log';
 
@@ -50,13 +51,49 @@ export interface ReloadSafety {
     openDialogs: number;
     mutating: number;
     typing: boolean;
+    /**
+     * «СК-21»: the station's scan outbox holds nothing. Its rows survive a
+     * reload in IndexedDB, but a reload in the middle of a flush would cut a
+     * send short and leave the next page to send it again — so a station with
+     * scans still to deliver does not reload, hidden or not.
+     */
+    outboxEmpty: boolean;
 }
 
 /** The rule itself, pure so the table of cases can be tested on its own. */
 export function isSafeToReload(s: ReloadSafety): boolean {
+    if (!s.outboxEmpty) return false;
     if (s.hidden) return true;
     const idleNeeded = s.unattended ? UPDATE_IDLE_UNATTENDED_MS : UPDATE_IDLE_MS;
     return s.idleMs >= idleNeeded && s.openDialogs === 0 && s.mutating === 0 && !s.typing;
+}
+
+/** How often a server's new build may set off a check for this tab's next one. */
+export const SERVER_BUILD_CHECK_MS = 10_000;
+
+// The station outbox's size, told by `scanOutbox.ts` on every change («СК-21»).
+let outboxRows = 0;
+let outboxChanged: (() => void) | null = null;
+
+/** The station's scan outbox now holds `count` rows; an empty one may let a waiting build in. */
+export function noteOutbox(count: number): void {
+    const emptied = outboxRows > 0 && count === 0;
+    outboxRows = count;
+    if (emptied) outboxChanged?.();
+}
+
+let serverBuildSeen: ((buildId: string) => void) | null = null;
+
+/**
+ * The server named its build («СК-21»: `build_id` on the station channel's
+ * `subscribed` and every `ping`). When it is not the build this tab runs, the
+ * deploy has happened: the worker is asked for the new build at once instead
+ * of at the next 5-minute check, and the «Ю-7» rules then decide the moment.
+ * Does nothing before `startAppUpdates` has wired a worker.
+ */
+export function noteServerBuild(buildId: unknown): void {
+    if (typeof buildId !== 'string' || buildId === '') return;
+    serverBuildSeen?.(buildId);
 }
 
 /** Inputs whose value is not something a person typed. */
@@ -185,6 +222,7 @@ export function startAppUpdates({
             openDialogs: openDialogCount(),
             mutating: queryClient.isMutating(),
             typing: isTypingInto(document.activeElement),
+            outboxEmpty: outboxRows === 0,
         });
         if (safe) {
             applyNow();
@@ -253,6 +291,23 @@ export function startAppUpdates({
         if (document.visibilityState === 'visible') checkForUpdate();
     });
     listen(window, 'online', checkForUpdate);
+
+    // «СК-21»: the server's own word that a new build is out. Checked at most
+    // every SERVER_BUILD_CHECK_MS while it differs and nothing waits yet —
+    // the frontend container may come up a little after the backend's.
+    let serverCheckAt = 0;
+    serverBuildSeen = (buildId) => {
+        if (buildId === bundleVersion() || pending !== 'none') return;
+        const now = Date.now();
+        if (now - serverCheckAt < SERVER_BUILD_CHECK_MS) return;
+        serverCheckAt = now;
+        checkForUpdate();
+    };
+    outboxChanged = evaluate;
+    cleanups.push(() => {
+        serverBuildSeen = null;
+        outboxChanged = null;
+    });
     cleanups.push(queryClient.getMutationCache().subscribe(evaluate));
     cleanups.push(subscribeDialogs(evaluate));
 

@@ -1,18 +1,22 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
-import { ApiError } from '@/api/client';
-import type { StationView } from '@/api/production.api';
+import { ApiError, NetworkError } from '@/api/client';
+import { productionApi, type StationView } from '@/api/production.api';
 
+import { deliver, resetOutboxForTests } from './scanOutbox';
 import StationHeader from './StationHeader';
 import { playScanSound } from './scanSound';
 import { makeQueryClient, makeStationView } from './stationFixtures';
 
 // The tone itself is scanSound's own test's business; here it is counted.
 vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
+
+// «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
 
 // The beat is useStationBeat's own test's business; here it never leaves.
 vi.mock('./useStationBeat', () => ({ useStationBeat: () => {}, stationBeatKind: () => 'pc' }));
@@ -513,6 +517,43 @@ describe('StationHeader «Звільнити стіл» by badge', () => {
             expect(screen.queryByText(ASK)).toBeNull();
             expect(screen.queryByRole('alert')).toBeNull();
             expect(authApi.stationBadge).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe('StationHeader — the outbox («СК-20»)', () => {
+    afterEach(() => resetOutboxForTests());
+
+    it('says how many scans wait on the device and since when the server is silent', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-10-31T11:02:30Z'));
+        try {
+            vi.spyOn(productionApi, 'scan').mockRejectedValue(
+                new NetworkError("Помилка з'єднання з сервером. Перевірте підключення."),
+            );
+            renderHeader(makeStationView());
+            expect(screen.queryByText(/Черга:/)).not.toBeInTheDocument();
+
+            await act(async () => {
+                await deliver({
+                    kind: 'scan',
+                    serial: '0000000017',
+                    workplace_code: 'weld_1',
+                    source: 'station',
+                });
+                await deliver({
+                    kind: 'scan',
+                    serial: '0000000025',
+                    workplace_code: 'weld_1',
+                    source: 'station',
+                });
+            });
+
+            expect(screen.getByText('Черга: 2')).toBeInTheDocument();
+            // 11:02 UTC is 13:02 in Kyiv.
+            expect(screen.getByText('Сервер недоступний з 13:02')).toBeInTheDocument();
         } finally {
             vi.useRealTimers();
         }

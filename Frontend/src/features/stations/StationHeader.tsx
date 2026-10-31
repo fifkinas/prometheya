@@ -14,6 +14,7 @@ import { StationCabinet } from './StationCabinet';
 import StationLoginQrCard from './StationLoginQrCard';
 import { STATION_TOP } from './stationStyles';
 import { useBadgeSeat } from './useBadgeSeat';
+import { useOutbox } from './useOutbox';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
 
 interface StationHeaderProps {
@@ -53,6 +54,14 @@ function Dot({ tone }: { tone: 'ok' | 'warn' | 'bad' | 'idle' }) {
         idle: 'bg-line-strong',
     }[tone];
     return <span aria-hidden="true" className={`size-3 shrink-0 rounded-full ${fill}`} />;
+}
+
+function hmOf(at: number): string {
+    return new Date(at).toLocaleTimeString('uk-UA', {
+        timeZone: 'Europe/Kyiv',
+        hour: '2-digit',
+        minute: '2-digit',
+    });
 }
 
 const STRIP_ROW =
@@ -112,6 +121,9 @@ export default function StationHeader({
     // «Т-2b»: on a tablet, the page is also the tablet's row on «Пристрої»;
     // «О-4b»: on a PC, it is the PC's table there, and «Перенести» lands here.
     useStationBeat(stationBeatKind(), code, view.tablet_command_waiting);
+    // «СК-20»: the scans this device still holds, and since when the server
+    // has not answered — said beside the connection dot, never as a toast.
+    const outbox = useOutbox();
 
     const printer = view.printer;
     const printerOk = printer === null || printer.state === 'ok';
@@ -252,8 +264,20 @@ export default function StationHeader({
                         <Dot tone={printerOk ? 'ok' : 'warn'} />
                     </span>
                 )}
+                {outbox.rows.length > 0 && (
+                    <span className="shrink-0 text-st-body font-semibold tnum text-warning">
+                        {`Черга: ${outbox.rows.length}`}
+                    </span>
+                )}
                 <span role="status" className="flex shrink-0 items-center gap-[1vmin] text-st-body">
-                    {isError ? (
+                    {outbox.downSince !== null ? (
+                        <>
+                            <Dot tone="bad" />
+                            <span className="font-semibold text-danger">
+                                {`Сервер недоступний з ${hmOf(outbox.downSince)}`}
+                            </span>
+                        </>
+                    ) : isError ? (
                         <>
                             <Dot tone="bad" />
                             <span className="font-semibold text-danger">Немає зв&apos;язку</span>

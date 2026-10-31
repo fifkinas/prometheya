@@ -21,8 +21,13 @@ vi.mock('@/api/production.api', () => ({
     },
 }));
 
-import { productionApi } from '@/api/production.api';
+// «СК-20»: jsdom has no IndexedDB; the outbox keeps its rows in a map here.
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
 
+import { productionApi } from '@/api/production.api';
+import * as idb from 'idb-keyval';
+
+import { flushOutbox, loadOutbox, OUTBOX_KEY, resetOutboxForTests } from './scanOutbox';
 import { STATION_CODE_KEY } from './stationHoming';
 import {
     PC_BEAT_MS,
@@ -80,6 +85,7 @@ afterEach(() => {
     localStorage.clear();
     vi.useRealTimers();
     vi.clearAllMocks();
+    return resetOutboxForTests();
 });
 
 describe('stationBeatKind and pcDeviceId', () => {
@@ -107,6 +113,9 @@ describe('useStationBeat on a PC', () => {
         expect(productionApi.pcBeat).toHaveBeenCalledWith('weld_1', {
             device_id: localStorage.getItem(PC_DEVICE_ID_KEY),
             touches: 0,
+            // «СК-20»: nothing held, no scan answered yet.
+            outbox: 0,
+            clock_drift_seconds: 0,
         });
 
         await settle(PC_BEAT_MS);
@@ -158,6 +167,44 @@ describe('useStationBeat on a PC', () => {
         await settle(PC_BEAT_MS);
         expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
         expect(result.current).toBe('/station/weld_1');
+    });
+});
+
+describe('useStationBeat and the scan outbox («СК-20»)', () => {
+    const held = (serial: string) => ({
+        client_id: `id-${serial}`,
+        serial,
+        workplace_code: 'weld_1',
+        kind: 'scan',
+        source: 'station',
+        scanned_at: '2026-10-31T11:02:00.000Z',
+        enqueued_at: '2026-10-31T11:02:01.000Z',
+        attempts: 1,
+        next_try_at: 0,
+        last_error: null,
+    });
+
+    it('says how many scans the page holds, and is the beat the flush sends first', async () => {
+        const store = (idb as unknown as { _store: Map<string, unknown> })._store;
+        store.set(OUTBOX_KEY, [held('0000000017'), held('0000000025')]);
+        await loadOutbox();
+        setUserAgent(DESKTOP_UA);
+        // The load's beat is not answered: the server is down.
+        vi.mocked(productionApi.pcBeat).mockRejectedValueOnce(new Error('down'));
+        renderBeat('pc');
+        await settle();
+        expect(productionApi.pcBeat).toHaveBeenLastCalledWith('weld_1', {
+            device_id: localStorage.getItem(PC_DEVICE_ID_KEY),
+            touches: 0,
+            outbox: 2,
+            clock_drift_seconds: 0,
+        });
+
+        await act(async () => {
+            await flushOutbox();
+        });
+        // The flush beat before it sent anything.
+        expect(productionApi.pcBeat).toHaveBeenCalledTimes(2);
     });
 });
 

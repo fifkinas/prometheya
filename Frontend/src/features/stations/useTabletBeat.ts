@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import { productionApi, type TabletBeatBody, type TabletCommand } from '@/api/production.api';
 
+import { noteBeatAnswered, setOutboxBeat } from './scanOutbox';
 import { startTouchCounter, takeTouches } from './touchCounter';
 import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
 
@@ -32,6 +33,10 @@ import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
  * A beat that does not reach the server hands those bursts back to the next.
  * And it carries the touches since the previous one (`touchCounter.ts`,
  * «Т-6a») — those are not handed back.
+ *
+ * «СК-20»: the tablet's beat is the one the scan outbox sends before every
+ * flush (`setOutboxBeat`) — the server believes a queued scan's time only
+ * inside a break in contact that a beat has closed.
  */
 
 /** `station_tablets.TABLET_BEAT_SECONDS` on the server, kept in step by hand. */
@@ -208,12 +213,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
         // were ever to cross.
         const handled = new Set<string>();
 
-        const beat = async () => {
-            if (stopped) return;
-            if (inFlight) {
-                again = true;
-                return;
-            }
+        const run = async (): Promise<boolean> => {
             inFlight = true;
             const bursts = takeBursts();
             // «Т-6a»: taken as the beat leaves and never handed back.
@@ -223,6 +223,7 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
                 const body = { ...(await readTablet()), bursts, touches };
                 const answer = await productionApi.tabletBeat(code, body);
                 delivered = true;
+                noteBeatAnswered();
                 for (const command of answer.commands) {
                     if (handled.has(command.id)) continue;
                     handled.add(command.id);
@@ -239,15 +240,33 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
                     void beat();
                 }
             }
+            return delivered;
         };
 
-        beatNow.current = beat;
+        // The beat on the wire, for the outbox: it waits for this one.
+        let current: Promise<boolean> = Promise.resolve(false);
+
+        const beat = (): Promise<boolean> => {
+            if (stopped) return Promise.resolve(false);
+            if (inFlight) {
+                again = true;
+                return current;
+            }
+            current = run();
+            return current;
+        };
+
+        beatNow.current = async () => {
+            await beat();
+        };
+        setOutboxBeat(beat);
         void beat();
         const timer = setInterval(() => void beat(), TABLET_BEAT_MS);
         return () => {
             stopped = true;
             clearInterval(timer);
             beatNow.current = null;
+            setOutboxBeat(null);
             stopMeter();
             stopTouches();
         };

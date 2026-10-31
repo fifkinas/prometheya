@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 
+import { noteServerBuild } from '@/lib/appUpdate';
+
 /**
  * Live updates for one production topic — a station's `station:<code>` or the
  * plant-wide `production` panel — over the /ws the kiosk already holds.
@@ -16,6 +18,10 @@ import { useQueryClient, type QueryKey } from '@tanstack/react-query';
  * when live — stations 30 s, the dashboard 120 s — because a socket can die
  * quietly, and a screen that looks live while showing stale numbers is worse
  * than a slow one.
+ *
+ * «СК-21»: the server's `subscribed` and every `ping` name the build it runs
+ * (`build_id`); the channel hands it to `noteServerBuild`, so a screen learns
+ * of a deploy within one ping instead of at the next 5-minute check.
  */
 
 const WS_PROTOCOL = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -123,9 +129,11 @@ export function useStationChannel(
                     case 'ping':
                         // The server drops sockets that say nothing for 60 s.
                         current.send(JSON.stringify({ action: 'pong' }));
+                        noteServerBuild(message.build_id);
                         break;
                     case 'subscribed':
                         if (message.topic === topic) setIsLive(true);
+                        noteServerBuild(message.build_id);
                         break;
                     case 'subscribe_error':
                         // Not fatal: the poll still refreshes the screen, slower.
