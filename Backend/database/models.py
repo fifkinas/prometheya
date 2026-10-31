@@ -5648,10 +5648,10 @@ class BatteryNorm(Base):
     every past day's percent on the board and the timeline.
 
     The norm in force on a day is decided by `services/battery_norms.py` and
-    nowhere else: among the rows that had started by that day, the one set
-    last; a day before every row reads the row set first. The four columns on
-    the card stay as the cache of today's value, written in the same
-    transaction as the row.
+    nowhere else, by «Щ»'s rule («КЯ-18b»): the row with the greatest
+    `valid_from` not after that day, or the earliest when the day precedes
+    them all. The four columns on the card stay as the cache of today's value,
+    recomputed from the rows in the same transaction as every write.
 
     `norm` NULL is «не задана» from that date -- a welding, assembly or testing
     norm cleared on the card. `valid_from` is never in the future

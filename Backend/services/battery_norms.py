@@ -8,20 +8,21 @@ of the norm balance back to the last reset, and every past day's percent on the
 board and the timeline. Now each change is a row of `battery_norms`, and a day
 is priced by the norm that was in force on it.
 
-**The norm on a day** (`norms_on`, one query): among the card's rows for the
-task that had started by that day (`valid_from <= day`), the one set last
-(`set_at`); a day before every row reads the row set first. For rows written
-forward in time -- every row but a correction -- that is exactly «Щ»'s rule
-for a salary amount (the greatest `valid_from` not after the day, else the
-earliest). It differs only for a correction dated behind a newer row, and there
-it is the rule that keeps the promise the card makes: «діє з 15.10» means from
-the 15th up to today, so a seed row dated later must not win over it from its
-own date on, and the days before the 15th keep the value they had.
+**The norm on a day** (`norms_on`, one query) is «Щ»'s rule for a salary
+amount (`services/pay_rates.py`), one rule for both tables: the card's row for
+the task with the greatest `valid_from` not after that day, or the earliest row
+when the day precedes them all. A correction lasts until the next dated change,
+as a salary rate does: rows «діє з 10.11» = Z, then, typed later, «діє з 15.10»
+= X and «діє з 20.10» = Y give X for 15-19.10, Y for 20.10-09.11 and Z from
+10.11 -- a newer change is never overridden by an older-dated one typed after
+it («КЯ-18b»). The seed rows start at `HISTORY_FLOOR` (the floor of the
+record), so a correction dated before the migration's day is not cut by them.
 
-**The column is today's cache.** `set_norm` writes the row and the card's
-column in one transaction, and since the row just written is the one set last,
-the column always equals the norm in force today (`cache_drift` lists any card
-where it does not; the tests hold it at zero). So every screen that shows
+**The column is today's cache.** `set_norm` writes the row and then the card's
+column in one transaction, the column set to the norm in force today read back
+from the rows -- not to the value just written, which a correction behind a
+newer dated change does not reach (`cache_drift` lists any card where the two
+differ; the tests hold it at zero). So every screen that shows
 today's norm -- the pickers, the current battery, the station, the xlsx
 comparison -- keeps reading the column, and only a reader that prices a day
 reads the rows.
@@ -76,9 +77,19 @@ FUTURE_REFUSAL = (
     "Дата «діє з» не може бути пізнішою за сьогодні — виберіть сьогодні або минулу дату"
 )
 
+# The floor of the record («КЯ-18b»): the seed rows run from it, so every day
+# before the first dated change reads the norm the card carried; a row at it is
+# «від початку обліку» on the card (`valid_from: null`). A date before it is a
+# typo, refused in the service (no CHECK: the schema has no other use for it).
+HISTORY_FLOOR = date(2020, 1, 1)
+FLOOR_REFUSAL = "Дата «діє з» не може бути раніше 01.01.2020"
+
 
 def _in_force(day: date, battery_ids: Iterable[int] | None = None) -> Any:
-    """`DISTINCT ON (battery_id, task)`, the row in force on `day` first."""
+    """`DISTINCT ON (battery_id, task)`, the row in force on `day` first («Щ»'s rule).
+
+    `uq_battery_norms_from` leaves no ties: one row per card, task and date.
+    """
     started = BatteryNorm.valid_from <= day
     stmt = (
         select(
@@ -91,13 +102,11 @@ def _in_force(day: date, battery_ids: Iterable[int] | None = None) -> Any:
         .order_by(
             BatteryNorm.battery_id,
             BatteryNorm.task,
-            # Started rows first; among them the one set last ...
+            # Started rows first; among them the greatest «діє з» ...
             started.desc(),
-            case((started, BatteryNorm.set_at)).desc().nulls_last(),
-            case((started, BatteryNorm.id)).desc().nulls_last(),
-            # ... and when none had started, the one set first.
-            BatteryNorm.set_at.asc(),
-            BatteryNorm.id.asc(),
+            case((started, BatteryNorm.valid_from)).desc().nulls_last(),
+            # ... and when none had started, the earliest.
+            BatteryNorm.valid_from.asc(),
         )
     )
     if battery_ids is not None:
@@ -141,12 +150,14 @@ async def norm_on(db: AsyncSession, battery_id: int, task: Task, day: date) -> i
 
 
 def check_valid_from(valid_from: date | None) -> date:
-    """The date a norm runs from: today when none is given; never in the future."""
+    """The date a norm runs from: today when none is given; never future, never before the floor."""
     today = today_kyiv()
     if valid_from is None:
         return today
     if valid_from > today:
         raise ValidationError(FUTURE_REFUSAL)
+    if valid_from < HISTORY_FLOOR:
+        raise ValidationError(FLOOR_REFUSAL)
     return valid_from
 
 
@@ -159,13 +170,14 @@ async def set_norm(
     actor: Worker,
     note: str | None = None,
 ) -> date:
-    """Write the norm from a date: the row and the card's column, one transaction.
+    """Write the norm from a date: the row, then the card's column, one transaction.
 
     Returns the date written. A second write for the same card, task and date
-    replaces that day's row and is set again now, so it is the one set last. The
-    column then holds the norm in force today, which is this row's: a row is
-    never in the future, and nothing was set after it. The card must have an id
-    (flush a new one first). Nothing is committed here.
+    replaces that day's row. The column is then recomputed as the norm in force
+    today, read back from the rows -- not the value written: a correction dated
+    behind a newer dated change ends at that change and does not reach today, so
+    it leaves the column alone. The card must have an id (flush a new one
+    first). Nothing is committed here.
     """
     if task not in TASK_COLUMN:
         raise ValidationError("Невідомий етап для норми батареї")
@@ -198,7 +210,8 @@ async def set_norm(
             },
         )
     )
-    setattr(battery, TASK_COLUMN[task], norm)
+    in_force = (await in_force_on(db, today_kyiv(), [battery.id]))[(battery.id, task)]
+    setattr(battery, TASK_COLUMN[task], in_force[0])
     return starts
 
 
@@ -217,13 +230,18 @@ def journal_line(name: str, task: Task, old: int | None, new: int | None, starts
     return line
 
 
+def _from_text(valid_from: date) -> str | None:
+    """The ISO date a row runs from; None for a row at the floor («від початку обліку»)."""
+    return None if valid_from <= HISTORY_FLOOR else valid_from.isoformat()
+
+
 async def history(db: AsyncSession, battery_id: int) -> list[dict[str, Any]]:
-    """Every row of the card, the one set last first: what «Історія норм» lists."""
+    """Every row of the card, the latest «діє з» first: what «Історія норм» lists."""
     rows = (
         await db.execute(
             select(BatteryNorm)
             .where(BatteryNorm.battery_id == battery_id)
-            .order_by(BatteryNorm.set_at.desc(), BatteryNorm.id.desc())
+            .order_by(BatteryNorm.valid_from.desc(), BatteryNorm.set_at.desc())
         )
     ).scalars()
     return [
@@ -231,7 +249,7 @@ async def history(db: AsyncSession, battery_id: int) -> list[dict[str, Any]]:
             "id": row.id,
             "task": row.task,
             "norm": row.norm,
-            "valid_from": row.valid_from.isoformat(),
+            "valid_from": _from_text(row.valid_from),
             "set_at": row.set_at.isoformat(),
             "set_by_name": row.set_by_name,
             "note": row.note,
@@ -245,7 +263,7 @@ async def card_norms(db: AsyncSession, battery_id: int) -> dict[str, Any]:
     current = await in_force_on(db, today_kyiv(), [battery_id])
     return {
         "in_force": [
-            {"task": task, "norm": norm, "valid_from": valid_from.isoformat()}
+            {"task": task, "norm": norm, "valid_from": _from_text(valid_from)}
             for (_card, task), (norm, valid_from) in sorted(current.items())
         ],
         "history": await history(db, battery_id),

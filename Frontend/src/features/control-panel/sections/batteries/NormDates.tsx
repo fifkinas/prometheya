@@ -6,15 +6,20 @@
  * enough to sit inside the card's form without a modal of their own:
  *
  * - `NormSince` under each norm: «діє з 15.10.2026» while the number is the
- *   stored one; the moment it is changed, a «Діє з» date field instead, today
- *   by default and never later — a past date is the correction, and says so.
+ *   stored one («від початку обліку» for the seed, whose row runs from the
+ *   floor of the record — «КЯ-18b»); the moment it is changed, a «Діє з» date
+ *   field instead, today by default and never later — a past date is the
+ *   correction, and says so.
  * - `NormHistory`, the fold-out «Історія норм»: every row the card ever had,
- *   the one set last first — from which date, what norm, who, and when.
+ *   the latest «діє з» first — from which date, what norm, who, and when.
  */
 
 import type { BatteryNorms, NormTask } from '@/api/director.api';
 import { Input } from '@/components/ui';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
+
+/** A row at the floor of the record has no date of its own: the seed. */
+const FROM_THE_START = 'від початку обліку';
 
 /** The task as the card names its norm. */
 const NORM_TASK_LABEL: Record<NormTask, string> = {
@@ -29,8 +34,11 @@ interface NormSinceProps {
     task: NormTask;
     /** Whether the number in the field differs from the stored one. */
     changed: boolean;
-    /** The ISO date the stored norm runs from, when the card has a row for it. */
-    since: string | null;
+    /**
+     * The ISO date the stored norm runs from; null for a row at the floor of the
+     * record; undefined when the card has no row for it.
+     */
+    since: string | null | undefined;
     /** The date typed for the change; empty is today. */
     value: string;
     onChange: (iso: string) => void;
@@ -39,9 +47,12 @@ interface NormSinceProps {
 export function NormSince({ task, changed, since, value, onChange }: NormSinceProps) {
     const today = todayKyivISO();
     if (!changed) {
-        return since ? (
-            <p className="mt-1 text-xs text-ink-muted">діє з {formatFullDate(since)}</p>
-        ) : null;
+        if (since === undefined) return null;
+        return (
+            <p className="mt-1 text-xs text-ink-muted">
+                {since === null ? FROM_THE_START : `діє з ${formatFullDate(since)}`}
+            </p>
+        );
     }
     const chosen = value || today;
     return (
@@ -91,7 +102,10 @@ export function NormHistory({ history }: NormHistoryProps) {
             <ul className="mt-2 flex flex-col gap-1">
                 {history.map((row) => (
                     <li key={row.id}>
-                        з {formatFullDate(row.valid_from)} — норма {NORM_TASK_LABEL[row.task]}{' '}
+                        {row.valid_from === null
+                            ? FROM_THE_START
+                            : `з ${formatFullDate(row.valid_from)}`}{' '}
+                        — норма {NORM_TASK_LABEL[row.task]}{' '}
                         <span className="font-semibold">
                             {row.norm === null ? 'не задана' : `${row.norm} шт.`}
                         </span>

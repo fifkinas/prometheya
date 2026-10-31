@@ -447,7 +447,8 @@ BEFORE_FREE_ARTICLE = "c9e4a7d2f158"
 # columns in the same migration. [63/64] goes down to the revision before it,
 # plants a card with all four norms set, one with the soldering norm alone and
 # one with a soldering norm of zero, goes up -- four rows, one row, none, each
-# column equal to its row -- proves the CHECKs bite, goes down (counted, the
+# at the floor of the record (2020-01-01, «КЯ-18b») and each column equal to
+# the row in force today -- proves the CHECKs bite, goes down (counted, the
 # columns kept) and up again (seeded once more, not doubled). See DATED_NORM_CARDS.
 BEFORE_DATED_NORMS = "d8b3f6a1e472"
 
@@ -5891,7 +5892,7 @@ def main() -> int:
         print(
             f"[63/64] alembic downgrade {BEFORE_DATED_NORMS}, then a card with four norms, "
             "one with the soldering norm alone and one with a zero -- upgrade head seeds "
-            "a row per set norm, each column equal to its row"
+            "a row per set norm at the floor, each column equal to the row in force today"
         )
         result = subprocess.run(
             ["alembic", "downgrade", BEFORE_DATED_NORMS],
@@ -6112,26 +6113,38 @@ def verify_dated_norms(conn: psycopg.Connection, log: str) -> None:
         ],
         "four norms set are four rows, the soldering norm alone is one, and a zero is none",
     )
-    kyiv_today = one_of(conn, "SELECT (timezone('Europe/Kyiv', now()))::date")
     check(
         all(
-            r[3] == kyiv_today
+            r[3] == dt.date(2020, 1, 1)
             and r[4] == "картка батареї"
             and r[5] == "перенесено з картки"
             and r[6] is None
             for r in rows
         ),
-        "every seeded row runs from the migration's Kyiv date, «картка батареї», "
-        "«перенесено з картки», signed by nobody",
+        "every seeded row runs from the floor of the record, 2020-01-01 («КЯ-18b»), "
+        "«картка батареї», «перенесено з картки», signed by nobody",
     )
-    columns = conn.execute(
-        "SELECT norm, norm_weld, norm_assemble, norm_test FROM battery_configs WHERE id = 9971"
-    ).fetchone()
-    by_task = {r[1]: r[2] for r in rows if r[0] == 9971}
+    # «Щ»'s rule, read in SQL: the row with the greatest «діє з» not after today.
+    in_force = {
+        (r[0], r[1]): r[2]
+        for r in conn.execute(
+            "SELECT DISTINCT ON (battery_id, task) battery_id, task, norm FROM battery_norms "
+            "WHERE battery_id BETWEEN 9971 AND 9973 "
+            "AND valid_from <= (timezone('Europe/Kyiv', now()))::date "
+            "ORDER BY battery_id, task, valid_from DESC"
+        ).fetchall()
+    }
+    cached = {
+        (card, task): value
+        for card, *values in conn.execute(
+            "SELECT id, norm, norm_weld, norm_assemble, norm_test FROM battery_configs "
+            "WHERE id BETWEEN 9971 AND 9973"
+        ).fetchall()
+        for task, value in zip(("soldering", "welding", "assembly", "testing"), values, strict=True)
+    }
     check(
-        columns
-        == (by_task["soldering"], by_task["welding"], by_task["assembly"], by_task["testing"]),
-        "each column of the card equals its newest row: the cache invariant holds from the seed",
+        len(in_force) == 5 and all(cached[key] == norm for key, norm in in_force.items()),
+        "each column equals the row in force today: the cache invariant holds from the seed",
     )
     check(
         "лишених на картці: 1" in log,

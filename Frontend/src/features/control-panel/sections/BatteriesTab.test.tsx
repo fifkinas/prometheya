@@ -76,7 +76,9 @@ const BATTERY: BatteryConfig = {
     label_lines: [{ label: 'Ємність', value: '15 Ah' }],
 };
 
-// «КЯ-18»: the card's soldering norm runs from 15.10.2026 and had one before it.
+// «КЯ-18»: the card's soldering norm runs from 15.10.2026 and had one before it,
+// the seed at the floor of the record, which the server sends without a date
+// («КЯ-18b»).
 const NORMS = {
     in_force: [{ task: 'soldering' as const, norm: 10, valid_from: '2026-10-15' }],
     history: [
@@ -93,7 +95,7 @@ const NORMS = {
             id: 1,
             task: 'soldering' as const,
             norm: 8,
-            valid_from: '2026-09-01',
+            valid_from: null,
             set_at: '2026-09-01T08:00:00+03:00',
             set_by_name: 'картка батареї',
             note: 'перенесено з картки',
@@ -410,15 +412,29 @@ describe('BatteriesTab', () => {
         );
     });
 
-    it('lists the norm history, the row set last first', async () => {
+    it('lists the norm history, the latest «діє з» first, the seed from the start', async () => {
         const user = await openCard();
 
         await user.click(await screen.findByText('Історія норм (2)'));
-        const rows = screen.getAllByText(/^з \d\d\.\d\d\.\d{4} — норма паяння/);
+        const rows = screen.getAllByText(
+            /^(з \d\d\.\d\d\.\d{4}|від початку обліку) — норма паяння/,
+        );
         expect(rows.map((row) => row.textContent)).toEqual([
             expect.stringContaining('з 15.10.2026 — норма паяння 10 шт. · Директор Тестовий'),
-            expect.stringContaining('з 01.09.2026 — норма паяння 8 шт. · картка батареї'),
+            expect.stringContaining('від початку обліку — норма паяння 8 шт. · картка батареї'),
         ]);
+    });
+
+    it('says «від початку обліку» under a norm whose row is the seed', async () => {
+        // «КЯ-18b»: the seed runs from the floor of the record, not from a real day.
+        vi.mocked(directorApi.getBatteryNorms).mockResolvedValue({
+            in_force: [{ task: 'soldering' as const, norm: 8, valid_from: null }],
+            history: NORMS.history.filter((row) => row.valid_from === null),
+        });
+        await openCard();
+
+        expect(await screen.findByText('від початку обліку')).toBeInTheDocument();
+        expect(screen.queryByText(/^діє з /)).not.toBeInTheDocument();
     });
 
     it('saves the sticker size chosen on the card', async () => {

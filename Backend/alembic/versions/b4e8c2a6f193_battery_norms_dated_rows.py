@@ -21,12 +21,20 @@ re-priced every unpaid day of the norm balance and every past day's percent.
     natural key and the index every read uses.
 
 **Repair, then constrain** (invariant 10): the seed. One row per card per task
-whose column is set, `valid_from` = this migration's Kyiv date,
-«картка батареї» / «перенесено з картки». Days before it fall to «the row set first»,
-which is the seed: exactly the behaviour before this file, no history invented.
+whose column is set, `valid_from` = 2020-01-01 (`battery_norms.HISTORY_FLOOR`,
+the floor of the record), «картка батареї» / «перенесено з картки». Every day
+reads the seed until a dated change: exactly the behaviour before this file, no
+history invented. A correction dated before this migration's day then lasts
+until the next dated change, as a salary rate does («Щ»'s rule).
 A soldering norm of zero or below has no row the CHECK accepts; such a card is
 counted and left to its column, which reads it as «не задана» as it always did.
 The columns keep their values: they are today's cache from now on.
+
+**«КЯ-18b», amended in place on 31.10.2026 while unshipped** (the «Р-23» /
+«Ж-6» precedent; it was rehearsed on a plant dump, never applied there): the
+seed was first dated this migration's Kyiv day, which forced the day rule to
+«the row set last» so that a correction dated before it was not cut by the
+seed; the seed now starts at the floor and the rule is «Щ»'s again.
 
 **The downgrade** counts the rows it forgets, then drops the table; the columns
 hold today's values, so every screen reads as before «КЯ-18».
@@ -54,16 +62,16 @@ SEED_NOTE = "перенесено з картки"
 # One SELECT per task: the card's column, when it is set and usable.
 SEED_ROWS = f"""
 INSERT INTO {TABLE} (battery_id, task, norm, valid_from, set_at, set_by_name, note)
-SELECT id, 'soldering', norm, (timezone('Europe/Kyiv', now()))::date, now(), :name, :note
+SELECT id, 'soldering', norm, DATE '2020-01-01', now(), :name, :note
   FROM battery_configs WHERE norm IS NOT NULL AND norm > 0
 UNION ALL
-SELECT id, 'welding', norm_weld, (timezone('Europe/Kyiv', now()))::date, now(), :name, :note
+SELECT id, 'welding', norm_weld, DATE '2020-01-01', now(), :name, :note
   FROM battery_configs WHERE norm_weld IS NOT NULL
 UNION ALL
-SELECT id, 'assembly', norm_assemble, (timezone('Europe/Kyiv', now()))::date, now(), :name, :note
+SELECT id, 'assembly', norm_assemble, DATE '2020-01-01', now(), :name, :note
   FROM battery_configs WHERE norm_assemble IS NOT NULL
 UNION ALL
-SELECT id, 'testing', norm_test, (timezone('Europe/Kyiv', now()))::date, now(), :name, :note
+SELECT id, 'testing', norm_test, DATE '2020-01-01', now(), :name, :note
   FROM battery_configs WHERE norm_test IS NOT NULL
 """
 UNUSABLE_SOLDERING = "SELECT count(*) FROM battery_configs WHERE norm IS NULL OR norm <= 0"

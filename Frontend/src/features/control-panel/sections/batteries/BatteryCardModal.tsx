@@ -255,7 +255,7 @@ export default function BatteryCardModal({
         queryFn: () => directorApi.getBatteryNorms(card?.id ?? 0),
         enabled: card !== null,
     });
-    const normsSince = new Map<NormTask, string>(
+    const normsSince = new Map<NormTask, string | null>(
         (normsQuery.data?.in_force ?? []).map((row) => [row.task, row.valid_from]),
     );
 
@@ -361,7 +361,8 @@ export default function BatteryCardModal({
     ) => ({
         task,
         changed: normMoved(stored, typed),
-        since: normsSince.get(task) ?? null,
+        // null is a row at the floor of the record; undefined, no row at all.
+        since: normsSince.has(task) ? (normsSince.get(task) ?? null) : undefined,
         value: draft[field],
         onChange: (iso: string) => setDraft((current) => ({ ...current, [field]: iso })),
     });

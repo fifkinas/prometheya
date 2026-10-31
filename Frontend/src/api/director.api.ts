@@ -471,19 +471,24 @@ export type NormTask = z.infer<typeof NormTaskSchema>;
 
 /**
  * A card's norms as dated rows («КЯ-18»): today's per task with the date its row
- * runs from, and every row the card ever had, the one set last first. `norm`
- * null is «не задана» from that date.
+ * runs from, and every row the card ever had, the latest «діє з» first. `norm`
+ * null is «не задана» from that date; `valid_from` null is a row at the floor
+ * of the record — the seed, «від початку обліку» («КЯ-18b»).
  */
 export const BatteryNormsSchema = z.object({
     in_force: z.array(
-        z.object({ task: NormTaskSchema, norm: z.number().nullable(), valid_from: z.string() }),
+        z.object({
+            task: NormTaskSchema,
+            norm: z.number().nullable(),
+            valid_from: z.string().nullable(),
+        }),
     ),
     history: z.array(
         z.object({
             id: z.number(),
             task: NormTaskSchema,
             norm: z.number().nullable(),
-            valid_from: z.string(),
+            valid_from: z.string().nullable(),
             set_at: z.string(),
             set_by_name: z.string(),
             note: z.string().nullable(),

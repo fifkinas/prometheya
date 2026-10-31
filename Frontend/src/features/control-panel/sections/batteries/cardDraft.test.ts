@@ -300,6 +300,23 @@ describe('BatteryNormsSchema', () => {
             ],
         });
         expect(parsed.in_force[0]?.norm).toBeNull();
+        // «КЯ-18b»: a row at the floor of the record comes without a date.
+        const seed = BatteryNormsSchema.parse({
+            in_force: [{ task: 'soldering', norm: 8, valid_from: null }],
+            history: [
+                {
+                    id: 1,
+                    task: 'soldering',
+                    norm: 8,
+                    valid_from: null,
+                    set_at: '2026-10-31T12:00:00+02:00',
+                    set_by_name: 'картка батареї',
+                    note: 'перенесено з картки',
+                },
+            ],
+        });
+        expect(seed.in_force[0]?.valid_from).toBeNull();
+        expect(seed.history[0]?.valid_from).toBeNull();
         expect(() =>
             BatteryNormsSchema.parse({
                 in_force: [{ task: 'packing', norm: 1, valid_from: '2026-10-31' }],
