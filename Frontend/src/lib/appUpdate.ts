@@ -4,7 +4,6 @@ import { Workbox } from 'workbox-window';
 import { isUnattendedRoute } from '@/App/unattendedRoutes';
 import { openDialogCount, subscribeDialogs } from '@/components/ui/dialogStack';
 import { bundleVersion } from '@/features/control-panel/changes/changesCodes';
-import { useAppUpdate } from '@/hooks/useAppUpdate';
 import { log } from '@/lib/log';
 
 /**
@@ -15,7 +14,10 @@ import { log } from '@/lib/log';
  * question: the tab is hidden (nobody sees the reload), or nobody has touched
  * it for `UPDATE_IDLE_MS` — with no dialog open, no write in flight and no
  * half-typed field. Until 23.10.2026 a person had to tap «Оновити зараз», and
- * a phone or a panel nobody navigated kept the old build for days.
+ * a phone or a panel nobody navigated kept the old build for days. Since
+ * 31.10.2026 nothing on screen mentions an update at all — no line, no
+ * banner, no button (the owner: «оставить 60 секунд»); a dialog left open
+ * simply holds the build back until it is closed.
  *
  * Registered by hand with `workbox-window` instead of the plugin's
  * `virtual:pwa-register`: the plugin's client reloads every tab on
@@ -34,8 +36,6 @@ export const UPDATE_IDLE_MS = 60_000;
 export const UPDATE_IDLE_UNATTENDED_MS = 10_000;
 /** How often the worker looks for a new build while the tab is visible. */
 export const UPDATE_CHECK_MS = 5 * 60_000;
-/** A build that waited this long with no safe moment shows the banner. */
-export const UPDATE_NAG_MS = 15 * 60_000;
 /** How often a waiting build re-reads the rule when no signal arrives. */
 export const UPDATE_TICK_MS = 5_000;
 
@@ -186,7 +186,6 @@ export function startAppUpdates({
      * than the code the page runs.
      */
     let pending: 'none' | 'waiting' | 'applying' | 'stale' = 'none';
-    let waitingSince = 0;
     let appliedHere = false;
     let lastActivityAt = Date.now();
     let tick: ReturnType<typeof setInterval> | undefined;
@@ -224,22 +223,11 @@ export function startAppUpdates({
             typing: isTypingInto(document.activeElement),
             outboxEmpty: outboxRows === 0,
         });
-        if (safe) {
-            applyNow();
-            return;
-        }
-        // The banner is the fallback only: a dialog kept open for a quarter
-        // of an hour would otherwise never let the update in.
-        const { needRefresh, dismissedAt, nag } = useAppUpdate.getState();
-        if (!needRefresh && now - Math.max(waitingSince, dismissedAt ?? 0) >= UPDATE_NAG_MS) {
-            nag();
-        }
+        if (safe) applyNow();
     };
 
     const becomePending = (kind: 'waiting' | 'stale') => {
-        if (pending === 'none') waitingSince = Date.now();
         pending = kind;
-        useAppUpdate.getState().announce(applyNow);
         tick ??= setInterval(evaluate, UPDATE_TICK_MS);
         evaluate();
     };

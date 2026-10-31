@@ -29,4 +29,3 @@ export { Switch, type SwitchProps } from './Switch';
 export { TabPanel, Tabs, type TabItem, type TabsProps } from './Tabs';
 export { ThemeToggle, ThemeToggleButton } from './ThemeToggle';
 export { ToastProvider, useToast, type ToastAction, type ToastKind } from './Toast';
-export { UpdateBanner } from './UpdateBanner';

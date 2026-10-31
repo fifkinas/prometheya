@@ -163,28 +163,3 @@ export function freshBySection(
     }
     return out;
 }
-
-const RELEASE = /^(\d+)\.(\d+)\.(\d+)$/;
-
-/** `1.MM.NN` as three numbers, or null for `dev` or anything else. */
-export function parseVersion(version: string | undefined): [number, number, number] | null {
-    const match = RELEASE.exec(version ?? '');
-    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-}
-
-/**
- * Is this tab running an older bundle than the server? Only when both are
- * release numbers and the server's is the greater: a local build (`dev`) on
- * either side compares with nothing, and after a rollback the server is
- * behind the tab — «Сайт оновлено до версії <older>» would be false.
- */
-export function isStale(bundle: string, server: string | undefined): server is string {
-    const ours = parseVersion(bundle);
-    const theirs = parseVersion(server);
-    if (!ours || !theirs) return false;
-    const [a1, a2, a3] = ours;
-    const [b1, b2, b3] = theirs;
-    if (b1 !== a1) return b1 > a1;
-    if (b2 !== a2) return b2 > a2;
-    return b3 > a3;
-}

@@ -20,7 +20,6 @@ import type { NavItem } from '@/components/layout/types';
 
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
 import ChangesStrip from '@/features/control-panel/changes/ChangesStrip';
-import StaleVersionLine from '@/features/control-panel/changes/StaleVersionLine';
 import VersionLine from '@/features/control-panel/changes/VersionLine';
 import { freshBySection } from '@/features/control-panel/changes/changesCodes';
 import { useChanges } from '@/features/control-panel/changes/useChanges';
@@ -48,6 +47,7 @@ import DoorTab from '@/features/control-panel/sections/door/DoorTab';
 // only rank 5 and up ever open it.
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard'));
 
+import { noteServerBuild } from '@/lib/appUpdate';
 import { todayLocalISO } from '@/lib/date';
 import { bundleLabel, rankOf } from '@/lib/roles';
 
@@ -124,8 +124,16 @@ export default function ControlPanel() {
     // screen of the panel reads it — the server's, else the built-in table.
     const viewerStep = rankOf(viewerRank, role);
     // «Нововведення» («Ю»): one read for the «нове» marks, the line inside a
-    // section, the version at the bottom and the stale line at the top.
+    // section and the version at the bottom.
     const changes = useChanges(isReady);
+    // The server's version is a deploy's word too: the worker looks for the
+    // new build now instead of at its next five-minute check, and «Ю-7»
+    // applies it at the first safe moment. Nothing is shown and nothing is
+    // pressed (the owner, 31.10.2026: no «Оновити зараз»).
+    const serverVersion = changes.data?.version;
+    useEffect(() => {
+        noteServerBuild(serverVersion);
+    }, [serverVersion]);
     const openedNav = NAV.filter((item: NavItem) =>
         opensSection(item, permissions, sections, viewerStep),
     );
@@ -321,7 +329,6 @@ export default function ControlPanel() {
                 onGo={goToHit}
             />
 
-            <StaleVersionLine serverVersion={changes.data?.version} />
             {/* «Ю»: only the section a change is about says so, in one line
                 («Р-24»'s card above every section is gone). */}
             {changes.data?.entries[0] && fresh.get(activeTab) && (

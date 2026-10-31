@@ -2,7 +2,6 @@ import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { dialogStack } from '@/components/ui/dialogStack';
-import { useAppUpdate } from '@/hooks/useAppUpdate';
 import {
     isSafeToReload,
     isTypingInto,
@@ -13,7 +12,6 @@ import {
     UPDATE_CHECK_MS,
     UPDATE_IDLE_MS,
     UPDATE_IDLE_UNATTENDED_MS,
-    UPDATE_NAG_MS,
     type ReloadSafety,
 } from './appUpdate';
 
@@ -135,7 +133,6 @@ describe('startAppUpdates', () => {
             configurable: true,
             get: () => (hidden ? 'hidden' : 'visible'),
         });
-        useAppUpdate.setState({ needRefresh: false, applyUpdate: null, dismissedAt: null });
         queryClient = new QueryClient();
         reload = vi.fn<() => void>();
         holder.wb = undefined;
@@ -224,24 +221,17 @@ describe('startAppUpdates', () => {
         expect(reload).toHaveBeenCalledOnce();
     });
 
-    it('shows the banner at 15 minutes without a safe moment and not at 14, and «Пізніше» puts it off as long again', () => {
+    it('has no fallback: a dialog kept open for an hour holds the build back, and closing it lets it in', () => {
         start();
-        dialogStack.push(Symbol('dialog kept open'));
+        const token = Symbol('dialog kept open');
+        dialogStack.push(token);
         wb().emit('waiting');
 
-        vi.advanceTimersByTime(14 * 60_000);
-        expect(useAppUpdate.getState().needRefresh).toBe(false);
-        vi.advanceTimersByTime(60_000);
-        expect(useAppUpdate.getState().needRefresh).toBe(true);
+        vi.advanceTimersByTime(60 * 60_000);
+        expect(wb().messageSkipWaiting).not.toHaveBeenCalled();
 
-        useAppUpdate.getState().dismiss();
-        vi.advanceTimersByTime(UPDATE_NAG_MS - 60_000);
-        expect(useAppUpdate.getState().needRefresh).toBe(false);
-        vi.advanceTimersByTime(60_000);
-        expect(useAppUpdate.getState().needRefresh).toBe(true);
-
-        // «Оновити зараз» applies regardless of the rule.
-        useAppUpdate.getState().applyUpdate?.();
+        // Nobody touched the page all that hour, so the quiet minute is long past.
+        dialogStack.remove(token);
         expect(wb().messageSkipWaiting).toHaveBeenCalledOnce();
     });
 

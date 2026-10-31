@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react';
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
-import { ConfirmProvider, ToastProvider, UpdateBanner } from '@/components/ui';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { startAppUpdates } from '@/lib/appUpdate';
 import { applyThemeEarly } from '@/theme/useTheme';
 
@@ -63,7 +63,6 @@ if (rootElement) {
                     <ToastProvider>
                         <ConfirmProvider>
                             <App />
-                            <UpdateBanner />
                         </ConfirmProvider>
                     </ToastProvider>
                 </QueryClientProvider>
