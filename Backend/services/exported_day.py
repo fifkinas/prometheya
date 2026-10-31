@@ -41,6 +41,7 @@ from core.security import permissions_for
 from core.timeutils import to_kyiv
 from database.models import Shift, Worker
 from services.director_day_export import (
+    day_unlocked_notice,
     get_day_export_state,
     notify_day_unlocked,
     unlock_exported_day,
@@ -250,9 +251,26 @@ async def pass_exported_day(
     cleaned = (reason or "").strip()
     if len(cleaned) < MIN_REASON:
         raise ValidationError(REASON_REFUSAL)
+    return await mark_changed_after_export(db, work_date, actor, cleaned)
+
+
+async def mark_changed_after_export(
+    db: AsyncSession, work_date: date, by: Worker | None, reason: str
+) -> Correction:
+    """Mark a shipped day «змінено після вивантаження»: unlocked for correction №N. No commit.
+
+    The one mark there is, set by «Х-9»'s confirmed press (`pass_exported_day`,
+    after its rights and its reason) and by a queued scan whose trusted bench
+    time fell on the date («СК-20c», `by` None = «Система») -- which is set
+    regardless of anybody's rights: the scan happened, and the office must see
+    that the shipped file no longer tells the whole day. The day's shifts go
+    back to `closed` with `reopened_at` and a «Табель» journal line
+    (`unlock_exported_day`), which «Закриття дня» reads as a correction waiting.
+    Raises the unlock's 409 when nothing on the date is exported any more.
+    """
     revision = (await get_day_export_state(db, work_date))["next_revision"]
-    unlocked = await unlock_exported_day(db, work_date, cleaned, actor)
-    return Correction(work_date=work_date, reason=cleaned, unlocked=unlocked, revision=revision)
+    unlocked = await unlock_exported_day(db, work_date, reason, by)
+    return Correction(work_date=work_date, reason=reason, unlocked=unlocked, revision=revision)
 
 
 # Strong references to the running re-exports: the event loop keeps only a
@@ -294,6 +312,41 @@ def start_correction_export(work_date: date, actor_name: str, revision: int) -> 
 
     guarded = job_guard(f"Корекція табеля за {work_date:%d.%m.%Y}")(_reexport)
     task = asyncio.get_running_loop().create_task(guarded(work_date, actor_name, revision))
+    _RUNNING.add(task)
+    task.add_done_callback(_RUNNING.discard)
+
+
+async def tell_day_marked(db: AsyncSession, correction: Correction) -> None:
+    """The supervisors' Telegram for a day a queued scan marked («СК-20c»). After the commit.
+
+    The audience and the text are read in the caller's session; the send is
+    detached, so the scan's answer never waits on Telegram. No correction is
+    started: a flushing queue may land several scans on the date, and one
+    correction after them is the office's press in «Закриття дня».
+    """
+    from services.telegram_service import notify_chats
+
+    try:
+        chats, text = await day_unlocked_notice(
+            db, correction.work_date, correction.reason, None, correction.unlocked
+        )
+    except Exception:
+        logger.exception(
+            "[TIMESHEET] Day %s marked by a scan: notice not read", correction.work_date
+        )
+        return
+    if not chats:
+        return
+
+    async def send() -> None:
+        try:
+            await notify_chats(chats, text)
+        except Exception:
+            logger.exception(
+                "[TIMESHEET] Day %s marked by a scan: notice not sent", correction.work_date
+            )
+
+    task = asyncio.get_running_loop().create_task(send())
     _RUNNING.add(task)
     task.add_done_callback(_RUNNING.discard)
 

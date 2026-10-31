@@ -259,7 +259,8 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
         beatNow.current = async () => {
             await beat();
         };
-        setOutboxBeat(beat);
+        // «СК-20c»: the tablet declares nothing, but its scans name it all the same.
+        setOutboxBeat(beat, tabletDeviceId());
         void beat();
         const timer = setInterval(() => void beat(), TABLET_BEAT_MS);
         return () => {

@@ -142,6 +142,7 @@ let lastBeatOkAt: number | null = null;
 let lastFailureAt = 0;
 let driftSeconds = 0;
 let beatFn: (() => Promise<boolean>) | null = null;
+let beatDevice: string | null = null;
 
 function publish(next: Partial<OutboxState>): void {
     state = { ...state, ...next };
@@ -176,9 +177,16 @@ export function clockDriftSeconds(): number {
 /**
  * The page's own beat, which the flush sends first (beat before flush). It
  * resolves true on a 2xx. Registered by the beat hooks; null while none runs.
+ * `deviceId` is the id that beat sends («СК-20c»): every scan carries it, live
+ * or replayed, because the server believes a queued time only for a scan the
+ * same device declared. No beat, no id — and no backdated time.
  */
-export function setOutboxBeat(beat: (() => Promise<boolean>) | null): void {
+export function setOutboxBeat(
+    beat: (() => Promise<boolean>) | null,
+    deviceId: string | null = null,
+): void {
     beatFn = beat;
+    beatDevice = beat === null ? null : deviceId;
 }
 
 /** A beat of this page was answered: the server is up, and it has heard this table. */
@@ -310,7 +318,11 @@ export function newBeep(): Beep {
 }
 
 function send(work: ScanWork | OutboxRow, beep: Beep): Promise<ScanResult> {
-    const clock: ScanClock = { ...beep, sent_at: new Date().toISOString() };
+    const clock: ScanClock = {
+        ...beep,
+        sent_at: new Date().toISOString(),
+        ...(beatDevice === null ? {} : { device_id: beatDevice }),
+    };
     if (work.kind === 'scan') {
         return productionApi.scan({
             serial: work.serial,
@@ -508,6 +520,7 @@ export async function resetOutboxForTests({ keepStorage = false } = {}): Promise
     lastFailureAt = 0;
     driftSeconds = 0;
     beatFn = null;
+    beatDevice = null;
     answerListeners.clear();
     state = { rows: [], downSince: null, refused: [] };
     noteOutbox(0);

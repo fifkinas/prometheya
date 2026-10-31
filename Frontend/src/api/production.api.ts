@@ -1488,11 +1488,14 @@ export interface CreateUnitsBody {
  * The beep's own record («СК-20»): an id minted once per beep and sent with
  * every retry of it, the device clock at the beep, and the device clock at
  * this send. A body without them is the path before the outbox, byte for byte.
+ * `device_id` («СК-20c») is the id the page beats with: the server believes a
+ * backdated time only for a scan the same device declared in its beat.
  */
 export interface ScanClock {
     client_id?: string;
     scanned_at?: string;
     sent_at?: string;
+    device_id?: string;
 }
 
 export interface ScanBody extends ScanClock {

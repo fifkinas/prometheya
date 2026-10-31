@@ -97,6 +97,7 @@ from services import (
     catalog_media_service,
     credit_reads,
     day_plan,
+    exported_day,
     norms_service,
     production_reads,
     scan_replay,
@@ -312,6 +313,15 @@ CREDIT_BY_BINDING = (
     "за столом зараз {now}"
 )
 NOBODY_AT_TABLE = "нікого"
+# «СК-20c» («В-65» ★ a): a trusted bench time on a date already exported. The
+# scan is written backdated and the day marked; the credit line gains the
+# tail, and with no credit line to carry it the scan gets a line of its own.
+EXPORTED_DAY_TAIL = "; день {date} уже вивантажено — позначено «змінено після вивантаження»"
+EXPORTED_DAY_LINE = (
+    "Скан {serial} записано на {at} {date} ({name}); пристрій надіслав о {sent}; "
+    "день уже вивантажено — позначено «змінено після вивантаження»"
+)
+EXPORTED_DAY_REASON = "скан {serial} із черги пристрою на {at} — змінено після вивантаження"
 READY_REPEAT = "Виріб уже готовий о {time} — повторний тест можливий через {minutes} хв"
 # The refusals a queued scan may be meeting only because its previous stage is
 # still in another device's queue («СК-20», `scan_replay.ChainWaitError`).
@@ -2731,7 +2741,8 @@ async def _replayed(
         )
         if scan:
             result["stock_shortage"] = []
-        result.update(clock.fields())
+        # «СК-20c»: the replay never consults the declaration its write consumed.
+        result.update(clock.ignoring_declaration().fields())
         result["replayed"] = True
         return result
     refusal = (
@@ -2796,31 +2807,94 @@ async def _credit_note(
     serial: str,
     worker: Worker | None,
     clock: scan_replay.BenchClock | None,
+    exported: date | None = None,
 ) -> None:
     """Journal a queued scan paid to someone who no longer holds the table («СК-20»).
 
     The one case a person could dispute: the binding at the bench time paid
     one name while another (or nobody) stands at the table as the queue
-    flushes. Silent when the two are the same person.
+    flushes. Silent when the two are the same person -- unless the bench
+    time fell on `exported`, a day already shipped («СК-20c»): then the line
+    says so, and a scan with no credit line to carry it gets a line of its own.
     """
-    if clock is None or not clock.taken or worker is None:
+    if clock is None or not clock.taken:
         return
-    holder = await _credited_worker(db, workplace_id)
-    if holder is not None and holder.id == worker.id:
+    day = exported.strftime("%d.%m.%Y") if exported is not None else None
+    tail = EXPORTED_DAY_TAIL.format(date=day) if day is not None else ""
+    if worker is not None:
+        holder = await _credited_worker(db, workplace_id)
+        if holder is None or holder.id != worker.id:
+            db.add(
+                AdminActionLog(
+                    admin_name=SYSTEM_ACTOR,
+                    action_type=JOURNAL_ACTION,
+                    description=CREDIT_BY_BINDING.format(
+                        serial=serial,
+                        name=worker.full_name,
+                        at=to_kyiv(clock.at).strftime("%H:%M"),
+                        sent=to_kyiv(clock.arrived).strftime("%H:%M"),
+                        now=holder.full_name if holder is not None else NOBODY_AT_TABLE,
+                    )
+                    + tail,
+                )
+            )
+            return
+    if day is None:
         return
     db.add(
         AdminActionLog(
             admin_name=SYSTEM_ACTOR,
             action_type=JOURNAL_ACTION,
-            description=CREDIT_BY_BINDING.format(
+            description=EXPORTED_DAY_LINE.format(
                 serial=serial,
-                name=worker.full_name,
                 at=to_kyiv(clock.at).strftime("%H:%M"),
+                date=day,
+                name=worker.full_name if worker is not None else NOBODY_AT_TABLE,
                 sent=to_kyiv(clock.arrived).strftime("%H:%M"),
-                now=holder.full_name if holder is not None else NOBODY_AT_TABLE,
             ),
         )
     )
+
+
+async def _mark_exported_day(
+    db: AsyncSession, serial: str, clock: scan_replay.BenchClock | None
+) -> exported_day.Correction | None:
+    """A trusted bench time on a shipped date marks that date («СК-20c», «В-65» ★ a). No commit.
+
+    The scan is written backdated all the same and paid to the holder at the
+    bench time; the day takes «Х-9»'s own mark (`exported_day.
+    mark_changed_after_export`), set by the system and never through anybody's
+    rights. A date a concurrent scan has just marked is no longer exported:
+    nothing more to mark.
+    """
+    if clock is None or not clock.taken:
+        return None
+    work_date = to_kyiv(clock.at).date()
+    if not await exported_day.day_is_exported(db, work_date):
+        return None
+    reason = EXPORTED_DAY_REASON.format(serial=serial, at=to_kyiv(clock.at).strftime("%H:%M"))
+    try:
+        return await exported_day.mark_changed_after_export(db, work_date, None, reason)
+    except HTTPException:
+        return None
+
+
+async def _after_trusted_write(
+    db: AsyncSession,
+    workplace_code: str,
+    clock: scan_replay.BenchClock | None,
+    marked: exported_day.Correction | None,
+) -> None:
+    """After the commit: the declaration is spent, and a marked day is told («СК-20c»).
+
+    The supervisors' Telegram is read here and sent detached: a scan answer
+    never waits on Telegram, or the station would time out and resend.
+    """
+    if clock is None or not clock.taken:
+        return
+    await scan_replay.consume_declaration(workplace_code, clock.client_id)
+    if marked is not None:
+        await exported_day.tell_day_marked(db, marked)
 
 
 def _with_clock(result: dict[str, Any], clock: scan_replay.BenchClock | None) -> None:
@@ -2931,8 +3005,12 @@ async def record_scan(
     result = await _scan_result(db, unit, event, worker, workplace.code)
     result["stock_shortage"] = shortage
     _with_clock(result, clock)
-    await _credit_note(db, workplace.id, unit.serial, worker, clock)
+    marked = await _mark_exported_day(db, unit.serial, clock)
+    await _credit_note(
+        db, workplace.id, unit.serial, worker, clock, marked.work_date if marked else None
+    )
     await db.commit()
+    await _after_trusted_write(db, workplace.code, clock, marked)
 
     await _notify([_station_topic(workplace.code), "production"], "scan")
     # «Ж-4a»: an open «Склад» refetches when the scan moved a shelf.
@@ -3034,8 +3112,12 @@ async def record_test_result(
     await db.flush()
     result = await _scan_result(db, unit, event, worker, workplace.code)
     _with_clock(result, clock)
-    await _credit_note(db, workplace.id, unit.serial, worker, clock)
+    marked = await _mark_exported_day(db, unit.serial, clock)
+    await _credit_note(
+        db, workplace.id, unit.serial, worker, clock, marked.work_date if marked else None
+    )
     await db.commit()
+    await _after_trusted_write(db, workplace.code, clock, marked)
 
     await _notify([_station_topic(workplace.code), "production"], "scan" if ok else "defect")
     return result

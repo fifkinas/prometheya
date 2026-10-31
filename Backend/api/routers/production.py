@@ -323,20 +323,27 @@ class ReprintBody(BaseModel):
 
 
 class BenchFields(BaseModel):
-    """The record at the bench («СК-20», `services/scan_replay.py`): all three optional.
+    """The record at the bench («СК-20», `services/scan_replay.py`): all optional.
 
     `client_id` is the station's id for one beep, sent again with every retry;
     `scanned_at` the station's clock at the beep and `sent_at` at this send,
-    ISO with an offset. A body with none of them is today's path.
+    ISO with an offset. A body with none of the three is today's path.
+    `device_id` («СК-20c») is the id the page beats with: a backdated time is
+    believed only for a scan that device declared, so a scan without it never is.
     """
 
     client_id: UUID | None = None
     scanned_at: datetime | None = None
     sent_at: datetime | None = None
+    device_id: str | None = Field(default=None, min_length=8, max_length=64)
 
     async def clock(self, workplace_code: str) -> scan_replay.BenchClock | None:
         return await scan_replay.read_clock(
-            workplace_code, self.client_id, self.scanned_at, self.sent_at
+            workplace_code,
+            self.client_id,
+            self.scanned_at,
+            self.sent_at,
+            device_id=self.device_id,
         )
 
 
@@ -594,6 +601,9 @@ class PcBeat(BaseModel):
     # minus the server's (read off the scan answers). Clamped, never refused.
     outbox: int = 0
     clock_drift_seconds: int = 0
+    # «СК-20c»: the held scans' `client_id`s, FIFO, while the outbox holds any.
+    # The page never sends more than its cap: a longer list is a foreign client.
+    outbox_ids: list[UUID] = Field(default_factory=list, max_length=500)
 
 
 @router.post("/station/{code}/pc-beat", dependencies=[_station, _pc_beat_rate])
@@ -610,6 +620,7 @@ async def pc_beat(
             data.touches,
             outbox=data.outbox,
             clock_drift_seconds=data.clock_drift_seconds,
+            declared=data.outbox_ids,
         )
     )
 

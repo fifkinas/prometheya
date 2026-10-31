@@ -30,11 +30,26 @@ record before the replays arrive. The WS `subscribed` message records nothing. A
 with no beat history is never silent. Only the server's own record decides
 -- never `sent_at` or any other time in the body.
 
+**The declaration** («СК-20c», P-32 amendment 4, 31.10.2026). A recorded gap
+alone let any client that knew a table had been silent backdate any number
+of scans into it. So the seated PC beat names the scans its outbox holds
+(`outbox_ids`, at most 500), and `record_contact` keeps each one in
+`station:declared:{code}` -- a hash `client_id` -> `"{device_id} {stamp}"`,
+the key's TTL 72 h refreshed by every declaring beat, and a field older than
+72 h read as absent. A bench time is believed only for a `client_id` declared
+by a beat of that table at or after the end of the gap it falls in, by the
+same `device_id` the scan carries; a scan without `device_id` is never
+believed. A trusted write consumes its declaration (`consume_declaration`),
+so N declared ids buy at most N backdated scans. The tablet beat declares
+nothing. A `client_id` already written is the replay and never consults the
+declaration (`BenchClock.ignoring_declaration`).
+
 **The time.** The device's `scanned_at`, less the device's drift
 (`sent_at` - arrival, 0 without `sent_at`), is the bench time. Within
 `LIVE_TOLERANCE` of the arrival it is a live send and the arrival is stored,
 as today. Otherwise it is TAKEN only when it lies inside [arrival - 72 h,
-arrival] -- never later than the arrival -- AND the device was silent then; anything else stores the
+arrival] -- never later than the arrival -- AND the device was silent then AND it
+declared the scan (above); anything else stores the
 arrival time and says `time_corrected: true`. A taken time is never earlier
 than the pack's previous step (`production_service`, the clamp), which also
 says `time_corrected: true`. Every answer to a body that carries the fields
@@ -74,6 +89,7 @@ visible to the office; the answer stays the 409 above. Once per `client_id`
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -102,6 +118,12 @@ CHAIN_ATTEMPTS_TTL_SECONDS = 25 * 3600
 
 _LAST_BEAT = "station:lastbeat:{code}"
 _GAPS = "station:gaps:{code}"
+# «СК-20c»: the scans a PC page said it holds, `client_id` -> "{device_id} {stamp}".
+_DECLARED = "station:declared:{code}"
+# The client sends at most its outbox's cap per beat, one or two devices beat
+# per table; past this the hash is somebody else's, and it starts over with
+# this beat's ids (an honest page declares its whole outbox again a minute later).
+DECLARED_MAX = 2000
 _ATTEMPTS = "scan:chainwait:{client_id}"
 _ATTEMPTS_KEPT = "scan:chainwait:kept:{client_id}"
 # The attempt that puts the waiting on the «Відмови» shelf, once per beep.
@@ -143,8 +165,18 @@ def _code(workplace_code: str) -> str:
 # --- The evidence: the station beats as the record of contact ---------------
 
 
-async def record_contact(workplace_code: str, now: datetime | None = None) -> None:
+async def record_contact(
+    workplace_code: str,
+    now: datetime | None = None,
+    *,
+    device_id: str | None = None,
+    declared: Sequence[UUID] = (),
+) -> None:
     """Note one beat from this table, and the gap since the previous one if it was long.
+
+    `declared` is the PC page's `outbox_ids` («СК-20c»): each id is kept for
+    this table under `device_id` at this beat's time, in the same pipeline.
+    A beat without a `device_id` declares nothing.
 
     Never raises: a beat's answer comes first, and a lost note only means a
     later replay is stored at its arrival time -- the safe side.
@@ -154,6 +186,11 @@ async def record_contact(workplace_code: str, now: datetime | None = None) -> No
         return
     stamp = (now or now_kyiv()).timestamp()
     last_key, gaps_key = _LAST_BEAT.format(code=code), _GAPS.format(code=code)
+    declared_key = _DECLARED.format(code=code)
+    # Any: redis-py's `hset` mapping type is invariant in its key.
+    ids: dict[Any, Any] = (
+        {str(client_id): f"{device_id} {stamp!r}" for client_id in declared} if device_id else {}
+    )
     try:
         raw = await redis_client.getset(last_key, repr(stamp))
         pipe = redis_client.pipeline(transaction=False)
@@ -163,15 +200,25 @@ async def record_contact(workplace_code: str, now: datetime | None = None) -> No
             pipe.zadd(gaps_key, {f"{previous!r}:{stamp!r}": previous})
             pipe.expire(gaps_key, GAP_KEEP_SECONDS)
         pipe.zremrangebyscore(gaps_key, "-inf", stamp - GAP_KEEP_SECONDS)
-        await pipe.execute()
+        if ids:
+            pipe.hset(declared_key, mapping=ids)
+            pipe.expire(declared_key, GAP_KEEP_SECONDS)
+            pipe.hlen(declared_key)
+        results = await pipe.execute()
+        if ids and int(results[-1]) > DECLARED_MAX:
+            pipe = redis_client.pipeline(transaction=True)
+            pipe.delete(declared_key)
+            pipe.hset(declared_key, mapping=ids)
+            pipe.expire(declared_key, GAP_KEEP_SECONDS)
+            await pipe.execute()
     except Exception as exc:
         logger.warning("[СК-20] contact of table %s not recorded: %s", code, exc)
 
 
-async def device_was_silent_at(
+async def silence_at(
     redis: Any, workplace_code: str, at: datetime, now: datetime | None = None
-) -> bool:
-    """Whether the server heard nothing from this table at `at` (see the module docstring).
+) -> tuple[float, float] | None:
+    """The recorded, closed gap of this table that holds `at`, as two timestamps, or None.
 
     Only inside a recorded, closed gap -- a beat before `at` and a beat after
     it -- and never later than `now` (the server's clock, never the device's).
@@ -182,22 +229,78 @@ async def device_was_silent_at(
     code = _code(workplace_code)
     moment = at.timestamp()
     if moment > (now or now_kyiv()).timestamp():
-        return False
+        return None
     try:
         nearest = await redis.zrevrangebyscore(
             _GAPS.format(code=code), moment, "-inf", start=0, num=1
         )
     except Exception as exc:
         logger.warning("[СК-20] contact of table %s not read: %s", code, exc)
-        return False
+        return None
     if not nearest:
-        return False
+        return None
     member = nearest[0].decode() if isinstance(nearest[0], bytes) else str(nearest[0])
     try:
         start, end = (float(part) for part in member.split(":"))
     except ValueError:
+        return None
+    return (start, end) if start <= moment <= end else None
+
+
+async def device_was_silent_at(
+    redis: Any, workplace_code: str, at: datetime, now: datetime | None = None
+) -> bool:
+    """Whether the server heard nothing from this table at `at` (`silence_at`)."""
+    return await silence_at(redis, workplace_code, at, now) is not None
+
+
+async def was_declared(
+    redis: Any,
+    workplace_code: str,
+    client_id: UUID | None,
+    device_id: str | None,
+    *,
+    since: float,
+    now: datetime,
+) -> bool:
+    """Whether `device_id` declared `client_id` for this table at `since` or later («СК-20c»).
+
+    `since` is the end of the gap the bench time falls in: a declaration
+    older than the beat that closed the silence says nothing about it. A
+    declaration older than 72 h is absent. Redis that cannot answer reads as
+    «no».
+    """
+    if client_id is None or not device_id:
         return False
-    return start <= moment <= end
+    try:
+        raw = await redis.hget(_DECLARED.format(code=_code(workplace_code)), str(client_id))
+    except Exception as exc:
+        logger.warning("[СК-20c] declaration of %s not read: %s", client_id, exc)
+        return False
+    if raw is None:
+        return False
+    text = raw.decode() if isinstance(raw, bytes) else str(raw)
+    owner, _, stamp_text = text.rpartition(" ")
+    try:
+        stamp = float(stamp_text)
+    except ValueError:
+        return False
+    fresh = stamp >= now.timestamp() - GAP_KEEP_SECONDS
+    return owner == device_id and fresh and stamp >= since
+
+
+async def consume_declaration(workplace_code: str, client_id: UUID | None) -> None:
+    """A trusted write used its declaration: one declaration serves one scan («СК-20c»).
+
+    After the commit, and never raises: a declaration left behind expires in
+    72 h, and the scan it served is already written, so a resend is a replay.
+    """
+    if client_id is None:
+        return
+    try:
+        await redis_client.hdel(_DECLARED.format(code=_code(workplace_code)), str(client_id))
+    except Exception as exc:
+        logger.warning("[СК-20c] declaration of %s not consumed: %s", client_id, exc)
 
 
 async def count_chain_wait(client_id: UUID | None) -> int | None:
@@ -258,11 +361,29 @@ class BenchClock:
     from_bench: bool = False
     # Whether the server heard nothing from the table at the bench time.
     silent: bool = False
+    # Whether this device declared this scan after that silence («СК-20c»).
+    declared: bool = False
 
     @property
     def taken(self) -> bool:
         """Whether the stored time is the device's bench time rather than the arrival."""
         return self.from_bench
+
+    @property
+    def trusted(self) -> bool:
+        """The evidence for the device's time: the server's silence and the declaration."""
+        return self.silent and self.declared
+
+    def ignoring_declaration(self) -> BenchClock:
+        """The clock judged on the silence alone -- the answer to a replay («СК-20c»).
+
+        A `client_id` already written answers its event, and that event was
+        judged with its declaration, consumed since: judging the resend
+        without it would tell the device «час сервера» for a time it was given.
+        """
+        if self.declared or not self.silent:
+            return self
+        return _judged(replace(self, declared=True))
 
     def bench(self) -> datetime | None:
         if self.client_at is None:
@@ -272,7 +393,7 @@ class BenchClock:
     def waits_for_chain(self) -> bool:
         """Whether a chain refusal of this scan is answered «retry» rather than kept."""
         bench = self.bench()
-        if bench is None or not self.silent:
+        if bench is None or not self.trusted:
             return False
         age = self.arrived - bench
         return CHAIN_WAIT_AFTER < age <= CHAIN_WAIT_UNTIL
@@ -294,6 +415,18 @@ class BenchClock:
         }
 
 
+def _judged(clock: BenchClock) -> BenchClock:
+    """Which time the request stores, by its window and its evidence (the module docstring)."""
+    clock = replace(clock, at=clock.arrived, corrected=False, from_bench=False)
+    bench = clock.bench()
+    arrived = clock.arrived
+    if bench is None or arrived - LIVE_TOLERANCE <= bench <= arrived:
+        return clock
+    if clock.trusted and arrived - CLIENT_TIME_PAST <= bench <= arrived:
+        return replace(clock, at=bench.astimezone(KYIV_TZ), from_bench=True)
+    return replace(clock, corrected=True)
+
+
 def bench_clock(
     client_id: UUID | None,
     scanned_at: datetime | None,
@@ -301,23 +434,30 @@ def bench_clock(
     now: datetime | None = None,
     *,
     silent: bool = False,
+    declared: bool = False,
 ) -> BenchClock | None:
     """The clock of one request, or None for a body that carries none of the fields.
 
-    `silent` is `device_was_silent_at` for the bench time, asked by the caller.
+    `silent` is `device_was_silent_at` for the bench time and `declared` is
+    `was_declared` for this scan («СК-20c»), both asked by the caller.
     """
     if client_id is None and scanned_at is None and sent_at is None:
         return None
     arrived = now or now_kyiv()
     drift = (_aware(sent_at) - arrived).total_seconds() if sent_at is not None else 0.0
     client_at = _aware(scanned_at) if scanned_at is not None else None
-    clock = BenchClock(client_id, client_at, arrived, drift, arrived, False, silent=silent)
-    bench = clock.bench()
-    if bench is None or arrived - LIVE_TOLERANCE <= bench <= arrived:
-        return clock
-    if silent and arrived - CLIENT_TIME_PAST <= bench <= arrived:
-        return replace(clock, at=bench.astimezone(KYIV_TZ), from_bench=True)
-    return replace(clock, corrected=True)
+    return _judged(
+        BenchClock(
+            client_id,
+            client_at,
+            arrived,
+            drift,
+            arrived,
+            False,
+            silent=silent,
+            declared=declared,
+        )
+    )
 
 
 async def read_clock(
@@ -326,16 +466,32 @@ async def read_clock(
     scanned_at: datetime | None,
     sent_at: datetime | None,
     now: datetime | None = None,
+    *,
+    device_id: str | None = None,
 ) -> BenchClock | None:
-    """`bench_clock` with the evidence read for this table at the bench time."""
+    """`bench_clock` with the evidence read for this table at the bench time.
+
+    The silence first, then -- inside one -- the declaration by `device_id`
+    at or after the end of that silence («СК-20c»).
+    """
     first = bench_clock(client_id, scanned_at, sent_at, now)
     if first is None:
         return None
     bench = first.bench()
     if bench is None:
         return first
-    silent = await device_was_silent_at(redis_client, workplace_code, bench, first.arrived)
-    return bench_clock(client_id, scanned_at, sent_at, first.arrived, silent=silent)
+    gap = await silence_at(redis_client, workplace_code, bench, first.arrived)
+    declared = gap is not None and await was_declared(
+        redis_client, workplace_code, client_id, device_id, since=gap[1], now=first.arrived
+    )
+    return bench_clock(
+        client_id,
+        scanned_at,
+        sent_at,
+        first.arrived,
+        silent=gap is not None,
+        declared=declared,
+    )
 
 
 def _parse_time(raw: object) -> datetime | None:
@@ -363,12 +519,14 @@ async def clock_of_body(body: dict[str, Any], now: datetime | None = None) -> Be
     body already, and the refusal row must never raise.
     """
     code = body.get("workplace_code")
+    device = body.get("device_id")
     return await read_clock(
         code if isinstance(code, str) else "",
         _parse_uuid(body.get("client_id")),
         _parse_time(body.get("scanned_at")),
         _parse_time(body.get("sent_at")),
         now,
+        device_id=device if isinstance(device, str) else None,
     )
 
 

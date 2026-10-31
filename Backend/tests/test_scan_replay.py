@@ -48,6 +48,8 @@ pytestmark = pytest.mark.db
 
 API = "/api/v1/production"
 KIOSK_PASSWORD = "черга-на-пристрої"
+# The PC page's id, the one it beats with and sends with every scan («СК-20c»).
+DEVICE = "page-sk20c-0001"
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +74,7 @@ async def clean_counts():
             "rl:production_scan*",
             "station:lastbeat:r_*",
             "station:gaps:r_*",
+            "station:declared:r_*",
             "scan:chainwait:*",
         ):
             async for key in redis_client.scan_iter(prefix):
@@ -168,17 +171,33 @@ async def scan(client, unit, table, **fields):
 
 
 async def out_of_contact(
-    table, *, since: timedelta, until: timedelta | None = timedelta(seconds=30)
+    table,
+    *,
+    since: timedelta,
+    until: timedelta | None = timedelta(seconds=30),
+    declares: tuple[dict, ...] = (),
+    device: str = DEVICE,
 ) -> None:
     """The evidence of a queue: a beat `since` ago, silence, and a beat `until` ago.
 
     The closing beat stands for the page beat the station sends, and has
-    answered, before it flushes; `until=None` leaves the gap open -- no evidence.
+    answered, before it flushes, and it declares the beeps in `declares`
+    («СК-20c»); `until=None` leaves the gap open -- no evidence.
     """
     now = now_kyiv()
     await scan_replay.record_contact(table.code, now - since)
     if until is not None:
-        await scan_replay.record_contact(table.code, now - until)
+        await scan_replay.record_contact(
+            table.code,
+            now - until,
+            device_id=device,
+            declared=[uuid.UUID(held["client_id"]) for held in declares],
+        )
+
+
+def queued(at: str, *, device: str = DEVICE) -> dict:
+    """One held beep as the outbox sends it: its id, its bench time, the page's id."""
+    return {"client_id": str(uuid.uuid4()), "scanned_at": at, "device_id": device}
 
 
 async def credit_notes(db, unit) -> list[str]:
@@ -203,8 +222,10 @@ def test_a_body_without_the_fields_has_no_clock():
 def test_the_device_time_is_taken_only_inside_the_window_and_the_silence():
     now = now_kyiv()
 
-    def clock(at, *, silent=True):
-        made = scan_replay.bench_clock(uuid.uuid4(), at, None, now, silent=silent)
+    def clock(at, *, silent=True, declared=True):
+        made = scan_replay.bench_clock(
+            uuid.uuid4(), at, None, now, silent=silent, declared=declared
+        )
         assert made is not None
         return made
 
@@ -216,10 +237,12 @@ def test_the_device_time_is_taken_only_inside_the_window_and_the_silence():
         "drift_seconds": 0,
     }
     heard = clock(now - timedelta(hours=1), silent=False)
+    # «СК-20c»: a silence alone is not enough -- the device must have declared the scan.
+    undeclared = clock(now - timedelta(hours=1), declared=False)
     # Never a time later than the arrival, however silent the device was.
     future = clock(now + timedelta(minutes=2))
     past = clock(now - timedelta(hours=73))
-    for made in (heard, future, past):
+    for made in (heard, undeclared, future, past):
         assert made.corrected and not made.taken and made.at == now
     # A live send is the arrival as today, and nothing to correct.
     live = clock(now - timedelta(seconds=60), silent=False)
@@ -235,6 +258,7 @@ def test_the_drift_comes_from_sent_at_and_moves_the_bench_time():
         now + timedelta(seconds=90),
         now,
         silent=True,
+        declared=True,
     )
     assert clock is not None
     assert clock.at == now - timedelta(minutes=10)
@@ -245,8 +269,10 @@ def test_the_drift_comes_from_sent_at_and_moves_the_bench_time():
 def test_the_chain_wait_is_between_ten_minutes_and_a_day_and_needs_the_silence():
     now = now_kyiv()
 
-    def waits(age: timedelta, *, silent: bool = True) -> bool:
-        clock = scan_replay.bench_clock(uuid.uuid4(), now - age, None, now, silent=silent)
+    def waits(age: timedelta, *, silent: bool = True, declared: bool = True) -> bool:
+        clock = scan_replay.bench_clock(
+            uuid.uuid4(), now - age, None, now, silent=silent, declared=declared
+        )
         assert clock is not None
         return clock.waits_for_chain()
 
@@ -255,6 +281,7 @@ def test_the_chain_wait_is_between_ten_minutes_and_a_day_and_needs_the_silence()
     assert waits(timedelta(hours=23))
     assert not waits(timedelta(hours=25))
     assert not waits(timedelta(hours=2), silent=False)
+    assert not waits(timedelta(hours=2), declared=False)
 
 
 async def test_the_evidence_is_a_recorded_closed_gap_only():
@@ -466,12 +493,11 @@ async def test_a_bench_time_in_a_closed_gap_is_stored(client, db):
     table = await make_workplace(db, "welding")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(table, since=timedelta(hours=1))
     beep_at = now_kyiv() - timedelta(minutes=40)
+    held = queued(beep_at.isoformat())
+    await out_of_contact(table, since=timedelta(hours=1), declares=(held,))
 
-    resp = await scan(
-        client, unit, table, client_id=str(uuid.uuid4()), scanned_at=beep_at.isoformat()
-    )
+    resp = await scan(client, unit, table, **held)
 
     data = resp.json()["data"]
     assert data["time_corrected"] is False
@@ -504,12 +530,13 @@ async def test_in_a_recorded_gap_the_credit_goes_to_the_holder_then_and_the_jour
     await bind(db, table, there, since=timedelta(minutes=30))
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(table, since=timedelta(hours=3), until=timedelta(minutes=1))
     beep_at = now_kyiv() - timedelta(hours=2)
-
-    resp = await scan(
-        client, unit, table, client_id=str(uuid.uuid4()), scanned_at=beep_at.isoformat()
+    held = queued(beep_at.isoformat())
+    await out_of_contact(
+        table, since=timedelta(hours=3), until=timedelta(minutes=1), declares=(held,)
     )
+
+    resp = await scan(client, unit, table, **held)
 
     data = resp.json()["data"]
     assert data["time_corrected"] is False
@@ -533,9 +560,10 @@ async def test_no_journal_line_when_the_same_person_still_holds_the_table(client
     await bind(db, table, welder, since=timedelta(hours=3))
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(table, since=timedelta(hours=3))
+    held = queued(ago(hours=2))
+    await out_of_contact(table, since=timedelta(hours=3), declares=(held,))
 
-    resp = await scan(client, unit, table, client_id=str(uuid.uuid4()), scanned_at=ago(hours=2))
+    resp = await scan(client, unit, table, **held)
 
     assert resp.json()["data"]["credited"]["worker_id"] == welder.id
     assert resp.json()["data"]["time_corrected"] is False
@@ -549,9 +577,10 @@ async def test_a_bench_time_before_the_previous_step_is_clamped_to_it(client, db
     await db.commit()
     welded = await scan(client, unit, weld)
     assert welded.status_code == 200
-    await out_of_contact(solder, since=timedelta(hours=1))
+    held = queued(ago(minutes=20))
+    await out_of_contact(solder, since=timedelta(hours=1), declares=(held,))
 
-    resp = await scan(client, unit, solder, client_id=str(uuid.uuid4()), scanned_at=ago(minutes=20))
+    resp = await scan(client, unit, solder, **held)
 
     assert resp.status_code == 200
     assert resp.json()["data"]["time_corrected"] is True
@@ -579,8 +608,8 @@ async def test_a_queued_chain_refusal_with_the_evidence_waits_and_counts_attempt
     table = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(table, since=timedelta(hours=3))
-    beep = {"client_id": str(uuid.uuid4()), "scanned_at": ago(hours=2)}
+    beep = queued(ago(hours=2))
+    await out_of_contact(table, since=timedelta(hours=3), declares=(beep,))
 
     first = await scan(client, unit, table, **beep)
     second = await scan(client, unit, table, **beep)
@@ -602,8 +631,8 @@ async def test_the_fifth_wait_keeps_one_refusal_row_and_a_sixth_adds_none(client
     table = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(table, since=timedelta(hours=3))
-    beep = {"client_id": str(uuid.uuid4()), "scanned_at": ago(hours=2)}
+    beep = queued(ago(hours=2))
+    await out_of_contact(table, since=timedelta(hours=3), declares=(beep,))
 
     for attempt in range(1, scan_replay.CHAIN_WAIT_KEEP_AT):
         resp = await scan(client, unit, table, **beep)
@@ -636,14 +665,17 @@ async def test_an_accepted_replay_after_the_waits_keeps_the_waiting_row(client, 
     solder = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(weld, since=timedelta(hours=3))
-    await out_of_contact(solder, since=timedelta(hours=3))
-    solder_beep = {"client_id": str(uuid.uuid4()), "scanned_at": ago(minutes=50)}
+    solder_beep = queued(ago(minutes=50))
+    weld_beep = queued(ago(hours=1), device="page-sk20c-0002")
+    await out_of_contact(
+        weld, since=timedelta(hours=3), declares=(weld_beep,), device="page-sk20c-0002"
+    )
+    await out_of_contact(solder, since=timedelta(hours=3), declares=(solder_beep,))
 
     for _ in range(scan_replay.CHAIN_WAIT_KEEP_AT):
         held = await scan(client, unit, solder, **solder_beep)
         assert held.status_code == 409 and held.json()["code"] == "chain_wait"
-    welded = await scan(client, unit, weld, client_id=str(uuid.uuid4()), scanned_at=ago(hours=1))
+    welded = await scan(client, unit, weld, **weld_beep)
     landed = await scan(client, unit, solder, **solder_beep)
 
     assert welded.status_code == 200 and landed.status_code == 200
@@ -674,12 +706,15 @@ async def test_the_queued_scan_lands_once_its_previous_stage_does(client, db, ma
     solder = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(weld, since=timedelta(hours=2))
-    await out_of_contact(solder, since=timedelta(hours=2))
-    solder_beep = {"client_id": str(uuid.uuid4()), "scanned_at": ago(minutes=50)}
+    solder_beep = queued(ago(minutes=50))
+    weld_beep = queued(ago(hours=1), device="page-sk20c-0002")
+    await out_of_contact(
+        weld, since=timedelta(hours=2), declares=(weld_beep,), device="page-sk20c-0002"
+    )
+    await out_of_contact(solder, since=timedelta(hours=2), declares=(solder_beep,))
 
     held = await scan(client, unit, solder, **solder_beep)
-    welded = await scan(client, unit, weld, client_id=str(uuid.uuid4()), scanned_at=ago(hours=1))
+    welded = await scan(client, unit, weld, **weld_beep)
     retried = await scan(client, unit, solder, **solder_beep)
 
     assert held.status_code == 409 and held.json()["code"] == "chain_wait"
@@ -692,9 +727,10 @@ async def test_a_chain_refusal_older_than_a_day_is_kept(client, db):
     table = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="assembled")
     await db.commit()
-    await out_of_contact(table, since=timedelta(hours=48))
+    held = queued(ago(hours=30))
+    await out_of_contact(table, since=timedelta(hours=48), declares=(held,))
 
-    resp = await scan(client, unit, table, client_id=str(uuid.uuid4()), scanned_at=ago(hours=30))
+    resp = await scan(client, unit, table, **held)
 
     assert resp.status_code == 409 and resp.json()["detail"] == production.NOT_WELDED
     [row] = await refusals_at(db, table)

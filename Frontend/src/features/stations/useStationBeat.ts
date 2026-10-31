@@ -139,7 +139,9 @@ export function useStationBeat(
             return inFlight;
         };
 
-        if (code !== null) setOutboxBeat(beat);
+        // «СК-20c»: the id this beat sends rides on every scan, so the
+        // server can match a queued scan to the beat that declared it.
+        if (code !== null) setOutboxBeat(beat, pcDeviceId());
         void beat();
         const timer = setInterval(() => void beat(), PC_BEAT_MS);
         return () => {

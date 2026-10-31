@@ -86,7 +86,30 @@ describe('deliver — what is kept («СК-20» D4)', () => {
         expect(body.client_id).toMatch(/^[0-9a-f-]{36}$/);
         expect(Date.parse(body.scanned_at ?? '')).not.toBeNaN();
         expect(Date.parse(body.sent_at ?? '')).not.toBeNaN();
+        // No device id was registered with the beat: none is sent.
+        expect(body.device_id).toBeUndefined();
         expect(outboxState().rows).toHaveLength(0);
+    });
+
+    it('names the beating device on every scan, live and replayed («СК-20c»)', async () => {
+        setOutboxBeat(beat, 'page-0a1b2c3d');
+        const scan = vi
+            .spyOn(productionApi, 'scan')
+            .mockResolvedValue(makeScanResult('0000000018'));
+
+        await deliver(WORK('0000000018'));
+        await holding(row('0000000019'));
+        await flushOutbox();
+
+        expect(scan.mock.calls.map((call) => call[0].device_id)).toEqual([
+            'page-0a1b2c3d',
+            'page-0a1b2c3d',
+        ]);
+        // The beat gone, the id goes with it.
+        setOutboxBeat(null, 'page-0a1b2c3d');
+        await holding(row('0000000020'));
+        await flushOutbox();
+        expect(scan.mock.calls.at(-1)?.[0].device_id).toBeUndefined();
     });
 
     it('keeps a scan that got no answer, and says since when the server is down', async () => {

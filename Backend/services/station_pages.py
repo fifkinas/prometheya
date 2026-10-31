@@ -45,8 +45,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -140,6 +142,7 @@ async def beat(
     touches: int = 0,
     outbox: int = 0,
     clock_drift_seconds: int = 0,
+    declared: Sequence[UUID] = (),
 ) -> dict:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
 
@@ -147,7 +150,8 @@ async def beat(
     table's day after the line is written -- a Redis hiccup costs the count,
     never the beat. `outbox` and `clock_drift_seconds` («СК-20») are the
     scans the page still holds and how far its clock is from the server's,
-    kept on the line for «Пристрої».
+    kept on the line for «Пристрої». `declared` is the page's `outbox_ids`
+    («СК-20c»): the scans it holds, kept for this table under its device id.
     """
     wanted = (code or "").strip().lower()
     table = (
@@ -164,7 +168,7 @@ async def beat(
     )
     await station_touches.add_touches(table.code, touches)
     # The server's record of contact with this table («СК-20», the evidence).
-    await scan_replay.record_contact(table.code)
+    await scan_replay.record_contact(table.code, device_id=device_id, declared=declared)
     return result
 
 
