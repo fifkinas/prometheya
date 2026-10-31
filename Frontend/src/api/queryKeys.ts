@@ -528,6 +528,8 @@ export const productionKeys = {
     deskDefectOptions: () => ['production', 'defect-options'] as const,
     /** «КЯ-4»: whom «Зарахувати іншому» offers (GET /production/creditable). */
     creditable: () => ['production', 'creditable'] as const,
+    /** «КЯ-13»: the day's nobody's scans by table and run (GET /production/unattributed). */
+    unattributed: (day: string) => ['production', 'unattributed', day] as const,
     /** What the phone shows at `/w/:code` before any button. */
     phoneWorkplace: (code: string) => ['production', 'phone-workplace', code] as const,
     dashboard: (date: string) => ['production', 'dashboard', date] as const,

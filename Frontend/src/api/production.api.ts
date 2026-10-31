@@ -790,7 +790,8 @@ export const DayCreditSchema = z.object({
 export type DayCredit = z.infer<typeof DayCreditSchema>;
 
 export const DashboardPersonSchema = z.object({
-    worker_id: z.number().int(),
+    /** Null for a hidden person below the stealth gate: «приховано», no photo («КЯ-13»). */
+    worker_id: z.number().int().nullable(),
     full_name: z.string(),
     post_label: z.string().nullable(),
     photo_version: z.number().int().nullable(),
@@ -947,6 +948,69 @@ export const RecreditResultSchema = z.object({
     to_worker_name: z.string(),
 });
 export type RecreditResult = z.infer<typeof RecreditResultSchema>;
+
+/** One run of nobody's scans at a table: neighbours at most `gap_minutes` apart («КЯ-13»). */
+export const UnattributedRunSchema = z.object({
+    start: z.string(),
+    end: z.string(),
+    count: z.number().int(),
+    /** Scans per stage, e.g. `{ welded: 13 }`. */
+    stages: z.record(z.string(), z.number().int()),
+    event_ids: z.array(z.number().int()),
+});
+export type UnattributedRun = z.infer<typeof UnattributedRunSchema>;
+
+export const UnattributedTableSchema = z.object({
+    workplace_id: z.number().int(),
+    workplace_code: z.string().nullable(),
+    workplace_label: z.string().nullable(),
+    count: z.number().int(),
+    runs: z.array(UnattributedRunSchema),
+});
+export type UnattributedTable = z.infer<typeof UnattributedTableSchema>;
+
+/** «Нічиї скани» for one day (GET /production/unattributed): the board's number, by table. */
+export const UnattributedDaySchema = z.object({
+    date: z.string(),
+    total: z.number().int(),
+    /** A handheld scan with no table: credited one at a time from the pack. */
+    without_table: z.number().int(),
+    gap_minutes: z.number().int(),
+    tables: z.array(UnattributedTableSchema),
+});
+export type UnattributedDay = z.infer<typeof UnattributedDaySchema>;
+
+/** What a run's credit answers, the preview and the commit alike («КЯ-13»). */
+export const RecreditRunResultSchema = z.object({
+    preview: z.boolean(),
+    workplace_id: z.number().int(),
+    workplace_label: z.string().nullable(),
+    to_worker_name: z.string().nullable(),
+    credited: z.number().int(),
+    refused: z.number().int(),
+    rows: z.array(
+        z.object({
+            event_id: z.number().int(),
+            serial: z.string(),
+            battery_name: z.string(),
+            stage: z.string(),
+            scanned_at: z.string(),
+            /** The «КЯ-4» refusal in the server's words; null for a scan that is credited. */
+            refusal: z.string().nullable(),
+        }),
+    ),
+});
+export type RecreditRunResult = z.infer<typeof RecreditRunResultSchema>;
+
+export interface RecreditRunBody {
+    workplace_id: number;
+    /** The plant's wall clock without an offset, both ends inclusive. */
+    start: string;
+    end: string;
+    to_worker_id: number;
+    reason: string;
+    preview: boolean;
+}
 
 /** What `DELETE /production/units/{serial}` took away («КЯ-8»). */
 export const TestUnitDeletedSchema = z.object({
@@ -1921,6 +1985,18 @@ export const productionApi = {
     getCreditable: async (): Promise<CreditablePerson[]> => {
         const res = await api.get<Envelope>(`${BASE}/creditable`);
         return validateList(CreditablePersonSchema, res.data ?? [], 'production/creditable');
+    },
+
+    /** «Нічиї скани»: the day's scans nobody was bound for, by table and run («КЯ-13»). */
+    getUnattributed: async (day: string): Promise<UnattributedDay> => {
+        const res = await api.get<Envelope>(`${BASE}/unattributed`, { params: { day } });
+        return validate(UnattributedDaySchema, res.data, 'production/unattributed');
+    },
+
+    /** Credit a run of nobody's scans to one person: `preview` writes nothing («КЯ-13»). */
+    recreditRun: async (body: RecreditRunBody): Promise<RecreditRunResult> => {
+        const res = await api.post<Envelope>(`${BASE}/unattributed/recredit`, body);
+        return validate(RecreditRunResultSchema, res.data, 'production/unattributed/recredit');
     },
 
     /** The desk «Позначити брак» picker — the testing table's reasons and stages («КЯ-4»). */

@@ -48,6 +48,7 @@ from core.security import (
     get_current_user,
     kiosk_token_is_valid,
 )
+from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import Worker
 from services import (
@@ -488,6 +489,17 @@ class DefectBody(BaseModel):
 class RecreditBody(BaseModel):
     worker_id: int
     reason: str | None = None
+
+
+class RecreditRunBody(BaseModel):
+    """«КЯ-13»: a run of nobody's scans at one table; a bound without an offset is Kyiv time."""
+
+    workplace_id: int
+    start: datetime
+    end: datetime
+    to_worker_id: int
+    reason: str | None = None
+    preview: bool = True
 
 
 class NormBalanceResetBody(BaseModel):
@@ -1091,6 +1103,41 @@ async def recredit_event(
 ) -> dict:
     """Credit one work scan to the person who actually did it («КЯ-4», 25.10.2026)."""
     return _ok(await production.recredit_event(db, event_id, body.worker_id, body.reason, user))
+
+
+@router.get("/unattributed")
+async def get_unattributed(
+    day: date | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_correct),
+) -> dict:
+    """«Нічиї скани» («КЯ-13»): the day's «Не зараховано нікому» by table and by run.
+
+    Plant-wide for every corrector: tables are not people, and no row here
+    names anybody. Whom a run may go to is the picker's question
+    (`/creditable`), and the commit asks the reach of every scan."""
+    return _ok(await production_reads.unattributed_runs(db, day or today_kyiv()))
+
+
+@router.post("/unattributed/recredit")
+async def recredit_unattributed(
+    body: RecreditRunBody,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(_correct),
+) -> dict:
+    """Credit a run of nobody's scans to one person: a preview, or the commit («КЯ-13»)."""
+    return _ok(
+        await production.recredit_unattributed(
+            db,
+            body.workplace_id,
+            body.start,
+            body.end,
+            body.to_worker_id,
+            body.reason,
+            user,
+            body.preview,
+        )
+    )
 
 
 @router.post("/people/{worker_id}/norm-balance/reset")

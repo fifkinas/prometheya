@@ -109,6 +109,23 @@ describe('WeldSolderStation', () => {
         expect(screen.getByText('0000000025')).toBeInTheDocument();
         expect(screen.queryByText('0000000017')).not.toBeInTheDocument();
     });
+
+    it('says in amber that a scan with nobody at the table is paid to no one («КЯ-13»)', async () => {
+        vi.spyOn(productionApi, 'scan').mockResolvedValue({
+            ...makeScanResult('0000000033'),
+            credited: null,
+            message: 'Записано. За столом нікого немає.',
+        });
+        renderStation();
+
+        scanBurst('0000000033');
+
+        const line = await screen.findByText(
+            'Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR',
+        );
+        expect(line).toHaveClass('text-warning');
+        expect(screen.queryByText(/Зараховано:/)).not.toBeInTheDocument();
+    });
 });
 
 describe('WeldSolderStation — a scan kept on the device («СК-20»)', () => {

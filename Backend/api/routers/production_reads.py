@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission, get_current_user
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import Worker
@@ -73,11 +74,15 @@ async def get_dashboard(
     """The floor for one day. Its `people` (the «Люди» board: credit, norm %,
     tempo, defects made) are the reader's people («КЯ-16»); the flow, the
     racks, the shelf's packs and the unattributed counts are the plant's, the
-    shelf's names (who made, who found) the reader's people."""
+    shelf's names (who made, who found) the reader's people. A hidden person
+    on it reads «приховано» with no id, post or photo below the stealth gate,
+    as on a pack's timeline («КЯ-10», «КЯ-13»); the figures stay."""
     scope = await production_reads.person_scope(db, user)
     board = await production_reads.dashboard(db, day or today_kyiv(), scope)
     data = await production.mark_idle(db, board)
-    data["people"] = _own_people(data["people"], scope)
+    data["people"] = production_reads.masked_people(
+        _own_people(data["people"], scope), await stealth_mask(db, user)
+    )
     return {"status": "success", "data": data}
 
 

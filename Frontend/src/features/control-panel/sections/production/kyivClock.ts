@@ -58,3 +58,16 @@ export function kyivDate(iso: string | null | undefined): string {
     const at = parse(iso);
     return at ? DATE.format(at) : iso;
 }
+
+const ISO_DATE = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Europe/Kyiv',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+});
+
+/** «2026-10-28» — the Kyiv day a moment fell on, in the API's shape («КЯ-13»). */
+export function kyivISODate(iso: string): string {
+    const at = parse(iso);
+    return at ? ISO_DATE.format(at) : iso.slice(0, 10);
+}

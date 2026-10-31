@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
-import { productionApi, type ReconciliationRow } from '@/api/production.api';
+import { productionApi, type DashboardPerson, type ReconciliationRow } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { Badge, Button, Skeleton, type BadgeTone } from '@/components/ui';
 import { STATION_KIND_LABELS } from '@/features/production/stageLabels';
@@ -37,8 +37,11 @@ function rowKey(row: ReconciliationRow): string {
 
 interface ReconciliationViewProps {
     attDate: string;
-    /** view_all_logs — the refusals block may be narrowed to one person. */
-    canViewPersonLogs?: boolean;
+    /**
+     * The board's people for the same day, already the reader's own («КЯ-16»):
+     * the refusals' person filter is filled from them, never a second read.
+     */
+    people?: DashboardPerson[] | undefined;
 }
 
 /**
@@ -56,10 +59,7 @@ interface ReconciliationViewProps {
  * answer is the top of the table. The sort is stable, so equal gaps keep the
  * server's name order.
  */
-export default function ReconciliationView({
-    attDate,
-    canViewPersonLogs = false,
-}: ReconciliationViewProps) {
+export default function ReconciliationView({ attDate, people }: ReconciliationViewProps) {
     const [subject, setSubject] = useState<DrilldownSubject | null>(null);
 
     const { data, isPending, isError, error, refetch } = useQuery({
@@ -216,7 +216,7 @@ export default function ReconciliationView({
 
             <ReconciliationRefusals refusals={data.refusals} />
 
-            <ReconciliationPeriodRefusals attDate={attDate} canFilterPerson={canViewPersonLogs} />
+            <ReconciliationPeriodRefusals attDate={attDate} people={people} />
 
             <ReconciliationDrilldown
                 subject={subject}

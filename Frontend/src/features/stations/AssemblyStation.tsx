@@ -232,7 +232,9 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
             // against the model while the run is still one pack deep.
             const firstOfRun = firstPending.current?.has(result.unit.serial) ?? false;
             if (firstOfRun) firstPending.current = null;
-            setFeedback({ kind: 'result', result, at: Date.now(), changedFrom, firstOfRun });
+            // «КЯ-13»: nobody at the table is said in amber, not as a credit.
+            const kind = result.credited ? 'result' : 'unattributed';
+            setFeedback({ kind, result, at: Date.now(), changedFrom, firstOfRun });
         },
         onError: (error, { serial, seq }) => {
             if (!isNewest(seq)) return;

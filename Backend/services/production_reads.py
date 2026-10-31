@@ -132,6 +132,17 @@ _AT_A_TABLE = and_(
 )
 
 
+def nobodys_work() -> tuple[ColumnElement[bool], ...]:
+    """The scans «Не зараховано нікому» counts: work stages, nobody bound, `_AT_A_TABLE`.
+
+    One definition for the board's number (`_binding_totals`), the runs that
+    explain it (`unattributed_runs`, «КЯ-13») and the batch that credits them
+    (`production_service.recredit_unattributed`), so the three cannot come to
+    count different scans.
+    """
+    return (StageEvent.stage.in_(WORK_STAGES), StageEvent.worker_id.is_(None), _AT_A_TABLE)
+
+
 def _is_work(source: str, workplace_id: int | None) -> bool:
     """`_AT_A_TABLE` for one row already read: the same two exclusions in Python."""
     if source == "found":
@@ -283,7 +294,7 @@ async def _binding_totals(db: AsyncSession, start: datetime, end: datetime) -> t
     """`(scans, scans nobody was bound for)` on the day, by the filter in the module docstring."""
     row = (
         await db.execute(
-            select(func.count(), func.count().filter(StageEvent.worker_id.is_(None))).where(
+            select(func.count(), func.count().filter(*nobodys_work())).where(
                 StageEvent.stage.in_(WORK_STAGES),
                 StageEvent.scanned_at >= start,
                 StageEvent.scanned_at < end,
@@ -292,6 +303,87 @@ async def _binding_totals(db: AsyncSession, start: datetime, end: datetime) -> t
         )
     ).one()
     return int(row[0]), int(row[1])
+
+
+# «КЯ-13»: two nobody's scans at one table this close are one run -- one
+# person who sat down without signing in. A lunch or a change of shift is
+# longer, and splits the day into the runs a corrector credits one by one.
+UNATTRIBUTED_RUN_GAP_MINUTES = 30
+
+
+async def unattributed_runs(db: AsyncSession, day: date) -> dict[str, Any]:
+    """The day's «Не зараховано нікому», told by table and by run («КЯ-13», 30.10.2026).
+
+    The scans are exactly the board's (`nobodys_work`), so `total` is the
+    board's `unattributed`. A run is a table's nobody's scans in time order
+    with no gap over `UNATTRIBUTED_RUN_GAP_MINUTES` between neighbours; a
+    named person's scan at the same table neither splits nor joins a run, and
+    no run names anybody -- these scans are nobody's by definition, so a
+    hidden person is never on this read. A handheld scan with no table cannot
+    be credited by table: it is counted in `without_table` and credited one
+    at a time from the pack's timeline. `event_ids` lets that timeline find
+    the run one of its scans belongs to.
+    """
+    start, end = day_bounds(day)
+    rows = (
+        await db.execute(
+            select(
+                StageEvent.id,
+                StageEvent.workplace_id,
+                StageEvent.stage,
+                StageEvent.scanned_at,
+                Workplace.code,
+                Workplace.label_uk,
+            )
+            .outerjoin(Workplace, Workplace.id == StageEvent.workplace_id)
+            .where(*nobodys_work(), StageEvent.scanned_at >= start, StageEvent.scanned_at < end)
+            .order_by(StageEvent.workplace_id, StageEvent.scanned_at, StageEvent.id)
+        )
+    ).all()
+
+    gap = timedelta(minutes=UNATTRIBUTED_RUN_GAP_MINUTES)
+    tables: dict[int, dict[str, Any]] = {}
+    without_table = 0
+    last_at: dict[int, datetime] = {}
+    for event_id, workplace_id, stage, scanned_at, code, label in rows:
+        if workplace_id is None:
+            without_table += 1
+            continue
+        table = tables.setdefault(
+            workplace_id,
+            {
+                "workplace_id": workplace_id,
+                "workplace_code": code,
+                "workplace_label": label,
+                "count": 0,
+                "runs": [],
+            },
+        )
+        previous = last_at.get(workplace_id)
+        if previous is None or scanned_at - previous > gap:
+            table["runs"].append(
+                {"start": scanned_at, "end": scanned_at, "count": 0, "stages": {}, "event_ids": []}
+            )
+        run = table["runs"][-1]
+        run["end"] = scanned_at
+        run["count"] += 1
+        run["stages"][stage] = run["stages"].get(stage, 0) + 1
+        run["event_ids"].append(event_id)
+        table["count"] += 1
+        last_at[workplace_id] = scanned_at
+
+    out = sorted(tables.values(), key=lambda t: (t["workplace_code"] or "", t["workplace_id"]))
+    for table in out:
+        for run in table["runs"]:
+            run["start"] = _iso(run["start"])
+            run["end"] = _iso(run["end"])
+    return {
+        "date": day.isoformat(),
+        "total": len(rows),
+        "without_table": without_table,
+        "gap_minutes": UNATTRIBUTED_RUN_GAP_MINUTES,
+        "tables": out,
+    }
 
 
 async def dashboard(db: AsyncSession, day: date, scope: set[int] | None = None) -> dict[str, Any]:
@@ -613,6 +705,20 @@ async def _people(
             }
         )
     return people
+
+
+def masked_people(rows: list[dict[str, Any]], mask: StealthMask) -> list[dict[str, Any]]:
+    """The board's people as this reader may read them (`core.stealth`, «КЯ-13»).
+
+    A hidden person below the stealth gate is «приховано» with no id, no post
+    and no photo, as a pack's timeline names him since «КЯ-10»; his figures
+    stay, because the output is the plant's and only the person is masked.
+    Applied last, after the scope and the idle marks have read the ids.
+    """
+    for row in rows:
+        if mask.hides(row["worker_id"]):
+            row.update(worker_id=None, full_name=mask.word, post_label=None, photo_version=None)
+    return rows
 
 
 async def reconcile(db: AsyncSession, day: date) -> dict[str, Any]:

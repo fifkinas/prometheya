@@ -144,6 +144,9 @@ def test_a_gate_is_found_through_a_permission_class_and_through_a_wrapper():
     assert found[("POST", "/api/v1/production/my-table/defect")] is True
     # «КЯ-10»: the phone's reasons list, behind the same BIND gate.
     assert found[("GET", "/api/v1/production/my-table/defect-reasons")] is True
+    # «КЯ-13»: «Нічиї скани» and their batch credit, behind CORRECT_PRODUCTION.
+    assert found[("GET", "/api/v1/production/unattributed")] is True
+    assert found[("POST", "/api/v1/production/unattributed/recredit")] is True
 
 
 def test_the_schema_pages_are_off_in_production():

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 
-import { productionApi, type RefusalsQuery } from '@/api/production.api';
+import { productionApi, type DashboardPerson, type RefusalsQuery } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import type { PeriodRefusals } from '@/api/refusals.schema';
 import { Button, Input, Select, Skeleton, useToast, type SelectOption } from '@/components/ui';
@@ -20,12 +20,26 @@ const REASON_OPTIONS: SelectOption[] = [
     ...REFUSAL_REASONS.map((reason) => ({ value: reason, label: refusalWord(reason) })),
 ];
 
-/** The person filter offers the cards that refused in the period; a deleted card has no id to ask by. */
-function personOptions(data: PeriodRefusals | undefined): SelectOption[] {
-    const people = (data?.by_person ?? []).flatMap((p) =>
-        p.worker_id === null ? [] : [{ value: p.worker_id, label: p.worker_name ?? '—' }],
-    );
-    return [ALL, ...people];
+/**
+ * The person filter: the board's people first, in the board's order — the
+ * reader's own since «КЯ-16», so the filter offers nobody the server would
+ * refuse — then anybody else who refused in the period. A masked or deleted
+ * card has no id to ask by and is not offered.
+ */
+function personOptions(
+    board: DashboardPerson[] | undefined,
+    data: PeriodRefusals | undefined,
+): SelectOption[] {
+    const seen = new Set<number>();
+    const options: SelectOption[] = [ALL];
+    const offer = (id: number | null, name: string | null) => {
+        if (id === null || seen.has(id)) return;
+        seen.add(id);
+        options.push({ value: id, label: name ?? '—' });
+    };
+    for (const person of board ?? []) offer(person.worker_id, person.full_name);
+    for (const person of data?.by_person ?? []) offer(person.worker_id, person.worker_name);
+    return options;
 }
 
 function tableOptions(data: PeriodRefusals | undefined): SelectOption[] {
@@ -49,16 +63,18 @@ const idOrNull = (value: string): number | null => (value === '' ? null : Number
  * the whole period, so a filter never hides the other names. A refusal is a
  * fact about a scan, not a verdict on a person, and the words stay plain.
  *
- * The person filter is drawn only for view_all_logs, as before «КЯ-16». Since
- * then the server narrows the whole report to the reader's people and answers
- * 403 only to a person outside them.
+ * The person filter is drawn for every reader of the board («КЯ-13»): since
+ * «КЯ-16» the server narrows the whole report to the reader's people and
+ * answers 403 only to a person outside them, so the filter needs no right of
+ * its own — until then it asked view_all_logs.
  */
 export default function ReconciliationPeriodRefusals({
     attDate,
-    canFilterPerson = false,
+    people,
 }: {
     attDate: string;
-    canFilterPerson?: boolean;
+    /** The board's people, the reader's own («КЯ-16») — the person filter's first options. */
+    people?: DashboardPerson[] | undefined;
 }) {
     const today = todayKyivISO();
     const [start, setStart] = useState(daysBeforeISO(attDate, 6));
@@ -218,17 +234,15 @@ export default function ReconciliationPeriodRefusals({
                         onChange={(e) => setEnd(e.target.value)}
                     />
                 </div>
-                {canFilterPerson && (
-                    <div className="w-48">
-                        <Select
-                            selectSize="sm"
-                            label="Людина"
-                            options={personOptions(whole.data)}
-                            value={workerId}
-                            onChange={(e) => setWorkerId(e.target.value)}
-                        />
-                    </div>
-                )}
+                <div className="w-48">
+                    <Select
+                        selectSize="sm"
+                        label="Людина"
+                        options={personOptions(people, whole.data)}
+                        value={workerId}
+                        onChange={(e) => setWorkerId(e.target.value)}
+                    />
+                </div>
                 <div className="w-48">
                     <Select
                         selectSize="sm"

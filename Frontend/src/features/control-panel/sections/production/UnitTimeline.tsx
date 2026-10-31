@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { RotateCcw, ShieldAlert, Trash2, UserRoundPen } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { RotateCcw, ShieldAlert, Trash2, UserRoundPen, UsersRound } from 'lucide-react';
 
 import {
     productionApi,
     type TimelineEvent,
+    type UnattributedRun,
     type UnitTimeline as Timeline,
 } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
@@ -12,10 +13,11 @@ import { Badge, Button, Skeleton } from '@/components/ui';
 import { eventStageLabel, unitStageLabel } from '@/features/production/stageLabels';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
-import { kyivDayClock } from './kyivClock';
+import { kyivDayClock, kyivISODate } from './kyivClock';
 import MarkDefectModal from './MarkDefectModal';
 import { stepText } from './rackAge';
 import RecreditModal from './RecreditModal';
+import RecreditRunModal, { type RunTable } from './RecreditRunModal';
 import { useDefectExit } from './useDefectExit';
 
 interface UnitTimelineProps {
@@ -152,6 +154,22 @@ function CorrectionLines({ event }: { event: TimelineEvent }) {
     );
 }
 
+/**
+ * A scan nobody was bound for, at a table («КЯ-13»): no id and no name. A
+ * masked person («приховано», «інша дільниця») has a name and is somebody's;
+ * a defect put aside at a work table is not work the board counts.
+ */
+function isNobodys(event: TimelineEvent): boolean {
+    return (
+        event.worker_id == null &&
+        event.worker_name === null &&
+        Boolean(event.workplace_code) &&
+        event.source !== 'found'
+    );
+}
+
+const NO_LONGER_NOBODYS = 'Цей скан уже не нічий — оновіть сторінку виробу.';
+
 /** A scan the server sent with its id; the button is drawn only for one. */
 function withId(event: TimelineEvent): TimelineEvent & { id: number } {
     if (event.id === undefined) throw new Error('a scan without an id cannot be corrected');
@@ -160,6 +178,32 @@ function withId(event: TimelineEvent): TimelineEvent & { id: number } {
 
 function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolean }) {
     const [recrediting, setRecrediting] = useState<(TimelineEvent & { id: number }) | null>(null);
+    const queryClient = useQueryClient();
+    const [runOf, setRunOf] = useState<{ table: RunTable; run: UnattributedRun } | null>(null);
+    const [runRefusal, setRunRefusal] = useState<{ eventId: number; text: string } | null>(null);
+
+    // «КЯ-13»: the run a nobody's scan belongs to is the day's «Нічиї скани»
+    // read, the one the board's panel draws — so both open the same run.
+    const openRun = async (eventId: number, scannedAt: string) => {
+        setRunRefusal(null);
+        const day = kyivISODate(scannedAt);
+        try {
+            const runs = await queryClient.fetchQuery({
+                queryKey: productionKeys.unattributed(day),
+                queryFn: () => productionApi.getUnattributed(day),
+            });
+            for (const table of runs.tables) {
+                const run = table.runs.find((r) => r.event_ids.includes(eventId));
+                if (run) {
+                    setRunOf({ table, run });
+                    return;
+                }
+            }
+            setRunRefusal({ eventId, text: NO_LONGER_NOBODYS });
+        } catch (error) {
+            setRunRefusal({ eventId, text: stationErrorText(error) });
+        }
+    };
 
     if (data.erased?.deleted_whole) {
         const e = data.erased;
@@ -285,6 +329,31 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                                         Зарахувати іншому
                                     </Button>
                                 )}
+                            {canCorrect &&
+                                event.id !== undefined &&
+                                event.scanned_at &&
+                                WORK_STAGES.has(event.stage) &&
+                                isNobodys(event) && (
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        className="-ml-2"
+                                        onClick={() => {
+                                            const { id, scanned_at } = event;
+                                            if (id !== undefined && scanned_at) {
+                                                void openRun(id, scanned_at);
+                                            }
+                                        }}
+                                    >
+                                        <UsersRound size={14} aria-hidden="true" />
+                                        Зарахувати разом із сусідніми…
+                                    </Button>
+                                )}
+                            {runRefusal && runRefusal.eventId === event.id && (
+                                <span role="alert" className="w-full text-danger">
+                                    {runRefusal.text}
+                                </span>
+                            )}
                         </li>
                     );
                 })}
@@ -302,6 +371,13 @@ function TimelineBody({ data, canCorrect }: { data: Timeline; canCorrect: boolea
                 <p className="text-sm text-ink-muted">
                     Етикетку надруковано, але її ще ніде не сканували.
                 </p>
+            )}
+            {runOf && (
+                <RecreditRunModal
+                    table={runOf.table}
+                    run={runOf.run}
+                    onClose={() => setRunOf(null)}
+                />
             )}
             {recrediting && (
                 <RecreditModal

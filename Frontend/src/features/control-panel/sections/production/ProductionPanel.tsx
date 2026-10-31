@@ -65,11 +65,6 @@ interface ProductionPanelProps {
      * same thing.
      */
     isProgrammer?: boolean;
-    /**
-     * view_all_logs — «Відмови за період» offers the person filter («КЯ-2»):
-     * one person's refusals are that person's detail, as their card is.
-     */
-    canViewPersonLogs?: boolean;
 }
 
 /**
@@ -110,7 +105,6 @@ export default function ProductionPanel({
     canErase,
     onOpenScheme,
     isProgrammer = false,
-    canViewPersonLogs = false,
 }: ProductionPanelProps) {
     const [storedTab, setTab] = useState('flow');
     // «Люди»: the day above the tabs, or any range up to 92 days («У-3»).
@@ -277,6 +271,8 @@ export default function ProductionPanel({
                     dashboardBody((d) => (
                         <Card padding="lg" className="min-w-0">
                             <PeopleBoard
+                                day={attDate}
+                                canCorrect={canCorrect}
                                 people={d.people}
                                 unattributed={d.unattributed}
                                 idle={d.idle}
@@ -290,7 +286,7 @@ export default function ProductionPanel({
 
             <TabPanel id="reconcile" active={tab}>
                 <Card padding="lg" className="min-w-0">
-                    <ReconciliationView attDate={attDate} canViewPersonLogs={canViewPersonLogs} />
+                    <ReconciliationView attDate={attDate} people={data?.people} />
                 </Card>
             </TabPanel>
 

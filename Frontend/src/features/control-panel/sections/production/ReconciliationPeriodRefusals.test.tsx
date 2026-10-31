@@ -3,11 +3,12 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { productionApi } from '@/api/production.api';
+import { productionApi, type DashboardPerson } from '@/api/production.api';
 import type { PeriodRefusals } from '@/api/refusals.schema';
 import { ToastProvider } from '@/components/ui';
 
 import ReconciliationPeriodRefusals from './ReconciliationPeriodRefusals';
+import { person } from './productionFixtures';
 
 vi.mock('@/api/production.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/production.api')>();
@@ -102,12 +103,12 @@ const EMPTY: PeriodRefusals = {
     by_table: [],
 };
 
-function renderBlock(canFilterPerson = true) {
+function renderBlock(people?: DashboardPerson[]) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
             <ToastProvider>
-                <ReconciliationPeriodRefusals attDate={DAY} canFilterPerson={canFilterPerson} />
+                <ReconciliationPeriodRefusals attDate={DAY} people={people} />
             </ToastProvider>
         </QueryClientProvider>,
     );
@@ -162,13 +163,21 @@ describe('ReconciliationPeriodRefusals', () => {
         expect(options).toEqual(['Усі', 'Бойко Олег']);
     });
 
-    it('offers no person filter without view_all_logs', async () => {
+    it('draws the person filter for a senior without view_all_logs, his board people first («КЯ-13»)', async () => {
+        // A senior's board is his own trade since «КЯ-16»; the server gates the
+        // filter by the same scope, so no right of its own decides whether it is drawn.
         vi.mocked(productionApi.getRefusals).mockResolvedValue(PERIOD);
-        renderBlock(false);
+        renderBlock([
+            person({ worker_id: 7, full_name: 'Зварник Андрій' }),
+            person({ worker_id: null, full_name: 'приховано' }),
+            person({ worker_id: 4, full_name: 'Бойко Олег' }),
+        ]);
         await screen.findByText('Відмови за людиною');
 
-        expect(screen.queryByLabelText('Людина')).not.toBeInTheDocument();
-        expect(screen.getByLabelText('Стіл')).toBeInTheDocument();
+        const options = within(screen.getByLabelText('Людина'))
+            .getAllByRole('option')
+            .map((o) => o.textContent);
+        expect(options).toEqual(['Усі', 'Зварник Андрій', 'Бойко Олег']);
     });
 
     it('says a quiet period in words', async () => {

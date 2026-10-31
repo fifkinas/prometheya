@@ -1,3 +1,5 @@
+import { useId, useState } from 'react';
+
 import { boardCell, clockLines } from '@/features/production/normClock';
 import type { DashboardPerson, ProductionDashboard } from '@/api/production.api';
 import type { NormBalanceSummary } from '@/api/productionCharts.api';
@@ -11,6 +13,7 @@ import { plural } from '@/lib/plural';
 import { idleText } from './idle';
 import NormBar from './NormBar';
 import { kyivClock } from './kyivClock';
+import UnattributedRuns from './UnattributedRuns';
 
 /** A person's day, in the order a pack meets it. */
 const COUNTED = ['printed', 'assembled', 'welded', 'soldered', 'checked', 'defects'] as const;
@@ -57,6 +60,13 @@ const COLUMN_LABELS: Record<Column, string> = {
 
 interface PeopleBoardProps {
     people: DashboardPerson[];
+    /** The board's day — «Нічиї скани» reads the same one («КЯ-13»). */
+    day?: string | undefined;
+    /**
+     * correct_production: «Не зараховано нікому» opens «Нічиї скани», where a
+     * run of them is credited to a person («КЯ-13»). Without it the line is text.
+     */
+    canCorrect?: boolean;
     /** Scans on the day that nobody was bound for — credited to no one. */
     unattributed: number;
     /**
@@ -118,11 +128,15 @@ function BalanceCell({ balance }: { balance: NormBalanceSummary | undefined }) {
  */
 export default function PeopleBoard({
     people,
+    day,
+    canCorrect = false,
     unattributed,
     idle,
     defectsUnattributed = 0,
     balances,
 }: PeopleBoardProps) {
+    const [runsOpen, setRunsOpen] = useState(false);
+    const runsId = useId();
     return (
         <div className="flex flex-col gap-3">
             {people.length === 0 ? (
@@ -178,8 +192,12 @@ export default function PeopleBoard({
                             </tr>
                         </thead>
                         <tbody>
-                            {people.map((person) => (
-                                <tr key={person.worker_id} className="border-t border-line">
+                            {people.map((person, index) => (
+                                <tr
+                                    // A hidden person below the stealth gate has no id («КЯ-13»).
+                                    key={person.worker_id ?? `hidden:${index}`}
+                                    className="border-t border-line"
+                                >
                                     <th scope="row" className="px-3 py-2 text-left font-normal">
                                         <span className="flex min-w-0 flex-col">
                                             <span className="truncate font-semibold text-ink">
@@ -283,7 +301,13 @@ export default function PeopleBoard({
                                     >
                                         {boardCell(person.norm.clock)}
                                     </td>
-                                    <BalanceCell balance={balances?.get(person.worker_id)} />
+                                    <BalanceCell
+                                        balance={
+                                            person.worker_id === null
+                                                ? undefined
+                                                : balances?.get(person.worker_id)
+                                        }
+                                    />
                                     <td className="tnum px-3 py-2 text-right text-ink-muted">
                                         {kyivClock(person.last_scan_at)}
                                     </td>
@@ -297,10 +321,30 @@ export default function PeopleBoard({
             {/* The share of the day that went to nobody. It is the number the
                 pilot is judged on — a table nobody bound is output nobody is
                 paid for — so it sits under the board, not in a tooltip. */}
-            {unattributed > 0 && (
-                <p className="text-sm text-warning">
-                    Не зараховано нікому: {unattributed} — на столі ніхто не був закріплений.
-                </p>
+            {unattributed > 0 && canCorrect && day ? (
+                <div className="flex flex-col gap-2">
+                    {/* «КЯ-13»: the cause is told, and the repair is one click away. */}
+                    <button
+                        type="button"
+                        aria-expanded={runsOpen}
+                        aria-controls={runsId}
+                        onClick={() => setRunsOpen((was) => !was)}
+                        className="min-h-11 self-start text-left text-sm text-warning underline underline-offset-2 hover:text-ink md:min-h-0"
+                    >
+                        {`Не зараховано нікому: ${unattributed} · за столами…`}
+                    </button>
+                    {runsOpen && (
+                        <div id={runsId}>
+                            <UnattributedRuns day={day} />
+                        </div>
+                    )}
+                </div>
+            ) : (
+                unattributed > 0 && (
+                    <p className="text-sm text-warning">
+                        Не зараховано нікому: {unattributed} — на столі ніхто не був закріплений.
+                    </p>
+                )
             )}
 
             {/* A defect the tester could not trace to a stage, or traced to

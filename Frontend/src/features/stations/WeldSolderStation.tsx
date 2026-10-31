@@ -87,7 +87,9 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
             const { result } = delivery;
             // «У-4»: a pack of another article on this rack is named, never refused.
             const changedFrom = watchArticle(result);
-            setFeedback({ kind: 'result', result, at: Date.now(), changedFrom });
+            // «КЯ-13»: nobody at the table is said in amber, not as a credit.
+            const kind = result.credited ? 'result' : 'unattributed';
+            setFeedback({ kind, result, at: Date.now(), changedFrom });
         },
         onError: (error, { serial, seq }) => {
             if (!isNewest(seq)) return;

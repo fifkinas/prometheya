@@ -50,7 +50,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.battery_colors import color_of
 from core.credit import charged_scan, debit_times
 from core.defects import DEFECT_STAGES, PRODUCER_EVENT, QC_STAGE, clean_reason, producer_stage
-from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from core.errors import (
+    ConflictError,
+    DomainError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationError,
+)
 from core.logger import logger
 from core.plural import plural
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
@@ -58,7 +64,7 @@ from core.schemas import post_label
 from core.serials import SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
 from core.stealth import is_masked_for, mask_person
-from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
     AdminActionLog,
@@ -3392,6 +3398,48 @@ async def _assert_days_unpaid(
             )
 
 
+async def _recredit_refusal(
+    db: AsyncSession,
+    event: StageEvent,
+    worker_id: int,
+    person: Worker | None,
+    actor: Worker,
+) -> DomainError | None:
+    """Why this scan may not be credited to `person`, or None when it may («КЯ-4», «КЯ-13»).
+
+    The one rule for the single «Зарахувати іншому» and for a run of nobody's
+    scans: the single route raises what this returns, the batch lists its
+    sentence beside the scan. `person` is the card `worker_id` names among
+    the people on the floor today, None when it is not one of them. Returned
+    rather than raised so the batch keeps the status each refusal has always
+    had on the single route. In the single route's order: not a work scan,
+    the actor himself, off the floor, the person it already counts for, a
+    side outside the actor's reach, a paid day on either side.
+    """
+    if event.stage not in RECREDIT_STAGES:
+        return ValidationError(RECREDIT_NOT_WORK)
+    if worker_id == actor.id:
+        return ConflictError(RECREDIT_SELF)
+    if person is None:
+        return ValidationError(RECREDIT_PERSON_NOT_FOUND)
+    if event.worker_id == person.id:
+        return ConflictError(RECREDIT_SAME_PERSON)
+
+    before = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
+    sides = [p for p in (before, person) if p is not None]
+    try:
+        await _assert_reached(db, actor, sides)
+        # The days this moves credit on: the scan's own, and the find day of
+        # every defect charged to it -- its −1 moves with the scan («core.credit»).
+        history = await credit_reads.unit_history(db, event.unit_id)
+        days = {to_kyiv(event.scanned_at).date()}
+        days |= {to_kyiv(found).date() for found in debit_times(history, event.id)}
+        await _assert_days_unpaid(db, actor, days, sides)
+    except (ForbiddenError, ConflictError) as refusal:
+        return refusal
+    return None
+
+
 async def recredit_event(
     db: AsyncSession, event_id: int, worker_id: int, reason: str | None, actor: Worker
 ) -> dict[str, Any]:
@@ -3425,29 +3473,16 @@ async def recredit_event(
     ).scalar_one_or_none()
     if event is None:
         raise NotFoundError(RECREDIT_EVENT_NOT_FOUND)
-    if event.stage not in RECREDIT_STAGES:
-        raise ValidationError(RECREDIT_NOT_WORK)
-    if worker_id == actor.id:
-        raise ConflictError(RECREDIT_SELF)
-
     person = (
         await db.execute(select(Worker).where(Worker.id == worker_id, *on_the_floor_today()))
     ).scalar_one_or_none()
-    if person is None:
-        raise ValidationError(RECREDIT_PERSON_NOT_FOUND)
-    if event.worker_id == person.id:
-        raise ConflictError(RECREDIT_SAME_PERSON)
+    refusal = await _recredit_refusal(db, event, worker_id, person, actor)
+    if refusal is not None:
+        raise refusal
+    assert person is not None  # noqa: S101 — `_recredit_refusal` refuses a missing person
 
     before = await db.get(Worker, event.worker_id) if event.worker_id is not None else None
     before_name = before.full_name if before is not None else None
-    sides = [p for p in (before, person) if p is not None]
-    await _assert_reached(db, actor, sides)
-    # The days this moves credit on: the scan's own, and the find day of every
-    # defect charged to it -- its −1 moves with the scan («core.credit»).
-    history = await credit_reads.unit_history(db, event.unit_id)
-    days = {to_kyiv(event.scanned_at).date()}
-    days |= {to_kyiv(found).date() for found in debit_times(history, event.id)}
-    await _assert_days_unpaid(db, actor, days, sides)
 
     db.add(
         StageEventCorrection(
@@ -3488,6 +3523,189 @@ async def recredit_event(
         "from_worker_name": before_name,
         "to_worker_name": person.full_name,
     }
+
+
+# «КЯ-13» (the owner, 28.10.2026: somebody worked at a table without signing in,
+# and a whole run of packs has to go to that person): a run of nobody's scans at
+# one table credited to one person in one act, every scan under the «КЯ-4» rule.
+RECREDIT_BATCH_MAX = 200
+RECREDIT_BATCH_TOO_MANY = (
+    f"Забагато сканів ({{n}}) — звузьте проміжок, за раз не більше {RECREDIT_BATCH_MAX}"
+)
+RECREDIT_ALREADY_CREDITED = "Цей скан тим часом уже зараховано — відкрийте список ще раз."
+RECREDIT_RUN_REVERSED = "Кінець проміжку раніше за початок — виправте час."
+RECREDIT_RUN_TOO_LONG = "Проміжок — не довше доби. Зарахуйте кожен день окремо."
+RECREDIT_RUN_TABLE_NOT_FOUND = "Стіл не знайдено. Оновіть сторінку."
+
+
+def _kyiv_moment(value: datetime) -> datetime:
+    """A bound the dialog sent: a time without an offset is the plant's clock."""
+    return value.replace(tzinfo=KYIV_TZ) if value.tzinfo is None else value
+
+
+async def recredit_unattributed(
+    db: AsyncSession,
+    workplace_id: int,
+    start: datetime,
+    end: datetime,
+    to_worker_id: int,
+    reason: str | None,
+    actor: Worker,
+    preview: bool,
+) -> dict[str, Any]:
+    """Credit every nobody's scan at one table between `start` and `end` to one person («КЯ-13»).
+
+    The scans are the board's «Не зараховано нікому» (`production_reads.nobodys_work`)
+    at this table, both bounds inclusive; a named person's scan in the window
+    is not touched -- re-crediting named work stays one scan at a time
+    («КЯ-4»). Every scan gets the verdict `_recredit_refusal` gives the single
+    route -- a paid day, the actor himself, out of reach, off the floor --
+    and, on the commit, «вже зараховано» for a scan somebody credited since
+    the list was read.
+
+    `preview` reads and writes nothing. The commit repeats every check: the
+    scans are locked in id order (`with_for_update`, the order two batches
+    over one table take the locks in, so they cannot deadlock), nobody's is
+    re-tested under the lock, and the rows that pass are credited -- one
+    `stage_event_corrections` row each with one `corrected_at`, the event
+    repointed as the single route does it, one journal line for the batch and
+    one signal. The refused stay nobody's and are listed in the answer. Over
+    `RECREDIT_BATCH_MAX` scans the call is refused whole.
+    """
+    text = " ".join((reason or "").split())
+    if len(text) < REASON_MIN:
+        raise ValidationError(RECREDIT_REASON_SHORT)
+    if len(text) > REASON_MAX:
+        raise ValidationError(RECREDIT_REASON_LONG)
+    start, end = _kyiv_moment(start), _kyiv_moment(end)
+    if end < start:
+        raise ValidationError(RECREDIT_RUN_REVERSED)
+    if end - start > timedelta(days=1):
+        raise ValidationError(RECREDIT_RUN_TOO_LONG)
+    workplace = await db.get(Workplace, workplace_id)
+    if workplace is None:
+        raise NotFoundError(RECREDIT_RUN_TABLE_NOT_FOUND)
+
+    # Chosen without a lock, then locked by id: a `FOR UPDATE` over the
+    # nobody's filter would silently drop a scan credited meanwhile, and the
+    # corrector is owed the sentence that says so.
+    ids = list(
+        (
+            await db.execute(
+                select(StageEvent.id)
+                .where(
+                    StageEvent.workplace_id == workplace.id,
+                    StageEvent.scanned_at >= start,
+                    StageEvent.scanned_at <= end,
+                    *production_reads.nobodys_work(),
+                )
+                .order_by(StageEvent.id)
+            )
+        ).scalars()
+    )
+    if len(ids) > RECREDIT_BATCH_MAX:
+        raise ValidationError(RECREDIT_BATCH_TOO_MANY.format(n=len(ids)))
+
+    query = select(StageEvent).where(StageEvent.id.in_(ids)).order_by(StageEvent.id)
+    if not preview:
+        # Re-read under the lock: a row already in the session would otherwise
+        # keep the `worker_id` it was loaded with.
+        query = query.with_for_update().execution_options(populate_existing=True)
+    events = list((await db.execute(query)).scalars())
+    person = (
+        await db.execute(select(Worker).where(Worker.id == to_worker_id, *on_the_floor_today()))
+    ).scalar_one_or_none()
+
+    units = {
+        unit.id: unit
+        for unit in (
+            await db.execute(
+                select(BatteryUnit).where(BatteryUnit.id.in_({e.unit_id for e in events}))
+            )
+        ).scalars()
+    }
+    names = {
+        battery_id: await _battery_name(db, battery_id)
+        for battery_id in {unit.battery_id for unit in units.values()}
+    }
+    verdicts: list[tuple[StageEvent, str | None]] = []
+    for event in sorted(events, key=lambda e: (e.scanned_at, e.id)):
+        if event.worker_id is not None:
+            verdicts.append((event, RECREDIT_ALREADY_CREDITED))
+            continue
+        refusal = await _recredit_refusal(db, event, to_worker_id, person, actor)
+        verdicts.append((event, refusal.detail if refusal is not None else None))
+
+    passed = [event for event, refusal in verdicts if refusal is None]
+    if not preview and passed:
+        assert person is not None  # noqa: S101 — no row passes without the person
+        moment = now_kyiv()
+        for event in passed:
+            db.add(
+                StageEventCorrection(
+                    event_id=event.id,
+                    from_worker_id=None,
+                    from_worker_name=None,
+                    to_worker_id=person.id,
+                    to_worker_name=person.full_name,
+                    from_specialization_code=event.specialization_code,
+                    to_specialization_code=person.specialization,
+                    reason=text,
+                    corrected_at=moment,
+                    corrected_by_id=actor.id,
+                    corrected_by_name=actor.full_name,
+                )
+            )
+            event.worker_id = person.id
+            event.specialization_code = person.specialization
+        _journal(db, actor, _run_journal_line(workplace, passed, verdicts, units, person, text))
+        await db.flush()
+        await db.commit()
+        await _notify(["production"], "recredit")
+
+    return {
+        "preview": preview,
+        "workplace_id": workplace.id,
+        "workplace_label": workplace.label_uk,
+        "to_worker_name": person.full_name if person is not None else None,
+        "credited": len(passed),
+        "refused": len(verdicts) - len(passed),
+        "rows": [
+            {
+                "event_id": event.id,
+                "serial": units[event.unit_id].serial,
+                "battery_name": names[units[event.unit_id].battery_id],
+                "stage": event.stage,
+                "scanned_at": event.scanned_at.isoformat(),
+                "refusal": refusal,
+            }
+            for event, refusal in verdicts
+        ],
+    }
+
+
+def _run_journal_line(
+    workplace: Workplace,
+    passed: list[StageEvent],
+    verdicts: list[tuple[StageEvent, str | None]],
+    units: dict[int, BatteryUnit],
+    person: Worker,
+    reason: str,
+) -> str:
+    """The batch's one journal line, e.g. "Зараховано 13 сканів столу", then the refused ones."""
+    first, last = to_kyiv(passed[0].scanned_at), to_kyiv(passed[-1].scanned_at)
+    count = len(passed)
+    serials = ", ".join(units[event.unit_id].serial for event in passed)
+    line = (
+        f"Зараховано {count} {plural(count, 'скан', 'скани', 'сканів')} столу "
+        f"«{workplace.label_uk}» {first:%H:%M}–{last:%H:%M} {first:%d.%m.%Y}: "
+        f"вироби {serials}, з нікого на {person.full_name}; причина: {reason}"
+    )
+    refused = [(event, refusal) for event, refusal in verdicts if refusal is not None]
+    if refused:
+        told = "; ".join(f"{units[event.unit_id].serial} — {refusal}" for event, refusal in refused)
+        line += f"; не зараховано {len(refused)}: {told}"
+    return line
 
 
 # =============================================================================

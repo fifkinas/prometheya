@@ -39,6 +39,19 @@ export type StationFeedback =
            */
           delivered?: { sentAt: number } | undefined;
       }
+    /**
+     * «КЯ-13»: recorded, and nobody holds the table — the answer's `credited`
+     * is null. The pack went through; the line under it is amber and says why
+     * nobody is paid for it, so the person sitting there signs in now and not
+     * at the end of the day.
+     */
+    | {
+          kind: 'unattributed';
+          result: ScanResult;
+          at: number;
+          changedFrom?: string | null | undefined;
+          firstOfRun?: boolean | undefined;
+      }
     | { kind: 'refusal'; serial: string; message: string; at: number }
     /**
      * «СК-20»: the server did not answer; the scan is kept on this device and
@@ -54,6 +67,10 @@ export type StationFeedback =
       }
     /** «КЯ-1»: «Брак» pressed at this table and written. */
     | { kind: 'defect'; result: ScanResult; at: number };
+
+/** What a scan with nobody at the table is told («КЯ-13»). */
+export const UNATTRIBUTED_LINE =
+    'Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR';
 
 // Long enough to be seen from the next table, short enough that the colour
 // belongs to the scan that caused it and not to the one after.
@@ -113,6 +130,18 @@ function shownOf(
             tone: credited ? 'credited' : 'unbound',
         };
     }
+    if (feedback?.kind === 'unattributed') {
+        const { unit, event } = feedback.result;
+        return {
+            serial: unit.serial,
+            article: unit.battery_name,
+            verdict: verdictOf(event.stage, foundAt),
+            time: timeOf(event.scanned_at),
+            dateTime: event.scanned_at,
+            message: UNATTRIBUTED_LINE,
+            tone: 'unbound',
+        };
+    }
     if (feedback?.kind === 'defect') {
         const { unit, event } = feedback.result;
         return {
@@ -167,6 +196,7 @@ function cueOf(feedback: StationFeedback): ScanFlashCue | null {
         case 'queued':
             return null;
         case 'result':
+        case 'unattributed':
             // «ВТК-1» (29.10.2026): a defect the testing bench recorded is red
             // with its sentence, as a defect written at a work table is since
             // «КЯ-1» — the pack goes to the defect shelf, not down the line.
@@ -355,8 +385,10 @@ export default function LastScanFeedback({
     const tileSource = feedback && recorded(feedback) ? feedback : kept;
     const shown = shownOf(tileSource, lastScan, foundAt);
     const held = refusal === null && feedback !== null && fadedAt !== feedback.at;
-    const accepted = feedback?.kind === 'result' ? feedback : null;
-    const pictured = tileSource?.kind === 'result' ? tileSource : null;
+    const accepted =
+        feedback?.kind === 'result' || feedback?.kind === 'unattributed' ? feedback : null;
+    const pictured =
+        tileSource?.kind === 'result' || tileSource?.kind === 'unattributed' ? tileSource : null;
     const card = pictured?.result.battery ?? null;
     const defect = feedback?.kind === 'defect' ? feedback.result : null;
     const tileColor = tileSource && recorded(tileSource) ? tileSource.result.battery?.color : null;
