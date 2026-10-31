@@ -106,6 +106,21 @@ UNIT_CHANGE_WRITTEN_OFF = (
 UNIT_CHANGE_RACED = "Виріб щойно змінив інший — оновіть сторінку й перегляньте ще раз."
 REPRINT_GONE = "Виріб з номером {serial} не знайдено — оновіть сторінку."
 REPRINT_DISCARDED = "Етикетку {serial} викинуто — її не передруковують."
+# «КЯ-14» review: a pack nobody is named on is nobody's section, so only the
+# plant-wide reach may move it -- failing open let any senior change it.
+UNIT_CHANGE_NO_MAKER = (
+    "Виконавця цього виробу в обліку не визначено — змінити його може лише керівник усього заводу."
+)
+REPRINT_NOT_CHANGED = (
+    "Виріб {serial} не змінювали — передрук після зміни виробу лише для змінених виробів."
+)
+REPRINT_NOT_YOURS = (
+    "Виріб {serial} змінив інший — передрукувати етикетки після зміни може той, хто її зробив."
+)
+REPRINT_REFUSED = "Виріб {serial}: {detail}"
+REPRINT_PRINTER_INACTIVE = (
+    "Принтер «{label}» вимкнено в «Принтери та формати» — оберіть інший принтер."
+)
 
 
 def _clean_reason(reason: str | None) -> str:
@@ -214,6 +229,35 @@ async def _paid_refusal(
     return None
 
 
+async def _maker_refusal(
+    db: AsyncSession, ctx: _Context, history: list[Any], people: dict[int, Worker]
+) -> str | None:
+    """Whether the pack's makers are the corrector's people; fills `people`.
+
+    One's own pack is refused at any rank, and every named maker must be in
+    reach (`foreman_service.reaches`). Fails closed: a pack with no named
+    maker -- every event bound to nobody -- or with a maker whose card cannot
+    be read is nobody's section, so only a plant-wide reach may act on it.
+    """
+    maker_ids = list(dict.fromkeys(e.worker_id for e in history if e.worker_id is not None))
+    if ctx.actor.id in maker_ids:
+        return UNIT_CHANGE_SELF
+    unknown = not maker_ids
+    for worker_id in maker_ids:
+        person = await db.get(Worker, worker_id)
+        if person is None:
+            unknown = True
+            continue
+        people[worker_id] = person
+        if not reaches(ctx.actor, person, ctx.reach, ctx.posts):
+            return production_service.CORRECTION_OFF_SECTION.format(
+                name=mask_person(ctx.actor, person)["full_name"]
+            )
+    if unknown and ctx.reach.kind != "plant":
+        return UNIT_CHANGE_NO_MAKER
+    return None
+
+
 async def _refusal(db: AsyncSession, ctx: _Context, unit: BatteryUnit) -> str | None:
     """Why this pack may not move to `ctx.target`, or None when it may."""
     if unit.current_stage == "discarded" or unit.discarded_at is not None:
@@ -226,19 +270,10 @@ async def _refusal(db: AsyncSession, ctx: _Context, unit: BatteryUnit) -> str | 
         return UNIT_CHANGE_SAME
 
     history = await credit_reads.unit_history(db, unit.id)
-    maker_ids = list(dict.fromkeys(e.worker_id for e in history if e.worker_id is not None))
-    if ctx.actor.id in maker_ids:
-        return UNIT_CHANGE_SELF
     people: dict[int, Worker] = {}
-    for worker_id in maker_ids:
-        person = await db.get(Worker, worker_id)
-        if person is None:
-            continue
-        people[worker_id] = person
-        if not reaches(ctx.actor, person, ctx.reach, ctx.posts):
-            return production_service.CORRECTION_OFF_SECTION.format(
-                name=mask_person(ctx.actor, person)["full_name"]
-            )
+    refused = await _maker_refusal(db, ctx, history, people)
+    if refused is not None:
+        return refused
     paid = await _paid_refusal(db, ctx, history, people)
     if paid is not None:
         return paid
@@ -429,10 +464,40 @@ async def _chosen_printer(db: AsyncSession, printer_id: int | None) -> PrinterRe
     row = await db.get(Printer, printer_id)
     if row is None:
         raise NotFoundError(production_service.PRINTER_NOT_FOUND)
+    if not row.is_active:
+        raise ConflictError(REPRINT_PRINTER_INACTIVE.format(label=row.label_uk))
     try:
         return printer_for(str(row.code))
     except KeyError as exc:
         raise NotFoundError(production_service.PRINTER_NOT_FOUND) from exc
+
+
+async def _reprint_refusal(
+    db: AsyncSession, actor: Worker, reach: Any, posts: set[str], unit: BatteryUnit
+) -> str | None:
+    """Why the reprint step may not print this pack's label, or None."""
+    serial = unit.serial
+    if unit.current_stage == "discarded" or unit.discarded_at is not None:
+        return REPRINT_DISCARDED.format(serial=serial)
+    order = await db.get(ProductionOrder, unit.order_id) if unit.order_id is not None else None
+    if order is not None and order.shipped_at is not None:
+        return REPRINT_REFUSED.format(serial=serial, detail=UNIT_CHANGE_SHIPPED.format(n=order.id))
+    authors = set(
+        (
+            await db.execute(
+                select(UnitCorrection.corrected_by_id).where(UnitCorrection.unit_id == unit.id)
+            )
+        ).scalars()
+    )
+    if actor.id not in authors:
+        return (REPRINT_NOT_YOURS if authors else REPRINT_NOT_CHANGED).format(serial=serial)
+    target = await db.get(BatteryConfig, unit.battery_id)
+    assert target is not None  # noqa: S101 — battery_id is RESTRICT, NOT NULL
+    history = await credit_reads.unit_history(db, unit.id)
+    refused = await _maker_refusal(db, _Context(actor, reach, posts, target), history, {})
+    if refused is not None:
+        return REPRINT_REFUSED.format(serial=serial, detail=refused)
+    return None
 
 
 async def reprint_changed(
@@ -445,7 +510,14 @@ async def reprint_changed(
     person chose -- the dialog proposes the one of the table the first pack
     was assembled at -- or the plant-wide one for None. Each pack gets a
     `reprint` event with nobody's name and source `manual` («з панелі»), and
-    the batch one journal line. A binned label is refused: it is not on a pack.
+    the batch one journal line.
+
+    The same per-pack gate as the change (the review of 31.10.2026): only a
+    pack this person changed himself -- a `unit_corrections` row of his, at any
+    time -- since the reprint is the tail of his own change; a binned label or
+    a shipped order's pack is refused, and so is a maker out of his reach,
+    with the change's fail-closed rule for a pack nobody is named on. A
+    printer switched off in «Принтери та формати» is refused too.
     """
     clean = _clean_serials(serials)
     units = {
@@ -454,12 +526,14 @@ async def reprint_changed(
             await db.execute(select(BatteryUnit).where(BatteryUnit.serial.in_(clean)))
         ).scalars()
     }
+    reach, posts = await print_reach_of(db, actor)
     for serial in clean:
         unit = units.get(serial)
         if unit is None:
             raise NotFoundError(REPRINT_GONE.format(serial=serial))
-        if unit.current_stage == "discarded":
-            raise ConflictError(REPRINT_DISCARDED.format(serial=serial))
+        refused = await _reprint_refusal(db, actor, reach, posts, unit)
+        if refused is not None:
+            raise ConflictError(refused)
     printer = await _chosen_printer(db, printer_id)
 
     groups: dict[tuple[int, date], list[str]] = defaultdict(list)

@@ -9,6 +9,7 @@ per pack and one journal line per batch; everything else follows by the read.
 """
 
 import uuid
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -28,12 +29,13 @@ from database.models import (
     MaterialTransaction,
     PaidDay,
     Payout,
+    Printer,
     ProductionOrder,
     ProductionOrderItem,
     StageEvent,
     UnitCorrection,
 )
-from services import norms_service, production_reads, unit_labels
+from services import credit_reads, norms_service, production_reads, unit_labels
 from services.production_service import CORRECTION_OFF_SECTION
 from services.warehouse_ledger import default_warehouse_id
 from services.ws_manager import manager
@@ -496,3 +498,169 @@ async def test_the_schema_wants_a_reason(db, case):
     )
     with pytest.raises(IntegrityError, match="ck_unit_corrections_reason"):
         await db.flush()
+
+
+# The review of 31.10.2026: the reach fails closed, the reprint takes the same gate.
+
+
+async def test_a_pack_nobody_is_named_on_is_refused_to_a_trade_reach(
+    client, db, auth_cookie, make_worker
+):
+    senior = await make_worker("senior", specialization="senior_welder")
+    wrong = await make_card(db, "3S6P", 13)
+    right = await make_card(db, "6S3P", 26)
+    nobodys = await make_pack(db, wrong, [("welded", None)])
+
+    resp = await change(client, auth_cookie(senior), [nobodys.serial], right.id)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == unit_article.UNIT_CHANGE_NONE_PASSED.format(
+        first=unit_article.UNIT_CHANGE_NO_MAKER
+    )
+    assert await battery_of(db, nobodys.id) == wrong.id
+
+
+async def test_a_pack_nobody_is_named_on_is_changed_by_a_plant_reach(client, db, auth_cookie, case):
+    nobodys = await make_pack(db, case["wrong"], [("welded", None)], minute=90)
+
+    resp = await change(client, auth_cookie(case["director"]), [nobodys.serial], case["right"].id)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["changed"] == 1
+    assert await battery_of(db, nobodys.id) == case["right"].id
+
+
+async def test_a_maker_whose_card_cannot_be_read_counts_as_nobody(
+    client, db, auth_cookie, make_worker, monkeypatch
+):
+    senior = await make_worker("senior", specialization="senior_welder")
+    welder = await make_worker(specialization="welder")
+    wrong = await make_card(db, "3S6P", 13)
+    right = await make_card(db, "6S3P", 26)
+    pack = await make_pack(db, wrong, [("welded", welder)])
+    real = credit_reads.unit_history
+
+    async def with_a_lost_maker(session, unit_id):
+        history = await real(session, unit_id)
+        # A worker id no card answers: the key would SET NULL, a stale read would not.
+        return [replace(e, worker_id=10**9) if e.worker_id == welder.id else e for e in history]
+
+    monkeypatch.setattr(credit_reads, "unit_history", with_a_lost_maker)
+
+    resp = await change(client, auth_cookie(senior), [pack.serial], right.id, preview=True)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["rows"][0]["detail"] == unit_article.UNIT_CHANGE_NO_MAKER
+
+
+@pytest.fixture
+def fake_labels(monkeypatch):
+    queued: list[list[str]] = []
+
+    async def fake_queue(session, serials, battery, made_on, printer=None):
+        queued.append(list(serials))
+        return unit_labels.LabelRun(
+            printer_code="batteries",
+            printer_label="Батареї",
+            printed=None,
+            unprinted=[],
+            detail=None,
+        )
+
+    monkeypatch.setattr(unit_labels, "queue_unit_labels", fake_queue)
+    return queued
+
+
+async def reprint(client, headers, serials, printer_id=None):
+    return await client.post(
+        f"{API}/labels", json={"serials": serials, "printer_id": printer_id}, headers=headers
+    )
+
+
+async def test_the_reprint_refuses_a_pack_nobody_changed(
+    client, db, auth_cookie, case, fake_labels
+):
+    pack = case["packs"][0]
+
+    resp = await reprint(client, auth_cookie(case["director"]), [pack.serial])
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == unit_article.REPRINT_NOT_CHANGED.format(serial=pack.serial)
+    assert fake_labels == []
+
+
+async def test_the_reprint_refuses_a_change_another_person_made(
+    client, db, auth_cookie, case, make_worker, fake_labels
+):
+    pack = case["packs"][0]
+    changed = await change(client, auth_cookie(case["director"]), [pack.serial], case["right"].id)
+    assert changed.status_code == 200, changed.text
+    other = await make_worker("super_admin", tg_chat_id=f"65{uuid.uuid4().int % 10**8}")
+
+    resp = await reprint(client, auth_cookie(other), [pack.serial])
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == unit_article.REPRINT_NOT_YOURS.format(serial=pack.serial)
+    assert fake_labels == []
+
+
+async def test_the_reprint_refuses_a_printer_switched_off(
+    client, db, auth_cookie, case, fake_labels
+):
+    pack = case["packs"][0]
+    headers = auth_cookie(case["director"])
+    changed = await change(client, headers, [pack.serial], case["right"].id)
+    assert changed.status_code == 200, changed.text
+    off = Printer(
+        code="kya14_off",
+        label_uk="Вимкнений",
+        usb_serial="KYA14OFF",
+        device_fallback="MOCK",
+        width_mm=58,
+        height_mm=40,
+        gap_mm=3,
+        darkness=12,
+        speed=4,
+        is_active=False,
+    )
+    db.add(off)
+    await db.flush()
+
+    resp = await reprint(client, headers, [pack.serial], off.id)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == unit_article.REPRINT_PRINTER_INACTIVE.format(label="Вимкнений")
+    assert fake_labels == []
+
+
+async def test_the_reprint_refuses_a_pack_out_of_the_actors_reach(
+    client, db, auth_cookie, case, make_worker, fake_labels
+):
+    # A senior's own change, and then the pack is found to carry a solderer's
+    # step too: the reprint asks the reach again, as the change did.
+    senior = await make_worker("senior", specialization="senior_welder")
+    solderer = await make_worker(specialization="solderer")
+    pack = case["packs"][0]
+    changed = await change(client, auth_cookie(senior), [pack.serial], case["right"].id)
+    assert changed.status_code == 200, changed.text
+    db.add(
+        StageEvent(
+            unit_id=pack.id,
+            stage="soldered",
+            pass_no=1,
+            worker_id=solderer.id,
+            specialization_code="solderer",
+            scanned_at=at(200),
+            source="station",
+        )
+    )
+    await db.flush()
+
+    resp = await reprint(client, auth_cookie(senior), [pack.serial])
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == unit_article.REPRINT_REFUSED.format(
+        serial=pack.serial,
+        detail=CORRECTION_OFF_SECTION.format(name=solderer.full_name),
+    )
+    assert fake_labels == []
