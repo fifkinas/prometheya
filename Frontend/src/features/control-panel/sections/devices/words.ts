@@ -449,6 +449,17 @@ export const PAGE_NOT_MATCHED =
     'Сторінку цього ПК не впізнано за адресою — шукайте її в картці «Сторінки без ПК у списку» нижче і переносьте звідти.';
 export const MOVE_SENT = 'Перенесення надіслано — сторінка перейде за хвилину';
 
+/** «СК-28»: a bind is a move to the table the page already shows, said as what it is. */
+export const BIND_SENT = 'Закріплення надіслано — ПК закріпиться за хвилину';
+/** «СК-28»: what an unbound PC loses, said where the button that repairs it stands. */
+export const NOT_BOUND = 'Не закріплений за столом — час стенда після збою не зараховується';
+
+/** «СК-28»: the table the page's kiosk cookie is bound to, when it is the one it shows. */
+export function boundLine(page: StationPage): string | null {
+    if (page.code === null || page.bound_to !== page.code) return null;
+    return `Закріплений за столом «${page.bound_label ?? page.label_uk ?? page.code}»`;
+}
+
 /** «О-4c»: the server's `station_pages.PAGE_UNSEATED`, for an answer that did not carry it. */
 export const PAGE_UNSEATED = 'ПК ще не знає свого стола';
 

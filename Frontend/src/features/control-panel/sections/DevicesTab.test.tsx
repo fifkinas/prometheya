@@ -50,6 +50,7 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
             sendTabletCommand: vi.fn(),
             forgetTablet: vi.fn(),
             getTouches: vi.fn(),
+            bindPage: vi.fn(),
         },
     };
 });
@@ -961,6 +962,65 @@ describe('DevicesTab — the two acts from the site', () => {
                 ),
             ).not.toBeInTheDocument();
             expect(screen.getByText('Сторінки без ПК у списку')).toBeInTheDocument();
+        });
+
+        it('a page without a PC row says its bond and binds by its own id («СК-28»)', async () => {
+            vi.mocked(devicesApi.bindPage).mockResolvedValue({ status: 'success' });
+            const unbound = {
+                device_id: '0a1b2c3d4e5f6a7b',
+                code: '1_2',
+                label_uk: 'Складання 1',
+                address: '172.18.0.1',
+                seen_at: '2026-10-19T09:00:00+03:00',
+                seconds_ago: 20,
+                move_to: null,
+                move_to_label: null,
+                bound_to: null,
+                bound_label: null,
+            };
+            vi.mocked(devicesApi.getDevices).mockResolvedValue(
+                page({
+                    pcs: [{ ...STATION_1, page: null }],
+                    pages: {
+                        available: true,
+                        without_pc: [
+                            unbound,
+                            {
+                                ...unbound,
+                                device_id: '9f8e7d6c5b4a3921',
+                                code: '1_3',
+                                label_uk: 'Складання 2',
+                                bound_to: '1_3',
+                                bound_label: 'Складання 2',
+                            },
+                        ],
+                    },
+                    tables: [
+                        { code: '1_2', label_uk: 'Складання 1' },
+                        { code: '1_3', label_uk: 'Складання 2' },
+                    ],
+                }),
+            );
+            const user = userEvent.setup();
+            renderTab();
+
+            expect(
+                await screen.findByText('Закріплений за столом «Складання 2»'),
+            ).toBeInTheDocument();
+            expect(
+                screen.getAllByText(
+                    'Не закріплений за столом — час стенда після збою не зараховується',
+                ),
+            ).toHaveLength(1);
+            expect(
+                screen.queryByRole('button', { name: 'Закріпити за столом «Складання 2»' }),
+            ).toBeNull();
+            await user.click(
+                screen.getByRole('button', { name: 'Закріпити за столом «Складання 1»' }),
+            );
+            await waitFor(() =>
+                expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b'),
+            );
         });
 
         it('still says the page was not seen when every page is matched', async () => {

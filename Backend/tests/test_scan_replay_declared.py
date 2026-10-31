@@ -104,10 +104,20 @@ async def clean_counts():
     await wipe()
 
 
-def station(tid: str = TID) -> dict:
-    """The page's kiosk cookie, one `tid` for the whole test («СК-27»)."""
+def station(code: str, tid: str = TID) -> dict:
+    """The page's kiosk cookie, one `tid` for the whole test («СК-27»).
+
+    «СК-28»: bound to the table the test beats and scans for, as the lock
+    card at that table would have minted it.
+    """
     token = create_access_token(
-        {"sub": "kiosk", "typ": "kiosk", "tid": tid, "kiosk_ver": kiosk_password_fingerprint()},
+        {
+            "sub": "kiosk",
+            "typ": "kiosk",
+            "tid": tid,
+            "tbl": code,
+            "kiosk_ver": kiosk_password_fingerprint(),
+        },
         expires_delta=timedelta(hours=1),
     )
     return {"Cookie": f"kiosk_token={token}"}
@@ -201,7 +211,7 @@ async def scan(client, unit, table, beep: dict):
     return await client.post(
         f"{API}/scan",
         json={"serial": unit.serial, "workplace_code": table.code, **beep},
-        headers=station(),
+        headers=station(table.code),
     )
 
 
@@ -397,7 +407,7 @@ async def test_the_pc_beat_declares_its_outbox_for_72_hours(client, db):
     resp = await client.post(
         f"{API}/station/{table.code}/pc-beat",
         json={"device_id": DEVICE, "outbox": 3, "outbox_ids": held},
-        headers=station(),
+        headers=station(table.code),
     )
 
     assert resp.status_code == 200, resp.text
@@ -417,17 +427,17 @@ async def test_the_pc_beat_takes_an_empty_list_and_refuses_more_than_the_cap(cli
     empty = await client.post(
         f"{API}/station/{table.code}/pc-beat",
         json={"device_id": DEVICE, "outbox_ids": []},
-        headers=station(),
+        headers=station(table.code),
     )
     full = await client.post(
         f"{API}/station/{table.code}/pc-beat",
         json={"device_id": DEVICE, "outbox_ids": [str(uuid.uuid4()) for _ in range(500)]},
-        headers=station(),
+        headers=station(table.code),
     )
     over = await client.post(
         f"{API}/station/{table.code}/pc-beat",
         json={"device_id": DEVICE, "outbox_ids": [str(uuid.uuid4()) for _ in range(501)]},
-        headers=station(),
+        headers=station(table.code),
     )
 
     assert empty.status_code == 200 and full.status_code == 200
@@ -450,7 +460,7 @@ async def test_the_tablet_beat_declares_nothing(client, db, monkeypatch):
     resp = await client.post(
         f"{API}/station/{table.code}/tablet",
         json={"device_id": TABLET, "outbox_ids": [str(uuid.uuid4())]},
-        headers=station(),
+        headers=station(table.code),
     )
 
     assert resp.status_code == 200, resp.text

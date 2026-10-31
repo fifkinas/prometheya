@@ -325,7 +325,9 @@ describe('kiosk password', () => {
 
         await act(() => result.current.actions.unlockKiosk('correct-horse'));
 
+        // «СК-28»: the wall tablet stands at no table, so its cookie is unbound.
         expect(unlock).toHaveBeenCalledWith('correct-horse');
+        expect(unlock.mock.calls[0]).toHaveLength(1);
         expect(result.current.state.currentStep).toBe('QR_SCAN');
         // Reusing the open socket would keep asking with the server's old
         // answer — it read the cookie once, before the password existed.

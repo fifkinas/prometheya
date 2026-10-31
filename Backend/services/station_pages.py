@@ -16,8 +16,9 @@ sticker moves it.
 
 **Where it lives.** Redis only, three keys per page, all short-lived:
 
-- `pc:<device_id>` → `{code, address, seen_at[, moving_to]}`, 180 s -- the page
-  as its last beat described it; silent for three minutes, it is gone;
+- `pc:<device_id>` → `{code, address, seen_at, bound[, moving_to]}`, 180 s --
+  the page as its last beat described it, `bound` the table its kiosk cookie
+  is bound to («СК-28», null for none); silent for three minutes, it is gone;
 - `pc:addr:<ip>` → `device_id`, 180 s -- the newest page seen from an address,
   which is how a page finds its PC row (`print_agents.address`, the agent's
   last poll: the agent and the browser run on one machine with one DHCP
@@ -39,6 +40,13 @@ table's lock card, and there is no table yet. Its beat goes to the LAN-only
 `POST /station/pc-beat` and is kept as the same line with `code: None`, under
 the same keys and for the same three minutes, so «Пристрої» can seat it with
 «Перенести на стіл…» and the sticker is no longer the only first seat.
+
+**The bond («СК-28», 31.10.2026).** The table a beat names is the page's
+word; the table its kiosk cookie is bound to (`tbl`) is the server's. The
+line carries both, so «Пристрої» can say whether the PC's backdated bench
+time would be believed. «Закріпити за столом» (`device_admin.bind_page`)
+sends the page a move to the table it already shows: the beat that takes it
+re-mints the cookie bound there, and the page, already home, stays put.
 """
 
 from __future__ import annotations
@@ -144,6 +152,7 @@ async def beat(
     clock_drift_seconds: int = 0,
     declared: Sequence[UUID] = (),
     tid: str | None = None,
+    bound: str | None = None,
 ) -> dict:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
 
@@ -154,6 +163,8 @@ async def beat(
     kept on the line for «Пристрої». `declared` is the page's `outbox_ids`
     («СК-20c»): the scans it holds, kept for this table under its device id
     and `tid`, the kiosk cookie's identity («СК-27»; None declares nothing).
+    `bound` is the table the kiosk cookie is bound to («СК-28»), kept on the
+    line for «Пристрої».
     """
     wanted = (code or "").strip().lower()
     table = (
@@ -167,6 +178,7 @@ async def beat(
         address,
         outbox=clamp(outbox, OUTBOX_MAX),
         drift=clamp(clock_drift_seconds, DRIFT_MAX_SECONDS, low=-DRIFT_MAX_SECONDS),
+        bound=bound,
     )
     await station_touches.add_touches(table.code, touches)
     # The server's record of contact with this table («СК-20», the evidence).
@@ -215,6 +227,7 @@ async def record_beat(
     same_address_only: bool = False,
     outbox: int = 0,
     drift: int = 0,
+    bound: str | None = None,
 ) -> dict:
     """Keep the page's line and hand it the move waiting for it, if any.
 
@@ -226,6 +239,11 @@ async def record_beat(
 
     `same_address_only` is the cookie-less beat's guard (`beat_unseated`): it
     is asked before the GETDEL, so a refused beat takes no command either.
+
+    A move to the table the page already shows is a real move only while the
+    cookie is not bound there («СК-28», «Закріпити за столом»): the route
+    re-mints the cookie on it and the page, already home, stays. Bound
+    already, it is dropped as before.
     """
     if not DEVICE_ID_RE.match(device_id or ""):
         raise ValidationError(BAD_DEVICE_ID)
@@ -244,8 +262,17 @@ async def record_beat(
         logger.warning(f"[ПРИСТРОЇ] page beat of table {code} not read: {exc}")
         return {"command": None}
     raw_target = taken.get("move_to") if taken else None
-    move_to = raw_target if isinstance(raw_target, str) and raw_target != code else None
-    line: dict = {"code": code, "address": address, "seen_at": _now().isoformat()}
+    move_to = (
+        raw_target
+        if isinstance(raw_target, str) and (raw_target != code or bound != code)
+        else None
+    )
+    line: dict = {
+        "code": code,
+        "address": address,
+        "seen_at": _now().isoformat(),
+        "bound": bound,
+    }
     if move_to:
         line["moving_to"] = move_to
     if outbox:
@@ -270,6 +297,7 @@ async def record_beat(
         or move_to
         or before.moving_to
         or (before.outbox > 0) != (outbox > 0)
+        or before.bound_to != bound
     ):
         await _repaint()
     return {"command": {"move_to": move_to} if move_to else None}
@@ -294,6 +322,8 @@ class Page:
     # «СК-20»: scans the page still holds, and its clock minus the server's.
     outbox: int = 0
     clock_drift_seconds: int = 0
+    # «СК-28»: the table the page's kiosk cookie is bound to; None for none.
+    bound_to: str | None = None
 
 
 @dataclass
@@ -324,6 +354,7 @@ def _page(device_id: str, raw: object) -> Page | None:
     moving = data.get("moving_to")
     outbox = data.get("outbox")
     drift = data.get("clock_drift_seconds")
+    bound = data.get("bound")
     return Page(
         device_id=device_id,
         code=code,
@@ -332,6 +363,7 @@ def _page(device_id: str, raw: object) -> Page | None:
         moving_to=moving if isinstance(moving, str) else None,
         outbox=outbox if isinstance(outbox, int) and not isinstance(outbox, bool) else 0,
         clock_drift_seconds=drift if isinstance(drift, int) and not isinstance(drift, bool) else 0,
+        bound_to=bound if isinstance(bound, str) and bound else None,
     )
 
 
@@ -435,4 +467,7 @@ def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -
         "move_to_label": labels.get(target) if target else None,
         "outbox": page.outbox,
         "clock_drift_seconds": page.clock_drift_seconds,
+        # «СК-28»: whether this PC's backdated bench time would be believed.
+        "bound_to": page.bound_to,
+        "bound_label": labels.get(page.bound_to) if page.bound_to else None,
     }

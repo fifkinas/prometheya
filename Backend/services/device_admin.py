@@ -111,6 +111,9 @@ _STATION_CODE = re.compile(r"^st_([0-9]{1,6})$")
 NO_SUCH_PC = "Такого ПК немає — оновіть сторінку «Пристрої»."
 NO_SUCH_DEVICE = "Такого пристрою немає — оновіть сторінку «Пристрої»."
 NO_SUCH_TABLE = "Такого стола немає — оновіть сторінку."
+# «СК-28»: «Закріпити за столом» -- the server's own seat for a PC's cookie.
+PAGE_NO_TABLE = "ПК ще не знає стола — спершу посадіть його за стіл"
+PAGE_ALREADY_BOUND = "ПК уже закріплений за столом «{label}»"
 NOT_A_PRINTER = "Прикріпити до стола можна лише принтер, а це {kind}."
 ALREADY_ATTACHED = "Цей принтер уже прикріплено до картки «{label}»."
 PC_REVOKED_ATTACH = (
@@ -663,6 +666,38 @@ async def _move(
     await _repaint()
     logger.info(f"[ПРИСТРОЇ] {actor.full_name} moves PC {label}: {page.code} -> {target.code}")
     return {"device_id": page.device_id, "move_to": target.code}
+
+
+async def bind_page(db: AsyncSession, device_id: str, actor: Worker) -> dict:
+    """«Закріпити за столом»: bind the page's kiosk cookie to the table it shows («СК-28»).
+
+    A cookie minted before «СК-28», or unlocked anywhere but this table's lock
+    card, is not bound to the table, and its backdated bench time is not
+    believed there. The page's next beat takes a move to the table it already
+    shows; that beat's answer re-mints the cookie bound to it (`pc_beat`), and
+    the page, already home, stays where it is. No table to move away from, so
+    no person's work is in the way.
+    """
+    page = await station_pages.load_page(device_id)
+    if page is None:
+        raise NotFoundError(station_pages.NO_SUCH_PAGE)
+    if page.code is None:
+        raise ValidationError(PAGE_NO_TABLE)
+    table = (
+        await db.execute(select(Workplace).where(Workplace.code == page.code))
+    ).scalar_one_or_none()
+    if table is None:
+        raise NotFoundError(NO_SUCH_TABLE)
+    if page.bound_to == table.code:
+        raise ValidationError(PAGE_ALREADY_BOUND.format(label=table.label_uk))
+
+    label = page.address or page.device_id[:12]
+    await station_pages.send_move(page.device_id, table.code)
+    _log(db, actor, f"Закріпив ПК «{label}» за столом «{table.label_uk}»")
+    await db.commit()
+    await _repaint()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name} binds PC {label} to {table.code}")
+    return {"device_id": page.device_id, "move_to": table.code}
 
 
 async def _held(db: AsyncSession, workplace_id: int) -> bool:

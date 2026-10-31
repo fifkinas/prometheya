@@ -65,7 +65,7 @@ from core.sessions import (
 )
 from core.timeutils import today_kyiv
 from database.config import get_db
-from database.models import AdminActionLog, Worker
+from database.models import AdminActionLog, Worker, Workplace
 from services import (
     canvas_service,
     foreman_service,
@@ -386,6 +386,9 @@ async def set_first_password_route(
 
 class KioskUnlockRequest(BaseModel):
     password: str
+    # «СК-28»: the station's table, when the lock card stands at one. The
+    # cookie is then bound to it; the wall tablet sends none.
+    code: str | None = Field(default=None, max_length=64)
 
 
 @router.post(
@@ -411,6 +414,12 @@ async def unlock_kiosk(
     around leaves no trace at all. The failures matter more than the successes:
     a run of them from one address is somebody trying passwords, and the rate
     limiter alone would only slow that down quietly.
+
+    «СК-28»: a station's lock card sends its table's code, and the cookie is
+    bound to that table (`tbl`) -- the server's own record of where the
+    password was typed, which is what a backdated bench time is believed by
+    (`api/routers/production.bench_tid`). An unknown table is refused before
+    any cookie is minted. Without a code the cookie is unbound, as before.
     """
     require_factory_lan(request)
     address = client_ip(request)
@@ -426,12 +435,25 @@ async def unlock_kiosk(
         await db.commit()
         raise HTTPException(status_code=401, detail="Невірний пароль планшета")
 
-    token = create_kiosk_token()
+    table: Workplace | None = None
+    if data.code is not None:
+        wanted = data.code.strip().lower()
+        table = (
+            await db.execute(select(Workplace).where(Workplace.code == wanted))
+        ).scalar_one_or_none()
+        if table is None:
+            raise HTTPException(
+                status_code=404,
+                detail=production_service.UNKNOWN_WORKPLACE.format(code=data.code.strip()),
+            )
+
+    token = create_kiosk_token(table=table.code if table is not None else None)
+    where = f" на столі «{table.label_uk}»" if table is not None else ""
     db.add(
         AdminActionLog(
             admin_name=f"Планшет {address}",
             action_type="Планшет",
-            description=f"Екран QR розблоковано (пристрій {kiosk_device_id(token)}).",
+            description=f"Екран QR розблоковано{where} (пристрій {kiosk_device_id(token)}).",
         )
     )
     await db.commit()

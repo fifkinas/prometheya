@@ -153,6 +153,13 @@ export const StationPageSchema = z.object({
     outbox: z.number().int().optional(),
     /** «СК-20»: the page's clock minus the server's, in seconds. */
     clock_drift_seconds: z.number().int().optional(),
+    /**
+     * «СК-28»: the table the page's kiosk cookie is bound to — the server's
+     * own seat, by the lock card or a move. Null for none (a cookie minted
+     * before the bond, or unlocked elsewhere).
+     */
+    bound_to: z.string().nullish(),
+    bound_label: z.string().nullish(),
 });
 export type StationPage = z.infer<typeof StationPageSchema>;
 
@@ -396,6 +403,10 @@ export const devicesApi = {
         api.post<Envelope>(`/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/move`, {
             to_code: toCode,
         }),
+
+    /** «Закріпити за столом» («СК-28»): the page's cookie is bound to its table on its next beat. */
+    bindPage: (deviceId: string) =>
+        api.post<Envelope>(`/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/bind`),
 
     /** «Забути ПК»: revoked or never enrolled, and carrying no printer card. */
     forgetPc: (agentId: number) => api.delete<Envelope>(`/api/v1/admin/devices/agents/${agentId}`),

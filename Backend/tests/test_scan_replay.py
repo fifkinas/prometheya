@@ -88,10 +88,20 @@ async def clean_counts():
     await wipe()
 
 
-def station(tid: str = TID) -> dict:
-    """The page's kiosk cookie, one `tid` for the whole test («СК-27»)."""
+def station(code: str, tid: str = TID) -> dict:
+    """The page's kiosk cookie, one `tid` for the whole test («СК-27»).
+
+    «СК-28»: bound to the table the test beats and scans for, as the lock
+    card at that table would have minted it.
+    """
     token = create_access_token(
-        {"sub": "kiosk", "typ": "kiosk", "tid": tid, "kiosk_ver": kiosk_password_fingerprint()},
+        {
+            "sub": "kiosk",
+            "typ": "kiosk",
+            "tid": tid,
+            "tbl": code,
+            "kiosk_ver": kiosk_password_fingerprint(),
+        },
         expires_delta=timedelta(hours=1),
     )
     return {"Cookie": f"kiosk_token={token}"}
@@ -174,7 +184,7 @@ async def scan(client, unit, table, **fields):
     return await client.post(
         f"{API}/scan",
         json={"serial": unit.serial, "workplace_code": table.code, **fields},
-        headers=station(),
+        headers=station(table.code),
     )
 
 
@@ -776,7 +786,7 @@ async def verdict(client, unit, table):
     return await client.post(
         f"{API}/test-result",
         json={"serial": unit.serial, "workplace_code": table.code, "verdict": "ok"},
-        headers=station(),
+        headers=station(table.code),
     )
 
 

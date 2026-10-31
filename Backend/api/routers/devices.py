@@ -259,6 +259,29 @@ async def move_page(
     }
 
 
+@router.post(
+    "/devices/pages/{device_id}/bind",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("station_command", limit=3, window=60, key_by=_page_subject)),
+    ],
+)
+async def bind_page(
+    device_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Закріпити за столом» («СК-28»): the page's cookie is bound to its table on its next beat.
+
+    The move route's gates exactly: `MANAGE_DEVICES`, the write bucket and the
+    page's own `station_command` three a minute.
+    """
+    return {
+        "status": "success",
+        "data": await device_admin.bind_page(db, device_id, current_user),
+    }
+
+
 @router.delete("/devices/agents/{agent_id}", dependencies=[_devices_write])
 async def forget_pc(
     agent_id: int,

@@ -89,11 +89,16 @@ async def clean_keys():
     await wipe()
 
 
-def kiosk_token(tid: str | None = TID) -> str:
-    """A kiosk cookie; `tid=None` is one minted before the claim existed (legacy)."""
+def kiosk_token(tid: str | None = TID, table: str | None = None) -> str:
+    """A kiosk cookie; `tid=None` is one minted before the claim existed (legacy).
+
+    `table` is the «СК-28» bond (`tbl`): the table whose lock card minted it.
+    """
     claims = {"sub": "kiosk", "typ": "kiosk", "kiosk_ver": kiosk_password_fingerprint()}
     if tid is not None:
         claims["tid"] = tid
+    if table is not None:
+        claims["tbl"] = table
     return create_access_token(claims, expires_delta=timedelta(hours=1))
 
 
@@ -191,7 +196,7 @@ async def test_a_scan_declared_under_one_cookie_and_sent_under_another_gets_the_
     await scan_replay.record_contact(table.code, now_kyiv() - timedelta(hours=4), tid=OTHER_TID)
     before = now_kyiv()
 
-    resp = await scan(client, unit, table, beep, cookie(kiosk_token(OTHER_TID)))
+    resp = await scan(client, unit, table, beep, cookie(kiosk_token(OTHER_TID, table.code)))
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["time_corrected"] is True
@@ -211,7 +216,7 @@ async def test_a_cookie_first_seen_after_the_silence_began_gets_the_arrival(clie
     await outage(table, beep, before_tid=None, declare_tid=TID)
     before = now_kyiv()
 
-    resp = await scan(client, unit, table, beep, cookie(kiosk_token(TID)))
+    resp = await scan(client, unit, table, beep, cookie(kiosk_token(TID, table.code)))
 
     assert resp.json()["data"]["time_corrected"] is True
     [event] = await events_of(db, unit)
@@ -244,7 +249,7 @@ async def test_the_device_seen_before_the_silence_keeps_its_bench_time_and_the_j
     beep = queued(40)
     await outage(table, beep)
 
-    resp = await scan(client, unit, table, beep, cookie(kiosk_token(TID)))
+    resp = await scan(client, unit, table, beep, cookie(kiosk_token(TID, table.code)))
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
@@ -283,7 +288,7 @@ async def test_no_kiosk_password_means_no_bench_time_with_or_without_a_cookie(
         declared=[uuid.UUID(second["client_id"])],
     )
     # A stack with no kiosk password: the gate lets any device through.
-    token = kiosk_token(TID)
+    token = kiosk_token(TID, table.code)
     monkeypatch.delenv("TABLET_KIOSK_PASSWORD")
 
     no_cookie = await scan(client, bare, table, first, None)
@@ -294,7 +299,10 @@ async def test_no_kiosk_password_means_no_bench_time_with_or_without_a_cookie(
         assert resp.json()["data"]["time_corrected"] is True
 
 
-async def test_a_legacy_cookie_without_tid_is_known_by_its_legacy_id(client, db):
+async def test_a_legacy_cookie_is_unbound_and_its_rebound_copy_keeps_the_legacy_id(client, db):
+    """«СК-28»: a cookie minted before `tid` carries no `tbl` either, so it
+    backdates nothing; the copy the server re-mints for it (`tid` = the
+    legacy id, `tbl` = the table) is the same device, trusted at that table."""
     table = await make_workplace(db)
     unit = await make_unit(db)
     await db.commit()
@@ -304,13 +312,9 @@ async def test_a_legacy_cookie_without_tid_is_known_by_its_legacy_id(client, db)
     beep = queued(40)
     await outage(table, beep, before_tid=legacy_id, declare_tid=legacy_id)
 
-    trusted = await scan(client, unit, table, beep, cookie(legacy))
+    unbound = await scan(client, unit, table, beep, cookie(legacy))
+    assert unbound.json()["data"]["time_corrected"] is True
 
-    assert trusted.json()["data"]["time_corrected"] is False
-    [event] = await events_of(db, unit)
-    assert at_the_bench(event, beep)
-
-    # Another legacy cookie is another device.
     other_unit = await make_unit(db)
     await db.commit()
     other_beep = queued(30)
@@ -321,13 +325,25 @@ async def test_a_legacy_cookie_without_tid_is_known_by_its_legacy_id(client, db)
         tid=legacy_id,
         declared=[uuid.UUID(other_beep["client_id"])],
     )
+    rebound = kiosk_token(legacy_id, table.code)
+    assert kiosk_device_id(rebound) == legacy_id
+    trusted = await scan(client, other_unit, table, other_beep, cookie(rebound))
+    assert trusted.json()["data"]["time_corrected"] is False
+    [event] = await events_of(db, other_unit)
+    assert at_the_bench(event, other_beep)
+
+    # Another legacy cookie is another device, bound or not.
     stranger = create_access_token(
-        {"sub": "kiosk", "typ": "kiosk", "kiosk_ver": kiosk_password_fingerprint(), "n": 2},
+        {
+            "sub": "kiosk",
+            "typ": "kiosk",
+            "kiosk_ver": kiosk_password_fingerprint(),
+            "tbl": table.code,
+            "n": 2,
+        },
         expires_delta=timedelta(hours=2),
     )
     assert kiosk_device_id(stranger) != legacy_id
-    refused = await scan(client, other_unit, table, other_beep, cookie(stranger))
-    assert refused.json()["data"]["time_corrected"] is True
 
 
 async def test_a_declaration_from_before_the_rule_has_two_fields_and_never_matches(client, db):
@@ -343,7 +359,7 @@ async def test_a_declaration_from_before_the_rule_has_two_fields_and_never_match
         f"{DEVICE} {(now_kyiv() - timedelta(seconds=30)).timestamp()!r}",
     )
 
-    resp = await scan(client, unit, table, beep, cookie(kiosk_token(TID)))
+    resp = await scan(client, unit, table, beep, cookie(kiosk_token(TID, table.code)))
 
     assert resp.json()["data"]["time_corrected"] is True
 
@@ -363,7 +379,7 @@ async def test_the_first_seen_stamp_survives_later_beats(client, db):
     resp = await client.post(
         f"{API}/station/{table.code}/pc-beat",
         json={"device_id": DEVICE, "outbox_ids": [str(uuid.uuid4())]},
-        headers=cookie(kiosk_token(TID)),
+        headers=cookie(kiosk_token(TID, table.code)),
     )
 
     assert resp.status_code == 200, resp.text
@@ -406,7 +422,7 @@ async def test_a_client_id_written_meanwhile_is_answered_as_the_replay_not_a_500
     first_unit, second_unit = await make_unit(db), await make_unit(db)
     await db.commit()
     beep = {"client_id": str(uuid.uuid4()), "scanned_at": now_kyiv().isoformat()}
-    headers = cookie(kiosk_token(TID))
+    headers = cookie(kiosk_token(TID, table.code))
     written = await scan(client, first_unit, table, beep, headers)
     assert written.status_code == 200, written.text
 

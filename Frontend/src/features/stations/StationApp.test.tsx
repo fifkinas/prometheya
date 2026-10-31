@@ -137,7 +137,8 @@ describe('StationApp', () => {
         await user.type(await screen.findByLabelText('Пароль планшета'), 'correct-horse');
         await user.click(screen.getByRole('button', { name: 'Розблокувати' }));
 
-        expect(unlock).toHaveBeenCalledWith('correct-horse');
+        // «СК-28»: the lock card at a table binds the cookie to it.
+        expect(unlock).toHaveBeenCalledWith('correct-horse', 'weld_1');
         expect(await screen.findByRole('heading', { name: 'Зварювання 1' })).toBeInTheDocument();
         // «СК-17»: a free table's whole work area is its login code.
         expect(screen.getByText('Стіл «Зварювання 1» вільний')).toBeInTheDocument();

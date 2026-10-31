@@ -43,11 +43,15 @@ from core.netpolicy import (
 from core.permissions import Permission
 from core.ratelimit import RateLimit, client_ip
 from core.security import (
+    KIOSK_COOKIE_PARAMS,
+    KIOSK_SESSION_EXPIRE_MINUTES,
     RequirePermission,
     RequireProgrammer,
+    create_kiosk_token,
     get_current_user,
     kiosk_device_id,
     kiosk_password_is_set,
+    kiosk_table,
     kiosk_token_is_valid,
 )
 from core.timeutils import today_kyiv
@@ -87,17 +91,33 @@ def station_gate(request: Request, kiosk_token: str | None = Cookie(None)) -> No
     )
 
 
-def bench_tid(kiosk_token: str | None) -> str | None:
+def bench_tid(kiosk_token: str | None, code: object) -> str | None:
     """The kiosk cookie's `tid`: the device the server knows, for the bench time («СК-27»).
 
     The page's `device_id` is its own word; this is minted by the server at
     the unlock and cannot be forged. None without a cookie, for one that no
     longer authorises, and on a stack with no kiosk password at all -- the
     gate lets every device through there, so no bench time is believed.
+
+    «СК-28»: and None unless the cookie is bound to THIS table (`tbl`, written
+    by the server at the lock card or by the beat that delivered a move). The
+    table a beat or a scan names is the page's word; the bond is not, so a
+    cookie unlocked at one table cannot become first-seen at another, and a
+    cookie minted before the claim (the wall tablet's, a legacy one) declares
+    and backdates nothing anywhere.
     """
     if not kiosk_password_is_set() or not kiosk_token_is_valid(kiosk_token):
         return None
+    if not isinstance(code, str) or not code.strip():
+        return None
+    if kiosk_table(kiosk_token) != code.strip().lower():
+        return None
     return kiosk_device_id(kiosk_token)
+
+
+def _body_code(body: object) -> object:
+    """The table a station body names, for `bench_tid` -- whatever the page put there."""
+    return body.get("workplace_code") if isinstance(body, dict) else None
 
 
 def _bind_lan(request: Request) -> None:
@@ -163,7 +183,7 @@ async def _refused(request: Request, status: int, detail: object) -> None:
             body,
             client_ip(request),
             status,
-            tid=bench_tid(request.cookies.get("kiosk_token")),
+            tid=bench_tid(request.cookies.get("kiosk_token"), code),
         )
 
 
@@ -190,7 +210,7 @@ async def _kept_waiting(request: Request, waiting: scan_replay.ChainWaitError) -
         anonymous,
         client_ip(request),
         waiting.status_code,
-        tid=bench_tid(request.cookies.get("kiosk_token")),
+        tid=bench_tid(request.cookies.get("kiosk_token"), _body_code(body)),
     )
 
 
@@ -639,6 +659,7 @@ async def pc_beat(
     code: str,
     data: PcBeat,
     request: Request,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     kiosk_token: str | None = Cookie(None),
 ) -> dict:
@@ -646,20 +667,37 @@ async def pc_beat(
 
     «СК-27»: the declaration is kept under the kiosk cookie's `tid` too, and
     the beat notes the first time that device beat for this table.
+
+    «СК-28»: the `tid` is handed down only when the cookie is bound to this
+    table, and the line says which table the cookie is bound to. A beat whose
+    answer carries a move re-mints the cookie for the table the server itself
+    sends the page to, under the same identity -- a legacy cookie's
+    `legacy-<hash>` becomes its `tid` claim, so the QR sessions and the
+    «Пристрої» rows keyed by it survive. A request with no kiosk identity at
+    all (a stack with no password) gets no cookie.
     """
-    return _ok(
-        await station_pages.beat(
-            db,
-            code,
-            data.device_id,
-            client_ip(request),
-            data.touches,
-            outbox=data.outbox,
-            clock_drift_seconds=data.clock_drift_seconds,
-            declared=data.outbox_ids,
-            tid=bench_tid(kiosk_token),
-        )
+    result = await station_pages.beat(
+        db,
+        code,
+        data.device_id,
+        client_ip(request),
+        data.touches,
+        outbox=data.outbox,
+        clock_drift_seconds=data.clock_drift_seconds,
+        declared=data.outbox_ids,
+        tid=bench_tid(kiosk_token, code),
+        bound=kiosk_table(kiosk_token),
     )
+    command = result.get("command")
+    move_to = command.get("move_to") if isinstance(command, dict) else None
+    identity = kiosk_device_id(kiosk_token)
+    if isinstance(move_to, str) and move_to and identity is not None:
+        response.set_cookie(
+            value=create_kiosk_token(tid=identity, table=move_to),
+            max_age=KIOSK_SESSION_EXPIRE_MINUTES * 60,
+            **KIOSK_COOKIE_PARAMS,
+        )
+    return _ok(result)
 
 
 def station_lan_gate(request: Request) -> None:
@@ -789,7 +827,9 @@ async def scan(
             body.serial,
             body.workplace_code,
             body.source,
-            clock=await body.clock(body.workplace_code, bench_tid(kiosk_token)),
+            clock=await body.clock(
+                body.workplace_code, bench_tid(kiosk_token, body.workplace_code)
+            ),
         )
     )
 
@@ -808,7 +848,9 @@ async def test_result(
             body.verdict,
             body.defect_reason,
             body.defect_stage,
-            clock=await body.clock(body.workplace_code, bench_tid(kiosk_token)),
+            clock=await body.clock(
+                body.workplace_code, bench_tid(kiosk_token, body.workplace_code)
+            ),
         )
     )
 

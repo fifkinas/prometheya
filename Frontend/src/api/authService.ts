@@ -872,9 +872,16 @@ export const authApi = {
      * Turn the wall tablet into a kiosk: the password buys a year-long
      * `kiosk_token` cookie, and only a socket that carries it gets a QR code.
      * Entered once per tablet by the owner, never by a worker.
+     *
+     * «СК-28»: a station's lock card sends its table's code, and the server
+     * binds the cookie to that table — the bond a backdated bench time is
+     * believed by. The wall tablet sends none.
      */
-    unlockKiosk: async (password: string) => {
-        return api.post<{ status: string }>('/api/v1/auth/kiosk-unlock', { password });
+    unlockKiosk: async (password: string, code?: string) => {
+        return api.post<{ status: string }>('/api/v1/auth/kiosk-unlock', {
+            password,
+            ...(code ? { code } : {}),
+        });
     },
 
     /**

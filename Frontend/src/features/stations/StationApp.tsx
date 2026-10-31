@@ -149,8 +149,9 @@ export default function StationApp() {
     const unlock = async (password: string) => {
         // Rejects with the server's sentence on a wrong password, which the
         // unlock screen shows. On success the refetch carries the new cookie
-        // and the screen below moves to READY by itself.
-        await authApi.unlockKiosk(password);
+        // and the screen below moves to READY by itself. «СК-28»: the code
+        // binds the cookie to this table.
+        await authApi.unlockKiosk(password, code || undefined);
         await queryClient.invalidateQueries({ queryKey: productionKeys.station(code) });
     };
 

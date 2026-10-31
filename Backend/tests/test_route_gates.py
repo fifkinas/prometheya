@@ -204,3 +204,33 @@ def test_the_day_timeline_reads_are_gated():
         ("GET", "/api/v1/auth/profile/production/days"),
     ):
         assert found.get(route) is True, route
+
+
+def test_the_bind_route_carries_the_move_routes_gates_exactly():
+    """«СК-28»: «Закріпити за столом» is the move's sibling -- same right, same buckets."""
+    from api.routers import devices
+    from core.ratelimit import RateLimit
+
+    def gates(path: str) -> list[tuple]:
+        [route] = [
+            r
+            for r in devices.router.routes
+            if isinstance(r, APIRoute) and r.path == path and "POST" in r.methods
+        ]
+        found: list[tuple] = []
+        stack = list(route.dependant.dependencies)
+        while stack:
+            dep = stack.pop()
+            call = dep.call
+            if isinstance(call, RequirePermission):
+                found.append(("right", call.required_permission))
+            elif isinstance(call, RateLimit):
+                found.append(("rate", call.bucket, call.limit, call.window, call.key_by))
+            stack.extend(dep.dependencies)
+        return sorted(found, key=repr)
+
+    base = devices.router.prefix
+    move = gates(f"{base}/devices/pages/{{device_id}}/move")
+    bind = gates(f"{base}/devices/pages/{{device_id}}/bind")
+    assert bind == move
+    assert any(gate[0] == "right" for gate in bind)

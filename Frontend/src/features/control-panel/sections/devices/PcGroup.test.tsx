@@ -33,7 +33,7 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
 
 vi.mock('@/api/devices.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/devices.api')>();
-    return { ...actual, devicesApi: { movePc: vi.fn(), renamePc: vi.fn() } };
+    return { ...actual, devicesApi: { movePc: vi.fn(), renamePc: vi.fn(), bindPage: vi.fn() } };
 });
 
 const TABLES: TableRef[] = [
@@ -88,6 +88,7 @@ const moveButton = () => screen.getByRole('button', { name: 'Перенести'
 
 beforeEach(() => {
     vi.mocked(devicesApi.movePc).mockReset();
+    vi.mocked(devicesApi.bindPage).mockReset();
 });
 
 describe('PcGroup: the page and its move', () => {
@@ -265,5 +266,62 @@ describe('PcGroup — the outbox and the clock of the page («СК-20»)', () =>
         renderRow(stationPc({ page: aPage({ clock_drift_seconds: 120 }) }));
 
         expect(screen.queryByText(/годинник/)).toBeNull();
+    });
+});
+
+describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
+    const bindButton = () =>
+        screen.queryByRole('button', { name: 'Закріпити за столом «Складання 1»' });
+
+    it('says the PC is bound to the table it shows, and offers no bind', () => {
+        renderRow(stationPc({ page: aPage({ bound_to: '1_2', bound_label: 'Складання 1' }) }));
+
+        expect(screen.getByText('Закріплений за столом «Складання 1»')).toBeInTheDocument();
+        expect(
+            screen.queryByText('Не закріплений за столом — час стенда після збою не зараховується'),
+        ).toBeNull();
+        expect(bindButton()).toBeNull();
+    });
+
+    it('says what an unbound PC loses — a cookie bound elsewhere too — and binds it', async () => {
+        vi.mocked(devicesApi.bindPage).mockResolvedValue({ status: 'success' });
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: aPage({ bound_to: 'sold_1', bound_label: 'Паяння 1' }) }));
+
+        expect(
+            screen.getByText('Не закріплений за столом — час стенда після збою не зараховується'),
+        ).toBeInTheDocument();
+        await user.click(bindButton()!);
+
+        expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b');
+    });
+
+    it('shows the server sentence when the bind is refused', async () => {
+        const refusal = 'ПК уже закріплений за столом «Складання 1»';
+        vi.mocked(devicesApi.bindPage).mockRejectedValue(new ApiError(422, { detail: refusal }));
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: aPage() }));
+
+        await user.click(bindButton()!);
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+    });
+
+    it('reads «закріплення надіслано» while the bind is on its way', () => {
+        renderRow(stationPc({ page: aPage({ move_to: '1_2', move_to_label: 'Складання 1' }) }));
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Закріплення надіслано — ПК закріпиться за хвилину',
+        );
+        expect(bindButton()).toBeNull();
+    });
+
+    it('says nothing about the bond for a page that knows no table', () => {
+        renderRow(stationPc({ page: aPage({ code: null, label_uk: null }) }));
+
+        expect(
+            screen.queryByText('Не закріплений за столом — час стенда після збою не зараховується'),
+        ).toBeNull();
+        expect(screen.queryByRole('button', { name: /Закріпити за столом/ })).toBeNull();
     });
 });

@@ -628,25 +628,33 @@ def kiosk_password_fingerprint() -> str:
     return digest.hexdigest()[:16]
 
 
-def create_kiosk_token() -> str:
+def create_kiosk_token(tid: str | None = None, table: str | None = None) -> str:
     """
     Mint the cookie a wall tablet keeps in exchange for the password.
 
     `tid` is this device's identity, and it is minted here rather than accepted
     from the client for one reason: it is what `send_auth_success` addresses. A
     tablet id a device could name for itself would let any device on the LAN
-    claim a neighbour's id and receive the unlock meant for it.
+    claim a neighbour's id and receive the unlock meant for it. It is passed in
+    only by the server re-minting a cookie it already read (`pc_beat`, «СК-28»),
+    so the identity a device had survives the re-mint.
+
+    `tbl` («СК-28») is the table this cookie is bound to: the code the lock
+    card was typed at, or the table a move from «Пристрої» sent the page to.
+    Absent for the wall tablet and for every cookie minted before the claim.
 
     `kiosk_ver` is which password this was bought with — see above.
     """
+    claims = {
+        "sub": "kiosk",
+        "typ": "kiosk",
+        "tid": tid or secrets.token_urlsafe(9),
+        "kiosk_ver": kiosk_password_fingerprint(),
+    }
+    if table:
+        claims["tbl"] = table.strip().lower()
     return create_access_token(
-        {
-            "sub": "kiosk",
-            "typ": "kiosk",
-            "tid": secrets.token_urlsafe(9),
-            "kiosk_ver": kiosk_password_fingerprint(),
-        },
-        expires_delta=timedelta(minutes=KIOSK_SESSION_EXPIRE_MINUTES),
+        claims, expires_delta=timedelta(minutes=KIOSK_SESSION_EXPIRE_MINUTES)
     )
 
 
@@ -708,6 +716,28 @@ def kiosk_device_id(token: str | None) -> str | None:
     if isinstance(tid, str) and tid:
         return tid
     return "legacy-" + hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def kiosk_table(token: str | None) -> str | None:
+    """
+    The table this kiosk cookie is bound to («СК-28»), or None.
+
+    The claim is the server's own word: written at the lock card from the
+    station's code, or re-written by the beat that delivers a move from
+    «Пристрої». None for a cookie that is not a valid kiosk token (signature,
+    expiry, `typ`), for the wall tablet's, and for one minted before the claim.
+    Whether the cookie still authorises is `kiosk_token_is_valid`'s question.
+    """
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        return None
+    if payload.get("typ") != "kiosk":
+        return None
+    table = payload.get("tbl")
+    return table if isinstance(table, str) and table else None
 
 
 # --------------------------------------------------------------------------
