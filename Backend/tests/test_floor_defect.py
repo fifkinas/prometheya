@@ -21,7 +21,7 @@ import services.production_service as production
 from core import tempo
 from core.errors import ConflictError, ValidationError
 from core.redis_client import redis_client
-from core.security import create_kiosk_token
+from core.security import FLOOR_PROOF_REFUSAL, create_kiosk_token
 from core.serials import mint_serial
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryUnit, DefectReason, StageEvent, Workplace
@@ -507,7 +507,7 @@ async def found_event_or_none(db, unit: BatteryUnit) -> StageEvent | None:
     ).scalar_one_or_none()
 
 
-async def test_the_phone_records_a_defect_at_its_own_table(client, db, make_worker, auth_cookie):
+async def test_the_phone_records_a_defect_at_its_own_table(client, db, make_worker, device_cookie):
     welder = await make_worker("worker", specialization="welder")
     table = await make_workplace(db, "welding")
     await production.bind_worker(db, welder, table.code)
@@ -515,7 +515,7 @@ async def test_the_phone_records_a_defect_at_its_own_table(client, db, make_work
     await db.commit()
 
     resp = await client.post(
-        f"{API}/my-table/defect", json={"serial": unit.serial}, headers=auth_cookie(welder)
+        f"{API}/my-table/defect", json={"serial": unit.serial}, headers=await device_cookie(welder)
     )
 
     assert resp.status_code == 200, resp.text
@@ -524,27 +524,31 @@ async def test_the_phone_records_a_defect_at_its_own_table(client, db, make_work
     assert event.defect_stage == "Збірка"
 
 
-async def test_the_phone_needs_a_table_and_the_plant_network(client, db, make_worker, auth_cookie):
+async def test_the_phone_needs_a_table_and_a_fresh_table_code(
+    client, db, make_worker, device_cookie, unproved_cookie
+):
     worker = await make_worker("worker")
     unit = await make_unit(db)
     await db.commit()
 
     unbound = await client.post(
-        f"{API}/my-table/defect", json={"serial": unit.serial}, headers=auth_cookie(worker)
+        f"{API}/my-table/defect", json={"serial": unit.serial}, headers=await device_cookie(worker)
     )
-    outside = await client.post(
+    # «СК-24»: the network is no longer the proof -- a device no table's
+    # code proved today is refused wherever it stands.
+    unproved = await client.post(
         f"{API}/my-table/defect",
         json={"serial": unit.serial},
-        headers={**auth_cookie(worker), **WAN},
+        headers={**await unproved_cookie(worker), **WAN},
     )
 
     assert unbound.status_code == 409 and unbound.json()["detail"] == NOT_BOUND
-    assert outside.status_code == 403
+    assert unproved.status_code == 403 and unproved.json()["detail"] == FLOOR_PROOF_REFUSAL
     assert (await found_event_or_none(db, unit)) is None
 
 
 async def test_the_phone_reads_the_reasons_with_its_own_cookie(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie, unproved_cookie
 ):
     """«КЯ-10» (F1): the phone's «Брак» read the station's list and got a 401."""
     worker = await make_worker("worker", specialization="welder")
@@ -552,10 +556,15 @@ async def test_the_phone_reads_the_reasons_with_its_own_cookie(
     db.add(reason)
     await db.commit()
 
-    signed_in = await client.get(f"{API}/my-table/defect-reasons", headers=auth_cookie(worker))
+    signed_in = await client.get(
+        f"{API}/my-table/defect-reasons", headers=await device_cookie(worker)
+    )
     anonymous = await client.get(f"{API}/my-table/defect-reasons")
-    outside = await client.get(
-        f"{API}/my-table/defect-reasons", headers={**auth_cookie(worker), **WAN}
+    from_outside = await client.get(
+        f"{API}/my-table/defect-reasons", headers={**await device_cookie(worker), **WAN}
+    )
+    unproved = await client.get(
+        f"{API}/my-table/defect-reasons", headers=await unproved_cookie(worker)
     )
     kiosk_only = await client.get(f"{API}/my-table/defect-reasons", headers=station())
 
@@ -563,7 +572,9 @@ async def test_the_phone_reads_the_reasons_with_its_own_cookie(
     codes = [r["code"] for r in signed_in.json()["data"]["reasons"]]
     assert reason.code in codes
     assert anonymous.status_code == 401
-    assert outside.status_code == 403
+    # «СК-24»: a proved phone off the plant's network reads; an unproved one does not.
+    assert from_outside.status_code == 200, from_outside.text
+    assert unproved.status_code == 403 and unproved.json()["detail"] == FLOOR_PROOF_REFUSAL
     assert kiosk_only.status_code == 401
 
 

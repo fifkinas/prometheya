@@ -201,7 +201,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/photo_service.py` — decoding, cropping and storing a worker's photograph
 - `Backend/services/post_roles.py` — a post's trade group and sticker series, read from the post dictionary — `post_trades`, `post_trade`, `print_role_of`
 - `Backend/services/period_daybook.py` — «Ж-6»: «Явка і виробіток» for a period, the one-day merge looped over the days, the days with no handed-in statement listed — `collect`, `build`, `file_name`
-- `Backend/services/presence.py` — «ХК-6»: a person's day from the door's events — first in, last out, the breaks in force, the net — recomputed as a target into the days table; the tab's day with the settled mark beside, the unknown persons, the dossier's days, the Hik card's line, the 00:25 job — `compute_day`, `recompute_days`, `recompute_range`, `day_board`, `worker_days`, `door_summary`, `nightly_recompute`
+- `Backend/services/presence.py` — «ХК-6»: a person's day from the door's events — first in, last out, the breaks in force, the net — recomputed as a target into the days table; the tab's day with the settled mark beside, the unknown persons, the dossier's days, the Hik card's line, the 00:25 job — `compute_day`, `recompute_days`, `recompute_range`, `day_board`, `worker_days`, `door_summary`, `nightly_recompute`; «СК-23» D3: whether a person is at the plant for a phone's seat (the door, the hand mark, or a feed that is down) — `present_today`
 - `Backend/services/presence_export.py` — «ХК-6»: the «Прохідна» workbook, one row per person per day, ≤ 92 days, safe strings, built off the loop — `workbook`, `collect`, `file_name`
 - `Backend/services/print_agent_service.py` — the server half of a station's print agent: enrol, dispatch, poll, ack — `dispatch`, `wait_for_jobs`, `probe_agent_printer`
 - `Backend/services/printer_admin_service.py` — the printer cards, the rolls, and which label goes to which machine — `create_printer`, `create_network_printer`, `check_network_address`, `update_printer`, `assign_label_kind`
@@ -237,6 +237,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
 - `Backend/services/stock_prediction.py` — the nightly stock forecast (a transfer leg is not consumption; a return nets against the issues) — `weekly_consumption`, `analyze_stock_and_predict`
+- `Backend/services/table_login.py` — «СК-23»: the table's one code shared by `/auth/check`, `/auth/login` and `/production/bind` — taken by one device at a live screen, the position noted, «present today», then the seat; only a seat that landed spends the code — `take_table_code`, `note_place`, `seat_at_code`, `CODE_USED`, `SCREEN_GONE`, `WRONG_TABLE`
 - `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
 - `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion` (promote, fail, extend), `may_end_a_trial`, `may_extend_on_tablet`, `end_stage_now`
 - `Backend/services/trainee_stage.py` — the one count of a trial stage the night and three screens read («Э») — `finished_stages_query`, `progress_of`, `trial_progress`
@@ -256,7 +257,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`
 - `Backend/services/worker_requests.py` — the worker's own requests: pay me, raise me, this day is wrong
 - `Backend/services/workplace_qr.py` — the sheet and the single card of table QR codes — `render_qr_sheet`, `render_qr_card`
-- `Backend/services/ws_manager.py` — the socket manager: QR sessions, print grants, topic pushes — `ConnectionManager`
+- `Backend/services/ws_manager.py` — the socket manager: QR sessions (since «СК-23» also the table's 60-second code, taken by one device, «qr_claimed» to its screen), print grants, topic pushes — `ConnectionManager`, `QrSessionStore.take`, `TABLE_QR_TTL`
 
 ## Backend — core (`Backend/core/`)
 
@@ -297,6 +298,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/output.py` — pure: two foremen's books consolidated into one figure — `consolidate_output`
 - `Backend/core/passwords.py` — pure: hashing and verifying a management password — `hash_secret`, `verify_secret`, `verify_and_upgrade_secret`
 - `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`; the «Права» tab's groups, what each right needs and the post conditions in words («Ч-2», «Ч-3») — `PERMISSION_GROUPS`, `PERMISSION_REQUIRES`, `PERMISSION_CONDITIONS`, `CARD_FLAGS`
+- `Backend/core/geo_signal.py` — «СК-25», pure: the position a phone reports with a table's code, read leniently and never a gate; the distance to the plant (env «PLANT_LAT» / «PLANT_LON») and the line the device list and the journal say («вхід не з заводу (≈ 3,2 км)», «геопозиція: відмовлено») — `Geo`, `parse`, `from_query`, `distance_to_plant`, `place_line`
 - `Backend/core/plural.py` — pure: the Ukrainian count form of a number — `plural`
 - `Backend/core/post_groups.py` — pure: the four trades and management a post belongs to, their names, and a senior's trade by group and rank («Л-2a») — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`, `trade_group_of`, `trade_of`
 - `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`
@@ -307,9 +309,9 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/redis_client.py` — the shared Redis client, its connect bounded to 2 s so a Redis that is down fails fast
 - `Backend/core/role_registry.py` — the permission bundles as data, with the builtin set as the floor — `refresh_roles`, `BUILTIN_ROLES`
 - `Backend/core/schemas.py` — the request and response models, and the post label formatter — `post_label`
-- `Backend/core/security.py` — the cookie, the token, the kiosk (its identity and «СК-28»'s table bond), and the permission dependency — `get_current_user`, `create_session_token`, `create_kiosk_token`, `kiosk_table`, `RequirePermission`, `RequireProgrammer`
+- `Backend/core/security.py` — the cookie, the token, the kiosk (its identity and «СК-28»'s table bond), and the permission dependency; «СК-24»: the floor proof the acting routes ask and the per-device rate key — `get_current_user`, `create_session_token`, `create_kiosk_token`, `kiosk_table`, `RequirePermission`, `RequireProgrammer`, `require_floor_proof`, `floor_proof_required`, `cookie_session_subject`
 - `Backend/core/serials.py` — pure: minting and checking the ten-digit serial with its check digit — `mint_serial`, `serial_is_wellformed`; the short form a person reads and types («З-12») — `short_serial`, `pad_serial`, `serial_for_people`; its screen twin is `Frontend/src/lib/serial.ts`
-- `Backend/core/sessions.py` — a person's signed-in devices, and revoking them — `open_session`, `revoke_others`
+- `Backend/core/sessions.py` — a person's signed-in devices, and revoking them; «СК-24»: the floor proof a fresh table code writes on a device, and the station day it lasts — `open_session`, `revoke_others`, `mark_proved`, `prove_device`, `proved_today`, `device_proved_today`, `station_day_start`
 - `Backend/core/spec_registry.py` — the post dictionary cache: label, group, base bundle, trainee next posts — `refresh_specs`, `spec_facts`, `spec_label`
 - `Backend/core/stealth.py` — «И-6j»: the stealth gate in one place — the mask word, who sees a hidden person (rank ≥ 5), and a table occupant as a hall screen names him (the person himself and a supervisor read the name; everybody else «приховано», the id kept); «КЯ-10»: the reports' mask — the scan refusals and a pack's timeline drop a hidden person's id and name for a reader below the gate — `HIDDEN_NAME`, `sees_hidden`, `is_masked_for`, `mask_person`, `StealthMask`, `NO_MASK`, `stealth_mask`
 - `Backend/core/timesheet.py` — pure: several foremen's rows consolidated into the one that pays, by the director's rule — `consolidate_attendance`, `MergeRule`

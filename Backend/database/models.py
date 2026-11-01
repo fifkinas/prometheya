@@ -12,6 +12,7 @@ from sqlalchemy import (
     Computed,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -2996,10 +2997,41 @@ class WorkerSession(Base):
     # refuse it (`refuse_table_session`). It also names the seat whose end
     # revokes the session, which until now was read off `device_label`.
     station_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # «СК-24» (f6a2c9e4b718): when a fresh code from a table's screen last
+    # proved this device at a live station socket, and which table showed it
+    # (NULL for the wall kiosk). Worker phones are off the plant LAN since
+    # P-10/P-11, so this -- not the network -- is what the routes that act on
+    # the floor ask for, within the current station day
+    # (`core.security.require_floor_proof`). A PIN or a badge at a kiosk
+    # proves its table session the same way.
+    proved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    proved_station_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # «СК-25»: the position the phone reported with its last claim of a code
+    # -- a recorded signal, never a gate (`core/geo_signal.py`).
+    # `geo_state` is `ok` with a point, or why there is none.
+    geo_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geo_accuracy_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    geo_state: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
     worker = relationship("Worker")
 
     __table_args__ = (
+        CheckConstraint(
+            "proved_station_code IS NULL OR proved_at IS NOT NULL",
+            name="ck_worker_sessions_proved",
+        ),
+        CheckConstraint(
+            "geo_state IS NULL OR geo_state IN ('ok', 'denied', 'unavailable', 'timeout')",
+            name="ck_worker_sessions_geo_state",
+        ),
+        CheckConstraint(
+            "(geo_state IS NOT DISTINCT FROM 'ok') = (geo_lat IS NOT NULL AND geo_lon IS NOT NULL) "
+            "AND (geo_lat IS NULL OR geo_lat BETWEEN -90 AND 90) "
+            "AND (geo_lon IS NULL OR geo_lon BETWEEN -180 AND 180) "
+            "AND (geo_accuracy_m IS NULL OR geo_accuracy_m >= 0)",
+            name="ck_worker_sessions_geo_point",
+        ),
         # Every read is "this person's sessions, newest first".
         Index("ix_worker_sessions_worker_id", "worker_id", "last_seen_at"),
         # And every authenticated request is a lookup by the claim.

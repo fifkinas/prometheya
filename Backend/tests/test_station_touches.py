@@ -184,7 +184,7 @@ async def test_a_strange_count_is_clamped_never_refused(db, client, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_the_phones_view_counts_one_open_per_person_and_table_in_five_minutes(
-    db, client, make_worker, auth_cookie, monkeypatch
+    db, client, make_worker, device_cookie, monkeypatch
 ):
     table = await a_table(db, "tt_2", "Пайка 2")
     welder = await make_worker("worker")
@@ -193,7 +193,7 @@ async def test_the_phones_view_counts_one_open_per_person_and_table_in_five_minu
     fixed_day(monkeypatch, day)
 
     async def look(worker) -> None:
-        resp = await client.get(PHONE.format(code="TT_2"), headers=auth_cookie(worker))
+        resp = await client.get(PHONE.format(code="TT_2"), headers=await device_cookie(worker))
         assert resp.status_code == 200, resp.text
 
     # The screen's 30-second refetch and a return to focus are the same look.
@@ -216,7 +216,7 @@ async def test_the_phones_view_counts_one_open_per_person_and_table_in_five_minu
 
 @pytest.mark.asyncio
 async def test_redis_down_costs_the_count_never_the_beat_or_the_phone(
-    db, client, make_worker, auth_cookie, monkeypatch
+    db, client, make_worker, device_cookie, monkeypatch
 ):
     await a_table(db, "tt_1", "Збирання 1")
     worker = await make_worker("worker")
@@ -228,7 +228,7 @@ async def test_redis_down_costs_the_count_never_the_beat_or_the_phone(
     assert (await tablet_beat(client, "tt_1", 5)).status_code == 200
     assert (await pc_beat(client, "tt_1", 5)).status_code == 200
     assert (
-        await client.get(PHONE.format(code="tt_1"), headers=auth_cookie(worker))
+        await client.get(PHONE.format(code="tt_1"), headers=await device_cookie(worker))
     ).status_code == 200
     monkeypatch.undo()
 

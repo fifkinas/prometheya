@@ -170,12 +170,14 @@ async def test_the_phone_view_masks_for_a_stranger_only(db, make_worker, state):
     assert_named((await production.phone_workplace(db, holder, table.code))["occupant"], holder)
 
 
-async def test_the_phone_route_masks_a_hidden_occupant(client, db, make_worker, auth_cookie):
+async def test_the_phone_route_masks_a_hidden_occupant(client, db, make_worker, device_cookie):
     holder, table = await seated(db, make_worker, "hidden")
     stranger = await make_worker("worker")
 
-    stranger_view = await client.get(PHONE.format(code=table.code), headers=auth_cookie(stranger))
-    own_view = await client.get(PHONE.format(code=table.code), headers=auth_cookie(holder))
+    stranger_view = await client.get(
+        PHONE.format(code=table.code), headers=await device_cookie(stranger)
+    )
+    own_view = await client.get(PHONE.format(code=table.code), headers=await device_cookie(holder))
 
     assert stranger_view.status_code == 200, stranger_view.text
     assert_masked(stranger_view.json()["data"]["occupant"], holder)
@@ -302,15 +304,19 @@ def test_the_table_read_is_counted_per_person():
     ]
 
 
-async def test_the_241st_read_in_the_window_is_refused(client, db, make_worker, auth_cookie):
+async def test_the_241st_read_in_the_window_is_refused(client, db, make_worker, device_cookie):
     reader = await make_worker("worker")
     table = await make_table(db)
     key = f"rl:workplace_view:worker:{reader.unique_code}"
     # 239 reads already spent in this window: the next is the 240th.
     await redis_client.set(key, 239, ex=600)
     try:
-        last_allowed = await client.get(PHONE.format(code=table.code), headers=auth_cookie(reader))
-        refused = await client.get(PHONE.format(code=table.code), headers=auth_cookie(reader))
+        last_allowed = await client.get(
+            PHONE.format(code=table.code), headers=await device_cookie(reader)
+        )
+        refused = await client.get(
+            PHONE.format(code=table.code), headers=await device_cookie(reader)
+        )
     finally:
         await redis_client.delete(key)
 

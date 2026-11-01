@@ -16,6 +16,7 @@ from sqlalchemy import delete, event, select
 
 import services.production_service as production
 from core.schemas import post_label
+from core.security import FLOOR_PROOF_REFUSAL
 from database.models import CanvasDocument, Specialization, Workplace
 from services.ws_manager import manager
 
@@ -23,10 +24,6 @@ pytestmark = pytest.mark.db
 
 TABLES = "/api/v1/auth/profile/tables"
 WAN = {"X-Forwarded-For": "203.0.113.7"}
-BIND_OFF_LAN = (
-    "Заводська мережа не бачить цей телефон. "
-    "Підключіться до заводського Wi-Fi і відскануйте код ще раз."
-)
 
 
 @pytest.fixture(autouse=True)
@@ -90,8 +87,8 @@ def row_of(data: dict, workplace: Workplace) -> dict:
     return next(row for row in data["tables"] if row["id"] == workplace.id)
 
 
-async def read(client, worker, auth_cookie) -> dict:
-    resp = await client.get(TABLES, headers=auth_cookie(worker))
+async def read(client, worker, device_cookie) -> dict:
+    resp = await client.get(TABLES, headers=await device_cookie(worker))
     assert resp.status_code == 200, resp.text
     return resp.json()["data"]
 
@@ -107,13 +104,13 @@ async def test_the_list_needs_a_cookie(client):
     assert resp.status_code == 401
 
 
-async def test_the_list_stays_on_the_plant(client, make_worker, auth_cookie):
+async def test_the_list_asks_a_fresh_table_code(client, make_worker, unproved_cookie):
     worker = await make_worker("worker")
 
-    resp = await client.get(TABLES, headers={**auth_cookie(worker), **WAN})
+    resp = await client.get(TABLES, headers={**await unproved_cookie(worker), **WAN})
 
     assert resp.status_code == 403
-    assert resp.json()["detail"] == BIND_OFF_LAN
+    assert resp.json()["detail"] == FLOOR_PROOF_REFUSAL
 
 
 # --------------------------------------------------------------------------
@@ -121,14 +118,14 @@ async def test_the_list_stays_on_the_plant(client, make_worker, auth_cookie):
 # --------------------------------------------------------------------------
 
 
-async def test_a_free_table_and_an_occupied_one(client, db, make_worker, auth_cookie):
+async def test_a_free_table_and_an_occupied_one(client, db, make_worker, device_cookie):
     holder = await make_worker("worker")
     me = await make_worker("worker")
     free = await make_table(db)
     taken = await make_table(db)
     await production.bind_worker(db, holder, taken.code)
 
-    data = await read(client, me, auth_cookie)
+    data = await read(client, me, device_cookie)
 
     assert row_of(data, free)["occupant"] is None
     assert row_of(data, free)["may_take"] is True
@@ -143,11 +140,11 @@ async def test_a_free_table_and_an_occupied_one(client, db, make_worker, auth_co
     assert row_of(data, taken)["may_take"] is True
 
 
-async def test_the_rows_carry_what_the_list_draws(client, db, make_worker, auth_cookie):
+async def test_the_rows_carry_what_the_list_draws(client, db, make_worker, device_cookie):
     me = await make_worker("worker")
     table = await make_table(db, kind="soldering")
 
-    row = row_of(await read(client, me, auth_cookie), table)
+    row = row_of(await read(client, me, device_cookie), table)
 
     assert row["code"] == table.code
     assert row["label_uk"] == table.label_uk
@@ -163,51 +160,53 @@ async def test_the_rows_carry_what_the_list_draws(client, db, make_worker, auth_
 
 
 async def test_a_narrowed_table_is_refused_with_the_bind_s_own_sentence(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     await post(db, "tt_welder", "Зварник ТТ", group="welder")
     await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
     welder = await make_worker("worker", specialization="tt_welder")
     table = await make_table(db, kind="soldering", allowed=["tt_solderer"])
 
-    row = row_of(await read(client, welder, auth_cookie), table)
+    row = row_of(await read(client, welder, device_cookie), table)
 
     assert row["may_take"] is False
     assert row["allowed_posts_labels"] == [post_label("tt_solderer")]
     resp = await client.post(
-        "/api/v1/production/bind", json={"workplace_code": table.code}, headers=auth_cookie(welder)
+        "/api/v1/production/bind",
+        json={"workplace_code": table.code},
+        headers=await device_cookie(welder),
     )
     assert resp.status_code == 409
     assert row["refusal"] == resp.json()["detail"]
 
 
-async def test_the_allowed_post_may_take_the_narrowed_table(client, db, make_worker, auth_cookie):
+async def test_the_allowed_post_may_take_the_narrowed_table(client, db, make_worker, device_cookie):
     await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
     solderer = await make_worker("worker", specialization="tt_solderer")
     table = await make_table(db, kind="soldering", allowed=["tt_solderer"])
 
-    row = row_of(await read(client, solderer, auth_cookie), table)
+    row = row_of(await read(client, solderer, device_cookie), table)
 
     assert row["may_take"] is True
     assert row["refusal"] is None
 
 
-async def test_a_trainee_heading_for_the_trade_may_take_it(client, db, make_worker, auth_cookie):
+async def test_a_trainee_heading_for_the_trade_may_take_it(client, db, make_worker, device_cookie):
     await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
     await post(db, "tt_trainee", "Стажер ТТ", is_trainee=True, trainee_next_posts=["tt_solderer"])
     trainee = await make_worker("worker", specialization="tt_trainee")
     table = await make_table(db, kind="soldering", allowed=["tt_solderer"])
 
-    row = row_of(await read(client, trainee, auth_cookie), table)
+    row = row_of(await read(client, trainee, device_cookie), table)
 
     assert row["may_take"] is True
 
 
-async def test_a_switched_off_table_is_sent_refused(client, db, make_worker, auth_cookie):
+async def test_a_switched_off_table_is_sent_refused(client, db, make_worker, device_cookie):
     me = await make_worker("worker")
     table = await make_table(db, active=False)
 
-    row = row_of(await read(client, me, auth_cookie), table)
+    row = row_of(await read(client, me, device_cookie), table)
 
     # Sent, so the plan can draw it grey; refused, so the list leaves it out.
     assert row["is_active"] is False
@@ -216,7 +215,7 @@ async def test_a_switched_off_table_is_sent_refused(client, db, make_worker, aut
 
 
 async def test_the_post_facts_are_read_once_for_the_whole_list(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     await post(db, "tt_solderer", "Паяльник ТТ", group="solderer")
     await post(db, "tt_welder", "Зварник ТТ", group="welder")
@@ -246,16 +245,16 @@ async def test_the_post_facts_are_read_once_for_the_whole_list(
 # --------------------------------------------------------------------------
 
 
-async def test_no_plan_on_an_empty_hall(client, db, make_worker, auth_cookie):
+async def test_no_plan_on_an_empty_hall(client, db, make_worker, device_cookie):
     await draw_hall(db, [])
     me = await make_worker("worker")
 
-    data = await read(client, me, auth_cookie)
+    data = await read(client, me, device_cookie)
 
     assert data["plan"] is None
 
 
-async def test_the_plan_comes_with_the_list(client, db, make_worker, auth_cookie):
+async def test_the_plan_comes_with_the_list(client, db, make_worker, device_cookie):
     me = await make_worker("worker")
     placed = await make_table(db)
     loose = await make_table(db)
@@ -271,7 +270,7 @@ async def test_the_plan_comes_with_the_list(client, db, make_worker, auth_cookie
     }
     await draw_hall(db, [zone, table_item(placed)])
 
-    data = await read(client, me, auth_cookie)
+    data = await read(client, me, device_cookie)
 
     assert data["plan"]["items"] == [zone, table_item(placed)]
     assert isinstance(data["plan"]["version"], int)
@@ -286,18 +285,18 @@ async def test_the_plan_comes_with_the_list(client, db, make_worker, auth_cookie
     [("welder", "w"), ("solderer", "s"), ("feeder", None), (None, None)],
 )
 async def test_the_zone_opened_first_follows_the_post_s_group(
-    client, db, make_worker, auth_cookie, group, letter
+    client, db, make_worker, device_cookie, group, letter
 ):
     await post(db, "tt_post", "Посада ТТ", group=group)
     me = await make_worker("worker", specialization="tt_post")
 
-    data = await read(client, me, auth_cookie)
+    data = await read(client, me, device_cookie)
 
     assert data["home_letter"] == letter
 
 
 async def test_a_trainee_s_zone_is_the_trade_he_is_heading_for(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     await post(db, "tt_welder", "Зварник ТТ", group="welder")
     await post(db, "tt_welder2", "Старший зварник ТТ", group="welder")
@@ -315,9 +314,9 @@ async def test_a_trainee_s_zone_is_the_trade_he_is_heading_for(
     one = await make_worker("worker", specialization="tt_one")
     two = await make_worker("worker", specialization="tt_two")
 
-    assert (await read(client, one, auth_cookie))["home_letter"] == "w"
+    assert (await read(client, one, device_cookie))["home_letter"] == "w"
     # Heading for two trades: neither zone is his yet.
-    assert (await read(client, two, auth_cookie))["home_letter"] is None
+    assert (await read(client, two, device_cookie))["home_letter"] is None
 
 
 def test_the_list_is_counted_per_person():

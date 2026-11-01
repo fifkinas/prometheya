@@ -24,10 +24,9 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import select, update
 
-from core.netpolicy import WORKERS_LAN_ONLY_DETAIL
 from core.passwords import hash_secret, verify_secret
 from core.redis_client import redis_client
-from core.security import ACCESS_TOKEN_EXPIRE_MINUTES
+from core.security import ACCESS_TOKEN_EXPIRE_MINUTES, FLOOR_PROOF_REFUSAL
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Worker, WorkerSession
 from services import foreman_service, telegram_service
@@ -161,12 +160,13 @@ async def test_the_password_is_set_by_the_cookie_and_ends_the_other_devices(
     assert (await client.get(PROMOTION, headers=other)).status_code == 401
 
 
-async def test_the_password_is_refused_off_the_plant_network(
-    client, db, make_worker, auth_cookie, device_cookie
+async def test_the_password_is_refused_without_a_fresh_table_code(
+    client, db, make_worker, auth_cookie, unproved_cookie
 ):
-    # The cookie is still the worker's, whose only credential was the floor.
+    # The cookie is still the worker's, whose only credential was the floor --
+    # since «СК-24» a table's code spent today on this device, not the LAN.
     welder = await make_worker("worker")
-    phone = await device_cookie(welder)
+    phone = await unproved_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
 
     resp = await client.post(
@@ -174,7 +174,7 @@ async def test_the_password_is_refused_off_the_plant_network(
     )
 
     assert resp.status_code == 403
-    assert resp.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
+    assert resp.json()["detail"] == FLOOR_PROOF_REFUSAL
     assert (await _reload(db, welder.id)).password_hash is None
 
 
@@ -689,7 +689,7 @@ async def test_an_ordinary_denial_leaves_the_password_alone(client, db, make_wor
 
 
 async def test_the_session_check_holds_a_pending_cookie_to_the_floor(
-    client, make_worker, auth_cookie, device_cookie, monkeypatch
+    client, make_worker, auth_cookie, device_cookie, unproved_cookie, monkeypatch
 ):
     unlocked: list[str] = []
 
@@ -702,9 +702,11 @@ async def test_the_session_check_holds_a_pending_cookie_to_the_floor(
     phone = await device_cookie(welder)
     await _promote(client, auth_cookie, make_worker, welder)
 
-    away = await client.get("/api/v1/auth/check", headers={**phone, **WAN})
+    # «СК-24»: a device no table's code proved today is held, wherever it is.
+    carried_off = await unproved_cookie(welder)
+    away = await client.get("/api/v1/auth/check", headers={**carried_off, **WAN})
     assert away.status_code == 403
-    assert away.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
+    assert away.json()["detail"] == FLOOR_PROOF_REFUSAL
 
     session_id = f"qr-{uuid.uuid4().hex[:8]}"
     await manager.sessions.assign(session_id, "tablet-1")

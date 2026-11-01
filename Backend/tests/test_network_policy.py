@@ -2,9 +2,12 @@
 The factory-LAN policy (core/netpolicy.py).
 
 Once svarog.net.ua exposes the backend to the internet, management keeps
-working from anywhere (password + Telegram 2FA), but a worker session — whose
-only credential is a QR scan — must be usable exclusively from the plant's
-own network.
+working from anywhere (password + Telegram 2FA). A worker session — whose only
+credential is a QR scan — was usable exclusively from the plant's own network
+until «СК-24» (P-10/P-11): the phones left the LAN by design, so a worker's
+cookie now reads its own cabinet from anywhere, and what ACTS on the floor asks
+a fresh table code instead (`tests/test_floor_proof.py`). The kiosk side stays
+LAN-only, and that half of the policy is what this file still holds.
 
 The test client reaches the app from 127.0.0.1, which is both a trusted proxy
 and part of the default FACTORY_LAN_CIDRS — so plain requests count as LAN,
@@ -21,11 +24,7 @@ from sqlalchemy.future import select
 from starlette.requests import Request
 
 import core.netpolicy as netpolicy
-from core.netpolicy import (
-    WORKER_LOGIN_LAN_ONLY_DETAIL,
-    WORKERS_LAN_ONLY_DETAIL,
-    ip_on_factory_lan,
-)
+from core.netpolicy import WORKER_LOGIN_LAN_ONLY_DETAIL, ip_on_factory_lan
 from core.ratelimit import client_ip
 from core.security import create_access_token, kiosk_token_is_valid
 from database.models import AdminActionLog
@@ -50,13 +49,13 @@ async def test_a_worker_on_the_lan_works(client, make_worker, auth_cookie):
 
 
 @pytest.mark.asyncio
-async def test_a_worker_session_is_refused_from_outside(client, make_worker, auth_cookie):
+async def test_a_worker_cookie_reads_its_own_numbers_from_outside(client, make_worker, auth_cookie):
+    """«СК-24»: a worker reading his own output from home is a feature, not a leak."""
     worker = await make_worker("worker")
     resp = await client.get(
         f"/api/v1/stats/{worker.unique_code}", headers=_wan(auth_cookie(worker))
     )
-    assert resp.status_code == 403
-    assert resp.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.mark.asyncio
@@ -86,16 +85,15 @@ async def test_a_senior_works_from_anywhere(client, make_worker, auth_cookie):
 
 
 @pytest.mark.asyncio
-async def test_worker_login_is_lan_only(client):
-    # No QR session exists — and the WAN client must not even find that out:
-    # the LAN check answers first.
+async def test_worker_login_off_the_lan_is_held_by_the_code(client):
+    # «СК-24»: no LAN answer any more -- the phones are on 4G. The code is the
+    # proof, and a dead one answers exactly as it does in the hall.
     resp = await client.post(
         "/api/v1/auth/login",
         json={"session_id": "irrelevant", "contact_info": "0501112233"},
         headers=_wan(),
     )
-    assert resp.status_code == 403
-    assert resp.json()["detail"] == WORKER_LOGIN_LAN_ONLY_DETAIL
+    assert resp.status_code == 401
 
 
 @pytest.mark.asyncio
@@ -139,32 +137,17 @@ async def test_auth_check_confirms_a_worker_on_the_lan(client, make_worker, auth
 
 
 @pytest.mark.asyncio
-async def test_auth_check_refuses_a_worker_cookie_from_outside(client, make_worker, auth_cookie):
+async def test_auth_check_answers_a_worker_cookie_from_outside(client, make_worker, auth_cookie):
     """
-    The route used to answer any valid worker cookie from anywhere, handing an
-    off-site holder the name, payroll number, role and full permission list.
+    «СК-24»: the person's own name and rights, read from anywhere for the
+    cookie's 12 h like every cabinet read. Nothing is seated or unlocked
+    without a fresh code from a live screen.
     """
     worker = await make_worker("worker")
     resp = await client.get("/api/v1/auth/check", headers=_wan(auth_cookie(worker)))
-    assert resp.status_code == 403
-    assert resp.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
-
-
-@pytest.mark.asyncio
-async def test_auth_check_does_not_clear_the_cookie_when_it_refuses(
-    client, make_worker, auth_cookie
-):
-    """
-    Refused off-site is not "logged out": the same worker walking back into the
-    plant must find the session intact, exactly as get_current_user leaves it.
-    """
-    worker = await make_worker("worker")
-    refused = await client.get("/api/v1/auth/check", headers=_wan(auth_cookie(worker)))
-    assert refused.status_code == 403
-    assert "set-cookie" not in refused.headers
-
-    back_inside = await client.get("/api/v1/auth/check", headers=auth_cookie(worker))
-    assert back_inside.json()["status"] == "success"
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "success"
+    assert resp.json()["seated"] is False
 
 
 @pytest.mark.asyncio

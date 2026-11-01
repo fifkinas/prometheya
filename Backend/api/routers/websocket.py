@@ -23,6 +23,7 @@ from core.security import (
     VIEW_AS_COOKIE_PARAMS,
     Permission,
     kiosk_device_id,
+    kiosk_table,
     kiosk_token_is_valid,
     permissions_for,
     resolved_session_id,
@@ -35,6 +36,8 @@ from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.changes import app_version
 from services.ws_manager import (
+    TABLE_QR_REFRESH_MS,
+    TABLE_QR_TTL,
     WS_MAX_MESSAGE_BYTES,
     WS_MAX_MESSAGES_PER_MINUTE,
     manager,
@@ -124,6 +127,62 @@ async def _handle_get_qr(websocket: WebSocket) -> None:
     new_session_id = secrets.token_urlsafe(12)
     await manager.assign_session(new_session_id, websocket)
     await websocket.send_json({"type": "new_qr", "session_id": new_session_id})
+
+
+# «СК-23»: the station has no table to draw a code for -- its cookie is bound
+# to none and the socket subscribed to no station, or the page named another.
+TABLE_QR_NO_TABLE = "Станція не знає свого стола — оновіть сторінку або прив'яжіть її в «Пристроях»"
+TABLE_QR_OTHER_TABLE = "Ця станція прив'язана до іншого стола — оновіть сторінку"
+
+
+def _table_of_socket(websocket: WebSocket, kiosk_cookie: str | None) -> str | None:
+    """The table a station socket draws codes for: the server's word, never the page's.
+
+    The kiosk cookie's `tbl` first («СК-28»: written by the server at the lock
+    card or by a delivered move); for a cookie minted before that claim, the
+    one `station:<code>` topic this socket subscribed to through the STATION
+    gate. None when neither names exactly one table.
+    """
+    bound = kiosk_table(kiosk_cookie)
+    if bound:
+        return bound.strip().lower()
+    topics = sorted(
+        topic.removeprefix("station:")
+        for topic in manager.topics_by_socket.get(websocket, set())
+        if topic.startswith("station:")
+    )
+    return topics[0] if len(topics) == 1 else None
+
+
+async def _handle_get_table_qr(
+    websocket: WebSocket, payload: dict, kiosk_cookie: str | None
+) -> None:
+    """Issue the table's one code: it signs a phone in AND seats it there («СК-23», D1).
+
+    The table comes from `_table_of_socket`; a `workplace_code` in the frame
+    is only checked against it, so a page can never mint a code for a table it
+    is not. The code lives `TABLE_QR_TTL` seconds unscanned and the page asks
+    again every `refresh_ms` -- and at once on `qr_claimed`.
+    """
+    table = _table_of_socket(websocket, kiosk_cookie)
+    if table is None:
+        await websocket.send_json({"type": "table_qr_error", "message": TABLE_QR_NO_TABLE})
+        return
+    named = payload.get("workplace_code")
+    if isinstance(named, str) and named.strip() and named.strip().lower() != table:
+        await websocket.send_json({"type": "table_qr_error", "message": TABLE_QR_OTHER_TABLE})
+        return
+    new_session_id = secrets.token_urlsafe(12)
+    await manager.assign_session(new_session_id, websocket, workplace_code=table)
+    await websocket.send_json(
+        {
+            "type": "new_table_qr",
+            "session_id": new_session_id,
+            "workplace_code": table,
+            "ttl": TABLE_QR_TTL,
+            "refresh_ms": TABLE_QR_REFRESH_MS,
+        }
+    )
 
 
 async def _handle_subscribe_dashboard(websocket: WebSocket) -> None:
@@ -400,6 +459,16 @@ async def websocket_endpoint(websocket: WebSocket):
                     await websocket.send_json({"type": "kiosk_locked"})
                 else:
                     await _handle_get_qr(websocket)
+            elif action == "get_table_qr":
+                # The same two doors as `get_qr`: the plant LAN and a kiosk
+                # cookie that still authorises -- the kiosk side of «СК-24»
+                # stays exactly as LAN-only as it was.
+                if not on_factory_lan:
+                    pass
+                elif not kiosk_token_is_valid(kiosk_cookie):
+                    await websocket.send_json({"type": "kiosk_locked"})
+                else:
+                    await _handle_get_table_qr(websocket, payload, kiosk_cookie)
             elif action == "subscribe_dashboard":
                 await _handle_subscribe_dashboard(websocket)
             elif action == "subscribe":

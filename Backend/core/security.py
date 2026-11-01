@@ -14,13 +14,13 @@ from sqlalchemy.future import select
 # Hashing lives in a separate, dependency-free module shared by the application
 # and the Telegram bot. The re-export stays for call-site compatibility.
 from core.errors import PromotionPendingError
-from core.netpolicy import WORKERS_LAN_ONLY_DETAIL, connection_on_factory_lan
 from core.passwords import hash_secret, verify_secret
 
 # The rights themselves live in core.permissions and the bundles that hold them
 # in core.role_registry; both are re-exported here, because every call site in
 # the repository says `from core.security import Permission`.
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions  # noqa: F401
+from core.ratelimit import client_ip
 from core.role_registry import (
     BUILTIN_ROLES,
     SUPERVISOR_RANK,
@@ -33,6 +33,7 @@ from core.sessions import (
     adopt_legacy_cookie,
     extend_session,
     live_session,
+    proved_today,
     session_id_for_cookie,
     touch_session,
 )
@@ -1104,8 +1105,10 @@ async def get_current_user(
     if pending is not None:
         if device is not None and device.station_code is not None:
             raise HTTPException(status_code=401, detail="Сесія недійсна")
-        if pending == "password" and not connection_on_factory_lan(request):
-            raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
+        # «СК-24»: the plant floor was the LAN; since P-10/P-11 it is a fresh
+        # table code spent today on this very device.
+        if pending == "password" and not proved_today(device.proved_at if device else None):
+            raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
         if request.url.path not in PROMOTION_PATHS:
             raise PromotionPendingError(
                 promotion_pending_detail(user, pending),
@@ -1114,11 +1117,13 @@ async def get_current_user(
                 reset=bool(user.password_reset_required),
             )
 
-    # The geo-split: password + Telegram 2FA holders (management and seniors)
-    # work from anywhere, but a plain worker's only credential is a QR scan on
-    # the factory floor — so their cookie is honoured exclusively from the LAN.
-    if user.system_role not in long_session_roles and not connection_on_factory_lan(request):
-        raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
+    # The geo-split that lived here — a plain worker's cookie honoured only from
+    # the factory LAN — left with «СК-24» (P-10/P-11, the owner on «В-63»): the
+    # phones are off the plant's network by design, so the network can no
+    # longer be the proof. A worker's cookie now READS its own cabinet from
+    # anywhere for its twelve hours, and every route that ACTS on the floor
+    # asks `require_floor_proof` below for a fresh table code spent today on
+    # this device instead.
 
     # A cookie from before the device list, taken onto it.
     #
@@ -1239,6 +1244,9 @@ async def get_current_user(
     # «Т-1»: the table a PIN or a badge opened this device at, or None. Read
     # by `refuse_table_session`, which keeps money off a shared screen.
     request.state.station_code = device.station_code if device is not None else None
+    # «СК-24»: when a fresh table code last proved this device, for
+    # `require_floor_proof`. None for a cookie that names no device.
+    request.state.proved_at = device.proved_at if device is not None else None
 
     # «Дивитися сайт очима іншого» («К-N15»), and deliberately the last thing
     # this dependency does. By here the REAL user has passed the archive check,
@@ -1279,6 +1287,56 @@ def session_id_of(request: Request) -> str | None:
     calling the function directly) must get None rather than AttributeError.
     """
     return getattr(request.state, "session_id", None)
+
+
+# «СК-24» (P-10/P-11, decided on Fable 30.10.2026): the refusal of a route that
+# acts on the floor to a worker's session no fresh table code has proved today.
+FLOOR_PROOF_REFUSAL = "Спочатку відскануйте код зі столу — так завод бачить, що ви тут"
+
+
+def floor_proof_required(user: Worker) -> bool:
+    """Whether this person's acts on the floor need a fresh table code today.
+
+    Exactly the people the LAN rule used to hold: everybody whose bundle does
+    not sign in with a password and Telegram, and a promoted person who has no
+    password yet (the cookie is still the worker's). Management keeps working
+    from anywhere, as it always has — its credential never was the floor.
+    """
+    return user.system_role not in password_2fa_roles() or promotion_step(user) is not None
+
+
+async def require_floor_proof(
+    request: Request, current_user: Worker = Depends(get_current_user)
+) -> Worker:
+    """`get_current_user`, refused unless a fresh table code proved this device today («СК-24»).
+
+    The proof is the session row's `proved_at`, stamped when a code drawn on a
+    table's screen (or the wall kiosk's) is spent or claimed at a live station
+    socket — the kiosk side is still LAN-only and kiosk-cookie-only, so the
+    code IS presence. «Today» is the station day: from 06:00 Kyiv. A stolen
+    cookie off the plant therefore reads its owner's cabinet and acts nowhere,
+    unless the owner already proved the session at a table today.
+    """
+    if floor_proof_required(current_user) and not proved_today(
+        getattr(request.state, "proved_at", None)
+    ):
+        raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
+    return current_user
+
+
+def cookie_session_subject(request: Request) -> str:
+    """Count an ask against the DEVICE asking, then the person, then the address («СК-24»).
+
+    The `sid` signed into the worker cookie, so two phones of one person are
+    two counters and a shared hall Wi-Fi address is none of them; a cookie
+    from before the device list falls back to its payroll number, and no
+    cookie at all to the address. `verify_token_safe`: the limiter runs before
+    `get_current_user`, which answers a bad cookie better.
+    """
+    claims = verify_token_safe(request.cookies.get("worker_code"))
+    if claims is None:
+        return client_ip(request)
+    return f"sid:{claims.session_id}" if claims.session_id else f"worker:{claims.code}"
 
 
 # «Т-1» (owner, 27.09.2026): «деньги — только на своём телефоне».

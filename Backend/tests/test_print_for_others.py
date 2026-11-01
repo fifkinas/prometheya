@@ -113,11 +113,11 @@ def migration():
     return module
 
 
-async def print_for(client, auth_cookie, caller, target_code, role="welder"):
+async def print_for(client, device_cookie, caller, target_code, role="welder"):
     body = {"role": role, "amount": 3}
     if target_code is not None:
         body["target_worker_code"] = target_code
-    return await client.post(MOBILE, json=body, headers=auth_cookie(caller))
+    return await client.post(MOBILE, json=body, headers=await device_cookie(caller))
 
 
 async def logs_for(db, worker) -> list[PrintLog]:
@@ -170,7 +170,7 @@ async def bundle_of_the_directors_own(
 
 
 async def test_a_senior_welder_prints_for_his_welder(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """The case the owner reported, and the three halves of a print that
     worked: the job on the queue, the journal row against the welder, and the
@@ -178,7 +178,7 @@ async def test_a_senior_welder_prints_for_his_welder(
     senior = await make_worker("senior", specialization="senior_welder")
     welder = await make_worker("worker", specialization="welder")
 
-    res = await print_for(client, auth_cookie, senior, welder.unique_code)
+    res = await print_for(client, device_cookie, senior, welder.unique_code)
 
     assert res.status_code == 200, res.text
     assert [(job["unique_code"], job["role"], job["amount"]) for job in queued_jobs()] == [
@@ -190,14 +190,14 @@ async def test_a_senior_welder_prints_for_his_welder(
 
 
 async def test_a_senior_welder_is_refused_a_solderer_by_name(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """A solderer is not on his roster. The refusal says who she is and who
     prints for her, so the senior knows it is not a fault to report."""
     senior = await make_worker("senior", specialization="senior_welder")
     solderer = await make_worker("worker", specialization="solderer", full_name="Паяльниця Тест")
 
-    res = await print_for(client, auth_cookie, senior, solderer.unique_code, role="solderer")
+    res = await print_for(client, device_cookie, senior, solderer.unique_code, role="solderer")
 
     assert res.status_code == 403, res.text
     assert res.json()["detail"] == outside_the_roster("Паяльниця Тест")
@@ -206,13 +206,13 @@ async def test_a_senior_welder_is_refused_a_solderer_by_name(
 
 
 async def test_a_code_nobody_holds_is_a_404_that_names_nobody(
-    client, make_worker, auth_cookie, queued_jobs
+    client, make_worker, device_cookie, queued_jobs
 ):
     """The lookup comes before the roster check, so a mistyped number reads as
     the plain not-found it always has, never as a refusal about a person."""
     senior = await make_worker("senior", specialization="senior_welder")
 
-    res = await print_for(client, auth_cookie, senior, NOBODY)
+    res = await print_for(client, device_cookie, senior, NOBODY)
 
     assert res.status_code == 404, res.text
     assert res.json()["detail"] == NOT_FOUND
@@ -230,7 +230,7 @@ def off_the_floor(state: str) -> dict:
 
 @pytest.mark.parametrize("state", ["hidden", "archived", "not_started"])
 async def test_a_person_no_roster_holds_is_a_404_that_names_nobody(
-    client, db, make_worker, auth_cookie, queued_jobs, state
+    client, db, make_worker, device_cookie, queued_jobs, state
 ):
     """A welder of his own trade, but one the roster leaves out. The refusal
     used to name anybody who exists, so a senior typing short codes read the
@@ -241,7 +241,7 @@ async def test_a_person_no_roster_holds_is_a_404_that_names_nobody(
         "worker", specialization="welder", full_name="Невидимий Зварник", **off_the_floor(state)
     )
 
-    res = await print_for(client, auth_cookie, senior, welder.unique_code)
+    res = await print_for(client, device_cookie, senior, welder.unique_code)
 
     assert res.status_code == 404, res.text
     assert res.json()["detail"] == NOT_FOUND
@@ -256,7 +256,7 @@ async def test_a_person_no_roster_holds_is_a_404_that_names_nobody(
 
 
 async def test_a_line_worker_prints_for_nobody_else(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """PRINT_LABELS is every worker's, for their OWN labels. For anybody else
     the refusal names the missing right and who can grant it — and it comes
@@ -266,7 +266,7 @@ async def test_a_line_worker_prints_for_nobody_else(
     colleague = await make_worker("worker", specialization="welder")
 
     for code in (colleague.unique_code, NOBODY):
-        res = await print_for(client, auth_cookie, worker, code)
+        res = await print_for(client, device_cookie, worker, code)
         assert res.status_code == 403, res.text
         assert res.json()["detail"] == NO_RIGHT
 
@@ -275,14 +275,14 @@ async def test_a_line_worker_prints_for_nobody_else(
 
 
 async def test_printing_for_oneself_needs_nothing_new(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """No target, or one's own number typed in: the same print it always was,
     on nothing but PRINT_LABELS."""
     worker = await make_worker("worker", specialization="welder")
 
     for code in (None, worker.unique_code):
-        res = await print_for(client, auth_cookie, worker, code)
+        res = await print_for(client, device_cookie, worker, code)
         assert res.status_code == 200, res.text
 
     assert [job["unique_code"] for job in queued_jobs()] == [worker.unique_code] * 2
@@ -291,7 +291,7 @@ async def test_printing_for_oneself_needs_nothing_new(
 
 @pytest.mark.parametrize("bundle", ["sub_admin", "super_admin"])
 async def test_the_foreman_and_the_director_print_for_anyone(
-    client, make_worker, auth_cookie, queued_jobs, bundle
+    client, make_worker, device_cookie, queued_jobs, bundle
 ):
     """Both hold LEAD_EVERYONE beside the new right, so nothing narrows them:
     a welder, a solderer and a packer alike, exactly as before the split."""
@@ -302,14 +302,14 @@ async def test_the_foreman_and_the_director_print_for_anyone(
     ]
 
     for target in targets:
-        res = await print_for(client, auth_cookie, caller, target.unique_code)
+        res = await print_for(client, device_cookie, caller, target.unique_code)
         assert res.status_code == 200, res.text
 
     assert [job["unique_code"] for job in queued_jobs()] == [t.unique_code for t in targets]
 
 
 async def test_a_bundle_holding_both_rights_reaches_the_whole_plant(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """A bundle the director built with PRINT_FOR_OTHERS beside LEAD_EVERYONE
     is not narrowed by the post its wearer carries — not even a senior
@@ -323,14 +323,14 @@ async def test_a_bundle_holding_both_rights_reaches_the_whole_plant(
     caller = await make_worker(code, specialization="senior_welder")
     solderer = await make_worker("worker", specialization="solderer")
 
-    res = await print_for(client, auth_cookie, caller, solderer.unique_code, role="solderer")
+    res = await print_for(client, device_cookie, caller, solderer.unique_code, role="solderer")
 
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [solderer.unique_code]
 
 
 async def test_without_lead_everyone_the_reach_is_the_roster_whatever_the_bundle(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """The narrowing belongs to the missing right, not to the code `senior`: a
     bundle of the director's own without LEAD_EVERYONE, on the same post,
@@ -342,8 +342,8 @@ async def test_without_lead_everyone_the_reach_is_the_roster_whatever_the_bundle
     welder = await make_worker("worker", specialization="welder")
     solderer = await make_worker("worker", specialization="solderer", full_name="Паяльник Тест")
 
-    assert (await print_for(client, auth_cookie, caller, welder.unique_code)).status_code == 200
-    res = await print_for(client, auth_cookie, caller, solderer.unique_code, role="solderer")
+    assert (await print_for(client, device_cookie, caller, welder.unique_code)).status_code == 200
+    res = await print_for(client, device_cookie, caller, solderer.unique_code, role="solderer")
 
     assert res.status_code == 403, res.text
     assert res.json()["detail"] == outside_the_roster("Паяльник Тест")
@@ -351,7 +351,7 @@ async def test_without_lead_everyone_the_reach_is_the_roster_whatever_the_bundle
 
 
 async def test_without_lead_everyone_a_post_with_no_trade_prints_for_nobody_else(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """The right ticked on a bundle worn on a post that leads no trade (since
     «Л-2a», a post with no trade group or nothing below it in that group). There
@@ -365,14 +365,14 @@ async def test_without_lead_everyone_a_post_with_no_trade_prints_for_nobody_else
     packer = await make_worker("worker", specialization="packer")
 
     for target in (packer.unique_code, NOBODY):
-        res = await print_for(client, auth_cookie, caller, target)
+        res = await print_for(client, device_cookie, caller, target)
         assert res.status_code == 403, res.text
         assert res.json()["detail"] == NO_TRADE
 
     assert queued_jobs() == []
     assert await logs_for(db, packer) == []
 
-    res = await print_for(client, auth_cookie, caller, None)
+    res = await print_for(client, device_cookie, caller, None)
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [caller.unique_code]
 
@@ -451,14 +451,14 @@ async def senior_on_his_posts_own_bundle(db, make_worker, post: str = "senior_we
     return await make_worker(code, specialization=post, tg_chat_id="1000000")
 
 
-async def session_of(client, auth_cookie, worker) -> dict:
-    res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(worker))
+async def session_of(client, device_cookie, worker) -> dict:
+    res = await client.get("/api/v1/foreman/check-session", headers=await device_cookie(worker))
     assert res.status_code == 200, res.text
     return res.json()
 
 
 async def test_a_senior_on_his_posts_own_bundle_prints_for_his_welder(
-    client, db, make_worker, auth_cookie, queued_jobs
+    client, db, make_worker, device_cookie, queued_jobs
 ):
     """The man the owner was actually asking about.
 
@@ -471,8 +471,8 @@ async def test_a_senior_on_his_posts_own_bundle_prints_for_his_welder(
     welder = await make_worker("worker", specialization="welder")
     solderer = await make_worker("worker", specialization="solderer", full_name="Паяльниця Клон")
 
-    assert (await print_for(client, auth_cookie, senior, welder.unique_code)).status_code == 200
-    refused = await print_for(client, auth_cookie, senior, solderer.unique_code, role="solderer")
+    assert (await print_for(client, device_cookie, senior, welder.unique_code)).status_code == 200
+    refused = await print_for(client, device_cookie, senior, solderer.unique_code, role="solderer")
 
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"] == outside_the_roster("Паяльниця Клон")
@@ -480,7 +480,7 @@ async def test_a_senior_on_his_posts_own_bundle_prints_for_his_welder(
 
 
 async def test_a_lead_everyone_holder_on_a_senior_post_is_listed_the_plant(
-    client, make_worker, auth_cookie, queued_jobs
+    client, make_worker, device_cookie, queued_jobs
 ):
     """The senior appointed BEFORE D1, still wearing «Бригадир».
 
@@ -494,16 +494,18 @@ async def test_a_lead_everyone_holder_on_a_senior_post_is_listed_the_plant(
     pre_d1 = await make_worker("sub_admin", specialization="senior_welder")
     solderer = await make_worker("worker", specialization="solderer")
 
-    listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(pre_d1))
+    listed = await client.get("/api/v1/foreman/workers", headers=await device_cookie(pre_d1))
 
     assert listed.status_code == 200, listed.text
     assert solderer.id in {row["id"] for row in listed.json()}
-    printed = await print_for(client, auth_cookie, pre_d1, solderer.unique_code, role="solderer")
+    printed = await print_for(client, device_cookie, pre_d1, solderer.unique_code, role="solderer")
     assert printed.status_code == 200, printed.text
     assert [job["unique_code"] for job in queued_jobs()] == [solderer.unique_code]
 
 
-async def test_check_session_says_how_far_this_person_prints(client, db, make_worker, auth_cookie):
+async def test_check_session_says_how_far_this_person_prints(
+    client, db, make_worker, device_cookie
+):
     """The one flag both print screens read, in its three states.
 
     The alternative is what the two screens did before: each decided from a
@@ -516,13 +518,13 @@ async def test_check_session_says_how_far_this_person_prints(client, db, make_wo
     # visible plant, so the honest answer is nobody rather than everybody.
     no_trade = await make_worker("senior", specialization="packer")
 
-    assert (await session_of(client, auth_cookie, senior))["print_for"] == "trade"
-    assert (await session_of(client, auth_cookie, foreman))["print_for"] == "plant"
-    assert (await session_of(client, auth_cookie, no_trade))["print_for"] == "nobody"
+    assert (await session_of(client, device_cookie, senior))["print_for"] == "trade"
+    assert (await session_of(client, device_cookie, foreman))["print_for"] == "plant"
+    assert (await session_of(client, device_cookie, no_trade))["print_for"] == "nobody"
 
 
 async def test_the_roster_carries_the_sticker_each_post_suggests(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     """So the picker starts on a series instead of blank.
 
@@ -540,7 +542,7 @@ async def test_the_roster_carries_the_sticker_each_post_suggests(
     trainee = await make_worker("worker", specialization="trainee_solderer")
     packer = await make_worker("worker", specialization="packer")
 
-    listed = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
+    listed = await client.get("/api/v1/foreman/workers", headers=await device_cookie(foreman))
 
     assert listed.status_code == 200, listed.text
     rows = {row["id"]: row["print_role"] for row in listed.json()}
@@ -551,7 +553,7 @@ async def test_the_roster_carries_the_sticker_each_post_suggests(
 
 
 async def test_a_label_role_that_is_not_the_targets_post_is_still_printed(
-    client, make_worker, auth_cookie, queued_jobs
+    client, make_worker, device_cookie, queued_jobs
 ):
     """The sticker series is a suggestion, never a rule.
 
@@ -563,7 +565,7 @@ async def test_a_label_role_that_is_not_the_targets_post_is_still_printed(
     senior = await make_worker("senior", specialization="senior_welder")
     welder = await make_worker("worker", specialization="welder")
 
-    res = await print_for(client, auth_cookie, senior, welder.unique_code, role="solderer")
+    res = await print_for(client, device_cookie, senior, welder.unique_code, role="solderer")
 
     assert res.status_code == 200, res.text
     assert [(job["unique_code"], job["role"]) for job in queued_jobs()] == [
@@ -573,7 +575,7 @@ async def test_a_label_role_that_is_not_the_targets_post_is_still_printed(
 
 @pytest.mark.parametrize("state", ["hidden", "not_started"])
 async def test_the_whole_plant_branch_still_prints_for_somebody_off_the_roster(
-    client, make_worker, auth_cookie, queued_jobs, state
+    client, make_worker, device_cookie, queued_jobs, state
 ):
     """Unchanged by «Л-1», and pinned because it looks like an oversight.
 
@@ -587,7 +589,7 @@ async def test_the_whole_plant_branch_still_prints_for_somebody_off_the_roster(
     boss = await make_worker("sub_admin", specialization="foreman")
     welder = await make_worker("worker", specialization="welder", **off_the_floor(state))
 
-    res = await print_for(client, auth_cookie, boss, welder.unique_code)
+    res = await print_for(client, device_cookie, boss, welder.unique_code)
 
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [welder.unique_code]
@@ -608,7 +610,7 @@ async def test_the_whole_plant_branch_still_prints_for_somebody_off_the_roster(
     ],
 )
 async def test_a_senior_is_refused_management_by_name(
-    client, db, make_worker, auth_cookie, queued_jobs, bundle, post, name
+    client, db, make_worker, device_cookie, queued_jobs, bundle, post, name
 ):
     """The owner, 20.09.2026: «старший паяльщик может распечатать только паяльщикам или себе».
 
@@ -621,7 +623,7 @@ async def test_a_senior_is_refused_management_by_name(
     senior = await make_worker("senior", specialization="senior_welder")
     boss = await make_worker(bundle, specialization=post, full_name=name)
 
-    res = await print_for(client, auth_cookie, senior, boss.unique_code)
+    res = await print_for(client, device_cookie, senior, boss.unique_code)
 
     assert res.status_code == 403, res.text
     assert res.json()["detail"] == outside_the_roster(name)
@@ -629,13 +631,15 @@ async def test_a_senior_is_refused_management_by_name(
     assert await logs_for(db, boss) == []
 
 
-async def test_a_senior_still_prints_for_himself(client, db, make_worker, auth_cookie, queued_jobs):
+async def test_a_senior_still_prints_for_himself(
+    client, db, make_worker, device_cookie, queued_jobs
+):
     """«или себе» — the half of the owner's sentence that must not move. His
     own row is not in `get_allowed_workers` unless `can_mark_self` is on, so
     narrowing on the roster is exactly how it would have been lost."""
     senior = await make_worker("senior", specialization="senior_welder")
 
-    res = await print_for(client, auth_cookie, senior, senior.unique_code)
+    res = await print_for(client, device_cookie, senior, senior.unique_code)
 
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [senior.unique_code]
@@ -644,7 +648,7 @@ async def test_a_senior_still_prints_for_himself(client, db, make_worker, auth_c
 
 
 async def test_a_senior_still_prints_for_a_trainee_of_his_trade(
-    client, make_worker, auth_cookie, queued_jobs, db
+    client, make_worker, device_cookie, queued_jobs, db
 ):
     """The trade is the trade and its trainees, as `_trade_posts` reads it —
     narrowing management away must not narrow them away with it."""
@@ -660,28 +664,28 @@ async def test_a_senior_still_prints_for_a_trainee_of_his_trade(
     senior = await make_worker("senior", specialization="senior_welder")
     trainee = await make_worker("worker", specialization="trainee_welder_r2")
 
-    res = await print_for(client, auth_cookie, senior, trainee.unique_code)
+    res = await print_for(client, device_cookie, senior, trainee.unique_code)
 
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [trainee.unique_code]
 
 
 async def test_a_whole_plant_holder_still_prints_for_management(
-    client, make_worker, auth_cookie, queued_jobs
+    client, make_worker, device_cookie, queued_jobs
 ):
     """The narrowing is the senior's, not everybody's: a foreman printing a
     badge for the director is the case «Р-2» must leave alone."""
     foreman = await make_worker("sub_admin", specialization="foreman")
     director = await make_worker("super_admin", specialization="director")
 
-    res = await print_for(client, auth_cookie, foreman, director.unique_code)
+    res = await print_for(client, device_cookie, foreman, director.unique_code)
 
     assert res.status_code == 200, res.text
     assert [job["unique_code"] for job in queued_jobs()] == [director.unique_code]
 
 
 async def test_the_roster_flags_which_rows_this_caller_may_print_for(
-    client, make_worker, auth_cookie
+    client, make_worker, device_cookie
 ):
     """The picker draws the flag, so the list and the route cannot come apart.
 
@@ -696,14 +700,14 @@ async def test_the_roster_flags_which_rows_this_caller_may_print_for(
     welder = await make_worker("worker", specialization="welder")
     director = await make_worker("super_admin", specialization="director")
 
-    res = await client.get("/api/v1/foreman/workers", headers=auth_cookie(senior))
+    res = await client.get("/api/v1/foreman/workers", headers=await device_cookie(senior))
 
     assert res.status_code == 200, res.text
     flags = {row["unique_code"]: row["can_print_for"] for row in res.json()}
     assert flags[welder.unique_code] is True
     assert director.unique_code not in flags
 
-    wider = await client.get("/api/v1/foreman/workers", headers=auth_cookie(no_trade))
+    wider = await client.get("/api/v1/foreman/workers", headers=await device_cookie(no_trade))
 
     assert wider.status_code == 200, wider.text
     flags = {row["unique_code"]: row["can_print_for"] for row in wider.json()}
@@ -711,12 +715,14 @@ async def test_the_roster_flags_which_rows_this_caller_may_print_for(
     assert flags[director.unique_code] is False
 
 
-async def test_the_roster_of_a_whole_plant_holder_flags_every_row(client, make_worker, auth_cookie):
+async def test_the_roster_of_a_whole_plant_holder_flags_every_row(
+    client, make_worker, device_cookie
+):
     """Nothing is hidden from the picker of somebody who may print for all."""
     foreman = await make_worker("sub_admin", specialization="foreman")
     director = await make_worker("super_admin", specialization="director")
 
-    res = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
+    res = await client.get("/api/v1/foreman/workers", headers=await device_cookie(foreman))
 
     assert res.status_code == 200, res.text
     flags = {row["unique_code"]: row["can_print_for"] for row in res.json()}
@@ -728,13 +734,13 @@ async def test_the_roster_of_a_whole_plant_holder_flags_every_row(client, make_w
     [("senior_solderer", "solderer"), ("senior_welder", "welder"), ("shift_supervisor", None)],
 )
 async def test_the_session_says_which_sticker_ones_own_post_suggests(
-    client, make_worker, auth_cookie, post, expected
+    client, make_worker, device_cookie, post, expected
 ):
     """«Ч-4»: the «Друк» tab's «Я — …» row prefills «Роль» from the session,
     since the roster drops the holder unless «Може відмічати себе» is on."""
     holder = await make_worker("senior", specialization=post, can_mark_self=False)
 
-    res = await client.get("/api/v1/foreman/check-session", headers=auth_cookie(holder))
+    res = await client.get("/api/v1/foreman/check-session", headers=await device_cookie(holder))
 
     assert res.status_code == 200, res.text
     body = res.json()

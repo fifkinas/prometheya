@@ -373,13 +373,13 @@ async def test_archiving_switches_the_badge_off(db, make_worker):
 
 
 async def test_a_worker_prints_their_own_badge_and_nobody_elses(
-    client, db, make_worker, auth_cookie, printed
+    client, db, make_worker, device_cookie, printed
 ):
     worker = await make_worker("worker")
     colleague = await make_worker("worker")
 
-    own = await client.post(PHONE.format(id=worker.id), headers=auth_cookie(worker))
-    other = await client.post(PHONE.format(id=colleague.id), headers=auth_cookie(worker))
+    own = await client.post(PHONE.format(id=worker.id), headers=await device_cookie(worker))
+    other = await client.post(PHONE.format(id=colleague.id), headers=await device_cookie(worker))
 
     assert own.status_code == 200, own.text
     assert own.json()["data"]["issued"] is True

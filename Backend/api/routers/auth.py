@@ -16,11 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from api.routers.production import bind_gate, count_refusals, station_gate
-from core.netpolicy import (
-    WORKERS_LAN_ONLY_DETAIL,
-    connection_on_factory_lan,
-    require_factory_lan,
-)
+from core import geo_signal
+from core.netpolicy import require_factory_lan
 from core.passwords import hash_secret, password_too_short
 from core.ratelimit import RateLimit, client_ip
 from core.redis_client import redis_client
@@ -30,10 +27,12 @@ from core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_DELETE_PARAMS,
     COOKIE_PARAMS,
+    FLOOR_PROOF_REFUSAL,
     KIOSK_COOKIE_PARAMS,
     KIOSK_SESSION_EXPIRE_MINUTES,
     VIEW_AS_COOKIE_DELETE_PARAMS,
     VIEW_AS_COOKIE_PARAMS,
+    cookie_session_subject,
     create_kiosk_token,
     create_session_token,
     get_current_user,
@@ -46,6 +45,7 @@ from core.security import (
     promotion_step,
     refuse_table_session,
     refuse_table_session_profile,
+    require_floor_proof,
     resolved_session_id,
     session_expire_minutes,
     session_id_of,
@@ -54,10 +54,12 @@ from core.security import (
     view_as_target,
 )
 from core.sessions import (
+    device_proved_today,
     extend_session,
     list_for_worker,
     live_session,
     open_session,
+    prove_device,
     revoke_by_jti,
     revoke_one,
     revoke_others,
@@ -77,6 +79,7 @@ from services import (
     self_production,
     self_profile,
     station_pin,
+    table_login,
     ui_settings,
     worker_badges,
     worker_journal,
@@ -92,7 +95,8 @@ from services.auth_service import (
     tell_the_keepers_of_a_password,
 )
 from services.post_roles import print_role_of
-from services.ws_manager import manager
+from services.presence import present_today
+from services.ws_manager import QrSession, manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
 # and every INFO line silently vanishes from app.log.
@@ -123,6 +127,10 @@ class LoginRequest(BaseModel):
     session_id: str
     contact_info: str
     pin_code: str | None = None
+    # «СК-25»: the position the phone read when the page opened -- `{lat, lon,
+    # accuracy_m}` or `{state: "denied" | "unavailable" | "timeout"}`. A
+    # recorded signal, never a gate: anything unreadable is simply no reading.
+    geo: dict | None = None
 
 
 async def body_session_subject(request: Request) -> str:
@@ -191,10 +199,20 @@ async def login_worker(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    require_factory_lan(request)
+    # «СК-24» (P-10/P-11, the owner on «В-63»): no LAN test here any more --
+    # worker phones are off the plant's network by design. The code is the
+    # proof: minted only to a kiosk on the LAN with a kiosk cookie, and spent
+    # (or, for a table's code, taken) at a screen that is on its socket now.
     await require_qr_session(data.session_id)
+    code = await manager.sessions.get(data.session_id)
+    table_code = code is not None and code.is_table_code
+    geo = geo_signal.parse(data.geo)
+    if table_code and code is not None:
+        await table_login.refuse_a_taken_code(code)
 
-    worker = await process_login(data.contact_info, db, data.session_id)
+    # A table's code is not spent by the login: it has to stay this device's
+    # until the seat lands («СК-23»), so `seat_at_code` spends it below.
+    worker = await process_login(data.contact_info, db, data.session_id, spend=not table_code)
 
     # A promoted person let in by the tablet without a password («Х-4»; since
     # «Х-4b» only behind a bound chat or a keeper's stamp) gets a worker's
@@ -210,8 +228,27 @@ async def login_worker(
     # refuses, and the person would be handed a login that does not work.
     # Committed here rather than left to the caller — process_login has already
     # written to this session, and get_db does not commit on the way out.
-    device = await open_session(db, worker, request, timedelta(minutes=minutes))
-    await db.commit()
+    #
+    # «СК-24»: born proved -- the code above was spent or taken at a live
+    # screen -- and with the position the phone sent («СК-25»).
+    device = await open_session(
+        db,
+        worker,
+        request,
+        timedelta(minutes=minutes),
+        proved=True,
+        proved_station_code=code.workplace_code if code is not None else None,
+        geo=geo,
+    )
+    seat: dict | None = None
+    if table_code and code is not None:
+        # One transaction for the cookie's row and the seat: a code another
+        # device took first is refused before anything lands (`CODE_USED`).
+        await table_login.take_table_code(data.session_id, device)
+        table_login.note_place(db, worker, code.workplace_code or "", geo)
+        seat = await table_login.seat_at_code(db, worker, code)
+    else:
+        await db.commit()
     access_token = create_session_token(
         worker, expires_delta=timedelta(minutes=minutes), session_id=device
     )
@@ -225,6 +262,10 @@ async def login_worker(
         # against, now that no table view carries the payroll number.
         "worker_pk": worker.id,
         "role": worker.system_role,
+        # «СК-23»: what the table's code did -- None for the wall kiosk's code
+        # and for a promoted person on the way to a password.
+        "seated": bool(seat and seat["result"] == table_login.BOUND),
+        "seat": seat,
     }
 
 
@@ -279,11 +320,12 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     # for, read once. It is what lets a promoted plant account with no password
     # hear «вас підвищено» («Х-4»): at the tablet, and nowhere else — and since
     # «Х-4b» only with a bound chat or a keeper's stamp.
-    at_tablet = bool(
-        data.session_id
-        and connection_on_factory_lan(request)
-        and await manager.get_valid_session(data.session_id)
-    )
+    #
+    # «СК-24»: the live code alone now -- the phones are off the LAN, and the
+    # code is minted only to a kiosk on it. The bot link below additionally
+    # asks «present today» (D3): it binds a chat to the account, and a photo
+    # of a screen sent home within its minute must not be enough for that.
+    at_tablet = bool(data.session_id and await manager.get_valid_session(data.session_id))
     outcome, worker = await identify_contact(data.contact, db, at_tablet=at_tablet)
 
     if worker is not None and outcome == "promoted_at_tablet":
@@ -329,7 +371,7 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
         }
 
     telegram_ticket = None
-    if worker is not None and at_tablet:
+    if worker is not None and at_tablet and (await present_today(db, worker)).ok:
         telegram_ticket = await issue_telegram_ticket(worker)
 
     return {
@@ -720,6 +762,12 @@ async def check_session(
     # The second cookie of «К-N15». Absent on every ordinary request, and
     # ignored here unless it names this very person and this very device.
     view_as: str | None = Cookie(default=None),
+    # «СК-25»: the position the phone read when the page opened, sent with the
+    # claim -- a point, or the reason there is none. Never a gate.
+    geo_lat: str | None = Query(default=None, max_length=32),
+    geo_lon: str | None = Query(default=None, max_length=32),
+    geo_accuracy_m: str | None = Query(default=None, max_length=32),
+    geo_state: str | None = Query(default=None, max_length=16),
     db: AsyncSession = Depends(get_db),
 ):
     # The phone opened the page from the QR link. Push the expiry out on every
@@ -769,25 +817,43 @@ async def check_session(
     if worker and not await session_still_open(db, decoded.session_id, worker.id):
         worker = None
 
-    # The fourth place the LAN policy has to hold, and the one it was missing:
-    # get_current_user, the QR login routes and /ws all check it, but this
-    # route answered a worker cookie from anywhere — confirming it valid and
-    # returning name, payroll number, role and the full permission list, and
-    # with a session_id it unlocked the tablet and issued a print token.
-    # A worker's whole credential is a QR scan, so it is honoured on the plant
-    # LAN only; management (password + Telegram 2FA) works from anywhere.
-    # The cookie is NOT cleared: the same worker walking back into the plant
-    # must find their session intact, exactly as get_current_user leaves it.
-    #
-    # A promoted person with no password yet is held to the same rule
-    # («Х-4»): the cookie is still the worker's, whatever the bundle says now.
+    # The LAN rule that stood here -- a worker's cookie answered only on the
+    # plant network -- left with «СК-24» (P-10/P-11, the owner on «В-63»):
+    # worker phones are off the LAN by design, and this route answers the
+    # person's own name and rights from anywhere for the cookie's 12 h, like
+    # every cabinet read. What it can DO with a scanned code is held by the
+    # code itself: a table's code is taken by this device at a live screen
+    # before anything is seated, and the wall kiosk's is spent at one.
     pending = promotion_step(worker) if worker else None
+    device_sid = decoded.session_id if worker else None
+    geo = geo_signal.from_query(geo_lat, geo_lon, geo_accuracy_m, geo_state)
+    table: QrSession | None = None
+    seat: dict | None = None
+    proved_now = False
+    if worker and device_sid and session_id and qr_valid and not view_as:
+        code = await manager.sessions.get(session_id)
+        if code is not None and code.is_table_code:
+            try:
+                table = await table_login.take_table_code(session_id, device_sid)
+            except HTTPException as refusal:
+                used = refusal.detail == table_login.CODE_USED
+                seat = table_login.refused_answer("used" if used else "gone", str(refusal.detail))
+            else:
+                await prove_device(db, device_sid, table.workplace_code, geo)
+                table_login.note_place(db, worker, table.workplace_code or "", geo)
+                proved_now = True
+
+    # A promoted person with no password yet is still held («Х-4»): the
+    # password screen needs a device proved at the plant today -- by the code
+    # in this very request, or by an earlier one. The cookie is NOT cleared:
+    # the same person at a table finds the session intact.
     if (
         worker
-        and (worker.system_role not in password_2fa_roles() or pending == "password")
-        and not connection_on_factory_lan(request)
+        and pending == "password"
+        and not proved_now
+        and not await device_proved_today(db, device_sid)
     ):
-        raise HTTPException(status_code=403, detail=WORKERS_LAN_ONLY_DETAIL)
+        raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
 
     if worker:
         # «Дивитися сайт очима іншого» («К-N15»). The same substitution
@@ -833,12 +899,17 @@ async def check_session(
                 },
             }
 
+        if table is not None:
+            # «СК-23»: the table's code seats the person in the same call when
+            # the table is free; `occupied` keeps the code this device's for
+            # «Пересісти сюди» (`POST /production/bind` with `session_id`).
+            seat = await table_login.seat_at_code(db, worker, table)
         # Not while a promotion is pending: the tablet would open a print
         # screen for somebody whose phone is about to ask for a password.
-        if session_id and pending is None:
+        elif session_id and pending is None and seat is None:
             try:
                 today_prints = await get_today_prints(db, worker.id)
-                await manager.send_auth_success(
+                unlocked = await manager.send_auth_success(
                     session_id,
                     payroll_number(worker),
                     worker.full_name,
@@ -846,6 +917,11 @@ async def check_session(
                     await print_role_of(db, worker.specialization),
                     is_hidden=worker.is_hidden,
                 )
+                if unlocked:
+                    # «СК-24»: the wall kiosk's code, spent at a live screen,
+                    # proves this device at the plant too.
+                    await prove_device(db, device_sid, None, geo)
+                    await db.commit()
             except Exception as e:
                 logger.warning(f"WS Error: {e}")
 
@@ -858,6 +934,10 @@ async def check_session(
             "has_tg": bool(worker.tg_chat_id),
             "permissions": [p.value for p in permissions_for(worker)],
             "qr_valid": qr_valid,
+            # «СК-23»: what a table's code did with this scan -- None when the
+            # code was the wall kiosk's or there was none.
+            "seated": bool(seat and seat["result"] == table_login.BOUND),
+            "seat": seat,
         }
     else:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
@@ -992,7 +1072,9 @@ async def edit_my_profile(
 
 @router.get(
     "/profile/attendance",
-    dependencies=[Depends(RateLimit("my_attendance", limit=240, window=600))],
+    dependencies=[
+        Depends(RateLimit("my_attendance", limit=240, window=600, key_by=cookie_session_subject))
+    ],
 )
 async def my_attendance(
     current_user: Worker = Depends(get_current_user),
@@ -1007,11 +1089,15 @@ async def my_attendance(
 
 @router.put(
     "/profile/attendance",
-    dependencies=[Depends(RateLimit("my_attendance", limit=240, window=600))],
+    dependencies=[
+        Depends(RateLimit("my_attendance", limit=240, window=600, key_by=cookie_session_subject))
+    ],
 )
 async def mark_my_attendance(
     data: AttendanceUpdate,
-    current_user: Worker = Depends(get_current_user),
+    # «СК-24»: the self-mark ACTS on the floor -- it is the hand mark «present
+    # today» reads -- so it needs this device proved at a table today.
+    current_user: Worker = Depends(require_floor_proof),
     db: AsyncSession = Depends(get_db),
 ):
     """Record how long you were here today. Yourself, today, and nothing else.

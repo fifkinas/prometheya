@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import services.production_service as production
 from core.schemas import post_label
-from core.security import create_kiosk_token
+from core.security import FLOOR_PROOF_REFUSAL, create_kiosk_token
 from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Worker, WorkerPhoto, Workplace, WorkplaceBinding
@@ -32,10 +32,6 @@ PHONE = "/api/v1/production/workplace/{code}"
 STATION = "/api/v1/production/station/{code}"
 KIOSK_PASSWORD = "correct-horse-battery"
 WAN = {"X-Forwarded-For": "203.0.113.7"}
-BIND_OFF_LAN = (
-    "Заводська мережа не бачить цей телефон. "
-    "Підключіться до заводського Wi-Fi і відскануйте код ще раз."
-)
 
 
 @pytest.fixture(autouse=True)
@@ -78,11 +74,13 @@ async def rows_at(db, workplace: Workplace) -> list[WorkplaceBinding]:
 # --------------------------------------------------------------------------
 
 
-async def test_a_free_table_is_taken(client, db, make_worker, auth_cookie):
+async def test_a_free_table_is_taken(client, db, make_worker, device_cookie):
     worker = await make_worker("worker", specialization="welder")
     table = await make_workplace(db)
 
-    resp = await client.post(BIND, json={"workplace_code": table.code}, headers=auth_cookie(worker))
+    resp = await client.post(
+        BIND, json={"workplace_code": table.code}, headers=await device_cookie(worker)
+    )
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
@@ -113,7 +111,7 @@ async def test_the_photo_version_comes_from_the_photo_row(db, make_worker):
 
 
 async def test_an_occupied_table_names_the_occupant_and_writes_nothing(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     holder = await make_worker("worker")
     newcomer = await make_worker("worker")
@@ -121,7 +119,7 @@ async def test_an_occupied_table_names_the_occupant_and_writes_nothing(
     await production.bind_worker(db, holder, table.code)
 
     resp = await client.post(
-        BIND, json={"workplace_code": table.code}, headers=auth_cookie(newcomer)
+        BIND, json={"workplace_code": table.code}, headers=await device_cookie(newcomer)
     )
 
     assert resp.status_code == 200, resp.text
@@ -135,7 +133,9 @@ async def test_an_occupied_table_names_the_occupant_and_writes_nothing(
     assert row.released_at is None
 
 
-async def test_displacing_releases_the_occupant_as_displaced(client, db, make_worker, auth_cookie):
+async def test_displacing_releases_the_occupant_as_displaced(
+    client, db, make_worker, device_cookie
+):
     holder = await make_worker("worker")
     newcomer = await make_worker("worker")
     table = await make_workplace(db)
@@ -144,7 +144,7 @@ async def test_displacing_releases_the_occupant_as_displaced(client, db, make_wo
     resp = await client.post(
         BIND,
         json={"workplace_code": table.code, "displace": True},
-        headers=auth_cookie(newcomer),
+        headers=await device_cookie(newcomer),
     )
 
     assert resp.status_code == 200, resp.text
@@ -156,7 +156,7 @@ async def test_displacing_releases_the_occupant_as_displaced(client, db, make_wo
 
 
 async def test_displacing_someone_the_phone_did_not_show_is_answered_occupied(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     shown = await make_worker("worker")
     latecomer = await make_worker("worker")
@@ -169,7 +169,7 @@ async def test_displacing_someone_the_phone_did_not_show_is_answered_occupied(
     resp = await client.post(
         BIND,
         json={"workplace_code": table.code, "displace": True, "expected_occupant_id": shown.id},
-        headers=auth_cookie(newcomer),
+        headers=await device_cookie(newcomer),
     )
 
     assert resp.status_code == 200, resp.text
@@ -242,7 +242,7 @@ async def test_a_binding_whose_card_was_deleted_does_not_hold_the_table(db, make
 
 
 async def test_the_open_table_index_answers_a_race_with_its_sentence(
-    client, db, make_worker, auth_cookie, monkeypatch
+    client, db, make_worker, device_cookie, monkeypatch
 ):
     """Two phones on one sticker in the same second: the second one's read saw
     a free table, and the partial unique index refuses its insert."""
@@ -259,17 +259,21 @@ async def test_the_open_table_index_answers_a_race_with_its_sentence(
 
     monkeypatch.setattr(production, "_open_bindings_locked", saw_nobody)
 
-    resp = await client.post(BIND, json={"workplace_code": table.code}, headers=auth_cookie(racer))
+    resp = await client.post(
+        BIND, json={"workplace_code": table.code}, headers=await device_cookie(racer)
+    )
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == "За цим столом уже хтось закріплений — спершу звільніть місце"
 
 
-async def test_a_switched_off_table_cannot_be_taken(client, db, make_worker, auth_cookie):
+async def test_a_switched_off_table_cannot_be_taken(client, db, make_worker, device_cookie):
     worker = await make_worker("worker")
     table = await make_workplace(db, active=False)
 
-    resp = await client.post(BIND, json={"workplace_code": table.code}, headers=auth_cookie(worker))
+    resp = await client.post(
+        BIND, json={"workplace_code": table.code}, headers=await device_cookie(worker)
+    )
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == (
@@ -282,12 +286,12 @@ async def test_a_switched_off_table_cannot_be_taken(client, db, make_worker, aut
 # --------------------------------------------------------------------------
 
 
-async def test_release_closes_the_binding_as_left(client, db, make_worker, auth_cookie):
+async def test_release_closes_the_binding_as_left(client, db, make_worker, device_cookie):
     worker = await make_worker("worker")
     table = await make_workplace(db)
     await production.bind_worker(db, worker, table.code)
 
-    resp = await client.post(RELEASE, headers=auth_cookie(worker))
+    resp = await client.post(RELEASE, headers=await device_cookie(worker))
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
@@ -296,7 +300,7 @@ async def test_release_closes_the_binding_as_left(client, db, make_worker, auth_
     [row] = await rows_at(db, table)
     assert row.release_reason == "left"
 
-    again = await client.post(RELEASE, headers=auth_cookie(worker))
+    again = await client.post(RELEASE, headers=await device_cookie(worker))
     assert again.json()["data"] == {"released": False, "workplace": None}
 
 
@@ -313,15 +317,18 @@ async def test_release_closes_the_binding_as_left(client, db, make_worker, auth_
         ("GET", PHONE.format(code="any_table"), None),
     ],
 )
-async def test_a_phone_off_the_lan_is_told_to_join_the_wifi(
-    client, make_worker, auth_cookie, method, path, body
+async def test_a_phone_no_table_code_proved_today_is_told_to_scan_one(
+    client, make_worker, unproved_cookie, method, path, body
 ):
+    """«СК-24»: the LAN stopped being the proof; a fresh table's code is."""
     worker = await make_worker("worker")
 
-    resp = await client.request(method, path, json=body, headers={**auth_cookie(worker), **WAN})
+    resp = await client.request(
+        method, path, json=body, headers={**await unproved_cookie(worker), **WAN}
+    )
 
     assert resp.status_code == 403
-    assert resp.json()["detail"] == BIND_OFF_LAN
+    assert resp.json()["detail"] == FLOOR_PROOF_REFUSAL
 
 
 async def test_a_phone_with_no_session_is_asked_to_sign_in(client, db):
@@ -338,7 +345,7 @@ async def test_a_phone_with_no_session_is_asked_to_sign_in(client, db):
 
 
 async def test_the_phone_sees_who_holds_the_table_and_where_it_is_itself(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     holder = await make_worker("worker")
     visitor = await make_worker("worker")
@@ -347,7 +354,7 @@ async def test_the_phone_sees_who_holds_the_table_and_where_it_is_itself(
     await production.bind_worker(db, holder, scanned.code)
     await production.bind_worker(db, visitor, own.code)
 
-    resp = await client.get(PHONE.format(code=scanned.code), headers=auth_cookie(visitor))
+    resp = await client.get(PHONE.format(code=scanned.code), headers=await device_cookie(visitor))
 
     assert resp.status_code == 200, resp.text
     data = resp.json()["data"]
@@ -355,7 +362,7 @@ async def test_the_phone_sees_who_holds_the_table_and_where_it_is_itself(
     assert data["occupant"]["worker_id"] == holder.id
     assert data["own_binding"] == {"code": own.code, "label_uk": own.label_uk}
 
-    mine = await client.get(PHONE.format(code=scanned.code), headers=auth_cookie(holder))
+    mine = await client.get(PHONE.format(code=scanned.code), headers=await device_cookie(holder))
     assert mine.json()["data"]["occupant"]["worker_id"] == holder.id
     assert mine.json()["data"]["own_binding"] is None
 
@@ -397,7 +404,7 @@ async def test_the_station_view_never_carries_the_occupants_payroll_number(
 
 
 async def test_the_phones_table_view_never_carries_the_occupants_payroll_number(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     """«И-6h»: a colleague's phone at the sticker is shown who, never the number."""
     holder = await make_worker("worker")
@@ -406,7 +413,7 @@ async def test_the_phones_table_view_never_carries_the_occupants_payroll_number(
     await production.bind_worker(db, holder, table.code)
 
     for reader in (visitor, holder):
-        resp = await client.get(PHONE.format(code=table.code), headers=auth_cookie(reader))
+        resp = await client.get(PHONE.format(code=table.code), headers=await device_cookie(reader))
         assert resp.status_code == 200, resp.text
         data = resp.json()["data"]
         assert data["occupant"]["worker_id"] == holder.id
@@ -414,16 +421,16 @@ async def test_the_phones_table_view_never_carries_the_occupants_payroll_number(
 
 
 async def test_the_phone_is_told_an_unknown_table_and_shown_a_switched_off_one(
-    client, db, make_worker, auth_cookie
+    client, db, make_worker, device_cookie
 ):
     worker = await make_worker("worker")
     off = await make_workplace(db, active=False)
 
-    unknown = await client.get(PHONE.format(code="no_such"), headers=auth_cookie(worker))
+    unknown = await client.get(PHONE.format(code="no_such"), headers=await device_cookie(worker))
     assert unknown.status_code == 404
     assert unknown.json()["detail"] == "Стіл «no_such» не знайдено. Перевірте QR на столі."
 
-    shown = await client.get(PHONE.format(code=off.code), headers=auth_cookie(worker))
+    shown = await client.get(PHONE.format(code=off.code), headers=await device_cookie(worker))
     assert shown.status_code == 200
     assert shown.json()["data"]["workplace"]["is_active"] is False
 

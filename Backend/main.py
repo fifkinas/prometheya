@@ -523,6 +523,13 @@ CONSTRAINT_MESSAGES = {
         "Ви вже закріплені за іншим столом — звільніть його або скануйте новий"
     ),
     "ck_workplace_bindings_release": "Звільнення столу має називати причину, а незвільнене — ні",
+    # «СК-24», «СК-25» (f6a2c9e4b718): the session's proof and its position.
+    "ck_worker_sessions_proved": "Стіл доказу присутності записується лише разом із часом",
+    "ck_worker_sessions_geo_state": "Невідомий стан геопозиції",
+    "ck_worker_sessions_geo_point": (
+        "Геопозиція має бути точкою на карті з невід'ємною точністю, "
+        "і лише коли її вдалося визначити"
+    ),
     "ck_workplace_bindings_reason": "Невідома причина звільнення столу",
     "uq_battery_units_serial": "Виріб із таким номером уже створено",
     "ck_battery_units_serial": "Номер виробу — рівно 10 цифр",

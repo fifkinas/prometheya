@@ -19,7 +19,6 @@ import pytest
 from sqlalchemy import select
 
 import services.production_service as production
-from core.netpolicy import BIND_OFF_LAN_DETAIL, WORKERS_LAN_ONLY_DETAIL
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
@@ -203,14 +202,15 @@ async def test_a_table_left_earlier_is_not_reported_as_a_move(client, db, make_w
     assert resp.json()["data"]["binding"]["moved_from"] is None
 
 
-async def test_off_the_plant_these_reads_answer_what_every_worker_route_answers(
+async def test_off_the_plant_these_reads_answer_the_worker_at_home(
     client, db, make_worker, auth_cookie
 ):
-    """No gate of their own: a worker's cookie is honoured on the LAN and
-    nowhere else, and `get_current_user` says so in one sentence for the pay
-    tab, the stats and these two alike. What matters is which sentence: the
-    bind gate's «scan the code again» is a repair for somebody standing at a
-    table, and it would be nonsense on a read from a bus."""
+    """No gate of their own, and since «СК-24» no network either: the phones
+    left the plant's LAN by design, and a worker's cookie reads his own
+    cabinet from anywhere for its twelve hours -- the pay tab, the stats and
+    these two alike. What ACTS on the floor asks a fresh table's code; a
+    read from a bus is not that, so neither the LAN sentence nor the floor
+    proof's «scan the code» may answer here."""
     worker = await make_worker("worker", specialization="assembler")
     table = await make_workplace(db)
     await bind(db, worker, table)
@@ -218,9 +218,7 @@ async def test_off_the_plant_these_reads_answer_what_every_worker_route_answers(
 
     for route in (TABLE, PRODUCTION):
         resp = await client.get(route, headers=off_the_plant)
-        assert resp.status_code == 403, resp.text
-        assert resp.json()["detail"] == WORKERS_LAN_ONLY_DETAIL
-        assert resp.json()["detail"] != BIND_OFF_LAN_DETAIL
+        assert resp.status_code == 200, resp.text
 
 
 async def test_without_a_session_there_is_no_profile(client):

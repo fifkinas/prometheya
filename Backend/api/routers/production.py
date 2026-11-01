@@ -32,9 +32,9 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core import geo_signal
 from core.errors import DomainError
 from core.netpolicy import (
-    BIND_OFF_LAN_DETAIL,
     STATION_LOCKED_DETAIL,
     STATION_OFF_LAN_DETAIL,
     STATION_STALE_COOKIE_DETAIL,
@@ -43,17 +43,23 @@ from core.netpolicy import (
 from core.permissions import Permission
 from core.ratelimit import RateLimit, client_ip
 from core.security import (
+    FLOOR_PROOF_REFUSAL,
     KIOSK_COOKIE_PARAMS,
     KIOSK_SESSION_EXPIRE_MINUTES,
     RequirePermission,
     RequireProgrammer,
+    cookie_session_subject,
     create_kiosk_token,
+    floor_proof_required,
     get_current_user,
     kiosk_device_id,
     kiosk_password_is_set,
     kiosk_table,
     kiosk_token_is_valid,
+    require_floor_proof,
+    session_id_of,
 )
+from core.sessions import prove_device
 from core.timeutils import today_kyiv
 from database.config import get_db
 from database.models import Worker
@@ -67,9 +73,11 @@ from services import (
     station_pages,
     station_tablets,
     station_touches,
+    table_login,
     unit_article,
 )
 from services import production_service as production
+from services.presence import NOT_PRESENT_REFUSAL, present_today
 
 router = APIRouter(prefix="/api/v1/production", tags=["production"])
 
@@ -120,16 +128,35 @@ def _body_code(body: object) -> object:
     return body.get("workplace_code") if isinstance(body, dict) else None
 
 
-def _bind_lan(request: Request) -> None:
-    if not connection_on_factory_lan(request):
-        raise HTTPException(status_code=403, detail=BIND_OFF_LAN_DETAIL)
+async def bind_gate(user: Worker = Depends(require_floor_proof)) -> Worker:
+    """The BIND gate: a worker's cookie on a device proved at a table today («СК-24»).
 
-
-async def bind_gate(
-    _on_lan: None = Depends(_bind_lan), user: Worker = Depends(get_current_user)
-) -> Worker:
-    """The BIND gate. Sub-dependencies resolve in order: the LAN before the cookie."""
+    It was the factory LAN before the cookie; since P-10/P-11 the phones are
+    off the LAN by design, and the proof is a fresh table code this device
+    took at a live station screen today (`require_floor_proof`). A stolen
+    cookie off the plant therefore opens no table, takes none and prints
+    nothing, unless its owner proved the device at a table that day.
+    """
     return user
+
+
+async def bind_subject(request: Request) -> str:
+    """Count a bind against the table code it carries, else the device, else the address.
+
+    «СК-24» (D2.5): the hall's Wi-Fi is one address for everybody, so the
+    working limit is per code (`qr:<session_id>`, minted per scan) or per
+    device (`sid:<jti>` from the cookie); the address ceiling stacked under it
+    only bounds the key space. Starlette caches the body, so reading it here
+    costs the route nothing.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    session_id = body.get("session_id") if isinstance(body, dict) else None
+    if isinstance(session_id, str) and session_id:
+        return f"qr:{session_id}"
+    return cookie_session_subject(request)
 
 
 async def workplace_scan_subject(request: Request) -> str:
@@ -280,7 +307,9 @@ _scan_rate = Depends(
 # The address ceiling underneath, kept loose on purpose: it is the backstop
 # against a table code invented to spread the load, never the working limit.
 _scan_addr_rate = Depends(RateLimit("production_scan_addr", limit=3000, window=600))
-_bind_rate = Depends(RateLimit("production_bind", limit=30, window=600))
+_bind_rate = Depends(RateLimit("production_bind", limit=30, window=600, key_by=bind_subject))
+# The address ceiling under the per-code key: a whole hall on one Wi-Fi.
+_bind_ip_rate = Depends(RateLimit("production_bind_ip", limit=600, window=600))
 _card_rate = Depends(RateLimit("workplace_qr", limit=60, window=600))
 # A foreman seating people from the panel («Р-18»): a whole brigade at the
 # start of a shift is twenty taps, so 120 per ten minutes is room to spare and
@@ -439,6 +468,12 @@ class BindBody(BaseModel):
     # The occupant the phone showed before «Пересісти сюди». With displace, a
     # different person at the table by now is answered `occupied`, not released.
     expected_occupant_id: int | None = None
+    # «СК-23»: the table's code this device took with its scan. With it the
+    # code is the proof (taken by this device, at a live screen, for this
+    # table); without it the device must be proved today already.
+    session_id: str | None = Field(default=None, max_length=64)
+    # «СК-25»: the position, as `/auth/login` takes it. Never a gate.
+    geo: dict | None = None
 
 
 class SeatBody(BaseModel):
@@ -900,18 +935,57 @@ async def get_workplace_for_phone(
     return _ok(view)
 
 
-@router.post("/bind", dependencies=[_bind_rate])
+@router.post("/bind", dependencies=[_bind_rate, _bind_ip_rate])
 async def bind(
-    body: BindBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)
+    body: BindBody,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict:
-    return _ok(
-        await production.bind_worker(
-            db, user, body.workplace_code, body.displace, body.expected_occupant_id
+    """Take a table from the phone («СК-23», «СК-24»): by a table's code, or by a proved device.
+
+    With `session_id` the code is the proof, and it has to be the table's
+    named in the body -- a code drawn at another table seats nobody here.
+    Without it, the device must already be proved today, and «present today»
+    still stands in front of the seat. The answer is the seat answer of
+    `table_login` (`result` = bound / occupied / refused).
+    """
+    geo = geo_signal.parse(body.geo)
+    if body.session_id:
+        device = session_id_of(request)
+        if not device:
+            raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
+        code = await table_login.take_table_code(body.session_id, device)
+        if (code.workplace_code or "") != body.workplace_code.strip().lower():
+            raise HTTPException(status_code=409, detail=table_login.WRONG_TABLE)
+        await prove_device(db, device, code.workplace_code, geo)
+        table_login.note_place(db, user, code.workplace_code or "", geo)
+        seat = await table_login.seat_at_code(
+            db,
+            user,
+            code,
+            displace=body.displace,
+            expected_occupant_id=body.expected_occupant_id,
+            raise_refusal=True,
         )
+        if seat is None:
+            raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
+        return _ok(seat)
+
+    await require_floor_proof(request, user)
+    presence: str | None = None
+    if floor_proof_required(user):
+        found = await present_today(db, user)
+        if not found.ok:
+            raise HTTPException(status_code=403, detail=NOT_PRESENT_REFUSAL)
+        presence = found.by
+    seat = await production.bind_worker(
+        db, user, body.workplace_code, body.displace, body.expected_occupant_id
     )
+    return _ok({**seat, "presence": presence})
 
 
-@router.post("/release", dependencies=[_bind_rate])
+@router.post("/release", dependencies=[_bind_rate, _bind_ip_rate])
 async def release(db: AsyncSession = Depends(get_db), user: Worker = Depends(bind_gate)) -> dict:
     return _ok(await production.release_binding(db, user, "left"))
 

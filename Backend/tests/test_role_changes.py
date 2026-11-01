@@ -43,6 +43,7 @@ from core.permissions import Permission
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.security import create_session_token
+from core.sessions import open_session
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, RolePermission, Worker
 from services.admin_rights import set_worker_permission
@@ -89,6 +90,19 @@ def _cookie_after_the_bump(worker: Worker) -> dict:
     for anything the person does afterwards.
     """
     return {"Cookie": f"worker_code={create_session_token(worker, timedelta(minutes=30))}"}
+
+
+async def _proved_cookie_after_the_bump(db, worker: Worker) -> dict:
+    """The same sign-in, on a device a table's code proved today («СК-24»).
+
+    A person promoted with no password yet still holds the worker's cookie,
+    and its only credential is the plant floor: `get_current_user` asks the
+    device for the floor proof before anything else.
+    """
+    jti = await open_session(db, worker, None, timedelta(minutes=30), proved=True)
+    await db.flush()
+    token = create_session_token(worker, timedelta(minutes=30), session_id=jti)
+    return {"Cookie": f"worker_code={token}"}
 
 
 async def _change_role(client, actor_cookie, worker_id: int, role: str):
@@ -341,7 +355,7 @@ async def test_the_notice_is_read_once_and_acknowledged(client, db, make_worker,
     # Minted AFTER the bump, because the promotion killed every cookie older
     # than it — which is precisely why the notice has to wait in a column.
     await db.refresh(target)
-    target_cookie = _cookie_after_the_bump(target)
+    target_cookie = await _proved_cookie_after_the_bump(db, target)
 
     resp = await client.get("/api/v1/auth/role-notice", headers=target_cookie)
     assert resp.status_code == 200, resp.text
@@ -507,7 +521,9 @@ async def test_a_manager_without_telegram_is_refused_at_every_door(
     await db.refresh(target)
     assert target.tg_chat_id is None
 
-    signed_in = await client.get("/api/v1/foreman/workers", headers=_cookie_after_the_bump(target))
+    signed_in = await client.get(
+        "/api/v1/foreman/workers", headers=await _proved_cookie_after_the_bump(db, target)
+    )
     assert signed_in.status_code == 403, signed_in.text
     assert "Telegram" in signed_in.json()["detail"]
 

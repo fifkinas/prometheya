@@ -15,6 +15,18 @@ Either way the backend looks up **the tablet** in `ConnectionManager.tablet_to_w
 
 **There is no `/auth/register`.** A phone cannot create an account; see «No self-registration from a phone» below.
 
+### The table's one code — signed in AND seated («СК-23», P-10, decided on Fable 30.10.2026)
+
+A station draws **one** rotating code, bound to its table: `{action:'get_table_qr'}` on its `/ws` (the LAN gate and the kiosk-cookie gate of `get_qr`, unchanged) answers `{type:'new_table_qr', session_id, workplace_code, ttl: 60, refresh_ms: 30000}`. The table is the server's word, never the page's: the kiosk cookie's `tbl` («СК-28»), else the one `station:<code>` topic the socket subscribed to through the STATION gate; a `workplace_code` in the frame is only compared against it (`table_qr_error` «Ця станція прив'язана до іншого стола — оновіть сторінку», or «Станція не знає свого стола…» when neither names a table). The URL is the kiosk's: `/?session=<sid>`.
+
+- **Its life.** `TABLE_QR_TTL` 60 s unscanned, redrawn every `TABLE_QR_REFRESH_MS` 30 s (invariant 25: the redraw stays below the TTL); the 60 s is checked against `issued_at` as well as the Redis TTL. Once a phone has it open, the claim window `QR_CLAIM_TTL` (600 s) takes over as for any code, and a claimed table code leaves its tablet's index so the 30-second redraw cannot evict it (cap 5).
+- **The first claim redraws the screen.** The first `/auth/check` that claims it sends `{type:'qr_claimed', session_id}` to the station, which draws the next code at once — the person behind in the queue is never shown a code a phone already has open.
+- **One device owns it.** `QrSessionStore.take(sid, owner)` — `SET NX` on `qr:o:{sid}`: the device (`worker_sessions.jti`) that takes it first owns it; any other device hears 409 «Код уже використано — відскануйте новий код з екрана». A screen not on its socket now, or a dead code, is 409 «Екран стола не відповідає або код застарів — відскануйте новий код з екрана».
+- **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_occupant_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього стола».
+- **Without one** `POST /auth/login {session_id, contact_info}` sets the cookie AND seats in one transaction (`bind_worker` commits both); a seat it cannot make (occupied, «present today», a table's own rule) leaves the login whole and says why in `seat`.
+- **Only a seat that landed spends the code** — `send_auth_success(…, seated_at=<table>)`, whose frame says `seated: true, workplace_code`; the station shows «Вхід виконано — {ім'я} за столом». The wall kiosk's `get_qr` is unchanged.
+- **The second key, «present today»** (`services/presence.present_today`, D3) stands in front of every seat by phone: a door event in the last 16 h that is not an exit, or the station day's hand mark (`is_present`), or a feed that is down (Hik keys unset — the plant today — or no door event from anybody in two hours) → open, with `presence: "door" | "mark" | "feed_down"` on the answer. Otherwise `seat.result: "refused"`, «Вас сьогодні не відмічено на заводі — пройдіть через прохідну або попросіть бригадира відмітити явку». It is what stops a photo of the screen sent home within its minute; the station learns nothing of a refused phone. `docs/stations.md` has the station's side; `services/table_login.py` is the shared path.
+
 Label printing itself also goes over the same socket (`{action:'print'}`), not over HTTP.
 
 ### The station page is a kiosk too («СК-9a», 24.10.2026)
@@ -54,7 +66,7 @@ There used to be three, and the person had to know which was theirs before they 
 - **a manager with no password yet is no longer told so.** This branch used to answer «Пароля ще немає» out loud, which is the same one bit `process_id_step` refuses to hand out at the other door, arriving by this one — a ticket is minted from a phone number, and a manager's phone number is in every workers export. The dialog goes to the `pin` stage either way now, and the account is charged for nothing (M2-19-2, «Four kinds of payroll number» below);
 - **a spent, expired or never-issued ticket** falls through to the ordinary «Введіть ваш табельний номер».
 
-A worker's ticket is issued **only** when the identify call carries a live QR session *and* arrives from the factory LAN. Redeeming one binds a chat and greets it by name, payroll number and post; handed out on a phone number alone that is a lookup service for anybody holding somebody else's number. At a tablet it is the person themselves, proving it the way every worker proves it here. `test_the_same_worker_from_the_internet_gets_nothing` pins it.
+A worker's ticket is issued **only** when the identify call carries a live QR session *and* the person is «present today» (`presence.present_today`). Until «СК-24» the second half was the factory LAN; the phones are off it now, the code is the floor's proof, and a photo of a screen sent home within its minute must not be enough to bind a chat to somebody's account — so the bot link asks the same second key the seat does. Redeeming one binds a chat and greets it by name, payroll number and post; handed out on a phone number alone that is a lookup service for anybody holding somebody else's number. `test_the_same_worker_from_the_internet_gets_nothing` pins the no-code half.
 
 `normalise_contact` runs on **both** doors (`identify_contact` and `process_login`): half the plant writes 067… where the column holds +38067…, and a contact that identifies as an account must be the contact `/auth/login` then finds. The lookup then matches every shape the column may hold (`contact_variants`: `+380…`, `380…`, `0…`), because the rows are not normalised either — registration has written down whatever the foreman typed since the plant opened, and a normalised query alone would answer 404 to a person whose own number is in the database.
 
@@ -66,10 +78,13 @@ A worker's ticket is issued **only** when the identify call carries a live QR se
 
 `POST /login` **requires a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in Redis (`QrSessionStore`, `services/ws_manager.py`), keyed by the **tablet**, never by the socket:
 
-- created by `{action:'get_qr'}` with `secrets.token_urlsafe(12)`, TTL `QR_SESSION_TTL` (300 s);
+- created by `{action:'get_qr'}` with `secrets.token_urlsafe(12)`, TTL `QR_SESSION_TTL` (300 s) — or by `{action:'get_table_qr'}`, bound to the table, TTL `TABLE_QR_TTL` (60 s; «The table's one code» above);
 - **claimed** on *every* `GET /auth/check?session_id=…`, which pushes the deadline out to `QR_CLAIM_TTL` (600 s) — a sliding window, so being interrupted on the shop floor does not cost a walk back to the tablet;
-- **consumed** by `send_auth_success` — one login per QR, no replay;
+- a table code is also **taken** by exactly one device (`take`, `SET NX` on `qr:o:{sid}`);
+- **consumed** by `send_auth_success` — one login per QR, no replay; a table code only once its seat landed;
 - capped at `MAX_SESSIONS_PER_TABLET` (5) per tablet, and **not** destroyed when the socket drops.
+
+**The code is the presence proof («СК-24»).** A code is minted only to a kiosk on the LAN with a kiosk cookie, and it is spent (or, for a table code, taken) at a screen that is on its socket now — so it is the proof that the phone saw a screen in the hall. It is written on the device: `worker_sessions.proved_at` + `proved_station_code` (migration `f6a2c9e4b718`), stamped by `/auth/login` (`open_session(proved=True)`), by `/auth/check` with a code (`prove_device`), by the bind with a code, and at birth for a PIN or badge session at a kiosk (`station_pin.open_station_session`). The routes that ACT on the floor ask for it (`require_floor_proof`, «The factory-LAN policy» below).
 
 The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes (invariant 25).
 
@@ -386,20 +401,47 @@ Split DNS («М-10») takes the floor off the hairpin; after it the rate can com
 ## The factory-LAN policy (netpolicy)
 
 `core/netpolicy.py`. With svarog.net.ua on the internet, WHO may connect from
-WHERE splits by credential strength: management (password + Telegram 2FA)
-works from anywhere; a worker's whole identity is a QR scan, so worker
-sessions are honoured only from `FACTORY_LAN_CIDRS` (default loopback +
-`192.168.0.0/24`). Enforced in three places, all through
-`connection_on_factory_lan()`:
+WHERE splits by what the caller is. **Since «СК-24» (P-10/P-11, the owner on
+«В-63»: «мы хотим чтобы люди не были в нашей сети вообще») worker phones are
+off the plant's network by design**, so the network stopped being the
+worker's proof:
 
-- `get_current_user` — an authenticated non-management user off-LAN gets 403
-  «Доступ можливий лише з мережі підприємства»;
-- `/auth/login` — checked **before** the QR session, so an internet client
-  learns nothing about QR validity: 403 «Вхід працівників можливий лише з
-  території заводу»;
-- `/ws` — an anonymous off-LAN socket is refused at the handshake; a
-  management cookie may still subscribe to the dashboard from home, but
-  `get_qr`/`print` stay LAN-only.
+- **the kiosk side stays LAN-only, exactly as it was** — `station_gate`,
+  `/auth/station-login`, `/auth/station-badge`, `/auth/kiosk-unlock`, the
+  `/ws` kiosk actions (`get_qr`, `get_table_qr`, `print`, `subscribe`), the
+  print agent and `instructions.py`'s kiosk read; the kiosks are wired to the
+  LAN, and a code minted there is what proves a phone stood at one;
+- **a worker's cookie reads its own cabinet from anywhere** for its 12 h:
+  `get_current_user` no longer refuses worker roles off the LAN, and
+  `/auth/login` and `/auth/check` lost `require_factory_lan`. A worker reading
+  his own pay and output from home is a feature, not a leak;
+- **what ACTS on the floor asks a fresh table code instead** —
+  `core.security.require_floor_proof`: the device's `proved_at` within the
+  current station day (from 06:00 Kyiv, `STATION_DAY_STARTS_HOUR` =
+  `SHIFT_STARTS_HOUR`), refusal 403 «Спочатку відскануйте код зі столу — так
+  завод бачить, що ви тут». Asked by the BIND gate (every route behind it), the
+  self-mark `PUT /auth/profile/attendance`, and every `POST /print/*` that puts
+  ink on a roll (`/mobile`, `/badge/{id}`, `/battery`, `/trainee`,
+  `/battery-spec`, `/box`; the preview stays a read). Asked of everybody whose
+  bundle does not sign in with a password + Telegram, and of a promoted person
+  with no password yet; management works from anywhere as before;
+- **a seat by phone also asks «present today»** (D3, «The table's one code»
+  above).
+
+**A stolen cookie off the plant, after this:** reads that one person's own
+profile, pay and output for ≤ 12 h; cannot seat, release, reprint, print or
+self-mark unless its owner already proved that device at a table that day —
+then only that day; the device list shows «вхід не з заводу» for it, and
+`/auth/sessions` (the person or the foreman) ends it.
+
+**Rate keys follow the device, not the address** — the hall's Wi-Fi is one
+address for everybody: `production_bind` counts per code (`qr:<session_id>`
+from the body) or per device (`sid:<jti>`, `core.security.cookie_session_subject`),
+with `production_bind_ip` (600/600 s) under it; `my_attendance` per device;
+`auth_check` and `auth_login` per code as before.
+
+The client address comes from `client_ip()` (see Rate limiting below), so a
+forged `X-Forwarded-For` from an untrusted peer cannot fake a LAN address.
 
 The client address comes from `client_ip()` (see Rate limiting below), so a
 forged `X-Forwarded-For` from an untrusted peer cannot fake a LAN address.
@@ -410,7 +452,7 @@ asks for:
 | Gate | Asks | Routes |
 |---|---|---|
 | STATION (`station_gate`) | factory LAN, then a kiosk cookie that still authorises | every `/station/{code}…` route, the station's reads |
-| BIND (`bind_gate`) | factory LAN, then a signed-in worker | the phone's `/workplace/{code}`, `/bind`, `/release`, the `my-table` family |
+| BIND (`bind_gate`) | a signed-in worker on a device proved at a table today (`require_floor_proof`, «СК-24»; the factory LAN until then) | the phone's `/workplace/{code}`, `/release`, the `my-table` family, `/auth/profile/tables`. `/bind` itself takes `get_current_user` and asks the proof unless the body carries the table's code, which IS the proof |
 | LAN only (`station_lan_gate`, «О-4c») | factory LAN, **no credential**; 60 in ten minutes per address on top of the per-page `pc_beat` class, and a page's line is rewritten only from the address that wrote it. A page id is 128 random bits, seen only on «Пристрої» by those who hold the right to move pages anyway — so an id read there adds no power, which is why the line is bound to its address rather than to a secret on the page (first-writer-wins squatting is an accepted residual risk, Fable 24.10.2026) | `POST /station/pc-beat` alone |
 
 **Why the last row is safe without a cookie.** It is the beat of a PC page that
@@ -433,7 +475,10 @@ address writes nothing, takes no move and answers `{}`
 back to the bare `/station` — and an id with no line proceed.
 
 **The NAT hairpin does not preserve the source address on the plant's router**
-— this doc and the module both used to claim it did. Measured 19.08.2026 from
+— this doc and the module both used to claim it did. Since «СК-24» it no
+longer matters for phones (they use the public name on 4G and the floor proof
+is the code); it still matters for the kiosks, which is why the paragraph
+stays. Measured 19.08.2026 from
 192.168.0.208, same route, same minute: via `http://192.168.0.109` the backend
 saw the LAN address (401 «QR-код недійсний»), via `https://svarog.net.ua` it
 saw the router's WAN address (403 «лише з території заводу»). A phone standing

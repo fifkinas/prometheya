@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import select
 
 import services.production_service as production
+from core.security import FLOOR_PROOF_REFUSAL
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, LabelRun, StageEvent, Workplace
 from database.models import WorkplaceBinding as Binding
@@ -33,10 +34,6 @@ UNITS = f"{API}/my-table/units"
 BATTERIES = f"{API}/my-table/batteries"
 PRINTER_LABEL = "Принтер столу «Складання 1»"
 WAN = {"X-Forwarded-For": "203.0.113.7"}
-BIND_OFF_LAN = (
-    "Заводська мережа не бачить цей телефон. "
-    "Підключіться до заводського Wi-Fi і відскануйте код ще раз."
-)
 
 
 @pytest.fixture(autouse=True)
@@ -122,7 +119,7 @@ async def runs_at(db, workplace) -> list[LabelRun]:
 
 
 async def test_the_bound_assembler_prints_and_is_the_one_credited(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     worker = await make_worker("worker", specialization="assembler")
     table = await make_workplace(db)
@@ -130,7 +127,7 @@ async def test_the_bound_assembler_prints_and_is_the_one_credited(
     await bind(db, worker, table)
 
     resp = await client.post(
-        UNITS, json={"battery_id": battery.id, "quantity": 2}, headers=auth_cookie(worker)
+        UNITS, json={"battery_id": battery.id, "quantity": 2}, headers=await device_cookie(worker)
     )
 
     assert resp.status_code == 200, resp.text
@@ -151,7 +148,7 @@ async def test_the_bound_assembler_prints_and_is_the_one_credited(
 
 
 async def test_a_table_that_does_not_assemble_refuses_and_says_which_table(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     welder = await make_worker("worker", specialization="welder")
     table = await make_workplace(db, "welding")
@@ -159,7 +156,7 @@ async def test_a_table_that_does_not_assemble_refuses_and_says_which_table(
     await bind(db, welder, table)
 
     resp = await client.post(
-        UNITS, json={"battery_id": battery.id, "quantity": 1}, headers=auth_cookie(welder)
+        UNITS, json={"battery_id": battery.id, "quantity": 1}, headers=await device_cookie(welder)
     )
 
     assert resp.status_code == 409
@@ -168,13 +165,13 @@ async def test_a_table_that_does_not_assemble_refuses_and_says_which_table(
 
 
 async def test_a_person_at_no_table_is_sent_to_scan_one(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     worker = await make_worker("worker", specialization="assembler")
     battery = await make_battery(db)
 
     resp = await client.post(
-        UNITS, json={"battery_id": battery.id, "quantity": 1}, headers=auth_cookie(worker)
+        UNITS, json={"battery_id": battery.id, "quantity": 1}, headers=await device_cookie(worker)
     )
 
     assert resp.status_code == 409
@@ -183,7 +180,7 @@ async def test_a_person_at_no_table_is_sent_to_scan_one(
 
 
 async def test_a_shift_lead_without_a_binding_is_refused_like_anybody_else(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     """The binding is the authorisation, and MANAGE_PRODUCTION is not a substitute.
 
@@ -196,7 +193,7 @@ async def test_a_shift_lead_without_a_binding_is_refused_like_anybody_else(
     battery = await make_battery(db)
 
     resp = await client.post(
-        UNITS, json={"battery_id": battery.id, "quantity": 1}, headers=auth_cookie(lead)
+        UNITS, json={"battery_id": battery.id, "quantity": 1}, headers=await device_cookie(lead)
     )
 
     assert resp.status_code == 409
@@ -204,8 +201,8 @@ async def test_a_shift_lead_without_a_binding_is_refused_like_anybody_else(
     assert printer == []
 
 
-async def test_the_phone_prints_only_from_the_factory_network(
-    client, db, make_worker, auth_cookie, printer
+async def test_the_phone_prints_only_after_a_fresh_table_code(
+    client, db, make_worker, unproved_cookie, printer
 ):
     worker = await make_worker("worker", specialization="assembler")
     table = await make_workplace(db)
@@ -215,11 +212,11 @@ async def test_the_phone_prints_only_from_the_factory_network(
     resp = await client.post(
         UNITS,
         json={"battery_id": battery.id, "quantity": 1},
-        headers={**auth_cookie(worker), **WAN},
+        headers={**await unproved_cookie(worker), **WAN},
     )
 
     assert resp.status_code == 403
-    assert resp.json()["detail"] == BIND_OFF_LAN
+    assert resp.json()["detail"] == FLOOR_PROOF_REFUSAL
     assert printer == []
 
 
@@ -236,7 +233,7 @@ async def test_without_a_session_there_is_no_table_at_all(client, printer):
 
 
 async def test_a_person_reprints_the_label_of_a_pack_they_made(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     worker = await make_worker("worker", specialization="assembler")
     table = await make_workplace(db)
@@ -245,7 +242,7 @@ async def test_a_person_reprints_the_label_of_a_pack_they_made(
     minted = await production.create_units(db, table.code, battery.id, 1, actor=worker)
     serial = minted["units"][0]["serial"]
 
-    resp = await client.post(f"{UNITS}/{serial}/reprint", headers=auth_cookie(worker))
+    resp = await client.post(f"{UNITS}/{serial}/reprint", headers=await device_cookie(worker))
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"]["serial"] == serial
@@ -268,7 +265,7 @@ async def test_a_person_reprints_the_label_of_a_pack_they_made(
 
 
 async def test_somebody_elses_pack_is_not_this_persons_to_reprint(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     maker = await make_worker("worker", specialization="assembler")
     other = await make_worker("worker", specialization="assembler")
@@ -281,7 +278,7 @@ async def test_somebody_elses_pack_is_not_this_persons_to_reprint(
     printer.clear()
     await bind(db, other, my_table)
 
-    resp = await client.post(f"{UNITS}/{serial}/reprint", headers=auth_cookie(other))
+    resp = await client.post(f"{UNITS}/{serial}/reprint", headers=await device_cookie(other))
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == production.NOT_YOUR_UNIT
@@ -289,7 +286,7 @@ async def test_somebody_elses_pack_is_not_this_persons_to_reprint(
 
 
 async def test_a_serial_that_exists_nowhere_keeps_the_stations_own_sentence(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     """One number, one sentence: «не знайдено» is `reprint_unit`'s to say.
 
@@ -300,7 +297,7 @@ async def test_a_serial_that_exists_nowhere_keeps_the_stations_own_sentence(
     table = await make_workplace(db)
     await bind(db, worker, table)
 
-    resp = await client.post(f"{UNITS}/0000000018/reprint", headers=auth_cookie(worker))
+    resp = await client.post(f"{UNITS}/0000000018/reprint", headers=await device_cookie(worker))
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == production.UNKNOWN_SERIAL.format(serial="0000000018")
@@ -313,7 +310,7 @@ async def test_a_serial_that_exists_nowhere_keeps_the_stations_own_sentence(
 
 
 async def test_a_run_that_stopped_half_way_is_finished_by_its_own_author(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     worker = await make_worker("worker", specialization="assembler")
     table = await make_workplace(db)
@@ -333,7 +330,7 @@ async def test_a_run_that_stopped_half_way_is_finished_by_its_own_author(
     printer.clear()
 
     resp = await client.post(
-        f"{API}/my-table/runs/{minted['run_id']}/finish", headers=auth_cookie(worker)
+        f"{API}/my-table/runs/{minted['run_id']}/finish", headers=await device_cookie(worker)
     )
 
     assert resp.status_code == 200, resp.text
@@ -357,7 +354,7 @@ async def test_a_run_that_stopped_half_way_is_finished_by_its_own_author(
 
 
 async def test_another_persons_run_is_not_there_to_finish(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     maker = await make_worker("worker", specialization="assembler")
     other = await make_worker("worker", specialization="assembler")
@@ -372,7 +369,9 @@ async def test_another_persons_run_is_not_there_to_finish(
     await bind(db, other, other_table)
     printer.clear()
 
-    resp = await client.post(f"{API}/my-table/runs/{row.id}/finish", headers=auth_cookie(other))
+    resp = await client.post(
+        f"{API}/my-table/runs/{row.id}/finish", headers=await device_cookie(other)
+    )
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == production.NO_SUCH_RUN
@@ -384,23 +383,23 @@ async def test_another_persons_run_is_not_there_to_finish(
 # --------------------------------------------------------------------------
 
 
-async def test_the_phone_and_the_wall_offer_one_catalogue(client, db, make_worker, auth_cookie):
+async def test_the_phone_and_the_wall_offer_one_catalogue(client, db, make_worker, device_cookie):
     worker = await make_worker("worker", specialization="assembler")
     table = await make_workplace(db)
     await make_battery(db)
     await bind(db, worker, table)
 
-    resp = await client.get(BATTERIES, headers=auth_cookie(worker))
+    resp = await client.get(BATTERIES, headers=await device_cookie(worker))
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"] == await production.station_batteries(db)
 
 
-async def test_the_picker_needs_a_table_too(client, db, make_worker, auth_cookie):
+async def test_the_picker_needs_a_table_too(client, db, make_worker, device_cookie):
     worker = await make_worker("worker", specialization="assembler")
     await make_battery(db)
 
-    resp = await client.get(BATTERIES, headers=auth_cookie(worker))
+    resp = await client.get(BATTERIES, headers=await device_cookie(worker))
 
     assert resp.status_code == 409
     assert resp.json()["detail"] == production.NOT_BOUND
@@ -412,7 +411,7 @@ async def test_the_picker_needs_a_table_too(client, db, make_worker, auth_cookie
 
 
 async def test_the_phone_reads_back_which_of_its_labels_became_packs(
-    client, db, make_worker, auth_cookie, printer
+    client, db, make_worker, device_cookie, printer
 ):
     """«П-1» D7 on the phone: the same read, behind the binding's own gate.
 
@@ -430,7 +429,7 @@ async def test_the_phone_reads_back_which_of_its_labels_became_packs(
     await production.record_scan(db, pack, table.code)
 
     resp = await client.get(
-        UNITS, params={"serials": f"{pack},{blank}"}, headers=auth_cookie(worker)
+        UNITS, params={"serials": f"{pack},{blank}"}, headers=await device_cookie(worker)
     )
 
     assert resp.status_code == 200, resp.text
@@ -441,21 +440,21 @@ async def test_the_phone_reads_back_which_of_its_labels_became_packs(
     assert rows[1]["assembled_at"] is None
 
 
-async def test_the_run_is_read_back_only_from_the_factory_network(
-    client, db, make_worker, auth_cookie
+async def test_the_run_is_read_back_only_after_a_fresh_table_code(
+    client, db, make_worker, unproved_cookie
 ):
     """The read stands behind the print path's own gate, not a weaker one.
 
     A serial names the article somebody is building and the minute they built
-    it; the phone that asks is a phone inside the plant, signed in.
+    it; the phone that asks is a phone a table's code proved today, signed in.
     """
     worker = await make_worker("worker", specialization="assembler")
 
     off_lan = await client.get(
-        UNITS, params={"serials": "0000000018"}, headers={**auth_cookie(worker), **WAN}
+        UNITS, params={"serials": "0000000018"}, headers={**await unproved_cookie(worker), **WAN}
     )
     signed_out = await client.get(UNITS, params={"serials": "0000000018"})
 
     assert off_lan.status_code == 403
-    assert off_lan.json()["detail"] == BIND_OFF_LAN
+    assert off_lan.json()["detail"] == FLOOR_PROOF_REFUSAL
     assert signed_out.status_code == 401

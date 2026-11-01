@@ -36,7 +36,10 @@ from sqlalchemy import ColumnElement, CursorResult, and_, delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.geo_signal import Geo, place_line
+from core.netpolicy import ip_on_factory_lan
 from core.ratelimit import client_ip
+from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv
 from database.models import Worker, WorkerSession
 
 # How stale `last_seen_at` is allowed to get before a request pays for a write.
@@ -51,6 +54,10 @@ SEEN_THROTTLE = timedelta(minutes=5)
 # one line that matters. The oldest live rows are ended to make room, with the
 # reason saying so.
 MAX_LIVE_SESSIONS = 20
+
+# The hour the station day starts («СК-24»): a proof from before it is
+# yesterday's. The same number as `production_service.SHIFT_STARTS_HOUR`.
+STATION_DAY_STARTS_HOUR = 6
 
 
 def _now() -> datetime:
@@ -136,7 +143,14 @@ def device_label_from(user_agent: str | None) -> str:
 
 
 async def open_session(
-    db: AsyncSession, worker: Worker, request: Request | None, lifetime: timedelta
+    db: AsyncSession,
+    worker: Worker,
+    request: Request | None,
+    lifetime: timedelta,
+    *,
+    proved: bool = False,
+    proved_station_code: str | None = None,
+    geo: Geo | None = None,
 ) -> str:
     """Record a device and return the `sid` its cookie will carry.
 
@@ -144,6 +158,9 @@ async def open_session(
     has to carry the id of a row that already exists -- a cookie naming a
     session that was never written is a cookie `get_current_user` refuses, and
     the person would be handed a login that does not work.
+
+    `proved` («СК-24»): the login spent a fresh code at a live screen, so the
+    device is proved at the plant from this moment (`mark_proved`).
     """
     user_agent = request.headers.get("user-agent") if request is not None else None
     address = client_ip(request) if request is not None else None
@@ -157,10 +174,91 @@ async def open_session(
         ip_address=(address or "")[:45] or None,
         expires_at=_now() + lifetime,
     )
+    if proved:
+        mark_proved(session, proved_station_code)
+    if geo is not None:
+        record_geo(session, geo)
     db.add(session)
     await db.flush()
     await _trim_to_cap(db, worker.id, keep_jti=session.jti)
     return session.jti
+
+
+def mark_proved(
+    session: WorkerSession, station_code: str | None, at: datetime | None = None
+) -> None:
+    """A fresh code from a screen proved this device at the plant («СК-24»).
+
+    `station_code` is the table whose screen showed the code, or None for the
+    wall kiosk. No flush -- the caller's write and this one land together.
+    """
+    session.proved_at = at or _now()
+    session.proved_station_code = station_code
+
+
+def record_geo(session: WorkerSession, geo: Geo) -> None:
+    """The position the phone reported with its claim («СК-25»): the latest wins."""
+    session.geo_state = geo.state
+    session.geo_lat = geo.lat
+    session.geo_lon = geo.lon
+    session.geo_accuracy_m = geo.accuracy_m
+
+
+async def prove_device(
+    db: AsyncSession,
+    jti: str | None,
+    station_code: str | None,
+    geo: Geo | None = None,
+) -> None:
+    """Stamp an existing device row proved now, with the position it sent («СК-24», «СК-25»).
+
+    The UPDATE twin of `mark_proved` + `record_geo` for a device that already
+    exists -- a live cookie scanning a table's code. No flush, no commit: it
+    lands with the caller's write. A cookie that names no row changes nothing.
+    """
+    if not jti:
+        return
+    values: dict[str, object] = {"proved_at": _now(), "proved_station_code": station_code}
+    if geo is not None:
+        values.update(
+            geo_state=geo.state, geo_lat=geo.lat, geo_lon=geo.lon, geo_accuracy_m=geo.accuracy_m
+        )
+    await db.execute(
+        update(WorkerSession)
+        .where(WorkerSession.jti == jti)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def device_proved_today(db: AsyncSession, jti: str | None) -> bool:
+    """Whether this device's row carries a proof from the current station day."""
+    if not jti:
+        return False
+    stamp = (
+        await db.execute(select(WorkerSession.proved_at).where(WorkerSession.jti == jti))
+    ).scalar_one_or_none()
+    return proved_today(stamp)
+
+
+def station_day_start(at: datetime | None = None) -> datetime:
+    """The start of the station day `at` falls in: 06:00 Kyiv, the floor's own boundary.
+
+    `production_service.SHIFT_STARTS_HOUR` is the plant's one number for it;
+    spelled here as `STATION_DAY_STARTS_HOUR` because `core` does not import
+    `services`, and `tests/test_floor_proof.py` holds the two equal.
+    """
+    moment = to_kyiv(at) if at is not None else now_kyiv()
+    start = start_of_day_kyiv(moment.date()) + timedelta(hours=STATION_DAY_STARTS_HOUR)
+    return start if moment >= start else start - timedelta(days=1)
+
+
+def proved_today(proved_at: datetime | None, at: datetime | None = None) -> bool:
+    """Whether a session's proof belongs to the current station day."""
+    stamp = _aware(proved_at)
+    if stamp is None:
+        return False
+    return stamp >= station_day_start(at)
 
 
 def session_id_for_cookie(token: str) -> str:
@@ -345,6 +443,16 @@ async def list_for_worker(
             "ended_at": row.revoked_at.isoformat() if row.revoked_at else None,
             "ended_reason": row.revoked_reason
             or (None if is_live or row.revoked_at else "Час дії вичерпано"),
+            # «СК-24», «СК-25»: when a table's code last proved the device,
+            # at which table, whether the address it signed in from is the
+            # plant's network, and what the position says:
+            # «вхід не з заводу (≈ 3,2 км)», «геопозиція: відмовлено», or nothing.
+            "proved_at": row.proved_at.isoformat() if row.proved_at else None,
+            "proved_station_code": row.proved_station_code,
+            "off_plant_network": bool(row.ip_address)
+            and not ip_on_factory_lan(row.ip_address or ""),
+            "geo_state": row.geo_state,
+            "place_line": place_line(row.geo_state, row.geo_lat, row.geo_lon, row.geo_accuracy_m),
         }
 
     listed = [as_dict(row) for row in rows]

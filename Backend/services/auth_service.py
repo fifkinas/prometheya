@@ -538,8 +538,15 @@ async def get_today_prints(db: AsyncSession, worker_id: int) -> dict:
 
 
 async def process_login(
-    contact_info: str, db: AsyncSession, session_id: str | None = None
+    contact_info: str, db: AsyncSession, session_id: str | None = None, *, spend: bool = True
 ) -> Worker:
+    """The worker a QR login names, with the code spent at a live screen.
+
+    `spend=False` («СК-23»): a table's code. The caller spends it itself,
+    after the seat -- the code must stay this device's until the table is
+    taken, so that «Пересісти сюди» can re-send it within the claim window.
+    Every refusal below is unchanged; only the spend moves.
+    """
     worker = await _find_by_contact(contact_info, db)
 
     if not worker:
@@ -591,7 +598,7 @@ async def process_login(
             # The code is spent as a worker's is — one scan, one account, once —
             # and the tablet stays locked: the phone is about to ask for a
             # password, not hand over a print screen.
-            if not await manager.spend_without_unlock(session_id):
+            if spend and not await manager.spend_without_unlock(session_id):
                 raise HTTPException(status_code=409, detail=TABLET_GONE)
             # The keeper's stamp is single-use; flushed with the session row the
             # route writes next.
@@ -607,7 +614,7 @@ async def process_login(
             "Введіть номер телефону на сторінці входу — система запитає пароль.",
         )
 
-    if session_id:
+    if session_id and spend:
         today_prints = await get_today_prints(db, worker.id)
         # This used to catch any exception and hand the error text to the client in
         # detail -- leaking internal details outward.

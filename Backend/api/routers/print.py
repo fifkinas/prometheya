@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.ratelimit import RateLimit
-from core.security import Permission, RequirePermission
+from core.security import Permission, RequirePermission, require_floor_proof
 from database.config import get_db
 from database.models import Worker
 from services import printer_service, worker_badges
@@ -186,9 +186,15 @@ class LabelPreviewRequest(BaseModel):
 # building inside ten minutes to reach the limit.
 _print_rate = Depends(RateLimit("label_print", limit=200, window=600))
 _preview_rate = Depends(RateLimit("label_preview", limit=1200, window=600))
+# «СК-24»: a route that puts ink on a roll in the hall ACTS on the floor, so a
+# worker's device must be proved at a table today (`require_floor_proof`) --
+# with the phones off the LAN, a stolen cookie must not run a printer from
+# home. Management keeps printing from the office as before. The preview
+# prints nothing and stays a read.
+_on_the_floor = Depends(require_floor_proof)
 
 
-@router.post("/mobile", dependencies=[_print_rate])
+@router.post("/mobile", dependencies=[_print_rate, _on_the_floor])
 async def create_mobile_print_job(
     request: PrintRequest,
     # get_db returns an AsyncSession -- the Session annotation here was simply misleading.
@@ -199,7 +205,7 @@ async def create_mobile_print_job(
     return {"status": "success", "message": f"Відправлено на принтер для {target_name}!"}
 
 
-@router.post("/badge/{worker_id}", dependencies=[_print_rate])
+@router.post("/badge/{worker_id}", dependencies=[_print_rate, _on_the_floor])
 async def create_badge(
     worker_id: int,
     db: AsyncSession = Depends(get_db),
@@ -215,7 +221,7 @@ async def create_badge(
     return {"status": "success", "data": state}
 
 
-@router.post("/battery", dependencies=[_print_rate])
+@router.post("/battery", dependencies=[_print_rate, _on_the_floor])
 async def create_battery_print_job(
     request: BatteryPrintRequest,
     db: AsyncSession = Depends(get_db),
@@ -227,7 +233,7 @@ async def create_battery_print_job(
     return {"status": "success", "message": f"Черга батарей «{name}» запущена!"}
 
 
-@router.post("/trainee", dependencies=[_print_rate])
+@router.post("/trainee", dependencies=[_print_rate, _on_the_floor])
 async def create_trainee_print_job(
     request: TraineePrintRequest,
     db: AsyncSession = Depends(get_db),
@@ -255,7 +261,7 @@ async def list_printable_batteries(
     return {"status": "success", "data": data}
 
 
-@router.post("/battery-spec", dependencies=[_print_rate])
+@router.post("/battery-spec", dependencies=[_print_rate, _on_the_floor])
 async def create_battery_spec_print_job(
     request: SpecPrintRequest,
     db: AsyncSession = Depends(get_db),
@@ -265,7 +271,7 @@ async def create_battery_spec_print_job(
     return {"status": "success", "message": f"Черга наклейок «{name}» запущена!"}
 
 
-@router.post("/box", dependencies=[_print_rate])
+@router.post("/box", dependencies=[_print_rate, _on_the_floor])
 async def create_box_print_job(
     request: BoxPrintRequest,
     db: AsyncSession = Depends(get_db),

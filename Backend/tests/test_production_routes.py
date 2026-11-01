@@ -427,9 +427,14 @@ def test_the_rate_limits_are_the_contracts():
             ("production_scan", 600, 600),
             ("production_scan_addr", 3000, 600),
         },
-        ("POST", f"{API}/bind"): {("production_bind", 30, 600)},
+        # «СК-24»: counted per code or per device (the hall's Wi-Fi is one
+        # address for everybody), with an address ceiling under it.
+        ("POST", f"{API}/bind"): {("production_bind", 30, 600), ("production_bind_ip", 600, 600)},
         # The plan's router table puts the bind bucket on both phone writes.
-        ("POST", f"{API}/release"): {("production_bind", 30, 600)},
+        ("POST", f"{API}/release"): {
+            ("production_bind", 30, 600),
+            ("production_bind_ip", 600, 600),
+        },
         # One table's sticker: its own bucket, because every call renders a
         # 100 mm page at 300 dpi and writes an audit row («М-4»).
         ("GET", f"{API}/workplaces/{{workplace_id}}/qr.png"): {("workplace_qr", 60, 600)},

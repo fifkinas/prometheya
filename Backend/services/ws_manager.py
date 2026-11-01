@@ -26,6 +26,16 @@ QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 300))
 # how live their page still was.
 QR_CLAIM_TTL = int(os.getenv("QR_CLAIM_TTL", 600))
 
+# The table code («СК-23», P-10, decided on Fable 30.10.2026): the one code on a
+# station's screen, bound to its table, signs a phone in AND seats it. It lives
+# 60 s unscanned and the station redraws it every 30 s, so the oldest code on
+# screen still has half its life when the camera reads it — a real scan takes
+# 5–15 s from the camera to the opened link. Once a phone has it open, the
+# claim window below takes over, exactly as for the kiosk's code. Invariant 25
+# again: the redraw must stay below the TTL.
+TABLE_QR_TTL = int(os.getenv("TABLE_QR_TTL", 60))
+TABLE_QR_REFRESH_MS = 30_000
+
 # A cap on how many QR sessions one tablet may hold at once. Every `get_qr` used
 # to create a new record without clearing the previous one -- an open /ws let
 # anyone exhaust the server's memory with a simple loop of requests.
@@ -81,6 +91,13 @@ TOPIC_COALESCE_SECONDS = 2.0
 WS_MAX_TOPICS_PER_SOCKET = 4
 
 
+def _text(value: object) -> str | None:
+    """A Redis reply as text: the client may hand back bytes or str."""
+    if isinstance(value, bytes):
+        return value.decode()
+    return value if isinstance(value, str) else None
+
+
 @dataclass(slots=True)
 class QrSession:
     """
@@ -98,6 +115,16 @@ class QrSession:
     session_id: str
     tablet_id: str
     claimed: bool = False
+    # «СК-23»: the table whose screen drew the code, from the station's kiosk
+    # cookie — never from the client. None for the wall kiosk's `get_qr`.
+    workplace_code: str | None = None
+    # When it was drawn (wall-clock seconds), so a table code's 60 s holds
+    # even where Redis is not the one counting.
+    issued_at: float = 0.0
+
+    @property
+    def is_table_code(self) -> bool:
+        return self.workplace_code is not None
 
 
 class QrSessionStore:
@@ -116,10 +143,44 @@ class QrSessionStore:
 
     _SESSION_KEY = "qr:s:{sid}"
     _TABLET_KEY = "qr:t:{tid}"
+    # «СК-23»: which signed-in device took a table code. SET NX, so of two
+    # phones on one code exactly one is its owner — the first claim wins.
+    _OWNER_KEY = "qr:o:{sid}"
 
     def __init__(self) -> None:
         self._memory: dict[str, tuple[QrSession, float]] = {}
+        self._memory_owners: dict[str, str] = {}
         self._degraded = False
+        # Instance attribute so a test can age a code without waiting it out.
+        self._wall_clock = time.time
+
+    @staticmethod
+    def _encode(session: QrSession) -> str:
+        data: dict[str, object] = {"t": session.tablet_id, "c": session.claimed}
+        if session.workplace_code is not None:
+            data["w"] = session.workplace_code
+            data["at"] = session.issued_at
+        return json.dumps(data)
+
+    @staticmethod
+    def _decode(session_id: str, raw: str | bytes) -> QrSession:
+        data = json.loads(raw)
+        workplace = data.get("w")
+        return QrSession(
+            session_id=session_id,
+            tablet_id=data["t"],
+            claimed=bool(data.get("c")),
+            workplace_code=workplace if isinstance(workplace, str) else None,
+            issued_at=float(data.get("at") or 0.0),
+        )
+
+    def _stale(self, session: QrSession) -> bool:
+        """An unscanned table code past its 60 s, whatever the store's own TTL says."""
+        return (
+            session.is_table_code
+            and not session.claimed
+            and self._wall_clock() - session.issued_at > TABLE_QR_TTL
+        )
 
     # --- the in-process fallback ---
 
@@ -144,14 +205,20 @@ class QrSessionStore:
 
     # --- the real thing ---
 
-    async def assign(self, session_id: str, tablet_id: str) -> QrSession:
-        session = QrSession(session_id=session_id, tablet_id=tablet_id)
+    async def assign(
+        self, session_id: str, tablet_id: str, workplace_code: str | None = None
+    ) -> QrSession:
+        session = QrSession(
+            session_id=session_id,
+            tablet_id=tablet_id,
+            workplace_code=workplace_code,
+            issued_at=self._wall_clock() if workplace_code is not None else 0.0,
+        )
+        ttl = TABLE_QR_TTL if workplace_code is not None else QR_SESSION_TTL
         try:
             tablet_key = self._TABLET_KEY.format(tid=tablet_id)
             await redis_client.set(
-                self._SESSION_KEY.format(sid=session_id),
-                json.dumps({"t": tablet_id, "c": False}),
-                ex=QR_SESSION_TTL,
+                self._SESSION_KEY.format(sid=session_id), self._encode(session), ex=ttl
             )
             # The oldest codes of the SAME tablet are evicted on purpose: the
             # previous QR has left the screen, so keeping it alive serves nobody
@@ -175,7 +242,7 @@ class QrSessionStore:
                 : max(0, len(owned) - MAX_SESSIONS_PER_TABLET + 1)
             ]:
                 self._memory.pop(sid, None)
-            self._memory[session_id] = (session, time.monotonic() + QR_SESSION_TTL)
+            self._memory[session_id] = (session, time.monotonic() + ttl)
         return session
 
     async def get(self, session_id: str | None) -> QrSession | None:
@@ -185,28 +252,75 @@ class QrSessionStore:
             raw = await redis_client.get(self._SESSION_KEY.format(sid=session_id))
         except Exception as e:
             self._fall_back(e)
-            return self._memory_get(session_id)
+            found = self._memory_get(session_id)
+            return None if found is None or self._stale(found) else found
         if not raw:
             return None
-        data = json.loads(raw)
-        return QrSession(session_id=session_id, tablet_id=data["t"], claimed=bool(data.get("c")))
+        session = self._decode(session_id, raw)
+        return None if self._stale(session) else session
 
     async def claim(self, session_id: str) -> QrSession | None:
-        """The phone has the page open. Push the expiry out; do not spend the code."""
+        """The phone has the page open. Push the expiry out; do not spend the code.
+
+        A table code leaves its tablet's index here («СК-23»): the station
+        redraws every 30 s against a cap of five, so a code a phone is busy
+        with would otherwise be evicted two and a half minutes into somebody
+        typing a phone number. It still dies by its own TTL.
+        """
         session = await self.get(session_id)
         if not session:
             return None
         session.claimed = True
         try:
             await redis_client.set(
-                self._SESSION_KEY.format(sid=session_id),
-                json.dumps({"t": session.tablet_id, "c": True}),
-                ex=QR_CLAIM_TTL,
+                self._SESSION_KEY.format(sid=session_id), self._encode(session), ex=QR_CLAIM_TTL
             )
+            if session.is_table_code:
+                await redis_client.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session_id)
         except Exception as e:
             self._fall_back(e)
             self._memory[session_id] = (session, time.monotonic() + QR_CLAIM_TTL)
         return session
+
+    async def take(self, session_id: str, owner: str) -> tuple[QrSession | None, str, bool]:
+        """Make `owner` (a session's `sid`) the one device a table code belongs to («СК-23»).
+
+        `(session, "ok", first)` for the first claim and for every later one by
+        the same device — `first` True only the first time, so the caller knows
+        when to tell the screen to redraw; `(session, "used", False)` when
+        another device took it first; `(None, "gone", False)` when the code is
+        dead. A wall-kiosk code has no owner to take and answers "ok" — its
+        single use is `consume`, as before.
+        """
+        session = await self.claim(session_id)
+        if session is None:
+            return None, "gone", False
+        if not session.is_table_code:
+            return session, "ok", False
+        key = self._OWNER_KEY.format(sid=session_id)
+        try:
+            first = bool(await redis_client.set(key, owner, nx=True, ex=QR_CLAIM_TTL))
+            holder = owner if first else _text(await redis_client.get(key))
+            if not first and holder == owner:
+                await redis_client.expire(key, QR_CLAIM_TTL)
+        except Exception as e:
+            self._fall_back(e)
+            known = self._memory_owners.get(session_id)
+            first = known is None
+            if first:
+                self._memory_owners[session_id] = owner
+            holder = owner if first else known
+        if holder != owner:
+            return session, "used", False
+        return session, "ok", first
+
+    async def owner_of(self, session_id: str) -> str | None:
+        """The `sid` that took a table code, or None."""
+        try:
+            return _text(await redis_client.get(self._OWNER_KEY.format(sid=session_id)))
+        except Exception as e:
+            self._fall_back(e)
+            return self._memory_owners.get(session_id)
 
     async def consume(self, session_id: str) -> QrSession | None:
         """Spend the code. The same QR must never unlock a tablet twice."""
@@ -216,17 +330,18 @@ class QrSessionStore:
             self._fall_back(e)
             session = self._memory_get(session_id)
             self._memory.pop(session_id, None)
-            return session
+            self._memory_owners.pop(session_id, None)
+            return None if session is None or self._stale(session) else session
         if not raw:
             return None
-        data = json.loads(raw)
-        session = QrSession(session_id=session_id, tablet_id=data["t"], claimed=bool(data.get("c")))
+        session = self._decode(session_id, raw)
         try:
             await redis_client.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session_id)
+            await redis_client.delete(self._OWNER_KEY.format(sid=session_id))
         except Exception as e:
             # The code is already spent; a leftover index entry expires by TTL.
             self._fall_back(e)
-        return session
+        return None if self._stale(session) else session
 
 
 class PrintGrant:
@@ -394,9 +509,37 @@ class ConnectionManager:
 
     # --- QR sessions ---
 
-    async def assign_session(self, session_id: str, websocket: WebSocket) -> QrSession:
+    async def assign_session(
+        self, session_id: str, websocket: WebSocket, workplace_code: str | None = None
+    ) -> QrSession:
         tablet_id = self.ws_to_tablet.get(websocket) or f"anon-{secrets.token_hex(6)}"
-        return await self.sessions.assign(session_id, tablet_id)
+        return await self.sessions.assign(session_id, tablet_id, workplace_code)
+
+    async def take_session(self, session_id: str, owner: str) -> tuple[QrSession | None, str]:
+        """Take a table code for one device («СК-23»): "ok", "used" or "gone".
+
+        Claims it first, so the screen hears `qr_claimed` if nobody had.
+        """
+        await self.claim_session(session_id)
+        session, state, _first = await self.sessions.take(session_id, owner)
+        return session, state
+
+    def screen_is_live(self, session: QrSession) -> bool:
+        """Whether the screen that drew this code is on its socket right now."""
+        return self.tablet_to_ws.get(session.tablet_id) is not None
+
+    async def tell_screen(self, session: QrSession, message: dict) -> bool:
+        """One frame to the screen that drew a code, if it is on its socket."""
+        websocket = self.tablet_to_ws.get(session.tablet_id)
+        if websocket is None:
+            return False
+        try:
+            await websocket.send_json(message)
+            return True
+        except Exception as e:
+            logger.error("[WS] Помилка відправки на екран %s: %s", session.tablet_id, e)
+            self.disconnect(websocket)
+            return False
 
     async def get_valid_session(self, session_id: str | None) -> QrSession | None:
         """A valid session is one that exists and has not expired. That is all.
@@ -408,8 +551,20 @@ class ConnectionManager:
         return await self.sessions.get(session_id)
 
     async def claim_session(self, session_id: str) -> bool:
-        """The phone has the page open — push the expiry out, do not spend the code."""
-        return await self.sessions.claim(session_id) is not None
+        """The phone has the page open — push the expiry out, do not spend the code.
+
+        «СК-23»: the first claim of a table's code tells the screen that drew
+        it (`qr_claimed`), and the screen draws the next one at once -- the
+        person behind in the queue is never shown a code a phone already has
+        open, so the second phone on one code is the photo, not the queue.
+        """
+        before = await self.sessions.get(session_id)
+        session = await self.sessions.claim(session_id)
+        if session is None:
+            return False
+        if session.is_table_code and before is not None and not before.claimed:
+            await self.tell_screen(session, {"type": "qr_claimed", "session_id": session_id})
+        return True
 
     async def consume_session(self, session_id: str) -> QrSession | None:
         """Takes the session away for good -- the same QR cannot be used to log in twice."""
@@ -506,6 +661,7 @@ class ConnectionManager:
         print_role: str | None = None,
         *,
         is_hidden: bool | None = False,
+        seated_at: str | None = None,
     ) -> bool:
         """
         Unlocks the tablet and burns the QR session.
@@ -521,6 +677,10 @@ class ConnectionManager:
         reads. A hidden worker's name is therefore never sent, to either: the
         screen says «Вхід виконано» without it. One rule for both screens is
         simpler than a rule that has to ask which screen it is.
+
+        «СК-23»: `seated_at` names the table a table code just seated the
+        person at; the frame then says `seated: true` and the table, so the
+        station shows «Вхід виконано — {ім'я} за столом» and redraws.
         """
         found = await self._spend_at_a_live_tablet(session_id)
         if found is None:
@@ -551,6 +711,8 @@ class ConnectionManager:
                     # undecided trainee, and a guessed series is a wasted
                     # sticker.
                     "print_role": print_role,
+                    "seated": seated_at is not None,
+                    "workplace_code": seated_at,
                 }
             )
             return True

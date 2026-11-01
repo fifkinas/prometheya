@@ -650,3 +650,97 @@ async def door_summary(db: AsyncSession) -> dict[str, Any]:
         "poll": poll,
         "line": f"подій сьогодні: {int(total)} · не розібрано: {int(unread)} · вебхук: {webhook}",
     }
+
+
+# ===========================================================================
+# «Present today» -- the second gate on a phone's seat («СК-23», D3)
+# ===========================================================================
+
+# How far back a door entry still means «in the building»: 16 h and not the
+# calendar day, so a night shift's 21:50 entry carries past the 06:00 turn.
+ENTRY_HOLDS_FOR = timedelta(hours=16)
+# A feed with no event from anybody for this long is down, not quiet.
+FEED_SILENT_AFTER = timedelta(hours=2)
+
+BY_DOOR = "door"
+BY_MARK = "mark"
+BY_FEED_DOWN = "feed_down"
+
+NOT_PRESENT_REFUSAL = (
+    "Вас сьогодні не відмічено на заводі — пройдіть через прохідну "
+    "або попросіть бригадира відмітити явку"
+)
+
+
+@dataclass(frozen=True)
+class Presence:
+    """Whether a person counts as at the plant now, and which evidence said so."""
+
+    ok: bool
+    by: str | None = None
+
+
+async def present_today(db: AsyncSession, worker: Worker, at: datetime | None = None) -> Presence:
+    """Whether `worker` is at the plant today, for a phone's seat (P-11, D3).
+
+    The fresh code proves a phone saw a table's screen within its minute; it
+    cannot tell the person standing there from somebody at home sent a photo
+    of it. This is the second key, in order:
+
+      (a) the door: the person's last parsed event in the last 16 h is not an
+          exit. «unknown» counts as in -- the terminal does not always say
+          which way («ХК-6», D3), and an entry it could not classify is still a
+          passage through the turnstile today;
+      (b) the hand mark: a row of the station day (or the calendar day) with
+          `is_present` -- the foreman's book or the person's own self-mark;
+      (c) the feed is down -- the Hik keys are unset, or nobody at all has
+          passed the door in two hours while they are set: the gate is OPEN,
+          and the answer says so (`feed_down`), because a dead feed must
+          never lock the whole hall out of its tables.
+    """
+    from core.sessions import station_day_start
+    from services import hik_settings
+
+    moment = as_aware(at) if at is not None else now_kyiv()
+    last_direction = (
+        await db.execute(
+            select(DoorEvent.direction)
+            .where(
+                DoorEvent.worker_id == worker.id,
+                DoorEvent.occurred_at >= moment - ENTRY_HOLDS_FOR,
+                DoorEvent.occurred_at <= moment,
+                DoorEvent.parsed.is_(True),
+            )
+            .order_by(DoorEvent.occurred_at.desc(), DoorEvent.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if last_direction is not None and last_direction != "out":
+        return Presence(True, BY_DOOR)
+
+    days = {station_day_start(moment).date(), today_kyiv()}
+    marked = (
+        await db.execute(
+            select(Attendance.id)
+            .join(Shift, Shift.id == Attendance.shift_id)
+            .where(
+                Attendance.worker_id == worker.id,
+                Shift.date.in_(sorted(days)),
+                Attendance.is_present.is_(True),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if marked is not None:
+        return Presence(True, BY_MARK)
+
+    if not hik_settings.keys_configured():
+        return Presence(True, BY_FEED_DOWN)
+    heard = (
+        await db.execute(
+            select(DoorEvent.id).where(DoorEvent.occurred_at >= moment - FEED_SILENT_AFTER).limit(1)
+        )
+    ).scalar_one_or_none()
+    if heard is None:
+        return Presence(True, BY_FEED_DOWN)
+    return Presence(False, None)

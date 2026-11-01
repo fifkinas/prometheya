@@ -356,14 +356,14 @@ async def test_an_open_table_keeps_the_self_displace(db, make_worker):
 # --------------------------------------------------------------------------
 
 
-async def test_the_phone_s_bind_is_refused_by_the_plan(client, db, make_worker, auth_cookie):
+async def test_the_phone_s_bind_is_refused_by_the_plan(client, db, make_worker, device_cookie):
     named = await make_worker("worker")
     stranger = await make_worker("worker")
     table = await make_table(db)
     await write_plan(db, "personnel", [card(table, people=[named])])
 
     resp = await client.post(
-        BIND, json={"workplace_code": table.code}, headers=auth_cookie(stranger)
+        BIND, json={"workplace_code": table.code}, headers=await device_cookie(stranger)
     )
 
     assert resp.status_code == 409, resp.text

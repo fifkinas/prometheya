@@ -198,7 +198,16 @@ async def open_station_session(
     tells nobody which table. The table's code does. No commit -- the caller
     commits with the cookie it is about to mint.
     """
-    jti = await open_session(db, worker, request, STATION_SESSION_LIFETIME)
+    # «СК-24»: a PIN or a badge typed at a kiosk behind the STATION gate is a
+    # presence proof at that very table, so the row is born proved there.
+    jti = await open_session(
+        db,
+        worker,
+        request,
+        STATION_SESSION_LIFETIME,
+        proved=True,
+        proved_station_code=workplace_code,
+    )
     row = (await db.execute(select(WorkerSession).where(WorkerSession.jti == jti))).scalar_one()
     row.device_label = STATION_SESSION_LABEL.format(code=workplace_code)
     # «Т-1»: the table, as data rather than inside a label -- the pay reads

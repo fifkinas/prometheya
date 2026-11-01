@@ -15,6 +15,29 @@ reports is present here: a secret in the tree, a route without a right, another
 person's object reached by id, SQL injection or XSS, an invented package. One HIGH gap
 was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
 
+## What is open to the internet since «СК-24» (on dev 01.11.2026, the main push at the owner's word after the M2-21 scan)
+
+Worker phones left the plant's network by design (P-10/P-11, the owner on
+«В-63»: «мы хотим чтобы люди не были в нашей сети вообще»). Until then a
+worker's cookie was honoured only from `FACTORY_LAN_CIDRS`; now:
+
+| Surface | From the internet | Why it is safe enough | Where |
+|---|---|---|---|
+| `POST /auth/login`, `GET /auth/check` | open (no LAN test) | Both need a live QR code, minted only to a kiosk on the LAN with a kiosk cookie and spent or taken at a screen that is on its socket now; a table's code lives 60 s, belongs to the first device that takes it (`SET NX`), and a seat behind it also asks «present today» (door, hand mark, or a feed that is down) | `api/routers/auth.py`, `services/table_login.py`, `services/presence.present_today` |
+| A worker's own cabinet reads (`/auth/profile`, `/auth/profile/pay`, `/auth/profile/production`, `/auth/profile/attendance` GET, `/auth/sessions`, the rest of `get_current_user`) | open for the cookie's 12 h | One person's own data; the cookie is httponly, secure, samesite, revocable by `jti` from the device list (the person or the foreman); a worker reading his pay at home is a feature | `core/security.get_current_user` |
+| What ACTS on the floor: the BIND gate (`/bind` without a code, `/release`, `/workplace/{code}`, the `my-table` family, `/auth/profile/tables`), the self-mark PUT, every `POST /print/*` but the preview | closed unless the device was proved at a table today | `require_floor_proof`: `worker_sessions.proved_at` within the station day (06:00 Kyiv), stamped only by a fresh code at a live screen or a PIN / badge at a kiosk; 403 «Спочатку відскануйте код зі столу — так завод бачить, що ви тут» | `core/security.require_floor_proof`, migration `f6a2c9e4b718` |
+| The kiosk side: `station_gate`, `/auth/station-login`, `/auth/station-badge`, `/auth/kiosk-unlock`, `/ws` `get_qr` / `get_table_qr` / `print` / `subscribe`, the print agent | **LAN-only, unchanged** | The kiosks are wired to the LAN; the codes they draw are the floor's proof | `core/netpolicy.py`, `api/routers/websocket.py` |
+| Management (password + Telegram) | open, as before | Two factors | — |
+
+**The residual risk, named.** A worker at home with a photo of a table's screen
+sent within its minute, and his own cookie, proves his device for the day; if
+the Hik feed is down (the keys are unset on the plant today) «present today» is
+open and the seat lands. The position is recorded with the claim («СК-25»)
+and the chief's device list and the journal say «вхід не з заводу (≈ 3,2 км)»
+when it is farther than 300 m + accuracy from `PLANT_LAT` / `PLANT_LON`; the
+gate itself is the door or the hand mark once the Hik keys are in. A stolen
+cookie alone reads its owner's cabinet for ≤ 12 h and acts nowhere.
+
 ## The five attack classes of the reports
 
 | Attack | How it is closed here | Gap | Row |
@@ -41,7 +64,7 @@ was found (the app's Postgres role, И-8), six MEDIUM and seven LOW.
 | 10 | Segments and least privilege | Only the API reaches the database (loopback); the bot is its own container; rights by post, rank and permission (`RequirePermission`, `assert_can_manage`); the journal has its own right `VIEW_ACTION_LOGS` since 24.09.2026 | **One Postgres role for the app, the migrations and the backups — the image's superuser** (`POSTGRES_USER`): an SQL injection (none found) would become command execution in the db container | **HIGH → И-8** |
 | 11 | Exfiltration and persistence | The backup is encrypted, uploaded nightly to Drive and restore-checked in CI (`scripts/check_backup_restore.py`); the 02:50–03:45 nightly window is where ransomware would hit the hot database, and the answer is the И-2 standby that pulls its own copy | No alert on a new account or right (item 15); the Drive token's `drive` scope can delete the backups it made — `drive.file` (И-7) does not change that, a second machine that pulls does | MEDIUM → И-2, И-7 |
 | 12 | The four links: test server, secret in config, open network, monitoring | Staging on loopback only (`docker-compose.staging.yml`), the e2e stack only for a run; no secret in the tree, `.env` from GitHub Secrets; outside, only 80/443 and key-only SSH; a minute pulse (`heartbeat.pulse`), `component_down` for db / redis / scheduler, Sentry, `station_offline` (С-2) | The server's open ports (`ss -tlnp`) not read; no external ping (healthchecks.io, И-2) — if the server itself dies nobody hears until morning | MEDIUM |
-| 13 | Defence in layers | TLS + CSP → LAN gates (forwarded-for trusted only from `TRUSTED_PROXY_CIDRS`, the rightmost hop: `core/ratelimit.py`, `core/netpolicy.py`) → cookie httponly / secure / samesite (`core/security.py`) → a write from another site refused by its `Origin` (`core/origin.py`, M2-20e) → right + rank → second factor → limits → journal → encrypted backup | ~~Security headers only on `/api/*` through middleware (`main.py:562-572`): SPA responses and the port-80 vhost go without them; no `Permissions-Policy`; `server_tokens` on; source maps shipped to the docroot (`Frontend/vite.config.ts:130`); dotfiles not denied~~ closed by M2-20b on dev 03.10.2026 (`tests/test_nginx_hardening.py`) | — |
+| 13 | Defence in layers | TLS + CSP → LAN gates on the kiosk side (forwarded-for trusted only from `TRUSTED_PROXY_CIDRS`, the rightmost hop: `core/ratelimit.py`, `core/netpolicy.py`); for a worker's phone since «СК-24» the floor proof of a fresh table code (`require_floor_proof`) and «present today» on a seat → cookie httponly / secure / samesite (`core/security.py`) → a write from another site refused by its `Origin` (`core/origin.py`, M2-20e) → right + rank → second factor → limits → journal → encrypted backup | ~~Security headers only on `/api/*` through middleware (`main.py:562-572`): SPA responses and the port-80 vhost go without them; no `Permissions-Policy`; `server_tokens` on; source maps shipped to the docroot (`Frontend/vite.config.ts:130`); dotfiles not denied~~ closed by M2-20b on dev 03.10.2026 (`tests/test_nginx_hardening.py`) | — |
 | 14 | Infrastructure | Images rebuilt on every deploy; db, redis and backend on loopback only; the backup lives off the server, encrypted | Both Dockerfiles run as root (no `USER`); `certbot/certbot` untagged (`docker-compose.yml:257`); no healthchecks or memory limits on production services; no host-OS patch policy | MEDIUM → M2-20i |
 | 15 | Logs without alerts | Telegram for `component_down`, backup failures, failed sign-ins, password changes | ~~No alert on a new rank ≥ 4 account, a grant of `MANAGE_SYSTEM` / `MANAGE_DEVICES` / `DELETE_ACTION_LOGS`, a kiosk-password change (`services/kiosk_service.py` logs only), a `view_as_other` session~~ closed by M2-20f on dev 03.10.2026. Log injection: 7 sites log person-typed text unsanitised (`main.py:159,557`, `api/routers/print_agent.py:197`, printer labels in `printer_admin_service.py` / `printer_service.py`, `self_profile.py`) | MEDIUM → M2-20f; LOW → M2-20d |
 | 16 | A plan before the incident | Restores are proven: the nightly restore check and the CI one (`docs/backups.md`) | ~~No incident plan~~ `docs/incident-runbook.md` (M2-20g, on dev 03.10.2026); the И-2 standby not built, so a restore onto a second machine is still unrehearsed | MEDIUM → И-2 |
@@ -58,11 +81,11 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 
 | Method | Path | Why it is open |
 |---|---|---|
-| POST | `/api/v1/auth/login` | Sign-in |
+| POST | `/api/v1/auth/login` | Sign-in; with a table's code it also seats (`services/table_login.py`), behind the code, its single owner and «present today» |
 | POST | `/api/v1/auth/identify` | The first step of sign-in |
 | POST | `/api/v1/auth/set-first-password` | The first password, behind the ten-minute login ticket `identify` issued |
 | POST | `/api/v1/auth/kiosk-unlock` | Unlocks a wall tablet with the kiosk password |
-| GET | `/api/v1/auth/check` | Reads the caller's own cookie |
+| GET | `/api/v1/auth/check` | Reads the caller's own cookie; with a table's code and a live cookie it seats, behind the same three keys as the login |
 | POST | `/api/v1/auth/logout` | Ends the caller's own session |
 | WS | `/ws` | The socket; the handshake checks the `Origin` and the cookie itself |
 | POST | `/api/v1/foreman/request-auth` | The wall tablet's login QR |

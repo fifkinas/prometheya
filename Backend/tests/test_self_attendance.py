@@ -404,13 +404,13 @@ async def test_the_route_writes_for_the_cookie_and_for_today(client, make_worker
 
 
 async def test_the_route_refuses_a_line_worker_with_a_sentence_he_can_act_on(
-    client, make_worker, auth_cookie
+    client, make_worker, device_cookie
 ):
     worker = await make_worker("worker", can_mark_self=True)
 
     refused = await client.put(
         "/api/v1/auth/profile/attendance",
-        headers=auth_cookie(worker),
+        headers=await device_cookie(worker),
         json={"is_present": True, "hours": 9, "minutes": 0},
     )
 

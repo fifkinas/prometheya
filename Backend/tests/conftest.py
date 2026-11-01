@@ -583,6 +583,26 @@ def device_cookie(db: AsyncSession):
 
     async def _headers(worker: Worker) -> dict:
         minutes = session_expire_minutes(worker.system_role)
+        # «СК-24»: a login spends or takes a fresh code at a live screen, so
+        # the device it mints is proved at the plant from that moment.
+        jti = await open_session(db, worker, None, timedelta(minutes=minutes), proved=True)
+        await db.flush()
+        token = create_session_token(worker, timedelta(minutes=minutes), session_id=jti)
+        return {"Cookie": f"worker_code={token}"}
+
+    return _headers
+
+
+@pytest_asyncio.fixture
+def unproved_cookie(db: AsyncSession):
+    """`device_cookie`'s device with no floor proof («СК-24»): a cookie carried off the plant.
+
+    What a stolen or a day-old cookie looks like to `require_floor_proof` --
+    it names a live device row, and no table's code has proved that row today.
+    """
+
+    async def _headers(worker: Worker) -> dict:
+        minutes = session_expire_minutes(worker.system_role)
         jti = await open_session(db, worker, None, timedelta(minutes=minutes))
         await db.flush()
         token = create_session_token(worker, timedelta(minutes=minutes), session_id=jti)
