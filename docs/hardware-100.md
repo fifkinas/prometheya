@@ -78,15 +78,15 @@ and «250+» are ceilings in a clean room, not a planning figure.
 
 | | A — four more Deco X50 | B — TP-Link Omada (★) |
 |---|---|---|
-| Bought for 100 places | two 2-packs → 7 nodes with the three standing, every node on an Ethernet drop | 8 + 1 ceiling EAP653 (or EAP670 with headroom), one OC200 controller, one 16-port PoE+ switch; the three Decos stay for the office and guests |
-| Price for 100 places | ₴16 618 (jabko, 28.10) | ₴66 735 (EAP653) · ₴90 135 (EAP670) |
+| Bought for 100 places | two 2-packs → 7 nodes with the three standing, every node on an Ethernet drop | 8 + 1 ceiling EAP653, one OC200 controller, one 16-port PoE+ switch (with EAP670: two 8-port switches — nine EAP670 draw 188 W, the 16-port gives 150); the three Decos stay for the office and guests |
+| Price for 100 places | ₴16 618 (jabko, 28.10) | ₴63 021 (EAP653) · ₴92 388 (EAP670, two switches) — sellers' pages 01.11 |
 | Clients at the shift peak (tablets only since 30.10.2026, СК-24) | 7 × 30 = 210 for 100 tablets — ≈ 14 a node; by clients the three standing nodes (90) would nearly do — the line's limit is TP-Link's six nodes, not the clients | 9 × 30 = 270 for 100 tablets — ≈ 11 an AP, almost 3× headroom; 200 places on 17 APs ≈ 12 an AP |
-| 200 places | 14 nodes. TP-Link: «for most Deco models … up to six units in a single Deco mesh network»; the X50 is not among the models allowed more; Ethernet backhaul lifts the limit only «theoretically». **Not recommended.** | 16 + 1 APs, the same controller, two switches: ₴122 594 · ₴166 794 |
+| 200 places | 14 nodes. TP-Link: «for most Deco models … up to six units in a single Deco mesh network»; the X50 is not among the models allowed more; Ethernet backhaul lifts the limit only «theoretically». **Not recommended.** | 16 + 1 APs, the same controller: ₴115 044 (EAP653, two 16-port switches) · ₴162 179 (EAP670, three 8-port: 354 W) |
 | Management | the Deco phone app: one SSID, no VLAN, no per-node client limit, no «who is on which node» | the controller: separate networks for tables / phones / office / guests (VLAN), per-AP client limits, 802.11k/v/r roaming, central firmware and logs |
 | Powering the radios | a 220 V socket at every node — seven more power runs in the hall | PoE over the same Cat6 — no power cable at the AP |
-| TP-Link's own words | FAQ 1588: «For most Deco models, TP-Link recommends using up to six units in a single Deco mesh network»; Ethernet backhaul: «theoretically no unit limit». X50: «Connects Over 150 Devices†», «not guaranteed and will vary» | EAP650/653/670: «250+ concurrent clients», footnoted as environment-dependent; EAP653 PoE 802.3at |
+| TP-Link's own words | FAQ 1588: «For most Deco models, TP-Link recommends using up to six units in a single Deco mesh network»; Ethernet backhaul: «theoretically no unit limit». X50: «Connects Over 150 Devices†», «not guaranteed and will vary» | EAP653/670: «понад 250 одночасних клієнтів», footnoted as environment-dependent; 802.11k/v/r with an Omada controller; PoE 802.3at, EAP653 ≤ 13,5 W, EAP670 ≤ 20,8 W, no injector in the box |
 | The road to 1000 | none — the line's ceiling | add APs and PoE switches zone by zone under the same controller class; the software is unchanged |
-| Risk | consumer firmware and the app as the single management plane; the seventh node is over the vendor's recommendation | ₴50–73k more for 100 places (2–3 % of the budget); somebody configures the controller once |
+| Risk | consumer firmware and the app as the single management plane; the seventh node is over the vendor's recommendation | ₴46–76k more for 100 places (≈ 3 % of the budget); somebody configures the controller once |
 | Verdict | good for exactly 100 places and no further | **★** — 200 is already on the owner's table and Deco ends at a hundred. The honest alternative: Deco for the first 100 and Omada at 200 buys the hall's Wi-Fi twice |
 
 **The parallel path (c) — the owner's question of 30.10.2026 ≈ 15:55, «можно сейчас сделать систему на Deco,
@@ -145,7 +145,7 @@ and the server's uplink, which is Wi-Fi today and therefore the bottleneck.
 | D3 | A PD pass-through hub (≥ 60 W) + a 25–30 W PD charger | An OTG adapter without power: the tablet dies before the shift ends. |
 | D4 | The wired XB-D30 class on a stand, 100 + 10 | Radio scanners: they sleep and lose pairing (16.10), invisible to the device inventory. |
 | D5 | Godex G500 **UES** over TCP 9100 per assembly pair, bought in Ukraine (₴11 699), 7 + 1 | The G500 U (USB-only) needs a PC at the table — there is none; Alibaba shows no G500 with Ethernet confirmed. Other printer families: the queue speaks EZPL and nothing else. |
-| D6 | Omada (B) for the hall's Wi-Fi | Four more Decos (A): ₴50–73k cheaper and good for exactly 100; past that the line ends and the Wi-Fi is bought again. |
+| D6 | Omada (B) for the hall's Wi-Fi | Four more Decos (A): ₴46–76k cheaper and good for exactly 100; past that the line ends and the Wi-Fi is bought again. |
 | D7 | The server on a cable, /22, DHCP reservations, НГ-1 before the order | Leaving the server on Wi-Fi: it is the bottleneck of every design above. |
 | D8 | Device Owner + Fully Kiosk PLUS (8,90 € once per tablet; a volume licence for 10+), an MDM past ≈ 20 tablets — ★ Headwind MDM Community (free, self-hosted) | Samsung Knox Manage: ≈ $24–32 per device per year from resellers → ₴120–178k a year for 110; chosen only if Headwind fails the pilot. |
 | D9 | Spares: tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, printer 1, AP 1 | A larger electronics spare share buys nothing in year one. |
@@ -241,10 +241,14 @@ page, each with its source URL and date (30.10.2026 unless noted).
 ### I. The network
 
 - **A**: Deco X50 2-pack ₴8 309 (jabko, 28.10) × 2.
-- **B**: EAP653 ₴4 999–5 270 (PoE 802.3at; EAP650 ₴5 112–5 399; EAP670 ₴7 599–8 079) × 9; OC200
-  ₴5 877–5 999; a PoE+ switch with ≥ 9 PoE ports and a ≥ 150 W budget — TL-SG2218P ₴15 867 (port count
-  and budget to be confirmed in writing) or 2 × TL-SG2210MP (8 PoE+, 150 W) ₴8 274–9 929 each; the
-  TL-SG2016P (8 PoE, 120 W) fails the budget. For 200: 17 APs and two switches.
+- **B** (re-read on the sellers' own pages 01.11.2026): EAP653 ₴4 999 (Moyo; Epicentr ₴5 774) or EAP670
+  ₴7 599 (Telemart; Moyo ₴8 074) × 9; OC200 ₴5 999 (KTC, Moyo). A PoE+ switch with ≥ 9 PoE ports and a
+  budget for the APs' draw: nine EAP653 ≤ 122 W (13,5 W each), nine EAP670 ≤ 188 W (20,8 W each).
+  TL-SG2218P (16 PoE+, 150 W, 2 SFP) ₴12 031 (Moyo, «Закінчується») carries nine EAP653 but not nine
+  EAP670, and TP-Link marks it **End of Life**; 2 × TL-SG2210MP (8 PoE+, 150 W) ₴8 999 each (Telemart)
+  carry either. The TL-SG2016P (8 PoE, 120 W) fails the budget. Which switch: card В-77. For 200: 17 APs —
+  EAP653 on two 16-port switches (230 W of 300), EAP670 on three 8-port (354 W of 450). EAP650 not
+  re-read.
 
 ### J. Software and licences
 
@@ -276,16 +280,16 @@ page, each with its source URL and date (30.10.2026 unless noted).
 | Spares (tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, strips 5) | 140 505 | 189 950 |
 | Printers G500 UES 7 + 1 at ₴11 699 | 93 592 | 93 592 |
 | Network A (four Decos) | 16 618 | 16 618 |
-| Network B (9 APs + OC200 + PoE switch) | 66 735 | 90 135 |
+| Network B (9 APs + OC200 + PoE switch; 01.11) | 63 021 | 92 388 |
 | **100 places with A** | **1 713 315 (≈ $37 600)** | **2 345 160 (≈ $51 500)** |
-| **100 places with B ★** | **1 763 432 (≈ $38 700)** | **2 418 677 (≈ $53 100)** |
+| **100 places with B ★** | **1 759 718 (≈ $38 600)** | **2 420 930 (≈ $53 200)** |
 | Fully Kiosk PLUS, 110 × 8,90 € | 979 € ≈ 49 600 | 979 € ≈ 49 600 |
-| **200 places with B** (places × 2, spares × 2, printers 14 + 1, 17 APs + 2 switches) | **3 504 289 (≈ $77 000)** | **4 812 179 (≈ $105 700)** |
+| **200 places with B** (places × 2, spares × 2, printers 14 + 1, 17 APs + 2–3 switches) | **3 496 739 (≈ $76 800)** | **4 807 564 (≈ $105 600)** |
 
 Plus, for 200: the server by НГ-1 (₴20–29k), the /22 re-addressing, the cabling by quote. Versus P-34
 (Alibaba ex-VAT/shipping; landed ≈ +25–35 %, a hypothesis): the PC minimum ₴1 730k → ≈ ₴2 160–2 340k
 landed against the tablets' ₴1 713k incl. VAT; the PC ★ 21,5" IP65 ₴2 270k → ≈ ₴2 840–3 060k against the
-tablets' ★ ₴2 419k — the tablet architecture is 20–25 % cheaper at equal tier once import costs are
+tablets' ★ ₴2 421k — the tablet architecture is 20–25 % cheaper at equal tier once import costs are
 counted, at 1,5–3 kW instead of 8.
 
 ## Samples before the main order
