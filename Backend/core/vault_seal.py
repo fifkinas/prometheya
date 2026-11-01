@@ -74,7 +74,7 @@ import struct
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
 from cryptography.hazmat.primitives import hashes, serialization
@@ -189,7 +189,7 @@ def keygen(directory: Path) -> tuple[Path, Path]:
 
 
 def seal_stream(
-    src: BinaryIO, dst: BinaryIO, recipient: X25519PublicKey, chunk_size: int = DEFAULT_CHUNK
+    src: IO[bytes], dst: BinaryIO, recipient: X25519PublicKey, chunk_size: int = DEFAULT_CHUNK
 ) -> int:
     """Seal SRC to RECIPIENT into DST; returns the number of bytes written."""
     ephemeral = X25519PrivateKey.generate()
