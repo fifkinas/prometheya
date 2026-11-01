@@ -144,7 +144,7 @@ and the server's uplink, which is Wi-Fi today and therefore the bottleneck.
 | D2 | A lockable VESA enclosure on a desk-clamp arm, tempered glass | Bare «claw» holders or desk stands without a lock: a tablet walks; a wall mount with a lock only for tables against a wall. |
 | D3 | A PD pass-through hub (≥ 60 W) + a 25–30 W PD charger | An OTG adapter without power: the tablet dies before the shift ends. |
 | D4 | The wired XB-D30 class on a stand, 100 + 10 | Radio scanners: they sleep and lose pairing (16.10), invisible to the device inventory. |
-| D5 | Godex G500 **UES** over TCP 9100 per assembly pair, bought in Ukraine (₴11 699), 7 + 1 | The G500 U (USB-only) needs a PC at the table — there is none; Alibaba shows no G500 with Ethernet confirmed. Other printer families: the queue speaks EZPL and nothing else. |
+| D5 | Godex G500 **UES** over TCP 9100 per assembly pair, bought in Ukraine (₴12 370, Hottorg, 01.11), 7 + 1 | The G500 U (USB-only) needs a PC at the table — there is none; Alibaba shows no G500 with Ethernet confirmed. Other printer families: the queue speaks EZPL and nothing else. |
 | D6 | Omada (B) for the hall's Wi-Fi | Four more Decos (A): ₴46–76k cheaper and good for exactly 100; past that the line ends and the Wi-Fi is bought again. |
 | D7 | The server on a cable, /22, DHCP reservations, НГ-1 before the order | Leaving the server on Wi-Fi: it is the bottleneck of every design above. |
 | D8 | Device Owner + Fully Kiosk PLUS (8,90 € once per tablet; a volume licence for 10+), an MDM past ≈ 20 tablets — ★ Headwind MDM Community (free, self-hosted) | Samsung Knox Manage: ≈ $24–32 per device per year from resellers → ₴120–178k a year for 110; chosen only if Headwind fails the pilot. |
@@ -163,7 +163,8 @@ planned WLAN, the load test, and P-32.
 ## The buyer's specification
 
 Every «must» below is a property the plant's software already depends on. The price tiers live on the
-page, each with its source URL and date (30.10.2026 unless noted).
+page, each with its source URL and date (re-read on the sellers' pages 01.11.2026; rows whose page
+refused or that were not re-read keep their 28–30.10 date).
 
 ### A. Tablet 11" — 110
 
@@ -188,8 +189,8 @@ page, each with its source URL and date (30.10.2026 unless noted).
 - Refused: claw holders without a lock, desk stands without VESA, snap-fit plastic.
 - Sample check: mounts on the arm; the tablet cannot be removed without the key; the cable reaches the
   hub; no button can be pressed through the shell.
-- The weak line: Ukraine sells no VESA enclosure with a lock on 30.10 (a wall mount with a lock ₴1 899,
-  VESA unstated); Alibaba's metal VESA enclosure is $11,80–12,54 at MOQ 300; the fallback is a local
+- The weak line: Ukraine sells no VESA enclosure with a key lock on 30.10 or 01.11 (a marked-down wall
+  mount with a lock ₴1 899, VESA unstated; a metal VESA 75 wall mount ₴1 700 with no lock); Alibaba's metal VESA enclosure is $11,80–12,54 at MOQ 300; the fallback is a local
   metal shop.
 
 ### C. Desk-clamp VESA arm — 105
@@ -204,11 +205,13 @@ page, each with its source URL and date (30.10.2026 unless noted).
   while charging. Charger: USB-C PD 25–30 W, EU plug (CEE 7/7), cable ≥ 1 m; both hidden behind the
   enclosure. Refused: hubs without PD, unpowered OTG adapters, 10 W USB-A chargers.
 - Sample check: scanner plugged in, screen on — the charge rises over an hour.
+- 01.11: Ugreen CM511 6-in-1 ₴1 050 (pass-through confirmed, up to 85 W to the tablet); the Ugreen X513
+  30 W charger ₴379 ships without a cable and its page does not state the EU plug.
 
 ### E. Tempered glass — 120
 
-- For the chosen model, applied before the tablet goes into the enclosure. The ₴154 price is the 27.09
-  read for the Lenovo M11 — re-read at order time.
+- For the chosen model, applied before the tablet goes into the enclosure. 01.11: ₴49,50 for the Tab A11+
+  (X230), ₴161 for the Redmi Pad 2 — the glass follows the tablet tier.
 
 ### F. Wired 2D scanner with a stand — 110
 
@@ -223,8 +226,10 @@ page, each with its source URL and date (30.10.2026 unless noted).
 ### G. Label printer Godex G500 UES — 8
 
 - **Godex G500 UES** (USB + RS232 + Ethernet): EZPL, 203 dpi, 104 mm print width, thermal transfer, new;
-  an EU adapter; a Cat6 drop to the assembly pair and a DHCP reservation. Bought in Ukraine (₴11 699,
-  TOPSCAN; 12 370–12 544 elsewhere, all in stock) — Alibaba's G500 listings ($90–190) do not confirm
+  an EU adapter; a Cat6 drop to the assembly pair and a DHCP reservation. Bought in Ukraine (01.11:
+  ₴12 370 at Hottorg, discounted until ≈ 26.11, then ₴13 899; Tech Solutions ₴12 499, СМАРТ СКАН ₴12 496;
+  TOPSCAN ₴11 653 «Недоступний»; the Hottorg page mixes the G500 UES with the G530 UES — the invoice names
+  the G500 UES) — Alibaba's G500 listings ($90–190) do not confirm
   Ethernet.
 - Refused: the G500 U (USB-only — no PC at the table); Zebra, TSC, Xprinter and every other language
   (ZPL/TSPL/ESC-POS); 300 dpi units.
@@ -236,7 +241,9 @@ page, each with its source URL and date (30.10.2026 unless noted).
 - Labels 30 × 20 mm (the unit label) and 58 × 40 mm (the `spec` fallback), 1" core, roll OD ≤ 127 mm;
   wax/resin ribbon 110 mm × 300 m on a 1" core, the ink side as the G500 takes it. Hypothesis from the
   database (≈ 90 units a day): ≈ 2 000 unit labels a month. Chinese listings found on 29.10 are direct
-  thermal — the plant needs thermal transfer stock, so this is a factory enquiry, not a listing.
+  thermal. On 01.11 Ukrainian sellers stock thermal transfer: 58 × 40 at ₴105 per 1 000, 30 × 20 at ₴55 a
+  roll (count unstated), a wax/resin ribbon 110 × 300 1" OUT at ₴378 — the core, the roll count and the ink
+  side are asked of the seller and checked on a sample.
 
 ### I. The network
 
@@ -269,27 +276,28 @@ page, each with its source URL and date (30.10.2026 unless noted).
 ### L. One socket per place — 105
 
 - A 220 V socket in the table from the electrician, or a 4–5-socket Schuko strip with surge protection
-  under the top (Alibaba 29.10: $2,00 ≈ ₴90; LDNIO SC5415 $8,54 ≈ ₴390).
+  under the top (01.11: Gembird SPG5-G-6G ₴199 in Ukraine; Alibaba 29.10: $2,00 ≈ ₴90; LDNIO SC5415
+  $8,54 ≈ ₴390).
 
-## The budget (UA prices incl. VAT and in stock on 30.10; Chinese rows ex-shipping and duties)
+## The budget (UA prices incl. VAT and in stock, re-read 01.11; Chinese rows ex-shipping and duties)
 
 | | Minimum, ₴ | With headroom ★, ₴ |
 |---|---|---|
-| One place (tablet, enclosure, arm, hub, charger, glass, scanner, socket strip) | 14 626 | 20 450 |
-| 100 places | 1 462 600 | 2 045 000 |
-| Spares (tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, strips 5) | 140 505 | 189 950 |
-| Printers G500 UES 7 + 1 at ₴11 699 | 93 592 | 93 592 |
+| One place (tablet, enclosure, arm, hub, charger, glass, scanner, socket strip) | 14 457 | 19 346 |
+| 100 places | 1 445 700 | 1 934 600 |
+| Spares (tablets 10, enclosures 5, arms 5, hubs 10, chargers 10, glass 20, scanners 10, strips 5) | 138 340 | 177 870 |
+| Printers G500 UES 7 + 1 at ₴12 370 | 98 960 | 98 960 |
 | Network A (four Decos) | 16 618 | 16 618 |
 | Network B (9 APs + OC200 + PoE switch; 01.11) | 63 021 | 92 388 |
-| **100 places with A** | **1 713 315 (≈ $37 600)** | **2 345 160 (≈ $51 500)** |
-| **100 places with B ★** | **1 759 718 (≈ $38 600)** | **2 420 930 (≈ $53 200)** |
+| **100 places with A** | **1 699 618 (≈ $37 300)** | **2 228 048 (≈ $48 900)** |
+| **100 places with B ★** | **1 746 021 (≈ $38 300)** | **2 303 818 (≈ $50 600)** |
 | Fully Kiosk PLUS, 110 × 8,90 € | 979 € ≈ 49 600 | 979 € ≈ 49 600 |
-| **200 places with B** (places × 2, spares × 2, printers 14 + 1, 17 APs + 2–3 switches) | **3 496 739 (≈ $76 800)** | **4 807 564 (≈ $105 600)** |
+| **200 places with B** (places × 2, spares × 2, printers 14 + 1, 17 APs + 2–3 switches) | **3 468 674 (≈ $76 200)** | **4 572 669 (≈ $100 400)** |
 
 Plus, for 200: the server by НГ-1 (₴20–29k), the /22 re-addressing, the cabling by quote. Versus P-34
 (Alibaba ex-VAT/shipping; landed ≈ +25–35 %, a hypothesis): the PC minimum ₴1 730k → ≈ ₴2 160–2 340k
-landed against the tablets' ₴1 713k incl. VAT; the PC ★ 21,5" IP65 ₴2 270k → ≈ ₴2 840–3 060k against the
-tablets' ★ ₴2 421k — the tablet architecture is 20–25 % cheaper at equal tier once import costs are
+landed against the tablets' ₴1 700k incl. VAT; the PC ★ 21,5" IP65 ₴2 270k → ≈ ₴2 840–3 060k against the
+tablets' ★ ₴2 304k — the tablet architecture is 19–27 % cheaper at equal tier once import costs are
 counted, at 1,5–3 kW instead of 8.
 
 ## Samples before the main order
