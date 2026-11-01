@@ -114,6 +114,21 @@ NO_SUCH_TABLE = "Такого стола немає — оновіть стор�
 # «СК-28»: «Закріпити за столом» -- the server's own seat for a PC's cookie.
 PAGE_NO_TABLE = "ПК ще не знає стола — спершу посадіть його за стіл"
 PAGE_ALREADY_BOUND = "ПК уже закріплений за столом «{label}»"
+# «СК-29»: the press named a kiosk identity or a table the page's line no
+# longer shows -- another device beats under this id now, or the page moved.
+PAGE_CHANGED = (
+    "Рядок ПК оновився — за цим номером тепер інший пристрій або інший стіл; "
+    "перегляньте рядок і натисніть ще раз"
+)
+
+
+class Unsaid:
+    """A press that named no kiosk identity: a panel from before «СК-29»."""
+
+
+# The default of `kiosk_id` below: the line's current identity is addressed.
+# An explicit None is a statement -- the admin saw a page with no cookie.
+UNSAID = Unsaid()
 NOT_A_PRINTER = "Прикріпити до стола можна лише принтер, а це {kind}."
 ALREADY_ATTACHED = "Цей принтер уже прикріплено до картки «{label}»."
 PC_REVOKED_ATTACH = (
@@ -607,32 +622,69 @@ def _card_dict(
 # ==========================================
 
 
-async def move_pc(db: AsyncSession, agent_id: int, to_code: str, actor: Worker) -> dict:
+def _same_page(
+    page: station_pages.Page, kiosk_id: str | Unsaid | None, code: str | None = None
+) -> None:
+    """«СК-29»: refuse a press made on a line that has changed since the admin read it.
+
+    The identity is the kiosk cookie's the line was written under; the table
+    is the one the bind button named. Either differing means the row the
+    admin looked at is no longer this page, and the command would go to
+    somebody else's device or the wrong table.
+    """
+    if not isinstance(kiosk_id, Unsaid) and kiosk_id != page.kiosk_id:
+        raise ValidationError(PAGE_CHANGED)
+    if code is not None and code.strip().lower() != page.code:
+        raise ValidationError(PAGE_CHANGED)
+
+
+async def move_pc(
+    db: AsyncSession,
+    agent_id: int,
+    to_code: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+) -> dict:
     """«Перенести»: the page on this PC goes to another table on its next beat."""
     agent = await _load_agent(db, agent_id)
     page = await station_pages.page_at(agent.address)
     if page is None:
         raise ConflictError(station_pages.PAGE_NOT_SEEN)
-    return await _move(db, page, to_code, actor, pc_name(agent))
+    return await _move(db, page, to_code, actor, pc_name(agent), kiosk_id)
 
 
-async def move_page(db: AsyncSession, device_id: str, to_code: str, actor: Worker) -> dict:
+async def move_page(
+    db: AsyncSession,
+    device_id: str,
+    to_code: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+) -> dict:
     """The same move for a page no PC row matched («Сторінки без ПК у списку»)."""
     page = await station_pages.load_page(device_id)
     if page is None:
         raise NotFoundError(station_pages.NO_SUCH_PAGE)
-    return await _move(db, page, to_code, actor, page.address or page.device_id[:12])
+    return await _move(db, page, to_code, actor, page.address or page.device_id[:12], kiosk_id)
 
 
 async def _move(
-    db: AsyncSession, page: station_pages.Page, to_code: str, actor: Worker, label: str
+    db: AsyncSession,
+    page: station_pages.Page,
+    to_code: str,
+    actor: Worker,
+    label: str,
+    kiosk_id: str | Unsaid | None = UNSAID,
 ) -> dict:
     """One refusal and one journal line for every door that moves a PC.
 
     Both tables are checked for a person, the bench's rule: the target, because
     the screen would arrive on somebody else's work, and the one it leaves,
     because a person working there would lose the screen their scans go to.
+
+    «СК-29»: the move is addressed to the kiosk identity on the line, and
+    refused with `PAGE_CHANGED` when the admin saw another one.
     """
+    _same_page(page, kiosk_id)
     target = (
         await db.execute(select(Workplace).where(Workplace.code == to_code))
     ).scalar_one_or_none()
@@ -656,7 +708,7 @@ async def _move(
                 station_pages.TABLE_OCCUPIED.format(label=table.label_uk), code="table_occupied"
             )
 
-    await station_pages.send_move(page.device_id, target.code)
+    await station_pages.send_move(page.device_id, target.code, page.kiosk_id)
     if page.code is None:
         _log(db, actor, f"Поставив ПК «{label}» за стіл «{target.label_uk}» (ПК ще не знав стола)")
     else:
@@ -668,7 +720,13 @@ async def _move(
     return {"device_id": page.device_id, "move_to": target.code}
 
 
-async def bind_page(db: AsyncSession, device_id: str, actor: Worker) -> dict:
+async def bind_page(
+    db: AsyncSession,
+    device_id: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+    code: str | None = None,
+) -> dict:
     """«Закріпити за столом»: bind the page's kiosk cookie to the table it shows («СК-28»).
 
     A cookie minted before «СК-28», or unlocked anywhere but this table's lock
@@ -677,10 +735,14 @@ async def bind_page(db: AsyncSession, device_id: str, actor: Worker) -> dict:
     shows; that beat's answer re-mints the cookie bound to it (`pc_beat`), and
     the page, already home, stays where it is. No table to move away from, so
     no person's work is in the way.
+
+    «СК-29»: addressed to the kiosk identity on the line; `PAGE_CHANGED` when
+    the admin saw another identity, or the button named another table.
     """
     page = await station_pages.load_page(device_id)
     if page is None:
         raise NotFoundError(station_pages.NO_SUCH_PAGE)
+    _same_page(page, kiosk_id, code)
     if page.code is None:
         raise ValidationError(PAGE_NO_TABLE)
     table = (
@@ -692,7 +754,7 @@ async def bind_page(db: AsyncSession, device_id: str, actor: Worker) -> dict:
         raise ValidationError(PAGE_ALREADY_BOUND.format(label=table.label_uk))
 
     label = page.address or page.device_id[:12]
-    await station_pages.send_move(page.device_id, table.code)
+    await station_pages.send_move(page.device_id, table.code, page.kiosk_id)
     _log(db, actor, f"Закріпив ПК «{label}» за столом «{table.label_uk}»")
     await db.commit()
     await _repaint()

@@ -11,6 +11,7 @@ import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
 import { StationButton } from './StationButton';
 import { StationCabinet } from './StationCabinet';
+import { kioskIdText } from './kioskIdentity';
 import StationLoginQrCard from './StationLoginQrCard';
 import { STATION_TOP } from './stationStyles';
 import { useBadgeSeat } from './useBadgeSeat';
@@ -120,7 +121,9 @@ export default function StationHeader({
     const badge = useBadgeSeat({ code, onSeated: setCabinetFor });
     // «Т-2b»: on a tablet, the page is also the tablet's row on «Пристрої»;
     // «О-4b»: on a PC, it is the PC's table there, and «Перенести» lands here.
-    useStationBeat(stationBeatKind(), code, view.tablet_command_waiting);
+    // «СК-29»: the identity the beat came under, for the corner below.
+    const kioskId = useStationBeat(stationBeatKind(), code, view.tablet_command_waiting);
+    const kiosk = kioskIdText(kioskId);
     // «СК-20»: the scans this device still holds, and since when the server
     // has not answered — said beside the connection dot, never as a toast.
     const outbox = useOutbox();
@@ -317,6 +320,9 @@ export default function StationHeader({
                         {`Стіл для: ${view.allowed_posts_labels.join(', ')}`}
                     </p>
                 )}
+                {/* «СК-29»: the kiosk identity, beside the table's code — what
+                    the admin compares with this PC's row on «Пристрої». */}
+                {kiosk && <p className="shrink-0 tnum text-ink-subtle">{`${code} · ${kiosk}`}</p>}
             </div>
 
             {cabinetOpen && (

@@ -54,6 +54,11 @@ import {
  * «Закріпити за столом «X»» beside it. The press sends the page a move to
  * its own table; the beat that takes it re-binds the cookie, and the line
  * says «Закріплення надіслано» until then.
+ *
+ * «СК-29»: both presses name the kiosk identity the row showed (and the bind
+ * its table); a row that has changed since is refused with the server's
+ * sentence and re-read. The identity itself is printed by the row's owner
+ * (`PcGroup`, «Сторінки без ПК у списку»), under the address.
  */
 export default function PageMove({
     subject,
@@ -68,7 +73,8 @@ export default function PageMove({
     page: StationPage | null;
     available: boolean;
     tables: readonly TableRef[];
-    move: (toCode: string) => Promise<unknown>;
+    /** «СК-29»: `kioskId` is the identity the row showed, sent so the server can refuse a stale row. */
+    move: (toCode: string, kioskId: string | null) => Promise<unknown>;
     /** Pages beat that no PC row matched by address — «Сторінки без ПК у списку». */
     unmatchedPages?: boolean;
 }) {
@@ -76,19 +82,32 @@ export default function PageMove({
     const toast = useToast();
     const [target, setTarget] = useState('');
 
+    // «СК-29»: a refused press re-reads the row as well — «Рядок ПК оновився»
+    // means the row on screen is not the page any more.
+    const reread = () => void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
     const send = useMutation({
-        mutationFn: (toCode: string) => move(toCode),
+        mutationFn: (toCode: string) => move(toCode, page?.kiosk_id ?? null),
         onSuccess: () => {
             setTarget('');
-            void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
+            reread();
         },
-        onError: (error) => toast.error(stationErrorText(error), 8000),
+        onError: (error) => {
+            toast.error(stationErrorText(error), 8000);
+            reread();
+        },
     });
 
     const bind = useMutation({
-        mutationFn: (deviceId: string) => devicesApi.bindPage(deviceId),
-        onSuccess: () => void queryClient.invalidateQueries({ queryKey: staffKeys.devices() }),
-        onError: (error) => toast.error(stationErrorText(error), 8000),
+        mutationFn: (seen: StationPage & { code: string }) =>
+            devicesApi.bindPage(seen.device_id, {
+                kiosk_id: seen.kiosk_id ?? null,
+                code: seen.code,
+            }),
+        onSuccess: reread,
+        onError: (error) => {
+            toast.error(stationErrorText(error), 8000);
+            reread();
+        },
     });
 
     const pending = Boolean(page?.move_to);
@@ -108,7 +127,10 @@ export default function PageMove({
     const quiet = page && reason === null ? quietLine(page) : null;
     const queued = page && reason === null ? outboxLine(page) : null;
     const drift = page && reason === null ? driftLine(page) : null;
-    const seated = page !== null && reason === null && page.code !== null ? page : null;
+    const seated =
+        page !== null && reason === null && page.code !== null
+            ? { ...page, code: page.code }
+            : null;
     const bound = seated ? boundLine(seated) : null;
 
     return (
@@ -128,7 +150,7 @@ export default function PageMove({
                         size="sm"
                         disabled={pending}
                         isLoading={bind.isPending}
-                        onClick={() => bind.mutate(seated.device_id)}
+                        onClick={() => bind.mutate(seated)}
                     >
                         {`Закріпити за столом «${seated.label_uk ?? seated.code}»`}
                     </Button>

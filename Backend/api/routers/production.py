@@ -675,7 +675,13 @@ async def pc_beat(
     `legacy-<hash>` becomes its `tid` claim, so the QR sessions and the
     «Пристрої» rows keyed by it survive. A request with no kiosk identity at
     all (a stack with no password) gets no cookie.
+
+    «СК-29»: the line keeps the beat's kiosk identity, a move is taken only
+    by a beat under the identity it is addressed to, and the answer carries
+    `kiosk_id` for the station's corner. The re-mint follows a delivered
+    command only.
     """
+    identity = kiosk_device_id(kiosk_token)
     result = await station_pages.beat(
         db,
         code,
@@ -687,10 +693,10 @@ async def pc_beat(
         declared=data.outbox_ids,
         tid=bench_tid(kiosk_token, code),
         bound=kiosk_table(kiosk_token),
+        kid=identity,
     )
     command = result.get("command")
     move_to = command.get("move_to") if isinstance(command, dict) else None
-    identity = kiosk_device_id(kiosk_token)
     if isinstance(move_to, str) and move_to and identity is not None:
         response.set_cookie(
             value=create_kiosk_token(tid=identity, table=move_to),
@@ -727,9 +733,19 @@ _pc_beat_unseated_addr_rate = Depends(RateLimit("pc_beat_unseated_addr", limit=6
     "/station/pc-beat",
     dependencies=[Depends(station_lan_gate), _pc_beat_rate, _pc_beat_unseated_addr_rate],
 )
-async def unseated_pc_beat(data: PcBeat, request: Request) -> dict:
-    """The beat of a PC page that knows no table yet: seated from «Пристрої» («О-4c»)."""
-    return _ok(await station_pages.beat_unseated(data.device_id, client_ip(request), data.touches))
+async def unseated_pc_beat(
+    data: PcBeat, request: Request, kiosk_token: str | None = Cookie(None)
+) -> dict:
+    """The beat of a PC page that knows no table yet: seated from «Пристрої» («О-4c»).
+
+    «СК-29»: whatever kiosk cookie came along (usually none) names the
+    identity kept on the line and matched against a move's addressee.
+    """
+    return _ok(
+        await station_pages.beat_unseated(
+            data.device_id, client_ip(request), data.touches, kid=kiosk_device_id(kiosk_token)
+        )
+    )
 
 
 @router.post(

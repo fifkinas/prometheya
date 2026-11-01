@@ -160,6 +160,12 @@ export const StationPageSchema = z.object({
      */
     bound_to: z.string().nullish(),
     bound_label: z.string().nullish(),
+    /**
+     * «СК-29»: the kiosk identity the page's last beat came under — the
+     * cookie's `tid`, `legacy-<hash>` for an old cookie, null for none. A move
+     * or «Закріпити» names it, and goes only to a beat under it.
+     */
+    kiosk_id: z.string().nullish(),
 });
 export type StationPage = z.infer<typeof StationPageSchema>;
 
@@ -394,19 +400,33 @@ export const devicesApi = {
     sendCommand: (agentId: number, kind: PcCommandKind) =>
         api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/command`, { kind }),
 
-    /** «Перенести» («О-4b»): the PC's page goes to that table on its next beat. */
-    movePc: (agentId: number, toCode: string) =>
-        api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/move`, { to_code: toCode }),
-
-    /** The same move for a page no PC row matched. */
-    movePage: (deviceId: string, toCode: string) =>
-        api.post<Envelope>(`/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/move`, {
+    /**
+     * «Перенести» («О-4b»): the PC's page goes to that table on its next beat.
+     * «СК-29»: `kioskId` is the identity the row showed (null: «без кука»);
+     * the server refuses the press when the page's line shows another.
+     */
+    movePc: (agentId: number, toCode: string, kioskId: string | null) =>
+        api.post<Envelope>(`/api/v1/admin/devices/agents/${agentId}/move`, {
             to_code: toCode,
+            kiosk_id: kioskId,
         }),
 
-    /** «Закріпити за столом» («СК-28»): the page's cookie is bound to its table on its next beat. */
-    bindPage: (deviceId: string) =>
-        api.post<Envelope>(`/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/bind`),
+    /** The same move for a page no PC row matched. */
+    movePage: (deviceId: string, toCode: string, kioskId: string | null) =>
+        api.post<Envelope>(`/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/move`, {
+            to_code: toCode,
+            kiosk_id: kioskId,
+        }),
+
+    /**
+     * «Закріпити за столом» («СК-28»): the page's cookie is bound to its table on its next beat.
+     * «СК-29»: the body is what the row showed — the identity and the table the button named.
+     */
+    bindPage: (deviceId: string, seen: { kiosk_id: string | null; code: string }) =>
+        api.post<Envelope>(
+            `/api/v1/admin/devices/pages/${encodeURIComponent(deviceId)}/bind`,
+            seen,
+        ),
 
     /** «Забути ПК»: revoked or never enrolled, and carrying no printer card. */
     forgetPc: (agentId: number) => api.delete<Envelope>(`/api/v1/admin/devices/agents/${agentId}`),

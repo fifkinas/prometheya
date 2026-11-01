@@ -228,11 +228,11 @@ async def test_the_beat_that_takes_a_move_rebinds_the_cookie_under_the_same_iden
     here, there = await a_table(db), await a_table(db)
     await db.commit()
     token = create_kiosk_token(tid="bond-tid-0004", table=here.code)
-    await station_pages.send_move(PAGE, there.code)
+    await station_pages.send_move(PAGE, there.code, "bond-tid-0004")
 
     resp = await beat(client, here, token)
 
-    assert resp.json()["data"] == {"command": {"move_to": there.code}}
+    assert resp.json()["data"] == {"command": {"move_to": there.code}, "kiosk_id": "bond-tid-0004"}
     fresh = resp.cookies.get("kiosk_token")
     assert kiosk_device_id(fresh) == "bond-tid-0004"
     assert kiosk_table(fresh) == there.code
@@ -240,7 +240,7 @@ async def test_the_beat_that_takes_a_move_rebinds_the_cookie_under_the_same_iden
 
     # An ordinary beat sets no cookie.
     quiet = await beat(client, there, fresh)
-    assert quiet.json()["data"] == {"command": None}
+    assert quiet.json()["data"] == {"command": None, "kiosk_id": "bond-tid-0004"}
     assert "set-cookie" not in quiet.headers
 
 
@@ -249,7 +249,7 @@ async def test_a_legacy_cookie_rebound_by_a_move_keeps_its_legacy_id_as_the_tid(
     await db.commit()
     legacy = legacy_token()
     legacy_id = kiosk_device_id(legacy)
-    await station_pages.send_move(PAGE, there.code)
+    await station_pages.send_move(PAGE, there.code, legacy_id)
 
     resp = await beat(client, here, legacy)
 
@@ -293,7 +293,8 @@ async def test_bind_then_the_next_beat_rebinds_the_cookie_where_the_page_stands(
 
     assert resp.status_code == 200, resp.text
     assert json.loads(await redis_client.get(station_pages.command_key(PAGE))) == {
-        "move_to": table.code
+        "move_to": table.code,
+        "kid": "bond-tid-0005",
     }
     lines = (
         await db.execute(
@@ -303,7 +304,7 @@ async def test_bind_then_the_next_beat_rebinds_the_cookie_where_the_page_stands(
     assert f"Закріпив ПК «{HERE}» за столом «Зварка без закріплення»" in list(lines)
 
     taken = await beat(client, table, unbound)
-    assert taken.json()["data"] == {"command": {"move_to": table.code}}
+    assert taken.json()["data"] == {"command": {"move_to": table.code}, "kiosk_id": "bond-tid-0005"}
     fresh = taken.cookies.get("kiosk_token")
     assert (kiosk_device_id(fresh), kiosk_table(fresh)) == ("bond-tid-0005", table.code)
 

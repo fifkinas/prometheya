@@ -16,17 +16,21 @@ sticker moves it.
 
 **Where it lives.** Redis only, three keys per page, all short-lived:
 
-- `pc:<device_id>` → `{code, address, seen_at, bound[, moving_to]}`, 180 s --
-  the page as its last beat described it, `bound` the table its kiosk cookie
-  is bound to («СК-28», null for none); silent for three minutes, it is gone;
+- `pc:<device_id>` → `{code, address, seen_at, bound, kid[, moving_to,
+  outbox, clock_drift_seconds]}`, 180 s -- the page as its last beat
+  described it: `bound` the table its kiosk cookie is bound to («СК-28»,
+  null for none), `kid` the kiosk identity that beat came under
+  (`core.security.kiosk_device_id`: the cookie's `tid`, `legacy-<hash>`, or
+  null with no cookie -- «СК-29»); silent for three minutes, it is gone;
 - `pc:addr:<ip>` → `device_id`, 180 s -- the newest page seen from an address,
   which is how a page finds its PC row (`print_agents.address`, the agent's
   last poll: the agent and the browser run on one machine with one DHCP
   reservation). **Through the NAT hairpin every page arrives as the plant's one
   WAN address and nothing matches -- the match needs split DNS** (the owner's
   step, `docs/network-pilot.md`);
-- `pc:<device_id>:command` → `{move_to}`, 180 s -- a move waiting, taken
-  (GETDEL) by the next beat and never delivered twice.
+- `pc:<device_id>:command` → `{move_to, kid}`, 180 s -- a move waiting,
+  addressed to the kiosk identity the admin saw on the line, taken atomically
+  by the next beat under that identity and never delivered twice.
 
 The device id is the page's own (`prometheya.pc.device_id` in localStorage);
 it admits no colon, so a page key can never be mistaken for the other two.
@@ -47,6 +51,17 @@ line carries both, so «Пристрої» can say whether the PC's backdated be
 time would be believed. «Закріпити за столом» (`device_admin.bind_page`)
 sends the page a move to the table it already shows: the beat that takes it
 re-mints the cookie bound there, and the page, already home, stays put.
+
+**The addressee («СК-29», 01.11.2026, the security review of «СК-28»).** The
+device id is the page's own word, so a command addressed to it alone went to
+whoever beat under that id first -- and the beat that takes a move re-mints
+its cookie bound to the move's table. The line therefore keeps the kiosk
+identity each beat came under (`kid`), «Пристрої» shows it, the admin's press
+names the identity it saw (`device_admin.PAGE_CHANGED` when the line moved
+on), and the command carries it: a beat takes the command only under that
+same identity (`_TAKE_ADDRESSED`, one Lua script). A beat under another one
+leaves the command where it is and is answered with none. A command written
+before «СК-29» carries no `kid` and is taken by any beat, as it was.
 """
 
 from __future__ import annotations
@@ -82,6 +97,35 @@ COMMAND_SUFFIX = ":command"
 
 # The id the page mints: no colon, so `pc:<id>` is never an address or a command key.
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
+
+# «СК-29»: take the move only when it is addressed to this beat's kiosk
+# identity, in one step. GET then DEL in two trips would let two beats both
+# read it; a blind GETDEL would hand it to any beat under the page's id.
+# ARGV[1] is the beat's identity, "" for none (`kiosk_device_id` never
+# answers ""). Answers {1, raw} when taken, {0, raw} when left for its
+# addressee, nil when there is no command. A value that is not our JSON is
+# taken (and dropped by the reader), as the GETDEL took it; a command with
+# no `kid` field was written before «СК-29» and is any beat's.
+_TAKE_ADDRESSED = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return nil end
+local ok, cmd = pcall(cjson.decode, raw)
+if not ok or type(cmd) ~= 'table' then
+  redis.call('DEL', KEYS[1])
+  return {1, raw}
+end
+local kid = cmd['kid']
+if kid == nil then
+  redis.call('DEL', KEYS[1])
+  return {1, raw}
+end
+if kid == cjson.null then kid = '' end
+if kid == ARGV[1] then
+  redis.call('DEL', KEYS[1])
+  return {1, raw}
+end
+return {0, raw}
+"""
 
 NO_SUCH_TABLE = "Стола «{code}» немає — перевірте адресу сторінки стола."
 BAD_DEVICE_ID = "Сторінка стола назвала себе невідомим ідентифікатором — перезавантажте її."
@@ -153,6 +197,7 @@ async def beat(
     declared: Sequence[UUID] = (),
     tid: str | None = None,
     bound: str | None = None,
+    kid: str | None = None,
 ) -> dict:
     """The route's half: the table must exist, and is recorded as stored (lower-case).
 
@@ -164,7 +209,8 @@ async def beat(
     («СК-20c»): the scans it holds, kept for this table under its device id
     and `tid`, the kiosk cookie's identity («СК-27»; None declares nothing).
     `bound` is the table the kiosk cookie is bound to («СК-28»), kept on the
-    line for «Пристрої».
+    line for «Пристрої». `kid` is the kiosk identity the beat came under
+    («СК-29»): kept on the line, and the only identity a move may go to.
     """
     wanted = (code or "").strip().lower()
     table = (
@@ -179,6 +225,7 @@ async def beat(
         outbox=clamp(outbox, OUTBOX_MAX),
         drift=clamp(clock_drift_seconds, DRIFT_MAX_SECONDS, low=-DRIFT_MAX_SECONDS),
         bound=bound,
+        kid=kid,
     )
     await station_touches.add_touches(table.code, touches)
     # The server's record of contact with this table («СК-20», the evidence).
@@ -186,7 +233,9 @@ async def beat(
     return result
 
 
-async def beat_unseated(device_id: str, address: str | None, touches: int = 0) -> dict:
+async def beat_unseated(
+    device_id: str, address: str | None, touches: int = 0, kid: str | None = None
+) -> dict:
     """The beat of a page that shows no table yet («О-4c»): its line with `code: None`.
 
     The answer is the table beat's own -- the move waiting for THIS device id,
@@ -201,9 +250,13 @@ async def beat_unseated(device_id: str, address: str | None, touches: int = 0) -
     line written, no command taken -- and the answer is `{}`, which tells the
     caller nothing. From the same address (a seated PC whose page fell back to
     the bare `/station`) or for an id with no line, the beat proceeds.
+
+    `kid` is the kiosk identity of whatever cookie the request carried
+    («СК-29»; None for none, the usual case here): kept on the line and
+    matched against a move's addressee like the seated beat's.
     """
     del touches
-    return await record_beat(device_id, None, address, same_address_only=True)
+    return await record_beat(device_id, None, address, same_address_only=True, kid=kid)
 
 
 async def _held_elsewhere(device_id: str, address: str | None) -> bool:
@@ -228,11 +281,12 @@ async def record_beat(
     outbox: int = 0,
     drift: int = 0,
     bound: str | None = None,
+    kid: str | None = None,
 ) -> dict:
     """Keep the page's line and hand it the move waiting for it, if any.
 
-    One round trip: the command is taken (GETDEL) and the line written in the
-    same pipeline. The beat that delivers a move records `moving_to`, so the
+    One round trip for the read: the command is taken (`_TAKE_ADDRESSED`) and
+    the line read in the same pipeline. The beat that delivers a move records `moving_to`, so the
     panel keeps saying «надіслано» until the page's next beat -- from the new
     table, on load -- replaces the line. A page that failed to move beats from
     the old table a minute later and the line simply says so.
@@ -244,6 +298,12 @@ async def record_beat(
     cookie is not bound there («СК-28», «Закріпити за столом»): the route
     re-mints the cookie on it and the page, already home, stays. Bound
     already, it is dropped as before.
+
+    «СК-29»: the command is taken only by a beat under the kiosk identity it
+    is addressed to (`kid`, None for a page with no cookie). Another
+    identity's beat leaves it in Redis for its addressee, is answered with no
+    command, and is logged. The answer carries the beat's own `kiosk_id`, so
+    the station can print it where the person comparing it stands.
     """
     if not DEVICE_ID_RE.match(device_id or ""):
         raise ValidationError(BAD_DEVICE_ID)
@@ -252,15 +312,15 @@ async def record_beat(
         return {}
     try:
         pipe = redis_client.pipeline(transaction=False)
-        pipe.getdel(command_key(device_id))
+        pipe.eval(_TAKE_ADDRESSED, 1, command_key(device_id), kid or "")
         pipe.get(page_key(device_id))
-        taken_raw, before_raw = await pipe.execute()
-        taken = _json(taken_raw)
+        take, before_raw = await pipe.execute()
+        taken = _taken(device_id, kid, take)
         before = _page(device_id, before_raw)
     except Exception as exc:
         # The page keeps working without its line; the panel says why.
         logger.warning(f"[ПРИСТРОЇ] page beat of table {code} not read: {exc}")
-        return {"command": None}
+        return {"command": None, "kiosk_id": kid}
     raw_target = taken.get("move_to") if taken else None
     move_to = (
         raw_target
@@ -272,6 +332,7 @@ async def record_beat(
         "address": address,
         "seen_at": _now().isoformat(),
         "bound": bound,
+        "kid": kid,
     }
     if move_to:
         line["moving_to"] = move_to
@@ -298,9 +359,33 @@ async def record_beat(
         or before.moving_to
         or (before.outbox > 0) != (outbox > 0)
         or before.bound_to != bound
+        or before.kiosk_id != kid
     ):
         await _repaint()
-    return {"command": {"move_to": move_to} if move_to else None}
+    return {"command": {"move_to": move_to} if move_to else None, "kiosk_id": kid}
+
+
+def _short(kid: object) -> str:
+    """An identity in a log line: its first six characters, «none» for none."""
+    return kid[:6] if isinstance(kid, str) and kid else "none"
+
+
+def _taken(device_id: str, kid: str | None, take: object) -> dict | None:
+    """The command `_TAKE_ADDRESSED` handed this beat, or None (none, or not its own)."""
+    if not isinstance(take, list | tuple) or len(take) != 2:
+        return None
+    status, raw = take
+    if status == 1:
+        return _json(raw)
+    left = _json(raw) or {}
+    logger.warning(
+        "[ПРИСТРОЇ] command for page %s at %s is addressed to kiosk %s, a beat came from %s",
+        device_id[:6],
+        left.get("move_to"),
+        _short(left.get("kid")),
+        _short(kid),
+    )
+    return None
 
 
 async def _repaint() -> None:
@@ -324,6 +409,8 @@ class Page:
     clock_drift_seconds: int = 0
     # «СК-28»: the table the page's kiosk cookie is bound to; None for none.
     bound_to: str | None = None
+    # «СК-29»: the kiosk identity the last beat came under; None for none.
+    kiosk_id: str | None = None
 
 
 @dataclass
@@ -355,6 +442,7 @@ def _page(device_id: str, raw: object) -> Page | None:
     outbox = data.get("outbox")
     drift = data.get("clock_drift_seconds")
     bound = data.get("bound")
+    kid = data.get("kid")
     return Page(
         device_id=device_id,
         code=code,
@@ -364,6 +452,7 @@ def _page(device_id: str, raw: object) -> Page | None:
         outbox=outbox if isinstance(outbox, int) and not isinstance(outbox, bool) else 0,
         clock_drift_seconds=drift if isinstance(drift, int) and not isinstance(drift, bool) else 0,
         bound_to=bound if isinstance(bound, str) and bound else None,
+        kiosk_id=kid if isinstance(kid, str) and kid else None,
     )
 
 
@@ -439,11 +528,18 @@ async def page_at(address: str | None) -> Page | None:
     return page if page is not None and page.address == address else None
 
 
-async def send_move(device_id: str, to_code: str) -> None:
-    """Leave the move for the page's next beat; ConflictError when Redis is down."""
+async def send_move(device_id: str, to_code: str, kid: str | None) -> None:
+    """Leave the move for the page's next beat; ConflictError when Redis is down.
+
+    «СК-29»: addressed to `kid`, the kiosk identity the admin saw on the
+    page's line (None: a page beating with no cookie). Only a beat under that
+    identity takes it (`record_beat`).
+    """
     try:
         await redis_client.set(
-            command_key(device_id), json.dumps({"move_to": to_code}), ex=COMMAND_TTL_SECONDS
+            command_key(device_id),
+            json.dumps({"move_to": to_code, "kid": kid}),
+            ex=COMMAND_TTL_SECONDS,
         )
     except Exception as exc:
         logger.warning(f"[ПРИСТРОЇ] move command not written: {exc}")
@@ -470,4 +566,6 @@ def page_dict(page: Page, labels: dict[str, str], now: datetime | None = None) -
         # «СК-28»: whether this PC's backdated bench time would be believed.
         "bound_to": page.bound_to,
         "bound_label": labels.get(page.bound_to) if page.bound_to else None,
+        # «СК-29»: the kiosk identity the admin compares with the PC's own screen.
+        "kiosk_id": page.kiosk_id,
     }

@@ -13,6 +13,7 @@ import { useStationLoginQr } from '@/hooks/useStationLoginQr';
 import { applyKioskViewport } from '@/TabletApp/kioskViewport';
 import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
+import { kioskIdText } from './kioskIdentity';
 import ScanFlash from './ScanFlash';
 import {
     ScanFlashContext,
@@ -296,7 +297,9 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
     const { dismiss } = homing;
     const flash = useScanFlash();
 
-    useStationBeat(stationBeatKind(), null, false);
+    // «СК-29»: the kiosk identity, if this page holds a cookie at all.
+    const kioskId = useStationBeat(stationBeatKind(), null, false);
+    const kiosk = kioskIdText(kioskId);
 
     // Each sentence is also the red flash's («СК-14»); a sticker's flash is
     // the homing hook's, green when it homes and red when it is refused.
@@ -347,6 +350,7 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
                     {said}
                 </p>
             )}
+            {kiosk && <p className="text-st-body tnum text-ink-subtle">{kiosk}</p>}
         </div>
     );
 }

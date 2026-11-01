@@ -212,6 +212,24 @@ class MoveDraft(BaseModel):
     """«Перенести на стіл…» («О-4b», door 2): the table the page goes to."""
 
     to_code: str = Field(min_length=1, max_length=16, pattern=r"^[0-9a-z_]{1,16}$")
+    # «СК-29»: the kiosk identity the row showed; null when it showed none.
+    # Left out (a panel from before «СК-29»), the line's current one is used.
+    kiosk_id: str | None = Field(default=None, max_length=64)
+
+
+class BindDraft(BaseModel):
+    """«Закріпити за столом» («СК-29»): what the row showed when the button was pressed."""
+
+    kiosk_id: str | None = Field(default=None, max_length=64)
+    # The table the button named.
+    code: str | None = Field(default=None, max_length=16)
+
+
+def _said_kiosk(data: MoveDraft | BindDraft | None) -> str | device_admin.Unsaid | None:
+    """The identity the press named: an explicit null counts, a missing field does not."""
+    if data is None or "kiosk_id" not in data.model_fields_set:
+        return device_admin.UNSAID
+    return data.kiosk_id
 
 
 def _page_subject(request: Request) -> str:
@@ -235,7 +253,9 @@ async def move_pc(
     """Move the PC's page to another table; the page goes on its next beat."""
     return {
         "status": "success",
-        "data": await device_admin.move_pc(db, agent_id, data.to_code, current_user),
+        "data": await device_admin.move_pc(
+            db, agent_id, data.to_code, current_user, _said_kiosk(data)
+        ),
     }
 
 
@@ -255,7 +275,9 @@ async def move_page(
     """The same move for a page listed under «Сторінки без ПК у списку»."""
     return {
         "status": "success",
-        "data": await device_admin.move_page(db, device_id, data.to_code, current_user),
+        "data": await device_admin.move_page(
+            db, device_id, data.to_code, current_user, _said_kiosk(data)
+        ),
     }
 
 
@@ -268,6 +290,7 @@ async def move_page(
 )
 async def bind_page(
     device_id: str,
+    data: BindDraft | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
 ) -> dict:
@@ -275,10 +298,19 @@ async def bind_page(
 
     The move route's gates exactly: `MANAGE_DEVICES`, the write bucket and the
     page's own `station_command` three a minute.
+
+    «СК-29»: the body names the kiosk identity and the table the row showed;
+    a line that has moved on since is refused (`device_admin.PAGE_CHANGED`).
     """
     return {
         "status": "success",
-        "data": await device_admin.bind_page(db, device_id, current_user),
+        "data": await device_admin.bind_page(
+            db,
+            device_id,
+            current_user,
+            _said_kiosk(data),
+            data.code if data is not None else None,
+        ),
     }
 
 

@@ -41,6 +41,9 @@ PAGE = "0a1b2c3d4e5f6a7b"
 OTHER_PAGE = "f7e6d5c4b3a29180"
 # What `client_ip` reads from the test transport.
 HERE = "127.0.0.1"
+# «СК-29»: the kiosk identity every test beat comes under -- a move is
+# addressed to it, so the cookie must be the same device's across beats.
+TID = "pcbeat-tid-0001"
 
 
 def beat_url(code: str) -> str:
@@ -48,7 +51,7 @@ def beat_url(code: str) -> str:
 
 
 def station() -> dict:
-    return {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+    return {"Cookie": f"kiosk_token={create_kiosk_token(tid=TID)}"}
 
 
 @pytest.fixture(autouse=True)
@@ -127,7 +130,7 @@ async def test_a_beat_stores_the_pages_line_for_three_minutes_and_answers(db, cl
 
     resp = await beat(client, "PB_1")
     assert resp.status_code == 200
-    assert resp.json()["data"] == {"command": None}
+    assert resp.json()["data"] == {"command": None, "kiosk_id": TID}
 
     line = json.loads(await redis_client.get(f"pc:{PAGE}"))
     assert (line["code"], line["address"]) == ("pb_1", HERE), "the code as the server stores it"
@@ -151,14 +154,14 @@ async def test_a_beat_needs_a_real_table_a_sane_id_and_the_kiosk_cookie(db, clie
 async def test_a_move_is_delivered_once_and_the_line_says_moving_until_the_next_beat(db, client):
     await a_table(db, "pb_1", "Пайка 1")
     await beat(client)
-    await station_pages.send_move(PAGE, "pb_2")
+    await station_pages.send_move(PAGE, "pb_2", TID)
 
     first = await beat(client)
-    assert first.json()["data"] == {"command": {"move_to": "pb_2"}}
+    assert first.json()["data"] == {"command": {"move_to": "pb_2"}, "kiosk_id": TID}
     assert json.loads(await redis_client.get(f"pc:{PAGE}"))["moving_to"] == "pb_2"
 
     second = await beat(client)
-    assert second.json()["data"] == {"command": None}, "a move is never delivered twice"
+    assert second.json()["data"] == {"command": None, "kiosk_id": TID}, "never delivered twice"
     assert "moving_to" not in json.loads(await redis_client.get(f"pc:{PAGE}"))
 
 
@@ -172,7 +175,7 @@ async def test_redis_down_costs_the_line_never_the_beat(db, client, monkeypatch)
     monkeypatch.setattr(station_pages.redis_client, "pipeline", broken)
     resp = await beat(client)
     assert resp.status_code == 200
-    assert resp.json()["data"] == {"command": None}
+    assert resp.json()["data"] == {"command": None, "kiosk_id": TID}
     monkeypatch.undo()
 
 
@@ -273,12 +276,18 @@ async def test_the_move_writes_the_command_and_one_journal_line(
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"] == {"device_id": PAGE, "move_to": "pb_2"}
-    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {"move_to": "pb_2"}
+    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {
+        "move_to": "pb_2",
+        "kid": TID,
+    }
     assert await journal(db) == ["Переніс ПК «station-7» зі столу «Пайка 1» на стіл «Пайка 2»"]
 
     pending = (await client.get(DEVICES, headers=headers)).json()["data"]["pcs"][0]["page"]
     assert (pending["move_to"], pending["move_to_label"]) == ("pb_2", "Пайка 2")
-    assert (await beat(client)).json()["data"] == {"command": {"move_to": "pb_2"}}
+    assert (await beat(client)).json()["data"] == {
+        "command": {"move_to": "pb_2"},
+        "kiosk_id": TID,
+    }
 
 
 @pytest.mark.asyncio
@@ -426,7 +435,7 @@ async def unseated_beat(client, device: str = PAGE, headers: dict | None = None)
 async def test_an_unseated_beat_needs_no_cookie_and_keeps_a_line_with_no_table(client):
     resp = await unseated_beat(client)
     assert resp.status_code == 200, resp.text
-    assert resp.json()["data"] == {"command": None}
+    assert resp.json()["data"] == {"command": None, "kiosk_id": None}
     assert "set-cookie" not in resp.headers, "the route never mints a credential"
 
     line = json.loads(await redis_client.get(f"pc:{PAGE}"))
@@ -447,13 +456,14 @@ async def test_an_unseated_beat_is_refused_off_the_factory_lan(client):
 @pytest.mark.asyncio
 async def test_an_unseated_beat_answers_only_the_move_for_its_own_id(client):
     await unseated_beat(client)
-    await station_pages.send_move(PAGE, "pb_2")
+    await station_pages.send_move(PAGE, "pb_2", None)
 
     other = await unseated_beat(client, device=OTHER_PAGE)
-    assert other.json()["data"] == {"command": None}, "another page's move is not answered"
+    nothing = {"command": None, "kiosk_id": None}
+    assert other.json()["data"] == nothing, "another page's move is not answered"
     mine = await unseated_beat(client)
-    assert mine.json()["data"] == {"command": {"move_to": "pb_2"}}
-    assert (await unseated_beat(client)).json()["data"] == {"command": None}, "once only"
+    assert mine.json()["data"] == {"command": {"move_to": "pb_2"}, "kiosk_id": None}
+    assert (await unseated_beat(client)).json()["data"] == nothing, "once only"
     assert (await unseated_beat(client, device="has:colon:1")).status_code == 422
 
 
@@ -489,9 +499,15 @@ async def test_devices_says_the_pc_knows_no_table_and_seats_it_at_any_active_tab
         f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_1"}, headers=headers
     )
     assert resp.status_code == 200, resp.text
-    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {"move_to": "pb_1"}
+    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {
+        "move_to": "pb_1",
+        "kid": None,
+    }
     assert await journal(db) == ["Поставив ПК «station-7» за стіл «Пайка 1» (ПК ще не знав стола)"]
-    assert (await unseated_beat(client)).json()["data"] == {"command": {"move_to": "pb_1"}}
+    assert (await unseated_beat(client)).json()["data"] == {
+        "command": {"move_to": "pb_1"},
+        "kiosk_id": None,
+    }
 
 
 @pytest.mark.asyncio
@@ -543,7 +559,7 @@ async def test_a_table_beat_is_not_counted_against_the_unseated_ceiling(db, clie
 async def test_a_beat_from_another_address_leaves_a_seated_page_and_its_move_alone(db, client):
     await a_table(db, "pb_1", "Пайка 1")
     await beat(client)
-    await station_pages.send_move(PAGE, "pb_2")
+    await station_pages.send_move(PAGE, "pb_2", TID)
 
     resp = await unseated_beat(client, headers=ELSEWHERE)
     assert resp.status_code == 200
@@ -551,7 +567,10 @@ async def test_a_beat_from_another_address_leaves_a_seated_page_and_its_move_alo
 
     line = json.loads(await redis_client.get(f"pc:{PAGE}"))
     assert (line["code"], line["address"]) == ("pb_1", HERE)
-    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {"move_to": "pb_2"}
+    assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {
+        "move_to": "pb_2",
+        "kid": TID,
+    }
     assert await redis_client.get("pc:addr:192.168.0.50") is None
 
 
@@ -559,10 +578,11 @@ async def test_a_beat_from_another_address_leaves_a_seated_page_and_its_move_alo
 async def test_a_seated_page_that_fell_back_to_the_bare_station_gets_its_move(db, client):
     await a_table(db, "pb_1", "Пайка 1")
     await beat(client)
-    await station_pages.send_move(PAGE, "pb_2")
+    await station_pages.send_move(PAGE, "pb_2", TID)
 
-    resp = await unseated_beat(client)
-    assert resp.json()["data"] == {"command": {"move_to": "pb_2"}}
+    # The page's kiosk cookie goes with it to the bare `/station` («СК-29»).
+    resp = await unseated_beat(client, headers=station())
+    assert resp.json()["data"] == {"command": {"move_to": "pb_2"}, "kiosk_id": TID}
     line = json.loads(await redis_client.get(f"pc:{PAGE}"))
     assert (line["code"], line["address"], line["moving_to"]) == (None, HERE, "pb_2")
 
@@ -570,7 +590,7 @@ async def test_a_seated_page_that_fell_back_to_the_bare_station_gets_its_move(db
 @pytest.mark.asyncio
 async def test_a_fresh_id_beats_from_any_lan_address(client):
     resp = await unseated_beat(client, device=OTHER_PAGE, headers=ELSEWHERE)
-    assert resp.json()["data"] == {"command": None}
+    assert resp.json()["data"] == {"command": None, "kiosk_id": None}
     line = json.loads(await redis_client.get(f"pc:{OTHER_PAGE}"))
     assert (line["code"], line["address"]) == (None, "192.168.0.50")
 

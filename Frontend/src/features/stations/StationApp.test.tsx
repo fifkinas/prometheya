@@ -686,3 +686,35 @@ describe('StationApp: the whole screen flashes on every scan («СК-14»)', () 
         expect(overlay).toHaveTextContent('Стіл «sold_9» не знайдено — перевірте наклейку.');
     });
 });
+
+describe('StationApp: the kiosk identity in the corner («СК-29»)', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+        channel.listener = undefined;
+        vi.spyOn(productionApi, 'pcBeatUnseated').mockResolvedValue({ command: null });
+    });
+
+    it('prints the first six characters of the identity beside the table code', async () => {
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({
+            command: null,
+            kiosk_id: 'k7Qx2mZpLw9',
+        });
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station/sold_1');
+
+        expect(await screen.findByText('sold_1 · Пристрій k7Qx2m')).toBeInTheDocument();
+    });
+
+    it('prints nothing for a page with no kiosk cookie', async () => {
+        vi.spyOn(productionApi, 'pcBeat').mockResolvedValue({ command: null, kiosk_id: null });
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
+        renderAt('/station/sold_1');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(productionApi.pcBeat).toHaveBeenCalled();
+        expect(screen.queryByText(/Пристрій/)).toBeNull();
+    });
+});

@@ -492,6 +492,8 @@ const PcBeatResultSchema = z.object({
     // Absent when the cookie-less beat («О-4c») was not taken: its id's line
     // belongs to another address, and the answer is `{}` on purpose.
     command: z.object({ move_to: z.string().regex(/^[0-9a-z_]{1,16}$/) }).nullish(),
+    /** «СК-29»: the kiosk identity this beat came under, printed in the station's corner. */
+    kiosk_id: z.string().nullish(),
 });
 export type PcBeatResult = z.infer<typeof PcBeatResultSchema>;
 

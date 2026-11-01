@@ -10,6 +10,7 @@ import {
 } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, useConfirm, useToast } from '@/components/ui';
+import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import EnrollmentPanel from './EnrollmentPanel';
@@ -284,6 +285,13 @@ export default function PcGroup({
                         </Badge>
                     </span>
                     <PcFacts pc={pc} />
+                    {/* «СК-29»: which kiosk cookie beats here — the same words
+                        stand in the corner of the PC's own screen. */}
+                    {pc.page?.kiosk_id !== undefined && (
+                        <span className="text-sm text-ink-muted">
+                            {kioskIdLine(pc.page.kiosk_id)}
+                        </span>
+                    )}
                     <RefusalLines
                         tables={pc.kiosk_units.map((unit) => ({
                             label: unit.label_uk ?? unit.code,
@@ -299,7 +307,9 @@ export default function PcGroup({
                                 page={pc.page ?? null}
                                 available={pagesAvailable}
                                 tables={tables}
-                                move={(toCode) => devicesApi.movePc(pc.agent_id, toCode)}
+                                move={(toCode, kioskId) =>
+                                    devicesApi.movePc(pc.agent_id, toCode, kioskId)
+                                }
                                 unmatchedPages={unmatchedPages}
                             />
                         )}

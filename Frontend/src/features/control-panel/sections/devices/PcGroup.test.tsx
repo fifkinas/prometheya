@@ -113,7 +113,7 @@ describe('PcGroup: the page and its move', () => {
         await user.selectOptions(moveField(), 'sold_1');
         await user.click(moveButton());
 
-        expect(devicesApi.movePc).toHaveBeenCalledWith(1, 'sold_1');
+        expect(devicesApi.movePc).toHaveBeenCalledWith(1, 'sold_1', null);
     });
 
     it('reads «надіслано» and locks the field while a move is on its way', () => {
@@ -194,7 +194,7 @@ describe('PcGroup: a PC whose page knows no table yet («О-4c»)', () => {
         await user.selectOptions(moveField(), '1_2');
         await user.click(moveButton());
 
-        expect(devicesApi.movePc).toHaveBeenCalledWith(1, '1_2');
+        expect(devicesApi.movePc).toHaveBeenCalledWith(1, '1_2', null);
     });
 });
 
@@ -293,7 +293,10 @@ describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
         ).toBeInTheDocument();
         await user.click(bindButton()!);
 
-        expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b');
+        expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b', {
+            kiosk_id: null,
+            code: '1_2',
+        });
     });
 
     it('shows the server sentence when the bind is refused', async () => {
@@ -323,5 +326,56 @@ describe('PcGroup: the kiosk cookie bound to the table («СК-28»)', () => {
             screen.queryByText('Не закріплений за столом — час стенда після збою не зараховується'),
         ).toBeNull();
         expect(screen.queryByRole('button', { name: /Закріпити за столом/ })).toBeNull();
+    });
+});
+
+describe('PcGroup: the kiosk identity the admin compares («СК-29»)', () => {
+    it('prints the first six characters of the identity under the address', () => {
+        renderRow(stationPc({ page: aPage({ kiosk_id: 'k7Qx2mZpLw9' }) }));
+
+        expect(screen.getByText('Пристрій k7Qx2m')).toBeInTheDocument();
+    });
+
+    it('names an old cookie and a page with no cookie in words', () => {
+        const { unmount } = renderRow(
+            stationPc({ page: aPage({ kiosk_id: 'legacy-0123456789abcdef' }) }),
+        );
+        expect(screen.getByText('Пристрій: старий кук')).toBeInTheDocument();
+        unmount();
+
+        renderRow(stationPc({ page: aPage({ kiosk_id: null }) }));
+        expect(screen.getByText('Пристрій: без кука')).toBeInTheDocument();
+    });
+
+    it('sends the identity with the move, and the identity and the table with the bind', async () => {
+        vi.mocked(devicesApi.movePc).mockResolvedValue({ status: 'success' });
+        vi.mocked(devicesApi.bindPage).mockResolvedValue({ status: 'success' });
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: aPage({ kiosk_id: 'k7Qx2mZpLw9' }) }));
+
+        await user.selectOptions(moveField(), 'sold_1');
+        await user.click(moveButton());
+        expect(devicesApi.movePc).toHaveBeenCalledWith(1, 'sold_1', 'k7Qx2mZpLw9');
+
+        await user.click(screen.getByRole('button', { name: 'Закріпити за столом «Складання 1»' }));
+        expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b', {
+            kiosk_id: 'k7Qx2mZpLw9',
+            code: '1_2',
+        });
+    });
+
+    it('says the server sentence for a row that changed, and re-reads the row', async () => {
+        const refusal =
+            'Рядок ПК оновився — за цим номером тепер інший пристрій або інший стіл; перегляньте рядок і натисніть ще раз';
+        vi.mocked(devicesApi.bindPage).mockRejectedValue(new ApiError(422, { detail: refusal }));
+        const reread = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+        const user = userEvent.setup();
+        renderRow(stationPc({ page: aPage({ kiosk_id: 'k7Qx2mZpLw9' }) }));
+
+        await user.click(screen.getByRole('button', { name: 'Закріпити за столом «Складання 1»' }));
+
+        expect(await screen.findByText(refusal)).toBeInTheDocument();
+        expect(reread).toHaveBeenCalled();
+        reread.mockRestore();
     });
 });

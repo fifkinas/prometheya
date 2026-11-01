@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { productionApi, type PcBeatBody } from '@/api/production.api';
@@ -36,6 +36,11 @@ import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
  * beat of a seated page is the one the scan outbox sends before every flush
  * (`setOutboxBeat`): only a beat the server answered closes the break in
  * contact inside which the queued times are believed.
+ *
+ * «СК-29»: the answer names the kiosk identity the beat came under; the hook
+ * returns it, and the station prints it in its corner, so the admin compares
+ * it with the PC's row on «Пристрої» before «Закріпити». A tablet's beat and
+ * a page with no cookie return null.
  */
 
 export type StationBeatKind = 'tablet' | 'pc';
@@ -79,8 +84,9 @@ export function useStationBeat(
     kind: StationBeatKind,
     code: string | null,
     commandWaiting: boolean,
-): void {
+): string | null {
     const navigate = useNavigate();
+    const [kioskId, setKioskId] = useState<string | null>(null);
 
     useTabletBeat(code ?? '', commandWaiting, kind === 'tablet' && code !== null);
 
@@ -118,6 +124,7 @@ export function useStationBeat(
                         ? await productionApi.pcBeatUnseated(body)
                         : await productionApi.pcBeat(code, seatedBeat(body));
                 if (code !== null) noteBeatAnswered();
+                if (!stopped && answer.kiosk_id !== undefined) setKioskId(answer.kiosk_id);
                 const target = answer.command?.move_to;
                 if (!stopped && target && target !== code) {
                     writeHomedCode(target);
@@ -151,4 +158,6 @@ export function useStationBeat(
             if (code !== null) setOutboxBeat(null);
         };
     }, [kind, code, navigate]);
+
+    return kind === 'pc' ? kioskId : null;
 }

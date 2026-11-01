@@ -13,6 +13,7 @@ import {
 import { staffKeys } from '@/api/queryKeys';
 import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
+import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 
 import AddPcForm from './devices/AddPcForm';
@@ -114,12 +115,19 @@ function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: Table
                             {page.address ?? 'адреса невідома'}, сторінка{' '}
                             {page.device_id.slice(0, 8)}
                         </span>
+                        {page.kiosk_id !== undefined && (
+                            <span className="text-sm text-ink-muted">
+                                {kioskIdLine(page.kiosk_id)}
+                            </span>
+                        )}
                         <PageMove
                             subject={page.address ?? page.device_id}
                             page={page}
                             available
                             tables={tables}
-                            move={(toCode) => devicesApi.movePage(page.device_id, toCode)}
+                            move={(toCode, kioskId) =>
+                                devicesApi.movePage(page.device_id, toCode, kioskId)
+                            }
                         />
                     </li>
                 ))}

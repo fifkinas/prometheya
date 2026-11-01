@@ -977,6 +977,7 @@ describe('DevicesTab — the two acts from the site', () => {
                 move_to_label: null,
                 bound_to: null,
                 bound_label: null,
+                kiosk_id: 'c0ffee99aabb',
             };
             vi.mocked(devicesApi.getDevices).mockResolvedValue(
                 page({
@@ -992,6 +993,7 @@ describe('DevicesTab — the two acts from the site', () => {
                                 label_uk: 'Складання 2',
                                 bound_to: '1_3',
                                 bound_label: 'Складання 2',
+                                kiosk_id: 'legacy-0123456789abcdef',
                             },
                         ],
                     },
@@ -1018,8 +1020,14 @@ describe('DevicesTab — the two acts from the site', () => {
             await user.click(
                 screen.getByRole('button', { name: 'Закріпити за столом «Складання 1»' }),
             );
+            // «СК-29»: each page names its kiosk identity, and the bind sends it back.
+            expect(screen.getByText('Пристрій c0ffee')).toBeInTheDocument();
+            expect(screen.getByText('Пристрій: старий кук')).toBeInTheDocument();
             await waitFor(() =>
-                expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b'),
+                expect(devicesApi.bindPage).toHaveBeenCalledWith('0a1b2c3d4e5f6a7b', {
+                    kiosk_id: 'c0ffee99aabb',
+                    code: '1_2',
+                }),
             );
         });
 
