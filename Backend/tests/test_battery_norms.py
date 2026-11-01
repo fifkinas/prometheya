@@ -543,8 +543,7 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
         f"{ago(4).strftime('%d.%m.%Y')} — виправлення заднім числом",
         f"Змінив норму зварювання батареї «{name}»: 30 → не задана, діє з "
         f"{today_kyiv().strftime('%d.%m.%Y')}",
-        f"Змінив норму збирання батареї «{name}»: не задана → 8, діє з "
-        "01.01.2020 — виправлення заднім числом",
+        f"Змінив норму збирання батареї «{name}»: не задана → 8, діє від початку обліку",
     }
 
 
@@ -609,7 +608,7 @@ async def test_the_import_writes_a_row_only_for_a_norm_that_moved(db, make_worke
             .limit(1)
         )
     ).scalar_one()
-    assert summary.endswith("записів норм з сьогодні: 1")
+    assert summary.endswith("записів норм: 1")
 
 
 # --- the schema -------------------------------------------------------------

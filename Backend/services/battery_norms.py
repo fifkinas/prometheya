@@ -241,11 +241,17 @@ def _norm_text(norm: int | None) -> str:
 
 
 def journal_line(name: str, task: Task, old: int | None, new: int | None, starts: date) -> str:
-    """The journal sentence for one change, «діє з 15.10.2026» and a back-dated mark included."""
-    line = (
-        f"Змінив норму {TASK_LABEL[task]} батареї «{name}»: "
-        f"{_norm_text(old)} → {_norm_text(new)}, діє з {starts.strftime('%d.%m.%Y')}"
+    """The journal sentence for one change, «діє з 15.10.2026» and a back-dated mark included.
+
+    A row at the floor is a card's first norm for the task («КЯ-18c»), not a
+    correction: it says «діє від початку обліку», as the card does.
+    """
+    head = (
+        f"Змінив норму {TASK_LABEL[task]} батареї «{name}»: {_norm_text(old)} → {_norm_text(new)}"
     )
+    if starts <= HISTORY_FLOOR:
+        return f"{head}, діє від початку обліку"
+    line = f"{head}, діє з {starts.strftime('%d.%m.%Y')}"
     if starts < today_kyiv():
         line += " — виправлення заднім числом"
     return line

@@ -995,7 +995,7 @@ async def apply(
             description=(
                 f"Імпортував каталог батарей з «{filename}»: створено {totals['create']}, "
                 f"оновлено {totals['update']}, без змін {totals['skip']}, "
-                f"з помилками {totals['error']}; записів норм з сьогодні: {norm_rows}"
+                f"з помилками {totals['error']}; записів норм: {norm_rows}"
             ),
         )
     )

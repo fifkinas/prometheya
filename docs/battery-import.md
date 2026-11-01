@@ -181,7 +181,7 @@ workbook and reads every battery card, which is not work a screen should be able
 loop.
 
 An apply writes exactly **one** `AdminActionLog` line, `action_type="Імпорт"`, naming the file,
-the four counts and the norm rows written («записів норм з сьогодні: N», «КЯ-18»). «Імпорт» is not in `core/journal_policy.py`'s `COSMETIC_ACTIONS`, so the line is
+the four counts and the norm rows written («записів норм: N», «КЯ-18»; since «КЯ-18c» a created card's first rows run from the floor, so the count no longer says «з сьогодні»). «Імпорт» is not in `core/journal_policy.py`'s `COSMETIC_ACTIONS`, so the line is
 kept forever — right for a catalogue change, and it needed no migration.
 
 ## Adding a column the importer understands
