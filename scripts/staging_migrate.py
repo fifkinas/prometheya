@@ -157,6 +157,12 @@ def alembic_version() -> str:
     return psql("SELECT version_num FROM alembic_version").strip() or "(none)"
 
 
+READY_PROBE = [
+    "docker", "exec", STAGING_CONTAINER,
+    "pg_isready", "-h", "127.0.0.1", "-U", STAGING_USER,
+]
+
+
 def bring_up_staging() -> None:
     step("Starting the staging database")
     started = subprocess.run(
@@ -165,10 +171,16 @@ def bring_up_staging() -> None:
     if started.returncode != 0:
         die("`docker compose up -d staging-db` failed")
 
+    # Over TCP, never the socket. On a fresh volume the image's init runs a
+    # temporary server that listens on the unix socket only, creates the
+    # database, then restarts; a socket check calls that server ready, and the
+    # dropdb/createdb below raced the init («createdb: database
+    # "prometheya_staging" already exists», 31.10.2026). Only the real server
+    # listens on 127.0.0.1.
     deadline = time.monotonic() + READY_TIMEOUT_S
     while time.monotonic() < deadline:
         ready = subprocess.run(
-            ["docker", "exec", STAGING_CONTAINER, "pg_isready", "-U", STAGING_USER],
+            READY_PROBE,
             capture_output=True,
         )
         if ready.returncode == 0:

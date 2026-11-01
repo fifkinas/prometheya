@@ -130,3 +130,23 @@ def test_the_rehearsal_dumps_with_the_same_flags_as_the_backup():
     spec.loader.exec_module(module)
 
     assert module.PG_DUMP_FLAGS == PG_DUMP_FLAGS
+
+
+def test_the_rehearsal_waits_for_the_real_server_not_the_init_one():
+    """
+    A fresh volume's init runs a socket-only server that creates the database
+    and restarts. A socket probe called it ready and the first rehearsal died on
+    «createdb: database "prometheya_staging" already exists» (31.10.2026);
+    only a TCP probe waits for the server that stays.
+    """
+    assert ROOT is not None
+    spec = importlib.util.spec_from_file_location(
+        "staging_migrate", ROOT / "scripts" / "staging_migrate.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    probe = module.READY_PROBE
+    assert "pg_isready" in probe
+    assert probe[probe.index("-h") + 1] == "127.0.0.1"
