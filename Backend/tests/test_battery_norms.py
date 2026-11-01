@@ -15,6 +15,12 @@ after the day, else the earliest -- and the seed starts at the floor of the
 record. Pinned: the slice correction behind a newer change, the column as the
 norm in force today rather than the value written, the floor refusal and a
 floor row sent as `valid_from: null`.
+
+«КЯ-18c» (01.11.2026): a card's first row for a task runs from the floor when
+no date is typed, so a correction typed later reaches today; the card names a
+correction a newer dated row shadows (`correction`). Pinned: the creation day
+no longer cuts a later-typed correction, the shadowed correction's dates, a
+first welding norm on an old card, a typed creation date kept, the import.
 """
 
 import re
@@ -144,6 +150,16 @@ async def rows_of(db, card) -> list[tuple[str, int | None]]:
     ]
 
 
+async def from_dates(db, card) -> set[date]:
+    return set(
+        (
+            await db.execute(
+                select(BatteryNorm.valid_from).where(BatteryNorm.battery_id == card.id)
+            )
+        ).scalars()
+    )
+
+
 # --- the day rule -----------------------------------------------------------
 
 
@@ -249,11 +265,181 @@ async def test_a_date_before_the_floor_is_refused_and_writes_nothing(db, make_wo
 async def test_a_second_write_on_the_same_day_replaces_that_day_s_row(db, make_worker):
     director = await make_worker("super_admin")
     card = await a_card(db, norm_weld=None)
+    # The first row runs from the floor («КЯ-18c»); the two after it are today's.
     await battery_norms.set_norm(db, card, "welding", 12, None, director)
     await battery_norms.set_norm(db, card, "welding", 14, None, director)
+    await battery_norms.set_norm(db, card, "welding", 16, None, director)
 
-    assert await rows_of(db, card) == [("welding", 14)]
-    assert card.norm_weld == 14
+    assert await rows_of(db, card) == [("welding", 12), ("welding", 16)]
+    assert card.norm_weld == 16
+
+
+# --- the first row and the shadowed correction («КЯ-18c») ------------------
+
+
+async def test_a_new_card_corrected_from_four_days_back_reads_the_correction(db, make_worker):
+    """The defect «КЯ-18c» exists for: the creation day's row cut the correction."""
+    director = await make_worker("super_admin")
+    name = f"Нова-{uuid.uuid4().hex[:6]}"
+    created = await director_batteries.create_battery_config(
+        db, BatteryConfigPayload(name=name, norm=20), director
+    )
+    card = await db.get(BatteryConfig, created["id"])
+    assert card is not None
+
+    await director_batteries.update_battery_config(
+        db, card.id, BatteryConfigPayload(name=name, norm=24, norm_valid_from=ago(4)), director
+    )
+    await db.refresh(card)
+
+    assert card.norm == 24
+    data = await battery_norms.card_norms(db, card.id)
+    assert data["in_force"] == [
+        {"task": "soldering", "norm": 24, "valid_from": ago(4).isoformat(), "correction": None}
+    ]
+    assert await battery_norms.norm_on(db, card.id, "soldering", ago(5)) == 20
+    assert await battery_norms.cache_drift(db, [card.id]) == []
+
+
+async def test_a_correction_behind_today_s_change_is_named_on_the_card(db, make_worker):
+    """A change today to 40, then a correction to 20 from three days back: the rule holds."""
+    director = await make_worker("super_admin")
+    card = await a_card(db, norm_weld=10)
+    await a_seed(db, card, "welding", 10)
+
+    await battery_norms.set_norm(db, card, "welding", 40, None, director)
+    await battery_norms.set_norm(db, card, "welding", 20, ago(3), director)
+
+    assert card.norm_weld == 40
+    data = await battery_norms.card_norms(db, card.id)
+    assert data["in_force"] == [
+        {
+            "task": "welding",
+            "norm": 40,
+            "valid_from": today_kyiv().isoformat(),
+            "correction": {
+                "norm": 20,
+                "from": ago(3).isoformat(),
+                "to": ago(1).isoformat(),
+            },
+        }
+    ]
+
+
+async def test_a_shadowed_correction_from_the_floor_has_no_from_date(db, make_worker):
+    director = await make_worker("super_admin")
+    card = await a_card(db, norm_weld=10)
+    await a_row(db, card, "welding", 30, valid_days_ago=5, set_days_ago=5)
+
+    await battery_norms.set_norm(db, card, "welding", 12, battery_norms.HISTORY_FLOOR, director)
+
+    (entry,) = (await battery_norms.card_norms(db, card.id))["in_force"]
+    assert entry["norm"] == 30
+    assert entry["correction"] == {"norm": 12, "from": None, "to": ago(6).isoformat()}
+
+
+async def test_an_old_card_s_first_welding_norm_runs_from_the_floor(db, make_worker):
+    director = await make_worker("super_admin")
+    card = await a_card(db, norm=8, norm_weld=None)
+    await a_seed(db, card, "soldering", 8)
+    assert await battery_norms.norm_on(db, card.id, "welding", ago(30)) is None
+
+    await director_batteries.update_battery_config(
+        db, card.id, BatteryConfigPayload(name=card.name, norm=8, norm_weld=15), director
+    )
+    await db.refresh(card)
+
+    welding = (
+        await db.execute(
+            select(BatteryNorm).where(
+                BatteryNorm.battery_id == card.id, BatteryNorm.task == "welding"
+            )
+        )
+    ).scalar_one()
+    assert welding.valid_from == battery_norms.HISTORY_FLOOR
+    assert card.norm_weld == 15
+    # A day before the row is priced by the earliest row, as it was under
+    # «КЯ-18b» with a row from today: the floor moves no day's price.
+    assert await battery_norms.norm_on(db, card.id, "welding", ago(30)) == 15
+    (entry,) = [
+        row
+        for row in (await battery_norms.card_norms(db, card.id))["in_force"]
+        if row["task"] == "welding"
+    ]
+    assert entry["valid_from"] is None
+    assert entry["correction"] is None
+
+
+async def test_a_creation_date_typed_on_the_card_is_kept(db, make_worker):
+    director = await make_worker("super_admin")
+    name = f"Дата-{uuid.uuid4().hex[:6]}"
+    created = await director_batteries.create_battery_config(
+        db,
+        BatteryConfigPayload(name=name, norm=20, norm_weld=30, norm_weld_valid_from=ago(2)),
+        director,
+    )
+    card = await db.get(BatteryConfig, created["id"])
+    assert card is not None
+    dated = {
+        row.task: row.valid_from
+        for row in (
+            await db.execute(select(BatteryNorm).where(BatteryNorm.battery_id == card.id))
+        ).scalars()
+    }
+    assert dated == {"soldering": battery_norms.HISTORY_FLOOR, "welding": ago(2)}
+
+
+async def test_a_future_creation_date_refuses_the_card_before_any_row(db, make_worker):
+    director = await make_worker("super_admin")
+    name = f"Майб-{uuid.uuid4().hex[:6]}"
+    with pytest.raises(ValidationError):
+        await director_batteries.create_battery_config(
+            db,
+            BatteryConfigPayload(
+                name=name,
+                norm=20,
+                norm_weld=30,
+                norm_weld_valid_from=today_kyiv() + timedelta(days=1),
+            ),
+            director,
+        )
+    count = (
+        await db.execute(
+            select(func.count(BatteryNorm.id))
+            .join(BatteryConfig, BatteryConfig.id == BatteryNorm.battery_id)
+            .where(BatteryConfig.name == name)
+        )
+    ).scalar_one()
+    assert count == 0
+
+
+async def test_an_import_onto_a_card_with_no_row_writes_a_floor_row(db, make_worker):
+    import io
+
+    import xlsxwriter
+
+    director = await make_worker("super_admin")
+    card = await a_card(db, norm=20)
+    buffer = io.BytesIO()
+    book = xlsxwriter.Workbook(buffer, {"in_memory": True})
+    sheet = book.add_worksheet("Ассортимент")
+    for col, value in enumerate(["Артикул", "Норма паяння", "Норма зварювання"]):
+        sheet.write(0, col, value)
+    for col, value in enumerate([card.name, 20, 30]):
+        sheet.write(1, col, value)
+    book.close()
+    await battery_import.apply(
+        db,
+        battery_import.read_sheet(buffer.getvalue()),
+        filename="каталог.xlsx",
+        director=director,
+        validate=_validate_merged_card,
+    )
+    await db.refresh(card)
+
+    assert await rows_of(db, card) == [("welding", 30)]
+    assert await from_dates(db, card) == {battery_norms.HISTORY_FLOOR}
+    assert card.norm_weld == 30
 
 
 # --- the balance ------------------------------------------------------------
@@ -310,10 +496,13 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
     card = await db.get(BatteryConfig, created["id"])
     assert card is not None
     assert await rows_of(db, card) == [("soldering", 20), ("welding", 30)]
+    # A new card's rows run from the floor of the record («КЯ-18c»).
+    assert await from_dates(db, card) == {battery_norms.HISTORY_FLOOR}
     assert await battery_norms.cache_drift(db, [card.id]) == []
 
     # Soldering moves from a past date; welding is cleared today; assembly is
-    # set; testing is unchanged with a date beside it, which writes nothing.
+    # set for the first time (a floor row); testing is unchanged with a date
+    # beside it, which writes nothing.
     payload = BatteryConfigPayload(
         name=name,
         norm=24,
@@ -325,16 +514,18 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
     )
     await director_batteries.update_battery_config(db, card.id, payload, director)
     await db.refresh(card)
-    # The soldering correction runs from four days back up to today's row of the
-    # create, which stays in force today: the column keeps 20 («КЯ-18b»).
-    assert (card.norm, card.norm_weld, card.norm_assemble, card.norm_test) == (20, None, 8, None)
+    # The creation rows run from the floor, so the soldering correction from
+    # four days back reaches today and the column («КЯ-18c»).
+    assert (card.norm, card.norm_weld, card.norm_assemble, card.norm_test) == (24, None, 8, None)
+    assert await battery_norms.norm_on(db, card.id, "soldering", ago(5)) == 20
     assert await battery_norms.norm_on(db, card.id, "soldering", ago(1)) == 24
     assert sorted(await rows_of(db, card), key=lambda r: (r[0], r[1] or 0)) == [
         ("assembly", 8),
         ("soldering", 20),
         ("soldering", 24),
-        # Set and cleared on the same day: that day's row was replaced.
+        # Cleared from today; the creation's row still prices the days before.
         ("welding", None),
+        ("welding", 30),
     ]
     assert await battery_norms.cache_drift(db, [card.id]) == []
 
@@ -353,7 +544,7 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
         f"Змінив норму зварювання батареї «{name}»: 30 → не задана, діє з "
         f"{today_kyiv().strftime('%d.%m.%Y')}",
         f"Змінив норму збирання батареї «{name}»: не задана → 8, діє з "
-        f"{today_kyiv().strftime('%d.%m.%Y')}",
+        "01.01.2020 — виправлення заднім числом",
     }
 
 
@@ -403,9 +594,11 @@ async def test_the_import_writes_a_row_only_for_a_norm_that_moved(db, make_worke
     await run(20, 30)  # nothing moved
     assert await rows_of(db, card) == [("soldering", 20), ("welding", 30)]
 
-    await run(20, 35)  # welding moved, today's row replaced
+    assert await from_dates(db, card) == {battery_norms.HISTORY_FLOOR}  # «КЯ-18c»
+
+    await run(20, 35)  # welding moved: a row from today beside the floor's
     await db.refresh(card)
-    assert await rows_of(db, card) == [("soldering", 20), ("welding", 35)]
+    assert await rows_of(db, card) == [("soldering", 20), ("welding", 30), ("welding", 35)]
     assert card.norm_weld == 35
     assert await battery_norms.cache_drift(db, [card.id]) == []
     summary = (
@@ -475,7 +668,9 @@ async def test_the_card_reads_its_norms_behind_the_card_s_own_gate(
     answer = await client.get(url, headers=auth_cookie(director))
     assert answer.status_code == 200, answer.text
     data = answer.json()["data"]
-    assert data["in_force"] == [{"task": "welding", "norm": 30, "valid_from": ago(5).isoformat()}]
+    assert data["in_force"] == [
+        {"task": "welding", "norm": 30, "valid_from": ago(5).isoformat(), "correction": None}
+    ]
     assert [(row["norm"], row["valid_from"]) for row in data["history"]] == [
         (30, ago(5).isoformat()),
         (10, ago(10).isoformat()),
@@ -493,11 +688,15 @@ async def test_a_row_at_the_floor_is_sent_without_a_date(db):
     await a_seed(db, card, "welding", 10)
 
     only_seed = await battery_norms.card_norms(db, card.id)
-    assert only_seed["in_force"] == [{"task": "welding", "norm": 10, "valid_from": None}]
+    assert only_seed["in_force"] == [
+        {"task": "welding", "norm": 10, "valid_from": None, "correction": None}
+    ]
 
     await a_row(db, card, "welding", 30, valid_days_ago=5, set_days_ago=5)
     data = await battery_norms.card_norms(db, card.id)
-    assert data["in_force"] == [{"task": "welding", "norm": 30, "valid_from": ago(5).isoformat()}]
+    assert data["in_force"] == [
+        {"task": "welding", "norm": 30, "valid_from": ago(5).isoformat(), "correction": None}
+    ]
     # The latest «діє з» first; the seed last, without a date.
     assert [(row["norm"], row["valid_from"]) for row in data["history"]] == [
         (30, ago(5).isoformat()),

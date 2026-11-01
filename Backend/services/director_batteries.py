@@ -494,12 +494,15 @@ async def _write_norms(
     """Every changed norm through `battery_norms.set_norm`; the journal lines of the changes.
 
     A new card writes a row for each norm it is given (none for one
-    «не задана»). An edit writes only the norms whose number moved, from the
-    request's date or today; the date beside an unchanged norm writes nothing.
-    Every date is checked before any row is written, so a future one refuses the
-    whole save rather than half of it.
+    «не задана»). An edit writes only the norms whose number moved; the date
+    beside an unchanged norm writes nothing. A typed date is kept; with none,
+    `set_norm` picks it -- the floor of the record for a task's first row, so a
+    new card's norms run «від початку обліку» and a correction typed later
+    reaches today, and today after that («КЯ-18c»). Every typed date is checked
+    before any row is written, so a future one refuses the whole save rather
+    than half of it.
     """
-    planned: list[tuple[Task, int | None, int | None, date]] = []
+    planned: list[tuple[Task, int | None, int | None, date | None]] = []
     for task, field, from_field in _NORM_FIELDS:
         new = getattr(data, field)
         old = None if created else getattr(bat, battery_norms.TASK_COLUMN[task])
@@ -507,7 +510,9 @@ async def _write_norms(
             continue
         if not created and new == old:
             continue
-        starts = battery_norms.check_valid_from(getattr(data, from_field, None))
+        starts = getattr(data, from_field, None)
+        if starts is not None:
+            battery_norms.check_valid_from(starts)
         planned.append((task, old, new, starts))
     lines: list[str] = []
     for task, old, new, starts in planned:

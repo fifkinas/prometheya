@@ -470,10 +470,23 @@ export const NormTaskSchema = z.enum(['soldering', 'welding', 'assembly', 'testi
 export type NormTask = z.infer<typeof NormTaskSchema>;
 
 /**
+ * The row written last for a task when a newer dated row shadows it from today
+ * («КЯ-18c»): its norm, the day it runs from (null at the floor of the record)
+ * and the day before the next row by date, where it ends.
+ */
+export const NormCorrectionSchema = z.object({
+    norm: z.number().nullable(),
+    from: z.string().nullable(),
+    to: z.string(),
+});
+export type NormCorrection = z.infer<typeof NormCorrectionSchema>;
+
+/**
  * A card's norms as dated rows («КЯ-18»): today's per task with the date its row
  * runs from, and every row the card ever had, the latest «діє з» first. `norm`
  * null is «не задана» from that date; `valid_from` null is a row at the floor
- * of the record — the seed, «від початку обліку» («КЯ-18b»).
+ * of the record — the seed or a card's first row, «від початку обліку»
+ * («КЯ-18b», «КЯ-18c»). `correction` is a shadowed correction, else null.
  */
 export const BatteryNormsSchema = z.object({
     in_force: z.array(
@@ -481,6 +494,8 @@ export const BatteryNormsSchema = z.object({
             task: NormTaskSchema,
             norm: z.number().nullable(),
             valid_from: z.string().nullable(),
+            // Optional so an answer from a server one build older still parses.
+            correction: NormCorrectionSchema.nullable().optional(),
         }),
     ),
     history: z.array(

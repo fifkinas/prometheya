@@ -952,9 +952,11 @@ async def apply(
     """
     plans, unresolved, cards = await _plan(db, sheet, validate)
 
-    # «КЯ-18»: a norm the file sets is a dated row from today under the
-    # importer's name, written through `battery_norms.set_norm` with the column
-    # beside it. A norm the file repeats unchanged writes nothing.
+    # «КЯ-18»: a norm the file sets is a dated row under the importer's name,
+    # written through `battery_norms.set_norm` with the column beside it, from
+    # `set_norm`'s default -- the floor of the record for a task's first row
+    # (every norm of a created card), today after it («КЯ-18c»). A norm the
+    # file repeats unchanged writes nothing.
     norm_rows = 0
     for plan in plans:
         if plan.action == "create":

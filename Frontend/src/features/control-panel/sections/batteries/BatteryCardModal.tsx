@@ -8,6 +8,7 @@ import {
     type BatteryComponentInput,
     type BatteryConfig,
     type BatteryRoleBonusInput,
+    type NormCorrection,
     type NormTask,
 } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -258,6 +259,10 @@ export default function BatteryCardModal({
     const normsSince = new Map<NormTask, string | null>(
         (normsQuery.data?.in_force ?? []).map((row) => [row.task, row.valid_from]),
     );
+    // «КЯ-18c»: a saved correction a newer dated row ends before today.
+    const normCorrections = new Map<NormTask, NormCorrection | null>(
+        (normsQuery.data?.in_force ?? []).map((row) => [row.task, row.correction ?? null]),
+    );
 
     const { data: weightUnits = [] } = useQuery({
         queryKey: directorKeys.weightUnits(),
@@ -363,6 +368,7 @@ export default function BatteryCardModal({
         changed: normMoved(stored, typed),
         // null is a row at the floor of the record; undefined, no row at all.
         since: normsSince.has(task) ? (normsSince.get(task) ?? null) : undefined,
+        correction: normCorrections.get(task) ?? null,
         value: draft[field],
         onChange: (iso: string) => setDraft((current) => ({ ...current, [field]: iso })),
     });

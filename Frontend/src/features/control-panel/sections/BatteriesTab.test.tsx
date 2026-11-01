@@ -437,6 +437,51 @@ describe('BatteriesTab', () => {
         expect(screen.queryByText(/^діє з /)).not.toBeInTheDocument();
     });
 
+    it('names a correction a newer dated row ends before today', async () => {
+        // «КЯ-18c»: today's 10 stays; the past days' 20 is said under it.
+        vi.mocked(directorApi.getBatteryNorms).mockResolvedValue({
+            ...NORMS,
+            in_force: [
+                {
+                    ...NORMS.in_force[0]!,
+                    correction: { norm: 20, from: '2026-10-12', to: '2026-10-14' },
+                },
+            ],
+        });
+        await openCard();
+
+        expect(await screen.findByText('діє з 15.10.2026')).toBeInTheDocument();
+        expect(screen.getByText('виправлено: 20 з 12.10 по 14.10')).toBeInTheDocument();
+    });
+
+    it('says «від початку обліку» for a correction that runs from the floor', async () => {
+        vi.mocked(directorApi.getBatteryNorms).mockResolvedValue({
+            ...NORMS,
+            in_force: [
+                {
+                    ...NORMS.in_force[0]!,
+                    correction: { norm: 9, from: null, to: '2026-10-14' },
+                },
+            ],
+        });
+        await openCard();
+
+        expect(
+            await screen.findByText('виправлено: 9 від початку обліку по 14.10'),
+        ).toBeInTheDocument();
+    });
+
+    it('prints no «виправлено» line when the task has no shadowed correction', async () => {
+        vi.mocked(directorApi.getBatteryNorms).mockResolvedValue({
+            ...NORMS,
+            in_force: [{ ...NORMS.in_force[0]!, correction: null }],
+        });
+        await openCard();
+
+        expect(await screen.findByText('діє з 15.10.2026')).toBeInTheDocument();
+        expect(screen.queryByText(/^виправлено:/)).not.toBeInTheDocument();
+    });
+
     it('saves the sticker size chosen on the card', async () => {
         // «Р-19»: the print tab preselects this size for the card.
         const user = await openCard();

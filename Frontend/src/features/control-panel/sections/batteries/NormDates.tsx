@@ -9,14 +9,16 @@
  *   stored one («від початку обліку» for the seed, whose row runs from the
  *   floor of the record — «КЯ-18b»); the moment it is changed, a «Діє з» date
  *   field instead, today by default and never later — a past date is the
- *   correction, and says so.
+ *   correction, and says so. Under it, «виправлено: 20 з 29.10 по 31.10» when
+ *   the change saved last is a correction a newer dated row ends before today
+ *   («КЯ-18c»): the number above did not move, and this says why.
  * - `NormHistory`, the fold-out «Історія норм»: every row the card ever had,
  *   the latest «діє з» first — from which date, what norm, who, and when.
  */
 
-import type { BatteryNorms, NormTask } from '@/api/director.api';
+import type { BatteryNorms, NormCorrection, NormTask } from '@/api/director.api';
 import { Input } from '@/components/ui';
-import { formatFullDate, todayKyivISO } from '@/lib/date';
+import { formatFullDate, formatStartDate, todayKyivISO } from '@/lib/date';
 
 /** A row at the floor of the record has no date of its own: the seed. */
 const FROM_THE_START = 'від початку обліку';
@@ -39,19 +41,34 @@ interface NormSinceProps {
      * record; undefined when the card has no row for it.
      */
     since: string | null | undefined;
+    /** A correction a newer dated row shadows from today; null or absent when none. */
+    correction?: NormCorrection | null;
     /** The date typed for the change; empty is today. */
     value: string;
     onChange: (iso: string) => void;
 }
 
-export function NormSince({ task, changed, since, value, onChange }: NormSinceProps) {
+/** «виправлено: 20 з 29.10 по 31.10» — the shadowed correction, in the card's words. */
+function correctionText(correction: NormCorrection): string {
+    const norm = correction.norm === null ? 'не задана' : String(correction.norm);
+    const from =
+        correction.from === null ? FROM_THE_START : `з ${formatStartDate(correction.from)}`;
+    return `виправлено: ${norm} ${from} по ${formatStartDate(correction.to)}`;
+}
+
+export function NormSince({ task, changed, since, correction, value, onChange }: NormSinceProps) {
     const today = todayKyivISO();
     if (!changed) {
         if (since === undefined) return null;
         return (
-            <p className="mt-1 text-xs text-ink-muted">
-                {since === null ? FROM_THE_START : `діє з ${formatFullDate(since)}`}
-            </p>
+            <>
+                <p className="mt-1 text-xs text-ink-muted">
+                    {since === null ? FROM_THE_START : `діє з ${formatFullDate(since)}`}
+                </p>
+                {correction ? (
+                    <p className="text-xs text-ink-muted">{correctionText(correction)}</p>
+                ) : null}
+            </>
         );
     }
     const chosen = value || today;

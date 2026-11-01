@@ -317,6 +317,45 @@ describe('BatteryNormsSchema', () => {
         });
         expect(seed.in_force[0]?.valid_from).toBeNull();
         expect(seed.history[0]?.valid_from).toBeNull();
+        // «КЯ-18c»: a shadowed correction rides on the task, null when there is none.
+        const shadowed = BatteryNormsSchema.parse({
+            in_force: [
+                {
+                    task: 'welding',
+                    norm: 40,
+                    valid_from: '2026-11-01',
+                    correction: { norm: 20, from: '2026-10-29', to: '2026-10-31' },
+                },
+                {
+                    task: 'soldering',
+                    norm: 8,
+                    valid_from: null,
+                    correction: { norm: null, from: null, to: '2026-10-31' },
+                },
+                { task: 'testing', norm: 5, valid_from: null, correction: null },
+            ],
+            history: [],
+        });
+        expect(shadowed.in_force[0]?.correction).toEqual({
+            norm: 20,
+            from: '2026-10-29',
+            to: '2026-10-31',
+        });
+        expect(shadowed.in_force[1]?.correction?.from).toBeNull();
+        expect(shadowed.in_force[2]?.correction).toBeNull();
+        expect(() =>
+            BatteryNormsSchema.parse({
+                in_force: [
+                    {
+                        task: 'welding',
+                        norm: 40,
+                        valid_from: null,
+                        correction: { norm: 20, from: null },
+                    },
+                ],
+                history: [],
+            }),
+        ).toThrow();
         expect(() =>
             BatteryNormsSchema.parse({
                 in_force: [{ task: 'packing', norm: 1, valid_from: '2026-10-31' }],
