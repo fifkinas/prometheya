@@ -5,6 +5,7 @@ import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useToast } from '@/components/ui';
 import { ApiError } from '@/api/client';
+import type { Seat } from '@/api/production.api';
 
 /**
  * What actually went wrong, in the words of the thing that broke.
@@ -115,22 +116,43 @@ export function useWorkerAuth(sessionId: string | null) {
 
     const loginMutation = useLoginMutation();
 
-    // 401 from these two routes means one thing only: the QR session is gone.
-    // A toast alone left the person on a form still wired to the dead id.
+    /**
+     * What the table's code did at the login («СК-23»), tied to the code it
+     * answered: the same screen goes on to `/cabinet` with no code at all,
+     * and an old answer must not be drawn there again.
+     */
+    const [loginSeat, setLoginSeat] = useState<{ sessionId: string; seat: Seat } | null>(null);
+
+    /**
+     * The server's sentence for a code it will not take, said in place over
+     * the form («СК-23»), a used code or a screen that is gone. A toast
+     * would leave the form looking as if the next try could work.
+     */
+    const [qrRefusal, setQrRefusal] = useState<string | null>(null);
+
+    // 401 means the QR session is gone; 409 that a table's code is another
+    // device's or its screen stopped answering. Either way this code is dead
+    // for this phone, and the sentence stays on screen.
     const handleAuthError = useCallback(
         (error: Error) => {
-            if (error instanceof ApiError && error.status === 401) forgetQrSession();
+            if (error instanceof ApiError && (error.status === 401 || error.status === 409)) {
+                forgetQrSession();
+                setQrRefusal(error.message || 'Код недійсний — відскануйте новий код з екрана');
+                return;
+            }
             toast.error(error.message || 'Сервер не відповідає', 6000);
         },
         [forgetQrSession, toast],
     );
 
     const login = (contact_info: string) => {
+        setQrRefusal(null);
         loginMutation.mutate(
             { session_id: sessionId || '', contact_info },
             {
                 onSuccess: (data) => {
                     if (data.status === 'success') {
+                        if (data.seat && sessionId) setLoginSeat({ sessionId, seat: data.seat });
                         setAuthData({
                             workerCode: data.worker_id ?? null,
                             workerId: data.worker_pk ?? null,
@@ -191,5 +213,15 @@ export function useWorkerAuth(sessionId: string | null) {
         hasQrSession: Boolean(sessionId) && !qrRejected && sessionData?.qr_valid !== false,
         isSubmitting: loginMutation.isPending,
         login,
+        /**
+         * What the scanned table code did («СК-23»): the login's answer, else
+         * the check's. Null with no code, for the wall kiosk's code, and on an
+         * older server.
+         */
+        seat:
+            (loginSeat?.sessionId === sessionId ? loginSeat.seat : null) ??
+            (sessionId ? (sessionData?.seat ?? null) : null),
+        /** The server's refusal of the scanned code, to say over the form. */
+        qrRefusal,
     };
 }

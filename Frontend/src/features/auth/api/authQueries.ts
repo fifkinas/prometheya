@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { authApi } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
+import { positionFor } from '@/lib/position';
 
 /**
  * Who does this browser belong to?
@@ -17,7 +18,14 @@ export const useSessionQuery = (sessionId: string | null) => {
     return useQuery({
         // A unique query key. React Query uses it for caching.
         queryKey: authKeys.session(sessionId ?? ''),
-        queryFn: () => authApi.checkSession(sessionId),
+        // «СК-25»: with a scanned code, the position is read first — at most
+        // five seconds, whatever the browser says — and sent with the claim.
+        // Without one nothing is asked: a phone opened from its icon is not
+        // standing at a table.
+        queryFn: async () =>
+            sessionId
+                ? authApi.checkSession(sessionId, await positionFor(sessionId))
+                : authApi.checkSession(null),
         retry: false, // Do not hammer the server once the session has expired
         staleTime: 1000 * 60 * 5, // Treat the data as fresh for 5 minutes
     });

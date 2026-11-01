@@ -12,6 +12,7 @@ import {
     BatteryCardSchema,
     BindResultSchema,
     CurrentBatterySchema,
+    SeatSchema,
     DayFrameFields,
     HallItemSchema,
     LabelSweepResultSchema,
@@ -34,6 +35,7 @@ import {
 } from '@/api/notificationPrefs.schema';
 import { OwnNormBalanceSchema } from '@/api/productionCharts.api';
 import { validate } from '@/api/validate';
+import { positionBody, positionQuery, type Position } from '@/lib/position';
 import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
 // Server truth for every /api/v1/auth answer: `status` is always there; the
@@ -63,6 +65,13 @@ export const AuthResponseSchema = z.object({
      * existed, still parse.
      */
     qr_valid: z.boolean().nullish(),
+    /**
+     * «СК-23»: whether the scanned code was a table's and the person now sits
+     * there, and what the code did (`seat`). Both absent or null for the wall
+     * kiosk's code, for no code, and on an older server.
+     */
+    seated: z.boolean().optional(),
+    seat: SeatSchema.nullish(),
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
@@ -192,6 +201,18 @@ export const DeviceSchema = z.object({
     is_current: z.boolean(),
     ended_at: z.string().nullable(),
     ended_reason: z.string().nullable(),
+    /**
+     * «СК-24», «СК-25»: when a table's code last proved this device at the
+     * plant, whether it signed in from outside the plant's network, and the
+     * server's line about its position — «вхід не з заводу (≈ 3,2 км)»,
+     * «геопозиція: відмовлено», or null. Words the server wrote; the screen
+     * never measures a distance itself. Optional for an older server.
+     */
+    proved_at: z.string().nullish(),
+    proved_station_code: z.string().nullish(),
+    off_plant_network: z.boolean().optional(),
+    geo_state: z.string().nullish(),
+    place_line: z.string().nullish(),
 });
 export type Device = z.infer<typeof DeviceSchema>;
 
@@ -571,7 +592,7 @@ export interface StationBadgePayload {
 }
 
 export const authApi = {
-    checkSession: async (sessionId: string | null): Promise<AuthResponse> => {
+    checkSession: async (sessionId: string | null, position?: Position): Promise<AuthResponse> => {
         // Encoded even though today's session ids are uuid-safe: this value
         // arrives from a scanned QR code, i.e. from outside the app.
         //
@@ -579,7 +600,12 @@ export const authApi = {
         // the route answers from the cookie alone, which is the only way a
         // phone opened from its home-screen icon (start_url carries no
         // `?session=`) can find out it is still signed in.
-        const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+        //
+        // «СК-25»: the position rides with a scanned code only, as the query
+        // `features/auth/position.ts` writes.
+        const query = sessionId
+            ? `?session_id=${encodeURIComponent(sessionId)}${position ? positionQuery(position) : ''}`
+            : '';
         const data = await api.get<unknown>(`/api/v1/auth/check${query}`);
         return validate(AuthResponseSchema, data, 'auth/check');
     },
@@ -598,8 +624,16 @@ export const authApi = {
         return validate(IdentifySchema, data, 'auth/identify');
     },
 
-    login: async (payload: { session_id: string; contact_info: string }): Promise<AuthResponse> => {
-        const data = await api.post<unknown>('/api/v1/auth/login', payload);
+    login: async (payload: {
+        session_id: string;
+        contact_info: string;
+        position?: Position;
+    }): Promise<AuthResponse> => {
+        const { position, ...body } = payload;
+        const data = await api.post<unknown>('/api/v1/auth/login', {
+            ...body,
+            ...(position ? positionBody(position) : {}),
+        });
         return validate(AuthResponseSchema, data, 'auth/login');
     },
 

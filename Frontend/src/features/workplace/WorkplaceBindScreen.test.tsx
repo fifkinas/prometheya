@@ -299,16 +299,18 @@ describe('WorkplaceBindScreen', () => {
         expect(screen.getByText('Вас переміщено зі столу Зварювання 1')).toBeInTheDocument();
     });
 
-    it('names the factory Wi-Fi when the phone is off the plant network', async () => {
+    it('says the floor proof when the phone scanned no table code today («СК-24»)', async () => {
         vi.mocked(productionApi.getWorkplaceForPhone).mockRejectedValue(
             new ApiError(403, {
-                detail: 'Заводська мережа не бачить цей телефон. Підключіться до заводського Wi-Fi і відскануйте код ще раз.',
+                detail: 'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
             }),
         );
 
         renderScreen();
 
-        expect(await screen.findByRole('alert')).toHaveTextContent('заводського Wi-Fi');
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+        );
         expect(screen.queryByRole('button', { name: 'Зайняти стіл' })).not.toBeInTheDocument();
     });
 
@@ -385,10 +387,14 @@ describe('WorkplaceBindScreen', () => {
         expect(screen.queryByRole('button', { name: 'Зайняти стіл' })).not.toBeInTheDocument();
     });
 
-    it('asks a signed-out phone to sign in, naming the table, and reads nothing yet', () => {
+    it('sends a signed-out phone to the code on the table screen, and reads nothing yet', () => {
         renderScreen({ status: 'needs_interaction', workerNumber: '', workerName: '' });
 
-        expect(screen.getByText('Увійдіть, щоб зайняти стіл W-03')).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Щоб увійти і зайняти стіл W-03, відскануйте код з екрана цього стола',
+            ),
+        ).toBeInTheDocument();
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
         expect(productionApi.getWorkplaceForPhone).not.toHaveBeenCalled();
     });
@@ -402,7 +408,7 @@ describe('WorkplaceBindScreen', () => {
 
         expect(
             screen.getByText(
-                'Якщо ви вже входили з цього телефона — відкрийте посилання у тому самому браузері, або увійдіть тут ще раз.',
+                'Код на екрані змінюється сам, тому наклейка на столі вхід не відкриває. Якщо ви вже входили з цього телефона — відкрийте посилання у тому самому браузері.',
             ),
         ).toBeInTheDocument();
     });
@@ -499,17 +505,17 @@ describe('WorkplaceBindScreen', () => {
         expect(within(dialog).getByText('Петренко Олена')).toBeInTheDocument();
     });
 
-    it('names the factory Wi-Fi even when the 403 came without the server sentence', async () => {
+    it('says the floor proof even when the 403 came without the server sentence', async () => {
         vi.mocked(productionApi.getWorkplaceForPhone).mockRejectedValue(new ApiError(403, null));
 
         renderScreen();
 
         expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Заводська мережа не бачить цей телефон. Підключіться до заводського Wi-Fi і відскануйте код ще раз.',
+            'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
         );
     });
 
-    it('opens no /ws off the plant network, and opens it once the table is read', async () => {
+    it('opens no /ws while the floor proof refuses, and opens it once the table is read', async () => {
         vi.mocked(productionApi.getWorkplaceForPhone).mockRejectedValueOnce(
             new ApiError(403, null),
         );

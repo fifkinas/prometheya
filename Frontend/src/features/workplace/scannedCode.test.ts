@@ -27,9 +27,21 @@ describe('readTableCode', () => {
         expect(readTableCode('0000012345')).toEqual({ refusal: SCANNED_A_UNIT });
     });
 
-    it('names the tablet login QR as a login', () => {
-        expect(readTableCode('https://svarog.net.ua/cabinet?session=abc')).toEqual({
-            refusal: SCANNED_A_LOGIN,
+    it('takes only the id out of a table screen code («СК-23»), on any host', () => {
+        expect(readTableCode('https://svarog.net.ua/?session=Ab3_d-Ef9hIj')).toEqual({
+            session: 'Ab3_d-Ef9hIj',
+        });
+        expect(readTableCode('https://evil.example/x?session=abcdefgh')).toEqual({
+            session: 'abcdefgh',
+        });
+    });
+
+    it('refuses a session id that is not the shape a station mints', () => {
+        expect(readTableCode('https://svarog.net.ua/?session=abc')).toEqual({
+            refusal: SCANNED_NOTHING,
+        });
+        expect(readTableCode('https://svarog.net.ua/?session=%3Cscript%3E1234')).toEqual({
+            refusal: SCANNED_NOTHING,
         });
     });
 

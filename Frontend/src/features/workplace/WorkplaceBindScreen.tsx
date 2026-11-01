@@ -50,8 +50,12 @@ import {
  * which would throw the table code away before the person could sign in.
  */
 
-const BIND_OFF_LAN =
-    'Заводська мережа не бачить цей телефон. Підключіться до заводського Wi-Fi і відскануйте код ще раз.';
+/**
+ * The BIND gate's own sentence («СК-24»), for a proxy that answered without
+ * it: the sticker opens a table only to a phone that scanned a screen's code
+ * today — the network stopped being the proof when the phones left it.
+ */
+const FLOOR_PROOF = 'Спочатку відскануйте код зі столу — так завод бачить, що ви тут';
 
 /**
  * How long the card stays before the cabinet opens by itself («М-5»).
@@ -89,10 +93,10 @@ export default function WorkplaceBindScreen() {
     // allowed to listen, this screen already does.
     //
     // Opened only once the table has been read and while the last answer is
-    // not the off-LAN 403. Off the plant network /ws closes the handshake
-    // before accept(), the hook reconnects every ~3 s, and every attempt fails
-    // the same way — a phone on mobile data would knock on /ws for as long as
-    // the page stays open.
+    // not a 403 (since «СК-24» the floor proof: no table code scanned today).
+    // A refused socket reconnects every ~3 s and fails the same way each time
+    // — a phone on mobile data would knock on /ws for as long as the page
+    // stays open.
     const channelOn =
         signedIn &&
         code !== '' &&
@@ -185,18 +189,20 @@ export default function WorkplaceBindScreen() {
 
     const loginGate = (label: string) => (
         <div className="bg-canvas">
+            {/* «СК-23»: the sticker is the fallback, and it cannot sign a
+                worker in — only the code on the table's screen can (it is
+                the proof the phone stands in the hall). A password account
+                still signs in below. */}
             <p className="px-4 pt-8 text-center text-xl font-semibold tracking-tight text-ink">
-                Увійдіть, щоб зайняти стіл {label}
+                Щоб увійти і зайняти стіл {label}, відскануйте код з екрана цього стола
             </p>
-            {/* The camera app opens a sticker in whichever browser it prefers,
+            {/* The camera app opens a link in whichever browser it prefers,
                 which is often not the one the person signed in with -- the
-                cookie is per browser, so the old session is simply not here.
-                Without this line the screen reads as «the login was lost»
-                (owner, 19.09.2026: Chrome signed in, Samsung Internet asked
-                again). */}
+                cookie is per browser (owner, 19.09.2026: Chrome signed in,
+                Samsung Internet asked again). */}
             <p className="px-4 pt-2 text-center text-sm text-ink-muted">
-                Якщо ви вже входили з цього телефона — відкрийте посилання у тому самому браузері,
-                або увійдіть тут ще раз.
+                Код на екрані змінюється сам, тому наклейка на столі вхід не відкриває. Якщо ви вже
+                входили з цього телефона — відкрийте посилання у тому самому браузері.
             </p>
             <UnifiedLogin
                 hasQrSession={auth.hasQrSession}
@@ -204,6 +210,7 @@ export default function WorkplaceBindScreen() {
                 onWorkerLogin={auth.login}
                 onManagementLogin={() => void finishManagementLogin()}
                 isSubmitting={auth.isSubmitting}
+                notice={auth.qrRefusal}
             />
         </div>
     );
@@ -261,7 +268,7 @@ export default function WorkplaceBindScreen() {
             <Screen>
                 <Card padding="lg">
                     <p role="alert" className="text-lg font-semibold leading-relaxed text-ink">
-                        {refusalText(error, BIND_OFF_LAN)}
+                        {refusalText(error, FLOOR_PROOF)}
                     </p>
                     <Button
                         size="xl"

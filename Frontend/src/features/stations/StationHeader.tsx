@@ -13,6 +13,7 @@ import { StationButton } from './StationButton';
 import { StationCabinet } from './StationCabinet';
 import { kioskIdText } from './kioskIdentity';
 import StationLoginQrCard from './StationLoginQrCard';
+import { signedInText } from './stationLogin';
 import { STATION_TOP } from './stationStyles';
 import { useBadgeSeat } from './useBadgeSeat';
 import { useOutbox } from './useOutbox';
@@ -157,6 +158,14 @@ export default function StationHeader({
         strip = (
             <p role="alert" className="min-w-0 truncate font-semibold text-danger">
                 {badge.notice}
+            </p>
+        );
+    } else if (loginQr?.signedIn && !qrTileShown) {
+        // «СК-23»: a phone just sat down here. The code's tile is gone the
+        // moment the table is taken, so the line says it where it is read.
+        strip = (
+            <p role="status" className="min-w-0 truncate font-semibold text-success">
+                {signedInText(loginQr.signedIn.name, loginQr.signedIn.seated)}
             </p>
         );
     } else if (homing) {

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { QRCodeSVG } from 'qrcode.react';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
@@ -26,6 +25,7 @@ import StationHeader from './StationHeader';
 import { forgetHomedCode, readHomedCode, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import { StationLoginContext, type StationLoginContextValue } from './stationLogin';
+import { LoginQrTile } from './StationLoginQrCard';
 import {
     STATE_SCREEN,
     STATE_TEXT,
@@ -206,6 +206,8 @@ export default function StationApp() {
         // on every network blip would stop the table for nothing.
         content = (
             <StationScreen
+                // Keyed by the table: the code machine is built for one table.
+                key={code}
                 code={code}
                 view={station.data}
                 isError={station.isError}
@@ -382,7 +384,7 @@ function StationScreen({ code, view, isError, updatedAt, homing }: StationScreen
     useOutboxFlusher();
     // A refused kiosk refuses the station's own GET as well: asking it again
     // turns the screen into the lock card that says why.
-    const loginQr = useStationLoginQr(() => {
+    const loginQr = useStationLoginQr(code, () => {
         void queryClient.invalidateQueries({ queryKey: productionKeys.station(code) });
     });
     const isLive = useStationChannel(
@@ -485,7 +487,7 @@ function StationWork({ code, view }: { code: string; view: StationView }) {
         case 'testing':
             return <TestingStation key="testing" code={code} view={view} />;
         case null:
-            return <BenchWithoutAStage code={code} view={view} />;
+            return <BenchWithoutAStage view={view} />;
     }
 }
 
@@ -493,14 +495,13 @@ function StationWork({ code, view }: { code: string; view: StationView }) {
  * A table whose stage nobody set, and nobody at it answers for («О-4»).
  *
  * Two situations, and only one of them is a fault. With nobody bound the
- * screen becomes the table's own sticker: the code is what a phone needs, and
- * a bench whose laminated label peeled off would otherwise have no way in at
- * all. With somebody bound whose post names no stage, the sentence is the one
+ * screen is the table's one code («СК-23»): a phone signs in and sits down
+ * with it, and a bench whose laminated label peeled off still has a way in. With somebody bound whose post names no stage, the sentence is the one
  * `record_scan` would refuse with -- the post, and the two repairs -- because
  * the person is already standing there and should not have to scan a pack to
  * find that out.
  */
-function BenchWithoutAStage({ code, view }: { code: string; view: StationView }) {
+function BenchWithoutAStage({ view }: { view: StationView }) {
     const { workplace, binding } = view;
 
     if (binding) {
@@ -518,40 +519,14 @@ function BenchWithoutAStage({ code, view }: { code: string; view: StationView })
         );
     }
 
-    // `/workplaces/{id}/qr.png` sits behind MANAGE_PRODUCTION and this browser
-    // holds nothing but the kiosk cookie, so the symbol is drawn here rather
-    // than fetched. The trailing slash goes the way the server drops it
-    // (`services/workplace_qr.py`), or the wall would show a different address
-    // from the sticker taped to the bench.
-    const root = view.qr_base_url.endsWith('/') ? view.qr_base_url.slice(0, -1) : view.qr_base_url;
-
-    // The phone-login code is behind the header's «QR входу» here: this
-    // screen is already a code, the table's own, and two symbols side by
-    // side are two symbols somebody scans in the wrong order.
+    // «СК-23»: the table's own screen is the table's one code — the same
+    // code the free table of any other stage shows, which signs a phone in
+    // AND seats it here. The static `/w/<code>` symbol that stood here was a
+    // second code beside it, and two symbols side by side are two symbols
+    // somebody scans in the wrong order.
     return (
-        <div
-            className={`${STATION_WORK_MAIN} flex items-center justify-center gap-[5vmin] portrait:flex-col`}
-        >
-            {/* White, and not a token: a camera reads the symbol off the
-                quiet zone around it, which has to stay white on any theme
-                the wall is set to. */}
-            <div className="aspect-square h-[min(56vmin,100%)] shrink-0 rounded-lg bg-white p-[2vmin] portrait:h-auto portrait:w-[min(56vmin,100%)]">
-                <QRCodeSVG
-                    value={`${root}/w/${code}`}
-                    size={512}
-                    title={`QR-код стола «${workplace.label_uk}»`}
-                    className="h-full w-full"
-                />
-            </div>
-            <div className="flex max-w-[34ch] flex-col gap-[2vmin]">
-                <p className="text-st-battery font-bold text-ink">
-                    {`Стіл «${workplace.label_uk}» вільний`}
-                </p>
-                <p className="text-st-body text-ink">
-                    Відскануйте цей код телефоном, щоб зайняти стіл, або натисніть «Увійти паролем».
-                </p>
-                <p className="text-st-header font-semibold tnum text-ink-muted">{`Код стола: ${code}`}</p>
-            </div>
+        <div className={STATION_WORK_MAIN}>
+            <LoginQrTile />
         </div>
     );
 }

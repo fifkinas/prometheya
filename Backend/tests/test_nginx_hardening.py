@@ -37,7 +37,7 @@ BASELINE = (
     'add_header X-Content-Type-Options "nosniff" always;',
     'add_header X-Frame-Options "DENY" always;',
     'add_header Referrer-Policy "strict-origin-when-cross-origin" always;',
-    'add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=()" always;',
+    'add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(self), payment=()" always;',
     "proxy_hide_header X-Content-Type-Options;",
     "proxy_hide_header X-Frame-Options;",
     "proxy_hide_header Referrer-Policy;",

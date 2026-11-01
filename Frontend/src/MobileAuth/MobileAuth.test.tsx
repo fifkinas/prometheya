@@ -427,7 +427,7 @@ describe('MobileAuth login screen', () => {
 
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
         expect(screen.queryByText('Вхід для керівництва')).not.toBeInTheDocument();
-        expect(screen.queryByText('Потрібен QR-код')).not.toBeInTheDocument();
+        expect(screen.queryByText('Потрібен код з екрана стола')).not.toBeInTheDocument();
     });
 
     it('opens the password step by itself for a management contact', async () => {
@@ -456,14 +456,14 @@ describe('MobileAuth login screen', () => {
         expect(screen.queryByText(/тимчасовий пароль/)).not.toBeInTheDocument();
     });
 
-    it('sends a worker with no code to the QR instruction, and back', async () => {
+    it('sends a worker with no code to the table screen, and back', async () => {
         const user = userEvent.setup();
         withIdentify('telegram');
         renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
 
         await askAbout(user);
 
-        expect(await screen.findByText('Потрібен QR-код')).toBeInTheDocument();
+        expect(await screen.findByText('Потрібен код з екрана стола')).toBeInTheDocument();
         // Where a new hire is added — the plaque that used to sit under the
         // form, now on the one screen it is an answer to.
         expect(screen.getByText(/бригадир додасть вас/)).toBeInTheDocument();

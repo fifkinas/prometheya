@@ -28,6 +28,7 @@ import { MyLabelsBlock } from './MyLabelsBlock';
 import { MyProductionBlock } from './MyProductionBlock';
 import { TableTab } from './TableTab';
 import { TakeTableTab } from './TakeTableTab';
+import { refusalText, retryTransient } from '@/features/workplace/useTakeTable';
 import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets';
 
 interface DashboardProps {
@@ -202,6 +203,9 @@ export function Dashboard({
     const table = useQuery({
         queryKey: authKeys.myTable(),
         queryFn: () => authApi.getMyTable(),
+        // A 403 is the floor proof («СК-24»: no table code scanned on this
+        // phone today) — asking again changes nothing until the person scans.
+        retry: retryTransient,
         refetchInterval: 30_000,
         refetchOnWindowFocus: true,
     });
@@ -398,9 +402,34 @@ export function Dashboard({
                     <TableTab table={table.data} onReleased={() => setTab('overview')} />
                 ) : table.data ? (
                     <TakeTableTab workerId={workerId} />
+                ) : table.error ? (
+                    // «СК-24»: off the floor the table block answers 403 with
+                    // what to do — said where the table would be, while the
+                    // rest of the cabinet reads as usual.
+                    <Card padding="lg">
+                        <p role="alert" className="text-lg font-semibold leading-relaxed text-ink">
+                            {refusalText(
+                                table.error,
+                                'Спочатку відскануйте код зі столу — так завод бачить, що ви тут',
+                            )}
+                        </p>
+                        <Button
+                            size="xl"
+                            className="mt-6"
+                            onClick={() => void table.refetch()}
+                            isLoading={table.isFetching}
+                        >
+                            Спробувати ще раз
+                        </Button>
+                    </Card>
                 ) : (
                     <p className="text-sm text-ink-muted">Перевіряємо, чи ви за столом…</p>
                 )}
+                {/* «СК-25»: what the table's code records about the phone,
+                    said where the table is taken. */}
+                <p className="mt-4 text-sm text-ink-subtle">
+                    Позиція записується лише в момент, коли ви берете стіл.
+                </p>
             </TabPanel>
 
             <TabPanel id="pay" active={active}>

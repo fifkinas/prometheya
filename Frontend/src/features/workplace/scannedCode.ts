@@ -8,6 +8,10 @@
  * `PUBLIC_BASE_URL` and may change), or a bare code. Everything else is refused
  * with the sentence that names what was actually scanned, because the two
  * other QR codes a worker meets every day are right next to the table.
+ *
+ * Since «СК-23» the code on a station's screen is the table's too: its link
+ * carries `?session=<id>`, and only the id is taken out — the page opens its
+ * own `/?session=<id>`, never the scanned address.
  */
 
 /** The server's rule for a table code (`_WORKPLACE_CODE_RE`, `production_service.py`). */
@@ -19,12 +23,16 @@ const SERIAL_RE = /^[0-9]{10}$/;
 const TYPED_SERIAL_RE = /^[0-9]{1,10}$/;
 
 export const SCANNED_A_UNIT = 'Це етикетка виробу, а не стола. Наведіть камеру на наклейку стола.';
-export const SCANNED_A_LOGIN = 'Це код входу з планшета, а не стіл.';
+/** For «Знайти виріб»: the table screen's code is not a pack. */
+export const SCANNED_A_LOGIN = 'Це код з екрана стола, а не етикетка виробу.';
 export const SCANNED_NOTHING = 'Це не наклейка стола.';
 /** The server's own sentence for a malformed code (`WORKPLACE_CODE_RULE`). */
 export const CODE_RULE = 'Код столу — латиниця, цифри й підкреслення, до 16 символів';
 
-export type ScannedTable = { code: string } | { refusal: string };
+export type ScannedTable = { code: string } | { session: string } | { refusal: string };
+
+/** The shape of a code a station mints (`secrets.token_urlsafe(12)` and the like). */
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** The code out of a sticker link, or null when the path is not a table's. */
 function codeFromUrl(url: URL): string | null {
@@ -65,7 +73,10 @@ export function readTableCode(raw: string, typed = false): ScannedTable {
     if (url) {
         const code = codeFromUrl(url);
         if (code) return { code };
-        if (url.searchParams.has('session')) return { refusal: SCANNED_A_LOGIN };
+        const session = url.searchParams.get('session');
+        if (session !== null) {
+            return SESSION_ID_RE.test(session) ? { session } : { refusal: SCANNED_NOTHING };
+        }
         return { refusal: SCANNED_NOTHING };
     }
 

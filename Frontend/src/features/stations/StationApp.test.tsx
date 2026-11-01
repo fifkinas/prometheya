@@ -34,10 +34,21 @@ vi.mock('@/hooks/useStationChannel', () => ({
 /** The socket opens and the server answers with a code. */
 function serverDrawsCode(sessionId: string) {
     act(() => channel.listener?.onOpen?.((payload) => channel.sent.push(payload)));
-    act(() => channel.listener?.onMessage?.({ type: 'new_qr', session_id: sessionId }));
+    act(() =>
+        channel.listener?.onMessage?.({
+            type: 'new_table_qr',
+            session_id: sessionId,
+            workplace_code: 'weld_1',
+            ttl: 60,
+            refresh_ms: 30_000,
+        }),
+    );
 }
 
-const LOGIN_CARD = { name: 'Вхід з телефону' } as const;
+/** The table's one code («СК-23»), wherever it is drawn. */
+const LOGIN_CARD = { name: 'Код стола' } as const;
+const CODE_TITLE = 'QR-код стола для входу з телефону';
+const GET_TABLE_QR = (code: string) => ({ action: 'get_table_qr', workplace_code: code });
 
 const LOCKED = 'Станцію заблоковано. Введіть пароль планшета.';
 const ROTATED = 'Пароль планшета змінено. Попросіть бригадира ввести новий.';
@@ -171,7 +182,7 @@ describe('StationApp', () => {
         expect(screen.queryByTitle(/QR-код стола/)).toBeNull();
     });
 
-    it('turns a free bench with no stage into its own sticker', async () => {
+    it('gives a free bench with no stage the table code, and no second symbol', async () => {
         vi.spyOn(productionApi, 'getStation').mockResolvedValue(
             makeStationView(
                 { station_kind: null, code: 'w1_4', label_uk: 'Стіл 4' },
@@ -179,38 +190,19 @@ describe('StationApp', () => {
             ),
         );
         renderAt('/station/w1_4');
-
-        // The symbol is drawn here because `qr.png` needs a right the kiosk
-        // does not hold; the trailing slash goes the way the server drops it.
-        const symbol = await screen.findByTitle('QR-код стола «Стіл 4»');
-        expect(symbol).toBeInTheDocument();
-        expect(screen.getByText('Код стола: w1_4')).toBeInTheDocument();
-    });
-
-    it('keeps the phone-login code behind «QR входу» beside a free table’s own bind code', async () => {
-        const user = userEvent.setup();
-        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
-            makeStationView(
-                { station_kind: null, code: 'w1_4', label_uk: 'Стіл 4' },
-                { effective_kind: null, qr_base_url: 'https://svarog.net.ua/' },
-            ),
-        );
-        renderAt('/station/w1_4');
-        await screen.findByTitle('QR-код стола «Стіл 4»');
+        await screen.findByRole('heading', { name: 'Стіл 4' });
 
         serverDrawsCode('code-free');
 
-        expect(channel.sent).toEqual([{ action: 'get_qr' }]);
-        // Two codes, two jobs, never side by side («СК-17»): the table's own
-        // is the screen, the login code is one press away.
-        expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
-        await user.click(screen.getByRole('button', { name: 'QR входу' }));
-
-        const card = within(screen.getByRole('dialog')).getByRole('region', LOGIN_CARD);
-        expect(card).toHaveTextContent('Вхід з телефону (перший раз)');
-        expect(card).toHaveTextContent('Код оновлюється сам');
-        expect(screen.getByTitle('QR-код для входу з телефону')).toBeInTheDocument();
-        expect(screen.getByTitle('QR-код стола «Стіл 4»')).toBeInTheDocument();
+        // «СК-23»: the static `/w/<code>` symbol is gone; the one code is the
+        // table's own, asked for by this table's code.
+        expect(channel.sent).toEqual([GET_TABLE_QR('w1_4')]);
+        const tile = screen.getByRole('region', LOGIN_CARD);
+        expect(tile).toHaveTextContent('Стіл «Стіл 4» вільний');
+        expect(tile).toHaveTextContent('Сісти за стіл з телефону');
+        expect(screen.getAllByTitle(CODE_TITLE)).toHaveLength(1);
+        expect(screen.queryByText('Код стола: w1_4')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'QR входу' })).toBeNull();
     });
 
     it('shows the phone-login code at an occupied table too', async () => {
@@ -237,10 +229,11 @@ describe('StationApp', () => {
         // «СК-17»: collapsed to the header's button while somebody works here.
         expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
         await user.click(screen.getByRole('button', { name: 'QR входу' }));
-        expect(
-            within(screen.getByRole('dialog')).getByRole('region', LOGIN_CARD),
-        ).toBeInTheDocument();
-        expect(screen.getByTitle('QR-код для входу з телефону')).toBeInTheDocument();
+        const card = within(screen.getByRole('dialog')).getByRole('region', LOGIN_CARD);
+        expect(card).toHaveTextContent('Сісти за цей стіл з телефону');
+        expect(card).toHaveTextContent('Якщо стіл зайнятий, телефон запитає, чи пересісти.');
+        expect(card).toHaveTextContent('Код оновлюється сам');
+        expect(screen.getByTitle(CODE_TITLE)).toBeInTheDocument();
         // The password is the other way in, beside it.
         expect(screen.getByRole('button', { name: 'Увійти паролем' })).toBeInTheDocument();
     });
@@ -253,7 +246,9 @@ describe('StationApp', () => {
 
         const tile = screen.getByRole('region', LOGIN_CARD);
         expect(tile).toHaveTextContent('Стіл «Зварювання 1» вільний');
-        expect(tile).toHaveTextContent('Вхід з телефону (перший раз)');
+        expect(tile).toHaveTextContent(
+            'Наведіть камеру телефона на цей код — ви увійдете і сядете за цей стіл.',
+        );
         // The code is on screen, so the header does not offer it a second time.
         expect(screen.queryByRole('button', { name: 'QR входу' })).toBeNull();
         expect(screen.getByRole('button', { name: 'Увійти паролем' })).toBeInTheDocument();
@@ -276,19 +271,97 @@ describe('StationApp', () => {
         expect(screen.getByRole('button', { name: 'QR входу' })).toBeInTheDocument();
     });
 
-    it('says who signed in, without a name when the server sends none', async () => {
+    it('says who sat down for six seconds and draws the next code at once', async () => {
         vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
         renderAt();
         await screen.findByRole('heading', { name: 'Зварювання 1' });
         serverDrawsCode('code-1');
 
-        act(() => channel.listener?.onMessage?.({ type: 'auth_success', worker_full_name: '' }));
+        act(() =>
+            channel.listener?.onMessage?.({
+                type: 'auth_success',
+                worker_full_name: 'Коваленко Олег',
+                seated: true,
+                workplace_code: 'weld_1',
+            }),
+        );
 
         expect(
             within(screen.getByRole('region', LOGIN_CARD)).getByRole('status'),
-        ).toHaveTextContent(/^Вхід виконано — тепер відскануйте код стола$/);
+        ).toHaveTextContent(/^Вхід виконано — Коваленко Олег за столом$/);
         // The spent code is replaced at once.
-        expect(channel.sent).toEqual([{ action: 'get_qr' }, { action: 'get_qr' }]);
+        expect(channel.sent).toEqual([GET_TABLE_QR('weld_1'), GET_TABLE_QR('weld_1')]);
+    });
+
+    it('says who sat down in the header once the table is taken and the tile is gone', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(
+            makeStationView(
+                {},
+                {
+                    binding: {
+                        worker_id: 7,
+                        full_name: 'Коваленко Олег',
+                        post_label: 'Зварник',
+                        photo_version: null,
+                        bound_at: '2026-11-01T07:02:00+02:00',
+                    },
+                },
+            ),
+        );
+        renderAt();
+        await screen.findByText('Коваленко Олег');
+        serverDrawsCode('code-busy');
+
+        act(() =>
+            channel.listener?.onMessage?.({
+                type: 'auth_success',
+                worker_full_name: 'Коваленко Олег',
+                seated: true,
+                workplace_code: 'weld_1',
+            }),
+        );
+
+        expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
+        expect(
+            screen
+                .getAllByRole('status')
+                .some((node) => node.textContent === 'Вхід виконано — Коваленко Олег за столом'),
+        ).toBe(true);
+    });
+
+    it('says a hidden worker sat down without a name', async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
+        renderAt();
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+        serverDrawsCode('code-1');
+
+        act(() =>
+            channel.listener?.onMessage?.({
+                type: 'auth_success',
+                worker_full_name: '',
+                seated: true,
+                workplace_code: 'weld_1',
+            }),
+        );
+
+        expect(
+            within(screen.getByRole('region', LOGIN_CARD)).getByRole('status'),
+        ).toHaveTextContent(/^Вхід виконано — ви за столом$/);
+    });
+
+    it("puts the server's sentence where the code would be when it draws none", async () => {
+        vi.spyOn(productionApi, 'getStation').mockResolvedValue(makeStationView());
+        renderAt();
+        await screen.findByRole('heading', { name: 'Зварювання 1' });
+        act(() => channel.listener?.onOpen?.((payload) => channel.sent.push(payload)));
+        const sentence =
+            "Станція не знає свого стола — оновіть сторінку або прив'яжіть її в «Пристроях»";
+
+        act(() => channel.listener?.onMessage?.({ type: 'table_qr_error', message: sentence }));
+
+        expect(within(screen.getByRole('region', LOGIN_CARD)).getByRole('alert')).toHaveTextContent(
+            sentence,
+        );
     });
 
     it('hands the screen to the lock card when the server refuses the kiosk', async () => {
@@ -304,7 +377,7 @@ describe('StationApp', () => {
 
         expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
         expect(await screen.findByText(ROTATED)).toBeInTheDocument();
-        expect(screen.queryByTitle('QR-код для входу з телефону')).toBeNull();
+        expect(screen.queryByTitle(CODE_TITLE)).toBeNull();
     });
 
     it('names the post and both repairs when the person at the bench has no stage', async () => {

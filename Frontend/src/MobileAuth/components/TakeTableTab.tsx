@@ -8,6 +8,7 @@ import {
     type SyntheticEvent,
 } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { Camera, Maximize, Minus, Plus } from 'lucide-react';
 
 import { authApi, type MyTables, type TakeableTable } from '@/api/authService';
@@ -80,6 +81,7 @@ export function TakeTableTab({ workerId }: TakeTableTabProps) {
         isMine: (person) => workerId !== null && person.worker_id === workerId,
     });
 
+    const navigate = useNavigate();
     const [scanning, setScanning] = useState(false);
     const [typed, setTyped] = useState('');
     /** What the last scan or the last typed code turned out to be, when it was not a table. */
@@ -96,6 +98,12 @@ export function TakeTableTab({ workerId }: TakeTableTabProps) {
             setNotice(read.refusal);
             return;
         }
+        if ('session' in read) {
+            // «СК-23»: the table screen's code — this page's own login link
+            // signs in and seats with it, the cookie of this very browser.
+            void navigate(`/?session=${encodeURIComponent(read.session)}`);
+            return;
+        }
         if (fromField) setTyped(read.code);
         take(read.code);
     };
@@ -108,8 +116,9 @@ export function TakeTableTab({ workerId }: TakeTableTabProps) {
     const data = tables.data;
     if (!data) {
         if (!tables.error) return <p className="text-sm text-ink-muted">Завантажуємо столи…</p>;
-        // 403 is the phone off the plant network: the bind would refuse it too,
-        // so no door is offered, only the way to put it right.
+        // 403 is the floor proof («СК-24»: no table code scanned on this phone
+        // today): the bind would refuse it too, so no door is offered, only
+        // the way to put it right — the server's sentence says which.
         return (
             <Card padding="lg">
                 <p role="alert" className="text-lg font-semibold leading-relaxed text-ink">
@@ -186,7 +195,8 @@ export function TakeTableTab({ workerId }: TakeTableTabProps) {
                     Ви зараз не за столом
                 </h2>
                 <p className="mt-1 text-sm text-ink-muted">
-                    Відскануйте наклейку стола камерою, введіть його код або оберіть стіл на схемі.
+                    Відскануйте камерою код з екрана стола або його наклейку, введіть код стола або
+                    оберіть стіл на схемі.
                 </p>
 
                 <div className="mt-5 flex flex-col gap-5">

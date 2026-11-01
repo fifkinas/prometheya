@@ -584,6 +584,28 @@ export const BindResultSchema = z.object({
 });
 export type BindResult = z.infer<typeof BindResultSchema>;
 
+/**
+ * What a table's one code did with a scan («СК-23», P-10): the same seat as
+ * `/bind`'s, said by `/auth/check`, `/auth/login` and `/bind` with `session_id`.
+ *
+ * `bound` — the person sits here now; `occupied` — somebody else does, and the
+ * code stays this device's for «Пересісти сюди»; `refused` — «present today»
+ * or a rule of the table's own said no, in `detail`; `used` / `gone` — the
+ * code was another device's, or its screen is not answering (`detail` again).
+ * The screen says `detail` as it comes and never words a refusal itself.
+ */
+export const SeatSchema = z.object({
+    result: z.enum(['bound', 'occupied', 'refused', 'used', 'gone']),
+    detail: z.string().nullable().default(null),
+    /** Which key let the person in: the door, the hand mark, or a door feed that is down. */
+    presence: z.enum(['door', 'mark', 'feed_down']).nullable().default(null),
+    workplace: WorkplaceSchema.nullable().default(null),
+    binding: BoundWorkerSchema.nullable().default(null),
+    occupant: BoundWorkerSchema.nullable().default(null),
+    moved_from: WorkplaceRefSchema.nullable().default(null),
+});
+export type Seat = z.infer<typeof SeatSchema>;
+
 export const ReleaseResultSchema = z.object({
     released: z.boolean(),
     workplace: WorkplaceSchema.nullable(),
@@ -1964,6 +1986,24 @@ export const productionApi = {
                 : { expected_occupant_id: expectedOccupantId }),
         });
         return validate(BindResultSchema, res.data, 'production/bind');
+    },
+
+    /**
+     * «Пересісти сюди» after a table's code answered `occupied` («СК-23»): the
+     * same code, by the same device, within its claim window, with the person
+     * shown. A refusal comes back as the HTTP error — a 409 for a used code,
+     * a 403 for «Вас сьогодні не відмічено…» — whose sentence the screen
+     * says in place.
+     */
+    bindWithCode: async (body: {
+        workplace_code: string;
+        session_id: string;
+        displace: boolean;
+        expected_occupant_id?: number;
+        geo?: unknown;
+    }): Promise<Seat> => {
+        const res = await api.post<Envelope>(`${BASE}/bind`, body);
+        return validate(SeatSchema, res.data, 'production/bind code');
     },
 
     /** Leave whatever table this phone's worker holds. The route takes no body. */

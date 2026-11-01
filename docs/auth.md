@@ -548,9 +548,11 @@ nginx is the one source of the baseline headers, on both servers and on every
 answer — the built files, nginx's own error pages, and the proxied API alike:
 `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
 strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(self),
-microphone=(), geolocation=(), payment=()` — the camera stays open to this origin
+microphone=(), geolocation=(self), payment=()` — the camera stays open to this origin
 because the cabinet's table scanner («П-10») reads QR codes with it on the
-phone. The table tablet («Т») does not: Fully denies the camera to web pages
+phone, and the position since «СК-25» (01.11.2026) because the phone reports it
+once with a table's code (`Frontend/src/lib/position.ts`; a recorded signal,
+never a gate) — the browser still asks the person first. The table tablet («Т») does not: Fully denies the camera to web pages
 (`scripts/station-tablet/install.md`), and its door is the wedge scanner. Until this change only the backend's answers carried the first
 three; the static files and the error pages carried none. The backend's copies are
 hidden at the proxy (`proxy_hide_header`) so no answer carries a header twice, and

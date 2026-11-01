@@ -3,10 +3,11 @@ import { QRCodeSVG } from 'qrcode.react';
 
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
-import { useStationLogin } from './stationLogin';
+import { signedInText, useStationLogin } from './stationLogin';
 
-// The kiosk's exact string (TabletApp/screens/QrScreen.tsx), so the phone's
-// login page reads `?session=` the way it always has.
+// The kiosk's exact string (TabletApp/screens/QrScreen.tsx): the phone's
+// login page reads `?session=`, and since «СК-23» the code behind it is the
+// table's, so the same page signs the phone in and seats it.
 const FRONTEND_URL = `${location.protocol}//${location.host}`;
 
 /**
@@ -25,7 +26,7 @@ function LoginSymbol({ sessionId, size }: { sessionId: string | null; size: stri
                 <QRCodeSVG
                     value={`${FRONTEND_URL}/?session=${sessionId}`}
                     size={QR_SIZE}
-                    title="QR-код для входу з телефону"
+                    title="QR-код стола для входу з телефону"
                     className="h-full w-full"
                 />
             ) : (
@@ -41,8 +42,15 @@ function LoginCaption({ qr }: { qr: StationLoginQr }) {
     if (qr.signedIn) {
         return (
             <p role="status" className="text-st-header font-semibold text-success">
-                {qr.signedIn.name && <span className="block">{qr.signedIn.name}</span>}
-                Вхід виконано — тепер відскануйте код стола
+                {signedInText(qr.signedIn.name, qr.signedIn.seated)}
+            </p>
+        );
+    }
+    if (qr.error) {
+        // The server's own sentence: which repair it is is the server's to say.
+        return (
+            <p role="alert" className="text-st-header font-semibold text-danger">
+                {qr.error}
             </p>
         );
     }
@@ -56,9 +64,11 @@ function LoginCaption({ qr }: { qr: StationLoginQr }) {
 }
 
 /**
- * «Вхід з телефону» — the code a new person scans to sign in at all
- * («СК-9a», 24.10.2026), as the header's «QR входу» window shows it
- * («СК-17»): at an occupied table, and wherever the work area is busy.
+ * The table's one code («СК-23», P-10 D1) as the header's «QR входу» window
+ * shows it («СК-17»): at an occupied table, and wherever the work area is
+ * busy. The same code as the free table's tile — a phone that scans it signs
+ * in and sits down here, or is shown who holds the table and asked whether
+ * to take it.
  *
  * Gone when the server says the kiosk is locked: the page's lock card takes
  * the screen, and a code nobody can use is not left beside it.
@@ -67,11 +77,15 @@ export default function StationLoginQrCard({ qr }: { qr: StationLoginQr }) {
     if (qr.locked) return null;
 
     return (
-        <section aria-label="Вхід з телефону" className="flex flex-col items-center gap-4">
+        <section aria-label="Код стола" className="flex flex-col items-center gap-4">
             <LoginSymbol sessionId={qr.sessionId} size="h-[min(52vmin,420px)]" />
             <div className="flex max-w-[36ch] flex-col gap-1 text-center">
                 <p className="text-st-header font-semibold text-ink">
-                    Вхід з телефону (перший раз)
+                    Сісти за цей стіл з телефону
+                </p>
+                <p className="text-st-body text-ink">
+                    Наведіть камеру телефона на код. Якщо стіл зайнятий, телефон запитає, чи
+                    пересісти.
                 </p>
                 <LoginCaption qr={qr} />
             </div>
@@ -81,14 +95,12 @@ export default function StationLoginQrCard({ qr }: { qr: StationLoginQr }) {
 
 /**
  * The free table's whole work area («СК-17», the owner, 29.10.2026): with
- * nobody at the table, the login code IS the screen — large, with the table's
- * name and what to do next. The first scan or the first press replaces it,
- * and the header's «QR входу» takes over.
+ * nobody at the table, the table's one code IS the screen — large, with the
+ * table's name and what to do next. The first seat replaces it, and the
+ * header's «QR входу» takes over.
  *
- * The wording is the honest order of things: this code signs a phone in;
- * the table becomes a person's by its own sticker or by a badge, which is
- * what the line under it says. The two are never on screen at once, so they
- * cannot be mistaken for each other.
+ * Since «СК-23» one scan of it signs the phone in AND seats it here; the
+ * badge and the password are the two ways in without a phone.
  */
 export function LoginQrTile() {
     const login = useStationLogin();
@@ -106,7 +118,7 @@ export function LoginQrTile() {
 
     return (
         <section
-            aria-label="Вхід з телефону"
+            aria-label="Код стола"
             className="flex h-full min-h-0 items-center justify-center gap-[5vmin] portrait:flex-col"
         >
             <LoginSymbol
@@ -117,12 +129,11 @@ export function LoginQrTile() {
                 <p className="text-st-battery font-bold text-ink">
                     {`Стіл «${login.tableLabel}» вільний`}
                 </p>
-                <p className="text-st-header font-semibold text-ink">
-                    Вхід з телефону (перший раз)
-                </p>
+                <p className="text-st-header font-semibold text-ink">Сісти за стіл з телефону</p>
                 <p className="text-st-body text-ink">
-                    Відскануйте цей код телефоном — і ви увійдете. Щоб зайняти стіл, відскануйте
-                    телефоном QR на столі або прикладіть свій бейдж до сканера стола.
+                    Наведіть камеру телефона на цей код — ви увійдете і сядете за цей стіл. Першого
+                    разу телефон попросить ваш номер. Без телефона — прикладіть бейдж до сканера
+                    стола або натисніть «Увійти паролем».
                 </p>
                 <LoginCaption qr={login.qr} />
             </div>

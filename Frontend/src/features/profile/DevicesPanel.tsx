@@ -75,6 +75,24 @@ function DeviceIcon({ label }: { label: string }) {
     return <Monitor size={20} aria-hidden="true" className="shrink-0 text-ink-muted" />;
 }
 
+/** What a device list says about the place a phone signed in from. */
+const OFF_PLANT = 'вхід не з заводу';
+
+/**
+ * «вхід не з заводу», then the server's position line («СК-24», «СК-25»).
+ *
+ * Composed, never computed: whether the address is the plant's and how far
+ * the position is are the server's answers. Its far-away line already begins
+ * with «вхід не з заводу», so the words are not said twice.
+ */
+function placeText(device: Device): string | null {
+    const line = device.place_line ?? null;
+    const parts: string[] = [];
+    if (device.off_plant_network && !line?.startsWith(OFF_PLANT)) parts.push(OFF_PLANT);
+    if (line) parts.push(line);
+    return parts.length > 0 ? parts.join(', ') : null;
+}
+
 /**
  * One row, live or finished.
  *
@@ -93,6 +111,7 @@ function DeviceRow({
     isEnding: boolean;
     isBusy: boolean;
 }) {
+    const place = placeText(device);
     return (
         <li
             className={`flex flex-wrap items-start gap-3 rounded-md border p-3 ${
@@ -127,6 +146,7 @@ function DeviceRow({
                     Вхід: {whenLabel(device.created_at)}
                     {device.ip ? ` · ${device.ip}` : ''}
                 </div>
+                {place && <div className="text-xs font-semibold text-warning">{place}</div>}
             </div>
 
             {device.is_live && (

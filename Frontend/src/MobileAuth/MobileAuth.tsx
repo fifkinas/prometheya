@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useSearchParams, useNavigate, Navigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ClipboardCheck, Printer } from 'lucide-react';
@@ -6,6 +6,7 @@ import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
 import { UnifiedLogin } from '@/features/auth/UnifiedLogin';
+import { TableSeatScreen } from '@/features/workplace/TableSeatScreen';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
 import { PrintModal } from '@/MobileAuth/components/PrintModal';
@@ -80,7 +81,24 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         hasQrSession,
         isSubmitting,
         login,
+        seat,
+        qrRefusal,
     } = useWorkerAuth(sessionId);
+
+    /**
+     * The scanned code whose seat answer has been read («СК-23»): the screen
+     * that says it is shown once, and «Відкрити кабінет» leaves it for good.
+     */
+    const [seatRead, setSeatRead] = useState<string | null>(null);
+    const leaveSeat = useCallback(
+        (atTable: boolean) => {
+            setSeatRead(sessionId);
+            // Seated: the cabinet on its «Стіл» tab, the code out of the
+            // address bar. Not seated: the ordinary landing of this session.
+            if (atTable) void navigate('/cabinet?from=table', { replace: true });
+        },
+        [navigate, sessionId],
+    );
     const { stats, error: statsError, fetchStats } = useStats(workerNumber, statsDay);
     const printLogic = useMobilePrint(() => {
         void fetchStats();
@@ -189,6 +207,13 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                 </p>
             </div>
         );
+    }
+
+    if (status === 'success' && seat && sessionId && seatRead !== sessionId) {
+        // «СК-23»: the table's one code signed this phone in, and either
+        // seated it or says why not — before any landing, so a manager
+        // sitting down at a bench is told so too.
+        return <TableSeatScreen seat={seat} sessionId={sessionId} onOpenCabinet={leaveSeat} />;
     }
 
     if (status === 'success') {
@@ -374,6 +399,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                 onWorkerLogin={login}
                 onManagementLogin={() => void finishManagementLogin()}
                 isSubmitting={isSubmitting}
+                notice={qrRefusal}
             />
         </div>
     );

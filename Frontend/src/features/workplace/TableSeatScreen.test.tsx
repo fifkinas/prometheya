@@ -1,0 +1,142 @@
+/**
+ * The phone after a table's one code («СК-23»): what each answer of the
+ * server says, and what «Пересісти сюди» sends.
+ */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { productionApi } from '@/api/production.api';
+import type { BoundWorker, Seat, Workplace } from '@/api/production.api';
+import { forgetPositions } from '@/lib/position';
+
+import { SEATED_HANDOVER_MS, TableSeatScreen } from './TableSeatScreen';
+
+vi.mock('@/api/production.api', () => ({
+    productionApi: { bindWithCode: vi.fn() },
+}));
+
+const TABLE: Workplace = {
+    id: 3,
+    code: 'w1_3',
+    station_kind: 'welding',
+    label_uk: 'Зварювання 3',
+    is_active: true,
+    display_order: 3,
+    allowed_posts: null,
+};
+
+const ME: BoundWorker = {
+    worker_id: 42,
+    full_name: 'Тест Людина',
+    post_label: 'Зварник',
+    photo_version: null,
+    bound_at: '2026-11-01T05:12:00Z',
+};
+
+const COLLEAGUE: BoundWorker = { ...ME, worker_id: 77, full_name: 'Петренко Олена' };
+
+function seat(over: Partial<Seat>): Seat {
+    return {
+        result: 'bound',
+        detail: null,
+        presence: 'door',
+        workplace: TABLE,
+        binding: null,
+        occupant: null,
+        moved_from: null,
+        ...over,
+    };
+}
+
+function renderSeat(value: Seat, onOpenCabinet = vi.fn()) {
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    render(
+        <QueryClientProvider client={client}>
+            <TableSeatScreen seat={value} sessionId="code-abc12345" onOpenCabinet={onOpenCabinet} />
+        </QueryClientProvider>,
+    );
+    return onOpenCabinet;
+}
+
+beforeEach(() => {
+    forgetPositions();
+    // No geolocation in this browser: the reading is «unavailable» at once.
+    vi.stubGlobal('navigator', {});
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.mocked(productionApi.bindWithCode).mockReset();
+});
+
+describe('TableSeatScreen', () => {
+    it('names the table and opens the cabinet on «Стіл» by itself', () => {
+        vi.useFakeTimers();
+        const open = renderSeat(seat({ binding: ME }));
+
+        expect(
+            screen.getByRole('heading', { name: 'Ви за столом «Зварювання 3»' }),
+        ).toBeInTheDocument();
+        expect(
+            screen.getByText('Сканування на цьому столі зараховуються вам.'),
+        ).toBeInTheDocument();
+        expect(open).not.toHaveBeenCalled();
+
+        act(() => {
+            vi.advanceTimersByTime(SEATED_HANDOVER_MS);
+        });
+        expect(open).toHaveBeenCalledWith(true);
+    });
+
+    it('says which table the person was moved from', () => {
+        renderSeat(seat({ binding: ME, moved_from: { code: 'w1_1', label_uk: 'Зварювання 1' } }));
+        expect(screen.getByText('Вас переміщено зі столу Зварювання 1')).toBeInTheDocument();
+    });
+
+    it("shows the server's sentence for a used code, as it came", () => {
+        const sentence = 'Цей код уже використано — відскануйте новий код з екрана стола';
+        const open = renderSeat(seat({ result: 'used', detail: sentence, workplace: null }));
+
+        expect(screen.getByRole('alert')).toHaveTextContent(sentence);
+        expect(screen.getByText('Ви увійшли в систему, але стіл не зайняли.')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Відкрити кабінет' }));
+        expect(open).toHaveBeenCalledWith(false);
+    });
+
+    it('names the occupant before offering to displace, and sends their id', async () => {
+        vi.mocked(productionApi.bindWithCode).mockResolvedValue(seat({ binding: ME }));
+        renderSeat(seat({ result: 'occupied', occupant: COLLEAGUE }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Петренко Олена');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Пересісти сюди' }));
+
+        await waitFor(() =>
+            expect(productionApi.bindWithCode).toHaveBeenCalledWith({
+                workplace_code: 'w1_3',
+                session_id: 'code-abc12345',
+                displace: true,
+                expected_occupant_id: 77,
+                geo: { state: 'unavailable' },
+            }),
+        );
+        expect(
+            await screen.findByRole('heading', { name: 'Ви за столом «Зварювання 3»' }),
+        ).toBeInTheDocument();
+    });
+
+    it('leaves the table to its occupant on cancel and still offers the move', async () => {
+        renderSeat(seat({ result: 'occupied', occupant: COLLEAGUE }));
+
+        const dialog = await screen.findByRole('dialog');
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(screen.getByText('Петренко Олена')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Пересісти сюди' })).toBeInTheDocument();
+        expect(productionApi.bindWithCode).not.toHaveBeenCalled();
+    });
+});

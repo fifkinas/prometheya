@@ -1499,6 +1499,14 @@ afterwards (owner, 27.08.2026).
   was. `/auth/identify` already searched every shape a number could be written
   in, so normalising on write locks nobody out.
 
+## The table's one code on the phone («СК-23», «СК-25», 01.11.2026)
+
+The scan of a station screen's code is a sign-in and a seat at once, so the phone's login page owns the seat's answer: `useWorkerAuth` returns `seat` (the login's, else the check's) and `qrRefusal` (the server's sentence for a code it will not take, said over the form rather than as a toast), and `MobileAuth` draws `features/workplace/TableSeatScreen.tsx` before its usual landing. The stations doc, «One code at the table», has every sentence.
+
+- **The position is asked once and never waited on.** `lib/position.ts` is the only file that touches `navigator.geolocation`: one reading per scanned code (`positionFor`), cut at 5 s whatever the prompt does, a refusal or a timeout is a state sent like a coordinate. It rides the check's query and the login's and the bind's body; nginx's `Permissions-Policy` says `geolocation=(self)` for it. The cabinet's «Стіл» tab carries «Позиція записується лише в момент, коли ви берете стіл.»
+- **The device list shows the server's words.** «Пристрої» in «Мій профіль» puts «вхід не з заводу» and the server's `place_line` («(≈ 3,2 км)», «геопозиція: відмовлено») under a row; the screen never measures a distance.
+- **From home** the cabinet reads; anything that acts (the seat, the print) answers the floor-proof 403, and the tab says that sentence in place with «Спробувати ще раз».
+
 ## A refusal the person can act on
 
 ### A screen that may print for nobody says so instead of offering names

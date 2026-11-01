@@ -40,6 +40,11 @@ interface UnifiedLoginProps {
     /** A password login finished: the cookie is set, go and read who it is. */
     onManagementLogin: () => void;
     isSubmitting: boolean;
+    /**
+     * The server's refusal of the scanned code, in its own words («СК-23»):
+     * said over the form, where the next step is decided.
+     */
+    notice?: string | null;
 }
 
 function formatPhoneNumber(value: string) {
@@ -58,6 +63,7 @@ export function UnifiedLogin({
     onWorkerLogin,
     onManagementLogin,
     isSubmitting,
+    notice = null,
 }: UnifiedLoginProps) {
     const toast = useToast();
     const [step, setStep] = useState<Step>('CONTACT');
@@ -200,11 +206,19 @@ export function UnifiedLogin({
                         <QrCode size={40} aria-hidden="true" />
                     </div>
                     <h1 className="mb-4 text-center text-2xl font-semibold tracking-tight text-ink">
-                        Потрібен QR-код
+                        Потрібен код з екрана стола
                     </h1>
+                    {notice && (
+                        <p
+                            role="alert"
+                            className="mb-4 rounded-md border border-danger/30 bg-danger/15 p-3 text-sm font-semibold text-danger"
+                        >
+                            {notice}
+                        </p>
+                    )}
                     <p className="mb-6 text-center text-base leading-relaxed text-ink-muted">
-                        Підійдіть до планшета в цеху й наведіть камеру на QR-код — після цього ви
-                        увійдете в систему.
+                        Підійдіть до свого стола й наведіть камеру телефона на QR-код на його екрані
+                        — ви увійдете в систему і сядете за цей стіл.
                     </p>
                     <div className="flex flex-col gap-3">
                         <a
@@ -245,6 +259,15 @@ export function UnifiedLogin({
                     Введіть свій {kind === 'phone' ? 'номер телефону' : 'email'} — далі система
                     підкаже, що робити.
                 </p>
+
+                {notice && (
+                    <p
+                        role="alert"
+                        className="mb-5 rounded-md border border-danger/30 bg-danger/15 p-3 text-sm font-semibold text-danger"
+                    >
+                        {notice}
+                    </p>
+                )}
 
                 <form onSubmit={(e) => void submitContact(e)} className="flex flex-col gap-5">
                     {kind === 'phone' ? (

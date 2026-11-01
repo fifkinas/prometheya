@@ -8,6 +8,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,8 +29,7 @@ vi.mock('@/api/production.api', () => ({
     productionApi: { getWorkplaceForPhone: vi.fn(), bind: vi.fn(), release: vi.fn() },
 }));
 
-const OFF_LAN =
-    'Заводська мережа не бачить цей телефон. Підключіться до заводського Wi-Fi і відскануйте код ще раз.';
+const FLOOR_PROOF = 'Спочатку відскануйте код зі столу — так завод бачить, що ви тут';
 
 function table(
     overrides: Partial<TakeableTable> & Pick<TakeableTable, 'id' | 'code'>,
@@ -156,7 +156,12 @@ function renderTab() {
     });
     render(
         <QueryClientProvider client={queryClient}>
-            <TakeTableTab workerId={42} />
+            <MemoryRouter initialEntries={['/cabinet']}>
+                <Routes>
+                    <Route path="/cabinet" element={<TakeTableTab workerId={42} />} />
+                    <Route path="/" element={<p>login page</p>} />
+                </Routes>
+            </MemoryRouter>
         </QueryClientProvider>,
     );
     return queryClient;
@@ -325,13 +330,27 @@ describe('TakeTableTab', () => {
         expect(getUserMedia).not.toHaveBeenCalled();
     });
 
-    it('offers no door off the plant network, only the way back', async () => {
-        vi.mocked(authApi.getMyTables).mockRejectedValue(new ApiError(403, { detail: OFF_LAN }));
+    it('offers no door to a phone not proved at a table today, only the way back', async () => {
+        vi.mocked(authApi.getMyTables).mockRejectedValue(
+            new ApiError(403, { detail: FLOOR_PROOF }),
+        );
         renderTab();
 
-        expect(await screen.findByRole('alert')).toHaveTextContent(OFF_LAN);
+        expect(await screen.findByRole('alert')).toHaveTextContent(FLOOR_PROOF);
         expect(screen.queryByLabelText('Код стола')).toBeNull();
         expect(screen.getByRole('button', { name: 'Спробувати ще раз' })).toBeInTheDocument();
+    });
+
+    it('opens its own login link with the id of a table screen code, never the scanned address', async () => {
+        renderTab();
+
+        fireEvent.change(await screen.findByLabelText('Код стола'), {
+            target: { value: 'https://evil.example/?session=ab3_d-ef9hij' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Зайняти стіл' }));
+
+        expect(await screen.findByText('login page')).toBeInTheDocument();
+        expect(productionApi.bind).not.toHaveBeenCalled();
     });
 
     it('keeps the unit-label sentence for a pack pasted into the code field', async () => {
