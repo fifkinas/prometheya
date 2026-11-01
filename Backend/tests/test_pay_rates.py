@@ -583,7 +583,9 @@ class TestPaying:
         )
         await db.flush()
 
-        data = await payments.worker_payments(db, person.id, today_kyiv())
+        # The month of the worked day, not of today: on the 1st and 2nd of a
+        # month the day two days back is in the previous month's calendar.
+        data = await payments.worker_payments(db, person.id, day)
 
         settled = next(d for d in data["days"] if d["date"] == day.isoformat())
         assert settled["amount"] == Decimal(1280)
@@ -916,7 +918,10 @@ class TestTheCabinet:
         await db.commit()
 
         res = await client.get(
-            MY_PAY, params={"month": today_kyiv().isoformat()}, headers=auth_cookie(me)
+            # The worked day's month: yesterday is last month on the 1st.
+            MY_PAY,
+            params={"month": day.isoformat()},
+            headers=auth_cookie(me),
         )
         assert res.status_code == 200, res.text
         data = res.json()["data"]
