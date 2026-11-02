@@ -39,6 +39,7 @@ from services.export_job import (
 from services.heartbeat import pulse
 from services.hik_sync import run_scheduled as run_hik_reconcile
 from services.idle_watch import notify_idle_workers
+from services.kiosk_service import reload_kiosk_settings
 from services.offboarding import remind_overdue as remind_overdue_offboarding
 from services.presence import nightly_recompute as run_presence_recompute
 from services.production_service import close_open_bindings
@@ -195,6 +196,13 @@ def start_scheduler():
     # a restarted worker process can run on the shipped fallback map.
     scheduler.add_job(
         job_guard("Оновлення наборів прав")(reload_role_registry),
+        IntervalTrigger(seconds=ROLE_CACHE_TTL_SECONDS),
+    )
+    # The kiosk password row on the same clock (M2-21a, F18). With no password in
+    # force every gate is locked, so a startup read that failed must not lock the
+    # plant until the next restart.
+    scheduler.add_job(
+        job_guard("Оновлення пароля планшетів")(reload_kiosk_settings),
         IntervalTrigger(seconds=ROLE_CACHE_TTL_SECONDS),
     )
     # Hourly, not only at boot. The 17:40 export takes what is closed at 17:40;

@@ -272,7 +272,9 @@ async def test_the_move_writes_the_command_and_one_journal_line(
     await beat(client)
 
     resp = await client.post(
-        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_2"}, headers=headers
+        f"{DEVICES}/agents/{agent.id}/move",
+        json={"to_code": "pb_2", "kiosk_id": TID},
+        headers=headers,
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["data"] == {"device_id": PAGE, "move_to": "pb_2"}
@@ -298,12 +300,14 @@ async def test_a_page_without_a_pc_row_moves_all_the_same(db, client, make_worke
     await beat(client)
 
     resp = await client.post(
-        f"{DEVICES}/pages/{PAGE}/move", json={"to_code": "pb_2"}, headers=headers
+        f"{DEVICES}/pages/{PAGE}/move", json={"to_code": "pb_2", "kiosk_id": TID}, headers=headers
     )
     assert resp.status_code == 200, resp.text
     assert await journal(db) == [f"Переніс ПК «{HERE}» зі столу «Пайка 1» на стіл «Пайка 2»"]
     gone = await client.post(
-        f"{DEVICES}/pages/{OTHER_PAGE}/move", json={"to_code": "pb_2"}, headers=headers
+        f"{DEVICES}/pages/{OTHER_PAGE}/move",
+        json={"to_code": "pb_2", "kiosk_id": TID},
+        headers=headers,
     )
     assert gone.status_code == 404
 
@@ -322,7 +326,9 @@ async def test_the_move_refuses_a_table_somebody_holds_with_the_benchs_sentence(
     await beat(client)
 
     resp = await client.post(
-        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_2"}, headers=headers
+        f"{DEVICES}/agents/{agent.id}/move",
+        json={"to_code": "pb_2", "kiosk_id": TID},
+        headers=headers,
     )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Спершу звільніть стіл «Пайка 2», потім переносьте ПК."
@@ -344,7 +350,9 @@ async def test_the_move_refuses_to_leave_a_table_somebody_holds(
     await beat(client)
 
     resp = await client.post(
-        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_2"}, headers=headers
+        f"{DEVICES}/agents/{agent.id}/move",
+        json={"to_code": "pb_2", "kiosk_id": TID},
+        headers=headers,
     )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Спершу звільніть стіл «Пайка 1», потім переносьте ПК."
@@ -363,7 +371,9 @@ async def test_the_move_says_why_it_cannot_go(db, client, make_worker, auth_cook
         # sentences are the subject here, not the bucket.
         await redis_client.delete(f"rl:station_command:pc:{agent_id}")
         return await client.post(
-            f"{DEVICES}/agents/{agent_id}/move", json={"to_code": to_code}, headers=headers
+            f"{DEVICES}/agents/{agent_id}/move",
+            json={"to_code": to_code, "kiosk_id": TID},
+            headers=headers,
         )
 
     unseen = await move(silent.id, "pb_1")
@@ -396,7 +406,9 @@ async def test_the_move_is_the_device_keepers_and_shares_the_pcs_three_a_minute(
     await beat(client)
 
     refused = await client.post(
-        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_2"}, headers=foreman
+        f"{DEVICES}/agents/{agent.id}/move",
+        json={"to_code": "pb_2", "kiosk_id": TID},
+        headers=foreman,
     )
     assert refused.status_code == 403
     # The bucket counts before the right is asked, so the refusal took one.
@@ -406,11 +418,15 @@ async def test_the_move_is_the_device_keepers_and_shares_the_pcs_three_a_minute(
     # The PC's restart and reboot count in the same three.
     for target in ("pb_2", "pb_3", "pb_2"):
         resp = await client.post(
-            f"{DEVICES}/agents/{agent.id}/move", json={"to_code": target}, headers=headers
+            f"{DEVICES}/agents/{agent.id}/move",
+            json={"to_code": target, "kiosk_id": TID},
+            headers=headers,
         )
         assert resp.status_code == 200, resp.text
     fourth = await client.post(
-        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_3"}, headers=headers
+        f"{DEVICES}/agents/{agent.id}/move",
+        json={"to_code": "pb_3", "kiosk_id": TID},
+        headers=headers,
     )
     assert fourth.status_code == 429
     reboot = await client.post(
@@ -496,7 +512,9 @@ async def test_devices_says_the_pc_knows_no_table_and_seats_it_at_any_active_tab
     assert "pb_1" in codes and "pb_2" in codes and "pb_off" not in codes
 
     resp = await client.post(
-        f"{DEVICES}/agents/{agent.id}/move", json={"to_code": "pb_1"}, headers=headers
+        f"{DEVICES}/agents/{agent.id}/move",
+        json={"to_code": "pb_1", "kiosk_id": None},
+        headers=headers,
     )
     assert resp.status_code == 200, resp.text
     assert json.loads(await redis_client.get(f"pc:{PAGE}:command")) == {
@@ -526,7 +544,7 @@ async def test_an_unseated_page_without_a_pc_row_is_listed_and_still_refuses_a_h
         (PAGE, None, station_pages.PAGE_UNSEATED)
     ]
     resp = await client.post(
-        f"{DEVICES}/pages/{PAGE}/move", json={"to_code": "pb_1"}, headers=headers
+        f"{DEVICES}/pages/{PAGE}/move", json={"to_code": "pb_1", "kiosk_id": None}, headers=headers
     )
     assert resp.status_code == 409
     assert resp.json()["detail"] == "Спершу звільніть стіл «Пайка 1», потім переносьте ПК."

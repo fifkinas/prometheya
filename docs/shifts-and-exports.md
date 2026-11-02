@@ -548,6 +548,24 @@ whose dictionary entry hands out rank. Re-raises after logging (invariant 22).
 
 `services/role_service.reload_role_registry` reloads the in-process role snapshot. It is a **safety net, not the path**: the API refreshes its own registry after every edit, so this exists to catch a row changed straight in the database and to bound how long a just-restarted process can run on the shipped fallback map. Same interval as `ROLE_CACHE_TTL_SECONDS`, which is what `auth_bot.py` — a separate process that sees none of those writes — uses to catch up. Why the fallback exists at all: `docs/auth.md`.
 
+## «Власні години править керівник» (M2-21a, F7)
+
+Somebody excluded from self-marking (`self_mark_is_offered` says no: HR, by the
+bundle or by the post) used to stop at the self-mark and nowhere else: she could
+rewrite and lock her own day through the dossier's override, reset it, settle it
+to herself at a typed rate, void the receipt, and set her own personal rate.
+`self_attendance.refuse_own_hours` answers 403 «Власні години править керівник»
+when the subject is the actor, in `override_day_attendance`, `override_attendance`,
+`reset_worker_attendance`, `pay_days`, `void_payout`, `set_personal` and its
+sibling `withdraw_personal`. Anybody else's card is untouched, and a director still
+corrects his own day: he marks himself.
+
+The controls are not drawn. `useWorkerDossier.ownHoursLocked` (`marks_own_hours` on
+one's own card) hides the override and the reset. `GET /director/payments/worker/{id}`
+carries `worker.own_hours_locked`, so `WorkerPaymentsPanel` reads the same answer on
+each of the three screens that open it and says «Власні години та оплату править
+керівник.» instead of the buttons.
+
 ## Known rough spot
 
 The Windows print-agent URL comes from `PRINT_AGENT_URL` (`export_job.py`, used by `_send_print_copy`), which defaults to `http://192.168.0.208:8001` — the office box in use today, so nothing has to be set in production. `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)

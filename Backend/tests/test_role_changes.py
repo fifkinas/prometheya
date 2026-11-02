@@ -45,9 +45,10 @@ from core.role_registry import refresh_roles
 from core.security import create_session_token
 from core.sessions import open_session
 from core.timeutils import now_kyiv
-from database.models import AdminActionLog, RolePermission, Worker
+from database.models import AdminActionLog, Role, RolePermission, Worker
 from services.admin_rights import set_worker_permission
 from services.admin_service import update_worker_role
+from services.role_service import PROGRAMMER_RANK_REFUSAL
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -837,6 +838,40 @@ async def test_a_bundle_holding_the_key_may_not_be_walked_down_the_ladder(
 
     assert resp.status_code == 403, resp.text
     assert "ключ обслуговування" in resp.json()["detail"]
+
+
+async def test_a_director_does_not_walk_the_programmer_bundle_down(
+    client, db, make_worker, auth_cookie
+):
+    """M2-21a, F17: rank 5 may hold the keys, so the only refusal used to be the walk to 4.
+
+    At 5 `can_manage(director, programmer)` answers yes before the «Х-3» rule is
+    asked: he resets, archives and edits the programmers, and walks it back.
+    """
+    director = await make_worker("super_admin")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/programmer",
+        json={"rank": 5},
+        headers=auth_cookie(director),
+    )
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == PROGRAMMER_RANK_REFUSAL
+    row = (await db.execute(select(Role).where(Role.code == "programmer"))).scalar_one()
+    assert row.rank == 6
+
+
+async def test_a_programmer_moves_his_own_bundles_rank(client, db, make_worker, auth_cookie):
+    programmer = await make_worker("programmer", tg_chat_id="7170301")
+
+    resp = await client.put(
+        "/api/v1/admin/roles/programmer",
+        json={"rank": 5},
+        headers=auth_cookie(programmer),
+    )
+
+    assert resp.status_code == 200, resp.text
 
 
 async def test_the_director_may_untick_the_view_as_key(client, db, make_worker, auth_cookie):

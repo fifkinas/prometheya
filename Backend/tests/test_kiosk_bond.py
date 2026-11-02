@@ -270,12 +270,12 @@ async def test_bind_page_refuses_a_page_with_no_table_and_one_already_bound(db, 
     await station_pages.record_beat(PAGE, None, HERE)
 
     with pytest.raises(ValidationError) as unseated:
-        await device_admin.bind_page(db, PAGE, actor)
+        await device_admin.bind_page(db, PAGE, actor, kiosk_id=None)
     assert str(unseated.value.detail) == device_admin.PAGE_NO_TABLE
 
     await station_pages.record_beat(PAGE, table.code, HERE, bound=table.code)
     with pytest.raises(ValidationError) as bound:
-        await device_admin.bind_page(db, PAGE, actor)
+        await device_admin.bind_page(db, PAGE, actor, kiosk_id=None)
     assert str(bound.value.detail) == "ПК уже закріплений за столом «Пайка закріплена»"
     assert await redis_client.get(station_pages.command_key(PAGE)) is None
 
@@ -289,7 +289,9 @@ async def test_bind_then_the_next_beat_rebinds_the_cookie_where_the_page_stands(
     unbound = create_kiosk_token(tid="bond-tid-0005")
     assert (await beat(client, table, unbound)).status_code == 200
 
-    resp = await client.post(f"{DEVICES}/pages/{PAGE}/bind", headers=headers)
+    resp = await client.post(
+        f"{DEVICES}/pages/{PAGE}/bind", json={"kiosk_id": "bond-tid-0005"}, headers=headers
+    )
 
     assert resp.status_code == 200, resp.text
     assert json.loads(await redis_client.get(station_pages.command_key(PAGE))) == {
@@ -312,7 +314,9 @@ async def test_bind_then_the_next_beat_rebinds_the_cookie_where_the_page_stands(
     await beat(client, table, fresh)
     line = json.loads(await redis_client.get(f"pc:{PAGE}"))
     assert line["bound"] == table.code and "moving_to" not in line
-    again = await client.post(f"{DEVICES}/pages/{PAGE}/bind", headers=headers)
+    again = await client.post(
+        f"{DEVICES}/pages/{PAGE}/bind", json={"kiosk_id": "bond-tid-0005"}, headers=headers
+    )
     assert again.status_code == 422, again.text
 
 

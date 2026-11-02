@@ -1523,6 +1523,39 @@ describe('WorkerDossierModal attendance corrections', () => {
         expect(screen.getByText('Корекція явки (всі бригадири)')).toBeInTheDocument();
     });
 
+    // «M2-21a»: «HR never marks herself» reaches the override and the reset.
+    it('offers neither on her own card to somebody barred from marking herself', async () => {
+        renderDossier({
+            worker: { ...worker, marks_own_hours: false },
+            viewerCode: worker.unique_code,
+            canOverrideAttendance: true,
+        });
+        await showTab('Явка');
+
+        expect(await screen.findByText('Історія відміток (Сьогодні)')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Скинути явку/ })).not.toBeInTheDocument();
+        expect(screen.queryByText('Корекція явки (всі бригадири)')).not.toBeInTheDocument();
+    });
+
+    it('leaves both on her card for somebody else, and on the card of who may mark himself', async () => {
+        const first = renderDossier({
+            worker: { ...worker, marks_own_hours: false },
+            viewerCode: '999',
+            canOverrideAttendance: true,
+        });
+        await showTab('Явка');
+        expect(await screen.findByRole('button', { name: /Скинути явку/ })).toBeInTheDocument();
+        first.unmount();
+
+        renderDossier({
+            worker: { ...worker, marks_own_hours: true },
+            viewerCode: worker.unique_code,
+            canOverrideAttendance: true,
+        });
+        await showTab('Явка');
+        expect(await screen.findByRole('button', { name: /Скинути явку/ })).toBeInTheDocument();
+    });
+
     it('offers neither without the right', async () => {
         renderDossier({ canOverrideAttendance: false });
         await showTab('Явка');

@@ -173,7 +173,9 @@ that carries the newest scan's id, so a scan is never answered with a stale date
 **«Хто робив»** on the order page is `services/productivity.people` filtered by
 the order's packs, without the norm (a norm is a day's whole work, not one
 order's). It names the plant's people and their tempo, so it is shipped to a
-`VIEW_PRODUCTION` holder only; the partner gets `null` and no card.
+`VIEW_PRODUCTION` holder only; the partner gets `null` and no card. Below the
+stealth gate a hidden person is a row of «приховано» with no id and no post
+(`masked_people`, M2-21a, F12): the output stays, the person does not.
 
 **The export.** `GET /orders/export.xlsx?status=` — one sheet «Замовлення», a
 line an order × an article: the counts past each stage, the percent, the date in

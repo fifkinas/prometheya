@@ -280,7 +280,12 @@ def no_outbound_workspace(monkeypatch):
 @pytest.fixture(autouse=True)
 def no_kiosk_password(monkeypatch):
     """
-    Every test starts with the kiosk password unset — the fail-open state.
+    Every test starts with no kiosk password and the development opt-in on.
+
+    With no password in force every gate is locked (M2-21a), so the suite, which
+    is mostly tests of what lies behind those gates, runs as a developer's stack
+    does. The lock itself is `test_kiosk_fail_closed.py`, which takes the flag
+    off per test.
 
     The suite runs inside the backend container, against the plant's real
     `.env`. Once TABLET_KIOSK_PASSWORD is set there, every /ws test that asks
@@ -294,6 +299,8 @@ def no_kiosk_password(monkeypatch):
     snapshot is exactly what is DESIGNED to beat the env floor.
     """
     monkeypatch.delenv("TABLET_KIOSK_PASSWORD", raising=False)
+    monkeypatch.setenv(security.KIOSK_OPEN_FLAG, "1")
+    monkeypatch.delenv("APP_ENV", raising=False)
     monkeypatch.setattr(security, "_kiosk_snapshot", None)
 
 

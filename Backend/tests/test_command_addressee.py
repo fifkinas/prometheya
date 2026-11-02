@@ -177,13 +177,14 @@ async def test_a_command_for_no_cookie_is_not_taken_by_a_cookie(db, client):
     assert bare.json()["data"]["command"] == {"move_to": "ca_8"}
 
 
-async def test_a_command_written_before_the_rule_is_taken_by_any_beat(db, client):
+async def test_a_command_with_no_addressee_is_handed_to_no_beat(db, client):
+    """«В-76»: written before the rule, it addresses nobody, and it does not linger."""
     table = await a_table(db, "ca_9", "Стіл старої команди")
     await redis_client.set(
         station_pages.command_key(PAGE), json.dumps({"move_to": "ca_10"}), ex=180
     )
     resp = await beat(client, table.code, cookie(B))
-    assert resp.json()["data"] == {"command": {"move_to": "ca_10"}, "kiosk_id": B}
+    assert resp.json()["data"] == {"command": None, "kiosk_id": B}
     assert await command() is None
 
 
@@ -222,18 +223,81 @@ async def test_bind_page_with_a_stale_table_is_refused_and_writes_nothing(db, ma
     assert await command() is None
 
 
-async def test_without_an_identity_the_press_addresses_the_lines_current_one(db, make_worker):
+async def test_a_press_that_names_no_identity_is_refused_and_writes_nothing(db, make_worker):
+    """«В-76»: a tab from before «СК-29» reads the sentence and refreshes."""
     actor = await make_worker(role="programmer", tg_chat_id="3529103")
     await a_table(db, "ca_15", "Стіл ПК")
     await a_table(db, "ca_16", "Стіл цілі")
     await station_pages.record_beat(PAGE, "ca_15", HERE, kid=A)
 
-    await device_admin.move_page(db, PAGE, "ca_16", actor)
-    assert await command() == {"move_to": "ca_16", "kid": A}
-    await redis_client.delete(station_pages.command_key(PAGE))
+    with pytest.raises(ValidationError) as moved:
+        await device_admin.move_page(db, PAGE, "ca_16", actor)
+    assert str(moved.value.detail) == device_admin.PAGE_STALE
+    assert await command() is None
 
-    await device_admin.bind_page(db, PAGE, actor)
-    assert await command() == {"move_to": "ca_15", "kid": A}
+    with pytest.raises(ValidationError) as bound:
+        await device_admin.bind_page(db, PAGE, actor)
+    assert str(bound.value.detail) == device_admin.PAGE_STALE
+    assert await command() is None
+
+
+async def test_a_line_no_beat_has_stamped_says_the_sentence_rather_than_failing_silently(
+    db, make_worker
+):
+    """«В-76»: a page line written before beats carried an identity.
+
+    `kiosk_id` reads None there, so the row says «без кука» and a press with an
+    explicit null used to pass. The command then waited for a beat with no cookie
+    that never came, and expired with nobody told. The next beat stamps the line.
+    """
+    actor = await make_worker(role="programmer", tg_chat_id="3529105")
+    await a_table(db, "ca_19", "Стіл ПК")
+    await a_table(db, "ca_20", "Стіл цілі")
+    await redis_client.set(
+        station_pages.page_key(PAGE),
+        json.dumps({"code": "ca_19", "address": HERE, "seen_at": now_kyiv().isoformat()}),
+        ex=180,
+    )
+
+    with pytest.raises(ValidationError) as refused:
+        await device_admin.move_page(db, PAGE, "ca_20", actor, kiosk_id=None)
+    assert str(refused.value.detail) == device_admin.PAGE_STALE
+    assert await command() is None
+
+    await station_pages.record_beat(PAGE, "ca_19", HERE, kid=A)
+    await device_admin.move_page(db, PAGE, "ca_20", actor, kiosk_id=A)
+    assert await command() == {"move_to": "ca_20", "kid": A}
+
+
+async def test_a_page_with_no_cookie_is_still_moved_by_an_explicit_null(db, make_worker):
+    actor = await make_worker(role="programmer", tg_chat_id="3529106")
+    await a_table(db, "ca_21", "Стіл ПК")
+    await a_table(db, "ca_22", "Стіл цілі")
+    await station_pages.record_beat(PAGE, "ca_21", HERE, kid=None)
+
+    await device_admin.move_page(db, PAGE, "ca_22", actor, kiosk_id=None)
+    assert await command() == {"move_to": "ca_22", "kid": None}
+
+
+async def test_the_panels_route_refuses_a_body_without_the_field(
+    db, client, make_worker, auth_cookie
+):
+    headers = auth_cookie(await make_worker(role="programmer", tg_chat_id="3529107"))
+    await a_table(db, "ca_23", "Стіл рядка")
+    await a_table(db, "ca_24", "Стіл переносу")
+    await db.commit()
+    await station_pages.record_beat(PAGE, "ca_23", HERE, kid=A)
+
+    moved = await client.post(
+        f"{DEVICES}/pages/{PAGE}/move", json={"to_code": "ca_24"}, headers=headers
+    )
+    assert moved.status_code == 422
+    assert moved.json()["detail"] == device_admin.PAGE_STALE
+
+    bound = await client.post(f"{DEVICES}/pages/{PAGE}/bind", headers=headers)
+    assert bound.status_code == 422
+    assert bound.json()["detail"] == device_admin.PAGE_STALE
+    assert await command() is None
 
 
 async def test_the_panels_routes_take_what_the_row_showed(db, client, make_worker, auth_cookie):

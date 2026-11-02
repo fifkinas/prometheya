@@ -122,12 +122,18 @@ PAGE_CHANGED = (
 )
 
 
+# «В-76»: a press that named no kiosk identity (a tab opened before «СК-29»), or
+# a line no beat has stamped with one yet. Addressing «whoever is on the line
+# now» was the very thing the addressee rule ended, so neither becomes a command.
+PAGE_STALE = "Оновіть сторінку «Пристрої» і натисніть ще раз — цей рядок застарів"
+
+
 class Unsaid:
-    """A press that named no kiosk identity: a panel from before «СК-29»."""
+    """A press that named no kiosk identity: refused («В-76»)."""
 
 
-# The default of `kiosk_id` below: the line's current identity is addressed.
-# An explicit None is a statement -- the admin saw a page with no cookie.
+# The default of `kiosk_id` below. An explicit None is a statement: the admin
+# saw a page with no cookie.
 UNSAID = Unsaid()
 NOT_A_PRINTER = "Прикріпити до стола можна лише принтер, а це {kind}."
 ALREADY_ATTACHED = "Цей принтер уже прикріплено до картки «{label}»."
@@ -631,8 +637,14 @@ def _same_page(
     is the one the bind button named. Either differing means the row the
     admin looked at is no longer this page, and the command would go to
     somebody else's device or the wrong table.
+
+    «В-76»: fail closed. A press that names no identity, and a line written
+    before beats carried one, are refused in a sentence rather than sent as a
+    command nobody's next beat would take.
     """
-    if not isinstance(kiosk_id, Unsaid) and kiosk_id != page.kiosk_id:
+    if isinstance(kiosk_id, Unsaid) or not page.identified:
+        raise ValidationError(PAGE_STALE)
+    if kiosk_id != page.kiosk_id:
         raise ValidationError(PAGE_CHANGED)
     if code is not None and code.strip().lower() != page.code:
         raise ValidationError(PAGE_CHANGED)

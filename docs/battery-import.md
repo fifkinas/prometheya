@@ -150,6 +150,7 @@ handler in `main.py`:
 | «У жодному аркуші немає колонки «Артикул»…» | no sheet has an article header in its first ten rows |
 | «У файлі більше рядків, ніж імпортер читає за раз (2000). Розділіть файл…» | over `MAX_ROWS` data rows |
 | «Файл більший за 10 МБ…» (413, in the route, before a byte is parsed) | over `MAX_WORKBOOK_BYTES` |
+| «Файл завеликий після розпакування» | the zip's central directory sums over `MAX_INFLATED_BYTES` (50 MB), or over `MAX_INFLATE_RATIO` (100) times its compressed size, read by `infolist()` before `load_workbook` opens a member (M2-21a, F16): a few kilobytes of repeated shared string inflate to gigabytes under the 10 MB cap |
 
 **One row** — an `error` action in the report, listed and skipped:
 

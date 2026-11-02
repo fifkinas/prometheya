@@ -26,7 +26,8 @@ export const ProductivityStageSchema = z.object({
 export type ProductivityStage = z.infer<typeof ProductivityStageSchema>;
 
 export const ProductivityPersonSchema = z.object({
-    worker_id: z.number().int(),
+    /** Null on a row the reader may not name («M2-21a»): a hidden person's output, masked. */
+    worker_id: z.number().int().nullable(),
     full_name: z.string(),
     post_label: z.string().nullable(),
     stages: z.array(ProductivityStageSchema),

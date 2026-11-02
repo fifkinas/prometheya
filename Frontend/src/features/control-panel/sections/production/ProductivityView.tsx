@@ -110,7 +110,7 @@ export default function ProductivityView({
                 <ProductivityTable rows={rows} withNorm onOpen={setOpen} />
             )}
 
-            {open && (
+            {open?.worker_id != null && (
                 <PersonProductivity
                     workerId={open.worker_id}
                     name={open.full_name}

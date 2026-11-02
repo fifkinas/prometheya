@@ -85,9 +85,9 @@ router = APIRouter(prefix="/api/v1/production", tags=["production"])
 def station_gate(request: Request, kiosk_token: str | None = Cookie(None)) -> None:
     """The STATION gate: factory LAN, then a kiosk cookie that still authorises.
 
-    `kiosk_token_is_valid` is also what keeps a plant with no kiosk password
-    configured working (it answers yes to any caller then), exactly as the
-    tablet's socket does.
+    With no kiosk password in force `kiosk_token_is_valid` answers no to every
+    caller (M2-21a), exactly as the tablet's socket does, and the page shows its
+    lock screen.
     """
     if not connection_on_factory_lan(request):
         raise HTTPException(status_code=403, detail=STATION_OFF_LAN_DETAIL)
@@ -104,8 +104,9 @@ def bench_tid(kiosk_token: str | None, code: object) -> str | None:
 
     The page's `device_id` is its own word; this is minted by the server at
     the unlock and cannot be forged. None without a cookie, for one that no
-    longer authorises, and on a stack with no kiosk password at all -- the
-    gate lets every device through there, so no bench time is believed.
+    longer authorises, and on a stack with no kiosk password at all -- a
+    development stack's opt-in lets every device through there, so no bench
+    time is believed.
 
     «СК-28»: and None unless the cookie is bound to THIS table (`tbl`, written
     by the server at the lock card or by the beat that delivered a move). The

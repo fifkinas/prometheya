@@ -384,7 +384,7 @@ def lifespan_parts(monkeypatch):
         "close_stale_bindings",
     ):
         monkeypatch.setattr(main, name, nothing)
-    monkeypatch.setattr(main, "kiosk_password_is_set", lambda: True)
+    monkeypatch.setattr(main, "kiosk_gate_report", lambda: None)
     monkeypatch.setattr(main, "print_worker", idle_print_worker)
     monkeypatch.setattr(main, "condition_poller", recorded_condition_poller)
     monkeypatch.setattr(main, "start_scheduler", lambda: started.append("scheduler"))

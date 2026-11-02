@@ -69,6 +69,7 @@ from services.director_attendance import OVERRIDE_FUTURE_REFUSAL
 from services.excel_service import generate_corporate_worklog_buffer, generate_shift_report_buffer
 from services.label_render import TitleSetting
 from services.scheduler_service import job_guard
+from services.self_attendance import own_hours_locked, refuse_own_hours
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
 
@@ -1495,6 +1496,7 @@ async def override_attendance(
     ).one_or_none()
     correction = None
     if row is not None:
+        refuse_own_hours(current_user, row.worker_id)
         correction = await exported_day.pass_exported_day(
             db,
             row.date,
@@ -1541,6 +1543,7 @@ async def override_day_attendance(
     person — the single-row override left the others standing and the merge
     re-opened the argument the director had just settled. A person no shift
     holds gets the mark in the actor's own shift («Х-8», 07.10.2026)."""
+    refuse_own_hours(current_user, payload.worker_id)
     worker = await _worker_or_404(db, payload.worker_id)
     if payload.target_date > today_kyiv():
         raise HTTPException(status_code=409, detail=OVERRIDE_FUTURE_REFUSAL)
@@ -1600,6 +1603,7 @@ async def reset_worker_attendance(
     current_user: Worker = Depends(RequirePermission(Permission.OVERRIDE_ATTENDANCE)),
 ):
     """«Скинути явку» for one person: every foreman sees them unmarked again."""
+    refuse_own_hours(current_user, payload.worker_id)
     worker = await _worker_or_404(db, payload.worker_id)
     correction = await exported_day.pass_exported_day(
         db,
@@ -2426,7 +2430,10 @@ async def payments_worker(
     Archived people answer this route exactly like anybody else. Settling
     somebody who has left is the main thing it is for.
     """
-    return {"status": "success", "data": await payments.worker_payments(db, worker_id, month)}
+    data = await payments.worker_payments(db, worker_id, month)
+    # «M2-21a»: the panel draws no control the routes below would refuse.
+    data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
+    return {"status": "success", "data": data}
 
 
 @router.post("/payments/worker/{worker_id}")

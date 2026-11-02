@@ -283,7 +283,7 @@ class MoveDraft(BaseModel):
 
     to_code: str = Field(min_length=1, max_length=16, pattern=r"^[0-9a-z_]{1,16}$")
     # «СК-29»: the kiosk identity the row showed; null when it showed none.
-    # Left out (a panel from before «СК-29»), the line's current one is used.
+    # Left out (a tab from before «СК-29»), the press is refused («В-76»).
     kiosk_id: str | None = Field(default=None, max_length=64)
 
 

@@ -136,8 +136,8 @@ function readOverride(typed: string): Override {
  */
 export default function WorkerPaymentsPanel({
     workerId,
-    canPay,
-    canOverride,
+    canPay: viewerMayPay,
+    canOverride: viewerMayOverride,
 }: WorkerPaymentsPanelProps) {
     const [month, setMonth] = useState<string>(monthStart(todayLocalISO()));
     const [showTally, setShowTally] = useState(false);
@@ -213,6 +213,11 @@ export default function WorkerPaymentsPanel({
     }
 
     const data = query.data;
+    // «M2-21a»: the server refuses these on the reader's own card, whichever of
+    // the three screens opened the panel, so none of them draws the control.
+    const ownHoursLocked = data.worker.own_hours_locked === true;
+    const canPay = viewerMayPay && !ownHoursLocked;
+    const canOverride = viewerMayOverride && !ownHoursLocked;
     const byDate = new Map<string, PayDay>(data.days.map((day) => [day.date, day]));
     const byAbsence = new Map<string, string>(data.absences.map((a) => [a.date, a.reason]));
 
@@ -275,6 +280,11 @@ export default function WorkerPaymentsPanel({
         <div className="flex flex-col gap-4">
             {/* THE RATE («Щ»): behind export_salary, the right its route asks for. */}
             {canPay && <PersonPayRate workerId={workerId} />}
+            {ownHoursLocked && (
+                <p className="m-0 text-sm text-ink-muted">
+                    Власні години та оплату править керівник.
+                </p>
+            )}
 
             {/* MONTH */}
             <div className="flex items-center justify-between gap-2">

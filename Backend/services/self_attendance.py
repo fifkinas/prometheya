@@ -126,6 +126,28 @@ def self_mark_is_offered(worker: Worker) -> bool:
     )
 
 
+# M2-21a, F7: the sentence every office route answers on one's own card.
+OWN_HOURS_REFUSAL = "Власні години править керівник"
+
+
+def own_hours_locked(actor: Worker, subject_id: int | None) -> bool:
+    """Whether this is the actor's own card and the actor is barred from editing it."""
+    return subject_id == actor.id and not self_mark_is_offered(actor)
+
+
+def refuse_own_hours(actor: Worker, subject_id: int | None) -> None:
+    """403 when the actor is the subject and is excluded from self-marking.
+
+    The rule «HR never marks herself» (`SELF_MARK_EXCLUDED_ROLES`,
+    `SELF_MARK_EXCLUDED_POSTS`) held at the self-mark's own door and nowhere
+    else: the dossier's override, the reset, the payment routes and the personal
+    rate all let her rewrite and settle the very hours the rule keeps from her.
+    The same predicate the card reads, so a screen and a refusal cannot disagree.
+    """
+    if own_hours_locked(actor, subject_id):
+        raise ForbiddenError(OWN_HOURS_REFUSAL)
+
+
 def may_mark_self(worker: Worker) -> bool:
     """All three: the rank's default, the named exclusion, and the person's switch.
 

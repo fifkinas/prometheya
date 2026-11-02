@@ -740,6 +740,8 @@ export const WorkerPaymentsSchema = z.object({
         full_name: z.string(),
         specialization: z.string().nullable(),
         is_archived: z.boolean(),
+        /** «M2-21a»: the reader's own card, and the reader is barred from editing it. */
+        own_hours_locked: z.boolean().optional(),
     }),
     month: z.string(),
     /** «Щ»: the person's rate today — his own, his post's, or the default. */

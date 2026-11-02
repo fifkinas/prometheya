@@ -27,6 +27,7 @@ from core.errors import NotFoundError
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
 from core.security import permissions_for
+from core.stealth import stealth_mask
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     BatteryCell,
@@ -47,6 +48,7 @@ from services import (
     production_service,
     productivity,
 )
+from services.production_reads import masked_people
 
 logger = logging.getLogger(f"prometheya.{__name__}")
 
@@ -353,8 +355,12 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     view["eta"] = await order_eta(db, order) if order.status == "placed" else None
     # «Хто робив» names the plant's people and their tempo: the plant reads it
     # (VIEW_PRODUCTION), the partner in Dnipro reads the counts and the date.
+    # Below the stealth gate a hidden person reads «приховано» (M2-21a, F20).
     view["people"] = (
-        await productivity.people(db, *_order_span(order), order_id=order.id)
+        masked_people(
+            await productivity.people(db, *_order_span(order), order_id=order.id),
+            await stealth_mask(db, viewer),
+        )
         if Permission.VIEW_PRODUCTION in permissions_for(viewer)
         else None
     )

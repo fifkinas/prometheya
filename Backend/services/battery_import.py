@@ -68,6 +68,12 @@ NORM_TASK: dict[str, Task] = {"norm": "soldering", "norm_weld": "welding"}
 # — a whole year's shipping log, say — is refused in a sentence rather than
 # read for a minute and a half inside a request.
 MAX_ROWS = 2000
+# What a workbook may inflate to: far above the largest catalogue the plant has
+# (a book of `MAX_ROWS` rows is a megabyte or two of XML) and far below the
+# container's memory. Deflate tops out near 1000:1, spreadsheets near 20:1.
+MAX_INFLATED_BYTES = 50 * 1024 * 1024
+MAX_INFLATE_RATIO = 100
+WORKBOOK_TOO_BIG = "Файл завеликий після розпакування"
 # How far down the sheet to look for the header before giving up on it.
 HEADER_SEARCH_DEPTH = 10
 # «Опції» is several columns joined; the card's own column stops at 200.
@@ -302,6 +308,22 @@ def _header_of(grid: list[list[Any]], header_row: int, column: int) -> tuple[str
     return "", ""
 
 
+def _refuse_a_bomb(book: zipfile.ZipFile) -> None:
+    """Refuse a zip that inflates past the ceiling, before openpyxl inflates it (F16).
+
+    The route caps the compressed body at 10 MB, and ten megabytes of a repeated
+    shared string deflate to gigabytes held in memory inside `load_workbook`,
+    long before `MAX_ROWS` is asked. The sizes come from the central directory,
+    and `zipfile` never yields a member past the size it declares, so a lying
+    header buys nothing.
+    """
+    members = book.infolist()
+    inflated = sum(member.file_size for member in members)
+    deflated = sum(member.compress_size for member in members)
+    if inflated > MAX_INFLATED_BYTES or inflated > MAX_INFLATE_RATIO * max(deflated, 1):
+        raise ValidationError(WORKBOOK_TOO_BIG, code=REFUSED)
+
+
 def read_sheet(raw: bytes) -> Sheet:
     """Find the article column, and read every row under it.
 
@@ -318,6 +340,7 @@ def read_sheet(raw: bytes) -> Sheet:
         # traceback about a missing part.
         if "xl/workbook.xml" not in book.namelist():
             raise ValidationError(NOT_A_WORKBOOK, code=REFUSED)
+        _refuse_a_bomb(book)
 
     workbook = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     try:

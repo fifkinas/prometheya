@@ -136,13 +136,24 @@ export default function ArchivedWorkerCard({ workerId, name, onClose }: Archived
                     <dl className="m-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <Field label="Телефон" value={data.phone ?? ''} />
                         <Field label="Пошта" value={data.email ?? ''} />
-                        <Field
-                            label="Працевлаштування"
-                            value={
-                                data.employment_kind ? employmentLabel(data.employment_kind) : ''
-                            }
-                        />
-                        <Field label="Перший робочий день" value={formatDay(data.employed_since)} />
+                        {/* Absent, not empty, below `export_salary`: «не вказано»
+                            would tell that viewer something untrue. */}
+                        {data.employment_kind !== undefined && (
+                            <Field
+                                label="Працевлаштування"
+                                value={
+                                    data.employment_kind
+                                        ? employmentLabel(data.employment_kind)
+                                        : ''
+                                }
+                            />
+                        )}
+                        {data.employed_since !== undefined && (
+                            <Field
+                                label="Перший робочий день"
+                                value={formatDay(data.employed_since)}
+                            />
+                        )}
                     </dl>
 
                     {/* The number is the reason this list exists at all: the

@@ -10,8 +10,8 @@ panel typing it either set it or was given it, and a stolen management session
 alone must not be enough to re-key every tablet in the plant. A *reset* proves
 nothing and is rank 6 only — the emergency door for a password nobody
 remembers — and it SETS a new password in the same motion, because a kiosk
-with no password is not locked out, it is wide open, and «скинути» must never
-quietly mean «відкрити всім».
+with no password is locked for good (M2-21a), and «скинути» must never quietly
+mean «зупинити всі планшети».
 
 Both writes replace `version_tag`, which is the point of having it: every
 year-long kiosk cookie in the plant names the tag it was bought with, so a
@@ -28,6 +28,7 @@ from core.logger import logger
 from core.passwords import hash_secret, verify_secret
 from core.role_registry import SUPERVISOR_RANK, role_rank
 from core.security import refresh_kiosk_settings
+from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, KioskSettings, Worker
 from services import power_watch
 
@@ -71,8 +72,8 @@ async def change_kiosk_password(
     """Change the tablets' password, knowing the one in force now.
 
     With no password set there is nothing to prove and this is the first
-    setting — the move that closes an open kiosk, which is why it does not
-    demand a current password that does not exist.
+    setting — the move that lets a locked kiosk be unlocked at all, which is why
+    it does not demand a current password that does not exist.
 
     The failed guess is journalled like the tablets' own failed unlocks: a
     wrong current password here is either a typo or a management session
@@ -101,7 +102,7 @@ async def change_kiosk_password(
             admin_name=current_user.full_name,
             action_type="Планшет",
             description=(
-                "Встановив пароль планшетів — кіоск більше не відкритий."
+                "Встановив пароль планшетів — екрани тепер розблоковуються цим паролем."
                 if first_time
                 else "Змінив пароль планшетів — кожен планшет попросить новий пароль."
             ),
@@ -160,3 +161,21 @@ async def reset_kiosk_password(
     await refresh_kiosk_settings(db)
     logger.info("[ПЛАНШЕТИ] %s аварійно скинув пароль планшетів", current_user.full_name)
     await power_watch.announce(db, current_user, "аварійно скинув пароль планшетів")
+
+
+async def reload_kiosk_settings() -> None:
+    """Scheduler job: pull the password row into this process's snapshot (M2-21a).
+
+    The role registry's own timer, for the role registry's reason and one more:
+    a change writes through at once, so this catches a row changed straight in
+    the database, and it is how a startup read that failed stops locking the
+    plant without a restart. `refresh_kiosk_settings` already tolerates a failed
+    read by keeping the last snapshot, so anything reaching the `raise` here is
+    unexpected and belongs in Telegram (invariant 22).
+    """
+    try:
+        async with AsyncSessionLocal() as db:
+            await refresh_kiosk_settings(db)
+    except Exception as e:
+        logger.error(f"[KIOSK] the scheduled re-read failed: {e}", exc_info=True)
+        raise

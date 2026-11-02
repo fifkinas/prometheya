@@ -168,6 +168,8 @@ DEVICE_COOKIE_PARAMS: CookieParams = {
 # A year: a wall tablet must not start asking the shift for a password because
 # a cookie quietly aged out overnight.
 KIOSK_SESSION_EXPIRE_MINUTES = int(os.getenv("KIOSK_SESSION_EXPIRE_MINUTES", 60 * 24 * 365))
+# A development stack's way past the locked gate (M2-21a): `kiosk_open_without_password`.
+KIOSK_OPEN_FLAG = "KIOSK_OPEN_WITHOUT_PASSWORD"
 
 KIOSK_COOKIE_PARAMS: CookieParams = {
     "key": "kiosk_token",
@@ -532,14 +534,14 @@ def session_matches(worker: "Worker", token_version: int) -> bool:
 # panel instead of asking for a GitHub secret and a deploy. This snapshot is
 # `core/printer_registry.py`'s trade a third time, with one addition: until
 # the first successful read, every function below answers from the variable
-# exactly as it did before the table existed. That floor is what keeps a
-# database that is up but not yet migrated — and every existing test that
-# monkeypatches the variable — behaving as before, and it is why none of the
-# signatures here changed.
+# exactly as it did before the table existed. That floor is what keeps every
+# existing test that monkeypatches the variable behaving as before, and it is
+# why none of the signatures here changed. It no longer opens anything: since
+# M2-21a (F9, F18) an empty floor is «no password in force», which locks.
 class KioskSnapshot(NamedTuple):
     """What the kiosk checks run on once the database has spoken."""
 
-    # bcrypt, or None for «no password set» — the fail-open state.
+    # bcrypt, or None for «no password set» — every gate locked (M2-21a).
     password_hash: str | None
     # The value a valid cookie must carry as `kiosk_ver`. Compared, never
     # derived: a random tag says nothing about the password, and replacing it
@@ -554,17 +556,20 @@ async def refresh_kiosk_settings(db: AsyncSession) -> None:
     """
     Pull the kiosk password row into the in-process snapshot.
 
-    Called at startup and after every write to the row. A failed read keeps
-    the last snapshot — or the env floor, if there never was one — because a
-    database hiccup must not flip every wall tablet in the plant between
-    locked and open. One backend replica, same as the role and printer caches.
+    Called at startup, after every write to the row, and on a timer
+    (`kiosk_service.reload_kiosk_settings`, M2-21a): the timer is how a startup
+    read that failed recovers without a restart. A failed read keeps the last
+    snapshot, or the env floor if there never was one, because a database
+    hiccup must not flip every wall tablet in the plant between locked and
+    unlocked. With no snapshot and an empty floor the gates stay locked until a
+    read succeeds. One backend replica, same as the role and printer caches.
     """
     global _kiosk_snapshot
     try:
         res = await db.execute(select(KioskSettings).where(KioskSettings.id == 1))
         row = res.scalar_one_or_none()
     except Exception as e:  # any read failure means "keep the floor"
-        logger.warning("[ПЛАНШЕТИ] Не вдалося прочитати пароль планшетів: %s", e)
+        logger.warning("[KIOSK] the kiosk password row was not read: %s", e)
         return
     if row is None:
         # The table exists and is empty: the migration has not seeded it.
@@ -584,6 +589,53 @@ def kiosk_password_is_set() -> bool:
     if _kiosk_snapshot is not None:
         return _kiosk_snapshot.password_hash is not None
     return bool(os.getenv("TABLET_KIOSK_PASSWORD", "").strip())
+
+
+def kiosk_open_without_password() -> bool:
+    """
+    Whether this stack opted out of the kiosk gate while no password is in force.
+
+    A developer's stack, by `KIOSK_OPEN_WITHOUT_PASSWORD=1`. Refused under
+    `APP_ENV=production`, which deploy.yml writes on every deploy: the flag then
+    does nothing but make the boot say so (`kiosk_gate_report`). It never
+    widens a stack that has a password: `kiosk_token_is_valid` asks this only
+    after `kiosk_password_is_set` said no.
+    """
+    if os.getenv(KIOSK_OPEN_FLAG, "").strip() != "1":
+        return False
+    return os.getenv("APP_ENV", "").strip().lower() != "production"
+
+
+def kiosk_gate_report() -> tuple[int, str] | None:
+    """
+    What the boot says about the kiosk gate: (log level, line), or None for nothing.
+
+    Asked after the database has spoken: at import time only the env floor is
+    visible, and since the password moved into `kiosk_settings` an empty
+    variable is the normal state, not an alarm. A flag refused in production is
+    a line and a locked gate, never a dead backend: stopping the boot would take
+    the whole plant down over a setting that opens nothing.
+    """
+    flag_set = os.getenv(KIOSK_OPEN_FLAG, "").strip() == "1"
+    if flag_set and not kiosk_open_without_password():
+        return (
+            logging.CRITICAL,
+            f"[KIOSK] {KIOSK_OPEN_FLAG}=1 is refused under APP_ENV=production: the flag "
+            "is ignored. Remove it from the environment.",
+        )
+    if kiosk_password_is_set():
+        return None
+    if flag_set:
+        return (
+            logging.WARNING,
+            f"[KIOSK] no kiosk password in force and {KIOSK_OPEN_FLAG}=1: every device on "
+            "the LAN acts as a kiosk. A development stack only.",
+        )
+    return (
+        logging.CRITICAL,
+        "[KIOSK] no kiosk password in force: every kiosk and station gate is locked. "
+        "Set one in the panel: «Система» → «Пароль планшетів».",
+    )
 
 
 def kiosk_password_matches(candidate: str) -> bool:
@@ -688,12 +740,14 @@ def kiosk_token_is_valid(token: str | None) -> bool:
     taken back. The cost is that changing the password asks every tablet in
     the plant for it once — which is exactly what changing it should do.
 
-    With no password configured every device passes, and the caller says so in
-    the log. A plant that has not set the variable yet must keep printing
-    labels; it just does not get the protection.
+    With no password in force every gate is locked (M2-21a, F9 + F18): never
+    set, cleared, or a startup read that failed with an empty floor. A device
+    on the LAN must not become a kiosk because a setting is missing. The one
+    exception is a development stack's explicit opt-in
+    (`kiosk_open_without_password`), refused in production.
     """
     if not kiosk_password_is_set():
-        return True
+        return kiosk_open_without_password()
     if not token:
         return False
     try:

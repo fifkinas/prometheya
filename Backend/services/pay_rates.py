@@ -54,6 +54,7 @@ from database.models import (
     WorkerPayRate,
 )
 from services import worker_journal
+from services.self_attendance import refuse_own_hours
 
 if TYPE_CHECKING:
     from services.worked_days import WorkedDay
@@ -691,6 +692,7 @@ async def set_personal(
     decision 1's rule for a rate's amounts, applied to a person's: a typo in
     a future entry must not pay its first day. A started entry is history.
     """
+    refuse_own_hours(actor, worker_id)
     worker = await _worker(db, worker_id)
     value = _check_amount(amount) if amount is not None else None
     entries = await _personal_entries(db, worker.id)
@@ -742,6 +744,7 @@ async def withdraw_personal(
     db: AsyncSession, worker_id: int, valid_from: date, actor: Worker
 ) -> dict:
     """Withdraw a personal entry that has not started yet; a started one is history."""
+    refuse_own_hours(actor, worker_id)
     worker = await _worker(db, worker_id)
     entries = await _personal_entries(db, worker.id)
     entry = next((row for row in entries if row.valid_from == valid_from), None)

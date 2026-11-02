@@ -25,8 +25,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
+from core.permissions import Permission
 from core.role_registry import management_roles
 from core.schemas import post_label
+from core.security import permissions_for
 from core.sessions import revoke_all
 from core.timeutils import now_kyiv, today_kyiv
 from core.worker_status import DISMISSED, DUPLICATE, INTERNSHIP_FAILED
@@ -522,6 +524,18 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
     assert_can_manage(current_user, worker)
 
     versions = await photo_versions(db, [worker.id])
+    # How a person is employed is the office's (`EXPORT_SALARY`), as on the
+    # leaderboard and «До заповнення»: the rank ladder alone showed it to every
+    # foreman who can open the archive (M2-21a, F14). Absent, not null: null is
+    # a card with nothing filled in.
+    office = (
+        {
+            "employment_kind": worker.employment_kind,
+            "employed_since": worker.employed_since.isoformat() if worker.employed_since else None,
+        }
+        if Permission.EXPORT_SALARY in permissions_for(current_user)
+        else {}
+    )
     return {
         "id": worker.id,
         "unique_code": worker.unique_code,
@@ -531,8 +545,7 @@ async def archived_worker_card(db: AsyncSession, worker_id: int, current_user: W
         "phone": worker.phone,
         "email": worker.email,
         "photo_version": versions.get(worker.id),
-        "employment_kind": worker.employment_kind,
-        "employed_since": worker.employed_since.isoformat() if worker.employed_since else None,
+        **office,
         "archived_at": worker.archived_at.isoformat(),
         "archived_by": archived_by or "",
         # Beside the stamp it qualifies, never instead of it: the screen reads

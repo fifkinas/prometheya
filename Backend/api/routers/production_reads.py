@@ -27,6 +27,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.errors import NotFoundError
 from core.ratelimit import RateLimit
 from core.security import Permission, RequirePermission, get_current_user
 from core.serials import SerialRefusedError
@@ -59,6 +60,18 @@ RACK_UNKNOWN = "Стелаж — це «чекає на зварювання», 
 
 _start = Query(None, alias="start")
 _end = Query(None, alias="end")
+
+
+async def _named_person(db: AsyncSession, user: Worker, worker_id: int) -> None:
+    """The 404 of a per-person read: no such card, or one hidden from this reader.
+
+    The same sentence for both, so the answer never says which («В-29»), as
+    `/worker/{id}` has answered since «КЯ-13».
+    """
+    if not await production_reads.worker_exists(db, worker_id) or (
+        await stealth_mask(db, user)
+    ).hides(worker_id):
+        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
 
 
 def _own_people(rows: list[dict[str, Any]], scope: set[int] | None) -> list[dict[str, Any]]:
@@ -106,10 +119,16 @@ async def get_productivity(
     user: Worker = Depends(get_current_user),
 ) -> dict[str, Any] | StreamingResponse:
     """«Люди» → «За період»: every person × stage of the range («У-3») -- the
-    reader's people («КЯ-16»), on screen and in the workbook alike."""
+    reader's people («КЯ-16»), on screen and in the workbook alike. Below the
+    stealth gate a hidden person reads «приховано» in both, as on the board
+    (M2-21a, F12, F20); the figures stay, because the output is the plant's."""
     first, last = _period(start, end)
-    rows = _own_people(
-        await productivity.people(db, first, last), await production_reads.person_scope(db, user)
+    rows = production_reads.masked_people(
+        _own_people(
+            await productivity.people(db, first, last),
+            await production_reads.person_scope(db, user),
+        ),
+        await stealth_mask(db, user),
     )
     if fmt == "xlsx":
         headers, lines = productivity.sheet_rows(rows)
@@ -128,10 +147,16 @@ async def get_person_productivity(
     end: date | None = _end,
     fmt: Literal["json", "xlsx"] = Query("json", alias="format"),
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any] | StreamingResponse:
     """One person's card across all their trades («У-3b») -- a named person's
-    days, so VIEW_ALL_LOGS like `/worker/{id}`."""
-    first, last = _period(start, end)
+    days, so VIEW_ALL_LOGS like `/worker/{id}`, and its stealth gate (M2-21a):
+    a hidden person is answered exactly as a card that does not exist. The range
+    is judged first, as `productivity.person` judges it, so a bad range cannot
+    tell the two apart either."""
+    first, last = productivity.bounded(*_period(start, end))
+    if (await stealth_mask(db, user)).hides(worker_id):
+        raise NotFoundError(productivity.PERSON_NOT_FOUND)
     card = await productivity.person(db, worker_id, first, last)
     # «КЯ-2»: one line on the card -- the refusals at the tables this person
     # held over the same days. Composed here, as the reconciliation's block is.
@@ -173,13 +198,14 @@ async def get_person_norm_balance(
     start: date | None = _start,
     end: date | None = _end,
     db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
     """One person's norm balance over a period, day by day, paid days frozen («КЯ-5»).
 
-    A named person's days, so VIEW_ALL_LOGS like `/people/{id}/productivity`
-    and `/norms/{id}`; only the board's one figure a person sits on VIEW_PRODUCTION."""
-    if not await production_reads.worker_exists(db, worker_id):
-        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    A named person's days, so VIEW_ALL_LOGS and the stealth gate like
+    `/people/{id}/productivity` and `/norms/{id}`; only the board's one figure a
+    person sits on VIEW_PRODUCTION."""
+    await _named_person(db, user, worker_id)
     first, last = productivity.bounded(*_period(start, end))
     data = await norm_balance.person_balance(db, worker_id, first, last)
     return {"status": "success", "data": data}
@@ -204,10 +230,14 @@ async def get_charts(
 
 @router.get("/reconcile", dependencies=[_view])
 async def get_reconcile(
-    day: date | None = _day, db: AsyncSession = Depends(get_db)
+    day: date | None = _day,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
+    """«Звірка»: a hidden person reads «приховано» below the stealth gate (M2-21a, F12)."""
     day = day or today_kyiv()
     data = await production_reads.reconcile(db, day)
+    data["rows"] = production_reads.masked_people(data["rows"], await stealth_mask(db, user))
     # Composed here, not in `production_reads`: the refusal classes are the
     # production service's sentences, and the reads import nothing from it.
     data["refusals"] = await scan_refusals.for_day(db, day)
@@ -361,21 +391,25 @@ async def get_worker_scan_days(
 
 @router.get("/worker/{worker_id}/foreman-lines", dependencies=[_logs])
 async def get_worker_foreman_lines(
-    worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)
+    worker_id: int,
+    day: date | None = _day,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
     """What the foreman wrote for this person on the day, line by line — «Звірка»'s drilldown."""
-    if not await production_reads.worker_exists(db, worker_id):
-        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    await _named_person(db, user, worker_id)
     data = await production_reads.foreman_lines(db, worker_id, day or today_kyiv())
     return {"status": "success", "data": data}
 
 
 @router.get("/norms/{worker_id}", dependencies=[_logs])
 async def get_worker_norms(
-    worker_id: int, day: date | None = _day, db: AsyncSession = Depends(get_db)
+    worker_id: int,
+    day: date | None = _day,
+    db: AsyncSession = Depends(get_db),
+    user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
-    if not await production_reads.worker_exists(db, worker_id):
-        raise HTTPException(status_code=404, detail=WORKER_NOT_FOUND)
+    await _named_person(db, user, worker_id)
     data = await norms_service.worker_norms(db, worker_id, day or today_kyiv(), now_kyiv())
     return {"status": "success", "data": data}
 

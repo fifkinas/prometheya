@@ -455,6 +455,9 @@ export function useWorkerDossier({
     // report, 19.08.2026, back when «Директор» was a second bundle of its own
     // beside «Керівник» rather than that bundle's name).
     const isSelf = viewerCode !== null && worker.unique_code === viewerCode;
+    // «M2-21a»: the same answer the server's `refuse_own_hours` gives, read from
+    // the card's `marks_own_hours`, so the override and the reset are not drawn.
+    const ownHoursLocked = isSelf && worker.marks_own_hours === false;
 
     // Two different acts, and the difference is whether the current password is
     // on the table. A change is consented to — the person typed their own
@@ -946,6 +949,7 @@ export function useWorkerDossier({
         handleResetAttendance,
         isResetting: resetMutation.isPending,
         handleOverrideSubmit,
+        ownHoursLocked,
         handlePickVariant,
         isOverriding: overrideMutation.isPending,
 

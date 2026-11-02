@@ -775,3 +775,57 @@ def test_the_image_goes_through_the_same_guard(web):
         urlfetch.fetch_image("http://cdn.shop.example/latest/meta-data/iam")
 
     assert web.connects == []
+
+
+# --- M2-21a, F6: a remote server's header cannot hold the one worker -------
+
+
+HOSTILE_WHITESPACE = " " * 120_000
+
+
+def test_a_content_type_with_a_long_run_of_spaces_is_answered_at_once():
+    started = time.perf_counter()
+    urlfetch._media_type({"content-type": f"text/html; charset={HOSTILE_WHITESPACE}!"})
+    assert time.perf_counter() - started < 0.05
+
+
+def test_the_content_type_is_read_only_up_to_its_cap():
+    media, charset = urlfetch._media_type(
+        {"content-type": f"text/html; {'x' * 300}; charset=utf-8"}
+    )
+    assert media == "text/html"
+    assert charset == ""
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "text/html; charset=utf-8",
+        "text/html;charset=UTF-8",
+        'text/html; charset="utf-8"',
+        "text/html; charset = utf-8",
+        "text/html; charset= 'utf-8'",
+    ],
+)
+def test_the_charsets_real_servers_send_still_read(value):
+    assert urlfetch._media_type({"content-type": value})[1].lower() == "utf-8"
+
+
+def test_a_meta_charset_with_a_long_run_of_spaces_is_answered_at_once():
+    body = b"<meta charset=" + b" " * 4000 + b"!"
+    started = time.perf_counter()
+    urlfetch._decode_text(body, "")
+    assert time.perf_counter() - started < 0.05
+
+
+def test_a_header_line_past_eight_kilobytes_is_refused():
+    head = b"HTTP/1.1 200 OK\r\nX-Long: " + b"a" * 9000
+    with pytest.raises(urlfetch.BadResponseError):
+        urlfetch._parse_head(head)
+
+
+def test_a_header_line_of_ordinary_length_is_read():
+    head = b"HTTP/1.1 200 OK\r\nX-Long: " + b"a" * 4000 + b"\r\nContent-Type: text/html"
+    status, headers = urlfetch._parse_head(head)
+    assert status == 200
+    assert headers["content-type"] == "text/html"

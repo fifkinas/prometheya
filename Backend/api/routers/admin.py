@@ -1716,8 +1716,8 @@ async def reset_kiosk_password(
 
     MANAGE_SYSTEM opens the door and the service narrows it to rank 6, like a
     worker's password reset and for the same reason. Unlike that reset this
-    one takes a NEW password in the same motion: a kiosk with no password is
-    not locked out, it is wide open.
+    one takes a NEW password in the same motion: with no password in force
+    every kiosk and station is locked (M2-21a).
     """
     await kiosk_service.reset_kiosk_password(db, payload.new_password, current_user)
     return {"status": "success"}

@@ -130,12 +130,14 @@ export default function ReconciliationView({ attDate, people }: ReconciliationVi
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((row) => {
+                            {rows.map((row, rowIndex) => {
                                 const tone = deltaTone(row.delta);
                                 const workerId = row.worker_id;
                                 return (
                                     <tr
-                                        key={rowKey(row)}
+                                        // The place breaks a tie: two masked people on one
+                                        // battery and task carry the same null id.
+                                        key={`${rowKey(row)}:${row.worker_id === null ? rowIndex : ''}`}
                                         data-testid="reconciliation-row"
                                         className="border-t border-line"
                                     >

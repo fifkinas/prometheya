@@ -104,8 +104,9 @@ DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 # ARGV[1] is the beat's identity, "" for none (`kiosk_device_id` never
 # answers ""). Answers {1, raw} when taken, {0, raw} when left for its
 # addressee, nil when there is no command. A value that is not our JSON is
-# taken (and dropped by the reader), as the GETDEL took it; a command with
-# no `kid` field was written before «СК-29» and is any beat's.
+# taken (and dropped by the reader), as the GETDEL took it. «В-76»: a command
+# with no `kid` field was written before «СК-29» and addresses nobody, so it is
+# deleted and handed to no beat.
 _TAKE_ADDRESSED = """
 local raw = redis.call('GET', KEYS[1])
 if not raw then return nil end
@@ -117,7 +118,7 @@ end
 local kid = cmd['kid']
 if kid == nil then
   redis.call('DEL', KEYS[1])
-  return {1, raw}
+  return {0, raw}
 end
 if kid == cjson.null then kid = '' end
 if kid == ARGV[1] then
@@ -411,6 +412,9 @@ class Page:
     bound_to: str | None = None
     # «СК-29»: the kiosk identity the last beat came under; None for none.
     kiosk_id: str | None = None
+    # «В-76»: False for a line written before beats carried an identity, where
+    # None means «not said» rather than «no cookie». The next beat says.
+    identified: bool = True
 
 
 @dataclass
@@ -453,6 +457,7 @@ def _page(device_id: str, raw: object) -> Page | None:
         clock_drift_seconds=drift if isinstance(drift, int) and not isinstance(drift, bool) else 0,
         bound_to=bound if isinstance(bound, str) and bound else None,
         kiosk_id=kid if isinstance(kid, str) and kid else None,
+        identified="kid" in data,
     )
 
 

@@ -63,6 +63,11 @@ FAMILY_WORDS = {
 }
 
 
+# The card that does not exist, and the card a reader may not read (M2-21a): one
+# sentence, so the answer never says which.
+PERSON_NOT_FOUND = "Людину не знайдено — можливо, картку видалено"
+
+
 def bounded(start: date, end: date) -> tuple[date, date]:
     """The range ordered and held to `MAX_RANGE_DAYS`, the sentence of «Р-21»."""
     if end < start:
@@ -251,7 +256,7 @@ async def person(db: AsyncSession, worker_id: int, start: date, end: date) -> di
     start, end = bounded(start, end)
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if worker is None:
-        raise NotFoundError("Людину не знайдено — можливо, картку видалено")
+        raise NotFoundError(PERSON_NOT_FOUND)
     tallies = await _tallies(db, start, end, worker_id=worker_id)
     tally = tallies.get(worker_id, _Tally())
     norms = (await _norm_days(db, {worker_id: tally})).get(worker_id, {}) if tallies else {}

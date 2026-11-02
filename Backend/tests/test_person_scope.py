@@ -24,13 +24,14 @@ from core.timeutils import now_kyiv, start_of_day_kyiv, today_kyiv
 from database.models import (
     BatteryConfig,
     BatteryUnit,
+    ProductionOrder,
     ScanRefusal,
     Specialization,
     StageEvent,
     StageEventCorrection,
     Workplace,
 )
-from services import production_reads
+from services import order_reads, production_reads
 
 pytestmark = pytest.mark.db
 
@@ -464,3 +465,189 @@ async def test_the_defect_shelf_names_another_trades_maker_other_section(
     assert row["found_by_name"] == "Зварник Андрій"
     [shown] = [r for r in lead["data"]["defect_shelf"] if r["serial"] == unit.serial]
     assert shown["made_by_name"] == "Паяльник Василь"
+
+
+# --------------------------------------------------------------------------
+# M2-21a, F12 + F20: the mask holds on the period reads and the person's card
+# --------------------------------------------------------------------------
+
+
+def _first_column(content: bytes) -> set:
+    sheet = openpyxl.load_workbook(io.BytesIO(content)).active
+    return {line[0].value for line in sheet.iter_rows(min_row=2)}
+
+
+async def test_the_period_table_masks_a_hidden_person_below_the_gate(
+    client, db, auth_cookie, floor
+):
+    floor["welder"].is_hidden = True
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    rows = (
+        await _get(client, auth_cookie, floor["senior"], "/people/productivity", start=day, end=day)
+    ).json()["data"]
+
+    assert floor["welder"].id not in {r["worker_id"] for r in rows}
+    masked = [r for r in rows if r["full_name"] == HIDDEN_NAME]
+    assert len(masked) == 1
+    assert masked[0]["worker_id"] is None
+    assert masked[0]["post_label"] is None
+    # His figures stay: the output is the plant's, only the person is masked.
+    assert masked[0]["stages"][0]["packs"] == 1
+    assert "Зварник Андрій" not in str(rows)
+
+
+async def test_the_period_workbook_masks_a_hidden_person_too(client, db, auth_cookie, floor):
+    floor["welder"].is_hidden = True
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    sheet = await _get(
+        client,
+        auth_cookie,
+        floor["senior"],
+        "/people/productivity",
+        start=day,
+        end=day,
+        format="xlsx",
+    )
+
+    names = _first_column(sheet.content)
+    assert HIDDEN_NAME in names
+    assert "Зварник Андрій" not in names
+
+
+async def test_the_gate_reads_the_period_table_by_name(client, db, auth_cookie, floor):
+    floor["welder"].is_hidden = True
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    rows = (
+        await _get(client, auth_cookie, floor["lead"], "/people/productivity", start=day, end=day)
+    ).json()["data"]
+
+    assert "Зварник Андрій" in {r["full_name"] for r in rows}
+
+
+async def test_a_hidden_reader_reads_himself(client, db, auth_cookie, floor):
+    floor["senior"].is_hidden = True
+    floor["welder"].is_hidden = True
+    await db.commit()
+    day = today_kyiv().isoformat()
+    db.add(
+        StageEvent(
+            unit_id=floor["units"][1].id,
+            stage="tested_ok",
+            pass_no=1,
+            worker_id=floor["senior"].id,
+            specialization_code="senior_welder",
+            workplace_id=floor["table"].id,
+            scanned_at=_at(70),
+            source="station",
+        )
+    )
+    await db.commit()
+
+    rows = (
+        await _get(client, auth_cookie, floor["senior"], "/people/productivity", start=day, end=day)
+    ).json()["data"]
+
+    assert floor["senior"].id in {r["worker_id"] for r in rows}
+
+
+async def test_the_reconciliation_masks_a_hidden_person(client, db, auth_cookie, floor):
+    floor["welder"].is_hidden = True
+    await db.commit()
+    day = today_kyiv().isoformat()
+
+    mine = (await _get(client, auth_cookie, floor["senior"], "/reconcile", date=day)).json()["data"]
+    masked = [r for r in mine["rows"] if r["full_name"] == HIDDEN_NAME]
+    assert masked, "the row stays, with its figures, and names nobody"
+    assert {r["worker_id"] for r in masked} == {None}
+    assert "Зварник Андрій" not in str(mine["rows"])
+
+    lead = (await _get(client, auth_cookie, floor["lead"], "/reconcile", date=day)).json()["data"]
+    assert "Зварник Андрій" in {r["full_name"] for r in lead["rows"]}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/people/{id}/productivity",
+        "/people/{id}/productivity?format=xlsx",
+        "/people/{id}/norm-balance",
+        "/worker/{id}/foreman-lines",
+        "/norms/{id}",
+    ],
+)
+async def test_a_hidden_persons_card_is_answered_as_a_missing_one(
+    client, db, make_worker, auth_cookie, floor, path
+):
+    """Not «hidden» but «there is no such card»: the same status and the same body."""
+    foreman = await make_worker("sub_admin", tg_chat_id="7160202")
+    floor["welder"].is_hidden = True
+    await db.commit()
+    headers = auth_cookie(foreman)
+
+    hidden = await client.get(f"{API}{path.format(id=floor['welder'].id)}", headers=headers)
+    missing = await client.get(f"{API}{path.format(id=2_000_000_000)}", headers=headers)
+
+    assert hidden.status_code == 404, hidden.text
+    assert hidden.status_code == missing.status_code
+    assert hidden.json() == missing.json()
+
+
+async def test_a_bad_range_cannot_tell_hidden_from_missing(
+    client, db, make_worker, auth_cookie, floor
+):
+    foreman = await make_worker("sub_admin", tg_chat_id="7160203")
+    floor["welder"].is_hidden = True
+    await db.commit()
+    headers = auth_cookie(foreman)
+    params = {"start": "2020-01-01", "end": "2026-01-01"}
+
+    hidden = await client.get(
+        f"{API}/people/{floor['welder'].id}/productivity", params=params, headers=headers
+    )
+    missing = await client.get(
+        f"{API}/people/2000000000/productivity", params=params, headers=headers
+    )
+
+    assert hidden.status_code == missing.status_code
+    assert hidden.json() == missing.json()
+
+
+async def test_the_gate_opens_the_hidden_persons_card(client, db, auth_cookie, floor):
+    floor["welder"].is_hidden = True
+    await db.commit()
+
+    card = await client.get(
+        f"{API}/people/{floor['welder'].id}/productivity", headers=auth_cookie(floor["lead"])
+    )
+
+    assert card.status_code == 200, card.text
+    assert card.json()["data"]["full_name"] == "Зварник Андрій"
+
+
+async def test_an_orders_people_mask_a_hidden_person(db, make_worker, floor):
+    """«Хто робив» on the order page is the same list."""
+    order = ProductionOrder(
+        order_number=f"ORD-{uuid.uuid4().hex[:8]}",
+        customer="Замовник",
+        status="placed",
+        placed_by_name="Бригадир",
+    )
+    db.add(order)
+    await db.flush()
+    floor["units"][0].order_id = order.id
+    floor["welder"].is_hidden = True
+    await db.flush()
+    reader = await make_worker("sub_admin", tg_chat_id="7160204")
+
+    below = await order_reads.order_detail(db, order.id, reader)
+    above = await order_reads.order_detail(db, order.id, floor["lead"])
+
+    assert HIDDEN_NAME in {p["full_name"] for p in below["people"]}
+    assert "Зварник Андрій" not in str(below["people"])
+    assert "Зварник Андрій" in {p["full_name"] for p in above["people"]}

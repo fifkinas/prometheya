@@ -675,11 +675,38 @@ migration that seeded the row (`f2c7a91e4d63`, deployed 29.08.2026):
   same secret, so without that check copying `worker_code` into `kiosk_token`
   would widen a worker session into a kiosk grant.
 
-**Fail-open on purpose.** With the variable unset every LAN device is a kiosk,
-exactly as before, and `main.py` logs CRITICAL on every boot. A variable
-nobody got round to setting must not stop the shop floor. The endpoint does
-not fail open with it: an empty configured password matches nothing, so `""`
-cannot unlock anything.
+**Locked with no password in force** (M2-21a, F9 + F18, plan P-58). It was
+fail-open until 02.11.2026: with no password every LAN device was a kiosk, so a
+phone on the factory wifi minted login codes, printed, and passed `station_gate`.
+Three roads led there — never set, cleared, and a startup read that failed with
+the variable empty, which nothing re-read. Now `kiosk_token_is_valid` answers no
+on all three, for every socket action and every station route, and the lock
+screen is what the device shows:
+
+- **The lock screen says what to do.** No typed word opens a locked gate, so
+  `kiosk-unlock` answers `KIOSK_UNSET_DETAIL` «Пароль планшетів ще не встановлено.
+  Попросіть керівника встановити його в панелі: «Система» → «Пароль планшетів».»
+  rather than «Невірний пароль планшета», which would send a foreman guessing.
+- **The re-read.** `kiosk_service.reload_kiosk_settings` runs on the role
+  registry's clock (`ROLE_CACHE_TTL_SECONDS`, job «Оновлення пароля планшетів»).
+  A read that fails keeps the last snapshot, so a stored password keeps working
+  through a database hiccup; a startup read that failed locks the gates until the
+  next read succeeds rather than until a restart.
+- **A developer's stack opts in** with `KIOSK_OPEN_WITHOUT_PASSWORD=1`
+  (`Backend/.env.example`), exactly that word. `kiosk_open_without_password` is
+  asked only after `kiosk_password_is_set` said no, so it never widens a stack
+  that has a password. Under `APP_ENV=production` it is refused: `main.py` logs
+  CRITICAL through `kiosk_gate_report` and the gate stays locked. A line, never a
+  dead backend — stopping the boot would take the plant down over a setting that
+  opens nothing. The suite turns the flag on in `conftest.py`;
+  `tests/test_kiosk_fail_closed.py` takes it off.
+
+The plant has had its row since `f2c7a91e4d63` and sees no change. An e2e stack
+seeds a password (`scripts/e2e_seed.py`), as does the load test, and staging uses
+the plant's row.
+
+The endpoint itself never opened with the gate: an empty configured password
+matches nothing, so `""` cannot unlock anything.
 
 **A revoked cookie no longer names a tablet either.** The kiosk cookie carries
 two separable things: whether this device may act (`kiosk_ver` against the
@@ -707,7 +734,7 @@ columns and their repair are `docs/database.md`, «The table PIN».
 displace?, expected_occupant_id?}`:
 
 - Behind the STATION gate (`station_gate`, the production router's: factory
-  LAN, then the kiosk cookie, fail-open while no kiosk password is set) and
+  LAN, then the kiosk cookie, locked while no kiosk password is set) and
   two counters: `RateLimit("station_login", 10, 600)` per address, and
   `RateLimit("station_login_number", 10, 3600)` per payroll number
   (`station_number_subject` reads it from the body). The second exists because
@@ -2359,7 +2386,8 @@ Three conditions, and all of them must hold:
   plant), so a new HR registered on the post sat at rank 4 above the floor and
   followed her switch like a senior. The post code closes that: HR never marks
   herself, whichever bundle she wears. `self_mark_is_offered` (and through it
-  `may_mark_self` and the card's `marks_own_hours`) reads both sets; no default
+  `may_mark_self`, the card's `marks_own_hours`, and since M2-21a (F7)
+  `refuse_own_hours`) reads both sets; no default
   turns the switch on for an excluded card (`hr_manager` is not in
   `SELF_MARK_DEFAULT_POSTS`, and a test keeps the two sets apart), and the live
   HR's inert `true` from `d4a8f2c6e917` stays as it is — no data change.

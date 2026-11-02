@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ArchivedWorkerCard from './ArchivedWorkerCard';
 import { accessesApi } from '@/api/accesses.api';
-import { adminApi } from '@/api/admin.api';
+import { adminApi, type ArchivedCard } from '@/api/admin.api';
 import { ToastProvider } from '@/components/ui';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
@@ -86,6 +86,28 @@ describe('ArchivedWorkerCard', () => {
         await waitFor(() => expect(card).toHaveTextContent(/В архіві з 20\.08\.2026/));
         expect(card).toHaveTextContent(/Директор Дмитро/);
         expect(card).toHaveTextContent(/Табельний номер 101 закріплений за цією людиною назавжди/);
+    });
+
+    // «M2-21a», F14: absent below `export_salary`, and never drawn as «не вказано».
+    it('draws no employment fields for a viewer the server did not send them to', async () => {
+        const below: ArchivedCard = { ...CARD };
+        delete below.employment_kind;
+        delete below.employed_since;
+        vi.mocked(adminApi.getArchivedCard).mockResolvedValue(below);
+        showCard();
+
+        const card = await screen.findByRole('dialog');
+        await waitFor(() => expect(card).toHaveTextContent(/В архіві з 20\.08\.2026/));
+        expect(card).not.toHaveTextContent('Працевлаштування');
+        expect(card).not.toHaveTextContent('Перший робочий день');
+    });
+
+    it('draws them for a viewer who holds the right', async () => {
+        showCard();
+
+        const card = await screen.findByRole('dialog');
+        await waitFor(() => expect(card).toHaveTextContent('Працевлаштування'));
+        expect(card).toHaveTextContent('Перший робочий день');
     });
 
     it('badges a leaver with the word the list behind it no longer prints', async () => {

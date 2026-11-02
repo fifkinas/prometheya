@@ -112,6 +112,27 @@ beforeEach(() => {
 });
 
 describe('WorkerPaymentsPanel', () => {
+    // «M2-21a»: on the reader's own card the server would refuse each of these.
+    it('draws nothing that pays on a card the server says is locked to its reader', async () => {
+        const base = payload();
+        vi.mocked(directorApi.getWorkerPayments).mockResolvedValue(
+            payload({ worker: { ...base.worker, own_hours_locked: true } }),
+        );
+        renderPanel(true, true);
+
+        expect(
+            await screen.findByText('Власні години та оплату править керівник.'),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Оплатити зараз' })).toBeNull();
+    });
+
+    it('says nothing of the kind on anybody else’s card', async () => {
+        renderPanel(true, true);
+
+        expect(await screen.findByRole('button', { name: 'Оплатити зараз' })).toBeInTheDocument();
+        expect(screen.queryByText('Власні години та оплату править керівник.')).toBeNull();
+    });
+
     it('names the debt in days, hours and money', async () => {
         renderPanel();
 

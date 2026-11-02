@@ -98,6 +98,23 @@ describe('ProductivityView', () => {
         expect(within(welded as HTMLElement).getAllByText('—')).toHaveLength(1);
     });
 
+    // «M2-21a», F12: the output stays and the person is not named or opened.
+    it('reads two masked people as two rows, with nothing to open', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        vi.mocked(productivityApi.people).mockResolvedValue([
+            person({ worker_id: null, full_name: 'приховано', post_label: null }),
+            person({ worker_id: null, full_name: 'приховано', post_label: null }),
+        ]);
+        renderView();
+
+        const masked = await screen.findAllByText('приховано');
+        expect(masked).toHaveLength(2);
+        expect(screen.queryByRole('button', { name: 'приховано' })).toBeNull();
+        // A repeated key is React's console error, and it drops rows on an update.
+        expect(error).not.toHaveBeenCalled();
+        error.mockRestore();
+    });
+
     it('narrows by surname and says when nobody matches', async () => {
         const user = userEvent.setup();
         vi.mocked(productivityApi.people).mockResolvedValue([

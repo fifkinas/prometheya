@@ -53,7 +53,7 @@ from core.printer_registry import refresh_printers
 from core.quarantine import QUARANTINE_BANNER, is_quarantined
 from core.role_registry import refresh_roles
 from core.security import (
-    kiosk_password_is_set,
+    kiosk_gate_report,
     refresh_kiosk_settings,
     session_security_warnings,
 )
@@ -105,9 +105,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # empty and every label prints as the code lays it out.
         await refresh_label_layouts(db)
         # The tablet password, same trade again: until this read succeeds the
-        # kiosk checks answer from TABLET_KIOSK_PASSWORD exactly as they did
-        # before the table existed, so a database that is up but not yet
-        # migrated still lets the wall tablets show their QR.
+        # kiosk checks answer from TABLET_KIOSK_PASSWORD, and with that empty
+        # every gate stays locked (M2-21a). The scheduler re-reads the row, so a
+        # failed read here recovers without a restart.
         await refresh_kiosk_settings(db)
 
     # «Ю»: the release line, once per version («Сайт оновлено до версії …» in
@@ -122,20 +122,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as exc:
             logger.warning("[RELEASE] The release line was not written: %s", exc)
 
-    # The kiosk password binds the QR screen to the plant's own tablets. Unset,
-    # the LAN gate is all that is left, and inside the plant that gate admits
-    # any phone on the wifi — which can then show a genuine QR and print under
-    # whoever scans it. Deliberately NOT fail-closed: a missing password must
-    # not stop the shop floor printing labels, so it fails open and says so on
-    # every boot. Checked HERE, after the database has spoken — at import time
-    # only the env floor is visible, and since the password moved into
-    # `kiosk_settings` an empty variable is the normal state, not an alarm.
-    if not kiosk_password_is_set():
-        logger.critical(
-            "[KIOSK] Пароль планшетів не встановлено — QR-екран відкритий будь-якому "
-            "пристрою в мережі заводу. Встановіть його в панелі: "
-            "«Принтери та формати» → «Пароль планшетів»."
-        )
+    # The kiosk password binds the QR screen to the plant's own tablets. With
+    # none in force every kiosk and station gate is locked (M2-21a, F9 + F18),
+    # and the boot says so, as it says a flag refused in production: a line and
+    # a locked gate, never a stopped backend.
+    kiosk_report = kiosk_gate_report()
+    if kiosk_report is not None:
+        logger.log(*kiosk_report)
 
     # Said on every start, not once in a document: the settings that decide
     # how long an intercepted cookie is worth something are environment

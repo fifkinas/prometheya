@@ -213,8 +213,9 @@ export const ArchivedCardSchema = ArchivedWorkerSchema.extend({
     phone: z.string().nullable(),
     email: z.string().nullable(),
     photo_version: z.number().nullable(),
-    employment_kind: z.string().nullable(),
-    employed_since: z.string().nullable(),
+    /** Both absent unless the viewer holds `export_salary` («M2-21a»). */
+    employment_kind: z.string().nullable().optional(),
+    employed_since: z.string().nullable().optional(),
 });
 export type ArchivedCard = z.infer<typeof ArchivedCardSchema>;
 

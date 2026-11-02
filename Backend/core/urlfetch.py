@@ -95,10 +95,14 @@ _QUERY_SAFE = "/%:@!$&'()*+,;=-._~?"
 _HOSTNAME = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _STATUS_LINE = re.compile(r"HTTP/\d(?:\.\d)?\s+(\d{3})(?:\s.*)?")
 _HEAD_END = re.compile(rb"\r?\n\r?\n")
-_CHARSET_PARAM = re.compile(r"""charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
-_META_CHARSET = re.compile(
-    rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_.:-]+)""", re.IGNORECASE
-)
+# One `\s*` around the optional quote: two of them backtrack in O(N²) on a
+# remote server's `charset=` + N spaces, on the one worker the plant has (F6).
+_CHARSET_PARAM = re.compile(r"""charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_.:-]+)""", re.IGNORECASE)
+# No Content-Type a real server sends comes near either; the regex above runs on
+# a value this short, and a head with a longer line is refused outright.
+_CONTENT_TYPE_MAX_CHARS = 256
+_HEADER_LINE_MAX_BYTES = 8 * 1024
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 # The charsets a page may name, as `codecs.lookup` spells them. A name from the
 # shop's header or `<meta>` reaches `bytes.decode` only through this list:
@@ -481,6 +485,9 @@ def _parse_head(head: bytes) -> tuple[int, dict[str, str]]:
         raise BadResponseError("status line")
     headers: dict[str, str] = {}
     for raw in lines[1:]:
+        # latin-1: one character is one byte of what the server sent.
+        if len(raw) > _HEADER_LINE_MAX_BYTES:
+            raise BadResponseError("header line too long")
         line = raw.rstrip("\r")
         # A folded continuation line is dropped: none of the four headers read
         # here is ever folded by a real server.
@@ -648,7 +655,8 @@ def _location(headers: dict[str, str]) -> str:
 
 
 def _media_type(headers: dict[str, str]) -> tuple[str, str]:
-    media, _semicolon, params = headers.get("content-type", "").partition(";")
+    value = headers.get("content-type", "")[:_CONTENT_TYPE_MAX_CHARS]
+    media, _semicolon, params = value.partition(";")
     charset = _CHARSET_PARAM.search(params)
     return media.strip().lower(), charset.group(1) if charset else ""
 

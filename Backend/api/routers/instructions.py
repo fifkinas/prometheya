@@ -111,9 +111,8 @@ async def instruction_reader(
     but every other refusal of `get_current_user` (an archived account, a
     worker off the LAN) stands as it is.
 
-    The kiosk check is `kiosk_token_is_valid`'s, fail-open rule included: a
-    plant that has set no kiosk password lets any LAN device through, as the
-    label printing on /ws does, and the boot log already says so every start.
+    The kiosk check is `kiosk_token_is_valid`'s, locked with no kiosk password
+    in force (M2-21a), as the label printing on /ws is.
     """
     refusal: HTTPException | None = None
     if worker_code:

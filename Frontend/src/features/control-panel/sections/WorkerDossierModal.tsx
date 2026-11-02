@@ -342,7 +342,7 @@ export default function WorkerDossierModal({
                     record={d.activeAttRecord}
                     history={d.attHistory}
                     attDate={attDate}
-                    canOverride={canOverrideAttendance}
+                    canOverride={canOverrideAttendance && !d.ownHoursLocked}
                     onRefresh={d.refreshMarks}
                     onReset={() => void d.handleResetAttendance()}
                     isResetting={d.isResetting}
@@ -370,7 +370,7 @@ export default function WorkerDossierModal({
                     <WorkerPaymentsPanel
                         workerId={d.worker.id}
                         canPay={canSeePay}
-                        canOverride={canOverrideAttendance}
+                        canOverride={canOverrideAttendance && !d.ownHoursLocked}
                     />
                 </TabPanel>
             )}

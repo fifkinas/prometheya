@@ -57,10 +57,11 @@ export default function ProductivityTable({ rows, withNorm, onOpen }: Productivi
                     </tr>
                 </thead>
                 <tbody>
-                    {rows.map((person) =>
+                    {rows.map((person, personIndex) =>
                         person.stages.map((stage, index) => (
                             <tr
-                                key={`${person.worker_id}-${stage.stage}`}
+                                // By place, not by id: masked rows all carry a null one.
+                                key={`${person.worker_id ?? `masked-${personIndex}`}-${stage.stage}`}
                                 className={
                                     index === person.stages.length - 1
                                         ? 'border-b border-line'
@@ -73,7 +74,7 @@ export default function ProductivityTable({ rows, withNorm, onOpen }: Productivi
                                         rowSpan={person.stages.length}
                                         className="py-2 pr-4 text-left align-top font-normal"
                                     >
-                                        {onOpen ? (
+                                        {onOpen && person.worker_id !== null ? (
                                             <button
                                                 type="button"
                                                 onClick={() => onOpen(person)}

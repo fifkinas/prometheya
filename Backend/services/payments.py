@@ -46,6 +46,7 @@ from database.models import (
 )
 from services import pay_rates, worker_journal
 from services.pay_rates import PricedRate, Pricing, load_pricing, rates_sentence
+from services.self_attendance import refuse_own_hours
 from services.spec_order import spec_priority_map, worker_sort_key
 from services.worked_days import (
     WorkedDay,
@@ -343,6 +344,7 @@ async def pay_days(
     lines then freeze «вручну», and the journal line says what the list would
     have paid, so the difference is on record.
     """
+    refuse_own_hours(actor, worker_id)
     worker = (await db.execute(select(Worker).where(Worker.id == worker_id))).scalar_one_or_none()
     if worker is None:
         raise NotFoundError("Працівника не знайдено")
@@ -511,6 +513,7 @@ async def void_payout(db: AsyncSession, payout_id: int, actor: Worker) -> dict:
     ).scalar_one_or_none()
     if payout is None:
         raise NotFoundError("Виплату не знайдено")
+    refuse_own_hours(actor, payout.worker_id)
     if payout.voided_at is not None:
         raise ConflictError(
             f"Виплату вже скасовано: {payout.voided_by_name or 'невідомо хто'}, "

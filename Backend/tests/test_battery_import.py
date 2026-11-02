@@ -797,3 +797,39 @@ class TestTheRoute:
             files=self._upload(b""),
         )
         assert response.status_code == 422
+
+
+class TestAnInflatedWorkbook:
+    """M2-21a, F16: the ceiling is asked of the zip before openpyxl opens it."""
+
+    @staticmethod
+    def _with_member(name: str, content: bytes) -> bytes:
+        """A real workbook with one more member, as a bomb's shared strings would be."""
+        buffer = io.BytesIO(one_card())
+        with zipfile.ZipFile(buffer, "a", zipfile.ZIP_DEFLATED) as book:
+            book.writestr(name, content)
+        return buffer.getvalue()
+
+    def test_past_fifty_megabytes_summed_it_is_refused(self):
+        raw = self._with_member("xl/ballast.xml", b"x" * (51 * 1024 * 1024))
+        assert len(raw) < 1024 * 1024, "the bomb fits under the route's 10 MB body cap"
+        with pytest.raises(ValidationError) as refused:
+            importer.read_sheet(raw)
+        assert str(refused.value.detail) == importer.WORKBOOK_TOO_BIG
+
+    def test_past_a_ratio_of_a_hundred_it_is_refused(self):
+        raw = self._with_member("xl/ballast.xml", b"x" * (10 * 1024 * 1024))
+        with pytest.raises(ValidationError) as refused:
+            importer.read_sheet(raw)
+        assert str(refused.value.detail) == importer.WORKBOOK_TOO_BIG
+
+    def test_the_book_is_not_opened_when_it_is_refused(self, monkeypatch):
+        def must_not_run(*_args, **_kwargs):
+            raise AssertionError("openpyxl opened the bomb")
+
+        monkeypatch.setattr(importer, "load_workbook", must_not_run)
+        with pytest.raises(ValidationError):
+            importer.read_sheet(self._with_member("xl/ballast.xml", b"x" * (51 * 1024 * 1024)))
+
+    def test_an_ordinary_book_passes(self):
+        assert importer.read_sheet(one_card(Назва="Батарея")).rows

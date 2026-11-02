@@ -99,6 +99,11 @@ STATION_OFF_LAN_DETAIL = (
     "Ця станція приймає сканування лише із заводської мережі. Перевірте кабель або Wi-Fi станції."
 )
 STATION_LOCKED_DETAIL = "Станцію заблоковано. Введіть пароль планшета."
+# M2-21a: no kiosk password in force, so no typed word opens the lock screen.
+KIOSK_UNSET_DETAIL = (
+    "Пароль планшетів ще не встановлено. Попросіть керівника встановити його "
+    "в панелі: «Система» → «Пароль планшетів»."
+)
 STATION_STALE_COOKIE_DETAIL = "Пароль планшета змінено. Попросіть бригадира ввести новий."
 
 # The BIND gate's refusal: a worker's phone scanned a table's QR from outside

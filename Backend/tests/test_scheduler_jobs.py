@@ -75,6 +75,17 @@ def _at(job) -> tuple[str, str]:
     return fields["hour"], fields["minute"]
 
 
+def test_the_kiosk_password_is_re_read_on_the_role_registrys_clock(registered):
+    """M2-21a, F18: a startup read that failed must not lock the plant until a restart."""
+    from apscheduler.triggers.interval import IntervalTrigger
+
+    jobs = registered["Оновлення пароля планшетів"]
+    assert len(jobs) == 1
+    assert isinstance(jobs[0].trigger, IntervalTrigger)
+    roles = registered["Оновлення наборів прав"][0].trigger
+    assert jobs[0].trigger.interval == roles.interval
+
+
 def test_no_business_purge_is_registered(registered):
     for label in REMOVED_PURGES:
         assert label not in registered, f"«{label}» повернулося в планувальник"

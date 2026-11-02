@@ -18,7 +18,7 @@ from sqlalchemy.future import select
 
 from api.routers.production import bind_gate, count_refusals, station_gate
 from core import door_budget, geo_signal
-from core.netpolicy import require_factory_lan
+from core.netpolicy import KIOSK_UNSET_DETAIL, require_factory_lan
 from core.passwords import hash_secret, password_too_short
 from core.ratelimit import RateLimit, client_ip
 from core.role_registry import password_2fa_roles, role_label, role_rank
@@ -39,6 +39,7 @@ from core.security import (
     get_current_user,
     is_table_session,
     kiosk_device_id,
+    kiosk_password_is_set,
     kiosk_password_matches,
     payroll_number,
     permissions_for,
@@ -606,7 +607,12 @@ async def unlock_kiosk(
             )
         )
         await db.commit()
-        raise HTTPException(status_code=401, detail="Невірний пароль планшета")
+        # M2-21a: with none in force every gate is locked and no typed word can
+        # open it, so the lock screen asks for the password to be set instead.
+        raise HTTPException(
+            status_code=401,
+            detail="Невірний пароль планшета" if kiosk_password_is_set() else KIOSK_UNSET_DETAIL,
+        )
 
     table: Workplace | None = None
     if data.code is not None:
@@ -643,8 +649,7 @@ async def station_number_subject(request: Request) -> str:
     """Count a table-PIN attempt against the payroll number it names («З-5b»).
 
     The address counter alone is per station PC, and there are sixteen of
-    them -- more while no kiosk password is set and every LAN device passes
-    the gate. Sixteen addresses at ten tries each cover every four-digit PIN
+    them. Sixteen addresses at ten tries each cover every four-digit PIN
     of one person in an evening; a counter on the number caps that person's
     guesses however many machines type them (review of 11.09.2026).
 

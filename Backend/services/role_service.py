@@ -59,7 +59,14 @@ from core.sessions import revoke_for_role
 from core.spec_registry import refresh_specs
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
-from services.admin_authority import EXTERNAL_POST_REFUSAL, holds_external_key
+from services.admin_authority import (
+    EXTERNAL_POST_REFUSAL,
+    PROGRAMMER_ROLE_CODE,
+    holds_external_key,
+    wears_programmer,
+)
+
+PROGRAMMER_RANK_REFUSAL = "Рівень набору «Програміст» змінює лише програміст"
 
 # The one bundle no deletion may reach. `super_admin` is the «Творець»
 # (id = 1) account the plant is recovered with.
@@ -252,6 +259,17 @@ def _assert_deletable(code: str) -> None:
 def _assert_protected_floor_rank(code: str, current: int, wanted: int) -> None:
     if code == PROTECTED_ROLE_CODE and wanted < current:
         raise ForbiddenError("«Директор» — аварійний доступ, його рівень не можна знижувати")
+
+
+def _assert_programmer_rank_keeper(actor: Worker, code: str) -> None:
+    """The programmer bundle's rank moves only under the programmer's own hand (F17).
+
+    `can_manage` answers from the bundle's rank before it reaches the «Х-3» rule,
+    so a director who walked the bundle to 5 could reset, archive and edit the
+    programmers, and walk it back. The walk is the door, so it is shut here.
+    """
+    if code == PROGRAMMER_ROLE_CODE and not wears_programmer(actor):
+        raise ForbiddenError(PROGRAMMER_RANK_REFUSAL)
 
 
 def _assert_protected_floor_rights(code: str, wanted: Iterable[Permission]) -> None:
@@ -572,6 +590,7 @@ async def update_role(
         # steps, each of which looks legal on its own.
         _assert_rank_within_actor(current_user, data.rank)
         _assert_protected_floor_rank(code, row.rank, data.rank)
+        _assert_programmer_rank_keeper(current_user, code)
         changes.append(f"рівень: {row.rank} → {data.rank}")
         row.rank = data.rank
         revoked = True
