@@ -15,6 +15,7 @@ export const PhoneRequestSchema = z.object({
     request_id: z.string(),
     worker_id: z.number().int(),
     worker_name: z.string(),
+    spec_order: z.number().int(),
     label: z.string(),
     place: z.string().nullable(),
     asked_at: z.string(),
@@ -41,6 +42,7 @@ export type OwnPhone = z.infer<typeof OwnPhoneSchema>;
 export const PlantPhoneSchema = KnownPhoneSchema.extend({
     worker_id: z.number().int(),
     worker_name: z.string(),
+    spec_order: z.number().int(),
 });
 export type PlantPhone = z.infer<typeof PlantPhoneSchema>;
 

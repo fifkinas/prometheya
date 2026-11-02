@@ -53,6 +53,7 @@ describe('ForemanNewPhones', () => {
                 request_id: 'req-3',
                 worker_id: 7,
                 worker_name: 'Коваль Ірина',
+                spec_order: 5,
                 label: 'Android · Chrome',
                 place: 'стіл A-1',
                 asked_at: '2026-11-02T08:00:00+02:00',

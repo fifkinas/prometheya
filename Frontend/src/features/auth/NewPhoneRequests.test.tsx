@@ -19,6 +19,7 @@ function request(over: Partial<PhoneRequest> = {}): PhoneRequest {
         request_id: 'req-1',
         worker_id: 7,
         worker_name: 'Коваль Ірина',
+        spec_order: 5,
         label: 'Android · Chrome',
         place: 'стіл A-1',
         asked_at: '2026-11-02T08:00:00+02:00',
@@ -124,6 +125,16 @@ describe('NewPhoneRequests', () => {
         const rows = within(screen.getByRole('list')).getAllByRole('listitem');
         expect(rows[0]).toHaveTextContent('Іваненко Анна');
         expect(rows[1]).toHaveTextContent('Яременко Олег');
+    });
+
+    it('the post comes before the surname', () => {
+        renderList([
+            request({ request_id: 'a', worker_id: 1, worker_name: 'Іваненко Анна', spec_order: 2 }),
+            request({ request_id: 'b', worker_id: 2, worker_name: 'Яременко Олег', spec_order: 1 }),
+        ]);
+        const rows = within(screen.getByRole('list')).getAllByRole('listitem');
+        expect(rows[0]).toHaveTextContent('Яременко Олег');
+        expect(rows[1]).toHaveTextContent('Іваненко Анна');
     });
 
     it('a row with no place yet does not end on a stray comma', () => {

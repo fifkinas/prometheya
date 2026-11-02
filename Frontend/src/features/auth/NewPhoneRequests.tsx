@@ -22,8 +22,6 @@ import { compareWorkers } from '@/lib/roles';
  *
  * Draws nothing with no requests: the block is a question, and no question is
  * not a state anybody needs to read.
- *
- * The answers carry no post, so `compareWorkers` orders them by surname and id.
  */
 
 function answerLine(name: string, result: PhoneAnswerResult): string {
@@ -65,8 +63,8 @@ export default function NewPhoneRequests({ requests, answerFn, queryKey }: NewPh
 
     const ordered = [...requests].sort((a, b) =>
         compareWorkers(
-            { id: a.worker_id, full_name: a.worker_name },
-            { id: b.worker_id, full_name: b.worker_name },
+            { id: a.worker_id, full_name: a.worker_name, spec_order: a.spec_order },
+            { id: b.worker_id, full_name: b.worker_name, spec_order: b.spec_order },
         ),
     );
 

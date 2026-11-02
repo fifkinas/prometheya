@@ -72,6 +72,7 @@ from services import foreman_service, telegram_service, worker_journal
 from services.admin_authority import assert_can_manage, can_manage
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
+from services.spec_order import spec_priority_map, spec_rank
 
 # The request's life in Redis. The code it holds has its own (СК-31's 11 min).
 CONFIRM_TTL = 600
@@ -103,7 +104,7 @@ CONFIRM_TITLE = "Новий телефон — потрібне підтверд
 VIA_LINES = {
     VIA_TELEGRAM: "Підтвердіть у Telegram: бот надіслав вам запит. "
     "Немає доступу — попросіть бригадира.",
-    VIA_DEVICE: "Підтвердіть на своєму старому телефоні: «Профіль» → «Пристрої». "
+    VIA_DEVICE: "Підтвердіть на своєму старому телефоні: «Мій профіль» → «Пристрої». "
     "Немає доступу — попросіть бригадира.",
 }
 RESCAN = "Відскануйте код ще раз"
@@ -670,7 +671,9 @@ async def load_for_foreman(
 # --------------------------------------------------------------------------
 # The lists
 # --------------------------------------------------------------------------
-async def _requests_of(rows: list[tuple[WorkerDevice, Worker]]) -> list[dict[str, object]]:
+async def _requests_of(
+    db: AsyncSession, rows: list[tuple[WorkerDevice, Worker]]
+) -> list[dict[str, object]]:
     """The waiting rows whose request still lives, in the words the screens draw."""
     if not rows:
         return []
@@ -679,6 +682,7 @@ async def _requests_of(rows: list[tuple[WorkerDevice, Worker]]) -> list[dict[str
     except Exception as e:
         logger.warning("[ТЕЛЕФОН] Запити не прочитано: %s", e)
         return []
+    ranks = await spec_priority_map(db)
     listed: list[dict[str, object]] = []
     for (row, worker), raw in zip(rows, known, strict=True):
         if not raw:
@@ -688,6 +692,7 @@ async def _requests_of(rows: list[tuple[WorkerDevice, Worker]]) -> list[dict[str
                 "request_id": raw.decode() if isinstance(raw, bytes) else str(raw),
                 "worker_id": worker.id,
                 "worker_name": worker.full_name,
+                "spec_order": spec_rank(ranks, worker),
                 "label": row.label,
                 "place": row.place,
                 "asked_at": row.last_seen_at.isoformat(),
@@ -717,19 +722,20 @@ async def _waiting_rows(
 
 
 async def own_requests(db: AsyncSession, worker_id: int) -> list[dict[str, object]]:
-    return await _requests_of(await _waiting_rows(db, worker_id))
+    return await _requests_of(db, await _waiting_rows(db, worker_id))
 
 
 async def chief_requests(db: AsyncSession, actor: Worker) -> list[dict[str, object]]:
     """«Нові телефони» on «Пристрої»: both gates of `load_for_chief`, as a filter."""
     return await _requests_of(
+        db,
         [
             (row, worker)
             for row, worker in await _waiting_rows(db)
             if worker.id != actor.id
             and not is_masked_for(actor, worker)
             and can_manage(actor, worker)
-        ]
+        ],
     )
 
 
@@ -737,6 +743,7 @@ async def foreman_requests(db: AsyncSession, actor: Worker) -> list[dict[str, ob
     """The same on the foreman's panel, for the actor's own people."""
     reach, posts = await foreman_service.print_reach_of(db, actor)
     return await _requests_of(
+        db,
         [
             (row, worker)
             for row, worker in await _waiting_rows(db)
@@ -744,7 +751,7 @@ async def foreman_requests(db: AsyncSession, actor: Worker) -> list[dict[str, ob
             and not is_masked_for(actor, worker)
             and can_manage(actor, worker)
             and foreman_service.reaches(actor, worker, reach, posts)
-        ]
+        ],
     )
 
 
@@ -821,8 +828,14 @@ async def plant_phones(
     )
     if worker_id is not None:
         stmt = stmt.where(WorkerDevice.worker_id == worker_id)
+    ranks = await spec_priority_map(db)
     return [
-        {**_phone(row, last), "worker_id": worker.id, "worker_name": worker.full_name}
+        {
+            **_phone(row, last),
+            "worker_id": worker.id,
+            "worker_name": worker.full_name,
+            "spec_order": spec_rank(ranks, worker),
+        }
         for row, worker, last in (await db.execute(stmt)).all()
         if not is_masked_for(actor, worker) and can_manage(actor, worker)
     ]

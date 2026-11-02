@@ -33,6 +33,7 @@ function phone(over: Partial<PlantPhone> = {}): PlantPhone {
         revoked_reason: null,
         worker_id: 7,
         worker_name: 'Коваль Ірина',
+        spec_order: 5,
         ...over,
     };
 }
@@ -87,6 +88,7 @@ describe('PhonesCard', () => {
                     request_id: 'req-9',
                     worker_id: 7,
                     worker_name: 'Коваль Ірина',
+                    spec_order: 5,
                     label: 'iPhone · Safari',
                     place: 'стіл B-2',
                     asked_at: '2026-11-02T08:00:00+02:00',
@@ -115,6 +117,19 @@ describe('PhonesCard', () => {
         const rows = screen.getAllByRole('listitem');
         expect(rows[0]).toHaveTextContent('Іваненко Анна');
         expect(rows[1]).toHaveTextContent('Яременко Олег');
+    });
+
+    it('the post comes before the surname', async () => {
+        renderCard({
+            phones: [
+                phone({ id: 1, worker_id: 1, worker_name: 'Іваненко Анна', spec_order: 2 }),
+                phone({ id: 2, worker_id: 2, worker_name: 'Яременко Олег', spec_order: 1 }),
+            ],
+        });
+        await openFold();
+        const rows = screen.getAllByRole('listitem');
+        expect(rows[0]).toHaveTextContent('Яременко Олег');
+        expect(rows[1]).toHaveTextContent('Іваненко Анна');
     });
 
     it('a filter states its own arithmetic', async () => {

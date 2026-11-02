@@ -41,6 +41,7 @@ const REQUEST: PhoneRequest = {
     request_id: 'req-1',
     worker_id: 7,
     worker_name: 'Коваль Ірина',
+    spec_order: 5,
     label: 'iPhone · Safari',
     place: 'стіл B-2',
     asked_at: '2026-11-02T08:00:00+02:00',

@@ -33,7 +33,11 @@ import { compareWorkers } from '@/lib/roles';
 const SERVER_CAP = 500;
 const REFRESH_MS = 30_000;
 
-const nameKey = (phone: PlantPhone) => ({ id: phone.worker_id, full_name: phone.worker_name });
+const orderKey = (phone: PlantPhone) => ({
+    id: phone.worker_id,
+    full_name: phone.worker_name,
+    spec_order: phone.spec_order,
+});
 
 export default function PhonesCard() {
     const toast = useToast();
@@ -59,7 +63,8 @@ export default function PhonesCard() {
     });
 
     const phones = useMemo(
-        () => [...(page.data?.phones ?? [])].sort((a, b) => compareWorkers(nameKey(a), nameKey(b))),
+        () =>
+            [...(page.data?.phones ?? [])].sort((a, b) => compareWorkers(orderKey(a), orderKey(b))),
         [page.data?.phones],
     );
 

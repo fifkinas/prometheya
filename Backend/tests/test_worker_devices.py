@@ -39,6 +39,7 @@ from database.models import (
 )
 from main import CONSTRAINT_MESSAGES
 from services import worker_devices
+from services.spec_order import spec_priority_map, spec_rank
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -956,6 +957,27 @@ async def test_the_chiefs_refusal_tells_the_others_not_himself(
     assert (await _rows(db, welder.id))[1].revoked_at is not None
     assert own_chat not in {to for to, _, _ in telegram}
     assert other_chat in {to for to, _, _ in telegram}
+
+
+async def test_a_request_and_a_phone_carry_the_rank_of_the_post(client, db, make_worker, screen):
+    """«посада → прізвище → id»: the screens cannot keep that order without the post."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    code = await _bundle(db, "post_sk30_rank", [Permission.MANAGE_DEVICES], rank=4)
+    keeper = await make_worker(code, tg_chat_id=_chat())
+    await _signed_in(client, contact)
+    await _asks(client, contact)
+
+    rank = spec_rank(await spec_priority_map(db), welder)
+    assert [row["spec_order"] for row in await worker_devices.chief_requests(db, keeper)] == [rank]
+    assert [
+        row["spec_order"] for row in await worker_devices.plant_phones(db, keeper, welder.id)
+    ] == [rank]
+
+
+def test_the_old_phone_is_sent_to_the_button_that_exists():
+    """The dashboard's button reads «Мій профіль», and a worker looks for those words."""
+    assert "«Мій профіль» → «Пристрої»" in worker_devices.VIA_LINES[worker_devices.VIA_DEVICE]
 
 
 async def test_a_hidden_person_stays_hidden_from_a_chief_below_the_stealth_gate(
