@@ -554,3 +554,26 @@ async def test_a_silent_tablet_is_told_once_and_the_next_beat_clears_it(db, clie
 
     await beat(client)
     assert (await the_row(db)).offline_notified_at is None
+
+
+@pytest.mark.asyncio
+async def test_a_tablet_silent_since_an_earlier_day_is_told_with_the_date(db, monkeypatch):
+    sent: list = []
+
+    async def capture(_db, notices):
+        sent.extend(notices)
+
+    monkeypatch.setattr(station_watch, "AsyncSessionLocal", lambda: _Handle(db))
+    monkeypatch.setattr(station_watch, "deliver", capture)
+    db.add(
+        StationTablet(
+            device_id=DEVICE,
+            model="SM-X230",
+            label_uk="Планшет збирання",
+            last_seen_at=MONDAY_MORNING - timedelta(days=1),
+        )
+    )
+    await db.flush()
+
+    assert await station_watch.watch_stations(MONDAY_MORNING) == 1
+    assert "не на зв'язку з 27.09 о 10:00" in sent[0].text

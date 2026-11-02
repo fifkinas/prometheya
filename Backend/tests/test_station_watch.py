@@ -109,6 +109,25 @@ async def test_a_pc_silent_for_five_minutes_is_told_once_with_its_table(db, told
 
 
 @pytest.mark.asyncio
+async def test_a_silence_from_an_earlier_day_carries_its_date(db, told):
+    # Monday's first minute reports Sunday: a bare «з 10:00» read as this morning.
+    await a_silent_pc(db, minutes=24 * 60)
+
+    assert await station_watch.watch_stations(MONDAY_MORNING) == 1
+
+    assert "не на зв'язку з 27.09 о 10:00" in told[0].text
+
+
+def test_a_day_is_read_in_kyiv_whatever_zone_the_clocks_hold():
+    # 23:30 UTC on the 27th is already 02:30 on the 28th in Kyiv: the same day as the notice.
+    seen = datetime(2026, 9, 27, 23, 30, tzinfo=UTC)
+    assert station_watch.silent_since(seen, MONDAY_MORNING) == "02:30"
+    assert station_watch.silent_since(seen, datetime(2026, 9, 29, 6, 0, tzinfo=KYIV_TZ)) == (
+        "28.09 о 02:30"
+    )
+
+
+@pytest.mark.asyncio
 async def test_four_minutes_is_not_a_silence_yet(db, told):
     await a_silent_pc(db, minutes=4)
 

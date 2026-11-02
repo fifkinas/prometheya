@@ -211,7 +211,10 @@ tablet becomes a row in «Пристрої» → «Планшети столів
 - **Silent.** No beat for `TABLET_ONLINE_WITHIN_SECONDS` (150) reads «не на зв'язку з
   HH:MM»; in shift hours the watch that tells about a silent PC tells about a silent
   tablet the same way and only once per silence — `station_offline`, «Планшет «…»
-  (стіл «…») не на зв'язку з HH:MM» — and the next beat clears it.
+  (стіл «…») не на зв'язку з HH:MM» — and the next beat clears it. A silence that began
+  on an earlier day carries the date, «з 01.11 о 10:15», on a PC and a tablet alike: the
+  watch sleeps on Sunday and overnight, so its first minute of a morning reports the past
+  (`station_watch.silent_since`, the owner 02.11.2026).
 - **The two acts.** «Перезапустити сторінку» (the page reloads its start address; any
   tablet on the line) and «Перезавантажити планшет» (only in Fully, and only with
   Device Owner — without it Fully ignores the call and the tablet stays on the line,

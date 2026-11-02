@@ -13,7 +13,8 @@ type Facts = Pick<
     | 'screens_open'
     | 'uptime_seconds'
     | 'state'
->;
+> &
+    Partial<Pick<StationPc, 'page'>>;
 
 /**
  * What the PC said about itself on its last poll, one labelled fact each.

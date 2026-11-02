@@ -99,12 +99,25 @@ export function agentLine(pc: Pick<StationPc, 'agent_version' | 'reports_devices
     };
 }
 
-/** The tables the PC's kiosk shows, named; «не показує стіл» when it shows none. */
-export function kioskLine(pc: Pick<StationPc, 'kiosk_units' | 'screens_open'>): string {
-    if (pc.kiosk_units.length === 0) return 'не показує стіл';
-    const names = pc.kiosk_units.map((unit) => `«${unit.label_uk ?? unit.code}»`).join(', ');
+/**
+ * The tables the PC's kiosk shows, named; «не показує стіл» when it shows none.
+ *
+ * Since «О-4» a sticker-homed PC reports the code-less kiosk unit "": the kiosk
+ * runs (the restart button rests on that), but the unit names no table, so it is
+ * never drawn as one. Such a PC's table is the one its page says it stands at.
+ */
+export function kioskLine(
+    pc: Pick<StationPc, 'kiosk_units' | 'screens_open'> & {
+        page?: Pick<StationPage, 'code' | 'label_uk'> | null | undefined;
+    },
+): string {
+    const named = pc.kiosk_units.filter((unit) => unit.code);
+    if (named.length === 0) {
+        return pc.page?.code ? `стіл «${pc.page.label_uk ?? pc.page.code}»` : 'не показує стіл';
+    }
+    const names = named.map((unit) => `«${unit.label_uk ?? unit.code}»`).join(', ');
     const tail = pc.screens_open > 0 ? ' · екран відкритий' : '';
-    return `${pc.kiosk_units.length === 1 ? 'стіл' : 'столи'} ${names}${tail}`;
+    return `${named.length === 1 ? 'стіл' : 'столи'} ${names}${tail}`;
 }
 
 /** The buttons' own words, so the status line names the act the person pressed. */

@@ -44,6 +44,20 @@ def in_watch_hours(now: datetime) -> bool:
     return local.weekday() in STATION_WATCH_WEEKDAYS and start <= local.hour < end
 
 
+def silent_since(seen: datetime, now: datetime) -> str:
+    """«09:53» for a silence that began today, «01.11 о 09:53» for an earlier day.
+
+    The watch sleeps on Sunday and overnight, so its first minute of a morning
+    reports what went quiet before it: on 02.11.2026 Monday's 06:00 message said
+    «з 10:15» about Sunday and read as this morning's outage. The same words as
+    the panel's `kyivDayClock`, so one machine is not described two ways.
+    """
+    local = seen.astimezone(KYIV_TZ)
+    if local.date() == now.astimezone(KYIV_TZ).date():
+        return local.strftime("%H:%M")
+    return local.strftime("%d.%m о %H:%M")
+
+
 async def watch_stations(now: datetime | None = None) -> int:
     """Tell the floor about every PC and tablet that has just gone silent. Returns how many."""
     now = now or datetime.now(UTC)
@@ -85,7 +99,7 @@ async def watch_stations(now: datetime | None = None) -> int:
                 if tables
                 else ""
             )
-            seen = (agent.last_seen_at or now).astimezone(KYIV_TZ).strftime("%H:%M")
+            seen = silent_since(agent.last_seen_at or now, now)
             notices.append(
                 Notice(
                     code="station_offline",
@@ -104,7 +118,7 @@ async def watch_stations(now: datetime | None = None) -> int:
                 else None
             )
             table_note = f" (стіл «{html.escape(table.label_uk)}»)" if table is not None else ""
-            seen = tablet.last_seen_at.astimezone(KYIV_TZ).strftime("%H:%M")
+            seen = silent_since(tablet.last_seen_at, now)
             notices.append(
                 Notice(
                     code="station_offline",
