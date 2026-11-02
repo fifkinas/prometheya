@@ -20,4 +20,24 @@ describe('authApi.checkSession', () => {
         expect(url).toContain(`session_id=${encodeURIComponent('весела/сесія?x=1')}`);
         expect(url).not.toContain('?x=1&');
     });
+
+    it('sends the position in a header, and nothing of it in the URL', async () => {
+        vi.mocked(api.get).mockClear();
+
+        await authApi.checkSession('code-1', { lat: 48.4935, lon: 35.0462, accuracy_m: 40 });
+
+        const [url, options] = vi.mocked(api.get).mock.calls[0]!;
+        expect(url).toBe('/api/v1/auth/check?session_id=code-1');
+        expect(options).toEqual({ headers: { 'X-Geo': '48.493500,35.046200,40,ok' } });
+    });
+
+    it('sends no position with no scanned code', async () => {
+        vi.mocked(api.get).mockClear();
+
+        await authApi.checkSession(null);
+
+        const [url, options] = vi.mocked(api.get).mock.calls[0]!;
+        expect(url).toBe('/api/v1/auth/check');
+        expect(options).toEqual({});
+    });
 });

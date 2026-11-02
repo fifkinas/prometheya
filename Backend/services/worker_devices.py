@@ -59,7 +59,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.geo_signal import Geo, place_line
+from core.geo_signal import DENIED, Geo, distance_words, far_metres, place_line, plant_point
 from core.logger import logger
 from core.permissions import Permission
 from core.redis_client import redis_client
@@ -826,6 +826,123 @@ async def plant_phones(
         for row, worker, last in (await db.execute(stmt)).all()
         if not is_masked_for(actor, worker) and can_manage(actor, worker)
     ]
+
+
+# --------------------------------------------------------------------------
+# «Не з заводу» («СК-33»)
+# --------------------------------------------------------------------------
+NOT_FROM_PLANT_DAYS = 14
+# What the screen draws, and what is read to find it. The far test is Python
+# (the one haversine in `geo_signal`), so the read has to be wider than the list:
+# a fortnight is about 200 people × 14 days of 12 h cookies, nearly all near.
+NOT_FROM_PLANT_SHOWN = 300
+NOT_FROM_PLANT_READ = 5000
+# A proof this close to the session's opening is the login itself: `open_session`
+# stamps both in one request. Later, a live cookie scanned a code (`prove_device`).
+SAME_LOGIN = timedelta(seconds=30)
+
+KIND_FIRST = "first"
+KIND_NEW_DEVICE = "new_device"
+KIND_LOGIN = "login"
+KIND_SEAT = "seat"
+
+PLACE_DENIED = "відмовлено"
+PLACE_NONE = "немає"
+
+
+def _login_kind(
+    opened: datetime,
+    proved: datetime,
+    trusted_at: datetime | None,
+    trusted_by: str | None,
+    first_on_phone: bool,
+    window_start: datetime,
+) -> str:
+    """What the reading on a session row came with.
+
+    A row keeps the latest reading only (`record_geo`), so a later scan is what
+    the row says. A phone trusted before the window may have had its first
+    session pruned, which would make an ordinary login look like its first.
+    """
+    if proved - opened > SAME_LOGIN:
+        return KIND_SEAT
+    if trusted_at is not None and trusted_at >= window_start and first_on_phone:
+        return KIND_FIRST if trusted_by == BY_FIRST else KIND_NEW_DEVICE
+    return KIND_LOGIN
+
+
+async def logins_not_from_plant(db: AsyncSession, actor: Worker) -> dict[str, object]:
+    """The code-proved logins of the last fortnight the position does not place at the plant.
+
+    A far point, a refused permission, or no reading at all. A password login
+    proves nothing about the plant and is never asked for a position, and a PIN
+    or a badge is at its table by definition: neither is on this list. A point
+    with no plant point set cannot be called far, so the screen says so.
+    The coordinates stay here: the chief reads a distance, not somebody's address.
+    """
+    window_start = now_kyiv() - timedelta(days=NOT_FROM_PLANT_DAYS)
+    first_on_phone = func.min(WorkerSession.id).over(partition_by=WorkerSession.device_id)
+    rows = (
+        await db.execute(
+            select(
+                WorkerSession,
+                Worker,
+                WorkerDevice.trusted_at,
+                WorkerDevice.trusted_by,
+                first_on_phone.label("first_on_phone"),
+            )
+            .join(Worker, Worker.id == WorkerSession.worker_id)
+            .outerjoin(WorkerDevice, WorkerDevice.id == WorkerSession.device_id)
+            .where(WorkerSession.proved_at >= window_start, WorkerSession.station_code.is_(None))
+            .order_by(WorkerSession.proved_at.desc(), WorkerSession.id.desc())
+            .limit(NOT_FROM_PLANT_READ)
+        )
+    ).all()
+
+    plant_known = plant_point() is not None
+    logins: list[dict[str, object]] = []
+    truncated = len(rows) == NOT_FROM_PLANT_READ
+    for session, worker, trusted_at, trusted_by, first_id in rows:
+        far = far_metres(
+            session.geo_state, session.geo_lat, session.geo_lon, session.geo_accuracy_m
+        )
+        if far is None and session.geo_lat is not None:
+            continue
+        if is_masked_for(actor, worker) or not can_manage(actor, worker):
+            continue
+        if len(logins) == NOT_FROM_PLANT_SHOWN:
+            truncated = True
+            break
+        if far is not None:
+            place = distance_words(far)
+        else:
+            place = PLACE_DENIED if session.geo_state == DENIED else PLACE_NONE
+        logins.append(
+            {
+                "session_id": session.id,
+                "worker_id": worker.id,
+                "worker_name": worker.full_name,
+                "at": session.proved_at.isoformat(),
+                "far_m": far,
+                "place": place,
+                "device": session.device_label,
+                "kind": _login_kind(
+                    session.created_at,
+                    session.proved_at,
+                    trusted_at,
+                    trusted_by,
+                    first_id == session.id,
+                    window_start,
+                ),
+                "table": session.proved_station_code,
+            }
+        )
+    return {
+        "days": NOT_FROM_PLANT_DAYS,
+        "plant_known": plant_known,
+        "truncated": truncated,
+        "logins": logins,
+    }
 
 
 # --------------------------------------------------------------------------

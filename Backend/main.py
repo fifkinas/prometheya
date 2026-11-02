@@ -1123,10 +1123,10 @@ app.add_middleware(
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     # Narrowed to what the frontend sends («M2-20e»): its client sets
-    # Content-Type and nothing else, and every other header a browser adds
-    # is safelisted.
+    # Content-Type and, on a scanned code's check, the position («СК-33»), and
+    # every other header a browser adds is safelisted.
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-Geo"],
 )
 
 app.include_router(auth.router)

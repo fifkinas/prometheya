@@ -203,6 +203,8 @@ export const staffKeys = {
      * being plugged in — the table refetches on its own, slowly.
      */
     deviceTouches: (days: number) => ['staff', 'device-touches', days] as const,
+    /** «Не з заводу» («СК-33»). Not under `devices`, for the same reason as the touches. */
+    loginsNotFromPlant: () => ['staff', 'logins-not-from-plant'] as const,
     /**
      * «Макети наклейок» («П-9»): one row per kind and roll. Nested under
      * `printers`: repointing a kind or changing a card's roll changes which

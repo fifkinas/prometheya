@@ -378,6 +378,66 @@ async def test_the_position_is_recorded_with_the_claim_and_shown_as_far(
     assert any("вхід не з заводу" in line.details for line in journal)
 
 
+async def test_the_position_rides_a_header_and_the_url_stays_clean(
+    client, db, make_worker, device_cookie, screen, monkeypatch
+):
+    """«СК-33»: nginx and uvicorn log the path with its query, never a header."""
+    monkeypatch.setenv("PLANT_LAT", str(PLANT[0]))
+    monkeypatch.setenv("PLANT_LON", str(PLANT[1]))
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    code = await table_code(table)
+
+    resp = await client.get(
+        CHECK,
+        params={"session_id": code},
+        headers={
+            **await device_cookie(welder),
+            **WAN,
+            "X-Geo": "48.4935,35.0462,40,ok",
+        },
+    )
+
+    assert resp.json()["seated"] is True
+    row = await row_of(db, welder.id)
+    assert (row.geo_state, row.geo_accuracy_m) == ("ok", 40)
+    assert (row.geo_lat, row.geo_lon) == (48.4935, 35.0462)
+
+
+async def test_the_header_is_read_before_the_query_of_a_tab_from_the_last_deploy(
+    client, db, make_worker, device_cookie, screen
+):
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    code = await table_code(table)
+
+    await client.get(
+        CHECK,
+        params={"session_id": code, "geo_state": "timeout"},
+        headers={**await device_cookie(welder), **WAN, "X-Geo": ",,,denied"},
+    )
+
+    assert (await row_of(db, welder.id)).geo_state == "denied"
+
+
+async def test_a_header_past_the_limit_is_no_reading_and_no_refusal(
+    client, db, make_worker, device_cookie, screen
+):
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_table(db)
+    code = await table_code(table)
+
+    resp = await client.get(
+        CHECK,
+        params={"session_id": code},
+        headers={**await device_cookie(welder), **WAN, "X-Geo": "1" * 500},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["seated"] is True
+    assert (await row_of(db, welder.id)).geo_state is None
+
+
 async def test_a_refused_position_is_recorded_and_blocks_nothing(
     client, db, make_worker, device_cookie, screen
 ):

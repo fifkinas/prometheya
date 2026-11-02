@@ -8,9 +8,11 @@
  * person's right — so nothing on the phone ever waits on it for longer than
  * `POSITION_WAIT_MS`, and no answer to it is ever shown as a refusal.
  *
- * The one place that knows how the position travels: the query of
- * `/auth/check`, the body of `/auth/login` and `/production/bind`. A later
- * change of where it rides touches this file and nothing else.
+ * The one place that knows how the position travels: the `X-Geo` header of
+ * `/auth/check` («СК-33»: nginx and uvicorn log a query string and never a
+ * header), the body of `/auth/login` and `/production/bind`, which no log
+ * writes either. A later change of where it rides touches this file and
+ * nothing else.
  */
 
 export type PositionState = 'denied' | 'unavailable' | 'timeout';
@@ -88,17 +90,11 @@ export function forgetPositions(): void {
     asked.clear();
 }
 
-/** `/auth/check`'s query parameters for a reading, each `&name=value`. */
-export function positionQuery(position: Position): string {
-    const params = new URLSearchParams();
-    if ('state' in position) {
-        params.set('geo_state', position.state);
-    } else {
-        params.set('geo_lat', position.lat.toFixed(6));
-        params.set('geo_lon', position.lon.toFixed(6));
-        if (position.accuracy_m !== null) params.set('geo_accuracy_m', String(position.accuracy_m));
-    }
-    return `&${params.toString()}`;
+/** `/auth/check`'s header for a reading: `X-Geo: lat,lon,acc,state`, empty where there is none. */
+export function positionHeader(position: Position): { 'X-Geo': string } {
+    if ('state' in position) return { 'X-Geo': `,,,${position.state}` };
+    const { lat, lon, accuracy_m: accuracy } = position;
+    return { 'X-Geo': `${lat.toFixed(6)},${lon.toFixed(6)},${accuracy ?? ''},ok` };
 }
 
 /** The `geo` field of `/auth/login` and `/production/bind`. */

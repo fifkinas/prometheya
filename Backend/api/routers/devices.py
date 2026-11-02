@@ -120,6 +120,15 @@ async def list_phones(
     }
 
 
+@router.get("/devices/not-from-plant", dependencies=[_devices_read])
+async def logins_not_from_plant(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict[str, object]:
+    """«Не з заводу» («СК-33»): `list_phones`' right and bucket, its rank and stealth filter."""
+    return {"status": "success", **await worker_devices.logins_not_from_plant(db, current_user)}
+
+
 @router.post("/devices/phones/requests/{request_id}", dependencies=[_devices_write])
 async def answer_phone_request(
     request_id: str,

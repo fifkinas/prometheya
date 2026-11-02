@@ -370,6 +370,34 @@ interface Envelope {
     data?: unknown;
 }
 
+/**
+ * «Не з заводу» («СК-33»). `place` is the server's word: «≈ 3,2 км», «відмовлено»,
+ * «немає». `far_m` is set only on the first of them. No coordinates travel.
+ */
+export const NotFromPlantKindSchema = z.enum(['first', 'new_device', 'login', 'seat']);
+export type NotFromPlantKind = z.infer<typeof NotFromPlantKindSchema>;
+
+export const NotFromPlantPageSchema = z.object({
+    days: z.number().int(),
+    /** False while the server has no plant point: no distance can be said. */
+    plant_known: z.boolean(),
+    truncated: z.boolean(),
+    logins: z.array(
+        z.object({
+            session_id: z.number().int(),
+            worker_id: z.number().int(),
+            worker_name: z.string(),
+            at: z.string(),
+            far_m: z.number().int().nullable(),
+            place: z.string(),
+            device: z.string(),
+            kind: NotFromPlantKindSchema,
+            table: z.string().nullable(),
+        }),
+    ),
+});
+export type NotFromPlantPage = z.infer<typeof NotFromPlantPageSchema>;
+
 export const devicesApi = {
     /** «Пристрої»: the server, then every PC and what hangs on it (MANAGE_DEVICES). */
     getDevices: async (): Promise<DevicesPage> => {
@@ -405,6 +433,12 @@ export const devicesApi = {
             params: { days },
         });
         return validate(z.array(TableTouchesSchema), data.data, 'admin/devices/touches');
+    },
+
+    /** «Не з заводу» («СК-33», MANAGE_DEVICES and the person's rank and stealth). */
+    getLoginsNotFromPlant: async (): Promise<NotFromPlantPage> => {
+        const data = await api.get<unknown>('/api/v1/admin/devices/not-from-plant');
+        return validate(NotFromPlantPageSchema, data, 'admin/devices/not-from-plant');
     },
 
     /** «Принтери столів»: the PCs and their printers only (MANAGE_PRINTERS). */

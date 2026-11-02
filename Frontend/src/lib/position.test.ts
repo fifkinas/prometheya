@@ -5,7 +5,7 @@ import {
     forgetPositions,
     positionBody,
     positionFor,
-    positionQuery,
+    positionHeader,
     readPosition,
 } from './position';
 
@@ -68,11 +68,17 @@ describe('readPosition («СК-25»)', () => {
 });
 
 describe('where the position rides', () => {
-    it('writes the check query with six decimals and the accuracy', () => {
-        expect(positionQuery({ lat: 48.46471234, lon: 35.0462, accuracy_m: 24 })).toBe(
-            '&geo_lat=48.464712&geo_lon=35.046200&geo_accuracy_m=24',
-        );
-        expect(positionQuery({ state: 'denied' })).toBe('&geo_state=denied');
+    it('writes the check header with six decimals and the accuracy', () => {
+        expect(positionHeader({ lat: 48.46471234, lon: 35.0462, accuracy_m: 24 })).toEqual({
+            'X-Geo': '48.464712,35.046200,24,ok',
+        });
+    });
+
+    it('leaves an unknown accuracy and a missing point empty in the header', () => {
+        expect(positionHeader({ lat: 48.5, lon: 35, accuracy_m: null })).toEqual({
+            'X-Geo': '48.500000,35.000000,,ok',
+        });
+        expect(positionHeader({ state: 'denied' })).toEqual({ 'X-Geo': ',,,denied' });
     });
 
     it('writes the body field, leaving out an unknown accuracy', () => {

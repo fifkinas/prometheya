@@ -41,6 +41,11 @@ EARTH_RADIUS_M = 6_371_000.0
 PLANT_LAT_ENV = "PLANT_LAT"
 PLANT_LON_ENV = "PLANT_LON"
 
+# `X-Geo: lat,lon,acc,state` («СК-33»). The longest honest value is about 45
+# characters; past this it is somebody's noise and no reading.
+HEADER_MAX_CHARS = 64
+HEADER_FIELDS = 4
+
 DENIED_LINE = "геопозиція: відмовлено"
 
 
@@ -96,6 +101,22 @@ def from_query(
     return parse({"lat": lat, "lon": lon, "accuracy_m": accuracy_m, "state": state})
 
 
+def from_header(raw: str | None) -> Geo | None:
+    """The same reading from `X-Geo: lat,lon,acc,state` («СК-33»), or None. Never raises.
+
+    The position left the query string because nginx and uvicorn write the path
+    and its query into their access logs, and a header into neither. An empty
+    field is an absent one: `48.49,35.04,,ok` has no accuracy, `,,,denied` no point.
+    """
+    if not raw or len(raw) > HEADER_MAX_CHARS:
+        return None
+    fields = [field.strip() or None for field in raw.split(",")]
+    if len(fields) != HEADER_FIELDS:
+        return None
+    lat, lon, accuracy_m, state = fields
+    return parse({"lat": lat, "lon": lon, "accuracy_m": accuracy_m, "state": state})
+
+
 def plant_point() -> tuple[float, float] | None:
     """The plant's point from the environment, read on every call; None while unset."""
     lat = _number(os.getenv(PLANT_LAT_ENV, "").strip() or None)
@@ -124,10 +145,24 @@ def distance_to_plant(lat: float | None, lon: float | None) -> int | None:
     return round(distance_m(lat, lon, plant[0], plant[1]))
 
 
-def _far(metres: int) -> str:
+def distance_words(metres: int) -> str:
+    """«≈ 500 м», «≈ 3,2 км»: how the journal and «Не з заводу» say a distance."""
     if metres < 1000:
         return f"≈ {metres} м"
     return f"≈ {metres / 1000:.1f} км".replace(".", ",")
+
+
+def far_metres(
+    state: str | None, lat: float | None, lon: float | None, accuracy_m: int | None
+) -> int | None:
+    """Whole metres when the point is farther from the plant than FAR_METRES plus
+    its own accuracy; None for a near point, no point, or a plant with no point set."""
+    if state != OK:
+        return None
+    metres = distance_to_plant(lat, lon)
+    if metres is None or metres <= FAR_METRES + (accuracy_m or 0):
+        return None
+    return metres
 
 
 def place_line(
@@ -142,9 +177,7 @@ def place_line(
     """
     if state == DENIED:
         return DENIED_LINE
-    if state != OK:
+    metres = far_metres(state, lat, lon, accuracy_m)
+    if metres is None:
         return None
-    metres = distance_to_plant(lat, lon)
-    if metres is None or metres <= FAR_METRES + (accuracy_m or 0):
-        return None
-    return f"вхід не з заводу ({_far(metres)})"
+    return f"вхід не з заводу ({distance_words(metres)})"

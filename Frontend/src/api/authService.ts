@@ -42,7 +42,7 @@ import {
 } from '@/api/notificationPrefs.schema';
 import { OwnNormBalanceSchema } from '@/api/productionCharts.api';
 import { validate } from '@/api/validate';
-import { positionBody, positionQuery, type Position } from '@/lib/position';
+import { positionBody, positionHeader, type Position } from '@/lib/position';
 import { UiSettingsSchema, type UiSettings } from '@/api/uiSettings.schema';
 
 // Server truth for every /api/v1/auth answer: `status` is always there; the
@@ -641,12 +641,14 @@ export const authApi = {
         // phone opened from its home-screen icon (start_url carries no
         // `?session=`) can find out it is still signed in.
         //
-        // «СК-25»: the position rides with a scanned code only, as the query
-        // `features/auth/position.ts` writes.
-        const query = sessionId
-            ? `?session_id=${encodeURIComponent(sessionId)}${position ? positionQuery(position) : ''}`
-            : '';
-        const data = await api.get<unknown>(`/api/v1/auth/check${query}`);
+        // «СК-25», «СК-33»: the position rides with a scanned code only, in the
+        // header `lib/position.ts` writes, because a query string lands in the
+        // access logs.
+        const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+        const data = await api.get<unknown>(
+            `/api/v1/auth/check${query}`,
+            sessionId && position ? { headers: positionHeader(position) } : {},
+        );
         return validate(AuthResponseSchema, data, 'auth/check');
     },
 

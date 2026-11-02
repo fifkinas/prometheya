@@ -13,6 +13,7 @@ when a report did not add up.
 
 import os
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
 from core.logger import logger
 from core.quarantine import is_quarantined
@@ -27,21 +28,60 @@ SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 SENTRY_TRACES_SAMPLE_RATE = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0"))
 SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", "production")
 
+# Lowercase, as `_scrub` compares them. `x-geo` is a person's position («СК-33»):
+# `send_default_pii=False` filters the SDK's own list, and a custom header is not on it.
+CUT_HEADERS = ("cookie", "authorization", "admin-code", "x-real-ip", "x-geo")
+# The query-string fallback of `/auth/check`, read for one deploy after «СК-33».
+# This goes when that fallback goes.
+GEO_PARAM_PREFIX = "geo_"
+
+
+def _is_geo_param(name: str) -> bool:
+    return unquote(name).startswith(GEO_PARAM_PREFIX)
+
+
+def _without_geo(query: str) -> str:
+    """A query string minus the position, every other parameter exactly as it came."""
+    return "&".join(part for part in query.split("&") if not _is_geo_param(part.partition("=")[0]))
+
+
+def _url_without_geo(url: str) -> str:
+    base, mark, rest = url.partition("?")
+    if not mark:
+        return url
+    query, hash_mark, fragment = rest.partition("#")
+    kept = _without_geo(query)
+    return f"{base}{'?' if kept else ''}{kept}{hash_mark}{fragment}"
+
 
 def _scrub(event: "Event", _hint: "Hint") -> "Event | None":
     """
     Strips everything out of an event that must not leave the plant.
 
     Sentry attaches headers and cookies by default -- and those include our
-    worker_code session cookie, i.e. a valid access token.
+    worker_code session cookie, i.e. a valid access token, and a person's position.
+    Wired as `before_send` and `before_send_transaction`: the first is never called
+    for a transaction, and a transaction carries the same `request`.
     """
     request = event.get("request") or {}
 
     headers = request.get("headers")
     if isinstance(headers, dict):
         for name in list(headers):
-            if name.lower() in ("cookie", "authorization", "admin-code", "x-real-ip"):
+            if name.lower() in CUT_HEADERS:
                 headers[name] = "[відрізано]"
+
+    query = request.get("query_string")
+    if isinstance(query, str):
+        request["query_string"] = _without_geo(query)
+    elif isinstance(query, dict):
+        for name in list(query):
+            if _is_geo_param(str(name)):
+                del query[name]
+
+    url = request.get("url")
+    if isinstance(url, str):
+        request["url"] = _url_without_geo(url)
 
     request.pop("cookies", None)
     if request:
@@ -86,6 +126,7 @@ def init_sentry() -> bool:
         # whoever holds them.
         include_local_variables=False,
         before_send=_scrub,
+        before_send_transaction=_scrub,
         integrations=[StarletteIntegration(), FastApiIntegration()],
     )
     logger.info("[SENTRY] Моніторинг помилок увімкнено (%s).", SENTRY_ENVIRONMENT)

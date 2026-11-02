@@ -19,6 +19,7 @@ import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import AddPcForm from './devices/AddPcForm';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
+import NotFromPlant from './devices/NotFromPlant';
 import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';
 import PhonesCard from './devices/PhonesCard';
@@ -245,6 +246,8 @@ export default function DevicesTab() {
                     <TabletGroup tablets={data.tablets} />
 
                     <TouchesTable />
+
+                    <NotFromPlant />
 
                     {data.cards_without_pc.length > 0 && (
                         <Card padding="md" className="min-w-0">

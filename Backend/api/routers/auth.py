@@ -7,6 +7,7 @@ from fastapi import (
     BackgroundTasks,
     Cookie,
     Depends,
+    Header,
     HTTPException,
     Query,
     Request,
@@ -902,7 +903,13 @@ async def check_session(
     # ignored here unless it names this very person and this very device.
     view_as: str | None = Cookie(default=None),
     # «СК-25»: the position the phone read when the page opened, sent with the
-    # claim -- a point, or the reason there is none. Never a gate.
+    # claim -- a point, or the reason there is none. Never a gate, so the header
+    # carries no length limit here: `from_header` reads an overlong one as no
+    # reading rather than answering 422.
+    # «СК-33»: it rides `X-Geo`, which no access log writes. The four query
+    # parameters stay for the tabs left open from the last deploy and go in the
+    # next one.
+    x_geo: str | None = Header(default=None, alias="X-Geo"),
     geo_lat: str | None = Query(default=None, max_length=32),
     geo_lon: str | None = Query(default=None, max_length=32),
     geo_accuracy_m: str | None = Query(default=None, max_length=32),
@@ -968,7 +975,9 @@ async def check_session(
     # before anything is seated, and the wall kiosk's is spent at one.
     pending = promotion_step(worker) if worker else None
     device_sid = decoded.session_id if worker else None
-    geo = geo_signal.from_query(geo_lat, geo_lon, geo_accuracy_m, geo_state)
+    geo = geo_signal.from_header(x_geo) or geo_signal.from_query(
+        geo_lat, geo_lon, geo_accuracy_m, geo_state
+    )
     table: QrSession | None = None
     seat: dict | None = None
     proved_now = False
