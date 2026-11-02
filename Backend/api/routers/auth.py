@@ -16,11 +16,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from api.routers.production import bind_gate, count_refusals, station_gate
-from core import geo_signal
+from core import door_budget, geo_signal
 from core.netpolicy import require_factory_lan
 from core.passwords import hash_secret, password_too_short
 from core.ratelimit import RateLimit, client_ip
-from core.redis_client import redis_client
 from core.role_registry import password_2fa_roles, role_label, role_rank
 from core.schemas import AttendanceUpdate
 from core.security import (
@@ -1283,7 +1282,7 @@ async def set_promotion_password(
     # at the management door first; a new password behind that lockout is
     # not a repair.
     try:
-        await redis_client.delete(f"lockout:{current_user.id}", f"fails:{current_user.id}")
+        await door_budget.clear_door_counters(current_user.id)
     except Exception as e:
         logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", current_user.unique_code, e)
 

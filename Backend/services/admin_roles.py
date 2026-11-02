@@ -18,10 +18,10 @@ from fastapi import BackgroundTasks, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core import door_budget
 from core.logger import logger
 from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
 from core.permissions import Permission
-from core.redis_client import redis_client
 from core.role_registry import (
     is_external_role,
     known_role,
@@ -417,6 +417,8 @@ async def change_worker_password(
     new_password: str,
     current_user: Worker,
     background_tasks: BackgroundTasks | None = None,
+    *,
+    source_address: str = "unknown",
 ) -> None:
     """Change somebody else's password, knowing the one they have now.
 
@@ -431,6 +433,12 @@ async def change_worker_password(
     reset. The person proved the current password in front of the manager, so
     this is consent rather than a seizure, and it matches `change_own_pin`,
     which does not throw the account off its own devices either.
+
+    The route takes a guess at a password on every call, so it pays what the
+    login pays and says what the kiosk's change says (M2-21, F10): no answer
+    depends on the guess until the guess is the only thing left to check, a miss
+    spends the login's budget for this account from this address, and each miss
+    leaves a journal line and a message to the person whose password it was.
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
     worker = res.scalar_one_or_none()
@@ -448,15 +456,50 @@ async def change_worker_password(
     assert_can_manage(current_user, worker)
     _assert_password_account(worker)
 
-    # The same verification path as login: bcrypt, and a legacy value accepted
-    # once and immediately rehashed.
-    if not await verify_and_upgrade_secret(db, worker, current_password):
-        raise HTTPException(status_code=403, detail="Поточний пароль невірний")
-
+    # Before the guess is looked at. The other way round, a right guess sent
+    # with itself as the new password answered 400 and wrote nothing: a test of
+    # somebody's password with no change, no journal and no message.
     if new_password == current_password:
         raise HTTPException(status_code=400, detail="Новий пароль має відрізнятися від поточного")
     if too_short := password_too_short(new_password):
         raise HTTPException(status_code=400, detail=too_short)
+
+    if await door_budget.is_locked(worker.id, source_address):
+        raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
+
+    # The same verification path as login: bcrypt, and a legacy value accepted
+    # once and immediately rehashed.
+    if not await verify_and_upgrade_secret(db, worker, current_password):
+        await door_budget.charge_failure(worker.id, source_address)
+        db.add(
+            AdminActionLog(
+                admin_name=current_user.full_name,
+                action_type="Паролі",
+                description=(
+                    f"Невдала спроба змінити пароль '{worker.full_name}' "
+                    f"(№{worker.unique_code}) — поточний пароль невірний."
+                ),
+            )
+        )
+        await db.commit()
+        if worker.tg_chat_id:
+            telegram_service.send_detached(
+                telegram_service.send_message(
+                    worker.tg_chat_id,
+                    "⚠️ <b>Невдала спроба змінити ваш пароль</b>\n\n"
+                    f"Це зробив: {html.escape(current_user.full_name)}, "
+                    "поточний пароль введено невірно. Пароль не змінено.\n\n"
+                    "Якщо ви про це не знаєте — негайно повідомте керівництво.",
+                    context="TG PASSWORD",
+                )
+            )
+        logger.warning(
+            "[PASSWORDS] %s failed the current password of %s from %s",
+            current_user.unique_code,
+            worker.unique_code,
+            source_address,
+        )
+        raise HTTPException(status_code=403, detail="Поточний пароль невірний")
 
     worker.password_hash = hash_secret(new_password)
     worker.pin_code = None
@@ -487,6 +530,12 @@ async def change_worker_password(
             "Якщо ви не очікували цього — негайно повідомте керівництво.",
             context="TG PASSWORD",
         )
+
+    try:
+        await door_budget.clear_door_counters(worker.id)
+    except Exception as e:
+        # Redis being down must not undo a change that has already committed.
+        logger.warning("[PASSWORDS] door counters of %s not lifted: %s", worker.unique_code, e)
 
     logger.info("[ПАРОЛІ] %s змінив пароль %s", current_user.full_name, worker.unique_code)
     await power_watch.announce(
@@ -599,7 +648,7 @@ async def reset_worker_password(
     # account's, not the chat's — see the note on _register_pin_failure in
     # auth_bot.py.
     try:
-        await redis_client.delete(f"lockout:{worker.id}", f"fails:{worker.id}")
+        await door_budget.clear_door_counters(worker.id)
     except Exception as e:
         # Redis being down must not undo a reset that has already committed.
         logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)

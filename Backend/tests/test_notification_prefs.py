@@ -53,6 +53,7 @@ NEVER_SILENCED = (
     "login_2fa",
     "login_alarm",
     "password_reset",
+    "password_change_failed",
     "worker_request_answer",
     "shift_closed_for_you",
     "job_failed",

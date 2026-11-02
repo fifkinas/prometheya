@@ -11,6 +11,7 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from core import door_budget
 from core.passwords import hash_secret, password_too_short
 from core.permissions import Permission
 from core.redis_client import redis_client
@@ -404,7 +405,7 @@ async def set_first_password(
     # having tried to sign in with a password they never had. A new password
     # behind a fifteen-minute wall is not a repair.
     try:
-        await redis_client.delete(f"lockout:{worker.id}", f"fails:{worker.id}")
+        await door_budget.clear_door_counters(worker.id)
     except Exception as e:
         logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
 

@@ -25,7 +25,7 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 from sqlalchemy import select
 from starlette.requests import Request
 
@@ -247,14 +247,10 @@ async def test_an_archived_manager_cannot_reach_the_password_door(db, make_worke
     await remove_worker(db, gone_id, boss, mode="archive")
     db.expire_all()
 
-    # A real BackgroundTasks rather than a stub: the refusal happens long
-    # before anything is queued on it, and a stub would have to imitate an
-    # interface this test is not about.
-    tasks = BackgroundTasks()
     with pytest.raises(HTTPException) as archived:
-        await process_auth_request("777", "whatever", db, tasks)
+        await process_auth_request("777", "whatever", db, source_address="192.0.2.1")
     with pytest.raises(HTTPException) as unknown:
-        await process_auth_request("no-such-number", "whatever", db, tasks)
+        await process_auth_request("no-such-number", "whatever", db, source_address="192.0.2.1")
 
     assert archived.value.status_code == unknown.value.status_code == 404
     assert archived.value.detail == unknown.value.detail

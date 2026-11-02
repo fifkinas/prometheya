@@ -105,16 +105,17 @@ describe('useForemanLogin', () => {
         expect(onLogin).toHaveBeenCalledWith('42');
     });
 
-    it('a wrong PIN shows the backend message and stays on the form', async () => {
-        vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(
-            new ApiError(403, { detail: 'Невірний PIN-код! Залишилось спроб: 2' }),
-        );
+    it.each([
+        [404, 'Невірний номер або пароль'],
+        [429, 'Забагато невдалих спроб. Спробуйте ще раз через 15 хвилин.'],
+    ])('a %i refusal shows its sentence and stays on the form', async (status, detail) => {
+        vi.spyOn(foremanApi, 'requestAuth').mockRejectedValue(new ApiError(status, { detail }));
         const { result } = renderHook(() => useForemanLogin({ onLogin: vi.fn() }));
 
         await act(() => result.current.actions.requestAuth());
 
         expect(result.current.state.step).toBe('INPUT');
-        expect(result.current.state.errorMsg).toBe('Невірний PIN-код! Залишилось спроб: 2');
+        expect(result.current.state.errorMsg).toBe(detail);
         expect(result.current.state.showTgBinding).toBe(false);
     });
 

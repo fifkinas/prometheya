@@ -142,6 +142,17 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="admin_roles.change_worker_password",
         audience_note="the account whose password was changed, standing there",
     ),
+    # M2-21, F10: a wrong current password on somebody else's change is either a
+    # typo or a session testing guesses, and the person is the one who can tell.
+    NotificationKind(
+        code="password_change_failed",
+        label_uk="Невдала спроба змінити ваш пароль",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="admin_roles.change_worker_password",
+        audience_note="the account whose current password was guessed wrong",
+    ),
     NotificationKind(
         code="password_window",
         label_uk="Вікно для пароля відкрито",

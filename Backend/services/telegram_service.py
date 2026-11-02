@@ -3,8 +3,10 @@ import html
 import ipaddress
 import os
 import random
+from collections.abc import Coroutine
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
@@ -201,11 +203,44 @@ async def send_message(
     return False
 
 
+# Held so a running send cannot be collected half way through.
+_detached_sends: set[asyncio.Task] = set()
+
+
+def send_detached(message: Coroutine[Any, Any, Any]) -> None:
+    """Send from a path that is about to raise an HTTPException.
+
+    FastAPI hands `BackgroundTasks` to the response the route returns, and a
+    route that raises returns none: a task queued before the raise is dropped
+    without a word. That is how the login's lockout alarm went unsent for as long
+    as it was queued that way. Detached rather than awaited, so a slow Telegram
+    never holds a refusal, and so the refusal that closes a real account's door
+    takes as long as the one that closes the door on a number nobody holds.
+    """
+
+    async def send() -> None:
+        try:
+            await message
+        except Exception:
+            logger.exception("[TG] a detached message was not sent")
+
+    task = asyncio.create_task(send())
+    _detached_sends.add(task)
+    task.add_done_callback(_detached_sends.discard)
+
+
+async def wait_for_detached_sends() -> None:
+    """For tests: let the detached sends finish."""
+    while _detached_sends:
+        await asyncio.gather(*list(_detached_sends), return_exceptions=True)
+
+
 async def send_tg_alert(chat_id: str):
     await send_message(
         chat_id,
-        "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось щойно тричі ввів невірний PIN-код на планшеті!\n"
-        "Вхід <b>заблоковано на 15 хвилин</b>.",
+        "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось щойно тричі ввів невірний пароль до вашого акаунта.\n"
+        "З тієї адреси вхід закрито на 15 хвилин, ваш власний вхід працює як звичайно.\n\n"
+        "Якщо це були не ви — негайно змініть пароль і повідомте керівництво.",
         context="TG ALERT",
     )
 

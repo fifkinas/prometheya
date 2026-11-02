@@ -72,8 +72,11 @@ def a_fresh_rate_limit_budget():
 
     client = redis_sync.from_url(os.getenv("REDIS_URL", "redis://localhost:6379/0"))
     try:
-        for key in client.scan_iter("rl:*"):
-            client.delete(key)
+        # The budgets of numbers nobody holds are keyed by text, not by a row
+        # that a new run creates afresh, so they outlive a run the same way.
+        for pattern in ("rl:*", "fails:number:*", "rate:number:*", "lockout:number:*"):
+            for key in client.scan_iter(pattern):
+                client.delete(key)
     finally:
         client.close()
 

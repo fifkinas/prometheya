@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import secrets
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import aliased
 
+from core import door_budget
 from core.errors import (
     AttendanceLockedError,
     InsufficientStockError,
@@ -25,7 +27,13 @@ from core.errors import (
     ValidationError,
 )
 from core.logger import logger
-from core.passwords import hash_secret, password_too_short, verify_and_upgrade_secret
+from core.passwords import (
+    burn_verification_time,
+    hash_secret,
+    looks_like_bcrypt,
+    password_too_short,
+    verify_and_upgrade_secret,
+)
 from core.permissions import Permission
 from core.post_groups import rest_posts, trade_of
 from core.redis_client import redis_client, redis_get_str
@@ -66,6 +74,7 @@ from services.telegram_service import (
     notify_admins_about_shift,
     notify_chats,
     send_complaint_to_tg,
+    send_detached,
     send_tg_alert,
     send_tg_confirmation,
 )
@@ -425,8 +434,33 @@ async def assert_worker_on_roster(db: AsyncSession, foreman: Worker, worker_id: 
         raise HTTPException(status_code=403, detail="Цього працівника немає у вашому списку")
 
 
+# One answer for «no such number», «not a management account» and «wrong
+# password». Compared byte for byte by test_management_door.py.
+REFUSED_AT_THE_DOOR = "Невірний номер або пароль"
+
+
+async def _count_a_login_miss(
+    subject: int | str, source_address: str, label: str
+) -> tuple[int, bool]:
+    """Charge a wrong password to the door and put the count where only we read it."""
+    fails, closed = await door_budget.charge_failure(subject, source_address)
+    logger.warning(
+        "[AUTH] wrong password for %s from %s: %d of %d%s",
+        label,
+        source_address,
+        fails,
+        door_budget.MAX_DOOR_FAILS,
+        ", door closed for this address" if closed else "",
+    )
+    return fails, closed
+
+
 async def process_auth_request(
-    foreman_code: str, pin_code: str, db: AsyncSession, background_tasks
+    foreman_code: str,
+    pin_code: str,
+    db: AsyncSession,
+    *,
+    source_address: str,
 ) -> str:
     """
     First step of a management login: number plus password, then confirmation in Telegram.
@@ -436,6 +470,10 @@ async def process_auth_request(
     is never given to the client. Both roles used to be played by one session_id
     from the response body, so an attacker simply called /confirm-auth on
     themselves, and the second factor did not exist as a defence.
+
+    Every refusal that depends on the password reads the same for a real account
+    and for a number that opens nothing, from the first guess to the spent budget
+    (M2-21, F8, F11; `core/door_budget.py`).
     """
     res = await db.execute(select(Worker).where(Worker.unique_code == foreman_code))
     foreman = res.scalar_one_or_none()
@@ -463,7 +501,17 @@ async def process_auth_request(
         or foreman.system_role not in password_2fa_roles()
         or foreman.archived_at is not None
     ):
-        raise HTTPException(status_code=404, detail="Невірний номер або пароль")
+        # The same budget, the same stopwatch and the same words as a wrong
+        # password below. A number that never ran out of guesses and answered
+        # in two milliseconds would be the directory by another road.
+        nobody = door_budget.number_subject(foreman_code)
+        if await door_budget.is_locked(nobody, source_address):
+            raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
+        if await door_budget.attempts_spent(nobody, source_address):
+            raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
+        await asyncio.to_thread(burn_verification_time, pin_code)
+        await _count_a_login_miss(nobody, source_address, "a number that opens nothing")
+        raise HTTPException(status_code=404, detail=REFUSED_AT_THE_DOOR)
 
     # BEFORE the Telegram check, and the order is the whole point. Somebody
     # just promoted into a password role has no credential of any kind, and
@@ -489,42 +537,35 @@ async def process_auth_request(
     if not foreman.tg_chat_id:
         raise HTTPException(status_code=403, detail="Telegram не прив'язано!")
 
-    # 1. Check the Redis lockout
-    is_locked = await redis_client.get(f"lockout:{foreman.id}")
-    if is_locked:
-        raise HTTPException(
-            status_code=403, detail="Акаунт заблоковано на 15 хвилин через підбір пароля!"
-        )
+    # 1. The lockout and the attempt budget, both of this account from this
+    # address: a stranger's failures close the door in front of the stranger.
+    # The address has to reach the attempt budget too. Keyed by the account
+    # alone, six junk requests would answer 429 to the owner's right password
+    # before it was ever checked, and a reset on success never gets its turn.
+    if await door_budget.is_locked(foreman.id, source_address):
+        raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
+    if await door_budget.attempts_spent(foreman.id, source_address):
+        raise HTTPException(status_code=429, detail=door_budget.BUDGET_SPENT_DETAIL)
 
-    # 2. Rate limits (anti-spam)
-    rate_key = f"rate:{foreman.id}"
-    attempts = await redis_client.incr(rate_key)
-    if attempts == 1:
-        await redis_client.expire(rate_key, 1800)
-    elif attempts > 5:
-        raise HTTPException(status_code=429, detail="Забагато спроб! Зачекайте.")
-
-    # 3. Password check.
+    # 2. Password check.
     # Salted bcrypt; a legacy pin_code value (unsalted SHA-256 or outright
     # plaintext) is accepted once and immediately moved into
     # password_hash -- see core/passwords.py.
     if not await verify_and_upgrade_secret(db, foreman, pin_code):
-        fails_key = f"fails:{foreman.id}"
-        fails = await redis_client.incr(fails_key)
-        if fails == 1:
-            await redis_client.expire(fails_key, 900)
+        # A legacy value is compared without bcrypt, and the stopwatch would
+        # tell that account apart from a number that burned the time above.
+        if not looks_like_bcrypt(foreman.password_hash):
+            await asyncio.to_thread(burn_verification_time, pin_code)
+        _, closed = await _count_a_login_miss(foreman.id, source_address, f"№{foreman.unique_code}")
+        # One warning per account per lockout period, however many addresses
+        # are spending their budgets on it.
+        if closed and await redis_client.set(
+            f"lockout_alert:{foreman.id}", "1", nx=True, ex=door_budget.DOOR_LOCKOUT_SECONDS
+        ):
+            send_detached(send_tg_alert(foreman.tg_chat_id))
+        raise HTTPException(status_code=404, detail=REFUSED_AT_THE_DOOR)
 
-        if fails >= 3:
-            await redis_client.setex(f"lockout:{foreman.id}", 900, "1")
-            await redis_client.delete(fails_key)
-            background_tasks.add_task(send_tg_alert, foreman.tg_chat_id)
-            raise HTTPException(status_code=403, detail="Акаунт заблоковано на 15 хвилин!")
-
-        raise HTTPException(
-            status_code=403, detail=f"Невірний PIN-код! Залишилось спроб: {3 - fails}"
-        )
-
-    await redis_client.delete(f"fails:{foreman.id}")
+    await door_budget.reset_after_success(foreman.id, source_address)
     return await start_telegram_confirmation(foreman)
 
 

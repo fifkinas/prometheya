@@ -340,7 +340,7 @@ async def test_a_wrong_password_does_not_burn_the_ticket(client, make_worker):
     wrong = await client.post(
         "/api/v1/foreman/request-auth", json={"ticket": ticket, "pin_code": "0000"}
     )
-    assert wrong.status_code == 403, wrong.text
+    assert wrong.status_code == 404, wrong.text
 
     right = await client.post(
         "/api/v1/foreman/request-auth", json={"ticket": ticket, "pin_code": "1234"}

@@ -727,10 +727,10 @@ async def _chat_is_locked(chat_id) -> bool:
 async def _account_is_locked(worker) -> bool:
     """Whether the account's own budget is spent. Asked only of its own chat.
 
-    The web login writes this key too, so the answer is often about something
-    that happened in a browser. It is deliberately never consulted for a chat
-    the account does not own: a stranger would read out of it that the number
-    they typed belongs to a real account with a real password.
+    The web login has its own budget since M2-21 (`core/door_budget.py`, per
+    address), so this one is about the bot alone. It is deliberately never
+    consulted for a chat the account does not own: a stranger would read out of
+    it that the number they typed belongs to a real account with a real password.
     """
     return bool(await redis_client.get(f"lockout:{worker.id}"))
 

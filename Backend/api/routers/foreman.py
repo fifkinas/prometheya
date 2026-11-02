@@ -16,7 +16,7 @@ from sqlalchemy.future import select
 
 from core.battery_colors import color_of
 from core.defects import DEFECT_STAGES
-from core.ratelimit import RateLimit
+from core.ratelimit import RateLimit, client_ip
 from core.role_registry import (
     SUPERVISOR_RANK,
     is_external_role,
@@ -156,7 +156,9 @@ class OrderResponse(BaseModel):
     "/request-auth", dependencies=[Depends(RateLimit("auth_request", limit=15, window=600))]
 )
 async def request_foreman_auth(
-    payload: AuthRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)
+    payload: AuthRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
 ):
     # Returns poll_token -- for status polling only. The token that actually confirms
     # the login goes to Telegram and is never shown to the client.
@@ -171,7 +173,7 @@ async def request_foreman_auth(
         code = await auth_service.resolve_login_ticket(payload.ticket) or ""
 
     poll_token = await foreman_service.process_auth_request(
-        code, payload.pin_code, db, background_tasks
+        code, payload.pin_code, db, source_address=client_ip(request)
     )
     return {"status": "pending", "poll_token": poll_token}
 

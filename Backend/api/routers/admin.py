@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
 from core.post_groups import POST_GROUP_LABELS
-from core.ratelimit import RateLimit
+from core.ratelimit import RateLimit, client_ip
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
     SUPERVISOR_RANK,
@@ -1382,6 +1382,7 @@ class ChangePasswordRequest(BaseModel):
 async def change_worker_password(
     worker_id: int,
     payload: ChangePasswordRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
@@ -1403,6 +1404,7 @@ async def change_worker_password(
         payload.new_password,
         current_user,
         background_tasks,
+        source_address=client_ip(request),
     )
     return {"status": "success"}
 
