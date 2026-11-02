@@ -783,6 +783,9 @@ async def check_session(
     # them for something they had never done (owner report, 26.08.2026). The
     # screen can now know that before anybody types.
     #
+    # «СК-31»: the claim slides the code's expiry only up to its absolute life,
+    # so polling this route without a cookie can no longer keep a code alive.
+    #
     # None, not False, when nothing was scanned: a phone opened from its
     # home-screen icon carries no code, so «the code is dead» is not an answer
     # about it -- there is no code to be dead, and nothing to apologise for.

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import os
 import secrets
 import time
@@ -24,6 +25,13 @@ QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 300))
 # phone, not only the first: the window used to be a fixed 600 s from the scan,
 # so a person interrupted on the shop floor came back to a dead code no matter
 # how live their page still was.
+#
+# «СК-31» (M2-21 F3): it slides only inside the code's absolute life, its own
+# TTL + this window from the moment it was drawn -- a table code 11 min, a kiosk
+# code 15 -- whatever was polled. `/auth/check` needs no cookie, so a window
+# with no ceiling let one code opened on the floor be kept alive from home for
+# days. A first claim always comes within the TTL, so it still gets the whole
+# window: the interrupted person loses nothing, only the polling does.
 QR_CLAIM_TTL = int(os.getenv("QR_CLAIM_TTL", 600))
 
 # The table code («СК-23», P-10, decided on Fable 30.10.2026): the one code on a
@@ -118,13 +126,23 @@ class QrSession:
     # «СК-23»: the table whose screen drew the code, from the station's kiosk
     # cookie — never from the client. None for the wall kiosk's `get_qr`.
     workplace_code: str | None = None
-    # When it was drawn (wall-clock seconds), so a table code's 60 s holds
-    # even where Redis is not the one counting.
+    # When it was drawn (wall-clock seconds), on every code since «СК-31»: its
+    # absolute life counts from here. 0.0 is a code from before that deploy.
     issued_at: float = 0.0
 
     @property
     def is_table_code(self) -> bool:
         return self.workplace_code is not None
+
+    @property
+    def ttl(self) -> int:
+        """How long it lives unscanned."""
+        return TABLE_QR_TTL if self.is_table_code else QR_SESSION_TTL
+
+    @property
+    def deadline(self) -> float:
+        """The wall-clock second it dies at, whatever was polled («СК-31»)."""
+        return self.issued_at + self.ttl + QR_CLAIM_TTL
 
 
 class QrSessionStore:
@@ -146,6 +164,11 @@ class QrSessionStore:
     # «СК-23»: which signed-in device took a table code. SET NX, so of two
     # phones on one code exactly one is its owner — the first claim wins.
     _OWNER_KEY = "qr:o:{sid}"
+    # «СК-31»: the table codes a phone has open. They leave `qr:t:` so the
+    # 30-second redraw cannot evict them, and that took them out of the cap on
+    # how many codes one screen may have alive: without a cap of their own every
+    # code ever claimed stayed live. Scored by `issued_at`.
+    _CLAIMED_KEY = "qr:c:{tid}"
 
     def __init__(self) -> None:
         self._memory: dict[str, tuple[QrSession, float]] = {}
@@ -156,10 +179,13 @@ class QrSessionStore:
 
     @staticmethod
     def _encode(session: QrSession) -> str:
-        data: dict[str, object] = {"t": session.tablet_id, "c": session.claimed}
+        data: dict[str, object] = {
+            "t": session.tablet_id,
+            "c": session.claimed,
+            "at": session.issued_at,
+        }
         if session.workplace_code is not None:
             data["w"] = session.workplace_code
-            data["at"] = session.issued_at
         return json.dumps(data)
 
     @staticmethod
@@ -175,12 +201,25 @@ class QrSessionStore:
         )
 
     def _stale(self, session: QrSession) -> bool:
-        """An unscanned table code past its 60 s, whatever the store's own TTL says."""
-        return (
-            session.is_table_code
-            and not session.claimed
-            and self._wall_clock() - session.issued_at > TABLE_QR_TTL
-        )
+        """A code past its life, whatever the store's own TTL says.
+
+        Unscanned past its TTL, or past its absolute life however often it was
+        polled («СК-31»). No `issued_at` is a kiosk code drawn before that
+        deploy: refused rather than capped from now, because the deploy's socket
+        drop already makes every wall tablet draw a new one on reconnect, and a
+        record that cannot say its age is never given the benefit of the doubt.
+        """
+        if session.issued_at <= 0:
+            return True
+        now = self._wall_clock()
+        if now > session.deadline:
+            return True
+        return not session.claimed and now - session.issued_at > session.ttl
+
+    def _seconds_left(self, session: QrSession) -> int:
+        """The claim window as a store expiry: it slides, never past the code's life."""
+        left = math.ceil(session.deadline - self._wall_clock())
+        return max(1, min(QR_CLAIM_TTL, left))
 
     # --- the in-process fallback ---
 
@@ -197,6 +236,9 @@ class QrSessionStore:
         now = time.monotonic()
         for sid in [sid for sid, (_, exp) in self._memory.items() if exp <= now]:
             self._memory.pop(sid, None)
+        # The owner goes with the code, as the Redis key expires with it.
+        for sid in [sid for sid in self._memory_owners if sid not in self._memory]:
+            self._memory_owners.pop(sid, None)
 
     def _memory_get(self, session_id: str) -> QrSession | None:
         self._memory_prune()
@@ -212,9 +254,9 @@ class QrSessionStore:
             session_id=session_id,
             tablet_id=tablet_id,
             workplace_code=workplace_code,
-            issued_at=self._wall_clock() if workplace_code is not None else 0.0,
+            issued_at=self._wall_clock(),
         )
-        ttl = TABLE_QR_TTL if workplace_code is not None else QR_SESSION_TTL
+        ttl = session.ttl
         try:
             tablet_key = self._TABLET_KEY.format(tid=tablet_id)
             await redis_client.set(
@@ -265,22 +307,51 @@ class QrSessionStore:
         A table code leaves its tablet's index here («СК-23»): the station
         redraws every 30 s against a cap of five, so a code a phone is busy
         with would otherwise be evicted two and a half minutes into somebody
-        typing a phone number. It still dies by its own TTL.
+        typing a phone number. It still dies by its own life («СК-31»): the
+        expiry slides only up to `deadline`, and it enters the screen's index of
+        claimed codes, where it can be superseded.
         """
         session = await self.get(session_id)
         if not session:
             return None
+        first_claim = not session.claimed
         session.claimed = True
+        left = self._seconds_left(session)
         try:
             await redis_client.set(
-                self._SESSION_KEY.format(sid=session_id), self._encode(session), ex=QR_CLAIM_TTL
+                self._SESSION_KEY.format(sid=session_id), self._encode(session), ex=left
             )
-            if session.is_table_code:
-                await redis_client.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session_id)
+            if session.is_table_code and first_claim:
+                await self._index_claimed(session)
         except Exception as e:
             self._fall_back(e)
-            self._memory[session_id] = (session, time.monotonic() + QR_CLAIM_TTL)
+            self._memory[session_id] = (session, time.monotonic() + left)
         return session
+
+    async def _index_claimed(self, session: QrSession) -> None:
+        """Move a table code from the redraw's index to the claimed one, and hold the cap.
+
+        A code is superseded when `MAX_SESSIONS_PER_TABLET` newer ones have been
+        claimed on the same screen («СК-31»): it is deleted, with its owner, not
+        only dropped from an index. A redraw alone supersedes nothing, so the
+        person busy with a code keeps it. An entry past its life is pruned first,
+        or the day's dead claims would evict somebody typing now.
+        """
+        key = self._CLAIMED_KEY.format(tid=session.tablet_id)
+        pipe = redis_client.pipeline()
+        pipe.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session.session_id)
+        pipe.zadd(key, {session.session_id: session.issued_at})
+        pipe.expire(key, TABLE_QR_TTL + QR_CLAIM_TTL)
+        pipe.zremrangebyscore(key, "-inf", self._wall_clock() - (TABLE_QR_TTL + QR_CLAIM_TTL))
+        pipe.zrange(key, 0, -(MAX_SESSIONS_PER_TABLET + 1))
+        replies = await pipe.execute()
+        superseded = replies[-1]
+        if superseded:
+            drop = redis_client.pipeline()
+            drop.zrem(key, *superseded)
+            for sid in superseded:
+                drop.delete(self._SESSION_KEY.format(sid=sid), self._OWNER_KEY.format(sid=sid))
+            await drop.execute()
 
     async def take(self, session_id: str, owner: str) -> tuple[QrSession | None, str, bool]:
         """Make `owner` (a session's `sid`) the one device a table code belongs to («СК-23»).
@@ -298,11 +369,13 @@ class QrSessionStore:
         if not session.is_table_code:
             return session, "ok", False
         key = self._OWNER_KEY.format(sid=session_id)
+        # The owner key expires with the code («СК-31»), never after it.
+        left = self._seconds_left(session)
         try:
-            first = bool(await redis_client.set(key, owner, nx=True, ex=QR_CLAIM_TTL))
+            first = bool(await redis_client.set(key, owner, nx=True, ex=left))
             holder = owner if first else _text(await redis_client.get(key))
             if not first and holder == owner:
-                await redis_client.expire(key, QR_CLAIM_TTL)
+                await redis_client.expire(key, left)
         except Exception as e:
             self._fall_back(e)
             known = self._memory_owners.get(session_id)
@@ -337,6 +410,7 @@ class QrSessionStore:
         session = self._decode(session_id, raw)
         try:
             await redis_client.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session_id)
+            await redis_client.zrem(self._CLAIMED_KEY.format(tid=session.tablet_id), session_id)
             await redis_client.delete(self._OWNER_KEY.format(sid=session_id))
         except Exception as e:
             # The code is already spent; a leftover index entry expires by TTL.
