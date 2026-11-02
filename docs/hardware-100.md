@@ -207,6 +207,15 @@ refused or that were not re-read keep their 28–30.10 date).
 - Sample check: scanner plugged in, screen on — the charge rises over an hour.
 - 01.11: Ugreen CM511 6-in-1 ₴1 050 (pass-through confirmed, up to 85 W to the tablet); the Ugreen X513
   30 W charger ₴379 ships without a cable and its page does not state the EU plug.
+- 02.11, read on each listing's own page (a prom search pairs sellers with the wrong rows): the X513 set with a
+  1 m cable, UGR-65012, EU in the title, ₴609 (the cable's rating is not stated); the Ugreen L524 cable, 60 W, 3 A,
+  1 m, ₴229; the same with one 90° connector, ₴280, only where a plug has no room — it never reaches the tablet's
+  port, the hub's own cable sits there. HDMI is not required, and a hub need not carry it: Orico PAPW2AC-C3, 2 USB-A
+  + 1 USB-C + PD 100 W, ABS, 12 months, ₴999; Vention TNBHB, 4 USB-A + PD 100 W, aluminium, ₴701; Ugreen CM478,
+  3 USB-A + HDMI + PD 100 W, ₴804. None of those pages states pass-through to a tablet in so many words.
+  The only written promise for this tablet is RAM's Tough-Dock for the Tab A9+/A11+ (≈ $276 + a $119 sleeve).
+  Whether a tablet takes charge while it hosts USB is the tablet's own behaviour, and Samsung states it for neither
+  the A8 nor the A9+: the hour's sample check decides, one hub first (`docs/stations.md`).
 
 ### E. Tempered glass — 120
 
