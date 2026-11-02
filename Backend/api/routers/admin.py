@@ -1635,6 +1635,26 @@ async def reopen_first_password(
     }
 
 
+@router.post(
+    "/worker/{worker_id}/clear-telegram",
+    dependencies=[Depends(RateLimit("worker_password", limit=20, window=600))],
+)
+async def clear_telegram(
+    worker_id: int,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """A lost phone: the chat comes off the card («СК-32»).
+
+    Sibling of `reset-password` and behind the same gates: MANAGE_SYSTEM here,
+    rank 5, the ladder and never yourself in the service. Journaled, and told to
+    the plant's keepers as a `security_admin_change`.
+    """
+    await admin_service.clear_telegram_binding(db, worker_id, current_user, background_tasks)
+    return {"status": "success"}
+
+
 class KioskPasswordChange(BaseModel):
     # Empty is the legal value for the first setting — there is no current
     # password to know when the kiosk is still open. The service is what

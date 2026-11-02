@@ -44,21 +44,14 @@ from database.models import (
 # api.telegram.org with the factory's live bot token (invariant 26).
 from services import telegram_service  # isort: skip
 
-from services import power_watch, worker_journal
+from services import power_watch, telegram_binding, worker_journal
 from services.admin_authority import (
     assert_can_manage,
     has_supervisor_authority,
     role_grant_refusal,
     self_role_change_refusal,
 )
-
-# How long somebody has to invent their own first password. Stamped when the
-# director acts, not when the person reaches a computer — which is the honest
-# reading of «an hour», and also the thing to watch: on a shop floor the
-# promoted person may be at a workbench. If «Відкрив вікно першого пароля»
-# starts outnumbering «Змінено роль» in the journal, this constant is wrong and
-# the people are not.
-FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
+from services.auth_service import FIRST_PASSWORD_WINDOW, issue_first_password_code
 
 # «Х-4b» (09.10.2026): what «Відчинити планшет» gives a plant account with no
 # password and no chat — the walk from the office to the entrance, not an
@@ -68,10 +61,13 @@ FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
 TABLET_DOOR_WINDOW = timedelta(minutes=15)
 
 # Why the same button refuses a plant account whose chat is bound: the tablet
-# lets it in already, and the bot's button confirms the password typed there.
-TABLET_OPEN_BY_TELEGRAM = (
-    "Планшет для цієї людини і так відчинений: Telegram прив'язано, вхід підтвердить бот"
-)
+# lets it in already, and that chat can take back the password typed there.
+TABLET_OPEN_BY_TELEGRAM = "Планшет для цієї людини і так відчинений: Telegram прив'язано"
+
+# «СК-32»: the dossier's clear of a lost phone.
+TELEGRAM_CLEAR_RANK_REFUSAL = "Очищати прив'язку Telegram можуть лише керівник зміни, директор і програміст — і лише людині нижчого рівня"
+TELEGRAM_CLEAR_SELF_REFUSAL = "Власну прив'язку Telegram очищає інший керівник"
+NOTHING_TO_CLEAR = "Telegram не прив'язано — очищати нічого"
 
 # «Х-4c» (10.10.2026, the owner's pick): who may press «Відчинити планшет» on a
 # plant account. ASSIGN_ROLES opens the route, and «HR-менеджер» holds it — so
@@ -210,8 +206,8 @@ def role_change_closing(facts: MoveFacts, worker: Worker) -> str:
     if facts.target_external:
         return (
             "Протягом години зайдіть на сайт і введіть свій номер телефону — "
-            "система попросить придумати пароль. Якщо не встигнете, "
-            "попросіть керівництво відкрити вікно ще раз."
+            "система попросить придумати пароль і одноразовий код: його прочитає "
+            "керівник, який відкриє вам вікно для пароля."
         )
     if facts.target_long_session and not worker.password_hash and not worker.pin_code:
         return (
@@ -656,11 +652,12 @@ async def reset_worker_password(
     if background_tasks is not None and worker.tg_chat_id:
         how = (
             "Відкрийте сайт, введіть свій номер телефону — система попросить "
-            "придумати новий пароль. Зробіть це протягом години: далі вікно "
-            "зачиняється, і його доведеться відкривати знову."
+            "придумати новий пароль і одноразовий код: його прочитає керівник, який "
+            "відкриє вам вікно для пароля. Після цього Telegram доведеться підключити знову."
             if external
             else "Відскануйте QR на планшеті біля входу і введіть свій номер "
-            "телефону — система попросить придумати новий пароль."
+            "телефону — система попросить придумати новий пароль. Після цього "
+            "Telegram доведеться підключити знову: бот запитає табельний номер і пароль."
         )
         background_tasks.add_task(
             telegram_service.send_message,
@@ -750,6 +747,9 @@ async def reopen_first_password_window(
         return await _open_the_tablet(db, worker, current_user)
 
     open_until = open_first_password_window(worker)
+    # Before the commit: Redis down must not leave an hour standing that no code
+    # can ever use. The code goes back to this keeper once, and to nobody else.
+    one_time_code = await issue_first_password_code(worker.id)
     opened = f"Відкрив вікно першого пароля '{worker.full_name}' (№{worker.unique_code})"
     db.add(
         AdminActionLog(
@@ -775,7 +775,7 @@ async def reopen_first_password_window(
             "🔑 <b>Вікно для пароля відкрито</b>\n\n"
             f"Це зробив: {html.escape(current_user.full_name)}.\n"
             "Протягом години зайдіть на сайт, введіть свій номер телефону "
-            "і придумайте пароль.",
+            "і придумайте пароль. Одноразовий код для цього вам прочитає керівник.",
             context="TG PASSWORD",
         )
 
@@ -784,7 +784,78 @@ async def reopen_first_password_window(
         current_user.full_name,
         worker.unique_code,
     )
-    return {"open_until": open_until.isoformat(), "tablet": False}
+    return {"open_until": open_until.isoformat(), "tablet": False, "code": one_time_code}
+
+
+async def clear_telegram_binding(
+    db: AsyncSession,
+    worker_id: int,
+    current_user: Worker,
+    background_tasks: BackgroundTasks | None = None,
+) -> None:
+    """A lost phone: take the chat off the card, so the person can bind a new one («СК-32»).
+
+    The repair the rebind's «Так» needs: since 02.11.2026 a bound chat has to
+    agree before the binding moves, and a chat on a phone in a river agrees to
+    nothing. Sibling of `reset_worker_password`, with its gates: MANAGE_SYSTEM on
+    the route, rank 5 and up, the ladder, never your own. The previous chat a
+    promotion remembered goes too, or the new chat would still be waiting on it.
+    Sessions stay: the devices list ends those, and a password account is held
+    to the promotion screen by `get_current_user` from the next request on.
+    """
+    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    worker = res.scalar_one_or_none()
+    if not worker:
+        raise HTTPException(status_code=404, detail="Співробітника не знайдено")
+    if not has_supervisor_authority(current_user):
+        raise HTTPException(status_code=403, detail=TELEGRAM_CLEAR_RANK_REFUSAL)
+    # Your own: a stolen session must not be able to free the second factor.
+    if worker.id == current_user.id:
+        raise HTTPException(status_code=400, detail=TELEGRAM_CLEAR_SELF_REFUSAL)
+    assert_can_manage(current_user, worker)
+
+    remembered = await telegram_binding.previous_chat(worker.id)
+    old_chat = worker.tg_chat_id
+    if not old_chat and not remembered:
+        raise HTTPException(status_code=409, detail=NOTHING_TO_CLEAR)
+
+    worker.tg_chat_id = None
+    cleared = f"Очистив прив'язку Telegram '{worker.full_name}' (№{worker.unique_code})"
+    db.add(
+        AdminActionLog(
+            admin_name=current_user.full_name,
+            action_type="Паролі",
+            description=cleared,
+        )
+    )
+    worker_journal.record(
+        db,
+        worker_id=worker.id,
+        actor_name=current_user.full_name,
+        action_type="rights",
+        details=cleared,
+    )
+    await db.commit()
+    await telegram_binding.forget_previous_chat(worker.id)
+
+    if background_tasks is not None and old_chat:
+        background_tasks.add_task(
+            telegram_service.send_message,
+            old_chat,
+            "🔑 <b>Цей Telegram відв'язано від вашого акаунта</b>\n\n"
+            f"Це зробив: {html.escape(current_user.full_name)}.\n"
+            "Якщо ви не очікували цього — негайно повідомте керівництво.",
+            context="TG PASSWORD",
+        )
+
+    logger.info(
+        "[ПАРОЛІ] %s очистив прив'язку Telegram %s", current_user.full_name, worker.unique_code
+    )
+    await power_watch.announce(
+        db,
+        current_user,
+        f"очистив прив'язку Telegram «{worker.full_name}» (№{worker.unique_code})",
+    )
 
 
 async def _open_the_tablet(db: AsyncSession, worker: Worker, current_user: Worker) -> dict:

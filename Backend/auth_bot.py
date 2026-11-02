@@ -28,9 +28,10 @@ from core.security import permissions_for
 from core.spec_registry import ensure_specs_fresh
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
+from services import telegram_binding
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
-from services.foreman_service import confirm_session, deny_session
+from services.foreman_service import confirm_session, deny_session, undo_promotion_password
 from services.foreman_warehouse import CONFIRMED_STAMP
 from services.notification_prefs import filter_workers
 from services.role_service import workers_with_permission
@@ -181,9 +182,9 @@ async def handle_start(message):
             )
             return
 
-        # The one-tap link from the login screen. The person typed a phone
-        # number there, so the payroll number the next step would ask for is
-        # already known to the server and does not have to be known to them.
+        # The one-tap link: from the login screen for management, where the
+        # person typed a phone number and the payroll number is already known to
+        # the server, and from the cabinet for a worker («СК-32»).
         if len(args) > 1 and args[1].startswith("lnk_"):
             await _open_login_link(chat_id, args[1][4:])
             return
@@ -205,26 +206,25 @@ async def _ask_for_payroll_number(chat_id):
 
 
 async def _open_login_link(chat_id, ticket):
-    """Redeem a `?start=lnk_…` ticket minted by the web login screen.
+    """Redeem a `?start=lnk_…` ticket.
 
-    A worker is bound here and now: the ticket is only ever issued to somebody
-    who scanned the tablet QR on the plant LAN, which is the whole of a
-    worker's credential everywhere else in this system, so there is nothing
-    left for them to prove to the bot.
+    A plain worker is bound here and now, and only by a ticket minted in the
+    cabinet («СК-32», `POST /auth/profile/telegram-link`): a signed-in session on
+    a device proved today, so there is nothing left to prove to the bot. Until
+    02.11.2026 `/auth/identify` minted one from a phone number and a live code,
+    and a photo of a screen sent home was worth somebody's second factor.
 
-    Management is NOT. Their ticket saves them typing a payroll number and
-    nothing else — the password step below still happens, exactly as it would
-    after «/start 007». A manager's phone number is in every workers export,
-    and a second factor that binds itself to whoever follows a link built from
-    one is not a second factor.
+    Management is NOT bound by any ticket. Theirs saves them typing a payroll
+    number and nothing else — the password step below still happens, exactly as
+    it would after «/start 007». A manager's phone number is in every workers
+    export, and a second factor that binds itself to whoever follows a link
+    built from one is not a second factor.
 
-    A ticket that has expired, been spent, or never existed drops through to
-    the ordinary prompt. That is also what a link minted for a contact
-    belonging to nobody does — the login screen issues one either way, so that
-    a button appearing on screen never answers «that person works here».
+    A ticket that has expired, been spent or never existed drops through to the
+    ordinary prompt, and so does a login-screen ticket on a plain worker's row.
     """
-    worker_id = await resolve_telegram_ticket(ticket)
-    if worker_id is None:
+    link = await resolve_telegram_ticket(ticket)
+    if link is None:
         await _ask_for_payroll_number(chat_id)
         return
 
@@ -232,9 +232,9 @@ async def _open_login_link(chat_id, ticket):
         # A separate process from the API: it learns about new permission
         # bundles through the cache TTL, exactly as process_id_step does.
         await ensure_roles_fresh(db)
-        res = await db.execute(select(Worker).where(Worker.id == worker_id))
+        res = await db.execute(select(Worker).where(Worker.id == link.worker_id))
         worker = res.scalar_one_or_none()
-        if not worker:
+        if not worker or worker.archived_at is not None:
             await _ask_for_payroll_number(chat_id)
             return
 
@@ -258,6 +258,10 @@ async def _open_login_link(chat_id, ticket):
                 "🔑 <b>Введіть ваш пароль:</b>",
                 parse_mode="HTML",
             )
+            return
+
+        if not link.from_cabinet:
+            await _ask_for_payroll_number(chat_id)
             return
 
         user_states.pop(chat_id, None)
@@ -451,10 +455,7 @@ async def callback_login_2fa(call):
             if approve:
                 await confirm_session(confirm_token)
             else:
-                # A session of its own: a refused promotion password is taken
-                # off the row there («Х-4b»).
-                async with AsyncSessionLocal() as db:
-                    await deny_session(confirm_token, db)
+                await deny_session(confirm_token)
         except HTTPException as e:
             await bot.answer_callback_query(call.id, f"⚠️ {e.detail}", show_alert=True)
             return
@@ -485,6 +486,103 @@ async def callback_login_2fa(call):
 
     except Exception as e:
         logger.error(f"[BOT] Помилка підтвердження входу: {e}")
+        await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
+
+
+_BINDING_STALE = "Запит застарів — нічого не змінилося."
+
+
+def _pressed_by(call, chat: str) -> bool:
+    """The chat holding the message and the person pressing are both this chat.
+
+    A private chat's id is its user's id, and a callback's data is whatever the
+    client sends, so a token alone says nothing about who pressed.
+    """
+    return str(call.message.chat.id) == chat and str(call.from_user.id) == chat
+
+
+async def _stamp_the_message(call, stamp: str) -> None:
+    """Strip the keyboard and say what happened. A failed edit undoes nothing."""
+    try:
+        original_text = call.message.html_text if call.message.html_text else call.message.text
+        await bot.edit_message_text(
+            chat_id=call.message.chat.id,
+            message_id=call.message.message_id,
+            text=f"{original_text}\n\n{stamp}",
+            parse_mode="HTML",
+        )
+    except Exception as edit_e:
+        logger.warning(f"[BOT] Рішення збережено, але повідомлення не оновилось: {edit_e}")
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data.startswith(telegram_binding.REBIND_CALLBACK)
+)
+async def callback_allow_rebind(call):
+    """The bound chat said «Так»: the binding moves to the chat that asked («СК-32», F2)."""
+    try:
+        token = call.data.removeprefix(telegram_binding.REBIND_CALLBACK)
+        request = await telegram_binding.read_rebind_request(token)
+        if request is None:
+            await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+            return
+        if not _pressed_by(call, request.old_chat):
+            logger.warning(f"[BOT] Чужий дотик до кнопки прив'язки з чату {call.message.chat.id}")
+            await bot.answer_callback_query(call.id, CONFIRM_NOT_YOURS, show_alert=True)
+            return
+        if not await telegram_binding.spend_rebind_request(token):
+            await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+            return
+
+        async with AsyncSessionLocal() as db:
+            await ensure_roles_fresh(db)
+            res = await db.execute(select(Worker).where(Worker.id == request.worker_id))
+            worker = res.scalar_one_or_none()
+            # The chat that said «Так» has to be the one with the say right now:
+            # a keeper's clear or a second request may have moved things on.
+            still_bound = (
+                worker is not None
+                and worker.archived_at is None
+                and await _chat_with_the_say(worker) == request.old_chat
+            )
+            if not still_bound or worker is None:
+                await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+                return
+            await _bind_chat(db, worker, request.new_chat)
+
+        await _stamp_the_message(call, "✅ <b>ДОЗВОЛЕНО</b>")
+        await bot.answer_callback_query(call.id, "✅ Акаунт прив'язано до іншого Telegram.")
+    except Exception as e:
+        logger.error(f"[BOT] Помилка дозволу на прив'язку: {e}")
+        await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith(telegram_binding.UNDO_CALLBACK))
+async def callback_undo_promotion_password(call):
+    """«Це не я» under the notice about a password set on the promotion screen («Х-4b»)."""
+    try:
+        token = call.data.removeprefix(telegram_binding.UNDO_CALLBACK)
+        request = await telegram_binding.read_undo(token)
+        if request is None:
+            await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+            return
+        if not _pressed_by(call, request.chat):
+            logger.warning(f"[BOT] Чужий дотик до «Це не я» з чату {call.message.chat.id}")
+            await bot.answer_callback_query(call.id, CONFIRM_NOT_YOURS, show_alert=True)
+            return
+        if not await telegram_binding.spend_undo(token):
+            await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+            return
+
+        async with AsyncSessionLocal() as db:
+            undone = await undo_promotion_password(db, request.worker_id, request.chat)
+        if not undone:
+            await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+            return
+        await _stamp_the_message(call, "🚫 <b>ПАРОЛЬ ЗНЯТО</b>")
+        await bot.answer_callback_query(call.id, "🚫 Пароль знято, Telegram прив'язано назад.")
+    except Exception as e:
+        logger.error(f"[BOT] Помилка відхилення пароля: {e}")
         await bot.answer_callback_query(call.id, "⚠️ Виникла помилка.", show_alert=True)
 
 
@@ -688,28 +786,24 @@ async def process_appeal_step(message):
 
 # Brute-force protection, in two budgets.
 #
-# Every wrong secret typed in a chat is charged to THAT CHAT. It is charged to
-# the ACCOUNT as well only when the chat already belongs to it — and that
-# account budget is the very key services/foreman_service.py writes, so a
-# manager's own two typos here plus one at the web login still add up to three.
+# Every wrong secret typed in a chat is charged to THAT CHAT and, when the number
+# names an account that has a password, to THE ACCOUNT as well — the very key
+# services/foreman_service.py writes, so a manager's own two typos here plus one
+# at the web login still add up to three.
 #
-# It used to be charged to the account alone. That closed the original hole:
-# the bot counted attempts in the in-process user_states dict, which /start
-# resets, and the failure message literally told the person to press /start —
-# unlimited guesses against sequential payroll numbers, with tg_chat_id moving
-# to the guesser's chat as the prize. But it opened another one, and gave the
-# dialog a voice it should not have had: three wrong guesses at a payroll
-# number, from a chat belonging to nobody, locked that person out of their own
-# bot and their own panel for fifteen minutes — and only a number that named a
-# real account with a real password could be locked at all, so the lockout was
-# itself the answer to «is 007 management?». Charging the chat closes both:
-# pressing /start does not change a chat id, and a stranger's guesses now cost
-# the stranger.
+# The history, because this has moved twice. It was charged to the account alone,
+# after the bot counted attempts in the in-process user_states dict, which /start
+# resets: unlimited guesses, with tg_chat_id moving to the guesser's chat as the
+# prize. Then to the chat alone (04.09.2026, M2-19-2), so that a stranger's guesses
+# could not lock the owner out and the lockout could not answer «is 007
+# management?». That left a stranger three fresh guesses for every Telegram
+# account they could get (02.11.2026 scan, F2), with the second factor as the
+# prize. So both budgets now («СК-32»), and the oracle stays shut a different way:
+# a stranger's chat never reads the lockout, it hears the ordinary wrong-secret
+# answer even for the right password (process_pin_step).
 #
-# What it costs, stated plainly (04.09.2026 audit, M2-19-2): somebody who
-# rotates Telegram accounts buys three fresh guesses per account, which is a
-# phone number per three guesses at a password — and the account's owner is
-# told by name the first time it happens, which is more than they got before.
+# What it costs, stated plainly: three guesses from anywhere lock the owner's
+# password for fifteen minutes. The owner is told by name when it happens.
 _LOCKOUT_SECONDS = 900
 _MAX_PIN_FAILS = 3
 
@@ -725,18 +819,18 @@ async def _chat_is_locked(chat_id) -> bool:
 
 
 async def _account_is_locked(worker) -> bool:
-    """Whether the account's own budget is spent. Asked only of its own chat.
+    """Whether the account's own budget is spent.
 
     The web login has its own budget since M2-21 (`core/door_budget.py`, per
-    address), so this one is about the bot alone. It is deliberately never
-    consulted for a chat the account does not own: a stranger would read out of
-    it that the number they typed belongs to a real account with a real password.
+    address), so this one is about the bot alone. Only the account's own chat
+    hears it said: a stranger would read out of it that the number they typed
+    belongs to a real account with a real password.
     """
     return bool(await redis_client.get(f"lockout:{worker.id}"))
 
 
 async def _register_pin_failure(chat_id, worker) -> int:
-    """Charge a wrong secret to this chat; returns how many it has now spent.
+    """Charge a wrong secret to this chat and the account; returns what the chat has spent.
 
     `worker` is None whenever the number typed cannot lead anywhere — unknown,
     a plain worker's, or an account still waiting for its first password. Those
@@ -748,8 +842,7 @@ async def _register_pin_failure(chat_id, worker) -> int:
     if fails == 1:
         await redis_client.expire(fails_key, _LOCKOUT_SECONDS)
 
-    if worker is not None and worker.tg_chat_id == str(chat_id):
-        # The owner mistyping in the account's own chat: the shared budget.
+    if worker is not None:
         account_key = f"fails:{worker.id}"
         account_fails = await redis_client.incr(account_key)
         if account_fails == 1:
@@ -757,11 +850,11 @@ async def _register_pin_failure(chat_id, worker) -> int:
         if account_fails >= _MAX_PIN_FAILS:
             await redis_client.setex(f"lockout:{worker.id}", _LOCKOUT_SECONDS, "1")
             await redis_client.delete(account_key)
+            await _warn_the_owner(worker, chat_id)
 
     if fails >= _MAX_PIN_FAILS:
         await redis_client.setex(f"lockout:chat:{chat_id}", _LOCKOUT_SECONDS, "1")
         await redis_client.delete(fails_key)
-        await _warn_the_owner(worker, chat_id)
 
     return fails
 
@@ -770,9 +863,8 @@ async def _warn_the_owner(worker, chat_id) -> None:
     """Tell an account's own chat that somebody else has been guessing at it.
 
     The guessing happens in a stranger's chat, so this is the only warning its
-    owner would ever get. Since the account itself is no longer locked by it,
-    the message must not claim that it was — what they have to do is decide
-    whether the guessing was them.
+    owner would ever get, and it has to explain the lockout they are about to
+    meet.
     """
     if worker is None or not worker.tg_chat_id or worker.tg_chat_id == str(chat_id):
         return
@@ -780,8 +872,8 @@ async def _warn_the_owner(worker, chat_id) -> None:
         await bot.send_message(
             worker.tg_chat_id,
             "⚠️ <b>КРИТИЧНА УВАГА!</b>\n\nХтось тричі ввів невірний пароль до вашого "
-            "акаунта в боті з чужого чату.\n\nВаш власний вхід працює як звичайно — "
-            "але якщо це були не ви, негайно змініть пароль і повідомте керівництво.",
+            "акаунта в боті з чужого чату.\n\nВхід за паролем у боті заблоковано на 15 хвилин. "
+            "Якщо це були не ви, змініть пароль і повідомте керівництво.",
             parse_mode="HTML",
         )
     except Exception as e:
@@ -866,25 +958,66 @@ async def process_id_step(message):
         logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
 
 
-async def _link_and_congratulate(db, worker, chat_id):
-    """Bind this chat as the account's 2FA channel and confirm it to the user."""
-    # Moving the second factor to a different chat is exactly what an account
-    # takeover looks like, and it is silent: the old chat simply stops getting
-    # login requests. Whoever holds the account now hears about it. The PIN was
-    # already correct at this point, so this is a notification, not a gate.
-    previous_chat = worker.tg_chat_id
-    if previous_chat and previous_chat != str(chat_id):
-        try:
-            await bot.send_message(
-                previous_chat,
-                "⚠️ <b>УВАГА!</b>\n\nВаш акаунт щойно прив'язали до ІНШОГО Telegram-чату.\n"
-                "Тепер підтвердження входу приходитимуть туди.\n\n"
-                "Якщо це були не ви — негайно повідомте керівництво та змініть PIN-код.",
-                parse_mode="HTML",
-            )
-        except Exception as e:
-            logger.warning(f"[BOT] Не вдалося попередити попередній чат {previous_chat}: {e}")
+async def _chat_with_the_say(worker) -> str | None:
+    """Whose agreement a move of this binding needs: the bound chat, or the one a
+    promotion cleared and that keeps its say for a while («СК-32», `telegram_binding`)."""
+    return worker.tg_chat_id or await telegram_binding.previous_chat(worker.id)
 
+
+async def _link_and_congratulate(db, worker, chat_id):
+    """Bind this chat as the account's 2FA channel, or ask the chat that holds it.
+
+    A password or a cabinet link never moves a binding by itself («СК-32», F2):
+    moving the second factor to a different chat is exactly what an account
+    takeover looks like. The bound chat gets a single-use «Так», and the chat
+    asking waits. A lost phone is the dossier's clear.
+    """
+    holder = await _chat_with_the_say(worker)
+    if holder and holder != str(chat_id):
+        await _ask_the_bound_chat(worker, holder, chat_id)
+        return
+    await _bind_chat(db, worker, chat_id)
+
+
+async def _ask_the_bound_chat(worker, old_chat: str, new_chat) -> None:
+    """The question to the chat that holds the binding, and the answer to the one asking."""
+    token = await telegram_binding.open_rebind_request(worker.id, str(new_chat), old_chat)
+    markup = InlineKeyboardMarkup()
+    markup.add(
+        InlineKeyboardButton(text="Так", callback_data=f"{telegram_binding.REBIND_CALLBACK}{token}")
+    )
+    try:
+        await bot.send_message(
+            old_chat,
+            f"⚠️ <b>{telegram_binding.REBIND_QUESTION}</b>\n\n"
+            "Запит діє 10 хвилин. Якщо це не ви — нічого не натискайте, змініть пароль "
+            "і повідомте керівництво.",
+            reply_markup=markup,
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        logger.warning(f"[BOT] Не вдалося запитати чат {old_chat}: {e}")
+        await telegram_binding.spend_rebind_request(token)
+        await bot.send_message(
+            new_chat,
+            "⚠️ <b>Прив'язка не змінилась.</b>\n\n"
+            "Цей акаунт уже прив'язаний до іншого Telegram, і той чат не відповідає.\n"
+            f"{telegram_binding.ASK_A_KEEPER}",
+            parse_mode="HTML",
+        )
+        return
+    await bot.send_message(
+        new_chat,
+        "⏳ <b>Цей акаунт уже прив'язаний до іншого Telegram.</b>\n\n"
+        "Туди надіслано запит: прив'язка зміниться, лише коли в тому чаті натиснуть «Так» "
+        "(10 хвилин).\n"
+        f"{telegram_binding.ASK_A_KEEPER}",
+        parse_mode="HTML",
+    )
+
+
+async def _bind_chat(db, worker, chat_id) -> None:
+    """Write the binding and confirm it to the chat."""
     # One chat backs exactly one account: every handler that resolves the
     # sender does it by tg_chat_id with scalar_one_or_none, so leaving the
     # same chat on a second row would crash them all. A re-link moves the
@@ -896,6 +1029,7 @@ async def _link_and_congratulate(db, worker, chat_id):
     )
     worker.tg_chat_id = str(chat_id)
     await db.commit()
+    await telegram_binding.forget_previous_chat(worker.id)
 
     # Both caches through their TTL helpers, because this is a separate
     # process from the API and never sees its writes: a post added this
@@ -979,15 +1113,19 @@ async def process_pin_step(message):
                     )
                     worker = res_w.scalar_one_or_none()
 
-                # The account's own budget, asked only in the account's own
+                # The account's own budget, said aloud only in the account's own
                 # chat — see _account_is_locked for why never in anyone else's.
                 own_chat = worker is not None and worker.tg_chat_id == str(chat_id)
-                if own_chat and await _account_is_locked(worker):
+                locked = worker is not None and await _account_is_locked(worker)
+                if own_chat and locked:
                     await bot.send_message(chat_id, _TOO_MANY_TRIES, parse_mode="HTML")
                     user_states.pop(chat_id, None)
                     return
 
-                if worker is None:
+                # In anybody else's chat a locked account takes no guess at all,
+                # the right password included, and the answer is the ordinary
+                # wrong-secret one: fresh chats buy no fresh guesses («СК-32»).
+                if worker is None or locked:
                     # Nothing to check against — and «nothing to check against»
                     # has to cost what a check costs. bcrypt is a quarter of a
                     # second, so identical wording arriving instantly is the
@@ -1003,6 +1141,8 @@ async def process_pin_step(message):
                     await _refuse_the_secret(chat_id, None)
                     return
 
+                # `locked` above already sent every locked account away.
+                #
                 # The check shared with the backend (core/passwords.py): bcrypt, and a
                 # legacy pin_code value exactly once, with an immediate
                 # rehash. This used to hold its own copy of the comparison

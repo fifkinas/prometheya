@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Clock, KeyRound, RotateCcw, ShieldAlert, UserCog } from 'lucide-react';
+import { Clock, KeyRound, RotateCcw, ShieldAlert, Unlink, UserCog } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { adminApi, type WorkerRights } from '@/api/admin.api';
@@ -218,6 +218,12 @@ interface DossierRightsProps {
     canOpenTablet: boolean;
     onReopenFirstPassword: () => void;
     isReopeningFirstPassword: boolean;
+    /** The six digits the last «Відкрити вікно» gave, to read out («СК-32»). */
+    firstPasswordCode?: string | null;
+    /** `manage_system` and rank 5 and up, as on the server; drawn only with a chat bound. */
+    canClearTelegram?: boolean;
+    onClearTelegram?: () => void;
+    isClearingTelegram?: boolean;
     /**
      * The card's two switches, drawn in the first group («Ч-2»). Null for a
      * reader the card does not offer them to — the same `manage_system` line
@@ -308,6 +314,10 @@ export default function DossierRights({
     canOpenTablet,
     onReopenFirstPassword,
     isReopeningFirstPassword,
+    firstPasswordCode = null,
+    canClearTelegram = false,
+    onClearTelegram,
+    isClearingTelegram = false,
     flags = null,
 }: DossierRightsProps) {
     const toast = useToast();
@@ -677,16 +687,16 @@ export default function DossierRights({
                             {/* «Х-4b» (09.10.2026): the hour is a partner's door
                                 alone, and a plant account with no password gets in
                                 at the tablet by one of two keys. A bound chat opens
-                                it by itself — the bot confirms the password typed
-                                there — and without a chat a keeper opens it for
+                                it by itself, and the password typed there clears
+                                that chat («СК-32»); without a chat a keeper opens it for
                                 fifteen minutes with the person in front of them —
                                 rank 5 and up since «Х-4c» (10.10.2026). */}
                             {rights.has_password === false &&
                                 rights.is_external !== true &&
                                 (rights.has_telegram === true ? (
                                     <p className="text-xs text-ink-muted">
-                                        Планшет для нього відчинений: Telegram прив'язано, вхід
-                                        підтвердить бот.
+                                        Планшет для нього відчинений: Telegram прив'язано. Після
+                                        пароля людина підключить бота заново.
                                     </p>
                                 ) : canOpenTablet ? (
                                     <div>
@@ -730,14 +740,25 @@ export default function DossierRights({
                                             <Clock size={16} aria-hidden="true" />
                                             Відкрити вікно для пароля
                                         </Button>
+                                        {firstPasswordCode && (
+                                            <p role="status" className="mt-2 text-sm text-ink">
+                                                Код для людини:{' '}
+                                                <span className="font-semibold tabular-nums">
+                                                    {firstPasswordCode.slice(0, 3)}{' '}
+                                                    {firstPasswordCode.slice(3)}
+                                                </span>
+                                                . Прочитайте його людині: він показаний один раз.
+                                            </p>
+                                        )}
                                         <p className="mt-2 text-xs text-ink-muted">
                                             {windowRunning && openUntil
-                                                ? `Вікно відкрите до ${untilLabel(openUntil)} — людина має ` +
-                                                  'увійти на сайті за своїм номером телефону і придумати ' +
-                                                  'пароль. Кнопка відлічує годину заново.'
-                                                : 'Людина ще не придумала свій пароль, а година на це минула. ' +
-                                                  'Відкрийте нову — увійти треба на сайті за своїм номером ' +
-                                                  'телефону.'}
+                                                ? `Вікно відкрите до ${untilLabel(openUntil)}. Людина ` +
+                                                  'входить на сайті за своїм номером телефону, вводить ' +
+                                                  'код від вас і придумує пароль. Без коду пароль не ' +
+                                                  'збережеться: кнопка дає новий код і відлічує годину заново.'
+                                                : 'Людина ще не придумала свій пароль. Кнопка відкриває ' +
+                                                  'годину й показує одноразовий код: прочитайте його людині, ' +
+                                                  'і вона введе його на сайті разом зі своїм номером телефону.'}
                                         </p>
                                     </div>
                                 )}
@@ -775,6 +796,28 @@ export default function DossierRights({
                                     </p>
                                 </div>
                             )}
+                        </div>
+                    )}
+
+                    {/* Outside the block above: a plain worker has a chat too,
+                        and no password tools to stand next to. */}
+                    {!isSelf && canClearTelegram && rights.has_telegram === true && (
+                        <div className="mt-4 border-t border-line pt-3">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="danger"
+                                isLoading={isClearingTelegram}
+                                onClick={onClearTelegram}
+                            >
+                                <Unlink size={16} aria-hidden="true" />
+                                Очистити прив'язку Telegram
+                            </Button>
+                            <p className="mt-2 text-xs text-ink-muted">
+                                Якщо телефон загублено. Людина підключить новий Telegram сама:
+                                керівництво у боті за табельним номером і паролем, працівник у «Мій
+                                профіль».
+                            </p>
                         </div>
                     )}
                 </>

@@ -164,12 +164,12 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
     ),
     NotificationKind(
         code="account_relinked",
-        label_uk="Акаунт прив'язано до іншого чату",
+        label_uk="Акаунт прив'язують до іншого чату",
         importance=IMPORTANT,
         offered_to=None,
         mutable=False,
-        sent_by="auth_bot._link_and_congratulate",
-        audience_note="the chat that has just STOPPED being the second factor",
+        sent_by="auth_bot._ask_the_bound_chat",
+        audience_note="the bound chat, asked to let the second factor move («СК-32»)",
     ),
     # «M2-20f» (03.10.2026): new power anywhere in the plant — rank 4 and up, a
     # key only the top holds, a kiosk password, a view-as session, somebody

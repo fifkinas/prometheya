@@ -4,13 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { KeyRound, Send } from 'lucide-react';
 
 import { authApi } from '@/api/authService';
-import {
-    ApiError,
-    expectSessionDeath,
-    setPromotionPendingHandler,
-    type PromotionPending,
-} from '@/api/client';
-import { foremanApi } from '@/api/foreman.api';
+import { setPromotionPendingHandler, type PromotionPending } from '@/api/client';
 import { Button, Input } from '@/components/ui';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import {
@@ -24,24 +18,7 @@ import { isUnattendedRoute } from './unattendedRoutes';
 /** How often the screen asks whether the bot has written the chat id. */
 export const TELEGRAM_POLL_MS = 5000;
 
-/** How often it asks whether the button in the chat was pressed — the password door's rhythm. */
-export const CONFIRM_POLL_MS = 2000;
-
-const CONFIRM_EXPIRED =
-    'Час на підтвердження минув. Пароль збережено — увійдіть з ним, і бот попросить підтвердити вхід ще раз.';
-/**
- * «Х-4b» (09.10.2026): «Це не я» under a password chosen here takes that
- * password off — whoever stood at the tablet may not have been the owner — so
- * the way back is the tablet again, where the owner's chat opens the door.
- */
-export const CONFIRM_DENIED =
-    'Вхід відхилено в Telegram — пароль знято, придумайте його заново біля планшета.';
-
-type Stage =
-    | { kind: 'password' }
-    | { kind: 'telegram' }
-    | { kind: 'confirm'; pollToken: string }
-    | { kind: 'ended'; sentence: string; action: string };
+type Stage = { kind: 'password' } | { kind: 'telegram' };
 
 const BOT_LINK_CLASS =
     'inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]';
@@ -59,10 +36,10 @@ const BOT_LINK_CLASS =
  * of the new post's rights, so there is nothing behind the screen to return
  * to: the way out is «Вийти».
  *
- * With a chat already bound (a reset, or somebody who linked the bot as a
- * worker) the password ends every cookie, this one included, and the chat's
- * «Підтвердити вхід» button mints the next one; the screen polls for it the
- * way the password door does.
+ * A chat already bound (a reset, or somebody who linked the bot as a worker) is
+ * cleared by the password itself («СК-32», F4): a binding made under the worker
+ * credential is no second factor for this one. So every path has the same second
+ * step, and that chat hears about the password with a «Це не я» that takes it off.
  */
 export function PromotionGate() {
     const navigate = useNavigate();
@@ -93,10 +70,7 @@ export function PromotionGate() {
     const handlePending = useCallback(
         (answer: PromotionPending) => {
             if (isUnattendedRoute(pathRef.current)) return;
-            // Once the confirmation is under way the cookie is gone, and an
-            // answer still in flight from before must not rewind the screen.
             const kind = stageRef.current.kind;
-            if (kind === 'confirm' || kind === 'ended') return;
             setPending((prev) =>
                 prev?.step === answer.step &&
                 prev.post === answer.post &&
@@ -113,12 +87,10 @@ export function PromotionGate() {
         setPromotionPendingHandler(handlePending);
         return () => {
             setPromotionPendingHandler(null);
-            expectSessionDeath(false);
         };
     }, [handlePending]);
 
     const close = useCallback(() => {
-        expectSessionDeath(false);
         setPending(null);
         setNext('');
         setRepeat('');
@@ -178,45 +150,6 @@ export function PromotionGate() {
         };
     }, [stage.kind, finish]);
 
-    // The chat's button, when a chat was already bound.
-    const pollToken = stage.kind === 'confirm' ? stage.pollToken : null;
-    useEffect(() => {
-        if (!pollToken) return;
-        let stopped = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const tick = async () => {
-            try {
-                const answer = await foremanApi.getAuthStatus(pollToken);
-                if (stopped) return;
-                if (answer.status === 'approved') {
-                    finish();
-                    return;
-                }
-                if (answer.status === 'denied') {
-                    go({ kind: 'ended', sentence: CONFIRM_DENIED, action: 'Повернутися до входу' });
-                    return;
-                }
-            } catch (err) {
-                if (stopped) return;
-                if (err instanceof ApiError && err.status === 404) {
-                    go({
-                        kind: 'ended',
-                        sentence: CONFIRM_EXPIRED,
-                        action: 'Увійти з новим паролем',
-                    });
-                    return;
-                }
-                // Anything else is a blink: keep waiting.
-            }
-            timer = setTimeout(() => void tick(), CONFIRM_POLL_MS);
-        };
-        timer = setTimeout(() => void tick(), CONFIRM_POLL_MS);
-        return () => {
-            stopped = true;
-            clearTimeout(timer);
-        };
-    }, [pollToken, finish, go]);
-
     if (!pending) return null;
 
     const submit = async () => {
@@ -231,10 +164,7 @@ export function PromotionGate() {
             const answer = await authApi.setPromotionPassword(next);
             setNext('');
             setRepeat('');
-            if (answer.step === 'confirm' && answer.poll_token) {
-                expectSessionDeath(true);
-                go({ kind: 'confirm', pollToken: answer.poll_token });
-            } else if (answer.step === 'telegram') {
+            if (answer.step === 'telegram') {
                 go({ kind: 'telegram' });
             } else if (answer.step === null) {
                 finish();
@@ -255,13 +185,7 @@ export function PromotionGate() {
           : 'Вас підвищено';
 
     const stepLine =
-        stage.kind === 'password'
-            ? 'Крок 1 з 2 — пароль'
-            : stage.kind === 'telegram'
-              ? 'Крок 2 з 2 — Telegram-бот'
-              : stage.kind === 'confirm'
-                ? 'Крок 2 з 2 — підтвердження в Telegram'
-                : null;
+        stage.kind === 'password' ? 'Крок 1 з 2 — пароль' : 'Крок 2 з 2 — Telegram-бот';
 
     return (
         <div
@@ -279,11 +203,9 @@ export function PromotionGate() {
                     )}
                     <span id="promotion-gate-title">{heading}</span>
                 </span>
-                {stepLine && (
-                    <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                        {stepLine}
-                    </p>
-                )}
+                <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                    {stepLine}
+                </p>
 
                 {stage.kind === 'password' && (
                     <form
@@ -295,7 +217,7 @@ export function PromotionGate() {
                     >
                         <p className="text-sm leading-relaxed text-ink-muted">
                             {pending.reset
-                                ? 'Придумайте новий пароль. Після нього бот попросить підтвердити вхід — і панель відкриється.'
+                                ? 'Придумайте новий пароль. Після нього підключіть Telegram-бота: він запитає табельний номер і новий пароль — і панель відкриється.'
                                 : 'Нова посада входить за паролем і Telegram-ботом. Придумайте пароль — права посади відкриються, щойно обидва кроки буде зроблено.'}
                         </p>
                         <Input
@@ -348,41 +270,9 @@ export function PromotionGate() {
                     </>
                 )}
 
-                {stage.kind === 'confirm' && (
-                    <>
-                        <p className="text-sm leading-relaxed text-ink-muted">
-                            Пароль збережено. Бот надіслав у ваш чат кнопку «Підтвердити вхід» —
-                            натисніть її, і відкриється панель нової посади.
-                        </p>
-                        <a
-                            href={TELEGRAM_BOT_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={BOT_LINK_CLASS}
-                        >
-                            <Send size={16} aria-hidden="true" />
-                            Відкрити Telegram
-                        </a>
-                        <p role="status" className="text-sm text-ink-muted">
-                            Чекаємо на підтвердження в Telegram.
-                        </p>
-                    </>
-                )}
-
-                {stage.kind === 'ended' && (
-                    <>
-                        <p role="alert" className="text-sm leading-relaxed text-ink">
-                            {stage.sentence}
-                        </p>
-                        <Button onClick={signInAgain}>{stage.action}</Button>
-                    </>
-                )}
-
-                {stage.kind !== 'ended' && (
-                    <Button variant="ghost" onClick={() => void leave()}>
-                        Вийти
-                    </Button>
-                )}
+                <Button variant="ghost" onClick={() => void leave()}>
+                    Вийти
+                </Button>
             </div>
         </div>
     );

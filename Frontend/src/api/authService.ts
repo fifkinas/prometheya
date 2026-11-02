@@ -104,17 +104,15 @@ export const PromotionStateSchema = z.object({
 export type PromotionState = z.infer<typeof PromotionStateSchema>;
 
 /**
- * The answer to the promotion password. `confirm` is not a state of the
- * person but of this answer: a chat was already bound, every cookie ended,
- * and the screen polls `poll_token` until the button in the chat is pressed.
+ * The answer to the promotion password. The session stays, and a chat that was
+ * bound is cleared by the same write («СК-32»), so what is left is the bot.
  */
 export const PromotionPasswordSchema = z.object({
     status: z.string(),
     ended: z.number().optional(),
-    step: z.enum(['password', 'telegram', 'confirm']).nullable(),
+    step: z.enum(['password', 'telegram']).nullable(),
     post: z.string(),
     reset: z.boolean(),
-    poll_token: z.string().optional(),
 });
 export type PromotionPasswordAnswer = z.infer<typeof PromotionPasswordSchema>;
 
@@ -131,7 +129,11 @@ export const IdentifySchema = z.object({
     outcome: z.enum(['management', 'promoted', 'telegram']),
     /** Stands in for a payroll number on /foreman/request-auth. */
     login_ticket: z.string().nullable(),
-    /** Payload for a `?start=lnk_…` deep link, when the server issues one. */
+    /**
+     * Payload for a `?start=lnk_…` deep link. Only a management contact gets
+     * one here, and it saves typing a payroll number; a worker's binding link
+     * comes from the cabinet («СК-32», `getTelegramLink`).
+     */
     telegram_ticket: z.string().nullable(),
     /** «Вас підвищено до …» — only ever set for a management contact. */
     role_label: z.string().nullable(),
@@ -177,10 +179,15 @@ export const ProfileSchema = z.object({
      * without the field, hides the card rather than failing validation.
      */
     password_login: z.boolean().optional(),
+    /** Whether a Telegram chat is bound. The fact, never the chat id. */
+    telegram_bound: z.boolean().optional(),
     /** Only on the answer to a save — whether anything actually moved. */
     changed: z.boolean().optional(),
 });
 export type MyProfile = z.infer<typeof ProfileSchema>;
+
+export const TelegramLinkSchema = z.object({ status: z.string(), ticket: z.string() });
+export type TelegramLink = z.infer<typeof TelegramLinkSchema>;
 
 /**
  * One signed-in device.
@@ -650,7 +657,7 @@ export const authApi = {
      * password. So the screen sends them to the bot the ordinary way, with
      * their payroll number — a thing the account's owner knows.
      */
-    setFirstPassword: (payload: { ticket: string; password: string }) =>
+    setFirstPassword: (payload: { ticket: string; password: string; code: string }) =>
         api.post<{ status: string }>('/api/v1/auth/set-first-password', payload),
 
     // No `register` here on purpose: a phone cannot create an account. New
@@ -692,6 +699,15 @@ export const authApi = {
             new_password: newPassword,
         });
         return validate(PromotionPasswordSchema, data, 'auth/profile/promotion/password');
+    },
+
+    /**
+     * The worker's bot link («СК-32»): a session proved today asks for it in
+     * the cabinet, and redeeming it binds the chat that followed it.
+     */
+    getTelegramLink: async (): Promise<TelegramLink> => {
+        const data = await api.post<unknown>('/api/v1/auth/profile/telegram-link', {});
+        return validate(TelegramLinkSchema, data, 'auth/profile/telegram-link');
     },
 
     /** The caller's own card: name, payroll number, post, phone, email. */

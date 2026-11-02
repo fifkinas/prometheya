@@ -73,6 +73,17 @@ async def fresh_redis_connections():
     await redis_client.connection_pool.disconnect()
 
 
+@pytest.fixture(autouse=True)
+def the_keepers_code_is_right(monkeypatch):
+    """This file is about everything else the route guards; the code («СК-32») is
+    `test_telegram_binding.py`'s."""
+
+    async def right(worker_id, given):
+        return True
+
+    monkeypatch.setattr("services.auth_service.spend_first_password_code", right)
+
+
 @pytest_asyncio.fixture
 async def promote(db, make_worker):
     """A partner promoted a moment ago: the external bundle, no credential, the hour open."""

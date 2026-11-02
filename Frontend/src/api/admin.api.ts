@@ -771,12 +771,18 @@ export const adminApi = {
      *
      * On a plant account it opens the tablet by the entrance for fifteen
      * minutes instead («Х-4b», 09.10.2026), and `tablet` says which it was.
+     * `code` comes down with a partner's hour only, once («СК-32»): the keeper
+     * reads it to the person and the password form asks for it.
      */
     reopenFirstPassword: (workerId: number) =>
-        api.post<{ status: string; data: { open_until: string; tablet?: boolean } }>(
-            `/api/v1/admin/worker/${workerId}/reopen-first-password`,
-            {},
-        ),
+        api.post<{
+            status: string;
+            data: { open_until: string; tablet?: boolean; code?: string };
+        }>(`/api/v1/admin/worker/${workerId}/reopen-first-password`, {}),
+
+    /** The lost phone («СК-32»): the person binds a new chat themselves. */
+    clearTelegram: (workerId: number) =>
+        api.post<{ status: string }>(`/api/v1/admin/worker/${workerId}/clear-telegram`, {}),
 
     /**
      * Everyone in the archive, newest first. Their numbers are still reserved,

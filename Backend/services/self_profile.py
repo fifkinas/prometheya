@@ -73,6 +73,8 @@ def own_profile(worker: Worker) -> dict[str, object]:
         # too, and a client deciding for itself would offer a form the route
         # refuses. It is the route's own gate, said once.
         "password_login": worker.system_role in password_2fa_roles(),
+        # «Підключити Telegram» reads this («СК-32»). A yes or a no, never the chat id.
+        "telegram_bound": bool(worker.tg_chat_id),
     }
 
 

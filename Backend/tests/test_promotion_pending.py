@@ -15,7 +15,6 @@ is the plant's own tablet — which since «Х-4b» (09.10.2026) opens only behi
 a bound chat or a keeper's fifteen minutes, once per scanned code.
 """
 
-import json
 import uuid
 from datetime import timedelta
 
@@ -256,69 +255,6 @@ async def test_the_telegram_step_lasts_until_the_bot_writes_the_chat(
 # ---------------------------------------------------------------------------
 
 
-async def test_a_bound_chat_confirms_the_new_session(
-    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
-):
-    asked: list[str] = []
-
-    async def deliver(chat_id, confirm_token):
-        asked.append(str(chat_id))
-        return True
-
-    monkeypatch.setattr(foreman_service, "send_tg_confirmation", deliver)
-    welder = await make_worker("worker", tg_chat_id="1000099")
-    phone = await device_cookie(welder)
-    await _promote(client, auth_cookie, make_worker, welder)
-
-    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
-
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["step"] == "confirm"
-    poll = body["poll_token"]
-    assert asked == ["1000099"]
-    assert (await _reload(db, welder.id)).token_version == 1
-    # Every cookie the person held dies, the one that set the password included.
-    assert (await client.get(PROMOTION, headers=phone)).status_code == 401
-    assert 'worker_code=""' in resp.headers.get(
-        "set-cookie", ""
-    ) or "Max-Age=0" in resp.headers.get("set-cookie", "")
-
-    # The button in the chat, pressed.
-    await redis_client.set(
-        f"auth_session:{poll}", json.dumps({"foreman_id": welder.id, "status": "approved"})
-    )
-    approved = await client.post(f"/api/v1/foreman/auth-status/{poll}")
-
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["status"] == "approved"
-    assert (await client.get("/api/v1/auth/profile", headers=_cookie(approved))).status_code == 200
-
-
-async def test_a_message_telegram_refuses_saves_nothing(
-    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
-):
-    async def refuse(chat_id, confirm_token):
-        return False
-
-    monkeypatch.setattr(foreman_service, "send_tg_confirmation", refuse)
-    welder = await make_worker("worker", tg_chat_id="1000098")
-    welder_id = welder.id
-    phone = await device_cookie(welder)
-    await _promote(client, auth_cookie, make_worker, welder)
-
-    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
-
-    assert resp.status_code == 502, resp.text
-    # What the production `get_db` does on the way out of a raised route; the
-    # test's shared session has no such exit.
-    await db.rollback()
-    row = await _reload(db, welder_id)
-    assert row.password_hash is None
-    assert row.token_version == 0
-    assert (await client.get(PROMOTION, headers=phone)).status_code == 200
-
-
 # ---------------------------------------------------------------------------
 # No cookie: the plant's tablet, behind a bound chat or a keeper («Х-4b»)
 # ---------------------------------------------------------------------------
@@ -428,7 +364,7 @@ async def test_the_tablet_is_a_workers_door_for_a_promoted_person_with_no_chat(
     assert seen.status_code == 200, seen.text
     assert seen.json()["outcome"] == "telegram"
     assert seen.json()["login_ticket"] is None
-    assert seen.json()["telegram_ticket"] is not None
+    assert seen.json()["telegram_ticket"] is None
 
     login = await _login(client, phone, session_id)
 
@@ -609,60 +545,6 @@ async def test_without_a_session_the_login_names_the_tablet_or_the_keeper(
     with pytest.raises(HTTPException) as refused:
         await process_login(reset, db)
     assert refused.value.detail == RESET_NEEDS_A_KEEPER
-
-
-async def test_this_is_not_me_takes_the_tablet_password_off(
-    client, db, make_worker, auth_cookie, device_cookie, monkeypatch
-):
-    # «Х-4b»: whoever typed the password at the tablet may not have been the
-    # owner, and the owner's own button is the repair.
-    sent: list[tuple[str, str]] = []
-
-    async def record(chat_id, text, **kwargs):
-        sent.append((str(chat_id), text))
-        return True
-
-    tokens: list[str] = []
-
-    async def deliver(chat_id, confirm_token):
-        tokens.append(confirm_token)
-        return True
-
-    monkeypatch.setattr(foreman_service, "send_tg_confirmation", deliver)
-    welder = await make_worker("worker", tg_chat_id=_chat())
-    phone = await device_cookie(welder)
-    keeper = await make_worker("super_admin", tg_chat_id=_chat())
-    await _promote(client, auth_cookie, make_worker, welder)
-    resp = await client.post(PROMOTION_PASSWORD, json={"new_password": NEW_PASSWORD}, headers=phone)
-    assert resp.status_code == 200, resp.text
-    poll = resp.json()["poll_token"]
-    monkeypatch.setattr(telegram_service, "send_message", record)
-
-    denied = await client.post(f"/api/v1/foreman/deny-auth/{tokens[0]}")
-
-    assert denied.status_code == 200, denied.text
-    row = await _reload(db, welder.id)
-    assert row.password_hash is None
-    assert row.pin_code is None
-    assert row.password_reset_required is True
-    status = await client.post(f"/api/v1/foreman/auth-status/{poll}")
-    assert status.json()["status"] == "denied"
-    journal = (
-        (
-            await db.execute(
-                select(AdminActionLog.description).where(
-                    AdminActionLog.admin_name == welder.full_name,
-                    AdminActionLog.description
-                    == "Відхилив у Telegram пароль, придуманий на планшеті",
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert len(journal) == 1
-    to_keeper = [text for chat, text in sent if chat == keeper.tg_chat_id]
-    assert any("Пароль відхилено" in text for text in to_keeper)
 
 
 async def test_an_ordinary_denial_leaves_the_password_alone(client, db, make_worker, monkeypatch):

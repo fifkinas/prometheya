@@ -1,9 +1,10 @@
+import hashlib
 import html
 import logging
 import re
 import secrets
-from datetime import datetime
-from typing import Literal
+from datetime import datetime, timedelta
+from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 from fastapi import BackgroundTasks, HTTPException
@@ -14,7 +15,7 @@ from sqlalchemy.future import select
 from core import door_budget
 from core.passwords import hash_secret, password_too_short
 from core.permissions import Permission
-from core.redis_client import redis_client
+from core.redis_client import redis_client, redis_get_str
 from core.role_registry import is_external_role, password_2fa_roles, role_label
 from core.security import payroll_number
 from core.timeutils import as_aware, now_kyiv
@@ -32,6 +33,28 @@ logger = logging.getLogger("prometheya.auth_service")
 # the same in every process: the backend runs several workers, so a Python-level
 # lock would achieve nothing.
 _WORKER_CODE_LOCK_KEY = 0x70726F6D  # "prom"
+
+# The partner's hour to set a first password from anywhere («Х-4»). Stamped when
+# the director acts, not when the person reaches a computer — which is the honest
+# reading of «an hour», and also the thing to watch: if
+# «Відкрив вікно першого пароля» starts outnumbering «Змінено роль» in the
+# journal, this constant is wrong and the people are not.
+FIRST_PASSWORD_WINDOW = timedelta(minutes=60)
+
+# What a `lnk_` ticket holds when it was minted in the cabinet («СК-32»).
+_CABINET_TICKET_MARK = "cabinet:"
+
+# The keeper's one-time code on the partner's window («СК-32», F4).
+FIRST_WINDOW_CODE_PREFIX = "first_pw_code:"
+FIRST_WINDOW_CODE_FAILS_PREFIX = "first_pw_code_fails:"
+FIRST_WINDOW_CODE_MAX_FAILS = 5
+# One sentence for a missing, a mistyped and a dead code: which of them it was
+# is worth something to a stranger holding the phone number and nothing to the
+# person, who does the same thing about all three.
+FIRST_WINDOW_CODE_REFUSAL = (
+    "Потрібен правильний одноразовий код. Його читає керівник, коли відкриває вам вікно "
+    "для пароля. Перевірте цифри або попросіть відкрити вікно ще раз."
+)
 
 
 # One door instead of three.
@@ -281,7 +304,12 @@ async def spend_login_ticket(ticket: str) -> str | None:
 
 
 async def set_first_password(
-    ticket: str, password: str, db: AsyncSession, background_tasks: BackgroundTasks | None = None
+    ticket: str,
+    password: str,
+    db: AsyncSession,
+    background_tasks: BackgroundTasks | None = None,
+    *,
+    one_time_code: str = "",
 ) -> Worker:
     """The person themselves chooses the first password of their management life.
 
@@ -301,6 +329,10 @@ async def set_first_password(
       to a real management account, lives ten minutes, never leaves Redis, and
       is spent here rather than merely read — `spend_login_ticket` says why
       this route differs from `/foreman/request-auth` on that;
+    - the keeper's one-time code («СК-32», `issue_first_password_code`), minted
+      when a keeper opens the window and read out by them, so a phone number
+      alone sets nothing. The one refusal that leaves the ticket standing: a
+      mistyped code is the ordinary case, and the code has its own budget;
     - the hour. `first_password_open_until` is stamped by the four events that
       leave an account passwordless, and outside it this route refuses. Until
       04.09.2026 there was no clock at all: the state below was the whole test,
@@ -316,18 +348,16 @@ async def set_first_password(
     - the journal and a message to everyone holding MANAGE_SYSTEM, because this
       is the one credential in the system nobody in management authorised.
 
-    What remains is the price of the owner's decision and is now bounded: for
-    one hour after a promotion or a reset, somebody who knows the phone number
-    can set the password before its owner does. Behind it stand the Telegram
-    factor and the message that goes to every MANAGE_SYSTEM holder as it
-    happens, and the person themselves is told the hour is running.
+    The chat goes too («СК-32», F4): whatever was bound before this password
+    was bound under another credential and is no second factor for this one. The
+    person binds again at the bot's door, payroll number + the new password.
     """
     # Before the ticket is spent: a password one character short must cost
     # the person a retype, not a second trip through «Увійти».
     if too_short := password_too_short(password):
         raise HTTPException(status_code=400, detail=too_short)
 
-    code = await spend_login_ticket(ticket)
+    code = await resolve_login_ticket(ticket)
     if not code:
         raise HTTPException(
             status_code=403, detail="Термін дії посилання минув — введіть номер ще раз"
@@ -347,6 +377,7 @@ async def set_first_password(
         or worker.password_hash
         or worker.pin_code
     ):
+        await spend_login_ticket(ticket)
         raise HTTPException(
             status_code=409,
             detail="Цей обліковий запис уже має пароль. Увійдіть із ним або зверніться до керівництва.",
@@ -360,6 +391,7 @@ async def set_first_password(
     # reset — with the keeper's stamp after it, that ticket set the password
     # from anywhere. Refused by the bundle, so no ticket can reach the row.
     if not is_external_role(worker.system_role):
+        await spend_login_ticket(ticket)
         raise HTTPException(status_code=403, detail=promoted_refusal(worker))
 
     # Its own sentence, and NOT a fifth state folded into the block above — the
@@ -370,11 +402,25 @@ async def set_first_password(
     # person reading this can go and ask for that in a minute.
     until = worker.first_password_open_until
     if until is None or as_aware(until) <= now_kyiv():
+        await spend_login_ticket(ticket)
         raise HTTPException(
             status_code=403,
             detail="Час на встановлення пароля минув. Попросіть керівництво "
             "відкрити його знову — і одразу введіть свій номер телефону.",
         )
+
+    # The ticket survives this one refusal and no other: a mistyped code costs a
+    # retype, and five of them kill the code, not the person's trip so far.
+    if not await spend_first_password_code(worker.id, one_time_code):
+        raise HTTPException(status_code=403, detail=FIRST_WINDOW_CODE_REFUSAL)
+    if not await spend_login_ticket(ticket):
+        raise HTTPException(
+            status_code=403, detail="Термін дії посилання минув — введіть номер ще раз"
+        )
+
+    # Bound under another credential, so no second factor for this one («СК-32»).
+    previous_chat = worker.tg_chat_id
+    worker.tg_chat_id = None
 
     worker.password_hash = hash_secret(password)
     # Belt and braces: the branch above already refused a row holding either,
@@ -410,6 +456,16 @@ async def set_first_password(
         logger.warning("[ПАРОЛІ] Не вдалося зняти блокування %s: %s", worker.unique_code, e)
 
     if background_tasks is not None:
+        if previous_chat:
+            background_tasks.add_task(
+                telegram_service.send_message,
+                previous_chat,
+                "🔑 <b>Встановлено новий пароль</b>\n\n"
+                "Цей Telegram відв'язано. Щоб підключити його знову, натисніть /start "
+                "і введіть табельний номер і новий пароль.\n\n"
+                "Якщо це не ви — негайно повідомте керівництво.",
+                context="TG PASSWORD",
+            )
         await tell_the_keepers_of_a_password(
             db,
             worker,
@@ -451,25 +507,35 @@ async def tell_the_keepers_of_a_password(
             )
 
 
-async def issue_telegram_ticket(worker: Worker) -> str:
+class TelegramLink(NamedTuple):
+    """What a spent `lnk_` ticket says: whose it was, and where it was minted."""
+
+    worker_id: int
+    from_cabinet: bool
+
+
+async def issue_telegram_ticket(worker: Worker, *, from_cabinet: bool = False) -> str:
     """The payload of a `t.me/…?start=lnk_…` link. Single-use, unlike the above.
 
-    Redeeming it either binds a chat to an account or pre-fills a payroll
-    number, and neither should be repeatable from a link that lives in somebody
-    else's browser history.
+    Two mints, and the bot treats them differently («СК-32»). `/auth/identify`
+    mints one for a management contact, from nothing but a phone number: it
+    saves typing a payroll number and binds nothing. `POST
+    /auth/profile/telegram-link` mints one for a signed-in worker on a device
+    proved today (`from_cabinet=True`), and only that one binds a plain worker's
+    chat on the spot. A ticket from before the split carries a bare id and reads
+    as the first kind.
     """
     ticket = secrets.token_urlsafe(24)
-    await redis_client.setex(f"{TG_LINK_PREFIX}{ticket}", TICKET_TTL_SECONDS, str(worker.id))
+    value = f"{_CABINET_TICKET_MARK}{worker.id}" if from_cabinet else str(worker.id)
+    await redis_client.setex(f"{TG_LINK_PREFIX}{ticket}", TICKET_TTL_SECONDS, value)
     return ticket
 
 
-async def resolve_telegram_ticket(ticket: str) -> int | None:
-    """Spend the ticket and return whose it was. A miss is not an error.
+async def resolve_telegram_ticket(ticket: str) -> TelegramLink | None:
+    """Spend the ticket and return what it says. A miss is not an error.
 
     The bot falls back to asking for a payroll number, which is also what an
-    expired link does — and what a link minted for a contact belonging to
-    nobody does, because the login screen mints one either way rather than
-    letting the presence of a button answer «that person exists».
+    expired link does.
     """
     key = f"{TG_LINK_PREFIX}{ticket}"
     value = await redis_client.get(key)
@@ -477,7 +543,52 @@ async def resolve_telegram_ticket(ticket: str) -> int | None:
         return None
     await redis_client.delete(key)
     raw = value.decode() if isinstance(value, bytes) else str(value)
-    return int(raw) if raw.isdigit() else None
+    from_cabinet = raw.startswith(_CABINET_TICKET_MARK)
+    worker_id = raw.removeprefix(_CABINET_TICKET_MARK)
+    return TelegramLink(int(worker_id), from_cabinet) if worker_id.isdigit() else None
+
+
+async def issue_first_password_code(worker_id: int) -> str:
+    """The partner's one-time code: six digits, read out by the keeper («СК-32», F4).
+
+    A phone number alone must not set a first password: until 02.11.2026 it did,
+    and the chat bound right after it became the second factor. Minted when a
+    keeper opens the window and shown to them once, so a person stands behind
+    the password. Only the digest stays in Redis, for the window's length.
+    Re-minting replaces the code and its failure count.
+    """
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    ttl = int(FIRST_PASSWORD_WINDOW.total_seconds())
+    await redis_client.setex(
+        f"{FIRST_WINDOW_CODE_PREFIX}{worker_id}", ttl, _first_password_digest(worker_id, code)
+    )
+    await redis_client.delete(f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker_id}")
+    return code
+
+
+def _first_password_digest(worker_id: int, code: str) -> str:
+    return hashlib.sha256(f"{worker_id}:{code}".encode()).hexdigest()
+
+
+async def spend_first_password_code(worker_id: int, given: str) -> bool:
+    """Whether `given` is the live code; a right one is spent, five wrong ones kill it."""
+    key = f"{FIRST_WINDOW_CODE_PREFIX}{worker_id}"
+    fails_key = f"{FIRST_WINDOW_CODE_FAILS_PREFIX}{worker_id}"
+    stored = await redis_get_str(key)
+    if stored is None:
+        return False
+    digest = _first_password_digest(worker_id, "".join(given.split()))
+    if secrets.compare_digest(stored, digest):
+        # GETDEL decides a race between two tabs: one password, one code.
+        spent = await redis_client.getdel(key)
+        await redis_client.delete(fails_key)
+        return bool(spent)
+    fails = await redis_client.incr(fails_key)
+    if fails == 1:
+        await redis_client.expire(fails_key, int(FIRST_PASSWORD_WINDOW.total_seconds()))
+    if fails >= FIRST_WINDOW_CODE_MAX_FAILS:
+        await redis_client.delete(key, fails_key)
+    return False
 
 
 # 🔥 Asynchronous code generation (moved here for isolation and speed)

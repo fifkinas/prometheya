@@ -143,32 +143,19 @@ describe('UnifiedLogin promoted at the tablet', () => {
     });
 });
 
-describe('UnifiedLogin bot link', () => {
-    it('carries the ticket when the server issued one', async () => {
+describe('UnifiedLogin worker screen', () => {
+    it('has no bot link: a worker connects Telegram in the cabinet', async () => {
+        // «СК-32», F5: following the link bound a chat to the account, and all this
+        // screen knows about its reader is a phone number and a photo of a code.
         const user = userEvent.setup();
-        answersTelegram('tkt-9');
+        answersTelegram(null);
         renderLogin({ sessionId: 'qr-77' });
 
         await user.type(screen.getByLabelText('Номер телефону'), '501112233');
         await user.click(screen.getByRole('button', { name: 'Далі' }));
 
-        const link = await screen.findByText('Відкрити Telegram-бота');
-        expect(link.closest('a')).toHaveAttribute(
-            'href',
-            'https://t.me/prometeya_auth_Bot?start=lnk_tkt-9',
-        );
-    });
-
-    it('is the plain bot link when there is none, so the screen gives nothing away', async () => {
-        const user = userEvent.setup();
-        answersTelegram(null);
-        renderLogin();
-
-        await user.type(screen.getByLabelText('Номер телефону'), '501112233');
-        await user.click(screen.getByRole('button', { name: 'Далі' }));
-
-        const link = await screen.findByText('Відкрити Telegram-бота');
-        expect(link.closest('a')).toHaveAttribute('href', 'https://t.me/prometeya_auth_Bot');
+        expect(await screen.findByText('Потрібен код з екрана стола')).toBeInTheDocument();
+        expect(screen.queryByRole('link')).not.toBeInTheDocument();
     });
 });
 
@@ -190,6 +177,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         expect(await screen.findByText('Вас підвищено')).toBeInTheDocument();
+        await user.type(screen.getByLabelText('Одноразовий код'), '123 456');
         await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -198,6 +186,7 @@ describe('UnifiedLogin first password', () => {
             expect(authApi.setFirstPassword).toHaveBeenCalledWith({
                 ticket: 'tkt-promoted',
                 password: 'мій-пароль',
+                code: '123456',
             }),
         );
         // The account is not signed in yet — Telegram is still owed — so the
@@ -221,6 +210,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         await screen.findByText('Вас підвищено');
+        await user.type(screen.getByLabelText('Одноразовий код'), '123 456');
         await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-пароль');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -250,6 +240,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         await screen.findByText('Вас підвищено');
+        await user.type(screen.getByLabelText('Одноразовий код'), '123 456');
         await user.type(screen.getByLabelText('Новий пароль'), 'мій-пароль');
         await user.type(screen.getByLabelText('Повторіть пароль'), 'мій-паролю');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));
@@ -265,6 +256,7 @@ describe('UnifiedLogin first password', () => {
         await identify(user);
 
         await screen.findByText('Вас підвищено');
+        await user.type(screen.getByLabelText('Одноразовий код'), '123456');
         await user.type(screen.getByLabelText('Новий пароль'), '1234567');
         await user.type(screen.getByLabelText('Повторіть пароль'), '1234567');
         await user.click(screen.getByRole('button', { name: 'Зберегти пароль' }));

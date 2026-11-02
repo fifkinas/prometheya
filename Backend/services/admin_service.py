@@ -57,6 +57,7 @@ from services.admin_reports import (
 )
 from services.admin_roles import (
     change_worker_password,
+    clear_telegram_binding,
     reopen_first_password_window,
     reset_worker_password,
     update_worker_role,
@@ -69,6 +70,7 @@ __all__ = [
     "MAX_EXPORT_ROWS",
     "archived_worker_card",
     "change_worker_password",
+    "clear_telegram_binding",
     "code_conflict_detail",
     "contact_conflict_detail",
     "create_specialization",

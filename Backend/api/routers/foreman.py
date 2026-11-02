@@ -510,7 +510,7 @@ async def confirm_foreman_auth(confirm_token: str):
 async def deny_foreman_auth(confirm_token: str, db: AsyncSession = Depends(get_db)):
     # Denial takes the same Telegram-only secret as confirmation: whoever may
     # press «Ні» is exactly whoever could have pressed «Так».
-    await foreman_service.deny_session(confirm_token, db)
+    await foreman_service.deny_session(confirm_token)
     return {"status": "denied"}
 
 

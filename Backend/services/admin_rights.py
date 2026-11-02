@@ -456,8 +456,8 @@ async def worker_rights_payload(db: AsyncSession, worker_id: int, viewer: Worker
         # misleading if it does not say that an hour is already running.
         "has_password": bool(worker.password_hash or worker.pin_code),
         # «Х-4b» (09.10.2026): which of the tablet's two keys a plant account
-        # with no password holds. A bound chat opens the tablet by itself (the
-        # bot confirms the password); without one the dossier offers
+        # with no password holds. A bound chat opens the tablet by itself, and the
+        # password typed there clears it («СК-32»); without one the dossier offers
         # «Відчинити планшет на 15 хвилин». The fact, never the chat id.
         "has_telegram": bool(worker.tg_chat_id),
         "first_password_open_until": (

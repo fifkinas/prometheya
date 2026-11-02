@@ -51,6 +51,11 @@ function renderRights(
     wearsPostBundle = false,
     canReopen = false,
     canOpenTablet = canReopen,
+    telegram: {
+        firstPasswordCode?: string;
+        canClearTelegram?: boolean;
+        onClearTelegram?: () => void;
+    } = {},
 ) {
     vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights(over));
     const queryClient = new QueryClient({
@@ -75,6 +80,7 @@ function renderRights(
             canReopenFirstPassword={canReopen}
             canOpenTablet={canOpenTablet}
             onReopenFirstPassword={vi.fn()}
+            {...telegram}
             isReopeningFirstPassword={false}
         />,
         { wrapper },
@@ -214,7 +220,7 @@ describe('DossierRights and the first-password door', () => {
     it('needs no keeper when the chat is bound', async () => {
         renderRights({ has_password: false, is_external: false, has_telegram: true }, false, true);
 
-        expect(await screen.findByText(/Telegram прив'язано, вхід/)).toBeInTheDocument();
+        expect(await screen.findByText(/Telegram прив'язано. Після/)).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
         ).not.toBeInTheDocument();
@@ -268,6 +274,49 @@ describe('DossierRights and the first-password door', () => {
         expect(
             screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
         ).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The two things «СК-32» put on this tab: the code a keeper reads out to a
+ * partner, and the clear that repairs a lost phone.
+ */
+describe('DossierRights Telegram binding', () => {
+    it('shows the code to read out in the form it is read', async () => {
+        renderRights({ has_password: false, is_external: true }, false, true, false, {
+            firstPasswordCode: '482913',
+        });
+
+        expect(await screen.findByRole('status')).toHaveTextContent(
+            'Код для людини: 482 913. Прочитайте його людині: він показаний один раз.',
+        );
+    });
+
+    it('offers the clear on a bound chat, to a worker with no password tools too', async () => {
+        const onClear = vi.fn();
+        renderRights({ has_telegram: true, long_session: false }, false, false, false, {
+            canClearTelegram: true,
+            onClearTelegram: onClear,
+        });
+
+        await userEvent.click(
+            await screen.findByRole('button', { name: "Очистити прив'язку Telegram" }),
+        );
+
+        expect(onClear).toHaveBeenCalledOnce();
+    });
+
+    it('does not draw a clear with nothing to clear or for a reader the route refuses', async () => {
+        const unbound = renderRights({ has_telegram: false }, false, false, false, {
+            canClearTelegram: true,
+        });
+        await screen.findByRole('button', { name: 'Змінити пароль' });
+        expect(screen.queryByRole('button', { name: "Очистити прив'язку Telegram" })).toBeNull();
+        unbound.unmount();
+
+        renderRights({ has_telegram: true });
+        await screen.findByRole('button', { name: 'Змінити пароль' });
+        expect(screen.queryByRole('button', { name: "Очистити прив'язку Telegram" })).toBeNull();
     });
 });
 

@@ -9,6 +9,7 @@ import { getRoleLabel } from '@/lib/roles';
 import DevicesPanel from './DevicesPanel';
 import NotificationsPanel from './NotificationsPanel';
 import SettingsPanel from './SettingsPanel';
+import TelegramLinkBlock from './TelegramLinkBlock';
 
 /**
  * «Мій профіль» — the one screen a person opens about themselves.
@@ -228,6 +229,12 @@ export default function MyProfileModal({ onClose }: MyProfileModalProps) {
                                 Порожні телефон і пошта — теж відповідь. Контакти потрібні, щоб
                                 увійти з власного телефона і щоб з вами зв'язалися.
                             </p>
+
+                            {/* An account on a password post binds at the bot's
+                                own door, with its payroll number and password. */}
+                            {profile.password_login !== true && (
+                                <TelegramLinkBlock bound={profile.telegram_bound === true} />
+                            )}
                         </div>
                     )}
                 </TabPanel>

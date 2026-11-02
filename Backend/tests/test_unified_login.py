@@ -26,13 +26,11 @@ os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import api.routers.auth as auth_router
 import auth_bot
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import now_kyiv
 from services import auth_service
-from services.presence import BY_DOOR, Presence
 from services.ws_manager import manager
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
@@ -251,7 +249,9 @@ async def test_a_row_written_in_the_local_form_is_still_found(client, make_worke
 # ---------------------------------------------------------------------------
 
 
-async def test_a_worker_at_the_tablet_gets_a_bot_link(client, make_worker):
+async def test_a_worker_at_the_tablet_gets_no_bot_link(client, make_worker):
+    # «СК-32», F5: redeeming the link binds a chat to the account, so it is
+    # minted in the cabinet, on a session proved today, and never here.
     phone = _phone()
     await make_worker("worker", phone=phone)
     session_id = f"qr-{uuid.uuid4().hex[:8]}"
@@ -259,47 +259,7 @@ async def test_a_worker_at_the_tablet_gets_a_bot_link(client, make_worker):
 
     res = await _identify(client, phone, session_id=session_id)
 
-    assert res.json()["telegram_ticket"]
-
-
-async def test_the_same_worker_from_the_internet_gets_nothing(client, make_worker, monkeypatch):
-    # Redeeming the link binds a Telegram chat to the account and greets it by
-    # name, payroll number and post. Handed out on a phone number alone, that
-    # is a lookup service for anybody holding somebody else's number — so it
-    # is issued exactly where a worker already proves themselves: at a screen
-    # with a scanned code, and present today. Until «СК-24» the second half
-    # was the plant LAN; the phones are off it now, and a photo of a screen
-    # sent home within its minute must not be enough on its own.
-    phone = _phone()
-    await make_worker("worker", phone=phone)
-    session_id = f"qr-{uuid.uuid4().hex[:8]}"
-    await manager.sessions.assign(session_id, "tablet-1")
-
-    async def nobody_saw_him(db, worker, at=None):
-        return Presence(False, None)
-
-    monkeypatch.setattr(auth_router, "present_today", nobody_saw_him)
-    res = await _identify(client, phone, session_id=session_id, wan=True)
-
     assert res.json()["telegram_ticket"] is None
-
-
-async def test_a_worker_the_plant_saw_today_gets_it_from_his_own_phone_network(
-    client, make_worker, monkeypatch
-):
-    """«СК-24»: the network is no longer the key -- the code and «present today» are."""
-    phone = _phone()
-    await make_worker("worker", phone=phone)
-    session_id = f"qr-{uuid.uuid4().hex[:8]}"
-    await manager.sessions.assign(session_id, "tablet-1")
-
-    async def at_the_door(db, worker, at=None):
-        return Presence(True, BY_DOOR)
-
-    monkeypatch.setattr(auth_router, "present_today", at_the_door)
-    res = await _identify(client, phone, session_id=session_id, wan=True)
-
-    assert res.json()["telegram_ticket"]
 
 
 async def test_a_stale_code_buys_a_worker_nothing_either(client, make_worker):
@@ -425,7 +385,7 @@ async def test_the_link_binds_a_worker_on_the_spot(db, fake_bot, make_worker):
     # The owner's «все данные передаются автоматически»: the worker taps the
     # button and the bot already knows who they are.
     worker = await make_worker("worker", tg_chat_id=None)
-    ticket = await auth_service.issue_telegram_ticket(worker)
+    ticket = await auth_service.issue_telegram_ticket(worker, from_cabinet=True)
     chat = _chat_id()
 
     await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
@@ -486,13 +446,11 @@ async def test_the_link_no_longer_says_whether_a_password_exists(fake_bot, make_
 
 
 async def test_the_link_never_binds_a_promoted_person_with_no_password(db, fake_bot, make_worker):
-    # «Х-4b» (08.10.2026): `/auth/identify` hands a promoted plant worker with
-    # no password a worker's bot link when the QR is live, exactly as it hands
-    # one to any worker. The link must bind nothing: whoever typed the number
-    # at the tablet has no password to give the bot, and a guess cannot become
-    # one because nothing is looked up for an account that has never had one.
+    # Even a cabinet ticket, minted before the promotion: whoever follows it has
+    # no password to give the bot, and a guess cannot become one because nothing
+    # is looked up for an account that has never had one.
     promoted = await make_worker("hr", tg_chat_id=None, password_hash=None, pin_code=None)
-    ticket = await auth_service.issue_telegram_ticket(promoted)
+    ticket = await auth_service.issue_telegram_ticket(promoted, from_cabinet=True)
     chat = _chat_id()
 
     await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
@@ -506,7 +464,7 @@ async def test_the_link_never_binds_a_promoted_person_with_no_password(db, fake_
 
 async def test_the_link_is_single_use(fake_bot, make_worker):
     worker = await make_worker("worker", tg_chat_id=None)
-    ticket = await auth_service.issue_telegram_ticket(worker)
+    ticket = await auth_service.issue_telegram_ticket(worker, from_cabinet=True)
 
     await auth_bot.handle_start(_message(_chat_id(), f"/start lnk_{ticket}"))
     second = _chat_id()

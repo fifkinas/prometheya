@@ -16,9 +16,10 @@ export const TELEGRAM_BOT_URL = `https://t.me/${TELEGRAM_BOT}`;
  * A `?start=…` link.
  *
  * The two payloads in use are a payroll number, which the person could type
- * themselves, and `lnk_<ticket>` from `/auth/identify`, which they could not:
- * it stands in for a payroll number the browser is deliberately never told.
- * Both are opaque to this function.
+ * themselves, and `lnk_<ticket>`, which they could not: it stands in for a
+ * payroll number the browser is deliberately never told. The cabinet's ticket
+ * binds a worker's chat; the one `/auth/identify` gives a management contact
+ * only saves the typing. Both are opaque to this function.
  */
 export function botStartLink(payload: string): string {
     return `${TELEGRAM_BOT_URL}?start=${encodeURIComponent(payload)}`;

@@ -344,13 +344,14 @@ async def test_pressing_start_does_not_buy_a_fresh_budget(db, fake_bot, make_wor
     assert "Забагато невдалих спроб" in fake_bot.texts_for(chat)
 
 
-async def test_a_stranger_guessing_does_not_lock_the_owner_out(db, fake_bot, make_worker):
+async def test_a_strangers_guesses_are_charged_to_the_account_and_the_chat(
+    db, fake_bot, make_worker
+):
     """
-    Three wrong guesses at somebody's payroll number used to lock that person
-    out of their own bot and their own panel for fifteen minutes, from a chat
-    belonging to nobody. It also gave the dialog a voice it should not have
-    had: only a number naming a real account with a real password could be
-    locked at all, so the lockout answered «is 007 management?» by itself.
+    Three wrong guesses used to cost only the chat they were typed in (M2-19-2),
+    so every fresh Telegram account bought three more against somebody's second
+    factor. «СК-32»: the account pays as well, and the oracle stays shut because
+    a stranger's chat never hears the lockout (test_telegram_binding.py).
     """
     owner_chat = _chat_id()
     worker = await make_worker("sub_admin", tg_chat_id=str(owner_chat), password_hash=_hash("4321"))
@@ -364,19 +365,8 @@ async def test_a_stranger_guessing_does_not_lock_the_owner_out(db, fake_bot, mak
         }
         await auth_bot.process_pin_step(_message(stranger, "0000"))
 
-    assert await redis_client.get(f"lockout:{worker.id}") is None
-    assert await redis_client.get(f"fails:{worker.id}") is None
+    assert await redis_client.get(f"lockout:{worker.id}") == "1"
     assert await redis_client.get(f"lockout:chat:{stranger}") == "1", "the guesser paid"
-
-    # And the account's owner walks up to their own chat and gets straight in.
-    auth_bot.user_states[owner_chat] = {
-        "stage": "pin",
-        "unique_code": worker.unique_code,
-        "attempts": 0,
-    }
-    await auth_bot.process_pin_step(_message(owner_chat, "4321"))
-
-    assert "Успішно прив'язано" in fake_bot.texts_for(owner_chat)
 
 
 async def test_a_managers_own_typo_counts_against_the_shared_counter(db, fake_bot, make_worker):
@@ -400,9 +390,9 @@ async def test_a_managers_own_typo_counts_against_the_shared_counter(db, fake_bo
     assert worker.tg_chat_id == str(chat)
 
 
-async def test_the_previous_chat_hears_about_a_relink(db, fake_bot, make_worker):
-    # Moving the second factor elsewhere is what a takeover looks like, and it
-    # is otherwise silent: the old chat just stops receiving login requests.
+async def test_the_previous_chat_is_asked_before_a_relink(db, fake_bot, make_worker):
+    # Moving the second factor elsewhere is what a takeover looks like. It used
+    # to happen on the password alone, with a notice afterwards («СК-32», F2).
     old_chat = _chat_id()
     worker = await make_worker("super_admin", tg_chat_id=str(old_chat), password_hash=_hash("4321"))
     new_chat = _chat_id()
@@ -415,14 +405,13 @@ async def test_the_previous_chat_hears_about_a_relink(db, fake_bot, make_worker)
     await auth_bot.process_pin_step(_message(new_chat, "4321"))
 
     await db.refresh(worker)
-    assert worker.tg_chat_id == str(new_chat)
-    assert "ІНШОГО Telegram-чату" in fake_bot.texts_for(old_chat)
+    assert worker.tg_chat_id == str(old_chat)
+    assert "Дозволити?" in fake_bot.texts_for(old_chat)
 
 
 async def test_the_owner_is_warned_when_somebody_guesses_at_their_account(fake_bot, make_worker):
     # The guessing happens in somebody else's chat, so this is the only warning
-    # the account's owner would ever get — and now that their account is not
-    # the thing being locked, the warning must not tell them that it is.
+    # the account's owner would ever get, and it explains the lockout they meet.
     owner_chat = _chat_id()
     worker = await make_worker(
         "super_admin", tg_chat_id=str(owner_chat), password_hash=_hash("4321")
@@ -439,7 +428,7 @@ async def test_the_owner_is_warned_when_somebody_guesses_at_their_account(fake_b
 
     warning = fake_bot.texts_for(owner_chat)
     assert "КРИТИЧНА УВАГА" in warning
-    assert "заблоковано" not in warning, "нічого не заблоковано — не можна казати, що заблоковано"
+    assert "заблоковано на 15 хвилин" in warning
 
 
 # --------------------------------------------------------------------------

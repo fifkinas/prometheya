@@ -5,7 +5,7 @@ import { ArrowLeft, KeyRound, QrCode, Send } from 'lucide-react';
 import { authApi } from '@/api/authService';
 import type { IdentifyResult } from '@/api/authService';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
-import { TELEGRAM_BOT_URL, botStartLink } from '@/features/auth/telegram';
+import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { MIN_PASSWORD_LENGTH, PASSWORD_TOO_SHORT } from '@/features/profile/passwordRules';
 import { Button, Card, Input, useToast } from '@/components/ui';
 
@@ -193,12 +193,8 @@ export function UnifiedLogin({
 
     if (step === 'TELEGRAM') {
         // The screen a worker and a stranger both land on, and it says the same
-        // thing to both. The bot link carries a ticket only when the server
-        // issued one — which it does for somebody standing at a tablet with a
-        // scanned code, and for nobody else.
-        const href = answer?.telegram_ticket
-            ? botStartLink(`lnk_${answer.telegram_ticket}`)
-            : TELEGRAM_BOT_URL;
+        // thing to both. It has no bot link since «СК-32»: a worker connects
+        // Telegram in «Мій профіль», on a session the plant saw today.
         return (
             <Screen>
                 <Card padding="lg">
@@ -220,21 +216,10 @@ export function UnifiedLogin({
                         Підійдіть до свого стола й наведіть камеру телефона на QR-код на його екрані
                         — ви увійдете в систему і сядете за цей стіл.
                     </p>
-                    <div className="flex flex-col gap-3">
-                        <a
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex h-14 w-full items-center justify-center gap-2 rounded-lg border border-line bg-surface-hover px-8 text-base font-semibold text-ink transition-[background-color,border-color,color,transform] duration-200 ease-swift hover:border-line-strong active:scale-[0.98]"
-                        >
-                            <Send size={16} aria-hidden="true" />
-                            Відкрити Telegram-бота
-                        </a>
-                        <Button variant="ghost" onClick={backToContact}>
-                            <ArrowLeft size={16} aria-hidden="true" />
-                            Назад
-                        </Button>
-                    </div>
+                    <Button variant="ghost" className="w-full" onClick={backToContact}>
+                        <ArrowLeft size={16} aria-hidden="true" />
+                        Назад
+                    </Button>
                     <p className="mt-6 text-center text-sm text-ink-subtle">
                         Якщо вас ще немає в системі — бригадир додасть вас і видасть табельний
                         номер.
@@ -348,6 +333,10 @@ interface FirstPasswordScreenProps {
  * one without a bound Telegram chat — so TELEGRAM_BIND is the next step rather
  * than the dashboard, and it points at the bot's front door, where the person
  * is asked for the payroll number only the account's owner knows.
+ *
+ * Only a partner's account reaches this form, and since «СК-32» it asks for the
+ * six digits the keeper read out when they opened the hour: a phone number alone
+ * is what anybody who knows the partner has.
  */
 function FirstPasswordScreen({
     ticket,
@@ -356,6 +345,7 @@ function FirstPasswordScreen({
     onDone,
     onBack,
 }: FirstPasswordScreenProps) {
+    const [code, setCode] = useState('');
     const [password, setPassword] = useState('');
     const [repeat, setRepeat] = useState('');
     const [error, setError] = useState<string | null>(null);
@@ -363,6 +353,12 @@ function FirstPasswordScreen({
 
     const submit = async (e: SyntheticEvent) => {
         e.preventDefault();
+        // The dossier shows it as «123 456», and that is how it gets typed.
+        const digits = code.replaceAll(' ', '');
+        if (!digits) {
+            setError('Введіть одноразовий код, який прочитав вам керівник');
+            return;
+        }
         if (password.length < MIN_PASSWORD_LENGTH) {
             setError(PASSWORD_TOO_SHORT);
             return;
@@ -374,7 +370,7 @@ function FirstPasswordScreen({
         setError(null);
         setSaving(true);
         try {
-            await authApi.setFirstPassword({ ticket, password });
+            await authApi.setFirstPassword({ ticket, password, code: digits });
             onDone();
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Сервер не відповідає');
@@ -406,11 +402,23 @@ function FirstPasswordScreen({
 
                 <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
                     <Input
+                        label="Одноразовий код"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        inputSize="lg"
+                        maxLength={7}
+                        autoFocus
+                        required
+                        disabled={saving}
+                        hint="Шість цифр. Їх читає керівник, коли відкриває вам вікно для пароля."
+                        value={code}
+                        onChange={(e) => setCode(e.target.value)}
+                    />
+                    <Input
                         label="Новий пароль"
                         type="password"
                         inputSize="lg"
                         maxLength={72}
-                        autoFocus
                         required
                         disabled={saving}
                         value={password}

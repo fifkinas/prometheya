@@ -69,7 +69,6 @@ from database.config import get_db
 from database.models import AdminActionLog, Worker, Workplace
 from services import (
     canvas_service,
-    foreman_service,
     notification_prefs,
     payments,
     production_service,
@@ -79,6 +78,8 @@ from services import (
     self_profile,
     station_pin,
     table_login,
+    telegram_binding,
+    telegram_service,
     ui_settings,
     worker_badges,
     worker_journal,
@@ -94,7 +95,6 @@ from services.auth_service import (
     tell_the_keepers_of_a_password,
 )
 from services.post_roles import print_role_of
-from services.presence import present_today
 from services.ws_manager import QrSession, manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
@@ -273,8 +273,8 @@ class IdentifyRequest(BaseModel):
     contact: str = Field(min_length=3, max_length=120)
     # The scanned QR code, when the browser has one. It is not a credential
     # here — /auth/login still checks it properly — it is what tells this route
-    # the person is standing at a tablet in the plant, which is the only place
-    # a worker's Telegram link may be handed out. See below.
+    # the person is standing at a tablet in the plant, the one place a promoted
+    # plant account may hear «вас підвищено». See below.
     session_id: str | None = None
 
 
@@ -301,29 +301,21 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     the point: otherwise the login form becomes a way to ask «does this person
     work here», answered for any phone number in the country.
 
-    The one thing a worker gets that a stranger does not is the bot link, and
-    only with a live QR code on the plant LAN — because redeeming that link
-    binds a Telegram chat to the account and greets it by name and payroll
-    number. Off the LAN that would be a lookup service for anybody holding
-    somebody else's phone number; at the tablet it is the person themselves,
-    already proving it the way every worker proves it here.
+    The bot link is not handed out here to either of them any more («СК-32»,
+    F5). Redeeming it binds a chat to the account, and a phone number plus a
+    photo of a screen is not somebody's second factor: a worker asks for the link
+    in the cabinet, on a session proved today (`POST /auth/profile/telegram-link`).
 
     A plant account on a password post with no password yet is told
     «вас підвищено» only here, at the tablet, and only when its tablet door is
     open («Х-4b», 09.10.2026): a bound chat or a keeper's fifteen minutes. Without
-    either it is a worker at the tablet too — the bot link it then receives
-    binds nothing without the password, and the worker door refuses it with
+    either it is a worker at the tablet too, and the worker door refuses it with
     the sentence that names the phone and the keeper.
     """
-    # A live QR on the plant network — the same proof the bot link below asks
-    # for, read once. It is what lets a promoted plant account with no password
-    # hear «вас підвищено» («Х-4»): at the tablet, and nowhere else — and since
-    # «Х-4b» only with a bound chat or a keeper's stamp.
-    #
-    # «СК-24»: the live code alone now -- the phones are off the LAN, and the
-    # code is minted only to a kiosk on it. The bot link below additionally
-    # asks «present today» (D3): it binds a chat to the account, and a photo
-    # of a screen sent home within its minute must not be enough for that.
+    # A live code — minted only to a kiosk on the plant network («СК-24»). It is
+    # what lets a promoted plant account with no password hear «вас підвищено»
+    # («Х-4»): at the tablet, and nowhere else — and since «Х-4b» only with a
+    # bound chat or a keeper's stamp.
     at_tablet = bool(data.session_id and await manager.get_valid_session(data.session_id))
     outcome, worker = await identify_contact(data.contact, db, at_tablet=at_tablet)
 
@@ -369,15 +361,11 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
             "password_reset": outcome == "promoted" and bool(worker.password_reset_required),
         }
 
-    telegram_ticket = None
-    if worker is not None and at_tablet and (await present_today(db, worker)).ok:
-        telegram_ticket = await issue_telegram_ticket(worker)
-
     return {
         "status": "success",
         "outcome": "telegram",
         "login_ticket": None,
-        "telegram_ticket": telegram_ticket,
+        "telegram_ticket": None,
         "role_label": None,
         "password_reset": False,
     }
@@ -389,6 +377,8 @@ class FirstPasswordRequest(BaseModel):
     # «M2-20k»): it answers with a sentence the screen can show, where a
     # Field floor would answer with a 422 nobody reads.
     password: str = Field(min_length=1, max_length=72)
+    # The keeper's one-time code («СК-32»). Empty is a refusal, said by the service.
+    code: str = Field(default="", max_length=16)
 
 
 @router.post(
@@ -421,7 +411,9 @@ async def set_first_password_route(
     screen sends them to the bot the ordinary way, with their payroll number,
     which is a thing the account's owner knows and a stranger does not.
     """
-    await set_first_password(data.ticket, data.password, db, background_tasks)
+    await set_first_password(
+        data.ticket, data.password, db, background_tasks, one_time_code=data.code
+    )
     return {"status": "success"}
 
 
@@ -1179,6 +1171,53 @@ async def promotion_state(current_user: Worker = Depends(get_current_user)):
     return {"status": "success", **_promotion_state(current_user)}
 
 
+TELEGRAM_LINK_MANAGEMENT_ACCOUNT = (
+    "Telegram для входу за паролем підключається в боті: натисніть /start і введіть "
+    "табельний номер і пароль."
+)
+
+
+async def device_may_bind_telegram(request: Request, db: AsyncSession, worker: Worker) -> bool:
+    """Whether this device may ask for the bot link beyond the floor proof.
+
+    The one place the trusted device of «СК-30» goes in: a chat bound from a phone
+    nobody has vouched for would hand the bound-chat confirmation to whoever holds
+    that phone. Answers yes until `worker_devices` exists.
+    """
+    return True
+
+
+@router.post(
+    "/profile/telegram-link",
+    dependencies=[
+        Depends(RateLimit("telegram_link", limit=20, window=600, key_by=cookie_worker_subject)),
+        # Never from a shared screen: the proof a table PIN carries is the table's.
+        Depends(refuse_table_session_profile),
+    ],
+)
+async def telegram_link(
+    request: Request,
+    current_user: Worker = Depends(require_floor_proof),
+    db: AsyncSession = Depends(get_db),
+):
+    """«Підключити Telegram»: the bot link, for the person this session proves («СК-32»).
+
+    The only place a plain worker's binding ticket is minted. A signed-in session
+    on a device proved at a table today says who is asking, which is what
+    `/auth/identify` could never say. A chat already bound still has to agree
+    in the bot. A password account binds at the bot's own door, payroll number
+    and password, because a link would prove nothing the password does not.
+    """
+    if current_user.system_role in password_2fa_roles():
+        raise HTTPException(status_code=403, detail=TELEGRAM_LINK_MANAGEMENT_ACCOUNT)
+    if not await device_may_bind_telegram(request, db, current_user):
+        raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
+    return {
+        "status": "success",
+        "ticket": await issue_telegram_ticket(current_user, from_cabinet=True),
+    }
+
+
 @router.post(
     "/profile/promotion/password",
     dependencies=[
@@ -1201,25 +1240,18 @@ async def set_promotion_password(
     network while the password is missing — the cookie is still the worker's,
     whose only credential was the floor — and refused a table session outright.
 
-    What happens next depends on Telegram, and the rule is the one every
-    management login keeps: no password + Telegram session is ever minted
-    without the bound chat taking part.
+    Every other session ends — they were all the worker's — and this one is
+    re-minted for the post's own lifetime, the `/foreman/change-pin` way. The
+    pending state then holds it to the screen's second step until the bot writes
+    the chat id, and no password + Telegram session opens without the bound chat.
 
-    - **No chat bound yet** (the ordinary promotion): every other session ends —
-      they were all the worker's — and this one is re-minted for the post's own
-      lifetime, the `/foreman/change-pin` way. The same pending state then holds
-      it to the screen's second step until the bot writes the chat id; binding
-      the bot is the person proving the chat, as it is on the first-password road.
-    - **A chat already bound** (a reset, or a worker who linked the bot earlier):
-      that chat is the factor, and skipping it would make a password typed at the
-      tablet worth a whole management session. So every session ends, this one
-      included, and the «Підтвердити вхід» button goes to the chat; the screen
-      polls `/foreman/auth-status/{poll_token}` the way the password door does,
-      and that poll mints the new session. If Telegram does not take the
-      message, nothing is saved and the person tries again. «Це не я» on that
-      message takes the password off again («Х-4b», 09.10.2026): the tablet
-      lets a chat-bound account in on the number alone, so whoever stood there
-      may have been somebody else, and the owner's own button is the repair.
+    The chat goes («СК-32», F4): a binding made under the worker credential is
+    never a management second factor, so the person binds again at the bot's door,
+    payroll number + the new password, once. But that chat is also what opened
+    the tablet door on the number alone («Х-4b»), so it keeps its say: it hears
+    about the password with a «Це не я» that takes it off and binds the chat back,
+    and for a week a different chat binds only with its «Так» (`telegram_binding`).
+    If Telegram does not take that message, nothing is saved.
 
     Either way every MANAGE_SYSTEM holder is told, as for a first password.
     """
@@ -1230,6 +1262,32 @@ async def set_promotion_password(
     if too_short := password_too_short(data.new_password):
         raise HTTPException(status_code=400, detail=too_short)
 
+    # Before anything touches the row: a refused message unbinds the chat from a
+    # session of its own (`telegram_service.handle_tg_error`), and that UPDATE
+    # would wait on this transaction's lock for as long as the send waited on it.
+    previous_chat = current_user.tg_chat_id
+    if previous_chat:
+        undo = await telegram_binding.open_undo(current_user.id, previous_chat)
+        told = await telegram_service.send_message(
+            previous_chat,
+            "🔑 <b>На вашому акаунті придумали пароль</b>\n\n"
+            "Тепер вхід за паролем, тому цей Telegram відв'язано. Щоб підключити його знову, "
+            "натисніть /start і введіть табельний номер і новий пароль.\n\n"
+            "Якщо пароль придумали не ви — натисніть «Це не я»: пароль буде знято, а Telegram "
+            "прив'язано назад.",
+            reply_markup=telegram_binding.undo_keyboard(undo),
+            context="TG PASSWORD",
+        )
+        if not told:
+            await telegram_binding.drop_undo(undo)
+            raise HTTPException(
+                status_code=502,
+                detail="Не вдалося надіслати повідомлення в Telegram. Відкрийте чат з ботом, "
+                "натисніть /start і спробуйте ще раз.",
+            )
+        await telegram_binding.remember_previous_chat(current_user.id, previous_chat)
+
+    current_user.tg_chat_id = None
     current_user.password_hash = hash_secret(data.new_password)
     current_user.pin_code = None
     # Nothing of the old doors may stand open beside the new password: the
@@ -1249,34 +1307,18 @@ async def set_promotion_password(
         )
     )
 
-    poll_token: str | None = None
-    if current_user.tg_chat_id:
-        # Every cookie the person holds dies, this one included: a session
-        # that was the worker's must not become the post's without the button.
-        current_user.token_version = (current_user.token_version or 0) + 1
-        ended = await revoke_others(db, current_user.id, None, reason)
-        await db.flush()
-        # Before the commit: a message Telegram refuses (a deleted chat, a
-        # blocked bot) raises 502 here and the password is never saved, so the
-        # person is not left holding a password with no way to confirm it.
-        poll_token = await foreman_service.start_telegram_confirmation(
-            current_user, source="promotion"
-        )
-        await db.commit()
-        response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
-    else:
-        ended = await revoke_others(db, current_user.id, keep, reason)
-        minutes = session_expire_minutes(current_user.system_role)
-        if keep is not None and (device := await live_session(db, keep)) is not None:
-            # The row has to move with the cookie, for the reason `get_current_user`
-            # gives about a renewal: a twelve-hour row behind a month-long cookie
-            # is pruned out from under a live login.
-            extend_session(device, timedelta(minutes=minutes))
-        await db.commit()
-        token = create_session_token(
-            current_user, expires_delta=timedelta(minutes=minutes), session_id=keep
-        )
-        response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
+    ended = await revoke_others(db, current_user.id, keep, reason)
+    minutes = session_expire_minutes(current_user.system_role)
+    if keep is not None and (device := await live_session(db, keep)) is not None:
+        # The row has to move with the cookie, for the reason `get_current_user`
+        # gives about a renewal: a twelve-hour row behind a month-long cookie
+        # is pruned out from under a live login.
+        extend_session(device, timedelta(minutes=minutes))
+    await db.commit()
+    token = create_session_token(
+        current_user, expires_delta=timedelta(minutes=minutes), session_id=keep
+    )
+    response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
 
     # The way somebody arrives here may have tried a password they never had
     # at the management door first; a new password behind that lockout is
@@ -1294,17 +1336,6 @@ async def set_promotion_password(
         how=f"Людина сама придумала пароль на екрані підвищення до «{post}».",
     )
     logger.info("[ПАРОЛІ] %s придумав пароль після підвищення", current_user.unique_code)
-    if poll_token is not None:
-        # «confirm» is not a state of the row — the row is complete — but of
-        # this answer: the screen holds the token and polls with it.
-        return {
-            "status": "success",
-            "ended": ended,
-            "step": "confirm",
-            "post": post,
-            "reset": False,
-            "poll_token": poll_token,
-        }
     return {"status": "success", "ended": ended, **_promotion_state(current_user)}
 
 

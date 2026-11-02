@@ -5,19 +5,14 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
-import { ApiError, announcePromotionPending } from '@/api/client';
-import { foremanApi } from '@/api/foreman.api';
+import { announcePromotionPending } from '@/api/client';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 
-import { CONFIRM_DENIED, CONFIRM_POLL_MS, PromotionGate, TELEGRAM_POLL_MS } from './PromotionGate';
+import { PromotionGate, TELEGRAM_POLL_MS } from './PromotionGate';
 
 vi.mock('@/api/authService', () => ({
     authApi: { setPromotionPassword: vi.fn(), getPromotion: vi.fn(), logout: vi.fn() },
 }));
-vi.mock('@/api/foreman.api', () => ({
-    foremanApi: { getAuthStatus: vi.fn() },
-}));
-
 const PASSWORD = 'новий-пароль-1';
 
 function Where() {
@@ -144,89 +139,6 @@ describe('PromotionGate', () => {
         expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
     });
 
-    it('waits for the chat button when a chat was already bound', async () => {
-        vi.mocked(authApi.setPromotionPassword).mockResolvedValue({
-            status: 'success',
-            ended: 2,
-            step: 'confirm',
-            post: 'Старший зварник',
-            reset: false,
-            poll_token: 'poll-1',
-        });
-        vi.mocked(foremanApi.getAuthStatus)
-            .mockResolvedValueOnce({ status: 'pending' })
-            .mockResolvedValue({ status: 'approved' });
-        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-        renderGate();
-        promoted();
-
-        await typePassword(user);
-
-        expect(
-            await screen.findByText('Крок 2 з 2 — підтвердження в Telegram'),
-        ).toBeInTheDocument();
-        await act(() => vi.advanceTimersByTimeAsync(CONFIRM_POLL_MS));
-        expect(foremanApi.getAuthStatus).toHaveBeenCalledWith('poll-1');
-        expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-
-        await act(() => vi.advanceTimersByTimeAsync(CONFIRM_POLL_MS));
-        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    });
-
-    it('says the confirmation ran out and sends the person to sign in', async () => {
-        vi.mocked(authApi.setPromotionPassword).mockResolvedValue({
-            status: 'success',
-            ended: 2,
-            step: 'confirm',
-            post: 'Старший зварник',
-            reset: false,
-            poll_token: 'poll-2',
-        });
-        vi.mocked(foremanApi.getAuthStatus).mockRejectedValue(
-            new ApiError(404, { detail: 'Сесія закінчилась' }),
-        );
-        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-        renderGate();
-        promoted();
-
-        await typePassword(user);
-        await screen.findByText('Крок 2 з 2 — підтвердження в Telegram');
-        await act(() => vi.advanceTimersByTimeAsync(CONFIRM_POLL_MS));
-
-        expect(screen.getByRole('alert')).toHaveTextContent('Час на підтвердження минув');
-        await user.click(screen.getByRole('button', { name: 'Увійти з новим паролем' }));
-        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-        expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
-    });
-
-    it('says the refused password was taken off and sends the person back to the door', async () => {
-        // «Х-4b» (09.10.2026): «Це не я» takes the password off on the server,
-        // so the screen must not promise that it was kept.
-        vi.mocked(authApi.setPromotionPassword).mockResolvedValue({
-            status: 'success',
-            ended: 2,
-            step: 'confirm',
-            post: 'Старший зварник',
-            reset: false,
-            poll_token: 'poll-3',
-        });
-        vi.mocked(foremanApi.getAuthStatus).mockResolvedValue({ status: 'denied' });
-        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-        renderGate();
-        promoted();
-
-        await typePassword(user);
-        await screen.findByText('Крок 2 з 2 — підтвердження в Telegram');
-        await act(() => vi.advanceTimersByTimeAsync(CONFIRM_POLL_MS));
-
-        expect(screen.getByRole('alert')).toHaveTextContent(CONFIRM_DENIED);
-        expect(
-            screen.queryByRole('button', { name: 'Увійти з новим паролем' }),
-        ).not.toBeInTheDocument();
-        await user.click(screen.getByRole('button', { name: 'Повернутися до входу' }));
-        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    });
-
     it('signs out from either step', async () => {
         vi.mocked(authApi.logout).mockResolvedValue({ status: 'success' });
         const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -234,6 +146,7 @@ describe('PromotionGate', () => {
         promoted({ step: 'telegram' });
 
         await user.click(screen.getByRole('button', { name: 'Вийти' }));
+        await act(() => vi.advanceTimersByTimeAsync(0));
 
         expect(authApi.logout).toHaveBeenCalled();
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();

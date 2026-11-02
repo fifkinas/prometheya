@@ -12,6 +12,7 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 vi.mock('@/api/authService', () => ({
     authApi: {
         getProfile: vi.fn(),
+        getTelegramLink: vi.fn(),
         updateProfile: vi.fn(),
         updateUiSettings: vi.fn(),
         getDevices: vi.fn(),
@@ -302,5 +303,63 @@ describe('MyProfileModal', () => {
         expect(
             screen.queryByRole('button', { name: 'Вийти з усіх інших пристроїв' }),
         ).not.toBeInTheDocument();
+    });
+});
+
+describe('MyProfileModal Telegram', () => {
+    it('hands out the bot link only after the button and says when it lapses', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getTelegramLink).mockResolvedValue({
+            status: 'success',
+            ticket: 'tkt-9',
+        });
+        renderModal();
+
+        expect(await screen.findByText('Telegram не підключено.')).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Відкрити Telegram-бота' })).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'Підключити Telegram' }));
+
+        expect(await screen.findByRole('link', { name: 'Відкрити Telegram-бота' })).toHaveAttribute(
+            'href',
+            'https://t.me/prometeya_auth_Bot?start=lnk_tkt-9',
+        );
+        expect(screen.getByText(/діє 10 хвилин/)).toBeInTheDocument();
+    });
+
+    it('says the server refusal under the button and shows no link', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getTelegramLink).mockRejectedValue(
+            new Error('Спершу увійдіть біля столу'),
+        );
+        renderModal();
+
+        await user.click(await screen.findByRole('button', { name: 'Підключити Telegram' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Спершу увійдіть біля столу');
+        expect(screen.queryByRole('link', { name: 'Відкрити Telegram-бота' })).toBeNull();
+    });
+
+    it('tells a bound account the old chat will be asked', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getProfile).mockResolvedValue({ ...PROFILE, telegram_bound: true });
+        vi.mocked(authApi.getTelegramLink).mockResolvedValue({
+            status: 'success',
+            ticket: 'tkt-9',
+        });
+        renderModal();
+
+        expect(await screen.findByText('Telegram підключено.')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Підключити інший Telegram' }));
+
+        expect(await screen.findByText(/натиснуть «Так»/)).toBeInTheDocument();
+    });
+
+    it('is not offered to a password account, which binds at the bot', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue({ ...PROFILE, password_login: true });
+        renderModal();
+
+        await screen.findByLabelText('Телефон');
+        expect(screen.queryByRole('button', { name: 'Підключити Telegram' })).toBeNull();
     });
 });

@@ -485,6 +485,11 @@ export default function PersonCard({
                         canOpenTablet={d.canOpenTablet}
                         onReopenFirstPassword={d.reopenFirstPassword}
                         isReopeningFirstPassword={d.isReopeningFirstPassword}
+                        firstPasswordCode={d.firstPasswordCode}
+                        // The server's gate: `manage_system` and the reset's rank.
+                        canClearTelegram={canManageSystem && d.canResetPassword}
+                        onClearTelegram={() => void d.handleClearTelegram()}
+                        isClearingTelegram={d.isClearingTelegram}
                         // «Ч-2»: the card's two switches moved here from
                         // «Дані», behind the same `manage_system` line.
                         flags={canManageSystem ? d.flags : null}

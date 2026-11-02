@@ -492,6 +492,9 @@ export function useWorkerDossier({
      * the person holds. The two buttons sit next to each other and must not
      * read alike.
      */
+    const [revealedCode, setRevealedCode] = useState<{ workerId: number; code: string } | null>(
+        null,
+    );
     const reopenFirstPasswordMutation = useMutation({
         mutationFn: () => adminApi.reopenFirstPassword(worker.id),
         onSuccess: (answer) => {
@@ -499,19 +502,50 @@ export function useWorkerDossier({
             // stamp the server just wrote has to reach the tab — otherwise the
             // screen goes on offering an hour that is already running.
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
+            // The partner's one-time code («СК-32»). Held here rather than in a
+            // toast, which is gone before anybody has finished reading it out.
+            setRevealedCode(
+                answer.data.code ? { workerId: worker.id, code: answer.data.code } : null,
+            );
             // «Х-4b»: on a plant account the same button opens the tablet for
             // fifteen minutes, and the toast must name that, not the hour.
             toast.success(
                 answer.data.tablet === true
                     ? `${shortenName(worker.full_name)} може увійти через планшет біля входу ` +
                           'протягом 15 хвилин: сканує QR, вводить свій номер і придумує пароль.'
-                    : `${shortenName(worker.full_name)} має годину: зайти на сайт за своїм ` +
-                          'номером телефону і придумати пароль.',
+                    : `${shortenName(worker.full_name)} має годину: прочитайте людині код, вона ` +
+                          'зайде на сайт за своїм номером телефону, введе його й придумає пароль.',
                 9000,
             );
         },
         onError: (error: Error) => toast.error(error.message, 6000),
     });
+
+    /**
+     * The lost phone («СК-32»). Asked first: the account has no second factor
+     * until somebody binds a new chat, and only that person can.
+     */
+    const clearTelegramMutation = useMutation({
+        mutationFn: () => adminApi.clearTelegram(worker.id),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: staffKeys.workerRights(worker.id) });
+            toast.success(`Прив'язку Telegram очищено: ${shortenName(worker.full_name)}.`);
+        },
+        onError: (error: Error) => toast.error(error.message, 6000),
+    });
+
+    const handleClearTelegram = async () => {
+        const ok = await confirm({
+            title: "Очистити прив'язку Telegram?",
+            message:
+                `${worker.full_name} не отримуватиме повідомлень і не підтверджуватиме вхід, поки ` +
+                'не підключить Telegram знову. Попередній чат отримає про це повідомлення.',
+            confirmLabel: "Очистити прив'язку",
+            danger: true,
+        });
+        if (!ok) return;
+        clearTelegramMutation.mutate();
+    };
 
     const handleResetPassword = async () => {
         const ok = await confirm({
@@ -519,7 +553,8 @@ export function useWorkerDossier({
             message:
                 `${worker.full_name} втратить пароль негайно, разом з усіма активними сесіями. ` +
                 'Під час наступного входу за своїм номером людина побачить прохання придумати новий ' +
-                'пароль. Робіть це лише тоді, коли пароль забуто або скомпрометовано.',
+                'пароль, а після нього підключить Telegram знову. Робіть це лише тоді, коли пароль ' +
+                'забуто або скомпрометовано.',
             confirmLabel: 'Скинути й завершити сесії',
             danger: true,
         });
@@ -965,6 +1000,10 @@ export function useWorkerDossier({
         canOpenTablet: !isSelf && canAssignRoles && viewerRank >= SUPERVISOR_RANK,
         reopenFirstPassword: () => reopenFirstPasswordMutation.mutate(),
         isReopeningFirstPassword: reopenFirstPasswordMutation.isPending,
+        /** The partner's code from the last press, for this person only («СК-32»). */
+        firstPasswordCode: revealedCode?.workerId === worker.id ? revealedCode.code : null,
+        handleClearTelegram,
+        isClearingTelegram: clearTelegramMutation.isPending,
 
         isFounder,
         handleSaveWorker,

@@ -41,7 +41,6 @@ from services.admin_posts import (
     assert_registrable_bundle,
 )
 from services.admin_rights import apply_post_rights
-from services.admin_roles import FIRST_PASSWORD_WINDOW
 
 # Shared with the QR registration path: the same Postgres advisory lock, so two
 # people being registered at the same time can never get the same number. The
@@ -49,6 +48,7 @@ from services.admin_roles import FIRST_PASSWORD_WINDOW
 # against the auto-assignment scan without running it.
 from services.auth_service import (
     _WORKER_CODE_LOCK_KEY,
+    FIRST_PASSWORD_WINDOW,
     contact_variants,
     get_next_worker_code_async,
 )
