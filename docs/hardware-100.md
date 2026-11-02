@@ -253,7 +253,7 @@ refused or that were not re-read keep their 28–30.10 date).
   budget for the APs' draw: nine EAP653 ≤ 122 W (13,5 W each), nine EAP670 ≤ 188 W (20,8 W each).
   TL-SG2218P (16 PoE+, 150 W, 2 SFP) ₴12 031 (Moyo, «Закінчується») carries nine EAP653 but not nine
   EAP670, and TP-Link marks it **End of Life**; 2 × TL-SG2210MP (8 PoE+, 150 W) ₴8 999 each (Telemart)
-  carry either. The TL-SG2016P (8 PoE, 120 W) fails the budget. Which switch: card В-77. For 200: 17 APs —
+  carry either. The TL-SG2016P (8 PoE, 120 W) fails the budget. Which switch: card В-77 — **decided 01.11.2026 on Fable: ★ two TL-SG2210MP** (an End-of-Life model gets no firmware and darkens the whole hall with one failure; +₴5 967, ≈ 0,3 % of the budget, buys the EAP670 headroom and half a hall on one failure); the purchase at the owner's word. For 200: 17 APs —
   EAP653 on two 16-port switches (230 W of 300), EAP670 on three 8-port (354 W of 450). EAP650 not
   re-read.
 
@@ -316,11 +316,11 @@ quote); badges (Ц, deferred); the workers' phones (their own); the server for 2
 
 ## What the owner owes
 
-1. The network: B Omada (★) or A four more Decos — card В-54.
+1. ~~The network: B Omada (★) or A four more Decos — card В-54.~~ **Answered 31.10.2026 «a»: Omada**, with «собери полную архитектуру… протести» and four Decos to place — the Decos stay the office, warehouse and transition network (P-42 addendum 2); the test is on the first batch's sample. Omada is bought in Ukraine, not in China: TP-Link's Chinese line (TL-XAP…) runs Chinese firmware and cloud and is not the global EAP/OC SKU — card В-81.
 2. The tablet tier: Galaxy Tab A11+ 6/128 (★) or Redmi Pad 2 4/128 — card В-55.
 3. The samples above before the main order; the enclosure's path (MOQ 300 abroad, or a local metal shop).
 4. The monthly label use, for line H.
-5. The day the server moves to the cable (the script is ready; the owner on site) and the НГ-1 slot —
+5. **Answered 31.10.2026 В-64 «b»: the server moves next to the gateway, onto the cable, and the three Godex stay where they are on the spare Debian client as the «М» print host (plan P-60, roadmap И-11).** The day the server moves (the script is ready; the owner on site) and the НГ-1 slot —
    ★ 30.10 18:30.
 6. The MDM at order time: ★ Headwind, or Knox Manage.
 

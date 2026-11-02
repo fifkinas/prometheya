@@ -32,6 +32,12 @@ about twenty with spares, against the hundred and more below. The core switch ca
 zone switches fall away unless the welding Wi-Fi fails, and then the welding zone gets its 24 drops
 and one zone switch. Where the welding node stands is the pilot's ping test.
 
+**P-60 (the owner's В-64 «b», 31.10.2026; roadmap И-11):** the server moves next to the gateway, onto the
+cable, instead of a cable run to the room it stands in now; the three Godex stay in that room on the spare
+Debian client running the «М» print agent (`scripts/station-agent`), so that room keeps one drop — for the
+print host — and every «beside the server» placement above (the core, the UPS, the standby) is re-read on
+the day the server moves. The day is the owner's.
+
 ## Topology
 
 ```

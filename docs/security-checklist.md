@@ -126,6 +126,43 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 | И-5 | A leaver keeps what he knew: the shared mailboxes, cabinets and keys were on nobody's list (the runbook's holders «—»), and archiving closed only the site and the Hik door — **closed by design 23.10.2026.** «И-5b» on dev: the registry «Доступи» (a named person responsible on every row, holders with dates, the vault item's name — never a password, token or key; `tests/test_accesses.py` reads the columns); archiving a leaver opens a list with the site's own closures as done proofs and one step per held access, due in 24 hours (a key or a device to retrieve in 7 days), skipped only with a reason, a Telegram at 09:00 to whoever has a step overdue; `MANAGE_ACCESSES` to «Директор» and «Програміст» only (`docs/auth.md`). «И-5a» the vault (Vaultwarden) beside it; «И-5c» the automatic rotation only where the mailboxes are Google Workspace (В-26). **«И-5d» deferred, and why:** a bridge that writes the new password into the vault item needs a vault master password on the server, and in scenario A that hands the intruder the whole vault — not before the standby and a bench proof that the CLI edits against Vaultwarden | MEDIUM | 1.5 | И-5b on dev; filling the registry is the owner's |
 | Ж-4d | Server-side request forgery, new with the smart registration (23.10.2026) and closed by design: the one place the server fetches a link a person typed is `core/urlfetch.py` — http/https on ports 80, 443, 8080, 8443; every resolved address checked before the connection and again after each of at most three redirects (loopback, private, link-local with 169.254.169.254, unique-local, site-local, shared, multicast, reserved, the IPv4 inside a mapped, NAT64, 6to4 or Teredo address — one bad address refuses the name); the connection to the checked address, never a second lookup (DNS rebinding), with `Host` and SNI the name; 1 MiB for a page and 5 MiB for a photo counted on the bytes, ten seconds in all, `html.parser` only; the two routes behind `MANAGE_WAREHOUSE` and 30 calls per ten minutes, a refused address and a name that does not resolve one identical answer (422, the same bytes) with the class, host and address in the log only, so the routes are no oracle over our network's names; `tests/test_urlfetch.py` and `tests/test_urlfetch_routes.py` never open a socket (`docs/warehouse.md`, «Smart registration by URL») — **on dev 23.10.2026** | HIGH if unguarded | 1 | — |
 
+## The M2-21 baseline scan (01.11.2026) → decisions (Fable, plan P-58)
+
+`claude-security` 0.12.0 over the whole repository at `009f0087` (dev, clean tree), `medium`, the attack-surface
+focus: 23 findings — 0 critical, 0 high, 7 medium, 16 low; 154 agents, 15,97 M tokens, 56 min. The report lives in
+`CLAUDE-SECURITY-20261101-122655/` at the repo root, gitignored by its own `.gitignore` — never committed, never
+quoted for its two CWE-798 values (F15's key id, F22's password). The panel lowered F8 and F15 MEDIUM → LOW; the
+stamp says «unverified» for one reason only — F15 names a file that exists only in history, so the renderer left it
+out of the JSONL/SARIF. Decided 01.11.2026 16:30 on Fable; built under the deferred-verdict rule.
+
+| # | Sev | Where | What | Decision → row |
+|---|---|---|---|---|
+| F1 | MED | `auth.login_worker` | a phone number + any live code signs in as that person, from any network | a known phone: first-use trust, a second phone confirmed by the bound chat, the old phone or the chief → **СК-30** |
+| F3 | MED | `ws_manager.QrSessionStore.claim` | cookieless polling keeps a table code alive forever | an absolute life: issue + TTL + claim window (11 / 15 min) → **СК-31** |
+| F4 | MED | `auth.identify` | the anonymous identify hands out the Telegram ticket | no worker ticket from identify; the partner window needs a keeper's code; a promotion clears the chat → **СК-32** |
+| F5 | MED | `auth_bot._open_login_link` | the bot binds a worker's chat from a phone-number ticket | the bot link only from the cabinet behind a proved, trusted session → **СК-32** |
+| F2 | MED | `auth_bot._link_and_congratulate` | the password alone moves `tg_chat_id`; bot failures counted per chat | the bound chat presses «Так» first; failures count against the account → **СК-32** |
+| F6 | MED | `urlfetch._media_type` | ReDoS on a remote Content-Type stalls the one worker | the value capped at 256, one `\s*["']?`, long header lines refused → **M2-21a** |
+| F7 | MED | `director.override_day_attendance` (+ `:1479`, `:1594`, `pay_days`, `void_payout`, `set_personal`) | HR rewrites and locks her own hours | 403 when the subject is the actor and the actor is excluded from self-marking → **M2-21a** |
+| F8 | LOW | `foreman_service.process_auth_request:524` | a wrong password answers differently from an unknown number | one 404, no count on the wire → **M2-21a** |
+| F9 + F18 | LOW | `security.kiosk_token_is_valid` | the kiosk gate fails open with no password or a failed startup read | fail closed; a dev opt-in flag refused in production; the settings re-read on a timer → **M2-21a** |
+| F10 | LOW | `admin_roles.change_worker_password` | a password oracle with no lockout, journal or notice | cheap checks first, the login's fail/lockout keys, journal + Telegram → **M2-21a** |
+| F11 | LOW | `foreman_service.process_auth_request:518` | anyone locks a manager out by account id | the lockout keyed by account + address → **M2-21a** |
+| F12 + F20 | LOW | `production_reads.get_productivity`, `reconcile`, the person's card | hidden people shown below the stealth gate | `masked_people` / 404; the order page's «Хто робив» → **M2-21a** |
+| F13 | LOW | `StationApp.notAStickerText`, `stationErrors.noEnterScanText` | 24 of 25 badge digits on the screen | badge-shaped text never echoed → **M2-21a** |
+| F14 | LOW | `admin_archive.archived_worker_card` | employment fields to `REGISTER_WORKERS` without `EXPORT_SALARY` | gated on `EXPORT_SALARY` → **M2-21a** |
+| F15 | LOW | history only: commit `22f91fca` | the `prometheya-bot` service-account key, no record of its deletion | the owner deletes it in IAM (**Ш-22**); no history rewrite while the remote is private |
+| F16 | LOW | `battery_import.read_sheet` | an xlsx zip bomb | `infolist()` sizes and ratio before `load_workbook` → **M2-21a** |
+| F17 | LOW | `role_service.update_role` | a director lowers «Програміст» to rank 5 | the programmer bundle's rank only under `wears_programmer` → **M2-21a** |
+| F19 | LOW | `export_job._send_print_copy` | the daily workbook over plain HTTP to a default LAN address | off unless configured; the pull model over HTTPS — needs the office PC → **M2-21b** |
+| F21 | LOW | `scripts/station-agent/bootstrap.sh:137` | the USB serial unescaped into a root udev rule | an allowlist + `printf` → **M2-21a** |
+| F22 | LOW | `scripts/staging_migrate.py:58` | a constant staging superuser password, the copy left running | a per-run password, no host port, teardown by default — with the next rehearsal → **M2-21b** |
+| F23 | LOW | `scripts/standby/failover.sh:199` | `--break-in` keeps `HIK_WEBHOOK_SECRET` | regenerated with the JWT secret; a coverage test → **M2-21a** |
+
+After both batches: a `claude-security` «scan changes» over `009f0087..dev`; the final whole-repo gate after Р-27,
+with the 97 files the baseline's inventory put in no component (the compose files, `deploy.sh`, the Dockerfiles,
+`prestart.sh`, the nginx confs, the foreman frontend api, `nav.ts`, `useDirectorData.ts`) scoped in explicitly.
+
 ## Not yet verified on the plant (read-only, one SSH session)
 
 - `PasswordAuthentication no` in the server's `sshd_config`.
