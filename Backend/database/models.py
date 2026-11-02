@@ -3013,6 +3013,13 @@ class WorkerSession(Base):
     geo_lon: Mapped[float | None] = mapped_column(Float, nullable=True)
     geo_accuracy_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
     geo_state: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    # «СК-30»: the known phone this session was opened from. NULL for a session
+    # no phone cookie stands behind -- a management login, a table PIN or badge,
+    # a cookie from before the table. Forgetting a device ends exactly the rows
+    # that name it; the 2 h belt on the contacts and the PIN reads it too.
+    device_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("worker_devices.id", ondelete="SET NULL"), nullable=True
+    )
 
     worker = relationship("Worker")
 
@@ -3036,6 +3043,92 @@ class WorkerSession(Base):
         Index("ix_worker_sessions_worker_id", "worker_id", "last_seen_at"),
         # And every authenticated request is a lookup by the claim.
         Index("ix_worker_sessions_jti", "jti"),
+        Index(
+            "ix_worker_sessions_device_id",
+            "device_id",
+            postgresql_where=sa_text("device_id IS NOT NULL"),
+        ),
+    )
+
+
+class WorkerDevice(Base):
+    """A phone a worker signs in from («СК-30», P-58, M2-21 F1).
+
+    After «СК-24» a worker's identity rested on a phone number and a live code,
+    and the code proves a screen, not a person. This row is the person half:
+    the phone holds a long-lived random cookie (`worker_device`), and a login
+    from a phone the person has no trusted row for opens no session until
+    somebody who can vouch says yes (`services/worker_devices.py`).
+
+    One row per person per phone: `token_hash` is the sha256 of
+    `<worker_id>:<cookie>`, so a phone lent to a colleague keeps its one cookie
+    and its owner's trust. Unique among live rows only: a forgotten or refused
+    phone that asks again gets a new row, and the old one stays as the record
+    of what happened to it.
+    """
+
+    __tablename__ = "worker_devices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("workers.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The same crude read as `worker_sessions.device_label`, computed once.
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    # Where the phone last signed in from, as a person reads it: the table and
+    # what the position said («СК-25»). A pending phone has no session to read
+    # this from, and the people asked to vouch for it need it.
+    place: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    # NULL on a phone still waiting for an answer.
+    trusted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # `first`, `telegram`, `device` or `chief:<id>`: who vouched for it.
+    trusted_by: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    worker = relationship("Worker")
+
+    __table_args__ = (
+        CheckConstraint(
+            "(trusted_at IS NULL) = (trusted_by IS NULL)",
+            name="ck_worker_devices_trusted_pair",
+        ),
+        CheckConstraint(
+            "trusted_by IS NULL OR trusted_by ~ '^(first|telegram|device|chief:[0-9]+)$'",
+            name="ck_worker_devices_trusted_by",
+        ),
+        CheckConstraint(
+            "(revoked_at IS NULL) = (revoked_reason IS NULL)",
+            name="ck_worker_devices_revoked_pair",
+        ),
+        Index(
+            "uq_worker_devices_token_hash",
+            "token_hash",
+            unique=True,
+            postgresql_where=sa_text("revoked_at IS NULL"),
+        ),
+        # Trust on first use is one phone: two logins racing on a person's
+        # morning cannot both be it, and the loser is an ordinary new phone.
+        Index(
+            "uq_worker_devices_one_first",
+            "worker_id",
+            unique=True,
+            postgresql_where=sa_text("trusted_by = 'first' AND revoked_at IS NULL"),
+        ),
+        Index("ix_worker_devices_worker_id", "worker_id", "revoked_at"),
+        # The chief's «Нові телефони» reads the plant's waiting rows on every poll.
+        Index(
+            "ix_worker_devices_pending",
+            "last_seen_at",
+            postgresql_where=sa_text("trusted_at IS NULL AND revoked_at IS NULL"),
+        ),
     )
 
 

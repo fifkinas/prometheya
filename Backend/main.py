@@ -643,6 +643,17 @@ CONSTRAINT_MESSAGES = {
     "uq_worker_badges_token_hash": "Такий бейдж уже існує — видайте ще раз",
     "ck_worker_badges_revoked_reason": "Причина згасання бейджа — lost, reissued або archived",
     "ck_worker_badges_revoked_pair": "Згаслий бейдж має час і причину, чинний — жодного",
+    # «СК-30»: a phone. The service inserts against both uniques with ON CONFLICT,
+    # so they answer only a race the service did not expect.
+    "uq_worker_devices_token_hash": "Цей телефон уже записано — відскануйте код ще раз",
+    "uq_worker_devices_one_first": (
+        "Перший телефон цієї людини вже прив'язано — відскануйте код ще раз"
+    ),
+    "ck_worker_devices_trusted_pair": "Підтверджений телефон має час і того, хто підтвердив",
+    "ck_worker_devices_trusted_by": (
+        "Телефон підтверджує перший вхід, Telegram, старий телефон або керівник"
+    ),
+    "ck_worker_devices_revoked_pair": "Забутий телефон має час і причину, чинний — жодного",
     # «Т-2b»: the table tablet's heartbeat row. The beat is an upsert, so the
     # unique answers only two pages that made the same id.
     "uq_station_tablets_device": "Цей планшет уже записано — оновіть сторінку «Пристрої»",

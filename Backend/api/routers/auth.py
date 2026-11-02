@@ -1,5 +1,6 @@
 import logging
 from datetime import date, timedelta
+from typing import Literal
 
 from fastapi import (
     APIRouter,
@@ -26,6 +27,7 @@ from core.security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_DELETE_PARAMS,
     COOKIE_PARAMS,
+    DEVICE_COOKIE_PARAMS,
     FLOOR_PROOF_REFUSAL,
     KIOSK_COOKIE_PARAMS,
     KIOSK_SESSION_EXPIRE_MINUTES,
@@ -64,7 +66,7 @@ from core.sessions import (
     revoke_others,
     session_still_open,
 )
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
 from database.models import AdminActionLog, Worker, Workplace
 from services import (
@@ -82,6 +84,7 @@ from services import (
     telegram_service,
     ui_settings,
     worker_badges,
+    worker_devices,
     worker_journal,
     worker_requests,
 )
@@ -90,8 +93,9 @@ from services.auth_service import (
     identify_contact,
     issue_login_ticket,
     issue_telegram_ticket,
-    process_login,
+    resolve_login_worker,
     set_first_password,
+    spend_login_code,
     tell_the_keepers_of_a_password,
 )
 from services.post_roles import print_role_of
@@ -204,14 +208,64 @@ async def login_worker(
     # (or, for a table's code, taken) at a screen that is on its socket now.
     await require_qr_session(data.session_id)
     code = await manager.sessions.get(data.session_id)
-    table_code = code is not None and code.is_table_code
     geo = geo_signal.parse(data.geo)
-    if table_code and code is not None:
+    if code is not None and code.is_table_code:
         await table_login.refuse_a_taken_code(code)
 
+    worker = await resolve_login_worker(data.contact_info, db, data.session_id)
+
+    # «СК-30»: the code proves a screen, the phone proves the person. A phone
+    # this person has no trusted row for spends nothing and gets no session.
+    admission = await worker_devices.admit(
+        db,
+        worker,
+        request.cookies.get(DEVICE_COOKIE_PARAMS["key"]),
+        request,
+        worker_devices.place_of(code.workplace_code if code is not None else None, geo),
+    )
+    worker_devices.set_device_cookie(response, admission.token)
+    if admission.state == worker_devices.PENDING:
+        pending, is_new = await worker_devices.open_request(
+            worker, admission.device, data.session_id, data.contact_info, geo
+        )
+        await db.commit()
+        if is_new:
+            await worker_devices.ask_the_chat(worker, admission.device, pending)
+        return _confirm_device_answer(pending)
+
+    return await _finish_login(
+        db, request, response, worker, data.session_id, code, geo, admission.device.id
+    )
+
+
+def _confirm_device_answer(pending: worker_devices.DeviceRequest) -> dict[str, object]:
+    return {
+        "status": "confirm_device",
+        "via": pending.via,
+        "request_id": pending.request_id,
+        "title": worker_devices.CONFIRM_TITLE,
+        "line": worker_devices.VIA_LINES[pending.via],
+    }
+
+
+async def _finish_login(
+    db: AsyncSession,
+    request: Request,
+    response: Response,
+    worker: Worker,
+    session_id: str,
+    code: QrSession | None,
+    geo: geo_signal.Geo | None,
+    device_id: int,
+) -> dict[str, object]:
+    """The session and the seat of a login whose phone is known.
+
+    Shared by `POST /auth/login` and the poll that completes a confirmed phone.
+    """
+    table_code = code is not None and code.is_table_code
     # A table's code is not spent by the login: it has to stay this device's
     # until the seat lands («СК-23»), so `seat_at_code` spends it below.
-    worker = await process_login(data.contact_info, db, data.session_id, spend=not table_code)
+    await spend_login_code(worker, db, session_id, spend=not table_code)
 
     # A promoted person let in by the tablet without a password («Х-4»; since
     # «Х-4b» only behind a bound chat or a keeper's stamp) gets a worker's
@@ -225,7 +279,7 @@ async def login_worker(
     # The device row first, because the cookie has to carry its id: a token
     # naming a session that was never written is a token get_current_user
     # refuses, and the person would be handed a login that does not work.
-    # Committed here rather than left to the caller — process_login has already
+    # Committed here rather than left to the caller — the spend has already
     # written to this session, and get_db does not commit on the way out.
     #
     # «СК-24»: born proved -- the code above was spent or taken at a live
@@ -238,12 +292,13 @@ async def login_worker(
         proved=True,
         proved_station_code=code.workplace_code if code is not None else None,
         geo=geo,
+        device_id=device_id,
     )
     seat: dict | None = None
     if table_code and code is not None:
         # One transaction for the cookie's row and the seat: a code another
         # device took first is refused before anything lands (`CODE_USED`).
-        await table_login.take_table_code(data.session_id, device)
+        await table_login.take_table_code(session_id, device)
         table_login.note_place(db, worker, code.workplace_code or "", geo)
         seat = await table_login.seat_at_code(db, worker, code)
     else:
@@ -266,6 +321,91 @@ async def login_worker(
         "seated": bool(seat and seat["result"] == table_login.BOUND),
         "seat": seat,
     }
+
+
+def _device_request_subject(request: Request) -> str:
+    """Count a poll against its request: the plant is one address behind its NAT."""
+    return f"req:{request.path_params.get('request_id', '')}"
+
+
+@router.get(
+    "/device-status/{request_id}",
+    dependencies=[
+        Depends(RateLimit("device_status", limit=240, window=600, key_by=_device_request_subject)),
+        # The flood ceiling for invented ids, sized like /auth/check's.
+        Depends(RateLimit("device_status_ip", limit=3000, window=600)),
+    ],
+)
+async def device_status(
+    request_id: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """The waiting phone asks whether somebody has vouched for it («СК-30»).
+
+    Public, because the phone has no session yet; the phone's own cookie is the
+    gate, so a request id alone completes nothing. Anything but the phone that
+    asked hears what a dead id hears. On a yes the login completes here with the
+    held code while it lives, and otherwise the next scan logs in at once.
+
+    `trusted` on an expired answer says which of the two a rescan will meet.
+    """
+    expired = {"status": "expired", "detail": worker_devices.RESCAN, "trusted": False}
+    pending = await worker_devices.load_request(request_id)
+    if pending is None:
+        return expired
+    device_cookie = request.cookies.get(DEVICE_COOKIE_PARAMS["key"])
+    row = await worker_devices.phone_of_request(db, pending, device_cookie)
+    if row is None:
+        return expired
+
+    state = worker_devices.state_of(row)
+    if state == worker_devices.REVOKED:
+        return {"status": "denied", "detail": worker_devices.DENIED_DETAIL}
+    if state == worker_devices.PENDING:
+        # Waiting is the phone's page being open: the code stays alive for as
+        # long as a claim may keep it, and the «СК-31» cap holds over that.
+        await manager.claim_session(pending.session_id)
+        return {
+            "status": "pending",
+            "via": pending.via,
+            "title": worker_devices.CONFIRM_TITLE,
+            "line": worker_devices.VIA_LINES[pending.via],
+        }
+
+    expired_trusted = {**expired, "trusted": True}
+    # One poll completes the login; a second one at the same instant lost.
+    if await worker_devices.take_request(request_id) is None:
+        return expired_trusted
+    code = await manager.sessions.get(pending.session_id)
+    if code is None:
+        return expired_trusted
+    try:
+        if code.is_table_code:
+            await table_login.refuse_a_taken_code(code)
+        worker = await resolve_login_worker(pending.contact, db, pending.session_id)
+        if worker.id != pending.worker_id:
+            return expired_trusted
+        row.last_seen_at = now_kyiv()
+        answer = await _finish_login(
+            db,
+            request,
+            response,
+            worker,
+            pending.session_id,
+            code,
+            geo_signal.parse(pending.geo),
+            row.id,
+        )
+    except HTTPException as refusal:
+        # The person is vouched for and the row says so; only this code is lost.
+        await db.rollback()
+        logger.info("Confirmed phone needs a new code: %s", refusal.status_code)
+        return expired_trusted
+    if device_cookie:
+        worker_devices.set_device_cookie(response, device_cookie)
+    return answer
 
 
 class IdentifyRequest(BaseModel):
@@ -699,6 +839,7 @@ async def my_station_pin(current_user: Worker = Depends(get_current_user)):
 )
 async def set_my_station_pin(
     data: StationPinRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(refuse_table_session_profile),
 ):
@@ -711,8 +852,10 @@ async def set_my_station_pin(
 
     Never from a table session («Т-1»): that session is a badge or a PIN at a
     shared screen, and a badge picked up off the floor must not buy the
-    finder a PIN of their own that outlives the badge's revocation.
+    finder a PIN of their own that outlives the badge's revocation. Nor from a
+    fresh session that did not come from a trusted phone («СК-30», F1's minimum).
     """
+    await worker_devices.refuse_fresh_session(db, session_id_of(request), current_user)
     state = await station_pin.set_pin(db, current_user, data.pin, actor=current_user)
     return {"status": "success", "data": state}
 
@@ -1054,10 +1197,16 @@ async def my_profile(current_user: Worker = Depends(refuse_table_session_profile
 @router.patch("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])
 async def edit_my_profile(
     data: ProfileEdit,
+    request: Request,
     current_user: Worker = Depends(refuse_table_session_profile),
     db: AsyncSession = Depends(get_db),
 ):
-    """Change your own phone or email. Nothing else is on this route."""
+    """Change your own phone or email. Nothing else is on this route.
+
+    A contact outlives the session that changed it, so a fresh session that did
+    not come from a trusted phone may not («СК-30», F1's minimum).
+    """
+    await worker_devices.refuse_fresh_session(db, session_id_of(request), current_user)
     return {
         "status": "success",
         "profile": await self_profile.update_own_contacts(db, current_user, data),
@@ -1180,11 +1329,14 @@ TELEGRAM_LINK_MANAGEMENT_ACCOUNT = (
 async def device_may_bind_telegram(request: Request, db: AsyncSession, worker: Worker) -> bool:
     """Whether this device may ask for the bot link beyond the floor proof.
 
-    The one place the trusted device of «СК-30» goes in: a chat bound from a phone
-    nobody has vouched for would hand the bound-chat confirmation to whoever holds
-    that phone. Answers yes until `worker_devices` exists.
+    The trusted device of «СК-30»: a chat bound from a phone nobody has vouched
+    for would hand the bound-chat confirmation to whoever holds that phone. A first
+    use counts, as it does on the old-phone channel; a session with no known phone
+    behind it does not, and a new scan does not make one until that session ends.
     """
-    return True
+    return (
+        await worker_devices.trusted_device_of(db, session_id_of(request), worker.id)
+    ) is not None
 
 
 @router.post(
@@ -1211,7 +1363,7 @@ async def telegram_link(
     if current_user.system_role in password_2fa_roles():
         raise HTTPException(status_code=403, detail=TELEGRAM_LINK_MANAGEMENT_ACCOUNT)
     if not await device_may_bind_telegram(request, db, current_user):
-        raise HTTPException(status_code=403, detail=FLOOR_PROOF_REFUSAL)
+        raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
     return {
         "status": "success",
         "ticket": await issue_telegram_ticket(current_user, from_cabinet=True),
@@ -1687,6 +1839,122 @@ async def end_my_other_sessions(
     )
     response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": "success", "ended": ended}
+
+
+# --------------------------------------------------------------------------
+# «Пристрої»: the known phones («СК-30»)
+# --------------------------------------------------------------------------
+class DeviceAnswer(BaseModel):
+    """«Замінити телефон», «Додати другий» or «Ні» / «Відхилити»."""
+
+    answer: Literal["replace", "add", "deny"]
+
+
+@router.get("/devices", dependencies=[Depends(RateLimit("my_devices", limit=240, window=600))])
+async def my_devices(
+    request: Request,
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
+    """The person's phones; and on a trusted one, the new phones asking for access.
+
+    `requests` is empty on any other session: the question is for a phone that
+    can vouch, and a session that cannot must not be shown it.
+    """
+    jti = session_id_of(request)
+    _, device = await worker_devices.device_of_session(db, jti)
+    trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
+    return {
+        "status": "success",
+        "devices": await worker_devices.own_phones(
+            db, current_user.id, device.id if device is not None else None
+        ),
+        "requests": (
+            await worker_devices.own_requests(db, current_user.id) if trusted is not None else []
+        ),
+        "can_answer": trusted is not None,
+    }
+
+
+@router.post(
+    "/devices/requests/{request_id}",
+    dependencies=[Depends(RateLimit("my_device_answer", limit=60, window=600))],
+)
+async def answer_my_device_request(
+    request_id: str,
+    data: DeviceAnswer,
+    request: Request,
+    response: Response,
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
+    """The old phone answers «Новий телефон просить доступ».
+
+    The caller's own request on the caller's own trusted phone, and nothing else.
+    «Замінити телефон» pressed on the old phone ends that phone's session too:
+    `ended_self` tells the screen, and the cookie goes in the same response.
+    """
+    jti = session_id_of(request)
+    trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
+    if trusted is None:
+        raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    pending = await worker_devices.load_request(request_id)
+    if pending is None or pending.worker_id != current_user.id:
+        raise HTTPException(status_code=404, detail=worker_devices.REQUEST_GONE)
+    done = await worker_devices.answer_request(
+        db,
+        pending,
+        data.answer,
+        by=worker_devices.VIA_DEVICE,
+        actor_name=current_user.full_name,
+    )
+    ended_self = trusted.id in done.replaced_ids
+    if ended_self:
+        response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
+    return {
+        "status": "success",
+        "result": done.result,
+        "replaced": done.replaced,
+        "ended_self": ended_self,
+    }
+
+
+@router.delete(
+    "/devices/{device_id}",
+    dependencies=[Depends(RateLimit("my_device_forget", limit=60, window=600))],
+)
+async def forget_my_device(
+    device_id: int,
+    request: Request,
+    response: Response,
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
+    """«Забути пристрій»: the phone and every session opened from it.
+
+    Always allowed on the phone in hand. Another phone may be forgotten only from
+    a trusted one: a session with no known phone behind it must not be able to
+    throw the person's real phone off the account.
+    """
+    jti = session_id_of(request)
+    row = await worker_devices.own_device(db, current_user.id, device_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=worker_devices.DEVICE_NOT_FOUND)
+    trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
+    _, current = await worker_devices.device_of_session(db, jti)
+    ended_self = current is not None and current.id == row.id
+    if trusted is None and not ended_self:
+        raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    await worker_devices.forget_device(
+        db,
+        row,
+        current_user,
+        reason=worker_devices.REASON_FORGOTTEN_SELF,
+        actor_name=current_user.full_name,
+    )
+    if ended_self:
+        response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
+    return {"status": "success", "ended_self": ended_self}
 
 
 # --------------------------------------------------------------------------

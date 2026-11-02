@@ -14,16 +14,24 @@ scanners into a 429 on the screen meant to watch it.
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
 from core.ratelimit import RateLimit
 from core.security import RequirePermission
+from core.stealth import is_masked_for
 from database.config import get_db
-from database.models import Worker
-from services import device_admin, station_commands, station_tablets, station_touches
+from database.models import Worker, WorkerDevice
+from services import (
+    device_admin,
+    station_commands,
+    station_tablets,
+    station_touches,
+    worker_devices,
+)
+from services.admin_authority import assert_can_manage
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -90,6 +98,68 @@ async def list_devices(
 ) -> dict:
     """The server's printers, then every PC with its printers and devices."""
     return {"status": "success", "data": await device_admin.list_devices(db)}
+
+
+class PhoneAnswer(BaseModel):
+    """«Замінити телефон», «Додати другий» or «Відхилити»."""
+
+    answer: Literal["replace", "add", "deny"]
+
+
+@router.get("/devices/phones", dependencies=[_devices_read])
+async def list_phones(
+    worker_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict[str, object]:
+    """«Нові телефони» and the known phones («СК-30»): people the reader may manage and see."""
+    return {
+        "status": "success",
+        "requests": await worker_devices.chief_requests(db, current_user),
+        "phones": await worker_devices.plant_phones(db, current_user, worker_id),
+    }
+
+
+@router.post("/devices/phones/requests/{request_id}", dependencies=[_devices_write])
+async def answer_phone_request(
+    request_id: str,
+    data: PhoneAnswer,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict[str, object]:
+    """«Це він/вона» or «Відхилити»: the right, the rank and the stealth rule."""
+    pending, _ = await worker_devices.load_for_chief(db, current_user, request_id)
+    done = await worker_devices.answer_request(
+        db,
+        pending,
+        data.answer,
+        by=f"chief:{current_user.id}",
+        actor_name=current_user.full_name,
+        actor_id=current_user.id,
+    )
+    return {"status": "success", "result": done.result, "replaced": done.replaced}
+
+
+@router.delete("/devices/phones/{phone_id}", dependencies=[_devices_write])
+async def forget_phone(
+    phone_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict[str, object]:
+    """«Забути пристрій» from «Пристрої»: the phone and its sessions, by the same gates."""
+    row = await db.get(WorkerDevice, phone_id)
+    owner = await db.get(Worker, row.worker_id) if row is not None else None
+    if row is None or owner is None or is_masked_for(current_user, owner):
+        raise HTTPException(status_code=404, detail=worker_devices.DEVICE_NOT_FOUND)
+    assert_can_manage(current_user, owner)
+    await worker_devices.forget_device(
+        db,
+        row,
+        owner,
+        reason=f"Забуто: {current_user.full_name}"[:120],
+        actor_name=current_user.full_name,
+    )
+    return {"status": "success"}
 
 
 @router.get("/devices/touches", dependencies=[_devices_read])

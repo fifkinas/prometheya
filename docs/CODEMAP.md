@@ -121,7 +121,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/admin_service.py` — the facade that re-exports the split admin modules
 - `Backend/services/announce_service.py` — scheduling, synthesising and playing the plant's announcements — `announce_due_slots`, `effective_tempo`
 - `Backend/services/audio_pipeline.py` — ElevenLabs synthesis and the two-pass loudness normalisation — `synthesize`, `normalize_loudness`
-- `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `set_first_password`
+- `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `resolve_login_worker`, `spend_login_code`, `set_first_password`
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it; the run's record and lock in Redis and the sealed copy the panel downloads («И-1») — `auto_backup_database`, `claim_backup_lock`, `release_backup_lock`, `read_backup_state`, `seal_manual_copy`, `take_sealed_copy`, `sweep_sealed_copies_job`
 - `scripts/release_version.sh` — «Ю»: the release number `1.MM.NN` for a deploy run, from `VERSION.json` and the run number (`docs/ci.md`)
 - `scripts/check_changes_entry.py` — «Ю»: one warning line when a `main` push touches the product without a `changes.json` entry; never a failure — `is_product`, `missing_entry`
@@ -254,6 +254,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/scan_replay.py` — «СК-20»: the record at the bench — a scan the station kept through an outage carries its own id, its bench time and its send time; the contact gaps from the station beats as the evidence, the PC beat's declared queue («СК-20c»: `was_declared`, `consume_declaration`), the bench time and its window, the drift, the chain-rule wait with its attempts, its fifth wait kept once as a refusal row, and the replayed refusal — `record_contact`, `device_was_silent_at`, `read_clock`, `bench_clock`, `clock_of_body`, `count_chain_wait`, `chain_wait_row_due`, `BenchClock`, `ChainWaitError`, `ReplayedRefusalError`
 - `Backend/services/scan_write_off.py` — «У-7»: the assembly scan writes its pack's components off the default warehouse's shelf, through the writer, behind the warehouse switch, and the days it did — `write_off_unit`, `auto_spend_on`, `set_auto_spend`, `write_off_days`
 - `Backend/services/worked_days.py` — which days a person worked, priced by the post they held that day — `days_from_marks`
+- `Backend/services/worker_devices.py` — «СК-30»: a worker's known phones — the device cookie's row, trust on first use, the request a new phone waits on, the three channels that vouch, forgetting a phone, and the 2 h belt on contacts and the PIN — `admit`, `open_request`, `answer_request`, `answer_from_chat`, `forget_device`, `trusted_device_of`, `belt_refuses`
 - `Backend/services/worker_journal.py` — the journal on a person's own dossier, kept for all time — `record`, `worker_journal`
 - `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`
 - `Backend/services/worker_requests.py` — the worker's own requests: pay me, raise me, this day is wrong

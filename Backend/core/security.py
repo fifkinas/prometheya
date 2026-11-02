@@ -144,6 +144,19 @@ COOKIE_DELETE_PARAMS: CookieDeleteParams = {
     "path": COOKIE_PARAMS["path"],
 }
 
+# «СК-30»: the phone's own cookie, which outlives every session on it. 400 days
+# is the browsers' cap, and each login renews it, so a phone in daily use never
+# reaches it. Strictly `lax` whatever COOKIE_SAMESITE says: the login arrives from
+# a link opened by a scan, and a stricter setting would make every phone new.
+DEVICE_COOKIE_MAX_AGE = 400 * 24 * 60 * 60
+DEVICE_COOKIE_PARAMS: CookieParams = {
+    "key": "worker_device",
+    "httponly": True,
+    "secure": COOKIE_SECURE,
+    "samesite": "lax",
+    "path": "/",
+}
+
 # The kiosk cookie. The LAN gate keeps the internet out of the QR flow, but
 # inside the plant nothing tied the kiosk to a *registered* device: anyone on
 # the factory wifi could open /tablet on their own phone, show a genuine QR to

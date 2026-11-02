@@ -63,6 +63,7 @@ from services import (
     trainee_stage,
     ui_settings,
     warehouse_ledger,
+    worker_devices,
 )
 from services.admin_authority import has_supervisor_authority
 from services.admin_people import STEALTH_REFUSAL
@@ -546,6 +547,50 @@ async def change_pin(
     )
     response.set_cookie(value=token, max_age=minutes * 60, **COOKIE_PARAMS)
     return {"status": "success", "message": "Пароль змінено", "ended": ended}
+
+
+class DeviceRequestAnswer(BaseModel):
+    """«Замінити телефон», «Додати другий» or «Відхилити»."""
+
+    answer: Literal["replace", "add", "deny"]
+
+
+@router.get(
+    "/device-requests",
+    dependencies=[Depends(RateLimit("foreman_device_requests", limit=240, window=600))],
+)
+async def foreman_device_requests(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """«Нові телефони» on the panel («СК-30»): the holder's own people, within `reaches()`."""
+    return {
+        "status": "success",
+        "requests": await worker_devices.foreman_requests(db, current_user),
+    }
+
+
+@router.post(
+    "/device-requests/{request_id}",
+    dependencies=[Depends(RateLimit("foreman_device_answer", limit=60, window=600))],
+)
+async def foreman_answer_device_request(
+    request_id: str,
+    data: DeviceRequestAnswer,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """«Це він/вона» or «Відхилити» for one of the holder's own people."""
+    pending, _ = await worker_devices.load_for_foreman(db, current_user, request_id)
+    done = await worker_devices.answer_request(
+        db,
+        pending,
+        data.answer,
+        by=f"chief:{current_user.id}",
+        actor_name=current_user.full_name,
+        actor_id=current_user.id,
+    )
+    return {"status": "success", "result": done.result, "replaced": done.replaced}
 
 
 @router.get("/workers", response_model=list[WorkerResponse])

@@ -31,7 +31,13 @@ from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.security import FLOOR_PROOF_REFUSAL
 from core.timeutils import now_kyiv
-from database.models import AdminActionLog, Worker, WorkerJournalEntry, WorkerSession
+from database.models import (
+    AdminActionLog,
+    Worker,
+    WorkerDevice,
+    WorkerJournalEntry,
+    WorkerSession,
+)
 from services import auth_service, power_watch, telegram_service
 from services.presence import BY_DOOR, Presence
 from services.ws_manager import manager
@@ -103,6 +109,32 @@ def fake_bot(monkeypatch):
     auth_bot.user_states.clear()
     yield fake
     auth_bot.user_states.clear()
+
+
+@pytest.fixture
+def known_phone_cookie(db, device_cookie):
+    """A session on a phone that is this person's first («СК-30»): what the link asks."""
+
+    async def _headers(worker) -> dict:
+        headers = await device_cookie(worker)
+        phone = WorkerDevice(
+            worker_id=worker.id,
+            token_hash=uuid.uuid4().hex,
+            label="Телефон",
+            trusted_at=now_kyiv(),
+            trusted_by="first",
+        )
+        db.add(phone)
+        await db.flush()
+        await db.execute(
+            update(WorkerSession)
+            .where(WorkerSession.worker_id == worker.id)
+            .values(device_id=phone.id)
+        )
+        await db.flush()
+        return headers
+
+    return _headers
 
 
 @pytest.fixture(autouse=True)
@@ -248,11 +280,11 @@ async def test_a_password_account_binds_at_the_bots_door_not_here(
 
 
 async def test_the_link_from_the_cabinet_binds_the_worker(
-    client, db, fake_bot, make_worker, device_cookie
+    client, db, fake_bot, make_worker, known_phone_cookie
 ):
     welder = await make_worker("worker", tg_chat_id=None)
 
-    resp = await client.post(TELEGRAM_LINK, headers=await device_cookie(welder))
+    resp = await client.post(TELEGRAM_LINK, headers=await known_phone_cookie(welder))
 
     assert resp.status_code == 200, resp.text
     chat = _chat()
@@ -352,11 +384,11 @@ async def test_an_unreachable_old_chat_moves_nothing_and_names_the_keeper(
 
 
 async def test_a_cabinet_link_on_a_bound_account_asks_the_old_chat_too(
-    client, db, fake_bot, make_worker, device_cookie
+    client, db, fake_bot, make_worker, known_phone_cookie
 ):
     old_chat, new_chat = _chat(), _chat()
     welder = await make_worker("worker", tg_chat_id=str(old_chat))
-    resp = await client.post(TELEGRAM_LINK, headers=await device_cookie(welder))
+    resp = await client.post(TELEGRAM_LINK, headers=await known_phone_cookie(welder))
     assert resp.status_code == 200, resp.text
 
     await auth_bot.handle_start(_message(new_chat, f"/start lnk_{resp.json()['ticket']}"))

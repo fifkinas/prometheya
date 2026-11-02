@@ -287,6 +287,30 @@ async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:
     )
 
 
+async def send_device_request(chat_id: str, where: str, request_id: str) -> bool:
+    """«СК-30»: ask the person's own chat about a phone that wants their cabinet.
+
+    Plain text, so a label or a table code needs no escaping. Returns whether
+    Telegram took it: the phone must not be told to look at a chat that stayed
+    empty. `auth_bot.callback_device_request` answers the buttons; the payload
+    fits the 64 bytes (`devc:yes:` is 9, the request id 22).
+    """
+    return await send_message(
+        chat_id,
+        f"Хтось входить у ваш кабінет з нового телефону ({where}). Це ви?",
+        reply_markup={
+            "inline_keyboard": [
+                [
+                    {"text": "Так, це я", "callback_data": f"devc:yes:{request_id}"},
+                    {"text": "Ні", "callback_data": f"devc:no:{request_id}"},
+                ]
+            ]
+        },
+        parse_mode=None,
+        context="TG ТЕЛЕФОН",
+    )
+
+
 async def send_complaint_to_tg(author_chat_id: str, complainer_name: str, shift_id: int, text: str):
     # Escape everything that came from a user: the message is sent with
     # parse_mode="HTML", so without escaping the text of a complaint could inject

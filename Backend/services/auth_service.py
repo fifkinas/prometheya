@@ -657,7 +657,20 @@ async def process_login(
     `spend=False` («СК-23»): a table's code. The caller spends it itself,
     after the seat -- the code must stay this device's until the table is
     taken, so that «Пересісти сюди» can re-send it within the claim window.
-    Every refusal below is unchanged; only the spend moves.
+    """
+    worker = await resolve_login_worker(contact_info, db, session_id)
+    await spend_login_code(worker, db, session_id, spend=spend)
+    return worker
+
+
+async def resolve_login_worker(
+    contact_info: str, db: AsyncSession, session_id: str | None = None
+) -> Worker:
+    """Who a QR login names, or the refusal. Writes nothing and spends nothing.
+
+    Split from the spend for «СК-30»: a phone the person has not vouched for
+    gets no session, so its code has to stay alive and a keeper's single-use
+    stamp has to stay unused until somebody says yes.
     """
     worker = await _find_by_contact(contact_info, db)
 
@@ -707,14 +720,6 @@ async def process_login(
                 raise HTTPException(status_code=403, detail=promoted_refusal(worker))
             if not session_id:
                 raise HTTPException(status_code=403, detail=PROMOTED_NEEDS_THE_TABLET)
-            # The code is spent as a worker's is — one scan, one account, once —
-            # and the tablet stays locked: the phone is about to ask for a
-            # password, not hand over a print screen.
-            if spend and not await manager.spend_without_unlock(session_id):
-                raise HTTPException(status_code=409, detail=TABLET_GONE)
-            # The keeper's stamp is single-use; flushed with the session row the
-            # route writes next.
-            worker.first_password_open_until = None
             return worker
         # The button this used to name is gone: there is one login screen now,
         # and it asks for a password by itself when the contact belongs to a
@@ -725,6 +730,24 @@ async def process_login(
             detail="Для облікового запису керівництва вхід через QR недоступний. "
             "Введіть номер телефону на сторінці входу — система запитає пароль.",
         )
+    return worker
+
+
+async def spend_login_code(
+    worker: Worker, db: AsyncSession, session_id: str | None, *, spend: bool = True
+) -> None:
+    """Spend the code of a login `resolve_login_worker` let through."""
+    if worker.system_role in password_2fa_roles():
+        # Only a promoted person gets here on a password post.
+        # The code is spent as a worker's is — one scan, one account, once —
+        # and the tablet stays locked: the phone is about to ask for a
+        # password, not hand over a print screen.
+        if spend and not await manager.spend_without_unlock(session_id or ""):
+            raise HTTPException(status_code=409, detail=TABLET_GONE)
+        # The keeper's stamp is single-use; flushed with the session row the
+        # route writes next.
+        worker.first_password_open_until = None
+        return
 
     if session_id and spend:
         today_prints = await get_today_prints(db, worker.id)
@@ -739,5 +762,3 @@ async def process_login(
             is_hidden=worker.is_hidden,
         ):
             raise HTTPException(status_code=409, detail=TABLET_GONE)
-
-    return worker

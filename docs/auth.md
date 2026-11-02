@@ -59,7 +59,7 @@ There used to be three, and the person had to know which was theirs before they 
 
 **Two consumers, two rules about spending it, and the difference is whether a refusal is an ordinary thing to meet.** At the foreman's door it is: a password typed wrong is the common case, so `resolve_login_ticket` reads and leaves it — burning it would cost the person their phone number again for nothing, the ticket alone opens no door (the password and the Telegram confirmation behind it are untouched), and `auth_request` is rate-limited either way. `test_a_wrong_password_does_not_burn_the_ticket` pins that. `/auth/set-first-password` is the opposite: every refusal it can answer is terminal, and the ticket is the only secret standing between a phone number and a credential, so `spend_login_ticket` deletes it on the first use whether that use succeeded or not. An unresolvable ticket becomes an empty code at the foreman's door and earns the ordinary «Невірний номер або пароль».
 
-**The bot link lives in the cabinet («СК-32», F5, 02.11.2026).** `/auth/identify` never gives a worker a ticket: `telegram_ticket` is null on the `telegram` outcome, so a worker and a stranger get identical bodies with a live code or without one. Until then a worker with a live code who was «present today» got the link, and following it bound the chat: a phone number and a photo of a table's screen were enough to read somebody's name and post and to take their notifications. The link is now `POST /auth/profile/telegram-link`, the «Підключити Telegram» button in «Мій профіль» (`profile/TelegramLinkBlock.tsx`): `require_floor_proof` (a device proved today) with `refuse_table_session_profile` in front, because a table PIN or a badge session carries the proof at birth and belongs to the table. `device_may_bind_telegram` is the one call point for the second gate СК-30 brings, the trusted device. A password account is refused there with the sentence that sends it to the bot's own door. The rate-limit bucket is `telegram_link`, by session.
+**The bot link lives in the cabinet («СК-32», F5, 02.11.2026).** `/auth/identify` never gives a worker a ticket: `telegram_ticket` is null on the `telegram` outcome, so a worker and a stranger get identical bodies with a live code or without one. Until then a worker with a live code who was «present today» got the link, and following it bound the chat: a phone number and a photo of a table's screen were enough to read somebody's name and post and to take their notifications. The link is now `POST /auth/profile/telegram-link`, the «Підключити Telegram» button in «Мій профіль» (`profile/TelegramLinkBlock.tsx`): `require_floor_proof` (a device proved today) with `refuse_table_session_profile` in front, because a table PIN or a badge session carries the proof at birth and belongs to the table. `device_may_bind_telegram` is the second gate, the trusted phone («СК-30»). A password account is refused there with the sentence that sends it to the bot's own door. The rate-limit bucket is `telegram_link`, by session.
 
 The answer becomes `t.me/{BOT}?start=lnk_{t}` (Redis `tg:link:{t}`, 10 min, **single-use**). `auth_bot._open_login_link` redeems it:
 
@@ -91,6 +91,42 @@ The answer becomes `t.me/{BOT}?start=lnk_{t}` (Redis `tg:link:{t}`, 10 min, **si
 **The code is the presence proof («СК-24»).** A code is minted only to a kiosk on the LAN with a kiosk cookie, and it is spent (or, for a table code, taken) at a screen that is on its socket now — so it is the proof that the phone saw a screen in the hall. It is written on the device: `worker_sessions.proved_at` + `proved_station_code` (migration `f6a2c9e4b718`), stamped by `/auth/login` (`open_session(proved=True)`), by `/auth/check` with a code (`prove_device`), by the bind with a code, and at birth for a PIN or badge session at a kiosk (`station_pin.open_station_session`). The routes that ACT on the floor ask for it (`require_floor_proof`, «The factory-LAN policy» below).
 
 The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes (invariant 25).
+
+### A worker signs in from a known phone («СК-30», P-58, M2-21 F1)
+
+A phone number and a live code used to be somebody: anybody standing at a screen, or holding a photo of one, who knew a colleague's number got that colleague's session. Now a code proves a phone stood at a screen, and `services/worker_devices.py` decides whether that phone is that person's.
+
+**The cookie.** `worker_device` (`DEVICE_COOKIE_PARAMS`, `core/security.py`): 128 random bits, HttpOnly, Secure on the plant, SameSite=Lax, 400 days, given another 400 at each login. It says nothing by itself: `worker_devices.token_hash` is the sha256 of `<worker_id>:<cookie>`, so one handset that two people sign in on is two rows and neither's trust touches the other's. The hash is unique among the live rows only, so a refused or forgotten phone keeps its history and asks again on a new row.
+
+**`POST /auth/login` branches** on what `worker_devices.admit` finds, after `resolve_login_worker` has passed the person through every old refusal, and before the code is spent:
+
+| The phone | What happens |
+|---|---|
+| A trusted row | The login as before, row stamped: `{status:"success", ...}` |
+| The person has no trusted phone at all | Trusted on first use (`trusted_by='first'`), no extra step, «Перший телефон прив'язано: …» in the journal |
+| Anything else | No session, code unspent: `{status:"confirm_device", via, request_id, title, line}`, the `worker_device` cookie, and the question to the bound chat |
+
+A management login (password + Telegram) never reaches this: `resolve_login_worker` refuses it first, it writes no row, and neither `station_gate` nor the kiosk routes changed.
+
+**The request** is `dev:confirm:{request}` in Redis for 10 minutes (`CONFIRM_TTL`): the person, the row, the held code, the contact, the channel. A second scan from the same waiting phone reuses it with the fresh code and sends no second Telegram. A phone that opens a new one counts against `dev:flood:{worker}`, 10 per person per 10 minutes, and past that hears 429 «Забагато запитів на новий телефон — спробуйте за 10 хвилин». Redis down is 503 «Підтвердження нового телефону зараз недоступне — спробуйте за хвилину»: no way to ask means no session, not a session.
+
+**Three channels vouch**, all through `answer_request`, whose `UPDATE … WHERE trusted_at IS NULL AND revoked_at IS NULL` lets one answer land:
+
+1. **The bound chat.** `auth_bot.callback_device_request`, callback data `devc:{yes|rep|add|no}:{request}`. «Так, це я» trusts nothing: it opens «Замінити телефон» / «Додати другий» / «Ні», because a one-press yes would leave two phones by default. A press from any other chat is refused. No chat, or a chat the send failed to reach, and the request says `via:"device"` instead of naming a chat that stayed empty. Written as `trusted_by='telegram'`.
+2. **The old phone.** `GET /auth/devices` carries the person's own waiting requests, `POST /auth/devices/requests/{id}` answers. Only from a session whose device is a trusted row of this person (`trusted_device_of`), so the phone under question cannot vouch for itself and neither can a cookie from before the list. Written as `trusted_by='device'`; replacing from that very phone ends it, `ended_self` says so and the cookie goes.
+3. **The chief.** `GET /admin/devices/phones` and `POST /admin/devices/phones/requests/{id}` behind `MANAGE_DEVICES`, rank and the stealth mask; the foreman's `GET /foreman/device-requests` and `POST /foreman/device-requests/{id}` behind `SUBMIT_REPORTS`, `reaches()`, rank and the mask. Out of reach and hidden answer as a dead id does, 404. Your own new phone is refused 403 on this channel. Written as `trusted_by='chief:<id>'`.
+
+«Замінити телефон» is the default (one phone per person): every other live row is revoked and its sessions end by `jti` (`revoke_for_device`). «Додати другий» keeps them. «Ні» revokes the row, journals it and tells everybody subscribed to `new_phone_refused` (`MANAGE_DEVICES`, not switchable), except the chief who pressed it.
+
+**The poll.** `GET /auth/device-status/{request_id}` is public, because the phone has no session yet; the phone's own `worker_device` cookie is the gate, so an id alone completes nothing and anything but that phone hears what a dead id hears. Counted per request (240 per 10 minutes, the plant is one address behind its NAT) and per address (3000). `pending` also claims the held code, so waiting does not cost a walk back while СК-31's absolute cap still holds. On a yes the login completes in that same answer, with the seat for a table's code; a second poll is `expired`. A code that died on the way answers `{status:"expired", detail:"Відскануйте код ще раз", trusted:true}`, and the next scan logs in at once. The code is not reserved while the phone waits, so a table code somebody else took ends the same way.
+
+**The morning race.** The accepted residual: somebody signs in as X before X does and becomes the first phone. It is visible in X's journal, and X's first confirmation forgets that phone and ends its sessions. Two logins racing for the first row are settled by `uq_worker_devices_one_first`: the loser is a request, not a second first phone. A waiting phone whose person has no trusted phone left is promoted to first on its next login. Waiting rows older than the request window are closed as «Запит застарів» by the person's next request.
+
+**The bot link asks for a known phone.** `POST /auth/profile/telegram-link` («СК-32») also needs a trusted phone (`device_may_bind_telegram` → `trusted_device_of`), 403 «Це можна зробити лише зі знайомого телефону» otherwise: a chat bound from a phone nobody vouched for would hand the bound-chat confirmation to whoever holds it. A first use counts, as on the old-phone channel; a session from before the deploy waits for its next login, 12 h at most.
+
+**The list.** `GET /auth/devices` and `DELETE /auth/devices/{id}` for the person (only from a known phone), `GET /admin/devices/phones` and `DELETE /admin/devices/phones/{id}` for the chief. «Забути пристрій» revokes the row and ends its sessions; a person who forgets their only phone is back at first use on the next scan.
+
+**The position stays a flag, never a gate** (В-63): a confirmed login from home is a login. `tests/test_worker_devices.py`.
 
 ### Why a code outlives its socket
 
@@ -371,6 +407,8 @@ could set the password before its owner. Both are gone for a plant account.
 
 **`/auth/login` and `/auth/identify` now follow it** (audit 26.08.2026, finding M-5). They were left on plain per-address counters — 30 and 20 per ten minutes — for a mechanical reason rather than a considered one: they carry the QR code in the **body**, and `qr_session_subject` reads the query string. Thirty logins in ten minutes is an ordinary shift change, so the plant could lock itself out of its own front door, and the person who trips it is never the person who filled it. `body_session_subject` in `api/routers/auth.py` is the body twin: it reads the cached body (Starlette caches it on the Request, so the endpoint's own parsing is not disturbed), keys on `qr:{session_id}`, and falls back to the address for `/identify` called with no code and for any body it cannot parse — a malformed body is the route's error to report, not a 500 from the limiter that runs before it. `auth_login_ip` (600/10 min) and `auth_identify_ip` (400/10 min) bound the key space underneath, exactly as `auth_check_ip` does.
 
+**`/auth/device-status/{request_id}` («СК-30») counts per request** (240 per ten minutes, `key_by=_device_request_subject`), with a per-address ceiling of 3000 for invented ids. A new phone's requests have their own count, 10 per person per ten minutes, in `worker_devices.open_request`.
+
 `RateLimit.key_by` may now be `async def`; `__call__` awaits it if what it returns is awaitable. Use this pattern for any future route the whole shop floor hits; do not simply raise the address limit.
 
 **`/auth/profile/tables` («П-10», 26.09.2026) counts per person from the start** (`key_by=cookie_worker_subject`, 240 per ten minutes). The cabinet's unbound «Стіл» tab polls it every 30 s, and under the hairpin a per-address bucket would be the whole plant's. It sits behind the BIND gate rather than `get_current_user` alone: the list is useful only where the bind is allowed, and who sits at which bench does not leave the plant. Its rows name an occupant by name and time only — no payroll number of somebody else's.
@@ -444,7 +482,10 @@ worker's proof:
 - **a worker's cookie reads its own cabinet from anywhere** for its 12 h:
   `get_current_user` no longer refuses worker roles off the LAN, and
   `/auth/login` and `/auth/check` lost `require_factory_lan`. A worker reading
-  his own pay and output from home is a feature, not a leak;
+  his own pay and output from home is a feature, not a leak. A new phone gets no
+  session until somebody vouches for it («СК-30»), and
+  `GET /auth/device-status/{request_id}`, its poll, is open for the same reason
+  the login is;
 - **what ACTS on the floor asks a fresh table code instead** —
   `core.security.require_floor_proof`: the device's `proved_at` within the
   current station day (from 06:00 Kyiv, `STATION_DAY_STARTS_HOUR` =
@@ -1886,6 +1927,7 @@ the tablet in his hand. So since `a9f4d21e6b70` the cookie also carries a
 | `GET /auth/sessions` | the person's own list, current device first |
 | `DELETE /auth/sessions/{id}` | ends one; if it is the one asking, the cookie is cleared in the same response and `ended_self` says so |
 | `DELETE /auth/sessions` | ends the others **and** bumps `token_version`, then re-mints this device at the new version |
+| `DELETE /auth/devices/{id}`, `DELETE /admin/devices/phones/{id}`, «Замінити телефон» | a **phone** ends every session on it: `worker_sessions.device_id` → `revoke_for_device` («СК-30», «A worker signs in from a known phone») |
 | `POST /auth/logout` | ends the row behind the cookie. Reads the cookie softly, with no `get_current_user`: signing out has to work from a broken session, which is often why somebody is pressing it |
 | 03:00 nightly | `unexported_shifts.remind_unexported_shifts` reminds the supervisors about shifts older than 60 days that never reached a report; it deletes nothing («Ш-1», 16.10.2026 — the site keeps shifts, attendance, output and both journals for all time) |
 | 03:10 nightly | `retention_job.apply_retention_windows` («Ш-5», 16.10.2026) deletes finished sessions unused for longer than the `sessions` window of `retention_windows` (seeded 30 from the old setting, edited in «Система» → «Зберігання даних», «Назавжди» selectable) — a live row is never in range, whatever its dates say (`core.sessions.prunable`, the predicate the card's count reads too) |
@@ -2006,6 +2048,14 @@ advisory lock. The owner's rule, 26.08.2026.
   that login.
 - `editable` travels down with the profile instead of being decided again on
   the screen. Tests: `test_own_profile.py`.
+- **The belt («СК-30»).** A contact and a table PIN outlive the session, so
+  `PATCH /auth/profile` and `PUT /auth/station-pin` refuse a session younger
+  than 2 h whose phone is not trusted, 403 «Цей вхід ще свіжий, а телефон новий
+  — змінити контакти чи PIN-код можна через 2 години після входу». A first-use
+  phone counts as trusted only once it is itself 2 h old, because first use is
+  the phone number alone. A vouched phone passes at once; management is exempt
+  (`floor_proof_required`); a cookie naming no session row is older than the
+  belt by construction and stays under `token_version`. `worker_devices.belt_refuses`.
 
 On screen it is one dialog, `features/profile/MyProfileModal.tsx`, with the
 device list above as its second tab: «звідки я заходив» is asked in the same

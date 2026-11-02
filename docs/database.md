@@ -2548,6 +2548,16 @@ becomes a USB card on `MOCK` with an empty serial — the row, its label kinds a
 survive, and the print path refuses a run to it with the MOCK sentence instead of losing
 paper in silence. The count is printed.
 
+### A worker's known phones («СК-30», `c3d7e1a95b26`)
+
+- `worker_devices` — one row per phone a person has signed in or asked to sign in from: `worker_id` (CASCADE), `token_hash VARCHAR(64)` (sha256 of `<worker_id>:<cookie>`, never the cookie), `label`, `place`, `created_at`, `last_seen_at`, `trusted_at`, `trusted_by`, `revoked_at`, `revoked_reason`. A row with neither time is waiting on a request.
+- `uq_worker_devices_token_hash` — unique among the live rows (partial on `revoked_at IS NULL`), so a refused phone asks again on a new row and the old one stays as the record.
+- `uq_worker_devices_one_first` — one live first-use phone per person (partial on `trusted_by='first' AND revoked_at IS NULL`): this is what settles two logins racing for the first row.
+- `ck_worker_devices_trusted_pair` — a trust time and a voucher together or neither; `ck_worker_devices_trusted_by` — `first`, `telegram`, `device` or `chief:<id>`; `ck_worker_devices_revoked_pair` — a time and a reason together or neither.
+- `worker_sessions.device_id` (SET NULL) with a partial index — the phone a session came from, so forgetting the phone ends its sessions by `jti`.
+
+**No backfill, nothing to repair.** The table is new and starts empty, so every person's first phone after the deploy is a first use; a session already open keeps `device_id` NULL and ends on its own within 12 h. Rows are never deleted by the code.
+
 ### The badge and the table session («Т-1», the same file)
 
 - `worker_badges` — one row per badge ever printed: `worker_id` (CASCADE),

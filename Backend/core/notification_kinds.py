@@ -186,6 +186,18 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         audience_note="VIEW_ACTION_LOGS holders at rank 5 and above, hidden accounts included",
         offered_from_rank=SUPERVISOR_RANK,
     ),
+    # «СК-30»: somebody asked to sign in as a worker from a new phone and was
+    # refused. An attempt on somebody's identity, so never mutable, and addressed
+    # to whoever can forget a device.
+    NotificationKind(
+        code="new_phone_refused",
+        label_uk="Відхилено вхід з нового телефону",
+        importance=IMPORTANT,
+        offered_to=Permission.MANAGE_DEVICES,
+        mutable=False,
+        sent_by="worker_devices.tell_the_chief",
+        audience_note="MANAGE_DEVICES holders, hidden accounts included",
+    ),
     # ---- The shift floor.
     NotificationKind(
         code="shift_submitted",

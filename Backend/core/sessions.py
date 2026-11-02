@@ -151,6 +151,7 @@ async def open_session(
     proved: bool = False,
     proved_station_code: str | None = None,
     geo: Geo | None = None,
+    device_id: int | None = None,
 ) -> str:
     """Record a device and return the `sid` its cookie will carry.
 
@@ -161,6 +162,8 @@ async def open_session(
 
     `proved` («СК-24»): the login spent a fresh code at a live screen, so the
     device is proved at the plant from this moment (`mark_proved`).
+    `device_id` («СК-30»): the known phone behind this session, so forgetting
+    the phone can end it.
     """
     user_agent = request.headers.get("user-agent") if request is not None else None
     address = client_ip(request) if request is not None else None
@@ -173,6 +176,7 @@ async def open_session(
         user_agent=(user_agent or "")[:400] or None,
         ip_address=(address or "")[:45] or None,
         expires_at=_now() + lifetime,
+        device_id=device_id,
     )
     if proved:
         mark_proved(session, proved_station_code)
@@ -544,6 +548,11 @@ async def revoke_table_sessions(db: AsyncSession, worker_id: int, reason: str) -
         None,
         reason,
     )
+
+
+async def revoke_for_device(db: AsyncSession, device_id: int, reason: str) -> int:
+    """End every session opened from this known phone («СК-30»). Returns how many."""
+    return await _revoke_where(WorkerSession.device_id == device_id, db, None, reason)
 
 
 async def revoke_for_role(

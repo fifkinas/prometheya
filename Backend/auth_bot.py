@@ -28,7 +28,7 @@ from core.security import permissions_for
 from core.spec_registry import ensure_specs_fresh
 from database.config import AsyncSessionLocal
 from database.models import MaterialTransaction, Shift, Worker
-from services import telegram_binding
+from services import telegram_binding, worker_devices
 from services.announce_service import speak_text
 from services.auth_service import resolve_telegram_ticket
 from services.foreman_service import confirm_session, deny_session, undo_promotion_password
@@ -391,6 +391,49 @@ async def callback_appeal(call):
         parse_mode="HTML",
     )
     await bot.answer_callback_query(call.id)
+
+
+@bot.callback_query_handler(func=lambda call: call.data.startswith("devc:"))
+async def callback_device_request(call):
+    """The person answered «Хтось входить у ваш кабінет з нового телефону» («СК-30»).
+
+    `services/worker_devices.answer_from_chat` decides and says what to do; this
+    only draws it. maxsplit=2: the request id is the rest of the payload.
+    """
+    try:
+        parts = call.data.split(":", 2)
+        if len(parts) != 3 or parts[1] not in worker_devices.CHAT_ACTIONS:
+            await bot.answer_callback_query(call.id, "Невідома дія.", show_alert=True)
+            return
+        async with AsyncSessionLocal() as db:
+            done = await worker_devices.answer_from_chat(
+                db, parts[2], parts[1], str(call.message.chat.id)
+            )
+        try:
+            if done.keyboard is not None:
+                markup = InlineKeyboardMarkup()
+                for row in done.keyboard:
+                    markup.row(*[InlineKeyboardButton(text=t, callback_data=d) for t, d in row])
+                await bot.edit_message_reply_markup(
+                    chat_id=call.message.chat.id,
+                    message_id=call.message.message_id,
+                    reply_markup=markup,
+                )
+            elif done.stamp is not None:
+                # Plain text, as it was sent. The keyboard goes with the edit, so
+                # the same request cannot be pressed twice.
+                await bot.edit_message_text(
+                    chat_id=call.message.chat.id,
+                    message_id=call.message.message_id,
+                    text=f"{call.message.text}\n\n{done.stamp}",
+                )
+        except Exception as edit_e:
+            # The answer is already recorded; a failed edit must not undo it.
+            logger.warning(f"[BOT] Відповідь про телефон збережено, але не показано: {edit_e}")
+        await bot.answer_callback_query(call.id, done.toast, show_alert=done.alert)
+    except Exception as e:
+        logger.error(f"[BOT] Помилка підтвердження телефону: {e}")
+        await bot.answer_callback_query(call.id, "Виникла помилка.", show_alert=True)
 
 
 async def _foreign_2fa_press(confirm_token: str, chat_id: int) -> str | None:

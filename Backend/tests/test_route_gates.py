@@ -48,6 +48,7 @@ PUBLIC = {
     ("POST", "/api/v1/auth/set-first-password"),
     ("POST", "/api/v1/auth/kiosk-unlock"),
     ("GET", "/api/v1/auth/check"),
+    ("GET", "/api/v1/auth/device-status/{request_id}"),
     ("POST", "/api/v1/auth/logout"),
     ("WS", "/ws"),
     ("POST", "/api/v1/foreman/request-auth"),
