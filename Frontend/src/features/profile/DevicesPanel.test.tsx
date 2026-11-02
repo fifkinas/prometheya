@@ -14,7 +14,12 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import DevicesPanel from './DevicesPanel';
 
 vi.mock('@/api/authService', () => ({
-    authApi: { getDevices: vi.fn(), endDevice: vi.fn(), endOtherDevices: vi.fn() },
+    authApi: {
+        getDevices: vi.fn(),
+        getPhones: vi.fn(),
+        endDevice: vi.fn(),
+        endOtherDevices: vi.fn(),
+    },
 }));
 
 function device(over: Partial<Device>): Device {
@@ -34,6 +39,12 @@ function device(over: Partial<Device>): Device {
 
 function renderPanel(devices: Device[]) {
     vi.mocked(authApi.getDevices).mockResolvedValue(devices);
+    vi.mocked(authApi.getPhones).mockResolvedValue({
+        status: 'success',
+        devices: [],
+        requests: [],
+        can_answer: false,
+    });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
         <QueryClientProvider client={client}>

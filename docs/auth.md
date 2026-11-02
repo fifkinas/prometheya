@@ -126,6 +126,8 @@ A management login (password + Telegram) never reaches this: `resolve_login_work
 
 **The list.** `GET /auth/devices` and `DELETE /auth/devices/{id}` for the person (only from a known phone), `GET /admin/devices/phones` and `DELETE /admin/devices/phones/{id}` for the chief. «Забути пристрій» revokes the row and ends its sessions; a person who forgets their only phone is back at first use on the next scan.
 
+**The screens** are in `docs/frontend.md` «A new phone on the screen».
+
 **The position stays a flag, never a gate** (В-63): a confirmed login from home is a login. `tests/test_worker_devices.py`.
 
 ### Why a code outlives its socket

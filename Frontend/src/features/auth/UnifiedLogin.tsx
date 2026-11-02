@@ -299,7 +299,7 @@ export function UnifiedLogin({
     );
 }
 
-function Screen({ children }: { children: ReactNode }) {
+export function Screen({ children }: { children: ReactNode }) {
     return (
         <div className="flex min-h-screen w-full items-center justify-center bg-canvas p-6">
             <div className="w-full max-w-[440px] animate-rise">{children}</div>

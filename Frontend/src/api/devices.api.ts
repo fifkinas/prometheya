@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import {
+    PhoneAnswerResultSchema,
+    PlantPhonesSchema,
+    type PhoneAnswer,
+    type PhoneAnswerResult,
+    type PlantPhones,
+} from '@/api/phones.schema';
 import { TableRefusalsSchema } from '@/api/refusals.schema';
 import { EnrollmentCodeSchema, PrinterProbeSchema, type EnrollmentCode } from '@/api/staff.api';
 import { validate } from '@/api/validate';
@@ -369,6 +376,28 @@ export const devicesApi = {
         const data = await api.get<Envelope>('/api/v1/admin/devices');
         return validate(DevicesPageSchema, data.data, 'admin/devices');
     },
+
+    /** «Телефони людей» («СК-30», MANAGE_DEVICES): the waiting and the known. */
+    getPhones: async (): Promise<PlantPhones> => {
+        const data = await api.get<unknown>('/api/v1/admin/devices/phones');
+        return validate(PlantPhonesSchema, data, 'admin/devices/phones');
+    },
+
+    /** «Це він/вона» then replace or add, or «Відхилити». */
+    answerPhoneRequest: async (
+        requestId: string,
+        answer: PhoneAnswer,
+    ): Promise<PhoneAnswerResult> => {
+        const data = await api.post<unknown>(
+            `/api/v1/admin/devices/phones/requests/${encodeURIComponent(requestId)}`,
+            { answer },
+        );
+        return validate(PhoneAnswerResultSchema, data, 'admin/devices/phones/requests');
+    },
+
+    /** «Забути пристрій» from the panel: the phone and its sessions. */
+    forgetPhone: (phoneId: number) =>
+        api.delete<{ status: string }>(`/api/v1/admin/devices/phones/${phoneId}`),
 
     /** «Дотики за 14 днів» («Т-6a», MANAGE_DEVICES). */
     getTouches: async (days: number): Promise<TableTouches[]> => {

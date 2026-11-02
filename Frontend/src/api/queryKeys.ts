@@ -50,6 +50,10 @@ export const authKeys = {
      * under their name.
      */
     myDevices: () => ['auth', 'my-devices'] as const,
+    /** The known phones («СК-30», GET /auth/devices). No id, like `myDevices`. */
+    myPhones: () => ['auth', 'my-phones'] as const,
+    /** A new phone's poll («СК-30»): one request, one wait. */
+    newPhoneStatus: (requestId: string) => ['auth', 'new-phone-status', requestId] as const,
     /**
      * «Оплата» in the worker cabinet: the caller's own month (GET
      * /auth/profile/pay).
@@ -129,6 +133,8 @@ export const foremanKeys = {
     defectOptions: () => ['foreman', 'defect-options'] as const,
     /** Trial periods that have ended and nobody has answered for yet. */
     traineePromotions: () => ['foreman', 'trainee-promotions'] as const,
+    /** «Нові телефони» on the panel («СК-30»): the holder's own people. */
+    deviceRequests: () => ['foreman', 'device-requests'] as const,
     /** «Склад» on the phone («Ж-4b»): the picker, the warehouses, «Мої рухи». */
     warehouseMaterials: () => ['foreman', 'warehouse', 'materials'] as const,
     warehouses: () => ['foreman', 'warehouse', 'warehouses'] as const,
@@ -186,6 +192,11 @@ export const staffKeys = {
      * made on either screen changes both.
      */
     devices: () => ['staff', 'printers', 'devices'] as const,
+    /**
+     * «Телефони людей» on «Пристрої» («СК-30»). Not under `devices`: a phone has
+     * nothing to do with what hangs on a PC, and a device push must not refetch it.
+     */
+    phones: () => ['staff', 'phones'] as const,
     /**
      * «Дотики за 14 днів» («Т-6a»). Not under `devices`: every device push
      * refetches that page, and a fortnight's counts do not move with a scanner

@@ -14,6 +14,9 @@ import {
 } from '@/components/ui';
 import { useLeaveSession } from '@/features/auth/hooks/useLogout';
 
+import KnownPhones from './KnownPhones';
+import { whenLabel } from './whenLabel';
+
 /**
  * «Пристрої» — every device this account has signed in on, and the way out of
  * one of them.
@@ -39,24 +42,11 @@ import { useLeaveSession } from '@/features/auth/hooks/useLogout';
  * the second month that question was buried under a column of dead rows. The
  * nightly pass keeps thirty days of them; older ones are deleted rather than
  * folded.
+ *
+ * Since «СК-30» the tab has two lists, and they answer different questions:
+ * which phones may sign in as this person (`KnownPhones`), and where a session
+ * is open right now (this one).
  */
-
-/** «сьогодні о 14:20», «вчора о 09:05», «21.08 о 14:20». */
-function whenLabel(iso: string | null): string {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-
-    const time = d.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
-    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const dayMs = 24 * 60 * 60 * 1000;
-
-    if (day === today) return `сьогодні о ${time}`;
-    if (day === today - dayMs) return `вчора о ${time}`;
-    return `${d.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' })} о ${time}`;
-}
 
 /**
  * The icon is read off the label the server already stored, not off a
@@ -165,6 +155,18 @@ function DeviceRow({
 }
 
 export default function DevicesPanel() {
+    return (
+        <div className="flex flex-col gap-6">
+            <KnownPhones />
+            <section aria-label="Сеанси" className="flex flex-col gap-3">
+                <h3 className="m-0 text-base font-semibold tracking-tight text-ink">Сеанси</h3>
+                <SessionList />
+            </section>
+        </div>
+    );
+}
+
+function SessionList() {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();

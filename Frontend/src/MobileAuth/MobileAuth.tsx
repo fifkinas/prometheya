@@ -5,6 +5,7 @@ import { AlertTriangle, ClipboardCheck, Printer } from 'lucide-react';
 import { useWorkerAuth } from '@/features/auth/hooks/useWorkerAuth.ts';
 import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
+import NewPhoneScreen from '@/features/auth/NewPhoneScreen';
 import { UnifiedLogin } from '@/features/auth/UnifiedLogin';
 import { TableSeatScreen } from '@/features/workplace/TableSeatScreen';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
@@ -83,6 +84,9 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
         login,
         seat,
         qrRefusal,
+        newPhone,
+        finishNewPhone,
+        leaveNewPhone,
     } = useWorkerAuth(sessionId);
 
     /**
@@ -393,14 +397,22 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
             <div className="absolute top-4 right-4 z-10">
                 <ThemeToggleButton />
             </div>
-            <UnifiedLogin
-                hasQrSession={hasQrSession}
-                sessionId={sessionId}
-                onWorkerLogin={login}
-                onManagementLogin={() => void finishManagementLogin()}
-                isSubmitting={isSubmitting}
-                notice={qrRefusal}
-            />
+            {newPhone ? (
+                <NewPhoneScreen
+                    wait={newPhone}
+                    onSignedIn={finishNewPhone}
+                    onLeave={leaveNewPhone}
+                />
+            ) : (
+                <UnifiedLogin
+                    hasQrSession={hasQrSession}
+                    sessionId={sessionId}
+                    onWorkerLogin={login}
+                    onManagementLogin={() => void finishManagementLogin()}
+                    isSubmitting={isSubmitting}
+                    notice={qrRefusal}
+                />
+            )}
         </div>
     );
 }

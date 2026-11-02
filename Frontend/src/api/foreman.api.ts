@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 import { api } from '@/api/client';
+import {
+    ForemanPhoneRequestsSchema,
+    PhoneAnswerResultSchema,
+    type PhoneAnswer,
+    type PhoneAnswerResult,
+    type PhoneRequest,
+} from '@/api/phones.schema';
 import { UiSettingsSchema } from '@/api/uiSettings.schema';
 import { validate, validateList } from '@/api/validate';
 import { BatteryColorSchema } from '@/lib/batteryColor';
@@ -731,6 +738,25 @@ export const foremanApi = {
             `/api/v1/foreman/shift/${String(shiftId)}/conflict-notice`,
             mark,
         ),
+
+    // --- «Нові телефони» («СК-30») ------------------------------------------
+
+    /** The holder's own people. The list of phones itself is `MANAGE_DEVICES`. */
+    getDeviceRequests: async (): Promise<PhoneRequest[]> => {
+        const data = await api.get<unknown>('/api/v1/foreman/device-requests');
+        return validate(ForemanPhoneRequestsSchema, data, 'foreman/device-requests').requests;
+    },
+
+    answerDeviceRequest: async (
+        requestId: string,
+        answer: PhoneAnswer,
+    ): Promise<PhoneAnswerResult> => {
+        const data = await api.post<unknown>(
+            `/api/v1/foreman/device-requests/${encodeURIComponent(requestId)}`,
+            { answer },
+        );
+        return validate(PhoneAnswerResultSchema, data, 'foreman/device-requests/answer');
+    },
 
     // --- Trial periods that have ended ------------------------------------
 

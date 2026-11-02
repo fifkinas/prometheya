@@ -1,0 +1,293 @@
+/**
+ * The known phones in the cabinet («СК-30»): the list, the forget that names what
+ * ends, and the question that only a trusted phone is asked.
+ */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { authApi } from '@/api/authService';
+import { ApiError } from '@/api/client';
+import type { MyPhones, OwnPhone, PhoneRequest } from '@/api/phones.schema';
+import { ConfirmProvider, ToastProvider } from '@/components/ui';
+
+import KnownPhones from './KnownPhones';
+
+vi.mock('@/api/authService', () => ({
+    authApi: { getPhones: vi.fn(), forgetPhone: vi.fn(), answerPhoneRequest: vi.fn() },
+}));
+
+function phone(over: Partial<OwnPhone> = {}): OwnPhone {
+    return {
+        id: 1,
+        label: 'Android · Chrome',
+        place: 'стіл A-1',
+        first_seen_at: '2026-10-20T07:00:00+02:00',
+        last_seen_at: '2026-11-01T07:00:00+02:00',
+        state: 'trusted',
+        trusted_at: '2026-10-20T07:00:00+02:00',
+        trusted_word: 'перший вхід',
+        revoked_at: null,
+        revoked_reason: null,
+        is_current: false,
+        ...over,
+    };
+}
+
+const REQUEST: PhoneRequest = {
+    request_id: 'req-1',
+    worker_id: 7,
+    worker_name: 'Коваль Ірина',
+    label: 'iPhone · Safari',
+    place: 'стіл B-2',
+    asked_at: '2026-11-02T08:00:00+02:00',
+};
+
+function Where() {
+    return <div data-testid="where">{useLocation().pathname}</div>;
+}
+
+function renderPhones(answer: Partial<MyPhones>) {
+    vi.mocked(authApi.getPhones).mockResolvedValue({
+        status: 'success',
+        devices: [],
+        requests: [],
+        can_answer: true,
+        ...answer,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+        <QueryClientProvider client={client}>
+            <ToastProvider>
+                <ConfirmProvider>
+                    <MemoryRouter initialEntries={['/cabinet']}>
+                        <KnownPhones />
+                        <Where />
+                    </MemoryRouter>
+                </ConfirmProvider>
+            </ToastProvider>
+        </QueryClientProvider>,
+    );
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+});
+
+describe('KnownPhones — the list', () => {
+    it('shows the label, both dates and the place', async () => {
+        renderPhones({ devices: [phone()] });
+        expect(await screen.findByText('Android · Chrome')).toBeInTheDocument();
+        expect(screen.getByText(/^Перший вхід:/)).toBeInTheDocument();
+        expect(screen.getByText(/^Востаннє:/)).toBeInTheDocument();
+        expect(screen.getByText('Де: стіл A-1')).toBeInTheDocument();
+        expect(screen.getByText('Підтверджено: перший вхід')).toBeInTheDocument();
+    });
+
+    it('an account with no phones draws nothing: management has none', async () => {
+        renderPhones({ can_answer: false });
+        await waitFor(() => expect(authApi.getPhones).toHaveBeenCalled());
+        await waitFor(() => expect(screen.queryByRole('region')).toBeNull());
+        expect(screen.queryByText('Телефони')).toBeNull();
+    });
+
+    it("a table's session is refused the route and draws nothing", async () => {
+        vi.mocked(authApi.getPhones).mockRejectedValue(new ApiError(403, { detail: 'Ні' }));
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={client}>
+                <ToastProvider>
+                    <ConfirmProvider>
+                        <MemoryRouter>
+                            <KnownPhones />
+                        </MemoryRouter>
+                    </ConfirmProvider>
+                </ToastProvider>
+            </QueryClientProvider>,
+        );
+        await waitFor(() => expect(authApi.getPhones).toHaveBeenCalled());
+        await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+        expect(screen.queryByRole('button')).toBeNull();
+    });
+
+    it('any other failure is said, with the way to try again', async () => {
+        vi.mocked(authApi.getPhones).mockRejectedValue(new ApiError(500, { detail: 'Збій' }));
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+            <QueryClientProvider client={client}>
+                <ToastProvider>
+                    <ConfirmProvider>
+                        <MemoryRouter>
+                            <KnownPhones />
+                        </MemoryRouter>
+                    </ConfirmProvider>
+                </ToastProvider>
+            </QueryClientProvider>,
+        );
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список телефонів не завантажився',
+        );
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+    });
+
+    it('folds the forgotten away, with the reason on the row', async () => {
+        renderPhones({
+            devices: [
+                phone({ id: 1, is_current: true }),
+                phone({
+                    id: 2,
+                    label: 'Старий Samsung',
+                    state: 'revoked',
+                    revoked_at: '2026-10-30T07:00:00+02:00',
+                    revoked_reason: 'Замінено новим телефоном',
+                }),
+            ],
+        });
+        const fold = await screen.findByRole('button', { name: /Забуті й відхилені/ });
+        expect(screen.queryByText('Старий Samsung')).toBeNull();
+        await userEvent.setup().click(fold);
+        expect(await screen.findByText('Старий Samsung')).toBeInTheDocument();
+        expect(screen.getByText(/^Замінено новим телефоном:/)).toBeInTheDocument();
+    });
+});
+
+describe('KnownPhones — «Забути пристрій»', () => {
+    it('the confirm names what ends, and only then the phone goes', async () => {
+        vi.mocked(authApi.forgetPhone).mockResolvedValue({ status: 'success', ended_self: false });
+        renderPhones({
+            devices: [phone({ id: 1, is_current: true }), phone({ id: 2, label: 'Другий' })],
+        });
+        const user = userEvent.setup();
+        const row = (await screen.findByText('Другий')).closest('li') as HTMLElement;
+        await user.click(within(row).getByRole('button', { name: 'Забути пристрій' }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Забути «Другий»?');
+        expect(dialog).toHaveTextContent('Усі сеанси на цьому телефоні завершаться');
+        expect(authApi.forgetPhone).not.toHaveBeenCalled();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+        await waitFor(() => expect(authApi.forgetPhone).toHaveBeenCalledWith(2));
+        expect(await screen.findByText(/«Другий» забуто/)).toBeInTheDocument();
+    });
+
+    it('forgetting the only phone says the next one is trusted with no question', async () => {
+        renderPhones({ devices: [phone({ id: 1, is_current: true })] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Ви вийдете з акаунта просто зараз');
+        expect(dialog).toHaveTextContent('Це ваш єдиний телефон');
+    });
+
+    it('forgetting the phone in hand leaves: the cookie went with the answer', async () => {
+        vi.mocked(authApi.forgetPhone).mockResolvedValue({ status: 'success', ended_self: true });
+        renderPhones({ devices: [phone({ id: 1, is_current: true })] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+        await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+    });
+
+    it("a refused forget says the server's sentence and the row stays", async () => {
+        vi.mocked(authApi.forgetPhone).mockRejectedValue(
+            new ApiError(403, { detail: 'Це можна зробити лише зі знайомого телефону' }),
+        );
+        renderPhones({ devices: [phone({ id: 1, is_current: true })] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+
+        expect(
+            await screen.findByText('Це можна зробити лише зі знайомого телефону'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('Android · Chrome')).toBeInTheDocument();
+        expect(screen.getByTestId('where')).toHaveTextContent('/cabinet');
+    });
+
+    it('off a known phone only the phone in hand may be forgotten, and the screen says why', async () => {
+        renderPhones({
+            can_answer: false,
+            devices: [
+                phone({ id: 1, is_current: true, label: 'Цей' }),
+                phone({ id: 2, label: 'Інший' }),
+            ],
+        });
+        const other = (await screen.findByText('Інший')).closest('li') as HTMLElement;
+        expect(within(other).queryByRole('button')).toBeNull();
+        const own = screen.getByText('Цей').closest('li') as HTMLElement;
+        expect(within(own).getByRole('button', { name: 'Забути пристрій' })).toBeInTheDocument();
+        expect(screen.getByText(/лише зі знайомого/)).toBeInTheDocument();
+    });
+});
+
+describe('KnownPhones — «Новий телефон просить доступ»', () => {
+    it('offers replace as the primary answer, add, and no', async () => {
+        renderPhones({ devices: [phone({ is_current: true })], requests: [REQUEST] });
+        expect(await screen.findByText('Новий телефон просить доступ')).toBeInTheDocument();
+        expect(screen.getByText('iPhone · Safari, стіл B-2')).toBeInTheDocument();
+        const buttons = within(screen.getByText('iPhone · Safari, стіл B-2').closest('li')!)
+            .getAllByRole('button')
+            .map((button) => button.textContent);
+        expect(buttons).toEqual(['Замінити телефон', 'Додати другий', 'Ні, це не я']);
+    });
+
+    it('«Додати другий» answers at once and the list is read again', async () => {
+        vi.mocked(authApi.answerPhoneRequest).mockResolvedValue({
+            status: 'success',
+            result: 'trusted',
+            replaced: 0,
+            ended_self: false,
+        });
+        renderPhones({ devices: [phone({ is_current: true })], requests: [REQUEST] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Додати другий' }));
+        await waitFor(() =>
+            expect(authApi.answerPhoneRequest).toHaveBeenCalledWith('req-1', 'add'),
+        );
+        expect(await screen.findByText(/працюють обидва/)).toBeInTheDocument();
+        await waitFor(() => expect(authApi.getPhones).toHaveBeenCalledTimes(2));
+    });
+
+    it('«Замінити телефон» names what ends, and from this phone it leaves', async () => {
+        vi.mocked(authApi.answerPhoneRequest).mockResolvedValue({
+            status: 'success',
+            result: 'trusted',
+            replaced: 1,
+            ended_self: true,
+        });
+        renderPhones({ devices: [phone({ is_current: true })], requests: [REQUEST] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Замінити телефон' }));
+
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent('Працюватиме лише «iPhone · Safari»');
+        expect(dialog).toHaveTextContent('Цей телефон і всі інші ваші телефони вийдуть з акаунта');
+        expect(authApi.answerPhoneRequest).not.toHaveBeenCalled();
+
+        await user.click(within(dialog).getByRole('button', { name: 'Замінити телефон' }));
+        await waitFor(() =>
+            expect(authApi.answerPhoneRequest).toHaveBeenCalledWith('req-1', 'replace'),
+        );
+        await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+    });
+
+    it("a refused answer says the server's sentence and nothing else changes", async () => {
+        vi.mocked(authApi.answerPhoneRequest).mockRejectedValue(
+            new ApiError(404, { detail: 'Запит застарів — людина має відсканувати код ще раз' }),
+        );
+        renderPhones({ devices: [phone({ is_current: true })], requests: [REQUEST] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Ні, це не я' }));
+        expect(
+            await screen.findByText('Запит застарів — людина має відсканувати код ще раз'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Вхід з нового телефону відхилено/)).toBeNull();
+        expect(screen.getByTestId('where')).toHaveTextContent('/cabinet');
+    });
+});

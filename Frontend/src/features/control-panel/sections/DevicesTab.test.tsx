@@ -37,6 +37,7 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
         ...actual,
         devicesApi: {
             getDevices: vi.fn(),
+            getPhones: vi.fn(),
             addPc: vi.fn(),
             renamePc: vi.fn(),
             forgetPc: vi.fn(),
@@ -123,6 +124,11 @@ const page = (over: Partial<DevicesPage> = {}): DevicesPage => ({
 beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(devicesApi.getDevices).mockResolvedValue(page());
+    vi.mocked(devicesApi.getPhones).mockResolvedValue({
+        status: 'success',
+        requests: [],
+        phones: [],
+    });
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([assemblyTable()]);
     vi.mocked(devicesApi.renameDevice).mockResolvedValue({ status: 'success' });
     vi.mocked(devicesApi.renamePc).mockResolvedValue({ status: 'success' });

@@ -36,6 +36,7 @@ import type { PrintFor } from '@/features/staff/printTargets';
 import type { PrintRole } from '@/api/staff.api';
 import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import { ShiftStatusBar } from '@/TabletApp/components/ShiftStatusBar';
+import ForemanNewPhones from '@/TabletApp/components/ForemanNewPhones';
 
 /**
  * What this panel does, each behind the right that makes it possible
@@ -383,6 +384,9 @@ export default function ForemanDashboard({
                         />
                     </div>
                 )}
+
+                {/* «СК-30»: on every tab, since somebody is waiting at a table. */}
+                {canSubmit && <ForemanNewPhones />}
 
                 {/* Under the thumb below `md`, an ordinary row above it — and
                     ONE element either way. Two copies would be two tablists,

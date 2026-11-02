@@ -3,6 +3,13 @@ import { z } from 'zod';
 
 import { api } from '@/api/client';
 import {
+    MyPhonesSchema,
+    OwnPhoneAnswerResultSchema,
+    type MyPhones,
+    type OwnPhoneAnswerResult,
+    type PhoneAnswer,
+} from '@/api/phones.schema';
+import {
     PayDaySchema,
     WorkerRequestSchema,
     type WorkerRequest,
@@ -72,8 +79,34 @@ export const AuthResponseSchema = z.object({
      */
     seated: z.boolean().optional(),
     seat: SeatSchema.nullish(),
+    /**
+     * «СК-30», `status: "confirm_device"`: no session, this phone is new to this
+     * person. `line` names who confirms; `via` is the same fact as a code.
+     */
+    via: z.enum(['telegram', 'device']).optional(),
+    request_id: z.string().optional(),
+    title: z.string().optional(),
+    line: z.string().optional(),
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
+
+/**
+ * What the waiting phone hears from /auth/device-status («СК-30»). `trusted` on
+ * `expired` says which of two things the next scan meets: the cabinet at once,
+ * or the question again.
+ */
+export const DeviceStatusSchema = z.discriminatedUnion('status', [
+    z.object({
+        status: z.literal('pending'),
+        via: z.enum(['telegram', 'device']),
+        title: z.string(),
+        line: z.string(),
+    }),
+    z.object({ status: z.literal('denied'), detail: z.string() }),
+    z.object({ status: z.literal('expired'), detail: z.string(), trusted: z.boolean() }),
+    AuthResponseSchema.extend({ status: z.literal('success') }),
+]);
+export type DeviceStatus = z.infer<typeof DeviceStatusSchema>;
 
 // «Вашу роль змінено: X → Y». `null` is the normal answer — the notice exists
 // only between somebody's role changing and their next sign-in, because the
@@ -644,6 +677,14 @@ export const authApi = {
         return validate(AuthResponseSchema, data, 'auth/login');
     },
 
+    /** Has somebody vouched for this phone? The phone's own cookie is the gate. */
+    deviceStatus: async (requestId: string): Promise<DeviceStatus> => {
+        const data = await api.get<unknown>(
+            `/api/v1/auth/device-status/${encodeURIComponent(requestId)}`,
+        );
+        return validate(DeviceStatusSchema, data, 'auth/device-status');
+    },
+
     /**
      * The password a promoted manager chooses for themselves.
      *
@@ -866,6 +907,32 @@ export const authApi = {
     /** «Вийти з усіх інших пристроїв». This browser is re-minted in the answer. */
     endOtherDevices: async () => {
         return api.delete<{ status: string; ended: number }>('/api/v1/auth/sessions');
+    },
+
+    /**
+     * The person's known phones («СК-30»), not their sessions: a phone outlives
+     * every session opened on it. Refused 403 on a table's session.
+     */
+    getPhones: async (): Promise<MyPhones> => {
+        const data = await api.get<unknown>('/api/v1/auth/devices');
+        return validate(MyPhonesSchema, data, 'auth/devices');
+    },
+
+    /** The old phone answers «Новий телефон просить доступ». */
+    answerPhoneRequest: async (
+        requestId: string,
+        answer: PhoneAnswer,
+    ): Promise<OwnPhoneAnswerResult> => {
+        const data = await api.post<unknown>(
+            `/api/v1/auth/devices/requests/${encodeURIComponent(requestId)}`,
+            { answer },
+        );
+        return validate(OwnPhoneAnswerResultSchema, data, 'auth/devices/requests');
+    },
+
+    /** «Забути пристрій». `ended_self`: the cookie is gone from this same response. */
+    forgetPhone: async (id: number) => {
+        return api.delete<{ status: string; ended_self: boolean }>(`/api/v1/auth/devices/${id}`);
     },
 
     /**

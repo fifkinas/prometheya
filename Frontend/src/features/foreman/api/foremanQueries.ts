@@ -72,6 +72,19 @@ export const useTraineePromotionsQuery = (enabled: boolean) => {
     });
 };
 
+/**
+ * «Нові телефони» («СК-30»). Thirty seconds, like the trial question: a person is
+ * waiting, the route's limit is per ten minutes, and a tablet stays open all shift.
+ */
+export const useForemanDeviceRequestsQuery = () => {
+    return useQuery({
+        queryKey: foremanKeys.deviceRequests(),
+        queryFn: () => foremanApi.getDeviceRequests(),
+        staleTime: 0,
+        refetchInterval: 30_000,
+    });
+};
+
 // --- «Склад» on the foreman's phone («Ж-4b») ---------------------------------
 //
 // Each is read only while the tab is open (`TabPanel` unmounts the rest). The

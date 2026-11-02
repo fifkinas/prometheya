@@ -16,6 +16,7 @@ vi.mock('@/api/authService', () => ({
         updateProfile: vi.fn(),
         updateUiSettings: vi.fn(),
         getDevices: vi.fn(),
+        getPhones: vi.fn(),
         endDevice: vi.fn(),
         endOtherDevices: vi.fn(),
         logout: vi.fn(),
@@ -93,6 +94,12 @@ beforeEach(() => {
     localStorage.clear();
     vi.mocked(authApi.getProfile).mockResolvedValue(PROFILE);
     vi.mocked(authApi.getDevices).mockResolvedValue([]);
+    vi.mocked(authApi.getPhones).mockResolvedValue({
+        status: 'success',
+        devices: [],
+        requests: [],
+        can_answer: false,
+    });
     vi.mocked(authApi.getMyStationPin).mockResolvedValue({ is_set: false, set_at: null });
     vi.mocked(foremanApi.checkSession).mockResolvedValue({
         status: 'success',

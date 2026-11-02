@@ -21,6 +21,7 @@ import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
 import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';
+import PhonesCard from './devices/PhonesCard';
 import TabletGroup from './devices/TabletGroup';
 import TouchesTable from './devices/TouchesTable';
 import { usePcActions } from './devices/usePcActions';
@@ -205,6 +206,8 @@ export default function DevicesTab() {
                     />
                 )}
             </Card>
+
+            <PhonesCard />
 
             {page.isPending ? (
                 <Skeleton lines={3} className="h-[120px]" />

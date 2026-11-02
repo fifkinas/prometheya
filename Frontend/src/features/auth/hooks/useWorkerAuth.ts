@@ -5,26 +5,15 @@ import { useSessionQuery } from '../api/authQueries';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useToast } from '@/components/ui';
 import { ApiError } from '@/api/client';
+import type { AuthResponse } from '@/api/authService';
 import type { Seat } from '@/api/production.api';
+import { describeSessionFailure } from '@/features/auth/sessionFailure';
 
-/**
- * What actually went wrong, in the words of the thing that broke.
- *
- * The error screen used to say «QR-код застарів» whatever happened — and
- * /auth/check is the one route that cannot fail because of a QR code: a dead
- * session id is simply not honoured and the answer is still 200. So that
- * sentence was wrong every single time it appeared. A dropped Wi-Fi, a backend
- * restarting mid-deploy, or a 429 shared with the whole plant through the NAT
- * hairpin were all reported to the worker as «go and scan the code again»,
- * which is the one thing that could not possibly help.
- */
-function describeSessionFailure(error: unknown): string {
-    if (error instanceof ApiError) {
-        if (error.status === 429) return 'Забагато запитів. Зачекайте хвилину і спробуйте ще раз.';
-        if (error.status >= 500) return 'Сервер тимчасово не відповідає. Спробуйте ще раз.';
-        return error.message || 'Сервер відповів помилкою.';
-    }
-    return "Немає зв'язку із сервером. Перевірте Wi-Fi і спробуйте ще раз.";
+/** A login the server would not finish yet: this phone is new to this person («СК-30»). */
+export interface NewPhoneWait {
+    requestId: string;
+    title: string;
+    line: string;
 }
 
 // An `onManagementAccount` callback used to live here, watching /auth/login
@@ -130,9 +119,20 @@ export function useWorkerAuth(sessionId: string | null) {
      */
     const [qrRefusal, setQrRefusal] = useState<string | null>(null);
 
+    /**
+     * The new phone's wait («СК-30»). Held in memory on purpose: a reload lands
+     * on the form, and the next login either finds the phone vouched for and
+     * goes straight in, or answers with the same question again.
+     */
+    const [newPhone, setNewPhone] = useState<NewPhoneWait | null>(null);
+
     // 401 means the QR session is gone; 409 that a table's code is another
     // device's or its screen stopped answering. Either way this code is dead
     // for this phone, and the sentence stays on screen.
+    //
+    // 429 and 503 («СК-30»: too many new-phone requests, the confirmation
+    // cannot be asked right now) leave the code alive, and the person has to
+    // read how long to wait, so the sentence stays on screen too.
     const handleAuthError = useCallback(
         (error: Error) => {
             if (error instanceof ApiError && (error.status === 401 || error.status === 409)) {
@@ -140,10 +140,26 @@ export function useWorkerAuth(sessionId: string | null) {
                 setQrRefusal(error.message || 'Код недійсний — відскануйте новий код з екрана');
                 return;
             }
+            if (error instanceof ApiError && (error.status === 429 || error.status === 503)) {
+                setQrRefusal(error.message || describeSessionFailure(error));
+                return;
+            }
             toast.error(error.message || 'Сервер не відповідає', 6000);
         },
         [forgetQrSession, toast],
     );
+
+    /** The login's success, from `/auth/login` or from the new phone's poll. */
+    const signIn = (data: AuthResponse) => {
+        if (data.seat && sessionId) setLoginSeat({ sessionId, seat: data.seat });
+        setAuthData({
+            workerCode: data.worker_id ?? null,
+            workerId: data.worker_pk ?? null,
+            workerName: data.worker_name ?? null,
+            role: data.role ?? null,
+            hasTg: data.has_tg ?? false,
+        });
+    };
 
     const login = (contact_info: string) => {
         setQrRefusal(null);
@@ -152,13 +168,12 @@ export function useWorkerAuth(sessionId: string | null) {
             {
                 onSuccess: (data) => {
                     if (data.status === 'success') {
-                        if (data.seat && sessionId) setLoginSeat({ sessionId, seat: data.seat });
-                        setAuthData({
-                            workerCode: data.worker_id ?? null,
-                            workerId: data.worker_pk ?? null,
-                            workerName: data.worker_name ?? null,
-                            role: data.role ?? null,
-                            hasTg: data.has_tg ?? false,
+                        signIn(data);
+                    } else if (data.status === 'confirm_device' && data.request_id) {
+                        setNewPhone({
+                            requestId: data.request_id,
+                            title: data.title ?? '',
+                            line: data.line ?? '',
                         });
                     } else {
                         toast.error(data.detail || data.message || 'Співробітника не знайдено');
@@ -223,5 +238,20 @@ export function useWorkerAuth(sessionId: string | null) {
             (sessionId ? (sessionData?.seat ?? null) : null),
         /** The server's refusal of the scanned code, to say over the form. */
         qrRefusal,
+        /** This phone is waiting for somebody to vouch for it («СК-30»). */
+        newPhone,
+        /** The poll came back with the finished login. */
+        finishNewPhone: (data: AuthResponse) => {
+            setNewPhone(null);
+            signIn(data);
+        },
+        /**
+         * Back to the form. `codeIsDead` when the server said to scan again: the
+         * form then asks for a fresh code instead of offering the spent one.
+         */
+        leaveNewPhone: (codeIsDead: boolean) => {
+            setNewPhone(null);
+            if (codeIsDead) forgetQrSession();
+        },
     };
 }

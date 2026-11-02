@@ -1507,6 +1507,17 @@ The scan of a station screen's code is a sign-in and a seat at once, so the phon
 - **The device list shows the server's words.** «Пристрої» in «Мій профіль» puts «вхід не з заводу» and the server's `place_line` («(≈ 3,2 км)», «геопозиція: відмовлено») under a row; the screen never measures a distance.
 - **From home** the cabinet reads; anything that acts (the seat, the print) answers the floor-proof 403, and the tab says that sentence in place with «Спробувати ще раз».
 
+## A new phone on the screen («СК-30», 02.11.2026)
+
+The server's half is `docs/auth.md` «A worker signs in from a known phone». Three screens draw it, and one vocabulary serves them all: `api/phones.schema.ts`.
+
+- **The phone's wait.** `/auth/login` answering `confirm_device` puts `newPhone` in `useWorkerAuth`, and `MobileAuth` draws `features/auth/NewPhoneScreen.tsx` in place of the form. It polls `/auth/device-status/{id}` every 3 s and keeps polling in the background, because the usual path leaves the page for Telegram and each poll keeps the held code alive. Four screens, each sending the person somewhere else: waiting (the server's title and the line naming the channel), «Вхід відхилено», the code dead («Відскануйте код ще раз», with «Телефон підтверджено» on top when `trusted`), and «Немає відповіді від сервера». That last one says «Це не відмова»: a failed poll says nothing about the request, and the wait resumes by itself. The poll and the answers carry `networkMode: 'always'`: TanStack's default pauses both while the browser says it is offline, so a paused poll never reached this screen (found on the browser walk), and an answer pressed offline would have fired by itself on reconnect. The poll stops on the first settled answer, since a second poll after a yes hears `expired`.
+- **The wait lives in memory.** A reload lands on the form, and the next login either goes straight in or asks again. A request nobody answered costs one of the ten per person per ten minutes.
+- **429 and 503 on the login** say the server's sentence over the form and leave the code alive: «спробуйте за 10 хвилин» in a toast is gone before anybody reads the number.
+- **The cabinet.** `features/profile/KnownPhones.tsx` stands above the sessions in «Пристрої», because a phone outlives every session opened on it. The buttons mirror the two gates of the route: the question and another phone's «Забути пристрій» need `can_answer`, the phone in hand may always be forgotten. It draws nothing for an account with no phones, and on a table session's 403. «Замінити телефон» from the old phone ends that very phone, so it is the one answer here with a confirm, and `ended_self` leaves through `useLeaveSession`.
+- **The chief and the foreman.** `features/auth/NewPhoneRequests.tsx` behind two routes: `PhonesCard` on the panel, `ForemanNewPhones` above the foreman's tabs. «Це він/вона» opens the choice and trusts nothing, as the bot's «Так, це я» does, with «Замінити телефон» primary. The screen filters nothing: each route's gate decides the list, and the foreman asks for requests only, never for the list of phones. The answers carry no post, so `compareWorkers` orders them by surname and id.
+- **Forgetting says what ends,** and on a person's only phone it also says the next phone is trusted with no question, which is what that press really does.
+
 ## A refusal the person can act on
 
 ### A screen that may print for nobody says so instead of offering names

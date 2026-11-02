@@ -295,3 +295,89 @@ describe('useWorkerAuth has no way to register anybody', () => {
         expect('register' in result.current).toBe(false);
     });
 });
+
+describe('useWorkerAuth on a phone the person has not been confirmed on («СК-30»)', () => {
+    const CONFIRM = {
+        status: 'confirm_device',
+        via: 'telegram' as const,
+        request_id: 'req-1',
+        title: 'Новий телефон — потрібне підтвердження',
+        line: 'Підтвердіть у Telegram: бот надіслав вам запит.',
+    };
+
+    async function waiting() {
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+        vi.mocked(authApi.login).mockResolvedValue(CONFIRM);
+        const view = renderAuth('alive');
+        await waitFor(() => expect(view.result.current.status).toBe('needs_interaction'));
+        act(() => view.result.current.login('0501112233'));
+        await waitFor(() => expect(view.result.current.newPhone).not.toBeNull());
+        return view;
+    }
+
+    it('waits instead of signing in, and says nothing as if it had failed', async () => {
+        const { result } = await waiting();
+
+        expect(result.current.newPhone).toEqual({
+            requestId: 'req-1',
+            title: CONFIRM.title,
+            line: CONFIRM.line,
+        });
+        expect(result.current.status).toBe('needs_interaction');
+        expect(useAuthStore.getState().workerName).toBeFalsy();
+        expect(screen.queryByText('Співробітника не знайдено')).toBeNull();
+        expect(window.location.search).toBe('?session=alive');
+    });
+
+    it("the poll's success is the login, with the table's seat", async () => {
+        const { result } = await waiting();
+
+        act(() =>
+            result.current.finishNewPhone({
+                status: 'success',
+                worker_id: '1042',
+                worker_pk: 7,
+                worker_name: 'Коваль Ірина',
+                role: 'worker',
+                seat: { result: 'seated' } as never,
+            }),
+        );
+
+        await waitFor(() => expect(result.current.status).toBe('success'));
+        expect(result.current.newPhone).toBeNull();
+        expect(result.current.workerName).toBe('Коваль Ірина');
+        expect(result.current.seat).toEqual({ result: 'seated' });
+    });
+
+    it('leaving after a refusal keeps the code, leaving after «scan again» drops it', async () => {
+        const { result } = await waiting();
+
+        act(() => result.current.leaveNewPhone(false));
+        expect(result.current.newPhone).toBeNull();
+        expect(result.current.hasQrSession).toBe(true);
+
+        act(() => result.current.login('0501112233'));
+        await waitFor(() => expect(result.current.newPhone).not.toBeNull());
+        act(() => result.current.leaveNewPhone(true));
+        expect(result.current.hasQrSession).toBe(false);
+        expect(window.location.search).toBe('');
+    });
+
+    it.each([
+        [429, 'Забагато запитів на новий телефон — спробуйте за 10 хвилин'],
+        [503, 'Підтвердження нового телефону зараз недоступне — спробуйте за хвилину'],
+    ])("keeps a %i's sentence on screen and the code alive", async (status, detail) => {
+        window.history.replaceState(null, '', '/?session=alive');
+        vi.mocked(authApi.checkSession).mockResolvedValue({ status: 'not_authorized' });
+        vi.mocked(authApi.login).mockRejectedValue(new ApiError(status, { detail }));
+        const { result } = renderAuth('alive');
+        await waitFor(() => expect(result.current.status).toBe('needs_interaction'));
+
+        act(() => result.current.login('0501112233'));
+
+        await waitFor(() => expect(result.current.qrRefusal).toBe(detail));
+        expect(result.current.hasQrSession).toBe(true);
+        expect(window.location.search).toBe('?session=alive');
+    });
+});
