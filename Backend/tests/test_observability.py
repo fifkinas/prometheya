@@ -189,7 +189,11 @@ sent = []
 
 class Keep(Transport):
     def capture_envelope(self, envelope):
-        sent.extend(item.payload.json for item in envelope.items if item.payload.json)
+        sent.extend(
+            {"type": item.type, "payload": item.payload.json}
+            for item in envelope.items
+            if item.payload.json
+        )
 
     def flush(self, *args, **kwargs):
         return None
@@ -238,13 +242,15 @@ def test_the_installed_sdk_sends_no_position_on_an_error_or_a_transaction():
     )
     assert done.returncode == 0, done.stderr[-2000:]
     [line] = [out for out in done.stdout.splitlines() if out.startswith("SENT")]
-    events = json.loads(line.removeprefix("SENT"))
+    items = json.loads(line.removeprefix("SENT"))
+    events = [item["payload"] for item in items if item["type"] in ("event", "transaction")]
 
     kinds = {event.get("type", "error") for event in events}
     assert kinds == {"error", "transaction"}
     for event in events:
         # Not vacuous: the request is there, with the parameter that is not a position.
         assert event["request"]["query_string"] == "session_id=kept"
-        text = json.dumps(event)
-        assert "48.4935" not in text
-        assert "35.0462" not in text
+    # Every item, not only those two: the SDK's session aggregate has no request, and no position.
+    text = json.dumps(items)
+    assert "48.4935" not in text
+    assert "35.0462" not in text
