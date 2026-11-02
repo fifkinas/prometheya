@@ -870,6 +870,7 @@ def test_break_in_and_planned_are_refused_together(box: Box):
 STAMP = "2026-10-04_1130"
 BOT_TOKEN_LINE = "AUTH_BOT_TOKEN=123456:primary-bot-token\n"
 OLD_SECRET = "the-primarys-own-jwt-secret-of-forty-characters"
+OLD_HIK_SECRET = "the-primarys-own-door-webhook-secret"
 
 
 def _failover(
@@ -949,7 +950,12 @@ def test_a_failover_starts_nothing_of_a_compose_the_check_refuses(box: Box, tmp_
 
 @needs_bash
 def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path: Path):
-    env = BUNDLE_ENV + f"JWT_SECRET_KEY={OLD_SECRET}\n" + BOT_TOKEN_LINE
+    env = (
+        BUNDLE_ENV
+        + f"JWT_SECRET_KEY={OLD_SECRET}\n"
+        + f"HIK_WEBHOOK_SECRET={OLD_HIK_SECRET}\n"
+        + BOT_TOKEN_LINE
+    )
     _copy(box.pulls, STAMP, env=env, secrets=("token.json", "service-account.json"))
     box.set("STANDBY_CHAT_IDS", "111 222")
     done = _failover(box, tmp_path, "--break-in")
@@ -961,6 +967,10 @@ def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path
     )
     secret = values["JWT_SECRET_KEY"]
     assert re.fullmatch(r"[0-9a-f]{64}", secret)
+    # F23: the door webhook's key is the intruder's too, and it is not the JWT secret.
+    hik_secret = values["HIK_WEBHOOK_SECRET"]
+    assert re.fullmatch(r"[0-9a-f]{64}", hik_secret)
+    assert hik_secret != secret
     assert values["AUTH_BOT_TOKEN"] == ""
     assert values["BACKUP_ENCRYPTION_KEY"] == "test-key"
     # Neither Drive credential survives a break-in: the token nor the account's key.
@@ -973,7 +983,24 @@ def test_a_break_in_failover_starts_without_the_primarys_keys(box: Box, tmp_path
     # The order is said on the terminal before the network moves, and kept in the log.
     assert "Злам: JWT-секрет новий" in done.out and "Злам: JWT-секрет новий" in log
     # The new secret is in the file and nowhere else.
-    assert secret not in done.out + done.err + log + box.calls.read_text()
+    said = done.out + done.err + log + box.calls.read_text()
+    assert secret not in said
+    assert hik_secret not in said
+    assert OLD_HIK_SECRET not in said
+    assert "секрет вебхука Hik новий" in done.out
+
+
+@needs_bash
+def test_a_break_in_gives_a_copy_with_no_hik_line_a_new_secret_too(box: Box, tmp_path: Path):
+    """A copy older than the line still comes up with a key nobody else has."""
+    env = BUNDLE_ENV + f"JWT_SECRET_KEY={OLD_SECRET}\n" + BOT_TOKEN_LINE
+    _copy(box.pulls, STAMP, env=env)
+    done = _failover(box, tmp_path, "--break-in")
+    assert done.returncode == 0, done.out + done.err + box.log("failover")
+    lines = (box.home / "stack" / "prometheya" / "Backend" / ".env").read_text().splitlines()
+    hik_lines = [line for line in lines if line.startswith("HIK_WEBHOOK_SECRET=")]
+    assert len(hik_lines) == 1
+    assert re.fullmatch(r"HIK_WEBHOOK_SECRET=[0-9a-f]{64}", hik_lines[0])
 
 
 # --- the password vault's copy («И-5a», «В-32», «И-5a-fix-2») ------------------

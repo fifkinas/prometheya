@@ -68,6 +68,21 @@ Two rules follow from that shape:
 - Never run the `bot` service anywhere else while the plant's is up: two pollers on one token
   fight over every update.
 
+## `HIK_WEBHOOK_SECRET` — the door webhook's signature
+
+- **Where:** GitHub Secret → `.env`; read by `api/routers/door_events.py`. Nothing else
+  authenticates `POST /api/v1/hik/events/webhook`: whoever holds it can write door passes and
+  so `presence_days`. Generate with `openssl rand -hex 32`.
+- **What breaks when it turns:** the portal's pushes answer 401 until the portal is given the
+  new value. The poll job does not use it and goes on; a pass the push missed comes by the poll.
+- **Order:** the new value into the GitHub Secret, re-run the deploy, the same value into the
+  portal's subscription, one walk through the door to see it arrive.
+- **`failover.sh --break-in`** regenerates it with `JWT_SECRET_KEY` (M2-21a, F23): the box comes
+  up without the stolen one, and the portal is refused until the order above. The new secret
+  goes into GitHub as well, or the first deploy brings the stolen value back.
+  `Backend/tests/test_break_in_secrets.py` lists every signing secret the backend reads from
+  the code and fails when the rotation misses one.
+
 ## The database password — `POSTGRES_PASSWORD` and `DATABASE_URL`
 
 - **Where:** two GitHub Secrets → `.env`. `DATABASE_URL` carries the same password inside the URL.

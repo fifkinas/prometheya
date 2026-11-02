@@ -1,5 +1,7 @@
 import { ApiError } from '@/api/client';
 
+import { classifyScan } from './scans';
+
 /**
  * What a station says when a request failed (batch «З», 11.09.2026).
  *
@@ -29,8 +31,17 @@ export function stationErrorText(error: unknown): string {
 /** How much of a scan a sentence quotes: enough to recognise, never a wall of text. */
 const QUOTE_LENGTH = 24;
 
+/**
+ * A scan as a sentence names it: in quotes, cut to `QUOTE_LENGTH` — and a badge
+ * by the word alone (M2-21a, F13). A badge's digits are a credential: 24 of its
+ * 25 on the wall were at most ten tries from sitting at any table under that
+ * person's name. What a badge is stays `classifyScan`'s to say, the same rule
+ * `badge_code_from_scan` reads on the server, so the two cannot drift apart.
+ * The quote marks live here so that no caller can quote around this.
+ */
 export function quotedScan(text: string): string {
-    return text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text;
+    if (classifyScan(text).kind === 'badge') return 'бейдж';
+    return `«${text.length > QUOTE_LENGTH ? `${text.slice(0, QUOTE_LENGTH)}…` : text}»`;
 }
 
 /**
@@ -38,5 +49,5 @@ export function quotedScan(text: string): string {
  * `/station` («О-4d») and, since «СК-12», by every work screen.
  */
 export function noEnterScanText(text: string): string {
-    return `Сканер надрукував «${quotedScan(text)}», але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».`;
+    return `Сканер надрукував ${quotedScan(text)}, але не надіслав Enter. Увімкніть у сканері суфікс CR (Enter) — стандарт сканерів, розділ «Суфікс».`;
 }

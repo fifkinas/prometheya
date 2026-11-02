@@ -186,8 +186,10 @@ procedure in Ukrainian; the order and its reasons are here.
    за останню відновлену» and the volume keeps the newer one — the attacker's, possibly
    («И-5a-fix-2b»). The one command restores the copy, sets the roles and their
    passwords, takes `192.168.0.109`, starts split DNS and the stack. `--break-in` because the
-   copy's `.env` is the attacker's too: before anything starts, `JWT_SECRET_KEY` is replaced by a
-   new random one (written into the stack's `Backend/.env` only, never printed), `AUTH_BOT_TOKEN`
+   copy's `.env` is the attacker's too: before anything starts, `JWT_SECRET_KEY` and
+   `HIK_WEBHOOK_SECRET` are replaced by new random ones (written into the stack's `Backend/.env`
+   only, never printed; the portal's door pushes are refused until it has the new one),
+   `AUTH_BOT_TOKEN`
    is blanked, `Backend/secrets/` (the Drive token and the service account's key) is emptied, the bot is not started and
    nothing goes to Telegram — the summary is in `~/standby/log/failover-<date>.log` on the box.
    Every forged session and kiosk cookie dies at that minute. Until the deploy in step 4: the
@@ -200,7 +202,7 @@ procedure in Ukrainian; the order and its reasons are here.
    revoked first (the Drive copies); the old **`prod` runner** removed in GitHub before any deploy
    (A, isolate 2 — a deploy hands that machine every secret); **BotFather** `/revoke` (before or
    after the failover — the script no longer waits for the bot); the new values into GitHub
-   Secrets — `JWT_SECRET_KEY`, `AUTH_BOT_TOKEN`, the Drive token after a new grant (or the service account's new key), `HEARTBEAT_URL`
+   Secrets — `JWT_SECRET_KEY`, `HIK_WEBHOOK_SECRET` (and the same value in the portal), `AUTH_BOT_TOKEN`, the Drive token after a new grant (or the service account's new key), `HEARTBEAT_URL`
    after regenerating the check's ping key; the database passwords through `scripts/db_roles.sql`
    at leisure; **`BACKUP_ENCRYPTION_KEY` never** — every copy on the standby and on Drive is sealed
    with it.

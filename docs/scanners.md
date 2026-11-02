@@ -116,7 +116,10 @@ that stays until the next one (`docs/stations.md`, «The unhomed screen is never
 - «Сканер надрукував «…», але не надіслав Enter…» — the scanner is off the standard: the «Suffix»
   row above. Re-program it to send CR from its manual; nothing on the page can fix it.
 - «Прочитано «…» — це не наклейка стола…» — the scanner works and sends Enter, but the code is not
-  a table sticker (a pack label, a badge). Scan the laminated sticker on the table.
+  a table sticker (a pack label, say). Scan the laminated sticker on the table.
+- «Спершу відскануйте наклейку стола, потім бейдж» — the same, and the code was a badge. A badge's
+  digits are a credential, so no screen ever quotes them: `quotedScan` says «бейдж» instead, the
+  burst with no Enter included («Сканер надрукував бейдж, але не надіслав Enter…», M2-21a, F13).
 - Any other sentence is the server's answer to the sticker it read: off the factory LAN, the kiosk
   lock, or a code no table has. Its repair is in the sentence.
 

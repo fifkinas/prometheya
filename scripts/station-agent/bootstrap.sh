@@ -45,6 +45,41 @@ done
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nFAILED: %s\n' "$*" >&2; exit 1; }
 
+# The USB serial is a string the device says about itself, and this script is
+# root: unchecked, it could close the rule's quoted match and add keys udev acts
+# on as root, for good (M2-21a, F21). `local LC_ALL=C` because a range like A-Z
+# in a bash regex follows the locale, and this one means ASCII.
+serial_is_plain() {
+    local LC_ALL=C
+    [[ "$1" =~ ^[A-Za-z0-9._-]{1,64}$ ]]
+}
+
+# The first Godex's serial under a /sys/class/usbmisc, or nothing. The vendor id
+# proves nothing, any device can claim it. The refusal does not repeat what the
+# device said: that string could as well be aimed at the installer's terminal.
+read_godex_serial() {
+    local dev vendor serial
+    for dev in "$1"/lp*; do
+        [ -e "$dev" ] || continue
+        vendor="$(cat "$dev/device/../idVendor" 2>/dev/null || true)"
+        [ "$vendor" = "195f" ] || continue          # GODEX INTERNATIONAL CO.
+        serial="$(cat "$dev/device/../serial" 2>/dev/null || true)"
+        [ -n "$serial" ] || continue
+        serial_is_plain "$serial" \
+            || die "the USB device $(basename "$dev") claims to be a Godex, but its serial is not 1-64 letters, digits, dots, dashes or underscores, as a real printer's is. Unplug that device and run this again; the install goes on without a printer, and a genuine one is attached from the panel."
+        printf '%s' "$serial"
+        return 0
+    done
+}
+
+# The rule from its template with the serial in place. printf and a bash
+# substitution rather than sed: no character of the value is a command to anything.
+godex_rule() {
+    local template
+    template="$(cat "$1")"
+    printf '%s\n' "${template//<SERIAL>/$2}"
+}
+
 [ "$(id -u)" = "0" ] || die "run as root: sudo bash $0 ..."
 for f in agent.py prometheya-agent prometheya-print-agent.service 99-godex.rules 50-prometheya-agent.rules; do
     [ -f "$HERE/$f" ] || die "$f is missing from $HERE -- copy the whole folder over, agent.py included"
@@ -120,21 +155,14 @@ usermod -aG lp printagent
 # still installs, enrols and reports, and the printer is attached from the
 # panel the moment it is plugged in. The serial is read off the printer, never
 # typed: a wrong character here is a rule that matches nothing.
-SERIAL=""
-for dev in /sys/class/usbmisc/lp*; do
-    [ -e "$dev" ] || continue
-    vendor="$(cat "$dev/device/../idVendor" 2>/dev/null || true)"
-    [ "$vendor" = "195f" ] || continue          # GODEX INTERNATIONAL CO.
-    SERIAL="$(cat "$dev/device/../serial" 2>/dev/null || true)"
-    [ -n "$SERIAL" ] && break
-done
+SERIAL="$(read_godex_serial /sys/class/usbmisc)"
 if [ -z "$SERIAL" ]; then
     say "No Godex on USB now -- installing without one"
     printf 'Plug the printer in whenever it arrives: the panel shows it on this PC\n'
     printf 'with «Прикріпити» within half a minute.\n'
 else
     say "Godex serial $SERIAL"
-    sed "s/<SERIAL>/$SERIAL/" "$HERE/99-godex.rules" > /etc/udev/rules.d/99-godex.rules
+    godex_rule "$HERE/99-godex.rules" "$SERIAL" > /etc/udev/rules.d/99-godex.rules
     udevadm control --reload
     udevadm trigger
     for _ in 1 2 3 4 5; do [ -e /dev/godex_assembly ] && break; sleep 1; done
@@ -170,6 +198,9 @@ install -m 0644 "$HERE/50-prometheya-agent.rules" /etc/polkit-1/rules.d/50-prome
 # the server line alone. An existing file is left alone -- somebody may have
 # pointed it at a second printer by hand.
 if [ ! -f /etc/prometheya-agent/agent.toml ]; then
+    if [ -n "$SERIAL" ] && ! serial_is_plain "$SERIAL"; then
+        die "the printer serial is not plain text, so agent.toml was not written. Unplug that device and run this again."
+    fi
     {
         printf '# Written by bootstrap.sh. The page that explains every line:\n'
         printf '# scripts/station-agent/install.md\n'

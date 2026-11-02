@@ -31,7 +31,9 @@
 #
 # --break-in («И-2d»): the pulled .env is the attacker's too. Before anything
 # starts, the stack's JWT_SECRET_KEY is replaced by a new one (every session
-# and every kiosk screen signs in again), AUTH_BOT_TOKEN is blanked and
+# and every kiosk screen signs in again), HIK_WEBHOOK_SECRET too (the portal's
+# door pushes are refused until it is given the new one; M2-21a, F23),
+# AUTH_BOT_TOKEN is blanked and
 # Backend/secrets/ (the Drive token and key) is emptied; the bot is not started and
 # Telegram is off for this run. The summary names what is off and the order
 # that brings it back -- the first deploy to this box replaces all of it.
@@ -67,7 +69,7 @@ CORE_SERVICES=(db redis backend frontend)
 # restarting by then, a healthy one is running.
 REST_SETTLE_SECONDS=20
 
-BREAK_WORDS="Злам: JWT-секрет новий — усі входи й екрани кіосків заново; бот не запущено, Telegram і копії на Drive вимкнено — до першого деплою на цей сервер. Порядок: Google — відкликати доступ застосунку; GitHub — видалити старий раннер prod; BotFather — /revoke; нові значення у GitHub Secrets (JWT_SECRET_KEY, AUTH_BOT_TOKEN, токен Drive, HEARTBEAT_URL після оновлення ключа перевірки); раннер на цьому сервері; деплой. Пароль кіоска — змінити в панелі після деплою."
+BREAK_WORDS="Злам: JWT-секрет новий — усі входи й екрани кіосків заново; секрет вебхука Hik новий — портал не передасть проходи, доки йому не дадуть новий; бот не запущено, Telegram і копії на Drive вимкнено — до першого деплою на цей сервер. Порядок: Google — відкликати доступ застосунку; GitHub — видалити старий раннер prod; BotFather — /revoke; нові значення у GitHub Secrets (JWT_SECRET_KEY, HIK_WEBHOOK_SECRET і той самий — у портал, AUTH_BOT_TOKEN, токен Drive, HEARTBEAT_URL після оновлення ключа перевірки); раннер на цьому сервері; деплой. Пароль кіоска — змінити в панелі після деплою."
 if [ "$BREAK_IN" = 1 ]; then
     # The bot token in every pulled bundle is the attacker's too: nothing this
     # run sends goes through it. The owner who typed the command reads the log.
@@ -180,26 +182,38 @@ check_counts "$COPY"
 log "  таблиць $COUNT_TABLES, рядків $COUNT_ROWS, різниця з копією основного $COUNT_DIFF"
 done_step
 
-# The stack's own .env after a break-in: a new JWT secret, no bot token, no
-# Drive token. The secret goes from openssl into the file and nowhere else --
-# to awk through its environment, never argv, never the log -- and the file
-# is rewritten in place so it keeps its owner and mode.
-rotate_after_break_in() {
-    local env_file="$STACK/Backend/.env" tmp="$RUN/env.rotated" secret
+# A fresh signing secret on stdout, or a sentence on stderr and a failure.
+new_secret() {
+    local secret
     secret="$(openssl rand -hex 32 | tr -d '\r\n')"
     if [[ ! "$secret" =~ ^[0-9a-f]{64}$ ]]; then
         echo "openssl не дав нового секрету (потрібні 64 шістнадцяткові знаки)" >&2
         return 1
     fi
+    printf '%s' "$secret"
+}
+
+# The stack's own .env after a break-in: new JWT and door-webhook secrets, no
+# bot token, no Drive token. Every signing secret the backend reads belongs
+# here: tests/test_break_in_secrets.py lists them from the code and fails when
+# one is missed (M2-21a, F23). A secret goes from openssl into the file and
+# nowhere else -- to awk through its environment, never argv, never the log --
+# and the file is rewritten in place so it keeps its owner and mode.
+rotate_after_break_in() {
+    local env_file="$STACK/Backend/.env" tmp="$RUN/env.rotated" secret hik_secret
+    secret="$(new_secret)" || return 1
+    hik_secret="$(new_secret)" || return 1
     (
         umask 077
-        NEW_JWT_SECRET="$secret" awk '
+        NEW_JWT_SECRET="$secret" NEW_HIK_SECRET="$hik_secret" awk '
             { sub(/\r$/, "") }
             index($0, "JWT_SECRET_KEY=") == 1 { print "JWT_SECRET_KEY=" ENVIRON["NEW_JWT_SECRET"]; jwt = 1; next }
+            index($0, "HIK_WEBHOOK_SECRET=") == 1 { print "HIK_WEBHOOK_SECRET=" ENVIRON["NEW_HIK_SECRET"]; hik = 1; next }
             index($0, "AUTH_BOT_TOKEN=") == 1 { print "AUTH_BOT_TOKEN="; bot = 1; next }
             { print }
             END {
                 if (!jwt) print "JWT_SECRET_KEY=" ENVIRON["NEW_JWT_SECRET"]
+                if (!hik) print "HIK_WEBHOOK_SECRET=" ENVIRON["NEW_HIK_SECRET"]
                 if (!bot) print "AUTH_BOT_TOKEN="
             }' "$env_file" > "$tmp"
     )
@@ -208,7 +222,7 @@ rotate_after_break_in() {
     if [ -d "$STACK/Backend/secrets" ]; then
         find "$STACK/Backend/secrets" -mindepth 1 -delete
     fi
-    log "  JWT_SECRET_KEY — новий, AUTH_BOT_TOKEN — порожній, Backend/secrets/ — порожній"
+    log "  JWT_SECRET_KEY — новий, HIK_WEBHOOK_SECRET — новий, AUTH_BOT_TOKEN — порожній, Backend/secrets/ — порожній"
 }
 
 if [ "$BREAK_IN" = 1 ]; then

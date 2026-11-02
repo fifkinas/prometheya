@@ -20,6 +20,7 @@ import {
     type RaiseScanFlash,
     type ScanFlashEvent,
 } from './scanFlashCue';
+import { classifyScan } from './scans';
 import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
 import { forgetHomedCode, readHomedCode, tableCodeFromScan } from './stationHoming';
@@ -267,9 +268,16 @@ export default function StationApp() {
     );
 }
 
-/** «О-4d»: a whole scan that is not a table sticker. */
+/**
+ * «О-4d»: a whole scan that is not a table sticker. A badge has its own
+ * sentence, with none of its digits (M2-21a, F13): this screen has no table
+ * to seat anybody at yet, so the person only needs the order of the two scans.
+ */
 function notAStickerText(text: string): string {
-    return `Прочитано «${quotedScan(text)}» — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>`;
+    if (classifyScan(text).kind === 'badge') {
+        return 'Спершу відскануйте наклейку стола, потім бейдж';
+    }
+    return `Прочитано ${quotedScan(text)} — це не наклейка стола. Потрібен QR наклейки з адресою …/w/<код стола>`;
 }
 
 /**

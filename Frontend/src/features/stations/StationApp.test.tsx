@@ -584,6 +584,18 @@ describe('StationApp: the PC that knows no table yet («О-4c», «О-4d»)', ()
         expect(window.localStorage.getItem(STATION_CODE_KEY)).toBeNull();
     });
 
+    it('names a badge with no Enter on the bare /station without its digits', async () => {
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scanWithoutEnter('1234567890123456789012345');
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Сканер надрукував бейдж, але не надіслав Enter.',
+        );
+        expect(document.body.textContent).not.toContain('12345678');
+    });
+
     it('says a whole scan that is not a sticker is not one, until the next scan', async () => {
         const clock = freezeClock();
         vi.spyOn(productionApi, 'getStation').mockResolvedValue(SOLDER);
@@ -743,6 +755,18 @@ describe('StationApp: the whole screen flashes on every scan («СК-14»)', () 
         const overlay = screen.getByTestId('scan-flash');
         expect(overlay).toHaveAttribute('data-tone', 'refused');
         expect(overlay).toHaveTextContent('Прочитано «0000000018» — це не наклейка стола.');
+    });
+
+    it('answers a badge on the bare /station with its own sentence, never its digits', async () => {
+        renderAt('/station');
+        await screen.findByText('Цей ПК ще не знає, за яким столом стоїть.');
+
+        await scan('1234567890123456789012345');
+
+        const sentence = 'Спершу відскануйте наклейку стола, потім бейдж';
+        expect(screen.getByRole('status')).toHaveTextContent(sentence);
+        expect(screen.getByTestId('scan-flash')).toHaveTextContent(sentence);
+        expect(document.body.textContent).not.toContain('12345678');
     });
 
     it('flashes red when the bare /station’s sticker names no table', async () => {

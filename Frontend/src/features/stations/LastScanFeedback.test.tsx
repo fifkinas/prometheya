@@ -262,6 +262,19 @@ describe("LastScanFeedback — the scanner's own word («СК-6»)", () => {
         ).toBeInTheDocument();
     });
 
+    it('never shows a badge that came with no Enter on a work screen (M2-21a, F13)', () => {
+        render(
+            <LastScanFeedback
+                feedback={null}
+                lastScan={null}
+                notice={{ kind: 'no-enter', text: '1234567890123456789012345' }}
+            />,
+        );
+
+        expect(document.body.textContent).toContain('Сканер надрукував бейдж');
+        expect(document.body.textContent).not.toContain('12345678');
+    });
+
     it('says nothing of the scanner without a notice', () => {
         render(<LastScanFeedback feedback={accepted('welded', CARD)} lastScan={null} />);
 
