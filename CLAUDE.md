@@ -76,7 +76,7 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 | Production stations, `/station`, `/w`, scanners, the kiosk unit, the QR pilot | `docs/stations.md` |
 | Scanner standard, acceptance, register, spares, «beeps but the screen is silent» | `docs/scanners.md` |
 | What the pilot's network is, what it costs, and the tests that end the day | `docs/network-pilot.md` |
-| Cabling, switches and addressing for the hundred-table hall | `docs/network-100.md` |
+| Cabling, switches and addressing for the hundred-table hall, and the way to 1 000 places | `docs/network-100.md` |
 | Buying the hardware for the hundred tables: the place, the hall, the buyer's spec and what is refused | `docs/hardware-100.md` |
 | Catalogue photos and 3D models, the GLB validator, the viewer | `docs/3d-models.md` |
 | Reading a catalogue spreadsheet onto the battery cards | `docs/battery-import.md` |

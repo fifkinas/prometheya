@@ -236,3 +236,72 @@ full-size run.
 4. Phone quotes for the RB5009 and the CRS326 (the reseller price and the vendor price disagree
    by more than 4×).
 5. The lead time on the XB-D30 pre-order.
+
+## The way to 1 000 places (P-60, 04.11.2026; roadmap И-12)
+
+The owner asked for a system «як Deco», fully wireless, with no limit on access points, for 1 000+ places. Two
+designs were written independently and compared on the page «Сеть на 1 000 мест» (https://claude.ai/artifact/676Rqsuayk1VTZZjoGuCW1), which also holds
+the four fact sheets. This section keeps what an installer or the next session acts on. Prices are listings read on
+04.11.2026 and are re-read on the day of the order. Nothing here is ordered.
+
+**The answer.** Every tablet is on the air, at any scale; every access point is on a PoE cable. A point that gets its
+data over the air spends about half the airtime talking to its neighbour (Omada Mesh: up to three hops, ≈ −50 % each),
+TP-Link itself advises at most six Deco in one system, and every vendor's dense-hall guide says «cable to the point».
+At 1 000 places that is ≈ 44 cables to the ceiling, not 1 000 to the tables. «No limit on points» is the Omada Software
+Controller: no cap on points (TP-Link's table runs to 10 000 devices). The OC200 box is rated to 100 devices, TP-Link
+recommends far fewer (≈ 25), and it is replaced by a backup-restore without touching the points (test T5, before the
+500-place order). The network is 1,5–2,5 % of what the places themselves cost, so there is nothing to save on it.
+
+| Places | Points EAP653 | PoE switches TL-SG2210MP | Data / core CRS326 | Controller | Network, ₴ (cumulative) | Per place |
+|---|---|---|---|---|---|---|
+| 100 | 9 (by zone coverage) | 2 | 1 | OC200 | ≈ 94,700–102,800 | ≈ 950–1,030 |
+| 200 | 17 by plan (capacity alone needs 9–12; recount at the survey) | 3 | 1 | OC200 | ≈ 158,100–173,400 | ≈ 790–870 |
+| 500 | 22 | 4 | 2 | software, on its own mini-server (₴19,600–20,000) | ≈ 230,200–250,500 | ≈ 460–500 |
+| 1 000 | 44 (28 at N = 40) | 6 | 4 | software | ≈ 416,900–457,000 (≈ 290,100–315,800 with 28) | ≈ 420–460 |
+
+Not in the table: the ERP server after НГ-1 (₴19,600–20,000 for the i5 / 32 GB class at 200–500, ₴42,000–57,000 for the
+T340 class at 1 000), the RB5009 in wave 3 (the price disagrees 4.5×, a phone quote decides), UPS and electrics.
+
+**Points per tablets.** N = 25 per point until the pilot's T1 says otherwise: the working radio is one (5 GHz), and
+Meraki's norm of «25 per radio, 50 per point» counts both. Lay the ceiling cable for 44 points, hang 28 first, add by T1;
+the difference is ₴80,000.
+
+**Radio.** The tablets' SSID on 5 GHz only, 20 MHz channels, DFS on, power 8–12 dBm, minimum rate 12 Mbit/s, 802.11r off;
+2,4 GHz stays with the office and the Deco. 6 GHz (5945–6425 MHz) is still being cleared in Ukraine: no 6E or 7 points
+while the tablets cannot use it.
+
+**Mesh policy.** None in a hall with tables; at most 10 % of the points; only for a warehouse or yard, or for up to 30
+days until the cable arrives; one hop; EAP670.
+
+**Addressing.** VLANs by device class, one change, on the RB5009 day: the server, printers and TV stay in
+`192.168.0.0/24`, so the server's address does not move; tablets `10.20.0.0/22` growing to `/21`; management
+`10.10.0.0/24`; office and guests apart. DHCP and DNS move to the RB5009 that day, and dnsmasq on the server stays as the
+spare until that is checked. At 1 000 places this replaces the flat plan in «Addressing» above.
+
+**Core.** 1 GbE: a thousand tablets carry under 2 Mbit/s. No 10G.
+
+**The wired table is rejected as the mass path** (≈ ₴7,850 a place against ≈ ₴1,400–1,700 on Wi-Fi; data by cable with
+power from the socket is still ≈ ₴2,500–3,400). It stays as the fallback for a single table where the radio fails, and
+that needs a hub with RJ45: the Ugreen CM511 has none, the CM512 has one at +₴300. Card В-88, test T6.
+
+**The software, by step.** 100: split DNS holds (each tablet its own address, otherwise 40 sockets for the whole hall).
+200: НГ-1 on 200 stations decides the server. 300: `TABLETS_MAX` 300 → 2 000. 500: `WS_MAX_CONNECTIONS` 1 500, nginx
+`worker_connections` 8 192, the socket broadcast in parallel with a timeout, the scheduler in its own process. 1 000:
+Postgres `max_connections` 200, Redis 1 GB, the station watchdog in batches, two backend copies behind pgbouncer, and only
+after pushes go through Redis pub/sub: `ws_manager.py` has none today, so this is code, not a setting.
+
+**What the pilot measures.**
+
+| Test | What | Pass |
+|---|---|---|
+| T1 | Clients per point: the soldering zone, 32 tablets on one point for an hour, then on two | missed beats ≤ 1 of 60, ping loss ≤ 1 %, airtime ≤ 50 % |
+| T2 | Welding: ping from a welding table during welding, on a DFS and a non-DFS channel | the readings decide the channel |
+| T3 | DFS radars | Omada's log over 14 days |
+| T4 | A point fails | tablets on the neighbour in ≤ 30 s, scans from the outbox arrive |
+| T5 | The controller moves: one point from OC200 to software and back | no reset |
+| T6 | The CM512 hub: scanner + 30 W charging, Wi-Fi off, one hour | the charge rises, the station works on the cable |
+| T7 | НГ-1 on 200, then 500 and 1 000 | p95 ≤ 500 ms, no socket refusals, no 5xx, CPU ≤ 70 % |
+| T8 | The tablets' addresses in the frontend's logs | their own, not the WAN's |
+
+**Do not buy:** more Deco; mesh points «for capacity»; 6E or 7 points; PoE-to-USB-C splitters (₴2,000–4,900 each) and
+48-port PoE switches under the tables; OC300 and TL-SG2218P (discontinued); unmanaged switches; a 10G core.
