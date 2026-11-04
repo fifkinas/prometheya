@@ -41,6 +41,12 @@ interface TableTabProps {
      * point the person at the screen already in front of them.
      */
     atStation?: boolean;
+    /**
+     * Who the station draws in this seat. A phone is one person's and logging
+     * out clears its cache; a table's screen passes from hand to hand with no
+     * logout, so today's scans are cached under the person there.
+     */
+    seatedWorkerId?: number;
 }
 
 /**
@@ -58,7 +64,7 @@ interface TableTabProps {
  * the table's own PC, and when it does not, the sentence says which cable to
  * check rather than leaving a person waiting at a printer in the server room.
  */
-export function TableTab({ table, onReleased, atStation = false }: TableTabProps) {
+export function TableTab({ table, onReleased, atStation = false, seatedWorkerId }: TableTabProps) {
     const queryClient = useQueryClient();
     const binding = table.binding;
     const workplace = binding?.workplace ?? null;
@@ -86,7 +92,10 @@ export function TableTab({ table, onReleased, atStation = false }: TableTabProps
     // done at this table», which is a question about now. The day picker
     // governs «Огляд», where the same scans are listed by date.
     const today = useQuery({
-        queryKey: authKeys.myProduction(todayKyivISO()),
+        queryKey:
+            seatedWorkerId === undefined
+                ? authKeys.myProduction(todayKyivISO())
+                : authKeys.myProductionAtStation(todayKyivISO(), seatedWorkerId),
         queryFn: () => authApi.getMyProduction(todayKyivISO()),
         enabled: !isAssembly,
         staleTime: 30_000,

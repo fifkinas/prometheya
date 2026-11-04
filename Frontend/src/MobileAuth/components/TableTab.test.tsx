@@ -407,6 +407,50 @@ describe('TableTab', () => {
         expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
     });
 
+    it('never draws the last person’s scans for the next one on a table screen', async () => {
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const seatedAt = (seatedWorkerId: number) => (
+            <QueryClientProvider client={queryClient}>
+                <TableTab
+                    table={table({
+                        binding: {
+                            workplace: {
+                                id: 4,
+                                code: '2_1',
+                                station_kind: 'welding',
+                                label_uk: 'Зварювання 1',
+                                is_active: true,
+                                display_order: 20,
+                                allowed_posts: null,
+                            },
+                            allowed_posts_labels: [],
+                            bound_at: '2026-09-17T07:05:00+03:00',
+                            moved_from: null,
+                        },
+                        printer: null,
+                    })}
+                    onReleased={vi.fn()}
+                    atStation
+                    seatedWorkerId={seatedWorkerId}
+                />
+            </QueryClientProvider>
+        );
+        const first = render(seatedAt(51));
+        expect(await screen.findByText('№ 41')).toBeInTheDocument();
+        first.unmount();
+
+        // No logout runs between two people at one table, so the first person's
+        // answer is still in the cache when the second person's read fails.
+        vi.mocked(authApi.getMyProduction).mockRejectedValue(new ApiError(502, null));
+        render(seatedAt(52));
+
+        expect(
+            await screen.findByRole('button', { name: 'Завантажити ще раз' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByText('№ 41')).toBeNull();
+        expect(screen.queryByText(/показано останні/)).toBeNull();
+    });
+
     it('sends the run to the table tablet when the plant prints only for an order', async () => {
         renderTab(table({ orders_only: true }));
 

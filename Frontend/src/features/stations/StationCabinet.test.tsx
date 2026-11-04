@@ -13,8 +13,16 @@ import { makeQueryClient, makeStationView } from './stationFixtures';
 vi.mock('@/api/authService', () => ({ authApi: { getMyTable: vi.fn() } }));
 // The phone's own tab has its own tests; here it only has to be mounted or not.
 vi.mock('@/MobileAuth/components/TableTab', () => ({
-    TableTab: ({ table, onReleased }: { table: MyTable; onReleased: () => void }) => (
-        <div data-testid="table-tab">
+    TableTab: ({
+        table,
+        seatedWorkerId,
+        onReleased,
+    }: {
+        table: MyTable;
+        seatedWorkerId?: number;
+        onReleased: () => void;
+    }) => (
+        <div data-testid="table-tab" data-seated={seatedWorkerId}>
             {table.binding?.workplace.code}
             <button type="button" onClick={onReleased}>
                 Звільнити (заглушка)
@@ -96,7 +104,11 @@ describe('StationCabinet — the seat opens the reads, the PIN opens the writes'
         getMyTable.mockResolvedValue(myTableAt('weld_1'));
         renderCabinet();
 
-        expect(await screen.findByTestId('table-tab')).toHaveTextContent('weld_1');
+        const tab = await screen.findByTestId('table-tab');
+        expect(tab).toHaveTextContent('weld_1');
+        // Today's scans are cached under this person: no logout runs between two
+        // people at one table.
+        expect(tab).toHaveAttribute('data-seated', '51');
         expect(screen.queryByRole('button', { name: 'Ввести PIN' })).not.toBeInTheDocument();
     });
 

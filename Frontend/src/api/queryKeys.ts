@@ -96,6 +96,16 @@ export const authKeys = {
      * one is management's door and carries the whole plant's rights with it.
      */
     myProduction: (day: string) => ['auth', 'my-production', day] as const,
+    /**
+     * The same day read on a station's shared screen («Т-2a»). The route still
+     * answers for the cookie's owner; the person the station draws is in the key
+     * only because no logout clears the cache between two people at one table,
+     * so the last one's scans are never drawn for the next one, neither before
+     * the refetch lands nor after it fails. Under `myProduction`, so every
+     * invalidation of the day reaches it too.
+     */
+    myProductionAtStation: (day: string, seatedWorkerId: number) =>
+        ['auth', 'my-production', day, seatedWorkerId] as const,
     /** «КЯ-15»: the caller's own days with scans in a range — «Мій день»'s ‹ and ›. */
     myScanDays: (from: string, to: string) => ['auth', 'my-scan-days', from, to] as const,
     /** The caller's own asks and the office's answers (GET /auth/profile/requests). */
