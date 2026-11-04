@@ -77,6 +77,21 @@ class Worker(Base):
     phone: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
     email: Mapped[str | None] = mapped_column(String, unique=True, nullable=True)
     tg_chat_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The phone whose cabinet link bound this chat («СК-35»). NULL for a chat bound
+    # from a password, and for one bound before the column. It stays filled when the
+    # chat goes with that phone: an empty chat beside a filled column is how the
+    # cabinet knows to say so (`self_profile.own_profile`); every other clear
+    # empties both. `use_alter` because `worker_devices` points back here.
+    tg_bound_device_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey(
+            "worker_devices.id",
+            ondelete="SET NULL",
+            name="fk_workers_tg_bound_device_id",
+            use_alter=True,
+        ),
+        nullable=True,
+    )
 
     # Legacy PIN (unsalted SHA-256). Kept only for a smooth transition: on the first
     # successful login the value moves to password_hash (bcrypt) and is cleared here.
@@ -3093,7 +3108,8 @@ class WorkerDevice(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
-    worker = relationship("Worker")
+    # Named, because `workers.tg_bound_device_id` is a second way between the tables.
+    worker = relationship("Worker", foreign_keys="WorkerDevice.worker_id")
 
     __table_args__ = (
         CheckConstraint(

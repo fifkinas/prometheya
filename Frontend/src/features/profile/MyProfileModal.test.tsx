@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MyProfileModal from './MyProfileModal';
 import { authApi, type Device, type MyProfile } from '@/api/authService';
+import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -345,6 +346,36 @@ describe('MyProfileModal Telegram', () => {
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Спершу увійдіть біля столу');
         expect(screen.queryByRole('link', { name: 'Відкрити Telegram-бота' })).toBeNull();
+    });
+
+    it("a phone on its first 2 h reads the route's own sentence under the button", async () => {
+        const user = userEvent.setup();
+        const sentence =
+            'Цей телефон довірений лише сьогодні — підключити Telegram можна через 2 години після входу';
+        vi.mocked(authApi.getTelegramLink).mockRejectedValue(
+            new ApiError(403, { detail: sentence }),
+        );
+        renderModal();
+
+        await user.click(await screen.findByRole('button', { name: 'Підключити Telegram' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(sentence);
+        expect(screen.queryByRole('link', { name: 'Відкрити Telegram-бота' })).toBeNull();
+    });
+
+    it('says the chat went with the phone, in place of «не підключено»', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue({
+            ...PROFILE,
+            telegram_bound: false,
+            telegram_lost_with_phone: true,
+        });
+        renderModal();
+
+        expect(
+            await screen.findByText("Telegram відв'язано разом із телефоном — підключіть знову"),
+        ).toBeInTheDocument();
+        expect(screen.queryByText('Telegram не підключено.')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Підключити Telegram' })).toBeInTheDocument();
     });
 
     it('tells a bound account the old chat will be asked', async () => {

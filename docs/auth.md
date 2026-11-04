@@ -113,16 +113,30 @@ A management login (password + Telegram) never reaches this: `resolve_login_work
 **Three channels vouch**, all through `answer_request`, whose `UPDATE … WHERE trusted_at IS NULL AND revoked_at IS NULL` lets one answer land:
 
 1. **The bound chat.** `auth_bot.callback_device_request`, callback data `devc:{yes|rep|add|no}:{request}`. «Так, це я» trusts nothing: it opens «Замінити телефон» / «Додати другий» / «Ні», because a one-press yes would leave two phones by default. A press from any other chat is refused. No chat, or a chat the send failed to reach, and the request says `via:"device"` instead of naming a chat that stayed empty. Written as `trusted_by='telegram'`.
-2. **The old phone.** `GET /auth/devices` carries the person's own waiting requests, `POST /auth/devices/requests/{id}` answers. Only from a session whose device is a trusted row of this person (`trusted_device_of`), so the phone under question cannot vouch for itself and neither can a cookie from before the list. Written as `trusted_by='device'`; replacing from that very phone ends it, `ended_self` says so and the cookie goes.
-3. **The chief.** `GET /admin/devices/phones` and `POST /admin/devices/phones/requests/{id}` behind `MANAGE_DEVICES`, rank and the stealth mask; the foreman's `GET /foreman/device-requests` and `POST /foreman/device-requests/{id}` behind `SUBMIT_REPORTS`, `reaches()`, rank and the mask. Out of reach and hidden answer as a dead id does, 404. Your own new phone is refused 403 on this channel. Written as `trusted_by='chief:<id>'`.
+2. **The old phone.** `GET /auth/devices` carries the person's own waiting requests, `POST /auth/devices/requests/{id}` answers. Only from a session whose device is a trusted row of this person (`trusted_device_of`), so the phone under question cannot vouch for itself and neither can a cookie from before the list. **And only past probation** («СК-35», F2): under `belt_refuses` every answer, a «Ні» included, is 403 «Цей телефон довірений лише сьогодні — підтвердити інший можна через 2 години після входу або через керівника», beside that gate and not instead of it, and a session that cannot be found is refused too (`refuse_on_probation`). So that the screen does not offer buttons that fail, `GET /auth/devices` keeps the requests and says `can_answer: false` with `can_answer_at`, the moment the belt lifts. Written as `trusted_by='device'`; replacing from that very phone ends it, `ended_self` says so and the cookie goes.
+3. **The chief.** `GET /admin/devices/phones` and `POST /admin/devices/phones/requests/{id}` behind `MANAGE_DEVICES`, rank and the stealth mask; the foreman's `GET /foreman/device-requests` and `POST /foreman/device-requests/{id}` behind `SUBMIT_REPORTS`, `reaches()`, rank and the mask. Out of reach and hidden answer as a dead id does, 404. Your own new phone is refused 403 on this channel. **So is the phone in your own hand** («СК-36», F5: a keeper scanned a code as a subordinate and said yes from the same browser): `token_hash(target.id, actor cookie) == row.token_hash` is 403 «Цей телефон у ваших руках — підтвердити його має сама людина або інший керівник», in `load_for_chief`, so both routes; a browser with no readable cookie is not the asking browser, because a password session never held one. Written as `trusted_by='chief:<id>'`. A phone so vouched for stays under the belt for 2 h (below), and the person's bound chat hears it after the commit: «Керівник {name} підтвердив ваш новий телефон: {label}, {place}…», plain text and no button, because the devices list is where a phone is forgotten; a chief hidden from that person (`is_masked_for`) is «Керівник» with no name, and a failed send does not fail the vouch. `trusted_word` says «керівником» in the list and the journal line names the chief.
+
+**The residual, named** (card В-83; built per ★ a: the foreman's channel keeps the power, with the three guards, because the lost-phone and new-hire mornings need a responder in the hall): a foreman with a second handset and a live code can still open a subordinate's cabinet for one session — the journal names the vouch, the devices list and «Не з заводу» show the phone, and the belt keeps the account's credentials.
 
 «Замінити телефон» is the default (one phone per person): every other live row is revoked and its sessions end by `jti` (`revoke_for_device`). «Додати другий» keeps them. «Ні» revokes the row, journals it and tells everybody subscribed to `new_phone_refused` (`MANAGE_DEVICES`, not switchable), except the chief who pressed it.
 
+**A chat goes with the phone that bound it** («СК-35», F4: the intruder's chat outlived the phone that bound it and said «Так» for his next phone the morning after). `workers.tg_bound_device_id` names the phone whose cabinet link bound the chat. The ticket carries the device id, a rebind carries it through the old chat's «Так», and `_bind_chat` writes it; the password door writes NULL, and so does every chat from before the column (no backfill), and such a chat never goes with a phone. A cabinet ticket that names no phone binds nothing, and neither does one whose phone has been forgotten since: `hold_live_phone` locks the row and the chat is told to mint a new link.
+
+| The bound-from phone is revoked by | The chat |
+|---|---|
+| `answer_request(REPLACE)` by a chief (`chief:<id>`) | cleared |
+| `answer_request(REPLACE)` by another phone (`device`, the acting device not the bound-from one) | cleared |
+| «Забути пристрій» by a chief, or by the person from another phone | cleared |
+| itself: its own replace (`ended_self`), its own forget | kept |
+| the chat's own «Замінити» (`telegram`) | kept: the chat proved itself |
+
+`_drop_chat_with` does it, in the answer's own transaction: the device rows are flushed first and the worker locked second, the order `_bind_chat` takes them in, so a bind racing a forget is either seen by the forget or sees a revoked phone (`tests/test_concurrency.py`). The journal says «Telegram відв'язано разом із телефоном: {where}». The column stays filled while the chat is empty, and no other clear leaves it so (`test_every_clear_of_a_chat_empties_the_phone_it_remembers`): that pair is what `telegram_lost_with_phone` reads, and the cabinet says «Telegram відв'язано разом із телефоном — підключіть знову» on its first screen and in «Мій профіль» until the person binds again. A one-shot flag would be lost to the next refetch. The dropped chat hears it once, in its last message: when a chief's answer dropped it, inside `phone_vouched_by_chief`, otherwise `chat_gone_with_phone`, because when the phone doing the replacing is not the person's this is the only alarm they get.
+
 **The poll.** `GET /auth/device-status/{request_id}` is public, because the phone has no session yet; the phone's own `worker_device` cookie is the gate, so an id alone completes nothing and anything but that phone hears what a dead id hears. Counted per request (240 per 10 minutes, the plant is one address behind its NAT) and per address (3000). `pending` also claims the held code, so waiting does not cost a walk back while СК-31's absolute cap still holds. On a yes the login completes in that same answer, with the seat for a table's code; a second poll is `expired`. A code that died on the way answers `{status:"expired", detail:"Відскануйте код ще раз", trusted:true}`, and the next scan logs in at once. The code is not reserved while the phone waits, so a table code somebody else took ends the same way.
 
-**The morning race.** The accepted residual: somebody signs in as X before X does and becomes the first phone. It is visible in X's journal, and X's first confirmation forgets that phone and ends its sessions. Two logins racing for the first row are settled by `uq_worker_devices_one_first`: the loser is a request, not a second first phone. A waiting phone whose person has no trusted phone left is promoted to first on its next login. Waiting rows older than the request window are closed as «Запит застарів» by the person's next request.
+**The morning race.** The accepted residual: somebody signs in as X before X does and becomes the first phone. It is visible in X's journal, and X's first confirmation forgets that phone and ends its sessions. For its first 2 h that phone vouches for nobody and binds no chat, so the race gains one session; past that, a chat it bound goes with it when somebody else ends it. Two logins racing for the first row are settled by `uq_worker_devices_one_first`: the loser is a request, not a second first phone. A waiting phone whose person has no trusted phone left is promoted to first on its next login. Waiting rows older than the request window are closed as «Запит застарів» by the person's next request.
 
-**The bot link asks for a known phone.** `POST /auth/profile/telegram-link` («СК-32») also needs a trusted phone (`device_may_bind_telegram` → `trusted_device_of`), 403 «Це можна зробити лише зі знайомого телефону» otherwise: a chat bound from a phone nobody vouched for would hand the bound-chat confirmation to whoever holds it. A first use counts, as on the old-phone channel; a session from before the deploy waits for its next login, 12 h at most.
+**The bot link asks for a known phone.** `POST /auth/profile/telegram-link` («СК-32») also needs a trusted phone (`device_may_bind_telegram` → `trusted_device_of`), 403 «Це можна зробити лише зі знайомого телефону» otherwise: a chat bound from a phone nobody vouched for would hand the bound-chat confirmation to whoever holds it. A first use counts once it is 2 h old, and a chief's word on the same terms («СК-35», «СК-36»); before that the route says 403 «Цей телефон довірений лише сьогодні — підключити Telegram можна через 2 години після входу», and the cabinet shows that sentence under «Підключити Telegram». A session from before the deploy waits for its next login, 12 h at most.
 
 **The list.** `GET /auth/devices` and `DELETE /auth/devices/{id}` for the person (only from a known phone), `GET /admin/devices/phones` and `DELETE /admin/devices/phones/{id}` for the chief. «Забути пристрій» revokes the row and ends its sessions; a person who forgets their only phone is back at first use on the next scan.
 
@@ -2087,14 +2101,31 @@ advisory lock. The owner's rule, 26.08.2026.
   that login.
 - `editable` travels down with the profile instead of being decided again on
   the screen. Tests: `test_own_profile.py`.
-- **The belt («СК-30»).** A contact and a table PIN outlive the session, so
-  `PATCH /auth/profile` and `PUT /auth/station-pin` refuse a session younger
-  than 2 h whose phone is not trusted, 403 «Цей вхід ще свіжий, а телефон новий
-  — змінити контакти чи PIN-код можна через 2 години після входу». A first-use
-  phone counts as trusted only once it is itself 2 h old, because first use is
-  the phone number alone. A vouched phone passes at once; management is exempt
-  (`floor_proof_required`); a cookie naming no session row is older than the
-  belt by construction and stays under `token_version`. `worker_devices.belt_refuses`.
+- **The belt: trust on first use is probation, not trust («СК-30», «СК-35»,
+  «СК-36», P-59).** A phone trusted on the phone number and a live code alone may
+  do nothing in its first 2 h that outlives its session or widens the account's
+  circle. One predicate, `worker_devices.belt_refuses`: a session younger than 2 h
+  whose phone is not trusted, or is trusted with `first` or `chief:<id>` less than
+  2 h ago. A chief's word counts with first use because a keeper's yes opens the
+  cabinet for the morning, and it is not the person's yes: such a phone changes no
+  contact, PIN or chat and vouches for nobody until it is 2 h old. A phone the
+  person themself vouched for (`device`, `telegram`) passes at once. Every such
+  action calls it, each with its own sentence:
+
+  | Action | Refusal |
+  |---|---|
+  | `PATCH /auth/profile`, `PUT /auth/station-pin` | «Цей вхід ще свіжий, а телефон новий — змінити контакти чи PIN-код можна через 2 години після входу»; management exempt (`floor_proof_required`) |
+  | `POST /auth/devices/requests/{id}` | «Цей телефон довірений лише сьогодні — підтвердити інший можна через 2 години після входу або через керівника» |
+  | `POST /auth/profile/telegram-link` | «Цей телефон довірений лише сьогодні — підключити Telegram можна через 2 години після входу» |
+  | `DELETE /auth/devices/{id}` of another phone | «Цей телефон довірений лише сьогодні — забути інший можна через 2 години після входу або через керівника»; the phone in hand may always forget itself |
+
+  The last row is the spec's principle applied one step further than its list: a
+  phone that could forget the bound-from phone could drop the real chat, which is
+  the very loop this closes. `belt_lifts_at` is what `can_answer_at` says, whichever
+  of the session and the trust reaches 2 h first. A cookie naming no session row
+  is older than the belt by construction and stays under `token_version` on the
+  first row; the other three refuse it (`refuse_on_probation`), because a phone
+  asking to vouch has to be found first.
 
 On screen it is one dialog, `features/profile/MyProfileModal.tsx`, with the
 device list above as its second tab: «звідки я заходив» is asked in the same
@@ -2221,6 +2252,8 @@ the resolve test is there so the column cannot rot again.
 | `password_change_failed` | Невдала спроба змінити ваш пароль | important | — | **no** | `admin_roles.change_worker_password` |
 | `password_window` | Вікно для пароля відкрито | important | — | **no** | `admin_roles.reopen_first_password_window` |
 | `account_relinked` | Акаунт прив'язують до іншого чату | important | — | **no** | `auth_bot._ask_the_bound_chat` |
+| `phone_vouched_by_chief` | Керівник підтвердив ваш новий телефон | important | — | **no** | `telegram_service.send_phone_vouched` |
+| `chat_gone_with_phone` | Telegram відв'язано разом із телефоном | important | — | **no** | `telegram_service.send_chat_unbound_with_phone` |
 | `security_admin_change` | Нова влада в системі | important | `VIEW_ACTION_LOGS`, rank ≥ 5 only (`offered_from_rank`) | **no** | `power_watch.census`, `power_watch.announce` |
 | `offboarding_due` | Офбординг: прострочені кроки | important | `MANAGE_ACCESSES`; each assignee hears their own overdue steps whatever their right | **no** | `offboarding.send_overdue_reminders` (09:00, «И-5b») |
 | `shift_submitted` | Бригадир здав звіт | routine | `VIEW_ALL_LOGS` | yes | `foreman_service.close_shift_and_notify`, `._notify_other_admins` |

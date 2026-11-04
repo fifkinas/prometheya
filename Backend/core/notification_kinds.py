@@ -206,6 +206,27 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="worker_devices.tell_the_chief",
         audience_note="MANAGE_DEVICES holders, hidden accounts included",
     ),
+    # «СК-36»: a chief vouched for a phone in this person's name. About the reader's
+    # own account, and the only way they learn of it if the phone is not theirs.
+    NotificationKind(
+        code="phone_vouched_by_chief",
+        label_uk="Керівник підтвердив ваш новий телефон",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="telegram_service.send_phone_vouched",
+        audience_note="the person's bound chat, as it stood before the answer",
+    ),
+    # «СК-35»: somebody other than the phone itself ended the phone that bound this chat.
+    NotificationKind(
+        code="chat_gone_with_phone",
+        label_uk="Telegram відв'язано разом із телефоном",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="telegram_service.send_chat_unbound_with_phone",
+        audience_note="the chat that was just dropped, in its last message",
+    ),
     # ---- The shift floor.
     NotificationKind(
         code="shift_submitted",

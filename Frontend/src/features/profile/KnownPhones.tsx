@@ -23,7 +23,9 @@ import { whenLabel } from './whenLabel';
  * The buttons follow the server's two gates, and the screen only mirrors them.
  * The question is put to a trusted phone alone, because the phone under question
  * must not vouch for itself. Another phone may be forgotten only from a trusted
- * one; the phone in hand always may.
+ * one past its first 2 h («СК-35»); the phone in hand always may. Inside those 2 h
+ * the question stays on screen with the time it can be answered, because buttons
+ * the server would refuse teach a person nothing.
  *
  * Draws nothing for an account with no phones: management signs in by password,
  * and a table's session is refused the route with 403.
@@ -151,6 +153,22 @@ function PhoneQuestion({
     );
 }
 
+function PhoneWaiting({ request, canAnswerAt }: { request: PhoneRequest; canAnswerAt: string }) {
+    return (
+        <li className="flex flex-col gap-3 rounded-md border border-warning/40 bg-warning/10 p-3">
+            <div className="min-w-0">
+                <p className="m-0 text-sm font-semibold text-ink">Новий телефон просить доступ</p>
+                <p className="m-0 mt-1 text-sm break-words text-ink">{phoneWhere(request)}</p>
+                <p className="m-0 text-xs text-ink-muted">Запит: {whenLabel(request.asked_at)}</p>
+            </div>
+            <p className="m-0 text-sm text-ink">
+                Відповісти з цього телефону можна {whenLabel(canAnswerAt)}. Раніше — через
+                керівника.
+            </p>
+        </li>
+    );
+}
+
 export default function KnownPhones() {
     const toast = useToast();
     const confirm = useConfirm();
@@ -228,7 +246,7 @@ export default function KnownPhones() {
         );
     }
 
-    const { devices, requests, can_answer: canAnswer } = phones.data;
+    const { devices, requests, can_answer: canAnswer, can_answer_at: canAnswerAt } = phones.data;
     if (devices.length === 0 && requests.length === 0) return null;
 
     const live = devices.filter((phone) => phone.state !== 'revoked');
@@ -282,27 +300,36 @@ export default function KnownPhones() {
 
             {requests.length > 0 && (
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">
-                    {requests.map((request) => (
-                        <PhoneQuestion
-                            key={request.request_id}
-                            request={request}
-                            pressed={
-                                answer.isPending &&
-                                answer.variables.request.request_id === request.request_id
-                                    ? answer.variables.choice
-                                    : null
-                            }
-                            isBusy={busy}
-                            onAnswer={(r, choice) => void onAnswer(r, choice)}
-                        />
-                    ))}
+                    {requests.map((request) =>
+                        canAnswerAt ? (
+                            <PhoneWaiting
+                                key={request.request_id}
+                                request={request}
+                                canAnswerAt={canAnswerAt}
+                            />
+                        ) : (
+                            <PhoneQuestion
+                                key={request.request_id}
+                                request={request}
+                                pressed={
+                                    answer.isPending &&
+                                    answer.variables.request.request_id === request.request_id
+                                        ? answer.variables.choice
+                                        : null
+                                }
+                                isBusy={busy}
+                                onAnswer={(r, choice) => void onAnswer(r, choice)}
+                            />
+                        ),
+                    )}
                 </ul>
             )}
 
             {!canAnswer && (
                 <p className="m-0 text-sm text-ink-muted">
-                    Цей вхід не з підтвердженого телефону: відповісти на запит чи забути інший
-                    телефон можна лише зі знайомого.
+                    {canAnswerAt
+                        ? `Цей телефон довірений лише сьогодні: відповісти на запит чи забути інший телефон можна ${whenLabel(canAnswerAt)}.`
+                        : 'Цей вхід не з підтвердженого телефону: відповісти на запит чи забути інший телефон можна лише зі знайомого.'}
                 </p>
             )}
 

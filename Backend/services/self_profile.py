@@ -75,6 +75,10 @@ def own_profile(worker: Worker) -> dict[str, object]:
         "password_login": worker.system_role in password_2fa_roles(),
         # «Підключити Telegram» reads this («СК-32»). A yes or a no, never the chat id.
         "telegram_bound": bool(worker.tg_chat_id),
+        # The chat went with the phone that bound it («СК-35»): an empty chat beside a
+        # filled column, which only `_drop_chat_with` leaves. It stays until the
+        # person binds again, so a refetch cannot lose the sentence.
+        "telegram_lost_with_phone": not worker.tg_chat_id and worker.tg_bound_device_id is not None,
     }
 
 

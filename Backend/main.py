@@ -647,6 +647,10 @@ CONSTRAINT_MESSAGES = {
         "Телефон підтверджує перший вхід, Telegram, старий телефон або керівник"
     ),
     "ck_worker_devices_revoked_pair": "Забутий телефон має час і причину, чинний — жодного",
+    # «СК-35»: ON DELETE SET NULL, so it answers only a write naming a phone that is gone.
+    "fk_workers_tg_bound_device_id": (
+        "Телефона, з якого підключено Telegram, уже немає — підключіть Telegram ще раз"
+    ),
     # «Т-2b»: the table tablet's heartbeat row. The beat is an upsert, so the
     # unique answers only two pages that made the same id.
     "uq_station_tablets_device": "Цей планшет уже записано — оновіть сторінку «Пристрої»",

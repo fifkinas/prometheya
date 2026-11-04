@@ -49,6 +49,8 @@ class RebindRequest(NamedTuple):
     worker_id: int
     new_chat: str
     old_chat: str
+    # The phone whose cabinet link asked («СК-35»); None when a password did.
+    device_id: int | None = None
 
 
 class UndoRequest(NamedTuple):
@@ -56,13 +58,22 @@ class UndoRequest(NamedTuple):
     chat: str
 
 
-async def open_rebind_request(worker_id: int, new_chat: str, old_chat: str) -> str:
+async def open_rebind_request(
+    worker_id: int, new_chat: str, old_chat: str, device_id: int | None = None
+) -> str:
     """The token behind the old chat's «Так». Ten minutes, single-use."""
     token = secrets.token_urlsafe(_TOKEN_BYTES)
     await redis_client.setex(
         f"{_REBIND_PREFIX}{token}",
         REBIND_TTL_SECONDS,
-        json.dumps({"worker_id": worker_id, "new_chat": new_chat, "old_chat": old_chat}),
+        json.dumps(
+            {
+                "worker_id": worker_id,
+                "new_chat": new_chat,
+                "old_chat": old_chat,
+                "device_id": device_id,
+            }
+        ),
     )
     return token
 
@@ -73,7 +84,13 @@ async def read_rebind_request(token: str) -> RebindRequest | None:
     if raw is None:
         return None
     data = json.loads(raw)
-    return RebindRequest(int(data["worker_id"]), str(data["new_chat"]), str(data["old_chat"]))
+    device_id = data.get("device_id")
+    return RebindRequest(
+        int(data["worker_id"]),
+        str(data["new_chat"]),
+        str(data["old_chat"]),
+        int(device_id) if device_id is not None else None,
+    )
 
 
 async def spend_rebind_request(token: str) -> bool:

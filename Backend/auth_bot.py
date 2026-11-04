@@ -265,12 +265,14 @@ async def _open_login_link(chat_id, ticket):
             )
             return
 
-        if not link.from_cabinet:
+        # A cabinet ticket names its phone («СК-35»). One that does not binds
+        # nothing: the chat would have no phone to go with.
+        if not link.from_cabinet or link.device_id is None:
             await _ask_for_payroll_number(chat_id)
             return
 
         user_states.pop(chat_id, None)
-        await _link_and_congratulate(db, worker, chat_id)
+        await _link_and_congratulate(db, worker, chat_id, device_id=link.device_id)
 
 
 # ==========================================
@@ -596,7 +598,9 @@ async def callback_allow_rebind(call):
             if not still_bound or worker is None:
                 await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
                 return
-            await _bind_chat(db, worker, request.new_chat)
+            if not await _bind_chat(db, worker, request.new_chat, device_id=request.device_id):
+                await bot.answer_callback_query(call.id, _BINDING_STALE, show_alert=True)
+                return
 
         await _stamp_the_message(call, "✅ <b>ДОЗВОЛЕНО</b>")
         await bot.answer_callback_query(call.id, "✅ Акаунт прив'язано до іншого Telegram.")
@@ -1013,30 +1017,43 @@ async def process_id_step(message):
         logger.error(f"[BOT] Помилка БД при перевірці ID: {e}")
 
 
+_PHONE_NO_LONGER_TRUSTED = (
+    "⚠️ <b>Прив'язка не змінилась.</b>\n\n"
+    "Телефон, з якого відкрито це посилання, більше не підтверджений. Увійдіть у кабінет "
+    "і натисніть «Підключити Telegram» ще раз."
+)
+
+
 async def _chat_with_the_say(worker) -> str | None:
     """Whose agreement a move of this binding needs: the bound chat, or the one a
     promotion cleared and that keeps its say for a while («СК-32», `telegram_binding`)."""
     return worker.tg_chat_id or await telegram_binding.previous_chat(worker.id)
 
 
-async def _link_and_congratulate(db, worker, chat_id):
+async def _link_and_congratulate(db, worker, chat_id, device_id: int | None = None):
     """Bind this chat as the account's 2FA channel, or ask the chat that holds it.
 
     A password or a cabinet link never moves a binding by itself («СК-32», F2):
     moving the second factor to a different chat is exactly what an account
     takeover looks like. The bound chat gets a single-use «Так», and the chat
     asking waits. A lost phone is the dossier's clear.
+
+    `device_id` is the phone a cabinet link was minted on, and None from a password.
     """
     holder = await _chat_with_the_say(worker)
     if holder and holder != str(chat_id):
-        await _ask_the_bound_chat(worker, holder, chat_id)
+        await _ask_the_bound_chat(worker, holder, chat_id, device_id)
         return
-    await _bind_chat(db, worker, chat_id)
+    await _bind_chat(db, worker, chat_id, device_id=device_id)
 
 
-async def _ask_the_bound_chat(worker, old_chat: str, new_chat) -> None:
+async def _ask_the_bound_chat(
+    worker, old_chat: str, new_chat, device_id: int | None = None
+) -> None:
     """The question to the chat that holds the binding, and the answer to the one asking."""
-    token = await telegram_binding.open_rebind_request(worker.id, str(new_chat), old_chat)
+    token = await telegram_binding.open_rebind_request(
+        worker.id, str(new_chat), old_chat, device_id
+    )
     markup = InlineKeyboardMarkup()
     markup.add(
         InlineKeyboardButton(text="Так", callback_data=f"{telegram_binding.REBIND_CALLBACK}{token}")
@@ -1071,8 +1088,19 @@ async def _ask_the_bound_chat(worker, old_chat: str, new_chat) -> None:
     )
 
 
-async def _bind_chat(db, worker, chat_id) -> None:
-    """Write the binding and confirm it to the chat."""
+async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
+    """Write the binding and confirm it to the chat; False when the phone is gone.
+
+    The chat remembers the phone whose link bound it («СК-35»). That phone is
+    locked first and the worker's row second, the order `_drop_chat_with` takes
+    them in, so a bind and a forget of the same phone cannot both win: either the
+    forget sees the bound phone and drops the chat, or this sees a revoked phone.
+    """
+    if device_id is not None and not await worker_devices.hold_live_phone(db, worker.id, device_id):
+        await db.rollback()
+        await bot.send_message(chat_id, _PHONE_NO_LONGER_TRUSTED, parse_mode="HTML")
+        return False
+
     # One chat backs exactly one account: every handler that resolves the
     # sender does it by tg_chat_id with scalar_one_or_none, so leaving the
     # same chat on a second row would crash them all. A re-link moves the
@@ -1080,9 +1108,10 @@ async def _bind_chat(db, worker, chat_id) -> None:
     await db.execute(
         update(Worker)
         .where(Worker.tg_chat_id == str(chat_id), Worker.id != worker.id)
-        .values(tg_chat_id=None)
+        .values(tg_chat_id=None, tg_bound_device_id=None)
     )
     worker.tg_chat_id = str(chat_id)
+    worker.tg_bound_device_id = device_id
     await db.commit()
     await telegram_binding.forget_previous_chat(worker.id)
 
@@ -1129,6 +1158,7 @@ async def _bind_chat(db, worker, chat_id) -> None:
     except Exception as e:
         logger.error(f"[BOT] Прив'язку збережено, але привітання з кнопкою не пройшло: {e}")
         await bot.send_message(chat_id, text, parse_mode="HTML")
+    return True
 
 
 async def process_pin_step(message):

@@ -828,6 +828,7 @@ async def clear_telegram_binding(
         raise HTTPException(status_code=409, detail=NOTHING_TO_CLEAR)
 
     worker.tg_chat_id = None
+    worker.tg_bound_device_id = None
     cleared = f"Очистив прив'язку Telegram '{worker.full_name}' (№{worker.unique_code})"
     db.add(
         AdminActionLog(

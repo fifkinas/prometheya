@@ -19,11 +19,23 @@ asks `admit` after the person is resolved and before anything is spent:
         polls `GET /auth/device-status/{request}`.
 
 **Who can vouch.** The person's bound chat (`answer_from_chat`), any trusted
-phone of theirs (`trusted_by='device'`, the cabinet's «Пристрої»), or the chief
-on «Пристрої» and the foreman's panel for people within `reaches()`
-(`chief:<id>`). The row is the truth about the answer; Redis only holds the code
-and the contact while they live, so a yes can never be lost to a Redis blink
+phone of theirs past its probation (`trusted_by='device'`, the cabinet's
+«Пристрої»), or the chief on «Пристрої» and the foreman's panel for people within
+`reaches()` (`chief:<id>`), unless the waiting phone is the chief's own browser
+(`_refuse_own_hand`). The row is the truth about the answer; Redis only holds the
+code and the contact while they live, so a yes can never be lost to a Redis blink
 once it is committed, and the next scan logs in at once.
+
+**Trust on first use is probation, not trust** (P-59, principle 5). A phone trusted
+on the number and a live code alone, or on a chief's word, may do nothing in its
+first 2 h that outlives its session or widens the account's circle: no contacts, no
+PIN, no vouching for another phone, no Telegram binding. `belt_refuses` is the one
+predicate; a phone the person vouched for themselves passes at once.
+
+**The chat goes with its phone** («СК-35»). `workers.tg_bound_device_id` names the
+phone whose link bound the chat. When anybody but that phone itself or the chat
+revokes it, the chat is dropped (`_drop_chat_with`), because otherwise the chat
+answers «Так» for the next phone of whoever bound it.
 
 **One phone per person by default.** Every confirming screen offers «Замінити телефон»
 (trust the new one, forget the rest and end their sessions: the primary
@@ -94,6 +106,7 @@ REVOKED = "revoked"
 VIA_TELEGRAM = "telegram"
 VIA_DEVICE = "device"
 BY_FIRST = "first"
+BY_CHIEF_PREFIX = "chief:"
 
 Answer = Literal["replace", "add", "deny"]
 REPLACE: Answer = "replace"
@@ -118,6 +131,19 @@ BELT_REFUSAL = (
     "Цей вхід ще свіжий, а телефон новий — змінити контакти чи PIN-код "
     "можна через 2 години після входу"
 )
+PROBATION_ANSWER = (
+    "Цей телефон довірений лише сьогодні — підтвердити інший можна через 2 години "
+    "після входу або через керівника"
+)
+PROBATION_LINK = (
+    "Цей телефон довірений лише сьогодні — підключити Telegram можна через 2 години після входу"
+)
+PROBATION_FORGET = (
+    "Цей телефон довірений лише сьогодні — забути інший можна через 2 години "
+    "після входу або через керівника"
+)
+OWN_HAND = "Цей телефон у ваших руках — підтвердити його має сама людина або інший керівник"
+CHAT_GONE_WITH_PHONE = "Telegram відв'язано разом із телефоном"
 FLOOD_REFUSAL = "Забагато запитів на новий телефон — спробуйте за 10 хвилин"
 NO_CONFIRMATION = "Підтвердження нового телефону зараз недоступне — спробуйте за хвилину"
 
@@ -150,6 +176,12 @@ def readable_token(raw: str | None) -> str | None:
 
 def token_hash(worker_id: int, token: str) -> str:
     return hashlib.sha256(f"{worker_id}:{token}".encode()).hexdigest()
+
+
+def cookie_of(request: Request) -> str | None:
+    """The device cookie this browser holds, as it came. Its path is `/`, so it
+    reaches a chief's route as well as the login."""
+    return request.cookies.get(DEVICE_COOKIE_PARAMS["key"])
 
 
 def set_device_cookie(response: Response, token: str) -> None:
@@ -507,6 +539,88 @@ async def tell_the_chief(db: AsyncSession, worker: Worker, *, actor_id: int | No
         logger.error("[ТЕЛЕФОН] Керівника не повідомлено: %s", e)
 
 
+@dataclass(slots=True)
+class DroppedChat:
+    """A chat that went with the phone that bound it: the last place to tell."""
+
+    chat: str
+    where: str
+
+
+async def _drop_chat_with(
+    db: AsyncSession,
+    worker: Worker,
+    revoked: list[WorkerDevice],
+    acting_device_id: int | None,
+    actor_name: str,
+) -> DroppedChat | None:
+    """Clear the chat when the phone that bound it was revoked by somebody else
+    («СК-35», F4); in the caller's transaction, before its commit.
+
+    Kept when the bound-from phone ended itself (`acting_device_id`) and when the
+    chat answered, which is the caller's check: then the chat proved itself. A chat
+    with no phone on record, a password's or an older one, never goes this way.
+
+    The device rows are flushed first and the worker locked second, the order
+    `auth_bot._bind_chat` takes them in, so a bind racing this forget is either seen
+    here or sees a revoked phone. `tg_bound_device_id` stays filled: that is what the
+    cabinet reads to say so.
+    """
+    if not revoked:
+        return None
+    await db.flush()
+    await db.refresh(worker, ["tg_chat_id", "tg_bound_device_id"], with_for_update=True)
+    chat = worker.tg_chat_id
+    bound_id = worker.tg_bound_device_id
+    if not chat or bound_id is None or bound_id == acting_device_id:
+        return None
+    bound = next((phone for phone in revoked if phone.id == bound_id), None)
+    if bound is None:
+        return None
+    where = where_of(bound.label, bound.place)
+    worker.tg_chat_id = None
+    _journal(db, worker, actor_name, f"{CHAT_GONE_WITH_PHONE}: {where}")
+    return DroppedChat(chat, where)
+
+
+async def _tell_the_chat_it_went(dropped: DroppedChat) -> None:
+    """After the commit, and never in the way of the answer."""
+    try:
+        await telegram_service.send_chat_unbound_with_phone(dropped.chat, dropped.where)
+    except Exception as e:
+        logger.error("[ТЕЛЕФОН] The dropped chat was not told: %s", e)
+
+
+async def _tell_the_person(
+    db: AsyncSession,
+    worker: Worker,
+    where: str,
+    *,
+    actor_id: int | None,
+    actor_name: str,
+    replaced: bool,
+    dropped: DroppedChat | None,
+) -> None:
+    """A chief trusted a phone in this person's name («СК-36»): their chat hears it,
+    the chat as it stood before this answer. After the commit, and never in the way
+    of the vouch."""
+    try:
+        chat = dropped.chat if dropped is not None else worker.tg_chat_id
+        if not chat:
+            return
+        actor = await db.get(Worker, actor_id) if actor_id is not None else None
+        named = actor is not None and not is_masked_for(worker, actor)
+        await telegram_service.send_phone_vouched(
+            chat,
+            actor_name if named else None,
+            where,
+            replaced=replaced,
+            chat_gone=dropped is not None,
+        )
+    except Exception as e:
+        logger.error("[ТЕЛЕФОН] The person was not told about a chief's vouch: %s", e)
+
+
 async def answer_request(
     db: AsyncSession,
     pending: DeviceRequest,
@@ -515,9 +629,14 @@ async def answer_request(
     by: str,
     actor_name: str,
     actor_id: int | None = None,
+    acting_device_id: int | None = None,
 ) -> Answered:
     """Trust or refuse the waiting phone; commits. The guard is the UPDATE's WHERE,
     so of two people pressing at once exactly one answer lands.
+
+    `acting_device_id` is the phone answering on the old-phone channel: a phone that
+    replaces itself keeps the chat it bound, any other replace of that phone does not,
+    unless the chat itself answered.
     """
     worker = await db.get(Worker, pending.worker_id)
     row = await db.get(WorkerDevice, pending.device_id, populate_existing=True)
@@ -549,7 +668,7 @@ async def answer_request(
         await tell_the_chief(db, worker, actor_id=actor_id)
         return Answered("denied", 0, [])
 
-    replaced_ids: list[int] = []
+    replaced: list[WorkerDevice] = []
     if answer == REPLACE:
         others = (
             (
@@ -569,15 +688,33 @@ async def answer_request(
             other.revoked_at = now
             other.revoked_reason = REASON_REPLACED
             await revoke_for_device(db, other.id, SESSION_ENDED_REPLACED)
-            replaced_ids.append(other.id)
-    tail = "; попередній забуто" if replaced_ids else ""
+            replaced.append(other)
+    tail = "; попередній забуто" if replaced else ""
     _journal(
         db,
         worker,
         actor_name,
         f"Новий телефон підтверджено ({trusted_word(by)}): {where}{tail}",
     )
+    dropped = (
+        None
+        if by == VIA_TELEGRAM
+        else await _drop_chat_with(db, worker, replaced, acting_device_id, actor_name)
+    )
     await db.commit()
+    if by.startswith(BY_CHIEF_PREFIX):
+        await _tell_the_person(
+            db,
+            worker,
+            where,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            replaced=bool(replaced),
+            dropped=dropped,
+        )
+    elif dropped is not None:
+        await _tell_the_chat_it_went(dropped)
+    replaced_ids = [phone.id for phone in replaced]
     return Answered("trusted", len(replaced_ids), replaced_ids)
 
 
@@ -637,15 +774,35 @@ async def answer_from_chat(
 # --------------------------------------------------------------------------
 # The chief's two gates and the foreman's third
 # --------------------------------------------------------------------------
+async def _refuse_own_hand(
+    db: AsyncSession, pending: DeviceRequest, target: Worker, actor_cookie: str | None
+) -> None:
+    """403 when the waiting phone is the browser asking to confirm it («СК-36», F5).
+
+    A chief scanned a code as a subordinate and said yes from the same browser. The
+    hash names the person and the cookie the browser, so the actor's cookie under the
+    target's id is that row's hash exactly when the two are one browser. A browser
+    with no readable cookie is not the asking browser: a password session never held
+    one. A cleared cookie or a second handset is the residual `docs/auth.md` names.
+    """
+    row = await db.get(WorkerDevice, pending.device_id, populate_existing=True)
+    if row is None or row.worker_id != target.id:
+        raise HTTPException(status_code=404, detail=REQUEST_GONE)
+    token = readable_token(actor_cookie)
+    if token is not None and secrets.compare_digest(token_hash(target.id, token), row.token_hash):
+        raise HTTPException(status_code=403, detail=OWN_HAND)
+
+
 async def load_for_chief(
-    db: AsyncSession, actor: Worker, request_id: str
+    db: AsyncSession, actor: Worker, request_id: str, actor_cookie: str | None
 ) -> tuple[DeviceRequest, Worker]:
     """A request a chief may answer, with both gates of the sibling write.
 
     The sibling is the dossier's card write (`update_worker_profile`): the rank
     ladder and the stealth rule on top of the route's right. An id the reader may
     not see answers exactly what a dead id answers. Your own new phone is not
-    yours to vouch for, whatever your right says.
+    yours to vouch for, whatever your right says, and neither is a phone in your
+    own hand under somebody else's name (`_refuse_own_hand`).
     """
     pending = await load_request(request_id)
     target = await db.get(Worker, pending.worker_id) if pending is not None else None
@@ -654,14 +811,15 @@ async def load_for_chief(
     if target.id == actor.id:
         raise HTTPException(status_code=403, detail=OWN_REQUEST)
     assert_can_manage(actor, target)
+    await _refuse_own_hand(db, pending, target, actor_cookie)
     return pending, target
 
 
 async def load_for_foreman(
-    db: AsyncSession, actor: Worker, request_id: str
+    db: AsyncSession, actor: Worker, request_id: str, actor_cookie: str | None
 ) -> tuple[DeviceRequest, Worker]:
     """`load_for_chief` narrowed to the actor's own people (`reaches`)."""
-    pending, target = await load_for_chief(db, actor, request_id)
+    pending, target = await load_for_chief(db, actor, request_id, actor_cookie)
     reach, posts = await foreman_service.print_reach_of(db, actor)
     if not foreman_service.reaches(actor, target, reach, posts):
         raise HTTPException(status_code=404, detail=REQUEST_GONE)
@@ -971,15 +1129,29 @@ async def logins_not_from_plant(db: AsyncSession, actor: Worker) -> dict[str, ob
 # Forgetting, and what a session's phone is worth
 # --------------------------------------------------------------------------
 async def forget_device(
-    db: AsyncSession, row: WorkerDevice, worker: Worker, *, reason: str, actor_name: str
+    db: AsyncSession,
+    row: WorkerDevice,
+    worker: Worker,
+    *,
+    reason: str,
+    actor_name: str,
+    acting_device_id: int | None,
 ) -> None:
-    """End a phone and every session opened from it (`jti` revoke); commits."""
+    """End a phone and every session opened from it (`jti` revoke); commits.
+
+    `acting_device_id` is the phone in the forgetter's hand, None for a chief: the
+    chat goes with the phone that bound it unless that phone forgot itself.
+    """
+    dropped = None
     if row.revoked_at is None:
         row.revoked_at = now_kyiv()
         row.revoked_reason = reason
         await revoke_for_device(db, row.id, SESSION_ENDED_FORGOTTEN)
         _journal(db, worker, actor_name, f"Пристрій забуто: {where_of(row.label, row.place)}")
+        dropped = await _drop_chat_with(db, worker, [row], acting_device_id, actor_name)
     await db.commit()
+    if dropped is not None:
+        await _tell_the_chat_it_went(dropped)
 
 
 async def own_device(db: AsyncSession, worker_id: int, device_id: int) -> WorkerDevice | None:
@@ -1023,20 +1195,41 @@ async def trusted_device_of(
     return device
 
 
+async def hold_live_phone(db: AsyncSession, worker_id: int, device_id: int) -> bool:
+    """Lock the phone a chat is about to be bound from; whether it still stands.
+
+    The lock is held to the caller's commit: `_drop_chat_with` flushes the revoke of
+    this row before it reads the chat, so the two cannot pass each other.
+    """
+    row = (
+        await db.execute(
+            select(WorkerDevice)
+            .where(WorkerDevice.id == device_id, WorkerDevice.worker_id == worker_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    return row is not None and state_of(row) == TRUSTED
+
+
 def belt_refuses(
     session: WorkerSession | None, device: WorkerDevice | None, now: datetime | None = None
 ) -> bool:
-    """F1's minimum, kept as a belt behind the known phone.
+    """Probation: F1's minimum, kept as a belt behind the known phone (P-59, principle 5).
 
-    A session younger than 2 h that did not come from a trusted phone may not
-    change the contacts or the PIN, which is what would outlive it. Trust on
-    first use counts only once it is 2 h old: every worker's session now has a
-    row behind it, and the case this belt exists for is the phone number alone,
-    which is exactly what first use is on the morning somebody got in before X.
+    A session younger than 2 h that did not come from a trusted phone may do nothing
+    that outlives it or widens the account's circle: the contacts, the PIN, a vouch
+    for another phone, a Telegram binding. Trust on first use counts only once it is
+    2 h old: every worker's session now has a row behind it, and the case this belt
+    exists for is the phone number alone, which is exactly what first use is on the
+    morning somebody got in before X. A chief's word counts on the same terms
+    («СК-36»): a keeper's yes opens the cabinet for the morning and leaves the
+    account's credentials alone. A phone the person vouched for passes at once.
 
     A cookie naming no session row is not refused: nothing mints one for a worker
     today, so it is older than the belt by construction, and `token_version`
-    still governs it.
+    still governs it. The gates a session must prove itself for say so themselves
+    (`refuse_on_probation`).
     """
     if session is None:
         return False
@@ -1045,11 +1238,37 @@ def belt_refuses(
         return False
     if device is None or state_of(device) != TRUSTED:
         return True
+    by = device.trusted_by or ""
     return (
-        device.trusted_by == BY_FIRST
+        (by == BY_FIRST or by.startswith(BY_CHIEF_PREFIX))
         and device.trusted_at is not None
         and moment - device.trusted_at < BELT_WINDOW
     )
+
+
+def belt_lifts_at(
+    session: WorkerSession | None, device: WorkerDevice | None, now: datetime | None = None
+) -> datetime | None:
+    """When `belt_refuses` lets this pair go, for the cabinet's waiting row; None
+    when it does not refuse now. Whichever of its two clocks reaches 2 h first."""
+    if session is None or not belt_refuses(session, device, now):
+        return None
+    started = session.created_at
+    if device is not None and state_of(device) == TRUSTED and device.trusted_at is not None:
+        started = min(started, device.trusted_at)
+    return started + BELT_WINDOW
+
+
+async def refuse_on_probation(db: AsyncSession, jti: str | None, refusal: str) -> None:
+    """403 with the route's own sentence while the belt holds this session's phone.
+
+    Beside the routes' known-phone gate, not instead of it. A session that cannot be
+    found is refused too: it is not `belt_refuses`' cookie from before the rows, it
+    is a phone asking to vouch that nothing can vouch for.
+    """
+    session, device = await device_of_session(db, jti)
+    if session is None or belt_refuses(session, device):
+        raise HTTPException(status_code=403, detail=refusal)
 
 
 async def refuse_fresh_session(db: AsyncSession, jti: str | None, user: Worker) -> None:

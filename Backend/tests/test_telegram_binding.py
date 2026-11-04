@@ -115,7 +115,8 @@ def fake_bot(monkeypatch):
 
 @pytest.fixture
 def known_phone_cookie(db, device_cookie):
-    """A session on a phone that is this person's first («СК-30»): what the link asks."""
+    """A session on a phone that is this person's first («СК-30») and past its 2 h
+    («СК-35»): what the link asks."""
 
     async def _headers(worker) -> dict:
         headers = await device_cookie(worker)
@@ -123,7 +124,7 @@ def known_phone_cookie(db, device_cookie):
             worker_id=worker.id,
             token_hash=uuid.uuid4().hex,
             label="Телефон",
-            trusted_at=now_kyiv(),
+            trusted_at=now_kyiv() - timedelta(hours=2),
             trusted_by="first",
         )
         db.add(phone)
@@ -397,6 +398,49 @@ async def test_a_cabinet_link_on_a_bound_account_asks_the_old_chat_too(
 
     assert (await _reload(db, welder.id)).tg_chat_id == str(old_chat)
     assert "Дозволити?" in fake_bot.texts_for(old_chat)
+
+
+async def _the_phone_of(db, worker_id: int) -> WorkerDevice:
+    return (
+        await db.execute(select(WorkerDevice).where(WorkerDevice.worker_id == worker_id))
+    ).scalar_one()
+
+
+async def test_a_cabinet_rebind_remembers_the_phone_that_asked(
+    client, db, fake_bot, make_worker, known_phone_cookie
+):
+    """«СК-35»: a chat that moved on the old chat's «Так» still goes with the phone
+    whose link asked for the move."""
+    old_chat, new_chat = _chat(), _chat()
+    welder = await make_worker("worker", tg_chat_id=str(old_chat))
+    resp = await client.post(TELEGRAM_LINK, headers=await known_phone_cookie(welder))
+    await auth_bot.handle_start(_message(new_chat, f"/start lnk_{resp.json()['ticket']}"))
+
+    await auth_bot.callback_allow_rebind(_press(old_chat, fake_bot.button_of(old_chat)))
+
+    moved = await _reload(db, welder.id)
+    assert moved.tg_chat_id == str(new_chat)
+    assert moved.tg_bound_device_id == (await _the_phone_of(db, welder.id)).id
+
+
+async def test_a_rebind_for_a_phone_forgotten_meanwhile_moves_nothing(
+    client, db, fake_bot, make_worker, known_phone_cookie
+):
+    old_chat, new_chat = _chat(), _chat()
+    welder = await make_worker("worker", tg_chat_id=str(old_chat))
+    resp = await client.post(TELEGRAM_LINK, headers=await known_phone_cookie(welder))
+    await auth_bot.handle_start(_message(new_chat, f"/start lnk_{resp.json()['ticket']}"))
+    phone = await _the_phone_of(db, welder.id)
+    phone.revoked_at = now_kyiv()
+    phone.revoked_reason = "Забуто"
+    await db.flush()
+
+    await auth_bot.callback_allow_rebind(_press(old_chat, fake_bot.button_of(old_chat)))
+
+    still = await _reload(db, welder.id)
+    assert still.tg_chat_id == str(old_chat)
+    assert still.tg_bound_device_id is None
+    assert "більше не підтверджений" in fake_bot.texts_for(new_chat)
 
 
 async def test_failures_typed_in_the_bot_count_against_the_account(db, fake_bot, make_worker):

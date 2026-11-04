@@ -31,6 +31,31 @@ import { TakeTableTab } from './TakeTableTab';
 import { refusalText, retryTransient } from '@/features/workplace/useTakeTable';
 import { CabinetPrintTargets, type PrintForOthers } from './CabinetPrintTargets';
 
+/**
+ * The chat went with the phone that bound it («СК-35»): told on the next open of the
+ * cabinet, because that person may not open «Мій профіль» for a month, and until
+ * they bind again a new phone of theirs has no chat to ask. Stays until then. A table
+ * session is refused the route and draws nothing.
+ */
+function ChatWentWithPhone({ onOpenProfile }: { onOpenProfile: () => void }) {
+    const profile = useQuery({
+        queryKey: authKeys.myProfile(),
+        queryFn: authApi.getProfile,
+        retry: false,
+    });
+    if (profile.data?.telegram_lost_with_phone !== true) return null;
+    return (
+        <div className="flex flex-col items-start gap-3 rounded-md border border-warning/40 bg-warning/10 p-3">
+            <p className="m-0 text-sm font-semibold text-ink">
+                Telegram відв'язано разом із телефоном — підключіть знову
+            </p>
+            <Button variant="secondary" size="sm" onClick={onOpenProfile}>
+                Відкрити «Мій профіль»
+            </Button>
+        </div>
+    );
+}
+
 interface DashboardProps {
     workerName: string;
     workerNumber: string;
@@ -301,6 +326,8 @@ export function Dashboard({
                 </div>
                 <ThemeToggleButton />
             </header>
+
+            <ChatWentWithPhone onOpenProfile={() => setProfileOpen(true)} />
 
             {/* Above the tab strip and outside it, exactly as the day sits
                 above the control panel's sections: it governs what «Огляд» and

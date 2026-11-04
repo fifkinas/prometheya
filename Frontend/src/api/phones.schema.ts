@@ -46,12 +46,19 @@ export const PlantPhoneSchema = KnownPhoneSchema.extend({
 });
 export type PlantPhone = z.infer<typeof PlantPhoneSchema>;
 
-/** GET /auth/devices. `requests` is empty and `can_answer` false off a known phone. */
+/**
+ * GET /auth/devices. `requests` is empty and `can_answer` false off a known phone.
+ *
+ * A known phone on probation («СК-35») sees the requests with `can_answer` false
+ * and `can_answer_at`, the moment it may answer. Optional so a rolled-back server,
+ * which answers without the field, draws the screen it always drew.
+ */
 export const MyPhonesSchema = z.object({
     status: z.string(),
     devices: z.array(OwnPhoneSchema),
     requests: z.array(PhoneRequestSchema),
     can_answer: z.boolean(),
+    can_answer_at: z.string().nullable().optional(),
 });
 export type MyPhones = z.infer<typeof MyPhonesSchema>;
 

@@ -16,7 +16,11 @@ const BOT_LINK_CLASS =
 interface TelegramLinkBlockProps {
     /** Whether a chat is bound right now, from the profile answer. */
     bound: boolean;
+    /** The chat went with the phone that bound it («СК-35»); the server's word. */
+    lostWithPhone?: boolean;
 }
+
+const LOST_WITH_PHONE = "Telegram відв'язано разом із телефоном — підключіть знову";
 
 /**
  * «Підключити Telegram» («СК-32», F5, 02.11.2026).
@@ -32,8 +36,11 @@ interface TelegramLinkBlockProps {
  * With a chat already bound the link only asks: the bot sends that chat a «Так», so
  * the state cannot flip here until somebody presses it, and the card says so rather
  * than waiting for a change the person may never cause.
+ *
+ * A phone on its first 2 h is refused («СК-35»), and that refusal is the same
+ * sentence in the same place: nothing here decides it ahead of the route.
  */
-export default function TelegramLinkBlock({ bound }: TelegramLinkBlockProps) {
+export default function TelegramLinkBlock({ bound, lostWithPhone }: TelegramLinkBlockProps) {
     const [link, setLink] = useState<{ href: string; replacing: boolean } | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +72,11 @@ export default function TelegramLinkBlock({ bound }: TelegramLinkBlockProps) {
     return (
         <div className="flex flex-col items-start gap-2 rounded-md border border-line bg-surface-raised p-4">
             <p className="m-0 text-sm font-semibold text-ink">
-                {bound ? 'Telegram підключено.' : 'Telegram не підключено.'}
+                {bound
+                    ? 'Telegram підключено.'
+                    : lostWithPhone
+                      ? LOST_WITH_PHONE
+                      : 'Telegram не підключено.'}
             </p>
             <Button
                 type="button"

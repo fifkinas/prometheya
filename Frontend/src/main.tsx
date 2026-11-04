@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import * as Sentry from '@sentry/react';
+import { retryUnlessRefused } from '@/api/queryRetry';
 import { ErrorBoundary } from '@/TabletApp/components/ErrorBoundary';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { startAppUpdates } from '@/lib/appUpdate';
@@ -44,6 +45,7 @@ const queryClient = new QueryClient({
         queries: {
             refetchOnWindowFocus: true,
             staleTime: 1000 * 30, // Data is treated as fresh for 30 seconds
+            retry: retryUnlessRefused,
         },
     },
 });

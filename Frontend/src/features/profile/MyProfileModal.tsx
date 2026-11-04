@@ -233,7 +233,10 @@ export default function MyProfileModal({ onClose }: MyProfileModalProps) {
                             {/* An account on a password post binds at the bot's
                                 own door, with its payroll number and password. */}
                             {profile.password_login !== true && (
-                                <TelegramLinkBlock bound={profile.telegram_bound === true} />
+                                <TelegramLinkBlock
+                                    bound={profile.telegram_bound === true}
+                                    lostWithPhone={profile.telegram_lost_with_phone === true}
+                                />
                             )}
                         </div>
                     )}

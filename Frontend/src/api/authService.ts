@@ -214,6 +214,8 @@ export const ProfileSchema = z.object({
     password_login: z.boolean().optional(),
     /** Whether a Telegram chat is bound. The fact, never the chat id. */
     telegram_bound: z.boolean().optional(),
+    /** The chat went with the phone that bound it («СК-35»), until the person binds again. */
+    telegram_lost_with_phone: z.boolean().optional(),
     /** Only on the answer to a save — whether anything actually moved. */
     changed: z.boolean().optional(),
 });

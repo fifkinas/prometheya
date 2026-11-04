@@ -748,12 +748,13 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
     await db.execute(
         update(Worker)
         .where(Worker.tg_chat_id == chat, Worker.id != worker.id)
-        .values(tg_chat_id=None)
+        .values(tg_chat_id=None, tg_bound_device_id=None)
     )
     worker.password_hash = None
     worker.pin_code = None
     worker.password_reset_required = True
     worker.tg_chat_id = chat
+    worker.tg_bound_device_id = None
     worker.token_version = (worker.token_version or 0) + 1
     await revoke_all(db, worker.id, "Відхилено пароль у Telegram")
     db.add(

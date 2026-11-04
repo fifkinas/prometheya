@@ -577,11 +577,14 @@ async def foreman_device_requests(
 async def foreman_answer_device_request(
     request_id: str,
     data: DeviceRequestAnswer,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     """«Це він/вона» or «Відхилити» for one of the holder's own people."""
-    pending, _ = await worker_devices.load_for_foreman(db, current_user, request_id)
+    pending, _ = await worker_devices.load_for_foreman(
+        db, current_user, request_id, worker_devices.cookie_of(request)
+    )
     done = await worker_devices.answer_request(
         db,
         pending,

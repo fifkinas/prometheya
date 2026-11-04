@@ -70,7 +70,7 @@ from core.sessions import (
 )
 from core.timeutils import now_kyiv, today_kyiv
 from database.config import get_db
-from database.models import AdminActionLog, Worker, Workplace
+from database.models import AdminActionLog, Worker, WorkerDevice, Workplace
 from services import (
     canvas_service,
     notification_prefs,
@@ -1340,17 +1340,23 @@ TELEGRAM_LINK_MANAGEMENT_ACCOUNT = (
 )
 
 
-async def device_may_bind_telegram(request: Request, db: AsyncSession, worker: Worker) -> bool:
-    """Whether this device may ask for the bot link beyond the floor proof.
+async def device_may_bind_telegram(
+    request: Request, db: AsyncSession, worker: Worker
+) -> WorkerDevice:
+    """The phone that may ask for the bot link beyond the floor proof, or a 403.
 
     The trusted device of «СК-30»: a chat bound from a phone nobody has vouched
     for would hand the bound-chat confirmation to whoever holds that phone. A first
-    use counts, as it does on the old-phone channel; a session with no known phone
-    behind it does not, and a new scan does not make one until that session ends.
+    use counts once it is 2 h old, and so does a chief's word («СК-35», «СК-36»); a
+    session with no known phone behind it does not, and a new scan does not make one
+    until that session ends. The chat remembers the phone returned here.
     """
-    return (
-        await worker_devices.trusted_device_of(db, session_id_of(request), worker.id)
-    ) is not None
+    jti = session_id_of(request)
+    device = await worker_devices.trusted_device_of(db, jti, worker.id)
+    if device is None:
+        raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    await worker_devices.refuse_on_probation(db, jti, worker_devices.PROBATION_LINK)
+    return device
 
 
 @router.post(
@@ -1376,11 +1382,10 @@ async def telegram_link(
     """
     if current_user.system_role in password_2fa_roles():
         raise HTTPException(status_code=403, detail=TELEGRAM_LINK_MANAGEMENT_ACCOUNT)
-    if not await device_may_bind_telegram(request, db, current_user):
-        raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    device = await device_may_bind_telegram(request, db, current_user)
     return {
         "status": "success",
-        "ticket": await issue_telegram_ticket(current_user, from_cabinet=True),
+        "ticket": await issue_telegram_ticket(current_user, from_cabinet=True, device_id=device.id),
     }
 
 
@@ -1454,6 +1459,7 @@ async def set_promotion_password(
         await telegram_binding.remember_previous_chat(current_user.id, previous_chat)
 
     current_user.tg_chat_id = None
+    current_user.tg_bound_device_id = None
     current_user.password_hash = hash_secret(data.new_password)
     current_user.pin_code = None
     # Nothing of the old doors may stand open beside the new password: the
@@ -1873,11 +1879,14 @@ async def my_devices(
     """The person's phones; and on a trusted one, the new phones asking for access.
 
     `requests` is empty on any other session: the question is for a phone that
-    can vouch, and a session that cannot must not be shown it.
+    can vouch, and a session that cannot must not be shown it. A trusted phone on
+    probation sees the question and `can_answer: false` with `can_answer_at`, so the
+    cabinet draws the wait instead of buttons that would fail («СК-35»).
     """
     jti = session_id_of(request)
-    _, device = await worker_devices.device_of_session(db, jti)
+    session, device = await worker_devices.device_of_session(db, jti)
     trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
+    lifts_at = worker_devices.belt_lifts_at(session, trusted) if trusted is not None else None
     return {
         "status": "success",
         "devices": await worker_devices.own_phones(
@@ -1886,7 +1895,8 @@ async def my_devices(
         "requests": (
             await worker_devices.own_requests(db, current_user.id) if trusted is not None else []
         ),
-        "can_answer": trusted is not None,
+        "can_answer": trusted is not None and lifts_at is None,
+        "can_answer_at": lifts_at.isoformat() if lifts_at is not None else None,
     }
 
 
@@ -1905,6 +1915,7 @@ async def answer_my_device_request(
     """The old phone answers «Новий телефон просить доступ».
 
     The caller's own request on the caller's own trusted phone, and nothing else.
+    A phone on probation vouches for nobody, whichever way it would answer («СК-35»).
     «Замінити телефон» pressed on the old phone ends that phone's session too:
     `ended_self` tells the screen, and the cookie goes in the same response.
     """
@@ -1912,6 +1923,7 @@ async def answer_my_device_request(
     trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
     if trusted is None:
         raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    await worker_devices.refuse_on_probation(db, jti, worker_devices.PROBATION_ANSWER)
     pending = await worker_devices.load_request(request_id)
     if pending is None or pending.worker_id != current_user.id:
         raise HTTPException(status_code=404, detail=worker_devices.REQUEST_GONE)
@@ -1921,6 +1933,7 @@ async def answer_my_device_request(
         data.answer,
         by=worker_devices.VIA_DEVICE,
         actor_name=current_user.full_name,
+        acting_device_id=trusted.id,
     )
     ended_self = trusted.id in done.replaced_ids
     if ended_self:
@@ -1947,8 +1960,9 @@ async def forget_my_device(
     """«Забути пристрій»: the phone and every session opened from it.
 
     Always allowed on the phone in hand. Another phone may be forgotten only from
-    a trusted one: a session with no known phone behind it must not be able to
-    throw the person's real phone off the account.
+    a trusted one past its probation: a session with no known phone behind it must
+    not be able to throw the person's real phone off the account, and with it the
+    chat that phone bound («СК-35»).
     """
     jti = session_id_of(request)
     row = await worker_devices.own_device(db, current_user.id, device_id)
@@ -1959,12 +1973,15 @@ async def forget_my_device(
     ended_self = current is not None and current.id == row.id
     if trusted is None and not ended_self:
         raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
+    if not ended_self:
+        await worker_devices.refuse_on_probation(db, jti, worker_devices.PROBATION_FORGET)
     await worker_devices.forget_device(
         db,
         row,
         current_user,
         reason=worker_devices.REASON_FORGOTTEN_SELF,
         actor_name=current_user.full_name,
+        acting_device_id=current.id if current is not None else None,
     )
     if ended_self:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)

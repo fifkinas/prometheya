@@ -33,6 +33,7 @@ vi.mock('@/api/authService', async (importOriginal) => {
             getMyTable: vi.fn(),
             getMyTables: vi.fn(),
             getMyProduction: vi.fn(),
+            getProfile: vi.fn(),
         },
     };
 });
@@ -353,6 +354,43 @@ describe('Dashboard day picker', () => {
  * Invariant 29: a refused read is not an empty day. Both used to reach this
  * screen as `stats === null` and were drawn as the same blank «Огляд».
  */
+describe('Dashboard when the chat went with a phone («СК-35»)', () => {
+    const PROFILE = {
+        full_name: 'Тест Людина',
+        unique_code: '042',
+        specialization: null,
+        phone: null,
+        email: null,
+        editable: [],
+    };
+    const LINE = "Telegram відв'язано разом із телефоном — підключіть знову";
+
+    it('says so on the first screen, and the way to repair it opens «Мій профіль»', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getProfile).mockResolvedValue({
+            ...PROFILE,
+            telegram_lost_with_phone: true,
+        });
+        renderCabinet();
+
+        expect(await screen.findByText(LINE)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Відкрити «Мій профіль»' }));
+
+        expect(screen.getByText('profile-modal-stub')).toBeInTheDocument();
+    });
+
+    it('says nothing otherwise', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue({
+            ...PROFILE,
+            telegram_lost_with_phone: false,
+        });
+        renderCabinet();
+
+        await waitFor(() => expect(authApi.getProfile).toHaveBeenCalled());
+        expect(screen.queryByText(LINE)).toBeNull();
+    });
+});
+
 describe('Dashboard when the counters could not be read', () => {
     it('repeats the server refusal and offers the way to ask again', async () => {
         const user = userEvent.setup();

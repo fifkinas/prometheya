@@ -30,6 +30,7 @@ import auth_bot
 from core.redis_client import redis_client
 from core.role_registry import refresh_roles
 from core.timeutils import now_kyiv
+from database.models import WorkerDevice
 from services import auth_service
 from services.ws_manager import manager
 
@@ -381,11 +382,40 @@ def bot_sessions(db, monkeypatch):
     monkeypatch.setattr(auth_bot, "AsyncSessionLocal", factory)
 
 
+async def _cabinet_ticket(db, worker) -> str:
+    """What the cabinet mints: the ticket names a trusted phone of this person («СК-35»)."""
+    phone = WorkerDevice(
+        worker_id=worker.id,
+        token_hash=uuid.uuid4().hex,
+        label="Телефон",
+        trusted_at=now_kyiv() - timedelta(hours=2),
+        trusted_by="first",
+    )
+    db.add(phone)
+    await db.flush()
+    return await auth_service.issue_telegram_ticket(worker, from_cabinet=True, device_id=phone.id)
+
+
+async def test_a_cabinet_ticket_that_names_no_phone_binds_nobody(db, fake_bot, make_worker):
+    # A ticket minted in the ten minutes before the deploy, or by a caller that
+    # forgot: the chat would have no phone to go with («СК-35»), so it asks instead.
+    worker = await make_worker("worker", tg_chat_id=None)
+    ticket = await auth_service.issue_telegram_ticket(worker, from_cabinet=True)
+    chat = _chat_id()
+
+    await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
+
+    await db.refresh(worker)
+    assert worker.tg_chat_id is None
+    assert "Успішно прив'язано" not in fake_bot.texts_for(chat)
+    assert auth_bot.user_states[chat]["stage"] == "id"
+
+
 async def test_the_link_binds_a_worker_on_the_spot(db, fake_bot, make_worker):
     # The owner's «все данные передаются автоматически»: the worker taps the
     # button and the bot already knows who they are.
     worker = await make_worker("worker", tg_chat_id=None)
-    ticket = await auth_service.issue_telegram_ticket(worker, from_cabinet=True)
+    ticket = await _cabinet_ticket(db, worker)
     chat = _chat_id()
 
     await auth_bot.handle_start(_message(chat, f"/start lnk_{ticket}"))
@@ -462,11 +492,13 @@ async def test_the_link_never_binds_a_promoted_person_with_no_password(db, fake_
     assert "Успішно прив'язано" not in fake_bot.texts_for(chat)
 
 
-async def test_the_link_is_single_use(fake_bot, make_worker):
+async def test_the_link_is_single_use(db, fake_bot, make_worker):
     worker = await make_worker("worker", tg_chat_id=None)
-    ticket = await auth_service.issue_telegram_ticket(worker, from_cabinet=True)
+    ticket = await _cabinet_ticket(db, worker)
 
-    await auth_bot.handle_start(_message(_chat_id(), f"/start lnk_{ticket}"))
+    first = _chat_id()
+    await auth_bot.handle_start(_message(first, f"/start lnk_{ticket}"))
+    assert "Успішно прив'язано" in fake_bot.texts_for(first)
     second = _chat_id()
     await auth_bot.handle_start(_message(second, f"/start lnk_{ticket}"))
 

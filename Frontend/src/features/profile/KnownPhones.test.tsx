@@ -15,6 +15,7 @@ import type { MyPhones, OwnPhone, PhoneRequest } from '@/api/phones.schema';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 import KnownPhones from './KnownPhones';
+import { whenLabel } from './whenLabel';
 
 vi.mock('@/api/authService', () => ({
     authApi: { getPhones: vi.fn(), forgetPhone: vi.fn(), answerPhoneRequest: vi.fn() },
@@ -224,6 +225,57 @@ describe('KnownPhones — «Забути пристрій»', () => {
         const own = screen.getByText('Цей').closest('li') as HTMLElement;
         expect(within(own).getByRole('button', { name: 'Забути пристрій' })).toBeInTheDocument();
         expect(screen.getByText(/лише зі знайомого/)).toBeInTheDocument();
+    });
+});
+
+describe('KnownPhones — a phone on probation («СК-35»)', () => {
+    const AT = '2026-11-04T16:20:00+02:00';
+
+    it('shows the question and when it can be answered, and no button that would fail', async () => {
+        renderPhones({
+            can_answer: false,
+            can_answer_at: AT,
+            requests: [REQUEST],
+            devices: [phone({ id: 1, is_current: true, label: 'Цей' }), phone({ id: 2 })],
+        });
+
+        const row = (await screen.findByText('Новий телефон просить доступ')).closest(
+            'li',
+        ) as HTMLElement;
+        expect(within(row).getByText('iPhone · Safari, стіл B-2')).toBeInTheDocument();
+        expect(
+            within(row).getByText(
+                `Відповісти з цього телефону можна ${whenLabel(AT)}. Раніше — через керівника.`,
+            ),
+        ).toBeInTheDocument();
+        expect(within(row).queryByRole('button')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Додати другий' })).toBeNull();
+    });
+
+    it('says the time instead of «лише зі знайомого», and the phone in hand may still go', async () => {
+        renderPhones({
+            can_answer: false,
+            can_answer_at: AT,
+            devices: [
+                phone({ id: 1, is_current: true, label: 'Цей' }),
+                phone({ id: 2, label: 'Інший' }),
+            ],
+        });
+
+        expect(await screen.findByText(new RegExp(`довірений лише сьогодні`))).toHaveTextContent(
+            whenLabel(AT),
+        );
+        expect(screen.queryByText(/лише зі знайомого/)).toBeNull();
+        const other = screen.getByText('Інший').closest('li') as HTMLElement;
+        expect(within(other).queryByRole('button')).toBeNull();
+        const own = screen.getByText('Цей').closest('li') as HTMLElement;
+        expect(within(own).getByRole('button', { name: 'Забути пристрій' })).toBeInTheDocument();
+    });
+
+    it('the buttons come back once the server stops naming a time', async () => {
+        renderPhones({ can_answer: true, can_answer_at: null, requests: [REQUEST] });
+
+        expect(await screen.findByRole('button', { name: 'Додати другий' })).toBeInTheDocument();
     });
 });
 

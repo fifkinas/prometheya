@@ -133,11 +133,14 @@ async def logins_not_from_plant(
 async def answer_phone_request(
     request_id: str,
     data: PhoneAnswer,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
 ) -> dict[str, object]:
-    """«Це він/вона» or «Відхилити»: the right, the rank and the stealth rule."""
-    pending, _ = await worker_devices.load_for_chief(db, current_user, request_id)
+    """«Це він/вона» or «Відхилити»: the right, the rank, the stealth rule and the hand."""
+    pending, _ = await worker_devices.load_for_chief(
+        db, current_user, request_id, worker_devices.cookie_of(request)
+    )
     done = await worker_devices.answer_request(
         db,
         pending,
@@ -167,6 +170,7 @@ async def forget_phone(
         owner,
         reason=f"Забуто: {current_user.full_name}"[:120],
         actor_name=current_user.full_name,
+        acting_device_id=None,
     )
     return {"status": "success"}
 

@@ -6,10 +6,12 @@ exactly what is asserted here. Three channels can vouch for a new phone; each on
 has its own block, and the blocks at the end are the things that outlive a login.
 """
 
+import ast
 import json
 import os
 import uuid
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +20,7 @@ import pytest_asyncio
 # auth_bot refuses to import without a token; the fake bot below never uses it.
 os.environ.setdefault("AUTH_BOT_TOKEN", "123456:TEST-TOKEN")
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +34,7 @@ from database.models import (
     AdminActionLog,
     Role,
     RolePermission,
+    Worker,
     WorkerDevice,
     WorkerJournalEntry,
     WorkerSession,
@@ -125,6 +128,11 @@ class FakeBot:
         self.answered: list[tuple[str | None, bool]] = []
         self.edited: list[str | None] = []
         self.markups: list = []
+        self.sent: list[tuple[str, str]] = []
+
+    async def send_message(self, chat_id, text, **kwargs):
+        self.sent.append((str(chat_id), text))
+        return SimpleNamespace(chat=SimpleNamespace(id=chat_id), message_id=1)
 
     async def answer_callback_query(self, callback_id, text=None, show_alert=False):
         self.answered.append((text, show_alert))
@@ -556,6 +564,7 @@ async def test_only_the_phone_that_asked_can_complete_the_login(client, db, make
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     _, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     done = await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
     )
@@ -590,6 +599,7 @@ async def test_a_yes_after_the_code_died_means_the_next_scan_logs_in_at_once(
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     phone, request_id, code = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
     )
@@ -615,6 +625,7 @@ async def test_a_confirmed_poll_completes_once(client, db, make_worker, screen):
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     phone, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
     )
@@ -639,6 +650,7 @@ async def test_a_refused_person_cannot_complete_after_the_yes(client, db, make_w
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     phone, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
     )
@@ -656,8 +668,9 @@ async def test_a_refused_person_cannot_complete_after_the_yes(client, db, make_w
 
 async def test_the_table_code_held_through_a_wait_seats_the_person(client, db, make_worker, screen):
     contact = _contact()
-    await make_worker("worker", specialization="welder", phone=contact)
+    welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
+    await _age(db, welder.id)
     table = await _table(db)
     phone = Phone()
     asked = await _login(client, phone, contact, await _table_code(table))
@@ -804,6 +817,7 @@ async def test_the_old_phone_sees_the_request_and_adds(client, db, make_worker, 
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     _, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
 
     listed = await client.get(DEVICES, headers=old.headers())
 
@@ -834,6 +848,7 @@ async def test_replacing_from_the_old_phone_ends_the_old_phone(client, db, make_
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     _, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
 
     done = await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "replace"}, headers=old.headers()
@@ -870,12 +885,13 @@ async def test_a_session_with_no_known_phone_cannot_answer(
     assert resp.json()["detail"] == "Це можна зробити лише зі знайомого телефону"
 
 
-async def test_a_nobody_elses_request_is_answered_from_the_cabinet(client, make_worker, screen):
+async def test_a_nobody_elses_request_is_answered_from_the_cabinet(client, db, make_worker, screen):
     contact, other_contact = _contact(), _contact()
     await make_worker("worker", specialization="welder", phone=contact)
-    await make_worker("worker", specialization="welder", phone=other_contact)
+    stranger = await make_worker("worker", specialization="welder", phone=other_contact)
     await _signed_in(client, contact)
     other = await _signed_in(client, other_contact)
+    await _age(db, stranger.id)
     _, request_id, _ = await _asks(client, contact)
 
     resp = await client.post(
@@ -994,7 +1010,7 @@ async def test_a_hidden_person_stays_hidden_from_a_chief_below_the_stealth_gate(
     assert await worker_devices.chief_requests(db, keeper) == []
     assert await worker_devices.plant_phones(db, keeper, hidden.id) == []
     with pytest.raises(worker_devices.HTTPException) as refused:
-        await worker_devices.load_for_chief(db, keeper, request_id)
+        await worker_devices.load_for_chief(db, keeper, request_id, None)
     assert refused.value.status_code == 404
 
 
@@ -1008,7 +1024,7 @@ async def test_a_request_from_above_the_chiefs_rank_is_refused(client, db, make_
 
     assert await worker_devices.chief_requests(db, keeper) == []
     with pytest.raises(worker_devices.HTTPException) as refused:
-        await worker_devices.load_for_chief(db, keeper, request_id)
+        await worker_devices.load_for_chief(db, keeper, request_id, None)
     assert refused.value.status_code == 403
 
 
@@ -1021,7 +1037,7 @@ async def test_nobody_vouches_for_their_own_new_phone_as_a_chief(client, db, mak
 
     assert await worker_devices.chief_requests(db, keeper) == []
     with pytest.raises(worker_devices.HTTPException) as refused:
-        await worker_devices.load_for_chief(db, keeper, request_id)
+        await worker_devices.load_for_chief(db, keeper, request_id, None)
     assert refused.value.status_code == 403
     assert refused.value.detail == worker_devices.OWN_REQUEST
 
@@ -1074,9 +1090,10 @@ async def test_the_panel_needs_its_right(client, make_worker, auth_cookie):
 
 async def test_the_cabinet_lists_the_phones_the_one_in_hand_first(client, db, make_worker, screen):
     contact = _contact()
-    await make_worker("worker", specialization="welder", phone=contact)
+    welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     phone, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
     )
@@ -1099,6 +1116,7 @@ async def test_forgetting_a_phone_ends_its_sessions(client, db, make_worker, scr
     welder = await make_worker("worker", specialization="welder", phone=contact)
     first = await _signed_in(client, contact)
     second, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=first.headers()
     )
@@ -1147,6 +1165,7 @@ async def test_a_forgotten_phone_that_asks_again_is_a_new_request(client, db, ma
     welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     phone, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "deny"}, headers=old.headers()
     )
@@ -1439,11 +1458,12 @@ async def test_a_first_phone_two_hours_old_opens_a_fresh_session(client, db, mak
     assert edit.status_code == 200, edit.text
 
 
-async def test_a_vouched_phone_is_not_held_by_the_belt(client, make_worker, screen):
+async def test_a_vouched_phone_is_not_held_by_the_belt(client, db, make_worker, screen):
     contact = _contact()
-    await make_worker("worker", specialization="welder", phone=contact)
+    welder = await make_worker("worker", specialization="welder", phone=contact)
     old = await _signed_in(client, contact)
     phone, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
     await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
     )
@@ -1487,10 +1507,11 @@ async def test_a_cookie_from_before_the_device_list_is_not_held(client, make_wor
 # ---------------------------------------------------------------------------
 
 
-async def test_a_known_phone_gets_the_bot_link(client, make_worker, screen):
+async def test_a_known_phone_gets_the_bot_link(client, db, make_worker, screen):
     contact = _contact()
-    await make_worker("worker", specialization="welder", phone=contact)
+    welder = await make_worker("worker", specialization="welder", phone=contact)
     phone = await _signed_in(client, contact)
+    await _age(db, welder.id)
 
     resp = await client.post(TELEGRAM_LINK, headers=phone.headers())
 
@@ -1573,3 +1594,811 @@ def test_only_our_own_shape_is_a_cookie():
     assert worker_devices.readable_token("short") is None
     assert worker_devices.readable_token("x" * 200) is None
     assert worker_devices.readable_token("a" * 22) == "a" * 22
+
+
+# ---------------------------------------------------------------------------
+# P-59: trust on first use is probation, not trust («СК-35», «СК-36»)
+# ---------------------------------------------------------------------------
+PROBATION_ANSWER = (
+    "Цей телефон довірений лише сьогодні — підтвердити інший можна через 2 години "
+    "після входу або через керівника"
+)
+OWN_HAND = "Цей телефон у ваших руках — підтвердити його має сама людина або інший керівник"
+
+
+async def _age(db, worker_id: int, by: timedelta = timedelta(hours=2)) -> None:
+    """Both clocks the belt reads moved back: the phones' trust and the sessions."""
+    past = now_kyiv() - by
+    await db.execute(
+        update(WorkerDevice)
+        .where(WorkerDevice.worker_id == worker_id, WorkerDevice.trusted_at.is_not(None))
+        .values(trusted_at=past)
+    )
+    await db.execute(
+        update(WorkerSession).where(WorkerSession.worker_id == worker_id).values(created_at=past)
+    )
+    await db.flush()
+
+
+async def _bind_from(client, db, worker, phone: Phone, chat: str) -> None:
+    """The cabinet's road: the link this phone mints, followed in the bot."""
+    resp = await client.post(TELEGRAM_LINK, headers=phone.headers())
+    assert resp.status_code == 200, resp.text
+    start = SimpleNamespace(
+        chat=SimpleNamespace(id=int(chat)), text=f"/start lnk_{resp.json()['ticket']}"
+    )
+    await auth_bot.handle_start(start)
+    await db.refresh(worker)
+    assert worker.tg_chat_id == chat
+
+
+async def test_a_first_use_phone_under_two_hours_answers_no_request(
+    client, db, make_worker, screen, telegram
+):
+    """F2: somebody first through the door vouched for a second phone of theirs at
+    once, and that phone then outlived the first one's replacement."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    early = await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    for answer in ("add", "replace", "deny"):
+        resp = await client.post(
+            f"{DEVICES}/requests/{request_id}", json={"answer": answer}, headers=early.headers()
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"] == PROBATION_ANSWER
+
+    first, second = await _rows(db, welder.id)
+    assert first.revoked_at is None
+    assert second.trusted_at is None and second.revoked_at is None
+
+
+async def test_a_first_use_phone_at_two_hours_answers(client, db, make_worker, screen, telegram):
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    early = await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+    await _age(db, welder.id)
+
+    resp = await client.post(
+        f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=early.headers()
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert (await _rows(db, welder.id))[1].trusted_by == "device"
+
+
+async def test_a_first_use_phone_under_two_hours_mints_no_bot_link(client, db, make_worker, screen):
+    """F3: a chat bound from the first phone through the door answered every later question."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    early = await _signed_in(client, contact)
+    await _age(db, welder.id, by=timedelta(hours=1, minutes=59))
+
+    resp = await client.post(TELEGRAM_LINK, headers=early.headers())
+
+    assert resp.status_code == 403, resp.text
+    assert "2 години" in resp.json()["detail"]
+    assert "ticket" not in resp.json()
+
+
+async def test_a_first_use_phone_at_two_hours_gets_the_bot_link(client, db, make_worker, screen):
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    early = await _signed_in(client, contact)
+    await _age(db, welder.id)
+
+    resp = await client.post(TELEGRAM_LINK, headers=early.headers())
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["ticket"]
+
+
+async def test_a_chiefs_replace_of_the_bound_from_phone_clears_the_chat(
+    client, db, make_worker, auth_cookie, screen, telegram, fake_bot
+):
+    """F4: the intruder's chat outlived the phone that bound it, and answered «Так»
+    for the next phone of his the morning after."""
+    contact, chat = _contact(), _chat()
+    welder = await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=None)
+    boss = await make_worker("super_admin")
+    early = await _signed_in(client, contact)
+    await _age(db, welder.id)
+    await _bind_from(client, db, welder, early, chat)
+    _, request_id, _ = await _asks(client, contact)
+
+    done = await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "replace"}, headers=auth_cookie(boss)
+    )
+
+    assert done.status_code == 200, done.text
+    await db.refresh(welder)
+    assert welder.tg_chat_id is None
+    journal = await _journal(db, welder.id)
+    assert any("Telegram відв'язано разом із телефоном" in line for line in journal)
+
+
+async def test_the_chats_own_replace_keeps_the_chat(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    contact, chat = _contact(), _chat()
+    welder = await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=None)
+    early = await _signed_in(client, contact)
+    await _age(db, welder.id)
+    await _bind_from(client, db, welder, early, chat)
+    _, request_id, _ = await _asks(client, contact)
+
+    await auth_bot.callback_device_request(_press(chat, f"devc:rep:{request_id}"))
+
+    first, second = await _rows(db, welder.id)
+    assert first.revoked_at is not None and second.trusted_by == "telegram"
+    await db.refresh(welder)
+    assert welder.tg_chat_id == chat
+
+
+async def test_a_chief_is_refused_the_phone_in_his_own_hand_in_the_office(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    """F5: a keeper scanned a code as a subordinate and said yes from the same browser."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    boss = await make_worker("super_admin")
+    await _signed_in(client, contact)
+    held, request_id, _ = await _asks(client, contact)
+    own_browser = {"Cookie": f"{auth_cookie(boss)['Cookie']}; worker_device={held.device}"}
+
+    resp = await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=own_browser
+    )
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == OWN_HAND
+    assert (await _rows(db, welder.id))[1].trusted_at is None
+
+
+async def test_a_foreman_is_refused_the_phone_in_his_own_hand_on_the_panel(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    code = await _bundle(
+        db, "post_sk36_a", [Permission.SUBMIT_REPORTS, Permission.LEAD_EVERYONE], rank=3
+    )
+    lead = await make_worker(code)
+    await _signed_in(client, contact)
+    held, request_id, _ = await _asks(client, contact)
+    own_browser = {"Cookie": f"{auth_cookie(lead)['Cookie']}; worker_device={held.device}"}
+
+    resp = await client.post(f"{PANEL}/{request_id}", json={"answer": "add"}, headers=own_browser)
+
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"] == OWN_HAND
+    assert (await _rows(db, welder.id))[1].trusted_at is None
+
+
+async def test_a_chief_trusted_phone_is_under_the_belt_for_two_hours(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    """F5's second half: a phone a keeper vouched for changed the contacts and the
+    PIN, bound a chat and vouched for a further phone in its first minute."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    boss = await make_worker("super_admin")
+    first = await _signed_in(client, contact)
+    await _age(db, welder.id)
+    phone, request_id, _ = await _asks(client, contact)
+    await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=auth_cookie(boss)
+    )
+    phone.keep(await client.get(f"{STATUS}/{request_id}", headers=phone.headers()))
+    _, third_request, _ = await _asks(client, contact)
+
+    edit = await client.patch(PROFILE, json={"email": "c@example.com"}, headers=phone.headers())
+    pin = await client.put(PIN, json={"pin": "4321"}, headers=phone.headers())
+    link = await client.post(TELEGRAM_LINK, headers=phone.headers())
+    vouch = await client.post(
+        f"{DEVICES}/requests/{third_request}", json={"answer": "add"}, headers=phone.headers()
+    )
+
+    assert edit.status_code == 403, edit.text
+    assert pin.status_code == 403, pin.text
+    assert link.status_code == 403, link.text
+    assert vouch.status_code == 403, vouch.text
+    assert vouch.json()["detail"] == PROBATION_ANSWER
+    # The person's own older phone is not on probation and answers at once.
+    answered = await client.post(
+        f"{DEVICES}/requests/{third_request}", json={"answer": "deny"}, headers=first.headers()
+    )
+    assert answered.status_code == 200, answered.text
+
+    await _age(db, welder.id)
+    assert (
+        await client.patch(PROFILE, json={"email": "c@example.com"}, headers=phone.headers())
+    ).status_code == 200
+    assert (await client.put(PIN, json={"pin": "4321"}, headers=phone.headers())).status_code == 200
+    assert (await client.post(TELEGRAM_LINK, headers=phone.headers())).status_code == 200
+
+
+async def _added(client, contact: str, old: Phone) -> Phone:
+    """A further phone of this person, vouched for by `old`, and signed in."""
+    phone, request_id, _ = await _asks(client, contact)
+    done = await client.post(
+        f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
+    )
+    assert done.status_code == 200, done.text
+    phone.keep(await client.get(f"{STATUS}/{request_id}", headers=phone.headers()))
+    return phone
+
+
+async def _bound_person(client, db, make_worker) -> tuple:
+    """A person whose chat their first phone bound, past its 2 h: (person, contact, phone, chat)."""
+    contact, chat = _contact(), _chat()
+    welder = await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=None)
+    first = await _signed_in(client, contact)
+    await _age(db, welder.id)
+    await _bind_from(client, db, welder, first, chat)
+    return welder, contact, first, chat
+
+
+async def test_the_cabinet_shows_the_wait_instead_of_buttons_that_fail(
+    client, db, make_worker, screen, telegram
+):
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    early = await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    waiting = (await client.get(DEVICES, headers=early.headers())).json()
+
+    first, _ = await _rows(db, welder.id)
+    assert waiting["can_answer"] is False
+    assert [asked["request_id"] for asked in waiting["requests"]] == [request_id]
+    lifts = worker_devices.datetime.fromisoformat(waiting["can_answer_at"])
+    assert abs(lifts - (first.trusted_at + worker_devices.BELT_WINDOW)) < timedelta(minutes=1)
+
+    await _age(db, welder.id)
+
+    answering = (await client.get(DEVICES, headers=early.headers())).json()
+    assert answering["can_answer"] is True
+    assert answering["can_answer_at"] is None
+
+
+async def test_a_session_with_no_known_phone_is_told_no_time(
+    client, db, make_worker, device_cookie
+):
+    """Nothing lifts on its own here: «2 години» would be a promise nobody keeps."""
+    welder = await make_worker("worker", specialization="welder")
+
+    listed = (await client.get(DEVICES, headers=await device_cookie(welder))).json()
+
+    assert listed["can_answer"] is False
+    assert listed["can_answer_at"] is None
+    assert listed["requests"] == []
+
+
+async def test_another_phones_replace_of_the_bound_from_phone_clears_the_chat(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    welder, contact, first, chat = await _bound_person(client, db, make_worker)
+    second = await _added(client, contact, first)
+    _, request_id, _ = await _asks(client, contact)
+
+    done = await client.post(
+        f"{DEVICES}/requests/{request_id}", json={"answer": "replace"}, headers=second.headers()
+    )
+
+    assert done.status_code == 200, done.text
+    await db.refresh(welder)
+    assert welder.tg_chat_id is None
+    assert any("Telegram відв'язано" in line for line in await _journal(db, welder.id))
+    assert any(to == chat and "відв'язано" in text for to, text, _ in telegram)
+
+
+async def test_the_bound_from_phones_own_replace_keeps_the_chat(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    welder, contact, first, chat = await _bound_person(client, db, make_worker)
+    _, request_id, _ = await _asks(client, contact)
+
+    done = await client.post(
+        f"{DEVICES}/requests/{request_id}", json={"answer": "replace"}, headers=first.headers()
+    )
+
+    assert done.json()["ended_self"] is True
+    await db.refresh(welder)
+    assert welder.tg_chat_id == chat
+
+
+async def test_a_chiefs_forget_of_the_bound_from_phone_clears_the_chat(
+    client, db, make_worker, auth_cookie, screen, telegram, fake_bot
+):
+    welder, _, _, _chat = await _bound_person(client, db, make_worker)
+    boss = await make_worker("super_admin")
+    [row] = await _rows(db, welder.id)
+
+    done = await client.delete(f"{PHONES}/{row.id}", headers=auth_cookie(boss))
+
+    assert done.status_code == 200, done.text
+    await db.refresh(welder)
+    assert welder.tg_chat_id is None
+    assert any("Telegram відв'язано" in line for line in await _journal(db, welder.id))
+
+
+async def test_forgetting_the_bound_from_phone_from_another_phone_clears_the_chat(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    welder, contact, first, _chat = await _bound_person(client, db, make_worker)
+    second = await _added(client, contact, first)
+    first_row, _ = await _rows(db, welder.id)
+
+    done = await client.delete(f"{DEVICES}/{first_row.id}", headers=second.headers())
+
+    assert done.json()["ended_self"] is False
+    await db.refresh(welder)
+    assert welder.tg_chat_id is None
+
+
+async def test_the_bound_from_phone_forgetting_itself_keeps_the_chat(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    welder, _, first, chat = await _bound_person(client, db, make_worker)
+    [row] = await _rows(db, welder.id)
+
+    done = await client.delete(f"{DEVICES}/{row.id}", headers=first.headers())
+
+    assert done.json()["ended_self"] is True
+    await db.refresh(welder)
+    assert welder.tg_chat_id == chat
+
+
+async def test_forgetting_a_phone_that_bound_nothing_keeps_the_chat(
+    client, db, make_worker, auth_cookie, screen, telegram, fake_bot
+):
+    welder, contact, first, chat = await _bound_person(client, db, make_worker)
+    await _added(client, contact, first)
+    boss = await make_worker("super_admin")
+    _, second_row = await _rows(db, welder.id)
+
+    await client.delete(f"{PHONES}/{second_row.id}", headers=auth_cookie(boss))
+
+    await db.refresh(welder)
+    assert welder.tg_chat_id == chat
+
+
+async def test_a_chat_with_no_phone_on_record_never_goes_with_one(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    """A chat bound from a password, or before the column: no backfill, nothing guessed."""
+    contact, chat = _contact(), _chat()
+    welder = await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=chat)
+    boss = await make_worker("super_admin")
+    phone = await _signed_in(client, contact)
+    assert (await client.get(PROFILE, headers=phone.headers())).status_code == 200
+    [row] = await _rows(db, welder.id)
+
+    await client.delete(f"{PHONES}/{row.id}", headers=auth_cookie(boss))
+
+    await db.refresh(welder)
+    assert welder.tg_chat_id == chat
+
+
+async def test_a_phone_on_probation_cannot_forget_another_but_can_forget_itself(
+    client, db, make_worker, auth_cookie, screen, telegram, fake_bot
+):
+    """Otherwise a phone the belt holds could still throw the bound phone, and its
+    chat, off the account: the wider door next to the one this batch closes."""
+    welder, contact, _first, chat = await _bound_person(client, db, make_worker)
+    boss = await make_worker("super_admin")
+    vouched, request_id, _ = await _asks(client, contact)
+    await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=auth_cookie(boss)
+    )
+    vouched.keep(await client.get(f"{STATUS}/{request_id}", headers=vouched.headers()))
+    first_row, vouched_row = await _rows(db, welder.id)
+
+    refused = await client.delete(f"{DEVICES}/{first_row.id}", headers=vouched.headers())
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["detail"] == worker_devices.PROBATION_FORGET
+    await db.refresh(welder)
+    assert welder.tg_chat_id == chat
+
+    itself = await client.delete(f"{DEVICES}/{vouched_row.id}", headers=vouched.headers())
+
+    assert itself.json() == {"status": "success", "ended_self": True}
+
+
+async def test_the_cabinet_says_the_chat_went_until_the_person_binds_again(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    welder, contact, first, _ = await _bound_person(client, db, make_worker)
+    second = await _added(client, contact, first)
+    first_row, _ = await _rows(db, welder.id)
+    await client.delete(f"{DEVICES}/{first_row.id}", headers=second.headers())
+
+    for _ in range(2):
+        profile = (await client.get(PROFILE, headers=second.headers())).json()["profile"]
+        assert profile["telegram_bound"] is False
+        assert profile["telegram_lost_with_phone"] is True
+
+    await _bind_from(client, db, welder, second, _chat())
+
+    profile = (await client.get(PROFILE, headers=second.headers())).json()["profile"]
+    assert profile["telegram_bound"] is True
+    assert profile["telegram_lost_with_phone"] is False
+
+
+async def test_a_keepers_clear_is_not_the_lost_with_a_phone_line(
+    client, db, make_worker, auth_cookie, screen, telegram, fake_bot
+):
+    welder, _, first, _ = await _bound_person(client, db, make_worker)
+    boss = await make_worker("super_admin")
+
+    cleared = await client.post(
+        f"/api/v1/admin/worker/{welder.id}/clear-telegram", headers=auth_cookie(boss)
+    )
+
+    assert cleared.status_code == 200, cleared.text
+    await db.refresh(welder)
+    assert welder.tg_chat_id is None and welder.tg_bound_device_id is None
+    profile = (await client.get(PROFILE, headers=first.headers())).json()["profile"]
+    assert profile["telegram_lost_with_phone"] is False
+
+
+async def test_a_chat_bound_from_a_password_remembers_no_phone(db, make_worker, fake_bot):
+    lead = await make_worker("sub_admin", tg_chat_id=None)
+    phone = WorkerDevice(
+        worker_id=lead.id,
+        token_hash=uuid.uuid4().hex,
+        label="Телефон",
+        trusted_at=now_kyiv(),
+        trusted_by="first",
+    )
+    db.add(phone)
+    await db.flush()
+    lead.tg_bound_device_id = phone.id
+    await db.flush()
+    chat = _chat()
+
+    await auth_bot._link_and_congratulate(db, lead, int(chat))
+
+    await db.refresh(lead)
+    assert lead.tg_chat_id == chat
+    assert lead.tg_bound_device_id is None
+
+
+async def test_the_chat_remembers_the_phone_whose_link_bound_it(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    welder, _, _, _ = await _bound_person(client, db, make_worker)
+
+    [row] = await _rows(db, welder.id)
+    assert welder.tg_bound_device_id == row.id
+
+
+async def test_a_link_from_a_phone_forgotten_since_binds_nothing(
+    client, db, make_worker, screen, telegram, fake_bot
+):
+    contact, chat = _contact(), _chat()
+    welder = await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=None)
+    first = await _signed_in(client, contact)
+    await _age(db, welder.id)
+    second = await _added(client, contact, first)
+    ticket = (await client.post(TELEGRAM_LINK, headers=second.headers())).json()["ticket"]
+    _, second_row = await _rows(db, welder.id)
+    await client.delete(f"{DEVICES}/{second_row.id}", headers=first.headers())
+
+    start = SimpleNamespace(chat=SimpleNamespace(id=int(chat)), text=f"/start lnk_{ticket}")
+    await auth_bot.handle_start(start)
+
+    await db.refresh(welder)
+    assert welder.tg_chat_id is None and welder.tg_bound_device_id is None
+    assert any(to == chat and "більше не підтверджений" in text for to, text in fake_bot.sent)
+
+
+async def test_the_person_hears_when_a_chief_trusts_a_phone(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    contact, chat = _contact(), _chat()
+    await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=chat)
+    boss = await make_worker("super_admin", full_name="Директор Заводу")
+    await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=auth_cookie(boss)
+    )
+
+    [told] = [text for to, text, _ in telegram if to == chat and "підтвердив" in text]
+    assert told.startswith(
+        "Керівник Директор Заводу підтвердив ваш новий телефон: "
+        "Chrome на Android, настінний планшет."
+    )
+    assert "«Забути пристрій»" in told
+    assert "відв'язано" not in told
+
+
+async def test_the_person_hears_the_same_from_the_foremans_panel(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    contact, chat = _contact(), _chat()
+    await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=chat)
+    code = await _bundle(
+        db, "post_sk36_b", [Permission.SUBMIT_REPORTS, Permission.LEAD_EVERYONE], rank=3
+    )
+    lead = await make_worker(code, full_name="Бригадир Панелі")
+    await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    done = await client.post(
+        f"{PANEL}/{request_id}", json={"answer": "add"}, headers=auth_cookie(lead)
+    )
+
+    assert done.status_code == 200, done.text
+    assert any(
+        to == chat and text.startswith("Керівник Бригадир Панелі підтвердив")
+        for to, text, _ in telegram
+    )
+
+
+async def test_a_refused_phone_tells_the_person_nothing_of_a_vouch(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    contact, chat = _contact(), _chat()
+    await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=chat)
+    boss = await make_worker("super_admin")
+    await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "deny"}, headers=auth_cookie(boss)
+    )
+
+    assert not [text for to, text, _ in telegram if to == chat and "підтвердив" in text]
+
+
+async def test_the_chat_a_chiefs_replace_drops_hears_it_first(
+    client, db, make_worker, auth_cookie, screen, telegram, fake_bot
+):
+    _, contact, _, chat = await _bound_person(client, db, make_worker)
+    boss = await make_worker("super_admin", full_name="Директор Заводу")
+    _, request_id, _ = await _asks(client, contact)
+
+    await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "replace"}, headers=auth_cookie(boss)
+    )
+
+    [told] = [text for to, text, _ in telegram if to == chat and "підтвердив" in text]
+    assert "Попередній телефон забуто." in told
+    assert "Цей Telegram відв'язано разом із ним." in told
+
+
+async def test_a_hidden_chief_is_not_named_to_the_person(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    contact, chat = _contact(), _chat()
+    await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=chat)
+    boss = await make_worker("super_admin", full_name="Прихований Директор", is_hidden=True)
+    await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=auth_cookie(boss)
+    )
+
+    [told] = [text for to, text, _ in telegram if to == chat and "підтвердив" in text]
+    assert told.startswith("Керівник підтвердив ваш новий телефон")
+    assert "Прихований" not in told
+
+
+async def test_a_telegram_that_fails_does_not_fail_the_vouch(
+    client, db, make_worker, auth_cookie, screen, telegram, monkeypatch
+):
+    contact, chat = _contact(), _chat()
+    welder = await make_worker("worker", specialization="welder", phone=contact, tg_chat_id=chat)
+    boss = await make_worker("super_admin")
+    await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+
+    async def down(*args, **kwargs):
+        raise RuntimeError("Telegram is down")
+
+    monkeypatch.setattr(tg, "send_message", down)
+
+    done = await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=auth_cookie(boss)
+    )
+
+    assert done.status_code == 200, done.text
+    assert (await _rows(db, welder.id))[1].trusted_by == f"chief:{boss.id}"
+
+
+async def test_a_chief_with_another_browsers_cookie_still_vouches(
+    client, db, make_worker, auth_cookie, screen, telegram
+):
+    """The own-hand check is about one browser, not about a chief who owns a phone."""
+    contact = _contact()
+    welder = await make_worker("worker", specialization="welder", phone=contact)
+    boss = await make_worker("super_admin")
+    await _signed_in(client, contact)
+    _, request_id, _ = await _asks(client, contact)
+    his_own = {
+        "Cookie": f"{auth_cookie(boss)['Cookie']}; worker_device={worker_devices.new_token()}"
+    }
+
+    done = await client.post(
+        f"{PHONES}/requests/{request_id}", json={"answer": "add"}, headers=his_own
+    )
+
+    assert done.status_code == 200, done.text
+    assert (await _rows(db, welder.id))[1].trusted_by == f"chief:{boss.id}"
+
+
+async def test_a_session_that_cannot_be_found_is_on_probation(db):
+    with pytest.raises(worker_devices.HTTPException) as refused:
+        await worker_devices.refuse_on_probation(db, "no-such-session", "Слово маршруту")
+    assert refused.value.status_code == 403
+    assert refused.value.detail == "Слово маршруту"
+
+
+@pytest.mark.parametrize(
+    ("trusted_by", "minutes_old", "refuses"),
+    [
+        ("first", 119, True),
+        ("first", 120, False),
+        ("chief:7", 119, True),
+        ("chief:7", 120, False),
+        ("device", 1, False),
+        ("telegram", 1, False),
+    ],
+)
+def test_the_belt_reads_who_vouched_and_how_long_ago(trusted_by, minutes_old, refuses):
+    now = now_kyiv()
+    session = WorkerSession(created_at=now - timedelta(minutes=1))
+    phone = WorkerDevice(trusted_at=now - timedelta(minutes=minutes_old), trusted_by=trusted_by)
+
+    assert worker_devices.belt_refuses(session, phone, now) is refuses
+    lifts = worker_devices.belt_lifts_at(session, phone, now)
+    if refuses:
+        assert lifts == phone.trusted_at + worker_devices.BELT_WINDOW
+    else:
+        assert lifts is None
+
+
+async def test_a_phone_row_deleted_leaves_the_chat_and_forgets_the_phone(db, make_worker):
+    """ON DELETE SET NULL in the database, not a promise of the service."""
+    chat = _chat()
+    person = await make_worker("worker", tg_chat_id=chat)
+    phone = WorkerDevice(
+        worker_id=person.id,
+        token_hash=uuid.uuid4().hex,
+        label="Телефон",
+        trusted_at=now_kyiv(),
+        trusted_by="first",
+    )
+    db.add(phone)
+    await db.flush()
+    person.tg_bound_device_id = phone.id
+    await db.flush()
+
+    await db.execute(delete(WorkerDevice).where(WorkerDevice.id == phone.id))
+
+    await db.refresh(person)
+    assert person.tg_chat_id == chat
+    assert person.tg_bound_device_id is None
+
+
+async def test_a_person_whose_chat_remembers_a_phone_can_still_be_deleted(db, make_worker):
+    """The two tables point at each other now, and a cycle is what would refuse this."""
+    person = await make_worker("worker", tg_chat_id=_chat())
+    phone = WorkerDevice(
+        worker_id=person.id,
+        token_hash=uuid.uuid4().hex,
+        label="Телефон",
+        trusted_at=now_kyiv(),
+        trusted_by="first",
+    )
+    db.add(phone)
+    await db.flush()
+    person.tg_bound_device_id = phone.id
+    await db.flush()
+    person_id, phone_id = person.id, phone.id
+    db.expunge(phone)
+    db.expunge(person)
+
+    await db.execute(delete(Worker).where(Worker.id == person_id))
+
+    assert (
+        await db.execute(select(WorkerDevice).where(WorkerDevice.id == phone_id))
+    ).scalar_one_or_none() is None
+
+
+# Structural: the guards above hold only while every road goes through them.
+BACKEND = Path(__file__).resolve().parent.parent
+_FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def _functions_in(rel: str) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    tree = ast.parse((BACKEND / rel).read_text(encoding="utf-8"))
+    return {node.name: node for node in ast.walk(tree) if isinstance(node, _FUNCTION)}
+
+
+def _calls_to(function: ast.AST, name: str) -> list[ast.Call]:
+    found = []
+    for node in ast.walk(function):
+        if isinstance(node, ast.Call):
+            called = node.func
+            short = called.attr if isinstance(called, ast.Attribute) else getattr(called, "id", "")
+            if short == name:
+                found.append(node)
+    return found
+
+
+def _backend_sources() -> list[Path]:
+    return [
+        path
+        for path in BACKEND.rglob("*.py")
+        if not {"tests", "alembic", "__pycache__", ".venv", "venv"} & set(path.parts)
+    ]
+
+
+def test_both_chief_routes_go_through_the_own_hand_check():
+    """A third road to `answer_request(by="chief:…")` must fail here, not in a scan."""
+    roads = {
+        ("api/routers/devices.py", "answer_phone_request"): "load_for_chief",
+        ("api/routers/foreman.py", "foreman_answer_device_request"): "load_for_foreman",
+    }
+    for (rel, route), loader in roads.items():
+        [call] = _calls_to(_functions_in(rel)[route], loader)
+        assert len(call.args) == 4, f"{route} does not hand the loader the actor's cookie"
+        assert _calls_to(call.args[3], "cookie_of"), f"{route}: the fourth argument is the cookie"
+
+    service = _functions_in("services/worker_devices.py")
+    assert _calls_to(service["load_for_foreman"], "load_for_chief")
+    assert _calls_to(service["load_for_chief"], "_refuse_own_hand")
+
+    chief_answers = []
+    for path in _backend_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in (node for node in ast.walk(tree) if isinstance(node, _FUNCTION)):
+            for call in _calls_to(function, "answer_request"):
+                for keyword in call.keywords:
+                    if keyword.arg == "by" and isinstance(keyword.value, ast.JoinedStr):
+                        chief_answers.append(function.name)
+    assert sorted(chief_answers) == sorted(route for _, route in roads)
+
+
+def test_every_clear_of_a_chat_empties_the_phone_it_remembers():
+    """Only `_drop_chat_with` leaves the column filled, because only that clear has a
+    sentence for the cabinet. Any other clear left standing would say it wrongly."""
+    offenders = []
+    for path in _backend_sources():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for function in (node for node in ast.walk(tree) if isinstance(node, _FUNCTION)):
+            if function.name == "_drop_chat_with":
+                continue
+            assigned = {
+                target.attr
+                for node in ast.walk(function)
+                if isinstance(node, ast.Assign)
+                for target in node.targets
+                if isinstance(target, ast.Attribute)
+            }
+            clears = any(
+                isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Constant)
+                and node.value.value is None
+                and any(
+                    isinstance(target, ast.Attribute) and target.attr == "tg_chat_id"
+                    for target in node.targets
+                )
+                for node in ast.walk(function)
+            )
+            if clears and "tg_bound_device_id" not in assigned:
+                offenders.append(f"{path.name}:{function.name}")
+            for call in _calls_to(function, "values"):
+                words = {keyword.arg for keyword in call.keywords}
+                if "tg_chat_id" in words and "tg_bound_device_id" not in words:
+                    offenders.append(f"{path.name}:{function.name} .values()")
+    assert offenders == []

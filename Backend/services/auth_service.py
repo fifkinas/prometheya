@@ -421,6 +421,7 @@ async def set_first_password(
     # Bound under another credential, so no second factor for this one («СК-32»).
     previous_chat = worker.tg_chat_id
     worker.tg_chat_id = None
+    worker.tg_bound_device_id = None
 
     worker.password_hash = hash_secret(password)
     # Belt and braces: the branch above already refused a row holding either,
@@ -508,13 +509,17 @@ async def tell_the_keepers_of_a_password(
 
 
 class TelegramLink(NamedTuple):
-    """What a spent `lnk_` ticket says: whose it was, and where it was minted."""
+    """What a spent `lnk_` ticket says: whose it was, where it was minted, and on
+    which phone («СК-35»)."""
 
     worker_id: int
     from_cabinet: bool
+    device_id: int | None = None
 
 
-async def issue_telegram_ticket(worker: Worker, *, from_cabinet: bool = False) -> str:
+async def issue_telegram_ticket(
+    worker: Worker, *, from_cabinet: bool = False, device_id: int | None = None
+) -> str:
     """The payload of a `t.me/…?start=lnk_…` link. Single-use, unlike the above.
 
     Two mints, and the bot treats them differently («СК-32»). `/auth/identify`
@@ -524,9 +529,16 @@ async def issue_telegram_ticket(worker: Worker, *, from_cabinet: bool = False) -
     proved today (`from_cabinet=True`), and only that one binds a plain worker's
     chat on the spot. A ticket from before the split carries a bare id and reads
     as the first kind.
+
+    A cabinet ticket also carries the phone that minted it («СК-35»), and the chat
+    remembers that phone. The bot binds nothing from a cabinet ticket without one.
     """
     ticket = secrets.token_urlsafe(24)
-    value = f"{_CABINET_TICKET_MARK}{worker.id}" if from_cabinet else str(worker.id)
+    value = str(worker.id)
+    if from_cabinet:
+        value = f"{_CABINET_TICKET_MARK}{worker.id}"
+        if device_id is not None:
+            value = f"{value}:{device_id}"
     await redis_client.setex(f"{TG_LINK_PREFIX}{ticket}", TICKET_TTL_SECONDS, value)
     return ticket
 
@@ -544,8 +556,12 @@ async def resolve_telegram_ticket(ticket: str) -> TelegramLink | None:
     await redis_client.delete(key)
     raw = value.decode() if isinstance(value, bytes) else str(value)
     from_cabinet = raw.startswith(_CABINET_TICKET_MARK)
-    worker_id = raw.removeprefix(_CABINET_TICKET_MARK)
-    return TelegramLink(int(worker_id), from_cabinet) if worker_id.isdigit() else None
+    worker_id, _, device_id = raw.removeprefix(_CABINET_TICKET_MARK).partition(":")
+    if not worker_id.isdigit():
+        return None
+    return TelegramLink(
+        int(worker_id), from_cabinet, int(device_id) if device_id.isdigit() else None
+    )
 
 
 async def issue_first_password_code(worker_id: int) -> str:

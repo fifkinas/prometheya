@@ -102,6 +102,7 @@ async def handle_tg_error(e: httpx.HTTPStatusError, chat_id: str):
                 worker = res.scalar_one_or_none()
                 if worker:
                     worker.tg_chat_id = None
+                    worker.tg_bound_device_id = None
                     await db.commit()
             except Exception as db_e:
                 await db.rollback()
@@ -368,6 +369,41 @@ async def send_device_request(chat_id: str, where: str, request_id: str) -> bool
                 ]
             ]
         },
+        parse_mode=None,
+        context="TG ТЕЛЕФОН",
+    )
+
+
+async def send_phone_vouched(
+    chat_id: str, chief_name: str | None, where: str, *, replaced: bool, chat_gone: bool
+) -> bool:
+    """«СК-36»: a chief trusted a phone of this person; the person hears it.
+
+    Plain text and no button: the devices list is where a phone is forgotten. A
+    chief hidden from this person is «Керівник» with no name. `chat_gone`: the same
+    answer dropped this chat, and this is the last thing it hears.
+    """
+    head = f"Керівник {chief_name}" if chief_name else "Керівник"
+    lines = [f"{head} підтвердив ваш новий телефон: {where}."]
+    if replaced:
+        lines.append("Попередній телефон забуто.")
+    if chat_gone:
+        lines.append("Цей Telegram відв'язано разом із ним.")
+    lines.append(
+        "Якщо це не ви — відкрийте «Мій профіль» → «Пристрої» і натисніть "
+        "«Забути пристрій» або негайно повідомте директора."
+    )
+    return await send_message(chat_id, " ".join(lines), parse_mode=None, context="TG ТЕЛЕФОН")
+
+
+async def send_chat_unbound_with_phone(chat_id: str, where: str) -> bool:
+    """«СК-35»: the chat went with the phone that bound it, and somebody else ended
+    that phone. It may be the only alarm the real owner of the chat gets."""
+    return await send_message(
+        chat_id,
+        f"Цей Telegram відв'язано від вашого кабінету разом із телефоном: {where}. "
+        "Якщо це ви — підключіть знову: «Мій профіль» → «Підключити Telegram». "
+        "Якщо ні — негайно повідомте керівництво.",
         parse_mode=None,
         context="TG ТЕЛЕФОН",
     )

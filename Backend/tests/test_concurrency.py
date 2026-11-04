@@ -28,6 +28,7 @@ second leg fails, a transfer racing its own reverse.
 """
 
 import asyncio
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -39,9 +40,10 @@ from sqlalchemy.exc import IntegrityError
 
 from core.errors import InsufficientStockError
 from core.schemas import ForemanMoveCreate, MaterialTxCreate, TransferCreate
-from core.timeutils import today_kyiv
+from core.timeutils import now_kyiv, today_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
+    AdminActionLog,
     Attendance,
     Material,
     MaterialStock,
@@ -49,8 +51,9 @@ from database.models import (
     Shift,
     Warehouse,
     Worker,
+    WorkerDevice,
 )
-from services import foreman_warehouse, warehouse_ledger
+from services import foreman_warehouse, warehouse_ledger, worker_devices
 from services.admin_service import create_worker_manually
 from services.auth_service import get_next_worker_code_async
 from services.foreman_service import get_or_insert_shift
@@ -657,3 +660,91 @@ async def test_the_database_refuses_negative_stock_whoever_asks(scratch, committ
             await session.commit()
 
     assert await _stock(material.id) == Decimal("5")
+
+
+# --------------------------------------------------------------------------
+# «СК-35»: a chat bound from a phone while somebody forgets that phone
+# --------------------------------------------------------------------------
+@pytest_asyncio.fixture
+async def committed_phone(scratch, committed_foreman):
+    """A trusted phone of the committed person, and a clean journal afterwards."""
+    import uuid
+
+    async with AsyncSessionLocal() as session:
+        phone = WorkerDevice(
+            worker_id=committed_foreman.id,
+            token_hash=uuid.uuid4().hex,
+            label="Телефон",
+            trusted_at=now_kyiv() - timedelta(hours=2),
+            trusted_by="first",
+        )
+        session.add(phone)
+        worker = await session.get(Worker, committed_foreman.id)
+        worker.tg_chat_id = None
+        await session.commit()
+        await session.refresh(phone)
+    yield phone
+    async with AsyncSessionLocal() as cleaner:
+        await cleaner.execute(
+            delete(AdminActionLog).where(
+                AdminActionLog.description.like(f"{committed_foreman.full_name}:%")
+            )
+        )
+        await cleaner.commit()
+
+
+async def test_a_forget_that_goes_first_stops_the_bind(scratch, committed_foreman, committed_phone):
+    """The bot waits on the phone's row, then sees it revoked and binds nothing."""
+    forgetting, binding = scratch.session(), scratch.session()
+    phone = await forgetting.get(WorkerDevice, committed_phone.id)
+    phone.revoked_at = now_kyiv()
+    phone.revoked_reason = "Забуто"
+    await forgetting.flush()
+
+    racer = asyncio.create_task(
+        worker_devices.hold_live_phone(binding, committed_foreman.id, committed_phone.id)
+    )
+    await asyncio.sleep(BLOCKED)
+    assert not racer.done(), "the bind did not wait for the forget's row lock"
+
+    await forgetting.commit()
+
+    assert await racer is False
+    await binding.rollback()
+
+
+async def test_a_bind_that_goes_first_is_seen_by_the_forget(
+    scratch, committed_foreman, committed_phone
+):
+    """The forget waits on the phone's row, then reads the chat the bind just wrote.
+
+    Read before the lock, the chat would look empty, stay bound, and go on answering
+    for the account after the phone that bound it was forgotten: F4 again, by timing.
+    """
+    binding, forgetting = scratch.session(), scratch.session()
+    # Loaded before the bind, so it is the stale copy a real request would hold.
+    person = await forgetting.get(Worker, committed_foreman.id)
+    phone = await forgetting.get(WorkerDevice, committed_phone.id)
+    assert person.tg_chat_id is None
+
+    assert await worker_devices.hold_live_phone(binding, committed_foreman.id, committed_phone.id)
+    bound = await binding.get(Worker, committed_foreman.id)
+    bound.tg_chat_id = "1000099"
+    bound.tg_bound_device_id = committed_phone.id
+    await binding.flush()
+
+    racer = asyncio.create_task(
+        worker_devices.forget_device(
+            forgetting, phone, person, reason="Забуто", actor_name="Директор", acting_device_id=None
+        )
+    )
+    await asyncio.sleep(BLOCKED)
+    assert not racer.done(), "the forget did not wait for the bind's row lock"
+
+    await binding.commit()
+    await racer
+
+    async with AsyncSessionLocal() as session:
+        after = await session.get(Worker, committed_foreman.id)
+        assert after.tg_chat_id is None
+        assert after.tg_bound_device_id == committed_phone.id
