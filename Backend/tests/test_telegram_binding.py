@@ -38,8 +38,10 @@ from database.models import (
     WorkerJournalEntry,
     WorkerSession,
 )
-from services import auth_service, power_watch, telegram_service
+from services import auth_service, power_watch, telegram_binding, telegram_service
+from services.foreman_service import undo_promotion_password
 from services.presence import BY_DOOR, Presence
+from services.telegram_service import wait_for_detached_sends
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -782,6 +784,207 @@ async def test_this_is_not_me_from_another_chat_changes_nothing(
     row = await _reload(db, welder.id)
     assert row.password_hash is not None
     assert row.tg_chat_id is None
+
+
+async def _a_password_set_on_the_promotion_screen(
+    client, make_worker, auth_cookie, device_cookie, sent
+) -> tuple[int, Worker, Worker, str]:
+    """A promoted person with a password, and the «Це не я» their old chat holds."""
+    chat = _chat()
+    welder = await make_worker("worker", tg_chat_id=str(chat))
+    phone = await device_cookie(welder)
+    director = await _promote(client, auth_cookie, make_worker, welder)
+    await _set_on_the_promotion_screen(client, phone)
+    markup = next(m[2] for m in sent if m[0] == str(chat) and m[2] is not None)
+    return chat, welder, director, markup["inline_keyboard"][0][0]["callback_data"]
+
+
+async def test_a_keepers_clear_ends_every_outstanding_this_is_not_me(
+    client, db, fake_bot, make_worker, auth_cookie, device_cookie, monkeypatch
+):
+    # F1: a lost phone is cleared in the dossier, and the phone in somebody's
+    # hands still held a button that took the new password off and bound that
+    # very chat back, for a week.
+    sent = await _record_chat_messages(monkeypatch)
+    chat, welder, director, button = await _a_password_set_on_the_promotion_screen(
+        client, make_worker, auth_cookie, device_cookie, sent
+    )
+    cleared = await client.post(
+        f"/api/v1/admin/worker/{welder.id}/clear-telegram", headers=auth_cookie(director)
+    )
+    assert cleared.status_code == 200, cleared.text
+
+    await auth_bot.callback_undo_promotion_password(_press(chat, button))
+
+    row = await _reload(db, welder.id)
+    assert row.password_hash is not None, "the undo took the password off after the clear"
+    assert row.tg_chat_id is None, "the undo bound the cleared chat back"
+    assert fake_bot.answered[-1] == auth_bot._BINDING_STALE
+    assert auth_bot._BINDING_STALE.startswith("Запит застарів")
+
+
+async def test_the_undo_refuses_a_chat_that_no_longer_has_the_say(db, make_worker):
+    # Fail closed: no remembered chat (expired, forgotten or a Redis that lost
+    # it), or another chat than the one the button was sent to.
+    chat, other = str(_chat()), str(_chat())
+    person = await make_worker("senior", tg_chat_id=None, password_hash=hash_secret(NEW_PASSWORD))
+
+    assert await undo_promotion_password(db, person.id, chat) is False
+
+    await telegram_binding.remember_previous_chat(person.id, other)
+    assert await undo_promotion_password(db, person.id, chat) is False
+
+    row = await _reload(db, person.id)
+    assert row.password_hash is not None
+    assert row.tg_chat_id is None
+    await telegram_binding.forget_previous_chat(person.id)
+
+
+async def test_the_clear_forgets_the_chat_before_it_commits(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    # In the other order an undo pressed between the two read a cleared row
+    # whose chat still had the say, and bound it back under the keeper's hand.
+    director = await make_worker("super_admin")
+    foreman = await make_worker(
+        "sub_admin", tg_chat_id=str(_chat()), password_hash=hash_secret(NEW_PASSWORD)
+    )
+    order: list[str] = []
+    plain_forget = telegram_binding.forget_previous_chat
+    plain_commit = db.commit
+
+    async def forget(worker_id):
+        order.append("forget")
+        await plain_forget(worker_id)
+
+    async def commit():
+        order.append("commit")
+        await plain_commit()
+
+    monkeypatch.setattr(telegram_binding, "forget_previous_chat", forget)
+    monkeypatch.setattr(db, "commit", commit)
+
+    cleared = await client.post(
+        f"/api/v1/admin/worker/{foreman.id}/clear-telegram", headers=auth_cookie(director)
+    )
+
+    assert cleared.status_code == 200, cleared.text
+    assert order[-2:] == ["forget", "commit"]
+
+
+# ---------------------------------------------------------------------------
+# M2-21c: the bot's account lock closing on an account nobody can warn
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def keepers_can_be_found(db, monkeypatch):
+    """`management_chat_ids` opens a session of its own, as an alarm has to.
+
+    Here every session shares one connection, so the detached message waits for
+    the handler to close its own; two sessions' savepoints cannot interleave.
+    """
+
+    def factory() -> AsyncSession:
+        return AsyncSession(
+            bind=db.bind, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+
+    held: list = []
+    monkeypatch.setattr(telegram_service, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(auth_bot, "send_detached", held.append)
+    return held
+
+
+async def _three_strangers_guess(worker: Worker, held: list) -> None:
+    for _ in range(3):
+        await _type_password(_chat(), worker, "навмання")
+    for message in held:
+        telegram_service.send_detached(message)
+    await wait_for_detached_sends()
+
+
+async def test_the_lock_closing_on_an_account_with_no_chat_tells_the_keepers(
+    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
+):
+    # F6: `_warn_the_owner` had nobody to warn here, so the one account the hard
+    # lock protects could be locked again and again and no person ever heard.
+    sent = await _record_chat_messages(monkeypatch)
+    keeper_chat = str(_chat())
+    await make_worker("super_admin", tg_chat_id=keeper_chat)
+    foreman_chat = str(_chat())
+    await make_worker("sub_admin", tg_chat_id=foreman_chat)
+    unbound = await make_worker(
+        "hr",
+        tg_chat_id=None,
+        full_name="Кадровик Ольга",
+        password_hash=hash_secret(NEW_PASSWORD),
+    )
+
+    await _three_strangers_guess(unbound, keepers_can_be_found)
+
+    assert await redis_client.get(f"lockout:{unbound.id}") == "1"
+    assert [(chat, text_) for chat, text_, _ in sent] == [
+        (
+            keeper_chat,
+            "Хтось тричі ввів невірний пароль до акаунта Кадровик Ольга у боті; "
+            "Telegram не прив'язано, тож вхід у бот для нього закрито на 15 хв.",
+        )
+    ]
+    await redis_client.delete(f"lockout:{unbound.id}")
+
+
+async def test_a_name_in_the_keepers_message_is_escaped(
+    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
+):
+    sent = await _record_chat_messages(monkeypatch)
+    await make_worker("super_admin", tg_chat_id=str(_chat()))
+    unbound = await make_worker(
+        "hr",
+        tg_chat_id=None,
+        full_name="Ольга <b>",
+        password_hash=hash_secret(NEW_PASSWORD),
+    )
+
+    await _three_strangers_guess(unbound, keepers_can_be_found)
+
+    assert "Ольга &lt;b&gt;" in sent[0][1]
+    await redis_client.delete(f"lockout:{unbound.id}")
+
+
+async def test_the_lock_closing_on_a_bound_account_warns_the_person_as_before(
+    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
+):
+    sent = await _record_chat_messages(monkeypatch)
+    await make_worker("super_admin", tg_chat_id=str(_chat()))
+    owner_chat = _chat()
+    bound = await make_worker(
+        "hr", tg_chat_id=str(owner_chat), password_hash=hash_secret(NEW_PASSWORD)
+    )
+
+    await _three_strangers_guess(bound, keepers_can_be_found)
+
+    assert "Хтось тричі ввів невірний пароль до вашого" in fake_bot.texts_for(owner_chat)
+    assert sent == [], "the keepers hear only about an account nobody else can be told of"
+    await redis_client.delete(f"lockout:{bound.id}")
+
+
+async def test_a_broken_keeper_message_does_not_change_the_strangers_answer(
+    db, fake_bot, make_worker, monkeypatch, keepers_can_be_found
+):
+    async def down(*args, **kwargs):
+        raise RuntimeError("Telegram is down")
+
+    monkeypatch.setattr(telegram_service, "send_message", down)
+    await make_worker("super_admin", tg_chat_id=str(_chat()))
+    unbound = await make_worker("hr", tg_chat_id=None, password_hash=hash_secret(NEW_PASSWORD))
+    chat = _chat()
+
+    await _three_strangers_guess(unbound, keepers_can_be_found)
+    await _type_password(chat, unbound, "навмання")
+
+    assert "Невірний PIN-код" in fake_bot.texts_for(chat)
+    await redis_client.delete(f"lockout:{unbound.id}")
 
 
 async def test_a_message_telegram_refuses_saves_nothing(

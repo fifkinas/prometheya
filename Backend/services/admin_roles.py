@@ -478,6 +478,9 @@ async def change_worker_password(
             )
         )
         await db.commit()
+        await telegram_service.watch_the_day_of_wrong_passwords(
+            worker.id, worker.full_name, worker.tg_chat_id, source_address
+        )
         if worker.tg_chat_id:
             telegram_service.send_detached(
                 telegram_service.send_message(
@@ -802,8 +805,13 @@ async def clear_telegram_binding(
     promotion remembered goes too, or the new chat would still be waiting on it.
     Sessions stay: the devices list ends those, and a password account is held
     to the promotion screen by `get_current_user` from the next request on.
+
+    The row is locked and the chat forgotten before the commit («СК-37»): the other
+    way round a «Це не я» pressed in between read a cleared row whose chat still
+    had the say, and bound it back under the keeper's hand. A commit that fails
+    after this leaves a chat with less say than it had, the safe way to be wrong.
     """
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
@@ -835,8 +843,8 @@ async def clear_telegram_binding(
         action_type="rights",
         details=cleared,
     )
-    await db.commit()
     await telegram_binding.forget_previous_chat(worker.id)
+    await db.commit()
 
     if background_tasks is not None and old_chat:
         background_tasks.add_task(

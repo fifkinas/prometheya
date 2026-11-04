@@ -15,7 +15,8 @@ both processes:
 - an **undo**: the «Це не я» under the message that told that chat.
 
 A keeper's clear in the dossier forgets the previous chat, which is the repair
-for a lost phone.
+for a lost phone, and with it every «Це не я» that chat still holds: the undo asks
+`previous_chat` before it does anything («СК-37»).
 """
 
 import json

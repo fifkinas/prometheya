@@ -7,6 +7,11 @@ fifteen minutes, again and again (M2-21, F11). Now a budget belongs to one
 account **as seen from one address**, so whoever spends it locks only the door
 in front of themselves.
 
+An address here is what one person can actually hold (M2-21c, F7): an IPv6 /64,
+because one home router hands out 2^64 addresses and three guesses per address
+would be three guesses per second; a v4 address whole. `budget_address` is the
+one place that says so, and `_key` the one place that asks.
+
 The subject of a budget is an account id or, for a number that opens nothing,
 `number_subject`: three guesses at a number nobody holds have to end in the same
 «Забагато…» as three guesses at a director's, or the lockout itself is the
@@ -16,9 +21,17 @@ The bot's `fails:{id}` / `lockout:{id}` and the per-chat pair are a different
 budget and are not read here: a chat is not an address, and letting a stranger's
 chat close this door would be F11 by another road. `clear_door_counters` still
 lifts the account pair, because a new password behind any wall is no repair.
+
+The day's count (`fails:day:{id}`, M2-21c, F6) is the only thing here that sees
+one account across addresses, and it refuses nobody: an account-wide refusal is
+F11 again, the stranger's lockout at a higher price. It only says who should be
+told. Neither a right password nor `clear_door_counters` touches it, because an
+owner signing in every morning must not wipe somebody's patient guessing.
 """
 
 import hashlib
+import ipaddress
+from typing import NamedTuple
 
 from core.redis_client import redis_client
 
@@ -26,6 +39,8 @@ MAX_DOOR_FAILS = 3
 DOOR_LOCKOUT_SECONDS = 900
 MAX_DOOR_ATTEMPTS = 5
 DOOR_ATTEMPTS_WINDOW_SECONDS = 1800
+DAY_WARN_PAST = 20
+DAY_WINDOW_SECONDS = 24 * 3600
 
 # One sentence for a spent budget, whichever counter spent it and whatever the
 # number was, so the words cannot say which of them it was.
@@ -37,8 +52,28 @@ def number_subject(code: str) -> str:
     return "number:" + hashlib.sha256(code.encode("utf-8")).hexdigest()[:24]
 
 
+def budget_address(address: str) -> str:
+    """Where one budget ends: a v4 address whole, an IPv6 address by its /64.
+
+    A v4 address carried in IPv6 is that v4 address: all of ::ffff:0:0/96 sits in
+    one /64, so a dual-stack proxy would otherwise put the whole v4 internet on
+    one budget, and that is a lockout anybody could spend. Text that is no
+    address (`client_ip` can answer «unknown») keeps a budget of its own under
+    that same text, so being unreadable buys nothing.
+    """
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(parsed, ipaddress.IPv4Address):
+        return str(parsed)
+    if parsed.ipv4_mapped is not None:
+        return str(parsed.ipv4_mapped)
+    return str(ipaddress.IPv6Network((int(parsed), 64), strict=False))
+
+
 def _key(kind: str, subject: int | str, address: str) -> str:
-    return f"{kind}:{subject}:{address}"
+    return f"{kind}:{subject}:{budget_address(address)}"
 
 
 async def is_locked(subject: int | str, address: str) -> bool:
@@ -65,6 +100,39 @@ async def charge_failure(subject: int | str, address: str) -> tuple[int, bool]:
     await redis_client.setex(_key("lockout", subject, address), DOOR_LOCKOUT_SECONDS, "1")
     await redis_client.delete(key)
     return fails, True
+
+
+class DayOfMisses(NamedTuple):
+    """What the warning says: wrong passwords in the window, and from how many addresses."""
+
+    wrong_passwords: int
+    addresses: int
+
+
+async def count_wrong_password_today(worker_id: int, address: str) -> DayOfMisses | None:
+    """Count one wrong password across addresses; the tally only for the call that must warn.
+
+    Atomic twice over, because wrong passwords arrive side by side: the count and
+    its window go in one MULTI, so a crash cannot leave a counter with no expiry,
+    and `SET NX` decides who warns, so one tally comes back per window however
+    many of them cross the line together. The addresses are a HyperLogLog and not
+    a set: a stranger rotating /64s cannot grow it past 12 KB, and no address is
+    kept. Its count is an estimate, exact in practice at the sizes a person reads.
+    """
+    counter = f"fails:day:{worker_id}"
+    addresses = f"{counter}:addresses"
+    async with redis_client.pipeline(transaction=True) as pipe:
+        pipe.set(counter, 0, nx=True, ex=DAY_WINDOW_SECONDS)
+        pipe.incr(counter)
+        pipe.pfadd(addresses, budget_address(address))
+        pipe.expire(addresses, DAY_WINDOW_SECONDS, nx=True)
+        pipe.pfcount(addresses)
+        _, wrong_passwords, _, _, seen = await pipe.execute()
+    if wrong_passwords <= DAY_WARN_PAST:
+        return None
+    if not await redis_client.set(f"{counter}:told", "1", nx=True, ex=DAY_WINDOW_SECONDS):
+        return None
+    return DayOfMisses(wrong_passwords, seen)
 
 
 async def reset_after_success(subject: int | str, address: str) -> None:

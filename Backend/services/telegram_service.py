@@ -14,8 +14,9 @@ import httpx
 from dotenv import load_dotenv
 from sqlalchemy.future import select
 
-from core import e2e_two_factor, http
+from core import door_budget, e2e_two_factor, http
 from core.logger import logger
+from core.plural import plural
 from core.quarantine import is_quarantined
 from database.config import AsyncSessionLocal
 from database.models import Worker
@@ -25,6 +26,9 @@ load_dotenv()
 BOT_TOKEN = os.getenv("AUTH_BOT_TOKEN")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://192.168.0.109:3000")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
+
+# Never mutable, so `management_chat_ids` filters nobody out of it.
+LOGIN_ALARM = "login_alarm"
 
 
 def escape_html(value: object) -> str:
@@ -243,6 +247,64 @@ async def send_tg_alert(chat_id: str):
         "Якщо це були не ви — негайно змініть пароль і повідомте керівництво.",
         context="TG ALERT",
     )
+
+
+async def watch_the_day_of_wrong_passwords(
+    worker_id: int, full_name: str, owner_chat: str | None, source_address: str
+) -> None:
+    """Count one wrong password at the web door, and warn past the day's line (M2-21c).
+
+    Nothing here may touch the refusal it sits behind: it raises nothing, and the
+    message is detached. Plain values rather than the row, because the detached
+    half outlives the request's session.
+    """
+    try:
+        tally = await door_budget.count_wrong_password_today(worker_id, source_address)
+    except Exception:
+        logger.exception("[AUTH] the day's count of wrong passwords was not taken")
+        return
+    if tally is not None:
+        send_detached(_tell_of_a_day_of_wrong_passwords(full_name, owner_chat, tally))
+
+
+def _wrong_passwords_phrase(tally: door_budget.DayOfMisses, whose: str) -> str:
+    wrong = tally.wrong_passwords
+    seen = tally.addresses
+    return (
+        f"За добу {wrong} {plural(wrong, 'невірний пароль', 'невірні паролі', 'невірних паролів')} "
+        f"до {whose} з {seen} {plural(seen, 'адреси', 'адрес', 'адрес')}"
+    )
+
+
+async def _tell_of_a_day_of_wrong_passwords(
+    full_name: str, owner_chat: str | None, tally: door_budget.DayOfMisses
+) -> None:
+    """The owner's sentence says «вашого»; a keeper has to read whose it is instead."""
+    if owner_chat:
+        await send_message(
+            owner_chat,
+            f"{_wrong_passwords_phrase(tally, 'вашого акаунта')}; "
+            "вхід працює, змініть пароль, якщо він простий.",
+            context="TG ALERT",
+        )
+    named = _wrong_passwords_phrase(tally, f"акаунта {html.escape(full_name)}")
+    for chat in await management_chat_ids(LOGIN_ALARM) - {owner_chat}:
+        await send_message(
+            chat,
+            f"{named}; вхід працює, людині варто змінити пароль, якщо він простий.",
+            context="TG ALERT",
+        )
+
+
+async def tell_the_keepers_of_a_closed_bot_door(full_name: str) -> None:
+    """The bot's account lock closed on an account with no chat, so nobody else can hear it."""
+    for chat in await management_chat_ids(LOGIN_ALARM):
+        await send_message(
+            chat,
+            f"Хтось тричі ввів невірний пароль до акаунта {html.escape(full_name)} у боті; "
+            "Telegram не прив'язано, тож вхід у бот для нього закрито на 15 хв.",
+            context="TG ALERT",
+        )
 
 
 async def send_tg_confirmation(chat_id: str, confirm_token: str) -> bool:

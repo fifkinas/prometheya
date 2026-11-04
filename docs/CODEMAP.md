@@ -298,7 +298,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/notification_kinds.py` — pure: every notification kind, and which may be muted
 - `Backend/core/observability.py` — wiring error reporting for the backend
 - `Backend/core/output.py` — pure: two foremen's books consolidated into one figure — `consolidate_output`
-- `Backend/core/door_budget.py` — what a wrong password costs at the management door, per account and address — `is_locked`, `attempts_spent`, `charge_failure`, `clear_door_counters`
+- `Backend/core/door_budget.py` — what a wrong password costs at the management door, per account and address (an IPv6 address by its /64) — `budget_address`, `is_locked`, `attempts_spent`, `charge_failure`, `count_wrong_password_today`, `clear_door_counters`
 - `Backend/core/passwords.py` — pure: hashing and verifying a management password — `hash_secret`, `verify_secret`, `verify_and_upgrade_secret`
 - `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`; the «Права» tab's groups, what each right needs and the post conditions in words («Ч-2», «Ч-3») — `PERMISSION_GROUPS`, `PERMISSION_REQUIRES`, `PERMISSION_CONDITIONS`, `CARD_FLAGS`
 - `Backend/core/geo_signal.py` — «СК-25», pure: the position a phone reports with a table's code, read leniently and never a gate; the distance to the plant (env «PLANT_LAT» / «PLANT_LON») and the line the device list and the journal say («вхід не з заводу (≈ 3,2 км)», «геопозиція: відмовлено»); the `X-Geo` request header it rides on since «СК-33» — `Geo`, `parse`, `from_header`, `from_query`, `distance_to_plant`, `far_metres`, `distance_words`, `place_line`

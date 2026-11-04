@@ -115,8 +115,16 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         importance=IMPORTANT,
         offered_to=None,
         mutable=False,
-        sent_by="telegram_service.send_tg_alert, auth_bot._register_pin_failure",
-        audience_note="the owner of the account somebody is guessing at",
+        sent_by=(
+            "telegram_service.send_tg_alert, auth_bot._register_pin_failure, "
+            "telegram_service.watch_the_day_of_wrong_passwords, "
+            "telegram_service.tell_the_keepers_of_a_closed_bot_door"
+        ),
+        audience_note=(
+            "the owner of the account somebody is guessing at; MANAGE_SYSTEM holders, "
+            "hidden accounts included, past 20 wrong passwords a day or when the bot's "
+            "lock closes on an account with no chat"
+        ),
     ),
     NotificationKind(
         code="password_reset",

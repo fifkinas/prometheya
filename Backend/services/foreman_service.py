@@ -69,7 +69,7 @@ from services.employment_dates import on_the_staff
 from services.notification_prefs import filter_chat_ids, filter_workers
 from services.role_service import workers_with_permission
 from services.spec_order import sort_workers
-from services.telegram_binding import forget_previous_chat
+from services.telegram_binding import forget_previous_chat, previous_chat
 from services.telegram_service import (
     escape_html,
     notify_admins_about_shift,
@@ -564,6 +564,9 @@ async def process_auth_request(
             f"lockout_alert:{foreman.id}", "1", nx=True, ex=door_budget.DOOR_LOCKOUT_SECONDS
         ):
             send_detached(send_tg_alert(foreman.tg_chat_id))
+        await telegram_service.watch_the_day_of_wrong_passwords(
+            foreman.id, foreman.full_name, foreman.tg_chat_id, source_address
+        )
         raise HTTPException(status_code=404, detail=REFUSED_AT_THE_DOOR)
 
     await door_budget.reset_after_success(foreman.id, source_address)
@@ -723,10 +726,18 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
     the next scan of the tablet is the owner's. Every keeper hears of it.
 
     False when there is nothing to undo: the password is gone already, or a chat
-    is bound again, which means the person finished and this button is stale.
+    is bound again, which means the person finished and this button is stale. False
+    as well when this chat no longer has the say («СК-37», F1): a keeper's clear is
+    the repair for a lost phone, and the phone in somebody's hands kept a button
+    that took the new password off and bound that very chat back, for a week.
+    Nothing remembered reads as no say. The row is locked first, because the clear
+    locks it too and forgets the chat before it commits: whichever comes second
+    sees what the first one did.
     """
-    res = await db.execute(select(Worker).where(Worker.id == worker_id))
+    res = await db.execute(select(Worker).where(Worker.id == worker_id).with_for_update())
     worker = res.scalar_one_or_none()
+    if await previous_chat(worker_id) != chat:
+        return False
     if (
         worker is None
         or worker.tg_chat_id is not None

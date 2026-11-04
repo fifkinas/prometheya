@@ -35,7 +35,12 @@ from services.foreman_service import confirm_session, deny_session, undo_promoti
 from services.foreman_warehouse import CONFIRMED_STAMP
 from services.notification_prefs import filter_workers
 from services.role_service import workers_with_permission
-from services.telegram_service import escape_html, public_button_url
+from services.telegram_service import (
+    escape_html,
+    public_button_url,
+    send_detached,
+    tell_the_keepers_of_a_closed_bot_door,
+)
 
 # ==========================================
 # ⚙️ INITIALISATION AND CONFIGURATION
@@ -907,9 +912,16 @@ async def _warn_the_owner(worker, chat_id) -> None:
 
     The guessing happens in a stranger's chat, so this is the only warning its
     owner would ever get, and it has to explain the lockout they are about to
-    meet.
+    meet. An account with no chat has nobody to warn, so the keepers hear of it
+    (M2-21c): detached, because the stranger's reply must not wait on their
+    messages and must read the same whichever number was typed.
     """
-    if worker is None or not worker.tg_chat_id or worker.tg_chat_id == str(chat_id):
+    if worker is None:
+        return
+    if not worker.tg_chat_id:
+        send_detached(tell_the_keepers_of_a_closed_bot_door(worker.full_name))
+        return
+    if worker.tg_chat_id == str(chat_id):
         return
     try:
         await bot.send_message(
