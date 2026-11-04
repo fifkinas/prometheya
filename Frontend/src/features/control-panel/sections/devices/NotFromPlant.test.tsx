@@ -224,6 +224,14 @@ describe('NotFromPlant', () => {
         await waitFor(() => expect(button).toHaveAttribute('aria-busy', 'true'));
     });
 
+    it('promises a distance only once a read says the plant has a point', async () => {
+        vi.spyOn(devicesApi, 'getLoginsNotFromPlant').mockResolvedValue(page());
+        renderCard();
+
+        expect(screen.queryByText(/був далеко від заводу/)).not.toBeInTheDocument();
+        expect(await screen.findByText(/був далеко від заводу/)).toBeInTheDocument();
+    });
+
     it('with no plant point its subtitle promises nothing about distance', async () => {
         vi.spyOn(devicesApi, 'getLoginsNotFromPlant').mockResolvedValue(
             page({ plant_known: false }),

@@ -490,10 +490,14 @@ describe('DevicesTab', () => {
         vi.mocked(devicesApi.getDevices).mockRejectedValue(new Error("Немає зв'язку із сервером."));
         await queryClient.refetchQueries({ queryKey: staffKeys.devices() });
 
-        expect(await screen.findByRole('alert')).toHaveTextContent(
-            'Список пристроїв не оновився, показано останній',
-        );
+        const alert = await screen.findByRole('alert');
+        expect(alert).toHaveTextContent('Список пристроїв не оновився, показано останній');
         expect(screen.getByText('Збирання 1')).toBeInTheDocument();
+        // In the first card: the rows it speaks for can run far below the first screen.
+        expect(
+            alert.compareDocumentPosition(screen.getByText('Телефони людей')) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
     });
 });
 

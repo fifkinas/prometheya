@@ -191,6 +191,19 @@ export default function DevicesTab() {
                         )
                     }
                 />
+                {/* Here and not above the rows: they can run thousands of pixels below the
+                    first screen. A poll that fails keeps them, and this says so. */}
+                {page.isError && (
+                    <LoadFailed
+                        text={
+                            data
+                                ? `Список пристроїв не оновився, показано останній: ${stationErrorText(page.error)}`
+                                : `Список пристроїв не завантажився: ${stationErrorText(page.error)}`
+                        }
+                        onRetry={() => void page.refetch()}
+                        busy={page.isFetching}
+                    />
+                )}
                 {adding && (
                     <AddPcForm
                         onCancel={() => setAdding(false)}
@@ -213,16 +226,8 @@ export default function DevicesTab() {
 
             <NotFromPlant />
 
-            {/* A poll that fails keeps the PCs it could not replace, and says so. */}
             {data ? (
                 <>
-                    {page.isError && (
-                        <LoadFailed
-                            text={`Список пристроїв не оновився, показано останній: ${stationErrorText(page.error)}`}
-                            onRetry={() => void page.refetch()}
-                            busy={page.isFetching}
-                        />
-                    )}
                     <ServerGroup server={data.server} />
 
                     {data.pcs.length === 0 ? (
@@ -274,14 +279,9 @@ export default function DevicesTab() {
                         </Card>
                     )}
                 </>
-            ) : page.isError ? (
-                <LoadFailed
-                    text={`Список пристроїв не завантажився: ${stationErrorText(page.error)}`}
-                    onRetry={() => void page.refetch()}
-                />
-            ) : (
+            ) : page.isPending ? (
                 <Skeleton lines={3} className="h-[120px]" />
-            )}
+            ) : null}
 
             <AttachPrinterDialog
                 device={attaching?.device ?? null}

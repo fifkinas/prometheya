@@ -22,7 +22,7 @@ const OPEN_UP_TO = 20;
 
 const SUBTITLE =
     'Входи з коду за 14 днів, де телефон був далеко від заводу, відмовив у геопозиції або не надіслав її. Вхід це не зупиняє, список лише показує.';
-/** With no plant point nothing here can be «far», so the card does not promise it. */
+/** Until a read says the plant has a point nothing here can be «far», so the card does not promise it. */
 const SUBTITLE_NO_POINT =
     'Входи з коду за 14 днів, де телефон відмовив у геопозиції або не надіслав її. Вхід це не зупиняє, список лише показує.';
 
@@ -50,7 +50,7 @@ export default function NotFromPlant() {
         <Card padding="md" className="min-w-0">
             <CardHeader
                 title="Не з заводу"
-                subtitle={query.data?.plant_known === false ? SUBTITLE_NO_POINT : SUBTITLE}
+                subtitle={query.data?.plant_known ? SUBTITLE : SUBTITLE_NO_POINT}
             />
             {query.data ? (
                 <div className="flex flex-col gap-3">
@@ -201,7 +201,7 @@ export function NotFromPlantList({ page }: { page: NotFromPlantPage }) {
                                             >
                                                 {login.place}
                                             </td>
-                                            <td className="py-1.5 pr-4 text-ink-muted [overflow-wrap:anywhere]">
+                                            <td className="py-1.5 pr-4 text-ink-muted">
                                                 {login.device}
                                             </td>
                                             <td className="py-1.5 text-ink [overflow-wrap:anywhere]">
