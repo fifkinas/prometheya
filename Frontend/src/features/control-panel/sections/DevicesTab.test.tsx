@@ -38,6 +38,7 @@ vi.mock('@/api/devices.api', async (importOriginal) => {
         devicesApi: {
             getDevices: vi.fn(),
             getPhones: vi.fn(),
+            getLoginsNotFromPlant: vi.fn(),
             addPc: vi.fn(),
             renamePc: vi.fn(),
             forgetPc: vi.fn(),
@@ -128,6 +129,12 @@ beforeEach(() => {
         status: 'success',
         requests: [],
         phones: [],
+    });
+    vi.mocked(devicesApi.getLoginsNotFromPlant).mockResolvedValue({
+        days: 14,
+        plant_known: true,
+        truncated: false,
+        logins: [],
     });
     vi.mocked(productionApi.getWorkplaces).mockResolvedValue([assemblyTable()]);
     vi.mocked(devicesApi.renameDevice).mockResolvedValue({ status: 'success' });
@@ -449,6 +456,14 @@ describe('DevicesTab', () => {
         expect(
             screen.getByText('sudo -u printagent prometheya-agent enroll AB3K-7XQ2'),
         ).toBeInTheDocument();
+    });
+
+    it('a failed read of the page leaves «Не з заводу», which has its own', async () => {
+        vi.mocked(devicesApi.getDevices).mockRejectedValue(new Error("Немає зв'язку із сервером."));
+        renderTab();
+
+        await screen.findByRole('alert');
+        expect(await screen.findByText('За 14 днів таких входів не було.')).toBeInTheDocument();
     });
 
     it('an error loading the page is a sentence, not an empty list', async () => {

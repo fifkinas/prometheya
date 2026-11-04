@@ -16,7 +16,7 @@ from core import geo_signal
 from core.permissions import Permission
 from core.role_registry import refresh_roles
 from core.timeutils import now_kyiv
-from database.models import Role, RolePermission, WorkerDevice, WorkerSession
+from database.models import Role, RolePermission, WorkerDevice, WorkerSession, Workplace
 from main import app
 from services import worker_devices
 
@@ -301,6 +301,28 @@ async def _keeper(db: AsyncSession, make_worker, *, rank: int):
     await db.commit()
     await refresh_roles(db)
     return await make_worker(code)
+
+
+async def test_an_archived_person_is_marked_and_a_table_reads_as_its_label(
+    client, db, make_worker, auth_cookie, plant
+):
+    boss = await make_worker("super_admin")
+    gone = await make_worker("worker", specialization="welder")
+    kept = await make_worker("worker", specialization="welder")
+    code = f"w_{uuid.uuid4().hex[:10]}"
+    db.add(Workplace(code=code, station_kind="welding", label_uk="Зварка 2"))
+    await _session(db, gone, state="denied", table=code)
+    await _session(db, kept, state="denied", table="no_such_table")
+    gone.archived_at = now_kyiv()
+    await db.commit()
+
+    [row] = await _rows_of(client, auth_cookie, boss, gone)
+    assert row["archived"] is True
+    assert row["table"] == "Зварка 2"
+    [row] = await _rows_of(client, auth_cookie, boss, kept)
+    assert row["archived"] is False
+    # A table since removed still says which one it was.
+    assert row["table"] == "no_such_table"
 
 
 async def test_the_route_needs_the_right(client, make_worker, auth_cookie):

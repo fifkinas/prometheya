@@ -67,7 +67,7 @@ from core.security import DEVICE_COOKIE_MAX_AGE, DEVICE_COOKIE_PARAMS, floor_pro
 from core.sessions import device_label_from, revoke_for_device
 from core.stealth import is_masked_for, sees_hidden
 from core.timeutils import now_kyiv
-from database.models import AdminActionLog, Worker, WorkerDevice, WorkerSession
+from database.models import AdminActionLog, Worker, WorkerDevice, WorkerSession, Workplace
 from services import foreman_service, telegram_service, worker_journal
 from services.admin_authority import assert_can_manage, can_manage
 from services.notification_prefs import filter_chats
@@ -892,6 +892,7 @@ async def logins_not_from_plant(db: AsyncSession, actor: Worker) -> dict[str, ob
     or a badge is at its table by definition: neither is on this list. A point
     with no plant point set cannot be called far, so the screen says so.
     The coordinates stay here: the chief reads a distance, not somebody's address.
+    A person archived since stays on the list, marked: the login happened either way.
     """
     window_start = now_kyiv() - timedelta(days=NOT_FROM_PLANT_DAYS)
     first_on_phone = func.min(WorkerSession.id).over(partition_by=WorkerSession.device_id)
@@ -913,6 +914,9 @@ async def logins_not_from_plant(db: AsyncSession, actor: Worker) -> dict[str, ob
     ).all()
 
     plant_known = plant_point() is not None
+    table_labels = dict(
+        (await db.execute(select(Workplace.code, Workplace.label_uk))).tuples().all()
+    )
     logins: list[dict[str, object]] = []
     truncated = len(rows) == NOT_FROM_PLANT_READ
     for session, worker, trusted_at, trusted_by, first_id in rows:
@@ -935,6 +939,7 @@ async def logins_not_from_plant(db: AsyncSession, actor: Worker) -> dict[str, ob
                 "session_id": session.id,
                 "worker_id": worker.id,
                 "worker_name": worker.full_name,
+                "archived": worker.archived_at is not None,
                 "at": session.proved_at.isoformat(),
                 "far_m": far,
                 "place": place,
@@ -947,7 +952,11 @@ async def logins_not_from_plant(db: AsyncSession, actor: Worker) -> dict[str, ob
                     first_id == session.id,
                     window_start,
                 ),
-                "table": session.proved_station_code,
+                "table": (
+                    table_labels.get(session.proved_station_code, session.proved_station_code)
+                    if session.proved_station_code
+                    else None
+                ),
             }
         )
     return {

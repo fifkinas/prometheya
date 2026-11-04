@@ -16,6 +16,7 @@ import {
     useToast,
 } from '@/components/ui';
 import NewPhoneRequests from '@/features/auth/NewPhoneRequests';
+import { stationErrorText } from '@/features/stations/stationErrors';
 import { whenLabel } from '@/features/profile/whenLabel';
 import { compareWorkers } from '@/lib/roles';
 
@@ -99,7 +100,7 @@ export default function PhonesCard() {
             ) : page.isError ? (
                 <div className="flex flex-col items-start gap-2">
                     <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                        Список телефонів не завантажився: {page.error.message}
+                        Список телефонів не завантажився: {stationErrorText(page.error)}
                     </p>
                     <Button variant="outline" size="sm" onClick={() => void page.refetch()}>
                         Завантажити ще раз

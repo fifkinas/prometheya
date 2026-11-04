@@ -387,6 +387,7 @@ export const NotFromPlantPageSchema = z.object({
             session_id: z.number().int(),
             worker_id: z.number().int(),
             worker_name: z.string(),
+            archived: z.boolean(),
             at: z.string(),
             far_m: z.number().int().nullable(),
             place: z.string(),

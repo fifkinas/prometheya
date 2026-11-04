@@ -210,6 +210,8 @@ export default function DevicesTab() {
 
             <PhonesCard />
 
+            <NotFromPlant />
+
             {page.isPending ? (
                 <Skeleton lines={3} className="h-[120px]" />
             ) : page.isError ? (
@@ -246,8 +248,6 @@ export default function DevicesTab() {
                     <TabletGroup tablets={data.tablets} />
 
                     <TouchesTable />
-
-                    <NotFromPlant />
 
                     {data.cards_without_pc.length > 0 && (
                         <Card padding="md" className="min-w-0">
