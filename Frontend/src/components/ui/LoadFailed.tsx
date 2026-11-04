@@ -8,9 +8,9 @@ import { Button } from './Button';
  *
  * `quiet` is for a list a worker is still picking from: a status and no red,
  * because red at a table means a refused scan or print and this stops nothing.
- * The amber is the edge and the words are ink, since `text-warning` is 3.2:1 on
- * the light theme's white. The button is the 44 px one, since `sm` is 36 px on a
- * kiosk. `textClass` carries a station's scale.
+ * The amber is the edge and the words are ink, the weight of the rows it stands
+ * over. The button is the 44 px one, since `sm` is 36 px on a kiosk. `textClass`
+ * carries a station's scale.
  */
 export function LoadFailed({
     text,

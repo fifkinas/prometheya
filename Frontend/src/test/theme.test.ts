@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { compile } from 'tailwindcss';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -99,3 +100,62 @@ function valueOf(theme: 'dark' | 'light', token: string): string {
     const match = new RegExp(`${token}\\s*:\\s*([^;]+);`).exec(bodyOf(theme));
     return match?.[1] ? match[1].trim() : '';
 }
+
+type Rgb = [number, number, number];
+
+function rgbOf(hex: string): Rgb {
+    return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)) as Rgb;
+}
+
+/** WCAG 2 contrast. */
+function contrast(a: Rgb, b: Rgb): number {
+    const luminance = (rgb: Rgb) => {
+        const [r, g, bl] = rgb.map((channel) => {
+            const c = channel / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        }) as Rgb;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    };
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+    return (hi + 0.05) / (lo + 0.05);
+}
+
+/** What `bg-warning/15` paints over a ground. */
+function tinted(fill: Rgb, alpha: number, ground: Rgb): Rgb {
+    return ground.map((channel, i) => (fill[i] ?? 0) * alpha + channel * (1 - alpha)) as Rgb;
+}
+
+describe('the words of a warning', () => {
+    const GROUNDS = ['--p-canvas', '--p-surface', '--p-surface-raised', '--p-surface-hover'];
+    // Every tint `text-warning` is written on, and the washes a Badge can sit in.
+    // `bg-warning/30` is left out: the payments grid's square, which holds no words.
+    const ALPHAS = [0, 0.05, 0.08, 0.1, 0.15];
+
+    it.each(['dark', 'light'] as const)('clear 4.5:1 on every ground, %s theme', (theme) => {
+        const words = rgbOf(valueOf(theme, '--p-warning-text'));
+        const amber = rgbOf(valueOf(theme, '--p-warning'));
+
+        for (const token of GROUNDS) {
+            const ground = rgbOf(valueOf(theme, token));
+            for (const alpha of ALPHAS) {
+                const measured = contrast(words, tinted(amber, alpha, ground));
+                expect(measured, `${token} under ${alpha * 100} % amber`).toBeGreaterThanOrEqual(
+                    4.5,
+                );
+            }
+        }
+    });
+
+    it('take their own value in Tailwind, and the fills stay the amber', async () => {
+        // The whole fix rests on Tailwind reading --text-color-* first. An upgrade
+        // that stopped would fall back to --color-warning without a word.
+        const start = css.indexOf('@theme inline');
+        const themeBlock = css.slice(start, css.indexOf('}', start) + 1);
+        const compiler = await compile(`${themeBlock}\n@tailwind utilities;`);
+        const out = compiler.build(['text-warning', 'bg-warning', 'border-warning']);
+
+        expect(out).toMatch(/\.text-warning\s*\{\s*color:\s*var\(--p-warning-text\);/);
+        expect(out).toMatch(/\.bg-warning\s*\{\s*background-color:\s*var\(--p-warning\);/);
+        expect(out).toMatch(/\.border-warning\s*\{\s*border-color:\s*var\(--p-warning\);/);
+    });
+});

@@ -70,6 +70,11 @@
      14px text needs, on the foreman's presence filter. */
   --color-danger-solid: var(--p-danger-solid);
   --color-warning: var(--p-warning);
+  /* `text-warning` alone. Tailwind looks a text colour up under --text-color-*
+     before --color-*, so the class keeps its name at every call site and the
+     words take their own value, while bg-, border-, ring- and stroke-warning
+     stay the amber. theme.test.ts holds Tailwind to that lookup. */
+  --text-color-warning: var(--p-warning-text);
   --color-info: var(--p-info);
 
   /* «Я-3»: the hall drawn as a floor plan. The floor, the walls by material,
@@ -151,6 +156,8 @@
   --p-danger: #ef4444;
   --p-danger-solid: #dc2626;  /* white text: 4.83 */
   --p-warning: #f59e0b;
+  --p-warning-text: #f59e0b;  /* one amber for both roles here: 9.32 on canvas,
+                                 5.42 at worst, its 15 % tint on surface-hover */
   --p-info: #3b82f6;
 
   /* «Я-3», the hall as a floor plan. The floor is one step above the canvas
@@ -226,6 +233,11 @@
   --p-danger-solid: #b91c1c;  /* white text: 7.0 — darker still, because the
                                  surface behind it here is white */
   --p-warning: #d97706;
+  /* The accent-text reason again: this amber is an edge and a fill, and as
+     words it measures 2.95 on canvas and 3.19 on white. #92400e is 6.56 on
+     canvas, 7.09 on white, 6.23 on surface-hover, and on the amber's 15 % tint
+     5.63 over canvas, 6.04 over white, 5.37 over surface-hover. */
+  --p-warning-text: #92400e;
   --p-info: #2563eb;
 
   /* «Я-3» on white: the tints are deep, so 18 % is a pale wash and a
@@ -315,6 +327,9 @@
   --p-surface: #0a0a0c;
   --p-surface-raised: #121216;
   --p-line: #1f1f26;
+  /* The route sets no data-theme, so a browser that reports light would hand
+     this black the light theme's words, 2.96 on it. The dark amber is 9.78. */
+  --p-warning-text: #f59e0b;
 }
 
 /* =========================================
