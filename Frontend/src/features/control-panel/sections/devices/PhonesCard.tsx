@@ -11,6 +11,7 @@ import {
     CardHeader,
     Collapsible,
     Input,
+    LoadFailed,
     Skeleton,
     useConfirm,
     useToast,
@@ -19,8 +20,6 @@ import NewPhoneRequests from '@/features/auth/NewPhoneRequests';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { whenLabel } from '@/features/profile/whenLabel';
 import { compareWorkers } from '@/lib/roles';
-
-import LoadFailed from './LoadFailed';
 
 /**
  * «Телефони людей» on «Пристрої» («СК-30»): the new phones waiting for an answer,

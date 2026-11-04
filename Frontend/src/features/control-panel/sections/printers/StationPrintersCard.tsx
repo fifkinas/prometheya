@@ -4,7 +4,7 @@ import { Plus, Printer as PrinterIcon } from 'lucide-react';
 
 import { devicesApi, type StationDevice, type StationPcPrinters } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import AddPcForm from '../devices/AddPcForm';
@@ -137,6 +137,9 @@ function PcPrinters({
  *
  * `agent_mock` is a state of its own and a danger: a card whose PC is set to
  * MOCK prints nothing, and since «С-2» the run says so instead of pretending.
+ *
+ * A poll that fails keeps the PCs it could not replace, and says so: their
+ * «на зв'язку» is then as old as the last read, which is why it must be said.
  */
 export default function StationPrintersCard() {
     const toast = useToast();
@@ -153,6 +156,7 @@ export default function StationPrintersCard() {
         refetchInterval: 15_000,
     });
 
+    const retry = () => void page.refetch();
     const pcs = page.data?.pcs ?? [];
     const loose = page.data?.cards_without_pc ?? [];
     const shownElsewhere =
@@ -195,20 +199,22 @@ export default function StationPrintersCard() {
                 />
             )}
 
-            {page.isPending ? (
-                <Skeleton lines={2} className="h-[96px]" />
-            ) : page.isError ? (
-                <p role="alert" className="text-sm font-semibold text-danger">
-                    {stationErrorText(page.error)}
-                </p>
-            ) : pcs.length === 0 && loose.length === 0 ? (
-                <p className="m-0 text-sm text-ink-muted">
-                    Жоден ПК столу ще не зареєстровано, тож етикетки виробів друкує машина в
-                    серверній — та, якій призначено наклейку «Етикетка виробу». «Додати ПК» видасть
-                    код реєстрації для bootstrap.sh.
-                </p>
-            ) : (
+            {page.data ? (
                 <div className="flex flex-col gap-3">
+                    {page.isError && (
+                        <LoadFailed
+                            text={`Список ПК і принтерів не оновився, показано останній: ${stationErrorText(page.error)}`}
+                            onRetry={retry}
+                            busy={page.isFetching}
+                        />
+                    )}
+                    {pcs.length === 0 && loose.length === 0 && (
+                        <p className="m-0 text-sm text-ink-muted">
+                            Жоден ПК столу ще не зареєстровано, тож етикетки виробів друкує машина в
+                            серверній — та, якій призначено наклейку «Етикетка виробу». «Додати ПК»
+                            видасть код реєстрації для bootstrap.sh.
+                        </p>
+                    )}
                     {pcs.map((pc) => (
                         <PcPrinters
                             key={pc.agent_id}
@@ -240,6 +246,13 @@ export default function StationPrintersCard() {
                         </Card>
                     )}
                 </div>
+            ) : page.isError ? (
+                <LoadFailed
+                    text={`Список ПК і принтерів не завантажився: ${stationErrorText(page.error)}`}
+                    onRetry={retry}
+                />
+            ) : (
+                <Skeleton lines={2} className="h-[96px]" />
             )}
 
             <AttachPrinterDialog

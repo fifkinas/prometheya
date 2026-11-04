@@ -5,8 +5,10 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import StationPrintersCard from './StationPrintersCard';
+import { ApiError } from '@/api/client';
 import { devicesApi } from '@/api/devices.api';
 import { productionApi } from '@/api/production.api';
+import { staffKeys } from '@/api/queryKeys';
 import { staffApi } from '@/api/staff.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { assemblyTable, stationCard, stationDevice, stationPcPrinters } from '@/test/stationPcs';
@@ -53,7 +55,7 @@ function renderCard() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<StationPrintersCard />, { wrapper });
+    return { ...render(<StationPrintersCard />, { wrapper }), queryClient };
 }
 
 const page = (...pcs: ReturnType<typeof stationPcPrinters>[]) => ({
@@ -73,6 +75,30 @@ beforeEach(() => {
 });
 
 describe('StationPrintersCard', () => {
+    it('keeps the PCs a failed poll could not replace, and says so', async () => {
+        const { queryClient } = renderCard();
+        expect(await screen.findByText('ПК «Збирання 1»')).toBeInTheDocument();
+
+        vi.mocked(devicesApi.getStationPrinters).mockRejectedValue(new ApiError(502, null));
+        await queryClient.refetchQueries({ queryKey: staffKeys.stationPrinters() });
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список ПК і принтерів не оновився, показано останній',
+        );
+        expect(screen.getByText('ПК «Збирання 1»')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+    });
+
+    it('says a first read that failed, with the way to try again', async () => {
+        vi.mocked(devicesApi.getStationPrinters).mockRejectedValue(new ApiError(502, null));
+        renderCard();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список ПК і принтерів не завантажився',
+        );
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+    });
+
     it('groups the printers under the PC that prints them', async () => {
         renderCard();
 

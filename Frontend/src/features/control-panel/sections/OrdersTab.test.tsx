@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import OrdersTab from './OrdersTab';
+import { ApiError } from '@/api/client';
 import { ordersApi } from '@/api/orders.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
@@ -53,7 +54,7 @@ function renderTab(live = true) {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<OrdersTab live={live} />, { wrapper });
+    return { ...render(<OrdersTab live={live} />, { wrapper }), queryClient };
 }
 
 describe('OrdersTab', () => {
@@ -71,6 +72,35 @@ describe('OrdersTab', () => {
             await screen.findByText('Замовлень у роботі немає. «Нове замовлення» відкриває форму.'),
         ).toBeInTheDocument();
         expect(ordersApi.list).toHaveBeenCalledWith('placed');
+    });
+
+    it('keeps the rows a failed poll could not replace, and says so', async () => {
+        vi.mocked(ordersApi.list).mockResolvedValue([order()]);
+        const { queryClient } = renderTab();
+        expect(await screen.findByText('№ 12')).toBeInTheDocument();
+
+        vi.mocked(ordersApi.list).mockRejectedValue(new ApiError(502, null));
+        await queryClient.refetchQueries();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список замовлень не оновився, показано останній',
+        );
+        expect(screen.getByText('№ 12')).toBeInTheDocument();
+
+        vi.mocked(ordersApi.list).mockResolvedValue([order()]);
+        await userEvent.click(screen.getByRole('button', { name: 'Завантажити ще раз' }));
+        await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+        expect(screen.getByText('№ 12')).toBeInTheDocument();
+    });
+
+    it('says a first read that failed, with the way to try again', async () => {
+        vi.mocked(ordersApi.list).mockRejectedValue(new ApiError(502, null));
+        renderTab();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список замовлень не завантажився',
+        );
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
     });
 
     it('reads a whole order in one row, the gone-by due date marked', async () => {

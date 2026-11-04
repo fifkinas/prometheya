@@ -15,6 +15,7 @@ import {
     type PersonnelItem,
 } from '@/api/personnel.api';
 import { productionApi, type HallItem } from '@/api/production.api';
+import { personnelKeys } from '@/api/queryKeys';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import { useStaffQuery } from '@/features/staff/api/staffQueries';
 import { daysBeforeISO, todayKyivISO } from '@/lib/date';
@@ -143,7 +144,7 @@ function renderBoard(props: { embedded?: boolean; onOpenCard?: (workerId: number
             </QueryClientProvider>
         </MemoryRouter>
     );
-    return render(<PersonnelBoard {...props} />, { wrapper });
+    return { ...render(<PersonnelBoard {...props} />, { wrapper }), client };
 }
 
 beforeEach(() => {
@@ -299,6 +300,54 @@ describe('PersonnelBoard «Додати людину»', () => {
         const placed = within(picker).getByRole('button', { name: /Шевчук О\./ });
         expect(placed).toBeDisabled();
         expect(placed).toHaveTextContent('вже на дошці');
+    });
+
+    it('keeps the people a failed refetch of the roster could not replace, and says so', async () => {
+        signIn(6);
+        const refetch = vi.fn();
+        vi.mocked(useStaffQuery).mockReturnValue({
+            data: ROSTER,
+            isLoading: false,
+            isError: true,
+            isSuccess: false,
+            isFetching: false,
+            error: new ApiError(502, null),
+            refetch,
+        } as unknown as ReturnType<typeof useStaffQuery>);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([], 3));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Додати людину/ }));
+        const picker = screen.getByRole('region', { name: 'Додати людину' });
+
+        expect(within(picker).getByRole('alert')).toHaveTextContent(
+            'Список людей не оновився, показано останній',
+        );
+        expect(within(picker).getByRole('button', { name: /Бондар І\./ })).toBeEnabled();
+
+        fireEvent.click(within(picker).getByRole('button', { name: 'Завантажити ще раз' }));
+        expect(refetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('says a roster that could not be read at all, with the way to try again', async () => {
+        signIn(6);
+        vi.mocked(useStaffQuery).mockReturnValue({
+            data: undefined,
+            isLoading: false,
+            isError: true,
+            isSuccess: false,
+            isFetching: false,
+            error: new ApiError(502, null),
+            refetch: vi.fn(),
+        } as unknown as ReturnType<typeof useStaffQuery>);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([], 3));
+        renderBoard();
+
+        fireEvent.click(await screen.findByRole('button', { name: /Додати людину/ }));
+        const picker = screen.getByRole('region', { name: 'Додати людину' });
+
+        expect(within(picker).getByRole('alert')).toHaveTextContent('Список людей не завантажився');
+        expect(within(picker).getByRole('button', { name: 'Завантажити ще раз' })).toBeEnabled();
     });
 
     it('places a card with one tap and saves the board by itself, once, a moment later', async () => {
@@ -484,6 +533,39 @@ describe('PersonnelBoard and today’s marks', () => {
         renderBoard();
 
         expect(await screen.findByText(/Явку на сьогодні не прочитано/)).toBeInTheDocument();
+    });
+
+    it('keeps the marks on the cards through a failed poll, and says they are the last read', async () => {
+        signIn(5);
+        vi.mocked(directorApi.getLiveAttendance).mockResolvedValue([marked(1)]);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
+        const { client } = renderBoard();
+        expect(await screen.findByText('На зміні · 2г 15хв')).toBeInTheDocument();
+
+        vi.mocked(directorApi.getLiveAttendance).mockRejectedValue(
+            new ApiError(503, { detail: 'База даних недоступна.' }),
+        );
+        await client.refetchQueries({
+            queryKey: personnelKeys.attendance(todayKyivISO(), false),
+        });
+
+        expect(await screen.findByText(/Явку не оновлено, показано останню/)).toBeInTheDocument();
+        expect(screen.getByText('На зміні · 2г 15хв')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+    });
+
+    it('keeps the board itself through a failed poll', async () => {
+        signIn(5);
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
+        const { client, container } = renderBoard();
+        await waitFor(() =>
+            expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
+        );
+
+        vi.mocked(personnelApi.getBoard).mockRejectedValue(new ApiError(502, null));
+        await client.refetchQueries({ queryKey: personnelKeys.all });
+
+        expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull();
     });
 });
 

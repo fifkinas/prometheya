@@ -2,11 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 
 import { devicesApi, type NotFromPlantKind, type NotFromPlantPage } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Card, CardHeader, Collapsible, Skeleton } from '@/components/ui';
+import { Badge, Card, CardHeader, Collapsible, LoadFailed, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import { kyivDayClock } from '../production/kyivClock';
-import LoadFailed from './LoadFailed';
 
 type Login = NotFromPlantPage['logins'][number];
 

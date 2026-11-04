@@ -5,12 +5,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TableTab } from './TableTab';
 import { authApi, type MyProduction, type MyTable } from '@/api/authService';
+import { ApiError } from '@/api/client';
 import {
     productionApi,
     type CreateUnitsResult,
     type StationBattery,
     type TablePrinter,
 } from '@/api/production.api';
+import { authKeys, productionKeys } from '@/api/queryKeys';
+import { todayKyivISO } from '@/lib/date';
 
 /**
  * «Стіл»: the tab that puts a printer an arm's length from the person («М-5»).
@@ -168,7 +171,7 @@ function renderTab(value: MyTable = table(), onReleased = vi.fn()) {
             <TableTab table={value} onReleased={onReleased} />
         </QueryClientProvider>,
     );
-    return { ...view, onReleased };
+    return { ...view, onReleased, queryClient };
 }
 
 describe('TableTab', () => {
@@ -183,6 +186,34 @@ describe('TableTab', () => {
         vi.mocked(productionApi.reprintMyTableUnit).mockReset();
         vi.mocked(productionApi.release).mockResolvedValue(undefined as never);
         vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+    });
+
+    it('keeps the article list through a failed refetch, says so without red, and still prints', async () => {
+        const { queryClient } = renderTab();
+        const print = await screen.findByRole('button', { name: 'Друкувати 1 етикетки' });
+        expect(await screen.findByText('Батарея')).toBeInTheDocument();
+
+        vi.mocked(productionApi.getMyTableBatteries).mockRejectedValue(new ApiError(502, null));
+        await queryClient.refetchQueries({ queryKey: productionKeys.batteries() });
+
+        const line = await screen.findByText(/Список батарей не оновився, показано останній/);
+        expect(line).toHaveAttribute('role', 'status');
+        expect(line).not.toHaveClass('text-danger');
+        expect(screen.getByText('Батарея')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+
+        await userEvent.click(print);
+        await waitFor(() => expect(productionApi.createMyTableUnits).toHaveBeenCalledWith(5, 1));
+    });
+
+    it('says an article list that could not be read at all, with the way to try again', async () => {
+        vi.mocked(productionApi.getMyTableBatteries).mockRejectedValue(new ApiError(502, null));
+        renderTab();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Сервер тимчасово не відповідає',
+        );
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
     });
 
     it('prints the pack the plant is on, one label, without a pick', async () => {
@@ -343,6 +374,37 @@ describe('TableTab', () => {
         expect(screen.queryByText('№ 42')).toBeNull();
         expect(screen.queryByRole('button', { name: /Друкувати/ })).toBeNull();
         expect(productionApi.getMyTableBatteries).not.toHaveBeenCalled();
+    });
+
+    it('keeps a welder’s scans through a failed refetch, and says so without red', async () => {
+        const { queryClient } = renderTab(
+            table({
+                binding: {
+                    workplace: {
+                        id: 4,
+                        code: '2_1',
+                        station_kind: 'welding',
+                        label_uk: 'Зварювання 1',
+                        is_active: true,
+                        display_order: 20,
+                        allowed_posts: null,
+                    },
+                    allowed_posts_labels: [],
+                    bound_at: '2026-09-17T07:05:00+03:00',
+                    moved_from: null,
+                },
+                printer: null,
+            }),
+        );
+        expect(await screen.findByText('№ 41')).toBeInTheDocument();
+
+        vi.mocked(authApi.getMyProduction).mockRejectedValue(new ApiError(502, null));
+        await queryClient.refetchQueries({ queryKey: authKeys.myProduction(todayKyivISO()) });
+
+        const line = await screen.findByText(/Сканування не оновилися, показано останні/);
+        expect(line).toHaveAttribute('role', 'status');
+        expect(screen.getByText('№ 41')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
     });
 
     it('sends the run to the table tablet when the plant prints only for an order', async () => {

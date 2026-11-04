@@ -4,7 +4,7 @@ import { Download, Plus } from 'lucide-react';
 
 import { ordersApi, type Order, type OrderStatus, type StockAnswer } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
-import { Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
+import { Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import { formatFullDate, todayKyivISO } from '@/lib/date';
@@ -134,7 +134,8 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
  * Live: the plant's panels hold the dashboard socket and refetch on `orders`;
  * the partner signs in from outside the plant, where the socket is refused, so
  * the list also polls every 30 s and on focus — the bar moves one pack at a
- * time, and thirty seconds is invisible on it.
+ * time, and thirty seconds is invisible on it. A poll that fails keeps the rows
+ * it could not replace, and says so.
  */
 export default function OrdersTab({ live }: { live: boolean }) {
     const [view, setView] = useState<View>({ kind: 'list' });
@@ -193,6 +194,7 @@ export default function OrdersTab({ live }: { live: boolean }) {
     }
 
     const rows = list.data ?? [];
+    const retry = () => void list.refetch();
     return (
         <Card padding="lg" className="min-w-0">
             <CardHeader
@@ -233,32 +235,45 @@ export default function OrdersTab({ live }: { live: boolean }) {
                     </Button>
                 ))}
             </div>
-            {list.isPending ? (
-                <Skeleton lines={3} className="h-[120px]" />
-            ) : list.isError ? (
-                <p role="alert" className="text-sm font-semibold text-danger">
-                    {stationErrorText(list.error)}
-                </p>
-            ) : rows.length === 0 ? (
-                <p className="m-0 text-sm text-ink-muted">{ZERO[status]}</p>
-            ) : (
-                <>
-                    <ul className="m-0 list-none divide-y divide-line p-0">
-                        {rows.map((order) => (
-                            <OrderRow
-                                key={order.id}
-                                order={order}
-                                today={today}
-                                onOpen={() => setView({ kind: 'order', id: order.id })}
-                            />
-                        ))}
-                    </ul>
-                    {rows.length >= LIST_LIMIT && (
-                        <p className="mt-3 text-sm text-ink-muted">
-                            Показано {LIST_LIMIT} замовлень — старіші в цьому списку не вміщаються.
-                        </p>
+            {list.data ? (
+                <div className="flex flex-col gap-3">
+                    {list.isError && (
+                        <LoadFailed
+                            text={`Список замовлень не оновився, показано останній: ${stationErrorText(list.error)}`}
+                            onRetry={retry}
+                            busy={list.isFetching}
+                        />
                     )}
-                </>
+                    {rows.length === 0 ? (
+                        <p className="m-0 text-sm text-ink-muted">{ZERO[status]}</p>
+                    ) : (
+                        <div>
+                            <ul className="m-0 list-none divide-y divide-line p-0">
+                                {rows.map((order) => (
+                                    <OrderRow
+                                        key={order.id}
+                                        order={order}
+                                        today={today}
+                                        onOpen={() => setView({ kind: 'order', id: order.id })}
+                                    />
+                                ))}
+                            </ul>
+                            {rows.length >= LIST_LIMIT && (
+                                <p className="mt-3 text-sm text-ink-muted">
+                                    Показано {LIST_LIMIT} замовлень — старіші в цьому списку не
+                                    вміщаються.
+                                </p>
+                            )}
+                        </div>
+                    )}
+                </div>
+            ) : list.isError ? (
+                <LoadFailed
+                    text={`Список замовлень не завантажився: ${stationErrorText(list.error)}`}
+                    onRetry={retry}
+                />
+            ) : (
+                <Skeleton lines={3} className="h-[120px]" />
             )}
         </Card>
     );

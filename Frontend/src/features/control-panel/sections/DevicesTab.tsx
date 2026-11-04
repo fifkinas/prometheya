@@ -11,7 +11,7 @@ import {
     type TableRef,
 } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, LoadFailed, Skeleton, useToast } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
@@ -19,7 +19,6 @@ import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import AddPcForm from './devices/AddPcForm';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
-import LoadFailed from './devices/LoadFailed';
 import NotFromPlant from './devices/NotFromPlant';
 import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';

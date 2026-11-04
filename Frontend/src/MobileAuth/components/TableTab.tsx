@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authApi, type MyTable } from '@/api/authService';
 import { authKeys, productionKeys } from '@/api/queryKeys';
 import { productionApi, type CreateUnitsResult } from '@/api/production.api';
-import { Button, Card } from '@/components/ui';
+import { Button, Card, LoadFailed } from '@/components/ui';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import { printerLine } from '@/features/production/printerLine';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
@@ -259,16 +259,29 @@ export function TableTab({ table, onReleased, atStation = false }: TableTabProps
                                 <p className="text-sm text-ink-muted">
                                     Завантаження списку батарей…
                                 </p>
-                            ) : batteries.isError ? (
-                                <p role="alert" className="text-sm font-semibold text-danger">
-                                    {stationErrorText(batteries.error)}
-                                </p>
+                            ) : batteries.data ? (
+                                <>
+                                    {/* A phone that wakes on bad Wi-Fi refetches first: the
+                                        failure takes nothing from under the assembler. */}
+                                    {batteries.isError && (
+                                        <LoadFailed
+                                            quiet
+                                            text={`Список батарей не оновився, показано останній: ${stationErrorText(batteries.error)}`}
+                                            onRetry={() => void batteries.refetch()}
+                                            busy={batteries.isFetching}
+                                        />
+                                    )}
+                                    <BatteryPicker
+                                        batteries={batteries.data}
+                                        selectedId={selectedId}
+                                        onSelect={setPickedId}
+                                        heading="Батарея"
+                                    />
+                                </>
                             ) : (
-                                <BatteryPicker
-                                    batteries={batteries.data}
-                                    selectedId={selectedId}
-                                    onSelect={setPickedId}
-                                    heading="Батарея"
+                                <LoadFailed
+                                    text={stationErrorText(batteries.error)}
+                                    onRetry={() => void batteries.refetch()}
                                 />
                             )}
 
@@ -407,33 +420,46 @@ export function TableTab({ table, onReleased, atStation = false }: TableTabProps
                     <span className="overline">Ваші сканування за цим столом сьогодні</span>
                     {today.isPending ? (
                         <p className="text-sm text-ink-muted">Завантаження…</p>
-                    ) : today.isError ? (
-                        <p role="alert" className="text-sm font-semibold text-danger">
-                            {stationErrorText(today.error)}
-                        </p>
-                    ) : scansHere.length === 0 ? (
-                        <p className="text-sm text-ink-muted">
-                            Сьогодні за цим столом ви ще нічого не сканували.
-                        </p>
+                    ) : today.data ? (
+                        <>
+                            {today.isError && (
+                                <LoadFailed
+                                    quiet
+                                    text={`Сканування не оновилися, показано останні: ${stationErrorText(today.error)}`}
+                                    onRetry={() => void today.refetch()}
+                                    busy={today.isFetching}
+                                />
+                            )}
+                            {scansHere.length === 0 ? (
+                                <p className="text-sm text-ink-muted">
+                                    Сьогодні за цим столом ви ще нічого не сканували.
+                                </p>
+                            ) : (
+                                <ul className="flex flex-col divide-y divide-line">
+                                    {scansHere.slice(0, 3).map((event) => (
+                                        <li
+                                            key={`${event.serial}-${event.scanned_at}`}
+                                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3"
+                                        >
+                                            <span className="text-lg font-semibold tnum text-ink">
+                                                {serialForPeople(event.serial)}
+                                            </span>
+                                            <span className="text-sm text-ink-muted">
+                                                {`${STAGE_LABELS[event.stage] ?? event.stage} · ${formatKyivMoment(event.scanned_at)}`}
+                                            </span>
+                                            <span className="basis-full text-sm text-ink-muted">
+                                                {event.battery_name}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </>
                     ) : (
-                        <ul className="flex flex-col divide-y divide-line">
-                            {scansHere.slice(0, 3).map((event) => (
-                                <li
-                                    key={`${event.serial}-${event.scanned_at}`}
-                                    className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-3"
-                                >
-                                    <span className="text-lg font-semibold tnum text-ink">
-                                        {serialForPeople(event.serial)}
-                                    </span>
-                                    <span className="text-sm text-ink-muted">
-                                        {`${STAGE_LABELS[event.stage] ?? event.stage} · ${formatKyivMoment(event.scanned_at)}`}
-                                    </span>
-                                    <span className="basis-full text-sm text-ink-muted">
-                                        {event.battery_name}
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
+                        <LoadFailed
+                            text={stationErrorText(today.error)}
+                            onRetry={() => void today.refetch()}
+                        />
                     )}
                 </Card>
             )}

@@ -1,6 +1,6 @@
 import type { StaffMember } from '@/api/admin.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
-import { Avatar, Button, Input, Skeleton } from '@/components/ui';
+import { Avatar, Button, Input, LoadFailed, Skeleton } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
 import type { PickerGroup } from './personnelCodes';
 
@@ -13,6 +13,10 @@ interface PersonnelPickerProps {
     loading: boolean;
     /** The roster's own refusal or a lost connection, said as it is. */
     failure: string | null;
+    /** A list was read before: a failure then stands over it and does not replace it. */
+    hasList: boolean;
+    retrying: boolean;
+    onRetry: () => void;
     /** «И-6d»: how many of the offered people the day's plan puts at a table. */
     counts?: { placed: number; total: number; without: number };
     /** The table a planned person is at, in words. */
@@ -34,6 +38,9 @@ export default function PersonnelPicker({
     onDone,
     loading,
     failure,
+    hasList,
+    retrying,
+    onRetry,
     counts,
     seatLabel,
 }: PersonnelPickerProps) {
@@ -60,10 +67,15 @@ export default function PersonnelPicker({
                 onChange={(e) => onQuery(e.target.value)}
                 autoComplete="off"
             />
-            {failure ? (
-                <p role="alert" className="m-0 text-sm text-danger">
-                    {failure}
-                </p>
+            {failure && hasList && (
+                <LoadFailed
+                    text={`Список людей не оновився, показано останній: ${failure}`}
+                    onRetry={onRetry}
+                    busy={retrying}
+                />
+            )}
+            {failure && !hasList ? (
+                <LoadFailed text={`Список людей не завантажився: ${failure}`} onRetry={onRetry} />
             ) : loading ? (
                 <Skeleton lines={6} />
             ) : groups.length === 0 ? (

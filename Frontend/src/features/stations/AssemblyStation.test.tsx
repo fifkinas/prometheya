@@ -13,6 +13,7 @@ import {
     type StationView,
     type UnitState,
 } from '@/api/production.api';
+import { productionKeys } from '@/api/queryKeys';
 import AssemblyStation from './AssemblyStation';
 import { makeQueryClient, makeScanResult, makeStationView } from './stationFixtures';
 import { resetOutboxForTests } from './scanOutbox';
@@ -178,6 +179,68 @@ describe('AssemblyStation', () => {
         );
         vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(NO_ORDERS);
         window.localStorage.clear();
+    });
+
+    // ── A failed read takes nothing from under the assembler ────────────────
+
+    it('keeps the orders through a failed poll, says so without red, and the list still picks', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockResolvedValue(ordersWith(CARD, 10, 2));
+        const client = makeQueryClient();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        const row = await screen.findByRole('button', { name: /залишилось 8 з 10/ });
+
+        vi.spyOn(productionApi, 'getStationOrders').mockRejectedValue(new ApiError(502, null));
+        await client.refetchQueries({ queryKey: productionKeys.stationOrders('asm_1') });
+
+        const line = await screen.findByText(/Список замовлень не оновився, показано останній/);
+        expect(line).toHaveAttribute('role', 'status');
+        expect(line).not.toHaveClass('text-danger');
+        expect(screen.getByRole('button', { name: /залишилось 8 з 10/ })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+
+        await userEvent.click(row);
+        expect(await screen.findAllByRole('checkbox')).not.toHaveLength(0);
+    });
+
+    it('says orders that could not be read at all, with the way to try again', async () => {
+        vi.spyOn(productionApi, 'getStationOrders').mockRejectedValue(new ApiError(502, null));
+        const client = makeQueryClient();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        await userEvent.click(await screen.findByRole('button', { name: 'За замовленням' }));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Сервер тимчасово не відповідає',
+        );
+        expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
+    });
+
+    it('keeps the article list through a failed refetch, says so without red, and it still picks', async () => {
+        const client = makeQueryClient();
+        render(
+            <QueryClientProvider client={client}>
+                <AssemblyStation code="asm_1" view={assemblyView()} />
+            </QueryClientProvider>,
+        );
+        expect(await screen.findByRole('button', { name: CURRENT_OFFER })).toBeInTheDocument();
+        expect(await screen.findByText('Батарея')).toBeInTheDocument();
+
+        vi.spyOn(productionApi, 'getStationBatteries').mockRejectedValue(new ApiError(502, null));
+        await client.refetchQueries({ queryKey: productionKeys.batteries() });
+
+        const line = await screen.findByText(/Список батарей не оновився, показано останній/);
+        expect(line).toHaveAttribute('role', 'status');
+        expect(screen.getByText('Батарея')).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: CURRENT_OFFER }));
+        expect(await screen.findAllByRole('checkbox')).not.toHaveLength(0);
     });
 
     // ── «СК-19»: nothing is picked after a load ─────────────────────────────

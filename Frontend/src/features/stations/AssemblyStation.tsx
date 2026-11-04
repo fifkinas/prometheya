@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { productionApi, type CreateUnitsResult, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
+import { LoadFailed } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
@@ -402,26 +403,40 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                     Завантаження замовлень…
                                 </p>
                             ) : pickTab === 'orders' ? (
-                                orders.isError ? (
-                                    <p
-                                        role="alert"
-                                        className="text-st-body font-semibold text-danger"
-                                    >
-                                        {stationErrorText(orders.error)}
-                                    </p>
-                                ) : placed.length === 0 ? (
-                                    <p className="text-st-header text-ink-muted">
-                                        {mode === 'order'
-                                            ? 'Замовлень у роботі немає — зверніться до бригадира.'
-                                            : 'Замовлень у роботі немає. Виберіть виріб: «За виробом» унизу.'}
-                                    </p>
+                                orders.data ? (
+                                    <>
+                                        {/* A failed poll takes nothing from under the
+                                            assembler: the list stays good to pick from. */}
+                                        {orders.isError && (
+                                            <LoadFailed
+                                                quiet
+                                                textClass="text-st-body"
+                                                text={`Список замовлень не оновився, показано останній: ${stationErrorText(orders.error)}`}
+                                                onRetry={() => void orders.refetch()}
+                                                busy={orders.isFetching}
+                                            />
+                                        )}
+                                        {placed.length === 0 ? (
+                                            <p className="text-st-header text-ink-muted">
+                                                {mode === 'order'
+                                                    ? 'Замовлень у роботі немає — зверніться до бригадира.'
+                                                    : 'Замовлень у роботі немає. Виберіть виріб: «За виробом» унизу.'}
+                                            </p>
+                                        ) : (
+                                            <OrderPicker
+                                                orders={placed}
+                                                selectedKey={subject?.key ?? null}
+                                                onPick={(order, item) =>
+                                                    pickOrderItem(order.id, item.battery_id)
+                                                }
+                                            />
+                                        )}
+                                    </>
                                 ) : (
-                                    <OrderPicker
-                                        orders={placed}
-                                        selectedKey={subject?.key ?? null}
-                                        onPick={(order, item) =>
-                                            pickOrderItem(order.id, item.battery_id)
-                                        }
+                                    <LoadFailed
+                                        textClass="text-st-body"
+                                        text={stationErrorText(orders.error)}
+                                        onRetry={() => void orders.refetch()}
                                     />
                                 )
                             ) : (
@@ -462,23 +477,33 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                         <p className="text-st-body text-ink-muted">
                                             Завантаження списку батарей…
                                         </p>
-                                    ) : batteries.isError ? (
-                                        <p
-                                            role="alert"
-                                            className="text-st-body font-semibold text-danger"
-                                        >
-                                            {stationErrorText(batteries.error)}
-                                        </p>
+                                    ) : batteries.data ? (
+                                        <>
+                                            {batteries.isError && (
+                                                <LoadFailed
+                                                    quiet
+                                                    textClass="text-st-body"
+                                                    text={`Список батарей не оновився, показано останній: ${stationErrorText(batteries.error)}`}
+                                                    onRetry={() => void batteries.refetch()}
+                                                    busy={batteries.isFetching}
+                                                />
+                                            )}
+                                            <BatteryPicker
+                                                batteries={batteries.data}
+                                                selectedId={
+                                                    subject && !subject.order
+                                                        ? String(subject.batteryId)
+                                                        : ''
+                                                }
+                                                onSelect={pickBattery}
+                                                heading="Батарея"
+                                            />
+                                        </>
                                     ) : (
-                                        <BatteryPicker
-                                            batteries={batteries.data}
-                                            selectedId={
-                                                subject && !subject.order
-                                                    ? String(subject.batteryId)
-                                                    : ''
-                                            }
-                                            onSelect={pickBattery}
-                                            heading="Батарея"
+                                        <LoadFailed
+                                            textClass="text-st-body"
+                                            text={stationErrorText(batteries.error)}
+                                            onRetry={() => void batteries.refetch()}
                                         />
                                     )}
                                 </>

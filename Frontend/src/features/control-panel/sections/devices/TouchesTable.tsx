@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { devicesApi, type TableTouches } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Card, CardHeader, Skeleton } from '@/components/ui';
+import { Card, CardHeader, LoadFailed, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import { TOUCH_DAYS, dayLabel } from './words';
@@ -16,7 +16,8 @@ import { TOUCH_DAYS, dayLabel } from './words';
  *
  * The rows come from the server in the same day order for every table, so
  * the first table's days are the rows. Refetched every five minutes: a
- * fortnight's count does not move with the device pushes of a morning.
+ * fortnight's count does not move with the device pushes of a morning. A
+ * refetch that fails keeps the numbers it could not replace, and says so.
  */
 export default function TouchesTable() {
     const query = useQuery({
@@ -25,20 +26,32 @@ export default function TouchesTable() {
         refetchInterval: 300_000,
     });
 
+    const retry = () => void query.refetch();
+
     return (
         <Card padding="md" className="min-w-0">
             <CardHeader
                 title="Дотики за 14 днів"
                 subtitle="Скільки разів за день торкалися екрана стола (планшет, ПК) і скільки разів стіл відкривали з телефона. Звідси після пілоту видно, де потрібен монітор."
             />
-            {query.isPending ? (
-                <Skeleton lines={3} className="h-[96px]" />
+            {query.data ? (
+                <div className="flex flex-col gap-3">
+                    {query.isError && (
+                        <LoadFailed
+                            text={`Дотики не оновилися, показано останні: ${stationErrorText(query.error)}`}
+                            onRetry={retry}
+                            busy={query.isFetching}
+                        />
+                    )}
+                    <TouchesGrid tables={query.data} />
+                </div>
             ) : query.isError ? (
-                <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                    {stationErrorText(query.error)}
-                </p>
+                <LoadFailed
+                    text={`Дотики не завантажилися: ${stationErrorText(query.error)}`}
+                    onRetry={retry}
+                />
             ) : (
-                <TouchesGrid tables={query.data} />
+                <Skeleton lines={3} className="h-[96px]" />
             )}
         </Card>
     );

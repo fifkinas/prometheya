@@ -605,7 +605,9 @@ function BoardScreen({
         autosave.change(updated, base);
     };
     const lineOf = (item: PersonnelItem, member: StaffMember | undefined) => {
-        if (item.kind !== 'person' || !member || !marks.isSuccess) return undefined;
+        // `data` and not `isSuccess`: a failed poll keeps the marks it could not
+        // replace, and the tools say they are the last ones read.
+        if (item.kind !== 'person' || !member || !marks.data) return undefined;
         return attendanceLine(
             resolveAttendanceStatus(marksById.get(member.id)),
             member.is_management === true,
@@ -1105,6 +1107,9 @@ function BoardScreen({
             onDone={closePanel}
             loading={roster.isLoading}
             failure={roster.isError ? stationErrorText(roster.error) : null}
+            hasList={roster.data !== undefined}
+            retrying={roster.isFetching}
+            onRetry={() => void roster.refetch()}
             counts={rosterCounts(roster.data ?? [], over.items)}
             seatLabel={(seat) => `за столом «${cardLabel(seat)}»`}
         />
@@ -1421,9 +1426,22 @@ function BoardScreen({
                             Очистити план
                         </Button>
                         {marks.isError && (
-                            <span className="text-xs text-danger">
-                                Явку на сьогодні не прочитано: {stationErrorText(marks.error)}
-                            </span>
+                            <>
+                                <span className="text-xs text-danger">
+                                    {marks.data
+                                        ? 'Явку не оновлено, показано останню: '
+                                        : 'Явку на сьогодні не прочитано: '}
+                                    {stationErrorText(marks.error)}
+                                </span>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    isLoading={marks.isFetching}
+                                    onClick={() => void marks.refetch()}
+                                >
+                                    Завантажити ще раз
+                                </Button>
+                            </>
                         )}
                         {/* No top bar inside the panel: what the server holds is said
                             at the end of the tools instead. */}
