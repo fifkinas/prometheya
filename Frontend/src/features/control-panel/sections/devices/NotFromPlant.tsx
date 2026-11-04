@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 
 import { devicesApi, type NotFromPlantKind, type NotFromPlantPage } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, Collapsible, Skeleton } from '@/components/ui';
+import { Badge, Card, CardHeader, Collapsible, Skeleton } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import { kyivDayClock } from '../production/kyivClock';
+import LoadFailed from './LoadFailed';
 
 type Login = NotFromPlantPage['logins'][number];
 
@@ -18,6 +19,12 @@ const KIND_WORDS: Record<NotFromPlantKind, string> = {
 
 /** Past this many rows the list starts folded: 300 of them bury every card below. */
 const OPEN_UP_TO = 20;
+
+const SUBTITLE =
+    'Входи з коду за 14 днів, де телефон був далеко від заводу, відмовив у геопозиції або не надіслав її. Вхід це не зупиняє, список лише показує.';
+/** With no plant point nothing here can be «far», so the card does not promise it. */
+const SUBTITLE_NO_POINT =
+    'Входи з коду за 14 днів, де телефон відмовив у геопозиції або не надіслав її. Вхід це не зупиняє, список лише показує.';
 
 /**
  * «Не з заводу» («СК-33», cards «В-75», «В-78»): the logins of the last fortnight
@@ -43,7 +50,7 @@ export default function NotFromPlant() {
         <Card padding="md" className="min-w-0">
             <CardHeader
                 title="Не з заводу"
-                subtitle="Входи з коду за 14 днів, де телефон був далеко від заводу, відмовив у геопозиції або не надіслав її. Вхід це не зупиняє, список лише показує."
+                subtitle={query.data?.plant_known === false ? SUBTITLE_NO_POINT : SUBTITLE}
             />
             {query.data ? (
                 <div className="flex flex-col gap-3">
@@ -51,6 +58,7 @@ export default function NotFromPlant() {
                         <LoadFailed
                             text={`Список не оновився, показано останній: ${stationErrorText(query.error)}`}
                             onRetry={retry}
+                            busy={query.isFetching}
                         />
                     )}
                     <NotFromPlantList page={query.data} />
@@ -64,19 +72,6 @@ export default function NotFromPlant() {
                 <Skeleton lines={3} className="h-6" />
             )}
         </Card>
-    );
-}
-
-function LoadFailed({ text, onRetry }: { text: string; onRetry: () => void }) {
-    return (
-        <div className="flex flex-col items-start gap-2">
-            <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                {text}
-            </p>
-            <Button variant="outline" size="sm" onClick={onRetry}>
-                Завантажити ще раз
-            </Button>
-        </div>
     );
 }
 
@@ -94,7 +89,8 @@ function Person({ login }: { login: Login }) {
     if (!login.archived) return <>{login.worker_name}</>;
     return (
         <>
-            {login.worker_name} <span className="font-normal text-ink-muted">(в архіві)</span>
+            {login.worker_name}{' '}
+            <span className="whitespace-nowrap font-normal text-ink-muted">(в архіві)</span>
         </>
     );
 }
@@ -103,6 +99,10 @@ export function NotFromPlantList({ page }: { page: NotFromPlantPage }) {
     const { logins, plant_known: plantKnown, truncated } = page;
     const far = logins.filter((login) => login.far_m !== null).length;
     const denied = logins.filter((login) => login.place === 'відмовлено').length;
+    // A long list and a short one remember their folds apart: a fold stores its
+    // default on the first mount, so one key would let 5 rows seen once open 300 for good.
+    const long = logins.length > OPEN_UP_TO;
+    const foldKey = long ? 'devices_not_from_plant_long' : 'devices_not_from_plant';
 
     return (
         <div className="flex flex-col gap-3">
@@ -123,21 +123,23 @@ export function NotFromPlantList({ page }: { page: NotFromPlantPage }) {
                     <p className="m-0 text-sm text-ink-muted">
                         {plantKnown && `Далеко: ${far}. `}
                         Відмовлено: {denied}. Немає: {logins.length - far - denied}.
-                        {truncated && ` Показано лише найновіші ${logins.length}.`}
+                        {truncated &&
+                            ` Показано лише найновіші ${logins.length}, і числа рахують тільки їх.`}
                     </p>
                     <Collapsible
                         title="Входи"
-                        storageKey="devices_not_from_plant"
-                        defaultOpen={logins.length <= OPEN_UP_TO}
+                        key={foldKey}
+                        storageKey={foldKey}
+                        defaultOpen={!long}
                         badge={
                             <Badge tone="neutral" size="sm">
                                 {logins.length}
                             </Badge>
                         }
                     >
-                        {/* Five columns do not fit a phone, and scrolling them takes the
-                            name away from its row: below `sm` each login is its own block. */}
-                        <ul className="m-0 list-none divide-y divide-line p-0 text-sm sm:hidden">
+                        {/* Five columns do not fit below `lg`, and scrolling them takes the
+                            name away from its row: there each login is its own block. */}
+                        <ul className="m-0 list-none divide-y divide-line p-0 text-sm lg:hidden">
                             {logins.map((login) => (
                                 <li key={login.session_id} className="flex flex-col gap-0.5 py-2">
                                     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -152,12 +154,16 @@ export function NotFromPlantList({ page }: { page: NotFromPlantPage }) {
                                         Геопозиція:{' '}
                                         <span className={placeTone(login)}>{login.place}</span>
                                     </span>
-                                    <span className="text-ink">{whatItWas(login)}</span>
-                                    <span className="text-ink-muted">{login.device}</span>
+                                    <span className="text-ink [overflow-wrap:anywhere]">
+                                        {whatItWas(login)}
+                                    </span>
+                                    <span className="text-ink-muted [overflow-wrap:anywhere]">
+                                        {login.device}
+                                    </span>
                                 </li>
                             ))}
                         </ul>
-                        <div className="hidden overflow-x-auto sm:block">
+                        <div className="hidden overflow-x-auto lg:block">
                             <table className="w-full border-collapse text-sm">
                                 <thead>
                                     <tr className="border-b border-line text-left text-ink-muted">
@@ -195,10 +201,10 @@ export function NotFromPlantList({ page }: { page: NotFromPlantPage }) {
                                             >
                                                 {login.place}
                                             </td>
-                                            <td className="py-1.5 pr-4 text-ink-muted">
+                                            <td className="py-1.5 pr-4 text-ink-muted [overflow-wrap:anywhere]">
                                                 {login.device}
                                             </td>
-                                            <td className="whitespace-nowrap py-1.5 text-ink">
+                                            <td className="py-1.5 text-ink [overflow-wrap:anywhere]">
                                                 {whatItWas(login)}
                                             </td>
                                         </tr>

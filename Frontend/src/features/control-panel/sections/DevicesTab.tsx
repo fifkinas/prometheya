@@ -19,6 +19,7 @@ import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 import AddPcForm from './devices/AddPcForm';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
+import LoadFailed from './devices/LoadFailed';
 import NotFromPlant from './devices/NotFromPlant';
 import PageMove from './devices/PageMove';
 import PcGroup from './devices/PcGroup';
@@ -212,14 +213,16 @@ export default function DevicesTab() {
 
             <NotFromPlant />
 
-            {page.isPending ? (
-                <Skeleton lines={3} className="h-[120px]" />
-            ) : page.isError ? (
-                <p role="alert" className="text-sm font-semibold text-danger">
-                    {stationErrorText(page.error)}
-                </p>
-            ) : data ? (
+            {/* A poll that fails keeps the PCs it could not replace, and says so. */}
+            {data ? (
                 <>
+                    {page.isError && (
+                        <LoadFailed
+                            text={`Список пристроїв не оновився, показано останній: ${stationErrorText(page.error)}`}
+                            onRetry={() => void page.refetch()}
+                            busy={page.isFetching}
+                        />
+                    )}
                     <ServerGroup server={data.server} />
 
                     {data.pcs.length === 0 ? (
@@ -271,7 +274,14 @@ export default function DevicesTab() {
                         </Card>
                     )}
                 </>
-            ) : null}
+            ) : page.isError ? (
+                <LoadFailed
+                    text={`Список пристроїв не завантажився: ${stationErrorText(page.error)}`}
+                    onRetry={() => void page.refetch()}
+                />
+            ) : (
+                <Skeleton lines={3} className="h-[120px]" />
+            )}
 
             <AttachPrinterDialog
                 device={attaching?.device ?? null}

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DevicesTab from './DevicesTab';
 import { devicesApi, type DevicesPage, type StationTablet } from '@/api/devices.api';
 import { productionApi } from '@/api/production.api';
+import { staffKeys } from '@/api/queryKeys';
 import { staffApi } from '@/api/staff.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
@@ -74,7 +75,7 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(<DevicesTab />, { wrapper });
+    return { queryClient, ...render(<DevicesTab />, { wrapper }) };
 }
 
 const EMPTY_SERVER: DevicesPage['server'] = { printers: [], attached_unbound: [] };
@@ -466,11 +467,33 @@ describe('DevicesTab', () => {
         expect(await screen.findByText('За 14 днів таких входів не було.')).toBeInTheDocument();
     });
 
-    it('an error loading the page is a sentence, not an empty list', async () => {
-        vi.mocked(devicesApi.getDevices).mockRejectedValue(new Error("Немає зв'язку із сервером."));
+    it('an error loading the page names what failed and offers to try again', async () => {
+        vi.mocked(devicesApi.getDevices).mockRejectedValueOnce(
+            new Error("Немає зв'язку із сервером."),
+        );
         renderTab();
 
-        expect(await screen.findByRole('alert')).toHaveTextContent("Немає зв'язку із сервером.");
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            "Список пристроїв не завантажився: Немає зв'язку із сервером.",
+        );
+
+        await userEvent.click(screen.getByRole('button', { name: 'Завантажити ще раз' }));
+
+        expect(await screen.findByText('Збирання 1')).toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('a failed poll keeps the PCs it could not replace, and says so', async () => {
+        const { queryClient } = renderTab();
+        await screen.findByText('Збирання 1');
+
+        vi.mocked(devicesApi.getDevices).mockRejectedValue(new Error("Немає зв'язку із сервером."));
+        await queryClient.refetchQueries({ queryKey: staffKeys.devices() });
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список пристроїв не оновився, показано останній',
+        );
+        expect(screen.getByText('Збирання 1')).toBeInTheDocument();
     });
 });
 

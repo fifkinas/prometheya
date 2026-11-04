@@ -46,7 +46,7 @@ function renderCard(answer: Partial<PlantPhones>) {
         ...answer,
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(
+    render(
         <QueryClientProvider client={client}>
             <ToastProvider>
                 <ConfirmProvider>
@@ -55,6 +55,7 @@ function renderCard(answer: Partial<PlantPhones>) {
             </ToastProvider>
         </QueryClientProvider>,
     );
+    return client;
 }
 
 async function openFold() {
@@ -175,6 +176,20 @@ describe('PhonesCard', () => {
         await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
         expect(await screen.findByText('Пристрій не знайдено')).toBeInTheDocument();
         expect(screen.queryByText(/забуто, сеанси завершено/)).toBeNull();
+    });
+
+    it('a failed poll keeps the list it could not replace, and says so', async () => {
+        const client = renderCard({ phones: [phone()] });
+        await openFold();
+        expect(await screen.findByText(/Коваль Ірина/)).toBeInTheDocument();
+
+        vi.mocked(devicesApi.getPhones).mockRejectedValue(new ApiError(500, { detail: 'Збій' }));
+        await client.refetchQueries();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Список телефонів не оновився, показано останній',
+        );
+        expect(screen.getByText(/Коваль Ірина/)).toBeInTheDocument();
     });
 
     it('a failed read is said, with the way to try again', async () => {

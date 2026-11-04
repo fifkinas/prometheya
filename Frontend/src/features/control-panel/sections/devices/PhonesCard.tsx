@@ -20,6 +20,8 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { whenLabel } from '@/features/profile/whenLabel';
 import { compareWorkers } from '@/lib/roles';
 
+import LoadFailed from './LoadFailed';
+
 /**
  * «Телефони людей» on «Пристрої» («СК-30»): the new phones waiting for an answer,
  * and every live phone, each with «Забути пристрій». The route filters by the
@@ -28,6 +30,7 @@ import { compareWorkers } from '@/lib/roles';
  * The questions stand first and outside the fold, since a person is waiting at a
  * table for them. The list is a hundred rows the day after the first morning, so
  * it is folded, and it says how much of it a filter or the server's cap shows.
+ * A poll that fails keeps the list it could not replace, and says so.
  */
 
 /** `plant_phones` stops at this many rows, and a list must admit that. */
@@ -51,6 +54,8 @@ export default function PhonesCard() {
         queryFn: () => devicesApi.getPhones(),
         refetchInterval: REFRESH_MS,
     });
+
+    const retry = () => void page.refetch();
 
     const forget = useMutation({
         // Not paused while the browser says it is offline: a press fails now and
@@ -95,19 +100,15 @@ export default function PhonesCard() {
                 title="Телефони людей"
                 subtitle="З яких телефонів можна увійти як ця людина. Новий телефон не отримує сеансу, доки хтось не підтвердить його."
             />
-            {page.isPending ? (
-                <Skeleton lines={2} className="h-16 w-full" />
-            ) : page.isError ? (
-                <div className="flex flex-col items-start gap-2">
-                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                        Список телефонів не завантажився: {stationErrorText(page.error)}
-                    </p>
-                    <Button variant="outline" size="sm" onClick={() => void page.refetch()}>
-                        Завантажити ще раз
-                    </Button>
-                </div>
-            ) : (
+            {page.data ? (
                 <div className="flex flex-col gap-4">
+                    {page.isError && (
+                        <LoadFailed
+                            text={`Список телефонів не оновився, показано останній: ${stationErrorText(page.error)}`}
+                            onRetry={retry}
+                            busy={page.isFetching}
+                        />
+                    )}
                     <NewPhoneRequests
                         requests={page.data.requests}
                         answerFn={devicesApi.answerPhoneRequest}
@@ -181,6 +182,13 @@ export default function PhonesCard() {
                         </Collapsible>
                     )}
                 </div>
+            ) : page.isError ? (
+                <LoadFailed
+                    text={`Список телефонів не завантажився: ${stationErrorText(page.error)}`}
+                    onRetry={retry}
+                />
+            ) : (
+                <Skeleton lines={2} className="h-16 w-full" />
             )}
         </Card>
     );
