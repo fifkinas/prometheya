@@ -554,17 +554,25 @@ describe('PersonnelBoard and today’s marks', () => {
         expect(screen.getByRole('button', { name: 'Завантажити ще раз' })).toBeInTheDocument();
     });
 
-    it('keeps the board itself through a failed poll', async () => {
+    it('keeps the board itself through a failed poll, and says it is the last read', async () => {
         signIn(5);
         vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
         const { client, container } = renderBoard();
         await waitFor(() =>
             expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull(),
         );
+        expect(screen.queryByText(/План не оновився/)).toBeNull();
 
         vi.mocked(personnelApi.getBoard).mockRejectedValue(new ApiError(502, null));
         await client.refetchQueries({ queryKey: personnelKeys.all });
 
+        expect(await screen.findByText(/План не оновився, показано останній/)).toBeInTheDocument();
+        expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull();
+
+        vi.mocked(personnelApi.getBoard).mockResolvedValue(board([card(1)], 3));
+        fireEvent.click(screen.getByRole('button', { name: 'Завантажити ще раз' }));
+
+        await waitFor(() => expect(screen.queryByText(/План не оновився/)).toBeNull());
         expect(container.querySelector('[data-hall-item="person-1"]')).not.toBeNull();
     });
 });

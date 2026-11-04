@@ -41,7 +41,7 @@ import {
 } from '@/api/production.api';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { doorKeys, personnelKeys } from '@/api/queryKeys';
-import { Button, FullScreenLoader, Skeleton, useConfirm } from '@/components/ui';
+import { Button, FullScreenLoader, LoadFailed, Skeleton, useConfirm } from '@/components/ui';
 import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import {
     resolveAttendanceStatus,
@@ -1477,6 +1477,17 @@ function BoardScreen({
                 >
                     {offLine}
                 </p>
+            )}
+            {/* The cards stay and stay editable: only the read behind them is old,
+                and somebody else's change may not be on them yet. */}
+            {!schemeMode && board.isError && (
+                <div className="border-b border-line px-4 py-2">
+                    <LoadFailed
+                        text={`План не оновився, показано останній: ${stationErrorText(board.error)}`}
+                        onRetry={() => void board.refetch()}
+                        busy={board.isFetching}
+                    />
+                </div>
             )}
 
             {!schemeMode && stale && (
