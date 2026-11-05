@@ -2306,6 +2306,7 @@ the resolve test is there so the column cannot rot again.
 | `chat_gone_with_phone` | Telegram відв'язано разом із телефоном | important | — | **no** | `telegram_service.send_chat_unbound_with_phone` |
 | `security_admin_change` | Нова влада в системі | important | `VIEW_ACTION_LOGS`, rank ≥ 5 only (`offered_from_rank`) | **no** | `power_watch.census`, `power_watch.announce` |
 | `offboarding_due` | Офбординг: прострочені кроки | important | `MANAGE_ACCESSES`; each assignee hears their own overdue steps whatever their right | **no** | `offboarding.send_overdue_reminders` (09:00, «И-5b») |
+| `seat_today` | Ваш стіл на сьогодні | important | — | **no** | `seat_notice.notify_seats` |
 | `shift_submitted` | Бригадир здав звіт | routine | `VIEW_ALL_LOGS` | yes | `foreman_service.close_shift_and_notify`, `._notify_other_admins` |
 | `shift_closed_for_you` | Вашу зміну здали за вас | important | — | **no** | `foreman_service.close_shift_and_notify` |
 | `shift_reopened` | Звіт відкликано після вивантаження | important | `OVERRIDE_ATTENDANCE` | yes | `foreman_service.reopen_shift` |

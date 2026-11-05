@@ -52,7 +52,9 @@ The board's kinds:
     `note`. The rule is what `day_plan` reads at every seat; the card's place
     on the board decides nothing. Since «Я» (17.10.2026) a card may name a
     table still on paper by `planned_code` instead -- exactly one of the two --
-    and such a card rules no station.
+    and such a card rules no station. Since «ТГ-1» the server adds
+    `assigned_by_id`, who seated each person (`day_plan.stamp_authors`); a
+    client's own value is dropped with every other unknown key.
 
 The hall's scheme lies under every plan since «Я»: a table on the scheme IS
 its card, so a save writes every card's box from the scheme (`_pin_cards`)
@@ -1098,12 +1100,16 @@ async def save_document(
             default = await _find(db, PERSONNEL)
             before = list(default.items or []) if default is not None else []
         items = await clean_items(db, raw_items, profile, before)
+        if day_plan.is_board_key(key):
+            day_plan.stamp_authors(items, before, actor.id)
         document = await _first_save(db, profile, actor, items)
     else:
         if version != document.version:
             raise _stale(document, profile)
         before = list(document.items or [])
         items = await clean_items(db, raw_items, profile, before)
+        if day_plan.is_board_key(key):
+            day_plan.stamp_authors(items, before, actor.id)
         document.items = items
         document.version += 1
     document.updated_by_name = actor.full_name

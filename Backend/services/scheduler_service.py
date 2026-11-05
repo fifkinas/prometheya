@@ -45,6 +45,7 @@ from services.presence import nightly_recompute as run_presence_recompute
 from services.production_service import close_open_bindings
 from services.retention_job import apply_retention_windows
 from services.role_service import reload_role_registry
+from services.seat_notice import notify_seats
 from services.stealth_expiry import expire_stealth
 from services.stock_prediction import analyze_stock_and_predict
 from services.telegram_service import management_chat_ids, notify_chats
@@ -268,6 +269,15 @@ def start_scheduler():
     # everyone to go on a break at 10:23, when half of them are already back.
     scheduler.add_job(
         job_guard("Оголошення за розкладом")(announce_due_slots),
+        CronTrigger(second=0),
+        misfire_grace_time=30,
+    )
+    # «ТГ-1»: the table told before the shift and when it changes. Every minute,
+    # because a changed plan is told within the minute; the job itself reads the
+    # settings and the plan, and sleeps outside the plant's hours. A pass that
+    # is missed loses nothing: the next one finds the same people untold.
+    scheduler.add_job(
+        job_guard("Повідомлення про стіл")(notify_seats),
         CronTrigger(second=0),
         misfire_grace_time=30,
     )

@@ -230,6 +230,18 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         "the phone that forgot itself gets its own wording",
     ),
     # ---- The shift floor.
+    # «ТГ-1»: the person's own table, before the shift and when it changes. Not
+    # mutable: the owner's answer to «В-85» is that the message stands and cannot be
+    # switched off (05.11.2026).
+    NotificationKind(
+        code="seat_today",
+        label_uk="Ваш стіл на сьогодні",
+        importance=IMPORTANT,
+        offered_to=None,
+        mutable=False,
+        sent_by="seat_notice.notify_seats",
+        audience_note="the person the day's plan seats, if they linked Telegram",
+    ),
     NotificationKind(
         code="shift_submitted",
         label_uk="Бригадир здав звіт",

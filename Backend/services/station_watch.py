@@ -10,9 +10,10 @@ told by the same kind with «планшет» in the sentence: the person who go
 look is the same, and so is the mute.
 
 Only inside `STATION_WATCH_HOURS`, Monday to Saturday. A PC switched off at the
-end of the day is not a fault, and the plant has no shift-hours setting to
-read -- `production_service.SHIFT_STARTS_HOUR = 6` is the only number there is,
-and 19:00 is the last shift's end with an hour of slack.
+end of the day is not a fault, and the plant has no setting for when the last
+shift ends to read: 06:00 is `production_service.SHIFT_STARTS_HOUR` and 19:00 is
+that end with an hour of slack. «ТГ-1» reads the same window as the plant's
+working hours (`seat_notice`).
 """
 
 import html

@@ -21,6 +21,13 @@ box stands in (`zone_of`); the card's rule always wins over the zone's. The
 zone's label is the table's `frame_label`; the board's frame is read only for
 a table no zone holds.
 
+A card remembers who seated each person since «ТГ-1» (P-65): `assigned_by_id`,
+person id to the id of the saver who first put them at that table
+(`stamp_authors`). It is JSONB on the card like the rest of the assignment, set
+by the server and never read from the client, and a seat from before it says
+nothing. `seats_of` is the plan read as «who sits where», for the morning
+message (`seat_notice`).
+
 Only people on the floor count («И-6» review, 18.10.2026). A card that still
 names somebody archived or hidden since reads as if he were not on it: he
 reserves nothing and is never named, on the station, the phone or the sheet
@@ -69,6 +76,17 @@ DAY_VERSION_SECONDS = 3 * 86_400
 _DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 BAD_DAY = "Дата плану має бути у форматі РРРР-ММ-ДД, наприклад 2026-10-17."
+
+
+@dataclass(frozen=True)
+class Seat:
+    """One person named at one table of a plan, and where that table stands."""
+
+    worker_id: int
+    workplace_id: int
+    zone: str | None = None
+    room: str | None = None
+    assigned_by_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -131,17 +149,14 @@ def inside(frame: dict[str, Any], item: dict[str, Any]) -> bool:
     )
 
 
-def zone_of(items: list[dict[str, Any]] | None, box: dict[str, Any]) -> dict[str, Any] | None:
-    """The scheme's zone a box's centre lies in, or None («Я-4»).
-
-    The topmost zone wins -- the highest `z`, and the later one in the list
-    within one `z` -- which is how the screens draw and group them
-    (`hallCodes.zoneAt`, `tableGroups`), so a table reads one zone everywhere.
-    """
+def _topmost(
+    items: list[dict[str, Any]] | None, box: dict[str, Any], kind: str
+) -> dict[str, Any] | None:
+    """The item of this kind a box's centre lies in, or None: the highest `z`, then the later."""
     best: tuple[int, int] | None = None
     found: dict[str, Any] | None = None
     for index, item in enumerate(items or []):
-        if not isinstance(item, dict) or item.get("kind") != "zone":
+        if not isinstance(item, dict) or item.get("kind") != kind:
             continue
         if not inside(item, box):
             continue
@@ -149,6 +164,21 @@ def zone_of(items: list[dict[str, Any]] | None, box: dict[str, Any]) -> dict[str
         if best is None or rank >= best:
             best, found = rank, item
     return found
+
+
+def zone_of(items: list[dict[str, Any]] | None, box: dict[str, Any]) -> dict[str, Any] | None:
+    """The scheme's zone a box's centre lies in, or None («Я-4»).
+
+    The topmost zone wins -- the highest `z`, and the later one in the list
+    within one `z` -- which is how the screens draw and group them
+    (`hallCodes.zoneAt`, `tableGroups`), so a table reads one zone everywhere.
+    """
+    return _topmost(items, box, "zone")
+
+
+def room_of(items: list[dict[str, Any]] | None, box: dict[str, Any]) -> dict[str, Any] | None:
+    """The scheme's room a box's centre lies in, or None («Я-3»), by the zone's rule."""
+    return _topmost(items, box, "room")
 
 
 def scheme_boxes(scheme: list[dict[str, Any]] | None) -> dict[int, dict[str, Any]]:
@@ -232,6 +262,82 @@ def rules_of(
         if zone_posts:
             rules[workplace_id] = Rule(posts=zone_posts, frame_label=label, from_zone=True)
     return rules
+
+
+def seats_of(
+    items: list[dict[str, Any]] | None,
+    scheme: list[dict[str, Any]] | None = None,
+    present: set[int] | None = None,
+) -> list[Seat]:
+    """Every person a plan names at a table of the floor («ТГ-1»).
+
+    A post rule names no one, and a card for a table still on paper seats no
+    one: no station knows that table yet. `present` narrows as in `rules_of`.
+    """
+    rules = rules_of(items, scheme, present)
+    boxes = scheme_boxes(scheme)
+    seats: list[Seat] = []
+    for item in items or []:
+        if not isinstance(item, dict) or item.get("kind") != "workplace":
+            continue
+        payload = item.get("payload") or {}
+        workplace_id = payload.get("workplace_id")
+        if not isinstance(workplace_id, int) or workplace_id not in rules:
+            continue
+        rule = rules[workplace_id]
+        box = boxes.get(workplace_id)
+        room = room_of(scheme, box) if box is not None else None
+        room_label = ((room or {}).get("payload") or {}).get("label") or None
+        authors = _authors_on(payload)
+        seats.extend(
+            Seat(person, workplace_id, rule.frame_label, room_label, authors.get(person))
+            for person in rule.people
+        )
+    return seats
+
+
+def _authors_on(payload: dict[str, Any]) -> dict[int, int]:
+    """A card's `assigned_by_id`, keyed by person; JSON keeps the person's id as text."""
+    stored = payload.get("assigned_by_id")
+    if not isinstance(stored, dict):
+        return {}
+    return {
+        int(person): author
+        for person, author in stored.items()
+        if str(person).isdigit() and isinstance(author, int)
+    }
+
+
+def stamp_authors(items: list[dict[str, Any]], before: list[dict[str, Any]], actor_id: int) -> None:
+    """Write onto each cleaned card who seated each person, in place («ТГ-1»).
+
+    The board saves whole every few seconds, whoever is arranging, so the saver
+    is the author only of a seat the document did not already hold: a person
+    new at this table. A seat that stays keeps its author, and a seat from
+    before the column keeps saying nothing. `before` is what the save replaces,
+    which for a day's first save is «Типовий план».
+    """
+    seated: dict[tuple[Any, int], int | None] = {}
+    for entry in before:
+        if not isinstance(entry, dict) or entry.get("kind") != "workplace":
+            continue
+        payload = entry.get("payload") or {}
+        table = payload.get("workplace_id") or payload.get("planned_code")
+        authors = _authors_on(payload)
+        for person in payload.get("people") or []:
+            seated[(table, person)] = authors.get(person)
+    for item in items:
+        if item.get("kind") != "workplace":
+            continue
+        payload = item["payload"]
+        table = payload.get("workplace_id") or payload.get("planned_code")
+        stamped: dict[str, int] = {}
+        for person in payload.get("people") or []:
+            author = seated.get((table, person), actor_id)
+            if author is not None:
+                stamped[str(person)] = author
+        if stamped:
+            payload["assigned_by_id"] = stamped
 
 
 async def effective_items(db: AsyncSession, day: date) -> tuple[str | None, list[dict[str, Any]]]:

@@ -69,8 +69,8 @@ ETA_WINDOW_DAYS = 7
 # rate; the stage's median over every article stands in for it.
 ETA_MIN_INTERVALS = 20
 
-# The plant has no shift-hours setting (`SHIFT_STARTS_HOUR` is the only
-# number), so a working day is eight hours for the words «3 дні 4 год».
+# The plant has a shift start since «ТГ-1» (`production_settings.shift_start`)
+# but no shift length, so a working day is eight hours for the words «3 дні 4 год».
 ETA_HOURS_A_DAY = 8
 
 # The plant works Monday to Saturday.

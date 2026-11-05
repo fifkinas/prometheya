@@ -1153,6 +1153,12 @@ form's state, because the form is set and written in the same tap. A viewer
 without the right reads who may pick instead of a button that would 403, and a
 day already locked has no conflict, so it offers no pick.
 
+`ShiftScheduleCard` («ТГ-1», 05.11.2026), «Початок зміни», stands above it, over
+`GET/PUT /admin/shift-schedule`: two fields and «Зберегти час». The line above the fields is the
+server's own `notice_at`, so what a save changed stays on screen after the toast. The ranges are
+not repeated in the browser: a refused pair stays typed with the server's sentence under it
+(invariant 29). There is no switch: the message cannot be turned off, on the owner's word.
+
 The fourth card is `WorkBreaksCard` («ХК-7», 18.10.2026), «Перерви на заводі», over
 `GET/POST /director/work-breaks` and `POST /director/work-breaks/{id}/retire`. It is the
 dictionary the door's net time subtracts.

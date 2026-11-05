@@ -58,6 +58,7 @@ from services import (
     printer_admin_service,
     printer_service,
     role_service,
+    seat_notice,
     station_pin,
     trainee_promotions,
     worker_badges,
@@ -1653,6 +1654,40 @@ async def clear_telegram(
     """
     await admin_service.clear_telegram_binding(db, worker_id, current_user, background_tasks)
     return {"status": "success"}
+
+
+class ShiftScheduleBody(BaseModel):
+    # Text and not `time`: the service answers a wrong format in a sentence a
+    # person can act on, where pydantic would answer in English.
+    shift_start: str
+    seat_notice_minutes: int
+
+
+@router.get("/shift-schedule")
+async def get_shift_schedule(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """«Початок зміни» and the minutes before it the table is told («ТГ-1»)."""
+    return {"status": "success", "data": await seat_notice.read_schedule(db)}
+
+
+@router.put(
+    "/shift-schedule",
+    dependencies=[Depends(RateLimit("shift_schedule", limit=30, window=600))],
+)
+async def put_shift_schedule(
+    payload: ShiftScheduleBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+):
+    """Save both settings; a pair that does not fit is refused in one sentence."""
+    return {
+        "status": "success",
+        "data": await seat_notice.set_schedule(
+            db, payload.shift_start, payload.seat_notice_minutes, current_user
+        ),
+    }
 
 
 class KioskPasswordChange(BaseModel):

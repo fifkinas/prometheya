@@ -6,6 +6,7 @@ import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPane
 import KioskPasswordCard from '@/features/control-panel/sections/system/KioskPasswordCard';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
 import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
+import ShiftScheduleCard from '@/features/control-panel/sections/system/ShiftScheduleCard';
 import WorkBreaksCard from '@/features/control-panel/sections/system/WorkBreaksCard';
 import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 
@@ -43,6 +44,9 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * `manage_system` opens this tab — right after the copies, since both are
  * about what the plant would lose. Below the right one line names who keeps
  * the registry, as «Зберігання даних» does, instead of a card that answers 403.
+ *
+ * «Початок зміни» («ТГ-1», 05.11.2026) stands above the breaks, its neighbour in
+ * the plant's day: `manage_system`, the right its route checks.
  *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
@@ -98,6 +102,9 @@ export default function SystemTab({
             </CardBoundary>
             <CardBoundary name="Правила злиття явки">
                 <MergeRulesPanel />
+            </CardBoundary>
+            <CardBoundary name="Початок зміни">
+                <ShiftScheduleCard />
             </CardBoundary>
             <CardBoundary name="Перерви на заводі">
                 <WorkBreaksCard />

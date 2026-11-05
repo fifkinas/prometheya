@@ -720,6 +720,14 @@ export type PrinterCard = z.infer<typeof PrinterCardSchema>;
  * its hash. `updated_at` also moves on an emergency reset, which is exactly
  * the event «коли востаннє мінявся» should count.
  */
+/** «Початок зміни» and the message about the table («ТГ-1»). `notice_at` is the server's sum. */
+export const ShiftScheduleSchema = z.object({
+    shift_start: z.string(),
+    seat_notice_minutes: z.number().int(),
+    notice_at: z.string(),
+});
+export type ShiftSchedule = z.infer<typeof ShiftScheduleSchema>;
+
 export const KioskPasswordStatusSchema = z.object({
     configured: z.boolean(),
     updated_at: z.string().nullable(),
@@ -1230,6 +1238,21 @@ export const staffApi = {
         api.put<{ status: string }>(`/api/v1/admin/label-kinds/${code}`, {
             printer_code: printerCode,
         }),
+
+    getShiftSchedule: async (): Promise<ShiftSchedule> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/admin/shift-schedule',
+        );
+        return validate(ShiftScheduleSchema, res.data, 'admin/shift-schedule');
+    },
+
+    setShiftSchedule: async (shiftStart: string, minutes: number): Promise<ShiftSchedule> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/admin/shift-schedule',
+            { shift_start: shiftStart, seat_notice_minutes: minutes },
+        );
+        return validate(ShiftScheduleSchema, res.data, 'admin/shift-schedule');
+    },
 
     getKioskPassword: async (): Promise<KioskPasswordStatus> => {
         const res = await api.get<{ status: string; data: unknown }>(

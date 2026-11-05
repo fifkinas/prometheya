@@ -3893,12 +3893,35 @@ class ProductionSettings(Base):
     assembly_pick_mode: Mapped[str] = mapped_column(
         String(8), nullable=False, server_default=sa_text("'both'")
     )
+    # When the day shift starts, and how long before it the person is told their
+    # table («ТГ-1»). Set on «Система». `seat_notice` reads them; the production
+    # day's boundary is `SHIFT_STARTS_HOUR`, another thing altogether. There is
+    # no off value: the owner's word of 05.11.2026 is that the message stands.
+    shift_start: Mapped[time] = mapped_column(
+        Time, nullable=False, server_default=sa_text("'08:45'")
+    )
+    seat_notice_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("30")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_production_settings_singleton"),
+        CheckConstraint(
+            "shift_start BETWEEN TIME '06:00' AND TIME '18:59' "
+            "AND EXTRACT(SECOND FROM shift_start) = 0",
+            name="ck_production_settings_shift_start",
+        ),
+        CheckConstraint(
+            "seat_notice_minutes BETWEEN 5 AND 240",
+            name="ck_production_settings_seat_notice",
+        ),
+        CheckConstraint(
+            "shift_start - seat_notice_minutes * INTERVAL '1 minute' >= TIME '06:00'",
+            name="ck_production_settings_seat_notice_window",
+        ),
         CheckConstraint(
             "idle_after_minutes BETWEEN 30 AND 480", name="ck_production_settings_idle_after"
         ),

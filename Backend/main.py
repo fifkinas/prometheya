@@ -716,6 +716,16 @@ CONSTRAINT_MESSAGES = {
     # into a number field, so its sentence gives both bounds; the other two are
     # floors under code that only ever writes the known literals.
     "ck_production_settings_idle_after": "Поріг простою — від 30 хвилин до 8 годин",
+    # «ТГ-1»: typed into two fields on «Система», so each sentence gives its bounds.
+    "ck_production_settings_shift_start": (
+        "Початок зміни — від 06:00 до 18:59, з точністю до хвилини"
+    ),
+    "ck_production_settings_seat_notice": (
+        "Повідомляти про стіл можна за 5–240 хвилин до початку зміни"
+    ),
+    "ck_production_settings_seat_notice_window": (
+        "Повідомлення про стіл не може йти раніше 06:00 — зменшіть хвилини або змініть початок зміни"
+    ),
     "ck_battery_configs_preferred_label_kind": "Невідомий розмір наклейки батареї",
     "ck_catalog_media_confirmed": "Підтвердження файлу записують разом — час і ім'я",
     # «Р-25» (designed 03.10.2026): a large model on its way to a card. The

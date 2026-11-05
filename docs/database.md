@@ -2999,6 +2999,12 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 
 The same migration seeds `correct_exported_day` (`docs/auth.md`). `tests/test_own_shift.py`.
 
+## When the shift starts (`production_settings.shift_start`, `seat_notice_minutes`, `e4a7c2f91d58`)
+
+«ТГ-1», 05.11.2026. `shift_start` (TIME NOT NULL DEFAULT 08:45) and `seat_notice_minutes` (INTEGER NOT NULL DEFAULT 30) on the one settings row, read by `services/seat_notice.py` and set on «Система». Three named CHECKs, each with its sentence in `CONSTRAINT_MESSAGES`: `ck_production_settings_shift_start` (06:00 to 18:59, whole minutes), `ck_production_settings_seat_notice` (5 to 240, and so no value that turns the message off, on the owner's word), and `ck_production_settings_seat_notice_window` (`start − N` not before 06:00, the hour the job starts sending: a message that could never go at its own time would be a setting that lies). The third is safe from `TIME` arithmetic's wrap at midnight because the first two keep `start − N` at 02:00 or later.
+
+Nothing to repair: both columns arrive with defaults that pass all three. `assigned_by_id` needs no migration although the design said one, because a plan's assignment is a list inside `canvas_documents.items` and the key lives there; see `docs/shifts-and-exports.md`. `stock_prediction.py`'s 08:45 is unchanged.
+
 ## Indexes and performance
 
 Indexes were added in migration `ac819c646915` — before it the database had none beyond primary keys and a few unique columns. The composites are shaped for specific hot queries, so **keep WHERE-clause column order aligned with them**: `print_logs(worker_id, timestamp)` serves `get_today_prints` (runs on every QR login — measured 274× faster at 150k rows), `shifts(foreman_id, date)` serves `get_or_create_shift`, `shifts(date, status)` the evening export. `workers` and `shifts` are small enough that Postgres still prefers a seq scan on them today; that is correct, and the indexes are there for growth.

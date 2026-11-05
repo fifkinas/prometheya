@@ -690,6 +690,7 @@ async def test_a_card_for_a_table_on_paper_is_kept_by_its_code(
         "people": [person_.id],
         "posts": [],
         "note": None,
+        "assigned_by_id": {str(person_.id): lead.id},
     }
     assert (stub["x"], stub["y"]) == (80, 80)
 
