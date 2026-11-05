@@ -7,6 +7,7 @@ import { useStats } from '@/MobileAuth/hooks/useStats';
 import { useMobilePrint } from '@/MobileAuth/hooks/useMobilePrint';
 import NewPhoneScreen from '@/features/auth/NewPhoneScreen';
 import { UnifiedLogin } from '@/features/auth/UnifiedLogin';
+import { useLeaveNotice } from '@/features/auth/hooks/useLogout';
 import { TableSeatScreen } from '@/features/workplace/TableSeatScreen';
 import { Dashboard } from '@/MobileAuth/components/Dashboard';
 import { AdminDashboard } from '@/MobileAuth/components/AdminDashboard';
@@ -42,6 +43,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
     const toast = useToast();
     const queryClient = useQueryClient();
     const setAuthData = useAuthStore((state) => state.setAuthData);
+    const leaveNotice = useLeaveNotice();
 
     // «Вхід для керівництва» and the `managementLogin` flag it toggled are
     // gone. There is one login screen now: it asks for a contact, asks the
@@ -411,6 +413,7 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
                     onManagementLogin={() => void finishManagementLogin()}
                     isSubmitting={isSubmitting}
                     notice={qrRefusal}
+                    leaveNotice={leaveNotice}
                 />
             )}
         </div>

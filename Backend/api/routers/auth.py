@@ -1917,7 +1917,8 @@ async def answer_my_device_request(
     The caller's own request on the caller's own trusted phone, and nothing else.
     A phone on probation vouches for nobody, whichever way it would answer («СК-35»).
     «Замінити телефон» pressed on the old phone ends that phone's session too:
-    `ended_self` tells the screen, and the cookie goes in the same response.
+    `ended_self` tells the screen, and the cookie goes in the same response. `chat_gone`
+    says the person's chat went with the phone it stood on («СК-39»).
     """
     jti = session_id_of(request)
     trusted = await worker_devices.trusted_device_of(db, jti, current_user.id)
@@ -1943,6 +1944,7 @@ async def answer_my_device_request(
         "result": done.result,
         "replaced": done.replaced,
         "ended_self": ended_self,
+        "chat_gone": done.chat_gone,
     }
 
 
@@ -1975,7 +1977,7 @@ async def forget_my_device(
         raise HTTPException(status_code=403, detail=worker_devices.NOT_A_KNOWN_PHONE)
     if not ended_self:
         await worker_devices.refuse_on_probation(db, jti, worker_devices.PROBATION_FORGET)
-    await worker_devices.forget_device(
+    chat_gone = await worker_devices.forget_device(
         db,
         row,
         current_user,
@@ -1985,7 +1987,7 @@ async def forget_my_device(
     )
     if ended_self:
         response.delete_cookie(key="worker_code", **COOKIE_DELETE_PARAMS)
-    return {"status": "success", "ended_self": ended_self}
+    return {"status": "success", "ended_self": ended_self, "chat_gone": chat_gone}
 
 
 # --------------------------------------------------------------------------

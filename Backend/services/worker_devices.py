@@ -32,10 +32,13 @@ first 2 h that outlives its session or widens the account's circle: no contacts,
 PIN, no vouching for another phone, no Telegram binding. `belt_refuses` is the one
 predicate; a phone the person vouched for themselves passes at once.
 
-**The chat goes with its phone** («СК-35»). `workers.tg_bound_device_id` names the
-phone whose link bound the chat. When anybody but that phone itself or the chat
-revokes it, the chat is dropped (`_drop_chat_with`), because otherwise the chat
-answers «Так» for the next phone of whoever bound it.
+**A chat stands on a live trusted phone, or on nothing** («СК-35», «СК-39»).
+`workers.tg_bound_device_id` names the phone the chat stands on, or is NULL: the
+password door, a chat from before the column, a chat the promotion undo bound back.
+Every revoke of a phone row settles the chat (`_settle_chat`): the chat's own
+«Замінити» and the anchor's own move it to the new phone; anything else drops it and
+keeps its say over the next binding for a week, because otherwise the chat answers
+«Так» for the next phone of whoever bound it.
 
 **One phone per person by default.** Every confirming screen offers «Замінити телефон»
 (trust the new one, forget the rest and end their sessions: the primary
@@ -80,7 +83,13 @@ from core.sessions import device_label_from, revoke_for_device
 from core.stealth import is_masked_for, sees_hidden
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Worker, WorkerDevice, WorkerSession, Workplace
-from services import foreman_service, telegram_service, worker_journal
+from services import (
+    foreman_service,
+    power_watch,
+    telegram_binding,
+    telegram_service,
+    worker_journal,
+)
 from services.admin_authority import assert_can_manage, can_manage
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
@@ -144,6 +153,10 @@ PROBATION_FORGET = (
 )
 OWN_HAND = "Цей телефон у ваших руках — підтвердити його має сама людина або інший керівник"
 CHAT_GONE_WITH_PHONE = "Telegram відв'язано разом із телефоном"
+CHAT_MOVED_TO_PHONE = "Telegram тепер за телефоном"
+CHAT_NOT_REMEMBERED = (
+    "Зараз не вдалося відв'язати Telegram разом із телефоном — спробуйте за хвилину"
+)
 FLOOD_REFUSAL = "Забагато запитів на новий телефон — спробуйте за 10 хвилин"
 NO_CONFIRMATION = "Підтвердження нового телефону зараз недоступне — спробуйте за хвилину"
 
@@ -520,6 +533,8 @@ class Answered:
     result: str  # "trusted" or "denied"
     replaced: int
     replaced_ids: list[int]
+    # The answer took the person's chat with the phone it stood on («СК-39»).
+    chat_gone: bool = False
 
 
 async def tell_the_chief(db: AsyncSession, worker: Worker, *, actor_id: int | None = None) -> None:
@@ -541,54 +556,119 @@ async def tell_the_chief(db: AsyncSession, worker: Worker, *, actor_id: int | No
 
 @dataclass(slots=True)
 class DroppedChat:
-    """A chat that went with the phone that bound it: the last place to tell."""
+    """A chat that went with the phone it stood on: the last place to tell."""
 
     chat: str
     where: str
+    # That phone forgot itself: the person did this, and hears it in those words.
+    by_itself: bool = False
 
 
-async def _drop_chat_with(
+def _chat_gone_act(worker: Worker, where: str) -> str:
+    """The sentence after a chief's name, for the keepers and the «Безпека» journal."""
+    return (
+        f"відв'язав Telegram «{worker.full_name}» (№{worker.unique_code}) "
+        f"разом із телефоном {where}"
+    )
+
+
+async def _settle_chat(
     db: AsyncSession,
     worker: Worker,
     revoked: list[WorkerDevice],
+    *,
     acting_device_id: int | None,
     actor_name: str,
+    chat_answered: bool = False,
+    trusted: WorkerDevice | None = None,
+    replacing: bool = False,
+    by_chief: bool = False,
 ) -> DroppedChat | None:
-    """Clear the chat when the phone that bound it was revoked by somebody else
-    («СК-35», F4); in the caller's transaction, before its commit.
+    """Keep the rule at a revoke: a chat stands on a live trusted phone, or on nothing
+    («СК-39»); in the caller's transaction, before its commit. `docs/auth.md` has the
+    table.
 
-    Kept when the bound-from phone ended itself (`acting_device_id`) and when the
-    chat answered, which is the caller's check: then the chat proved itself. A chat
-    with no phone on record, a password's or an older one, never goes this way.
+    `trusted` is the phone this answer just trusted, None on a forget. A chat with no
+    phone on record, a password's or an older one, never goes this way and is never
+    moved. With a live anchor there is nothing to settle. Otherwise the anchor was just
+    revoked (`revoked`), or died before this fix:
+
+    - the chat's own answer or the anchor's own moves the chat to `trusted`;
+    - «Додати другий» by anybody else changes nothing, the residual `docs/auth.md` names;
+    - everything else drops the chat, the phone that forgets itself included.
+
+    A dropped chat keeps its say over the next binding for a week. Redis failing there
+    fails the whole answer, the order `clear_telegram_binding` uses for its forget: a
+    drop without its memory lets a stolen phone put its own chat in.
 
     The device rows are flushed first and the worker locked second, the order
     `auth_bot._bind_chat` takes them in, so a bind racing this forget is either seen
-    here or sees a revoked phone. `tg_bound_device_id` stays filled: that is what the
-    cabinet reads to say so.
+    here or sees a revoked phone. `tg_bound_device_id` stays filled on a drop: that is
+    what the cabinet reads to say so.
     """
-    if not revoked:
-        return None
     await db.flush()
     await db.refresh(worker, ["tg_chat_id", "tg_bound_device_id"], with_for_update=True)
     chat = worker.tg_chat_id
     bound_id = worker.tg_bound_device_id
-    if not chat or bound_id is None or bound_id == acting_device_id:
+    if not chat or bound_id is None:
         return None
-    bound = next((phone for phone in revoked if phone.id == bound_id), None)
-    if bound is None:
+    anchor = next((phone for phone in revoked if phone.id == bound_id), None)
+    just_revoked = anchor is not None
+    if anchor is None:
+        anchor = await db.get(WorkerDevice, bound_id, populate_existing=True)
+    if anchor is None or state_of(anchor) == TRUSTED:
         return None
-    where = where_of(bound.label, bound.place)
+
+    own_hand = chat_answered or acting_device_id == bound_id
+    if trusted is not None and own_hand:
+        worker.tg_bound_device_id = trusted.id
+        where = where_of(trusted.label, trusted.place)
+        _journal(db, worker, actor_name, f"{CHAT_MOVED_TO_PHONE}: {where}")
+        return None
+    if trusted is not None and not replacing:
+        return None
+
+    try:
+        await telegram_binding.remember_previous_chat(worker.id, chat)
+    except Exception as e:
+        logger.error("[ТЕЛЕФОН] The dropped chat was not remembered: %s", e)
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=CHAT_NOT_REMEMBERED) from e
+    where = where_of(anchor.label, anchor.place)
     worker.tg_chat_id = None
     _journal(db, worker, actor_name, f"{CHAT_GONE_WITH_PHONE}: {where}")
-    return DroppedChat(chat, where)
+    if by_chief:
+        db.add(
+            AdminActionLog(
+                admin_name=actor_name,
+                action_type=power_watch.JOURNAL_ACTION,
+                description=f"{actor_name} {_chat_gone_act(worker, where)}",
+            )
+        )
+    return DroppedChat(chat, where, by_itself=just_revoked and acting_device_id == bound_id)
 
 
 async def _tell_the_chat_it_went(dropped: DroppedChat) -> None:
     """After the commit, and never in the way of the answer."""
     try:
-        await telegram_service.send_chat_unbound_with_phone(dropped.chat, dropped.where)
+        await telegram_service.send_chat_unbound_with_phone(
+            dropped.chat, dropped.where, by_itself=dropped.by_itself
+        )
     except Exception as e:
         logger.error("[ТЕЛЕФОН] The dropped chat was not told: %s", e)
+
+
+async def _tell_the_keepers(
+    db: AsyncSession, worker: Worker, dropped: DroppedChat, actor_id: int | None
+) -> None:
+    """A chief's hand took the chat («СК-39», F3): the road a keeper's clear takes.
+    After the commit, and never in the way of the answer."""
+    try:
+        actor = await db.get(Worker, actor_id) if actor_id is not None else None
+        if actor is not None:
+            await power_watch.announce(db, actor, _chat_gone_act(worker, dropped.where))
+    except Exception as e:
+        logger.error("[ТЕЛЕФОН] The keepers were not told about a dropped chat: %s", e)
 
 
 async def _tell_the_person(
@@ -634,9 +714,9 @@ async def answer_request(
     """Trust or refuse the waiting phone; commits. The guard is the UPDATE's WHERE,
     so of two people pressing at once exactly one answer lands.
 
-    `acting_device_id` is the phone answering on the old-phone channel: a phone that
-    replaces itself keeps the chat it bound, any other replace of that phone does not,
-    unless the chat itself answered.
+    `acting_device_id` is the phone answering on the old-phone channel: `_settle_chat`
+    reads it, and whether the chat itself answered, to decide what the person's chat
+    stands on after this.
     """
     worker = await db.get(Worker, pending.worker_id)
     row = await db.get(WorkerDevice, pending.device_id, populate_existing=True)
@@ -696,13 +776,20 @@ async def answer_request(
         actor_name,
         f"Новий телефон підтверджено ({trusted_word(by)}): {where}{tail}",
     )
-    dropped = (
-        None
-        if by == VIA_TELEGRAM
-        else await _drop_chat_with(db, worker, replaced, acting_device_id, actor_name)
+    by_chief = by.startswith(BY_CHIEF_PREFIX)
+    dropped = await _settle_chat(
+        db,
+        worker,
+        replaced,
+        acting_device_id=acting_device_id,
+        actor_name=actor_name,
+        chat_answered=by == VIA_TELEGRAM,
+        trusted=row,
+        replacing=answer == REPLACE,
+        by_chief=by_chief,
     )
     await db.commit()
-    if by.startswith(BY_CHIEF_PREFIX):
+    if by_chief:
         await _tell_the_person(
             db,
             worker,
@@ -712,10 +799,12 @@ async def answer_request(
             replaced=bool(replaced),
             dropped=dropped,
         )
+        if dropped is not None:
+            await _tell_the_keepers(db, worker, dropped, actor_id)
     elif dropped is not None:
         await _tell_the_chat_it_went(dropped)
     replaced_ids = [phone.id for phone in replaced]
-    return Answered("trusted", len(replaced_ids), replaced_ids)
+    return Answered("trusted", len(replaced_ids), replaced_ids, chat_gone=dropped is not None)
 
 
 @dataclass(slots=True)
@@ -949,7 +1038,17 @@ async def own_phones(
 
     A forgotten or refused phone stays on the list, as an ended session does:
     «забуто вчора» is what somebody asking about a strange phone needs to read.
+
+    `binds_telegram` marks the chat's anchor, so the screen can warn before a press
+    that takes the chat with it. A dropped chat's column stays filled, and nothing is
+    left to warn about then.
     """
+    chat = (
+        await db.execute(
+            select(Worker.tg_chat_id, Worker.tg_bound_device_id).where(Worker.id == worker_id)
+        )
+    ).first()
+    anchor_id = chat.tg_bound_device_id if chat is not None and chat.tg_chat_id else None
     seen = _seen_subquery()
     rows = (
         await db.execute(
@@ -961,7 +1060,12 @@ async def own_phones(
         )
     ).all()
     listed = [
-        {**_phone(row, last), "is_current": row.id == current_device_id} for row, last in rows
+        {
+            **_phone(row, last),
+            "is_current": row.id == current_device_id,
+            "binds_telegram": row.id == anchor_id,
+        }
+        for row, last in rows
     ]
     listed.sort(key=lambda item: (not item["is_current"], item["state"] == REVOKED))
     return listed
@@ -1136,11 +1240,14 @@ async def forget_device(
     reason: str,
     actor_name: str,
     acting_device_id: int | None,
-) -> None:
-    """End a phone and every session opened from it (`jti` revoke); commits.
+    actor_id: int | None = None,
+) -> bool:
+    """End a phone and every session opened from it (`jti` revoke); commits. Whether
+    the person's chat went with it.
 
-    `acting_device_id` is the phone in the forgetter's hand, None for a chief: the
-    chat goes with the phone that bound it unless that phone forgot itself.
+    `acting_device_id` is the phone in the forgetter's hand, None for a chief, and
+    `actor_id` is that chief, whose hand the keepers hear of. The chat goes with the
+    phone it stands on, whoever forgets it, that phone itself included («СК-39»).
     """
     dropped = None
     if row.revoked_at is None:
@@ -1148,10 +1255,21 @@ async def forget_device(
         row.revoked_reason = reason
         await revoke_for_device(db, row.id, SESSION_ENDED_FORGOTTEN)
         _journal(db, worker, actor_name, f"Пристрій забуто: {where_of(row.label, row.place)}")
-        dropped = await _drop_chat_with(db, worker, [row], acting_device_id, actor_name)
+        dropped = await _settle_chat(
+            db,
+            worker,
+            [row],
+            acting_device_id=acting_device_id,
+            actor_name=actor_name,
+            by_chief=actor_id is not None,
+        )
     await db.commit()
-    if dropped is not None:
-        await _tell_the_chat_it_went(dropped)
+    if dropped is None:
+        return False
+    await _tell_the_chat_it_went(dropped)
+    if actor_id is not None:
+        await _tell_the_keepers(db, worker, dropped, actor_id)
+    return True
 
 
 async def own_device(db: AsyncSession, worker_id: int, device_id: int) -> WorkerDevice | None:
@@ -1198,7 +1316,7 @@ async def trusted_device_of(
 async def hold_live_phone(db: AsyncSession, worker_id: int, device_id: int) -> bool:
     """Lock the phone a chat is about to be bound from; whether it still stands.
 
-    The lock is held to the caller's commit: `_drop_chat_with` flushes the revoke of
+    The lock is held to the caller's commit: `_settle_chat` flushes the revoke of
     this row before it reads the chat, so the two cannot pass each other.
     """
     row = (

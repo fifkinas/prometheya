@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useLogout } from './useLogout';
+import { useLeaveNotice, useLeaveSession, useLogout } from './useLogout';
 import { authApi } from '@/api/authService';
 import { useAuthStore } from '@/store/useAuthStore';
 import { ConfirmProvider } from '@/components/ui';
@@ -51,6 +51,52 @@ async function signOut(user: ReturnType<typeof userEvent.setup>) {
     await user.click(screen.getByRole('button', { name: 'Вийти' }));
     await user.click(await confirmButton('Вийти'));
 }
+
+describe('the sentence a browser leaves with («СК-40»)', () => {
+    function Cabinet() {
+        const leave = useLeaveSession();
+        return (
+            <button type="button" onClick={() => leave('Цей телефон забуто.')}>
+                Забути
+            </button>
+        );
+    }
+
+    function Login() {
+        return <p data-testid="said">{useLeaveNotice() ?? 'нічого'}</p>;
+    }
+
+    function renderApp() {
+        return render(
+            <QueryClientProvider client={queryClient}>
+                <BrowserRouter>
+                    <Routes>
+                        <Route path="/cabinet" element={<Cabinet />} />
+                        <Route path="/" element={<Login />} />
+                    </Routes>
+                </BrowserRouter>
+            </QueryClientProvider>,
+        );
+    }
+
+    it('reaches the login screen once: a reload does not say it again', async () => {
+        window.history.pushState(null, '', '/cabinet');
+        const user = userEvent.setup();
+        const first = renderApp();
+
+        await user.click(screen.getByRole('button', { name: 'Забути' }));
+        expect(await screen.findByTestId('said')).toHaveTextContent('Цей телефон забуто.');
+        await waitFor(() =>
+            expect((window.history.state as { usr: unknown } | null)?.usr).toBeNull(),
+        );
+        expect(screen.getByTestId('said')).toHaveTextContent('Цей телефон забуто.');
+
+        // A reload is a fresh router reading what the browser kept.
+        first.unmount();
+        renderApp();
+        expect(screen.getByTestId('said')).toHaveTextContent('нічого');
+    });
+});
 
 describe('useLogout', () => {
     beforeEach(() => {

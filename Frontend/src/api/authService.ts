@@ -934,9 +934,14 @@ export const authApi = {
         return validate(OwnPhoneAnswerResultSchema, data, 'auth/devices/requests');
     },
 
-    /** «Забути пристрій». `ended_self`: the cookie is gone from this same response. */
+    /**
+     * «Забути пристрій». `ended_self`: the cookie is gone from this same response.
+     * `chat_gone`: the person's chat went with the phone it stood on («СК-39»).
+     */
     forgetPhone: async (id: number) => {
-        return api.delete<{ status: string; ended_self: boolean }>(`/api/v1/auth/devices/${id}`);
+        return api.delete<{ status: string; ended_self: boolean; chat_gone?: boolean }>(
+            `/api/v1/auth/devices/${id}`,
+        );
     },
 
     /**

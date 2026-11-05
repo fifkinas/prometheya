@@ -171,6 +171,7 @@ async def forget_phone(
         reason=f"Забуто: {current_user.full_name}"[:120],
         actor_name=current_user.full_name,
         acting_device_id=None,
+        actor_id=current_user.id,
     )
     return {"status": "success"}
 

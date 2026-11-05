@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Laptop, Monitor, Smartphone, Tablet } from 'lucide-react';
 
 import { authApi, type Device } from '@/api/authService';
+import { NetworkError } from '@/api/client';
 import { authKeys } from '@/api/queryKeys';
 import {
     Badge,
@@ -176,6 +177,9 @@ function SessionList() {
         data: devices = [],
         isLoading,
         isError,
+        error,
+        refetch,
+        isFetching,
     } = useQuery({
         queryKey: authKeys.myDevices(),
         queryFn: authApi.getDevices,
@@ -243,11 +247,30 @@ function SessionList() {
     if (isLoading) return <Skeleton lines={4} className="h-16 w-full" />;
 
     if (isError) {
+        // «Перевірте зв'язок» only when there was no answer: a server that refused
+        // has said why, and sending the person to check the network hides it.
+        if (error instanceof NetworkError) {
+            return (
+                <EmptyState
+                    title="Список пристроїв не завантажився"
+                    description="Перевірте зв'язок і відкрийте вкладку ще раз."
+                />
+            );
+        }
         return (
-            <EmptyState
-                title="Список пристроїв не завантажився"
-                description="Перевірте зв'язок і відкрийте вкладку ще раз."
-            />
+            <div className="flex flex-col items-start gap-2">
+                <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                    Список пристроїв не завантажився: {error.message}
+                </p>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    isLoading={isFetching}
+                    onClick={() => void refetch()}
+                >
+                    Завантажити ще раз
+                </Button>
+            </div>
         );
     }
 

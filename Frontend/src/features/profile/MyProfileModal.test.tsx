@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import MyProfileModal from './MyProfileModal';
 import { authApi, type Device, type MyProfile } from '@/api/authService';
-import { ApiError } from '@/api/client';
+import { ApiError, NetworkError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
@@ -279,6 +279,54 @@ describe('MyProfileModal', () => {
         await user.click((await confirmDialog()).getByRole('button', { name: 'Завершити' }));
 
         expect(await screen.findByText('login-page')).toBeInTheDocument();
+    });
+
+    it("a list the server refused says the server's sentence and offers to read it again", async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockRejectedValue(
+            new ApiError(500, { detail: 'Сервер не зміг прочитати сеанси' }),
+        );
+        renderModal();
+        await openDevicesTab(user);
+
+        expect(
+            await screen.findByText(
+                'Список пристроїв не завантажився: Сервер не зміг прочитати сеанси',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Перевірте зв'язок/)).not.toBeInTheDocument();
+
+        vi.mocked(authApi.getDevices).mockResolvedValue([device({ id: 1, is_current: true })]);
+        await user.click(screen.getByRole('button', { name: 'Завантажити ще раз' }));
+        expect(await screen.findByText('Цей пристрій')).toBeInTheDocument();
+    });
+
+    it("«Перевірте зв'язок» is kept for a list that got no answer at all", async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getDevices).mockRejectedValue(new NetworkError('Немає мережі'));
+        renderModal();
+        await openDevicesTab(user);
+
+        expect(await screen.findByText(/Перевірте зв'язок/)).toBeInTheDocument();
+    });
+
+    it('the error box carries no tint behind its red text', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.updateProfile).mockRejectedValue(
+            new ApiError(409, { detail: 'Такий телефон уже є' }),
+        );
+        renderModal();
+
+        const phone = await screen.findByLabelText('Телефон');
+        await user.clear(phone);
+        await user.type(phone, '0507654321');
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        const box = await screen.findByRole('alert');
+        expect(box).toHaveTextContent('Такий телефон уже є');
+        expect(box.className).toContain('text-danger');
+        expect(box.className).toContain('border-danger/30');
+        expect(box.className).not.toMatch(/\bbg-/);
     });
 
     it('carries a settings tab, which is how it reaches all three panels', async () => {

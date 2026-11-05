@@ -396,14 +396,27 @@ async def send_phone_vouched(
     return await send_message(chat_id, " ".join(lines), parse_mode=None, context="TG ТЕЛЕФОН")
 
 
-async def send_chat_unbound_with_phone(chat_id: str, where: str) -> bool:
-    """«СК-35»: the chat went with the phone that bound it, and somebody else ended
-    that phone. It may be the only alarm the real owner of the chat gets."""
+async def send_chat_unbound_with_phone(
+    chat_id: str, where: str, *, by_itself: bool = False
+) -> bool:
+    """«СК-35»: the chat went with the phone it stood on. When somebody else ended
+    that phone, this may be the only alarm the real owner of the chat gets.
+
+    `by_itself`: that phone forgot itself («СК-39»), so the person is told what they
+    did and how to link again, not asked whether it was them.
+    """
+    text = (
+        f"Ви забули телефон {where} — Telegram відв'язано разом із ним. "
+        "Підключити знову: «Мій профіль» → «Підключити Telegram» з телефону, якому система "
+        "довіряє."
+        if by_itself
+        else f"Цей Telegram відв'язано від вашого кабінету разом із телефоном: {where}. "
+        "Якщо це ви — підключіть знову: «Мій профіль» → «Підключити Telegram». "
+        "Якщо ні — негайно повідомте керівництво."
+    )
     return await send_message(
         chat_id,
-        f"Цей Telegram відв'язано від вашого кабінету разом із телефоном: {where}. "
-        "Якщо це ви — підключіть знову: «Мій профіль» → «Підключити Telegram». "
-        "Якщо ні — негайно повідомте керівництво.",
+        text,
         parse_mode=None,
         context="TG ТЕЛЕФОН",
     )

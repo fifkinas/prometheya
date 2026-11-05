@@ -8,7 +8,7 @@ A chat bound from a phone went on answering for the account after that phone was
 replaced: the intruder's chat said «Так» for his next phone the morning after.
 `workers.tg_bound_device_id` says which phone a cabinet link bound the chat from,
 so the chat can go when somebody else revokes that phone
-(`services/worker_devices.py`, `_drop_chat_with`).
+(`services/worker_devices.py`, `_settle_chat`).
 
 **Nothing to repair and no backfill** (invariant 10): the column arrives empty,
 and nothing on the plant says which phone an existing chat was bound from. A chat

@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
 import type { MyPhones, OwnPhone, PhoneRequest } from '@/api/phones.schema';
+import { authKeys } from '@/api/queryKeys';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 
 import KnownPhones from './KnownPhones';
@@ -49,7 +50,13 @@ const REQUEST: PhoneRequest = {
 };
 
 function Where() {
-    return <div data-testid="where">{useLocation().pathname}</div>;
+    const { pathname, state } = useLocation();
+    return (
+        <>
+            <div data-testid="where">{pathname}</div>
+            <div data-testid="notice">{(state as { notice?: string } | null)?.notice ?? ''}</div>
+        </>
+    );
 }
 
 function renderPhones(answer: Partial<MyPhones>) {
@@ -156,6 +163,198 @@ describe('KnownPhones — the list', () => {
     });
 });
 
+describe('KnownPhones — a refetch that fails', () => {
+    it('keeps the list it has, says so once, and offers to read it again', async () => {
+        renderPhones({ devices: [phone({ id: 1, is_current: true })] });
+        await screen.findByText('Android · Chrome');
+
+        // A refused forget reads the list again, and that read fails too.
+        vi.mocked(authApi.getPhones).mockRejectedValue(
+            new ApiError(500, { detail: 'Сервер не зміг прочитати телефони' }),
+        );
+        vi.mocked(authApi.forgetPhone).mockRejectedValue(new ApiError(404, { detail: 'Немає' }));
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+
+        expect(
+            await screen.findByText('Список не оновився: Сервер не зміг прочитати телефони'),
+        ).toBeInTheDocument();
+        expect(screen.getByText('Android · Chrome')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Оновити' })).toBeInTheDocument();
+
+        vi.mocked(authApi.getPhones).mockResolvedValue({
+            status: 'success',
+            devices: [phone({ id: 1, is_current: true })],
+            requests: [],
+            can_answer: true,
+        });
+        await user.click(screen.getByRole('button', { name: 'Оновити' }));
+        await waitFor(() => expect(screen.queryByText(/Список не оновився/)).toBeNull());
+        expect(screen.getByText('Android · Chrome')).toBeInTheDocument();
+    });
+});
+
+describe('KnownPhones — the chat that stands on a phone («СК-39»)', () => {
+    const WARNING =
+        "Разом із ним відв'яжеться Telegram — підключити знову можна з телефону, якому система довіряє.";
+
+    it('warns before forgetting the phone the chat stands on, and only that one', async () => {
+        renderPhones({
+            devices: [
+                phone({ id: 1, is_current: true, label: 'Цей' }),
+                phone({ id: 2, label: 'Той', binds_telegram: true }),
+                phone({ id: 3, label: 'Третій' }),
+            ],
+        });
+        const user = userEvent.setup();
+        const bound = (await screen.findByText('Той')).closest('li') as HTMLElement;
+        await user.click(within(bound).getByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent(WARNING);
+        await user.click(within(dialog).getByRole('button', { name: 'Скасувати' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+        const other = screen.getByText('Третій').closest('li') as HTMLElement;
+        await user.click(within(other).getByRole('button', { name: 'Забути пристрій' }));
+        expect(await screen.findByRole('dialog')).not.toHaveTextContent('Telegram');
+    });
+
+    it('says the chat went at once, and the profile is read again beside the list', async () => {
+        vi.mocked(authApi.forgetPhone).mockResolvedValue({
+            status: 'success',
+            ended_self: false,
+            chat_gone: true,
+        });
+        const invalidated = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+        renderPhones({
+            devices: [
+                phone({ id: 1, is_current: true }),
+                phone({ id: 2, label: 'Той', binds_telegram: true }),
+            ],
+        });
+        const user = userEvent.setup();
+        const bound = (await screen.findByText('Той')).closest('li') as HTMLElement;
+        await user.click(within(bound).getByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+
+        expect(
+            await screen.findByText(
+                "«Той» забуто, його сеанси завершено. Telegram відв'язано разом із ним.",
+            ),
+        ).toBeInTheDocument();
+        expect(invalidated).toHaveBeenCalledWith({ queryKey: authKeys.myProfile() });
+        expect(invalidated).toHaveBeenCalledWith({ queryKey: authKeys.myPhones() });
+        invalidated.mockRestore();
+    });
+
+    it('forgetting the phone in hand carries the sentence to the login screen', async () => {
+        vi.mocked(authApi.forgetPhone).mockResolvedValue({
+            status: 'success',
+            ended_self: true,
+            chat_gone: true,
+        });
+        renderPhones({ devices: [phone({ id: 1, is_current: true, binds_telegram: true })] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).toHaveTextContent(WARNING);
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+
+        await waitFor(() =>
+            expect(screen.getByTestId('notice')).toHaveTextContent(
+                "Цей телефон забуто — його сеанси завершено. Telegram відв'язано разом із ним.",
+            ),
+        );
+    });
+
+    it('without a chat the sentence stops at the sessions', async () => {
+        vi.mocked(authApi.forgetPhone).mockResolvedValue({
+            status: 'success',
+            ended_self: true,
+            chat_gone: false,
+        });
+        renderPhones({ devices: [phone({ id: 1, is_current: true })] });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Забути пристрій' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));
+
+        await waitFor(() =>
+            expect(screen.getByTestId('notice').textContent).toBe(
+                'Цей телефон забуто — його сеанси завершено.',
+            ),
+        );
+    });
+
+    it('a replace warns when another phone holds the chat', async () => {
+        renderPhones({
+            devices: [
+                phone({ id: 1, is_current: true }),
+                phone({ id: 2, label: 'Той', binds_telegram: true }),
+            ],
+            requests: [REQUEST],
+        });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Замінити телефон' }));
+        expect(await screen.findByRole('dialog')).toHaveTextContent(WARNING);
+    });
+
+    it('a replace from the anchor itself does not: the chat moves to the new phone', async () => {
+        vi.mocked(authApi.answerPhoneRequest).mockResolvedValue({
+            status: 'success',
+            result: 'trusted',
+            replaced: 1,
+            ended_self: true,
+            chat_gone: false,
+        });
+        renderPhones({
+            devices: [phone({ id: 1, is_current: true, binds_telegram: true })],
+            requests: [REQUEST],
+        });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Замінити телефон' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog).not.toHaveTextContent('Telegram');
+        await user.click(within(dialog).getByRole('button', { name: 'Замінити телефон' }));
+
+        await waitFor(() =>
+            expect(screen.getByTestId('notice').textContent).toBe(
+                'Телефон замінено — цей телефон вийшов з акаунта.',
+            ),
+        );
+    });
+
+    it('a replace that took the chat from this phone says so on the way out', async () => {
+        vi.mocked(authApi.answerPhoneRequest).mockResolvedValue({
+            status: 'success',
+            result: 'trusted',
+            replaced: 2,
+            ended_self: true,
+            chat_gone: true,
+        });
+        renderPhones({
+            devices: [
+                phone({ id: 1, is_current: true }),
+                phone({ id: 2, label: 'Той', binds_telegram: true }),
+            ],
+            requests: [REQUEST],
+        });
+        const user = userEvent.setup();
+        await user.click(await screen.findByRole('button', { name: 'Замінити телефон' }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'Замінити телефон' }));
+
+        await waitFor(() =>
+            expect(screen.getByTestId('notice').textContent).toBe(
+                "Телефон замінено — цей телефон вийшов з акаунта. Telegram відв'язано разом із ним.",
+            ),
+        );
+    });
+});
+
 describe('KnownPhones — «Забути пристрій»', () => {
     it('the confirm names what ends, and only then the phone goes', async () => {
         vi.mocked(authApi.forgetPhone).mockResolvedValue({ status: 'success', ended_self: false });
@@ -210,6 +409,8 @@ describe('KnownPhones — «Забути пристрій»', () => {
         ).toBeInTheDocument();
         expect(screen.getByText('Android · Chrome')).toBeInTheDocument();
         expect(screen.getByTestId('where')).toHaveTextContent('/cabinet');
+        // The refusal may mean the list on screen is old: it is read again.
+        await waitFor(() => expect(authApi.getPhones).toHaveBeenCalledTimes(2));
     });
 
     it('off a known phone only the phone in hand may be forgotten, and the screen says why', async () => {

@@ -155,7 +155,8 @@ describe('PhonesCard', () => {
         const dialog = await screen.findByRole('dialog');
         expect(dialog).toHaveTextContent('Забути телефон: Коваль Ірина?');
         expect(dialog).toHaveTextContent('усі сеанси на ньому завершаться');
-        expect(dialog).toHaveTextContent('Це її єдиний телефон');
+        expect(dialog).toHaveTextContent('Це єдиний телефон цієї людини');
+        expect(dialog).toHaveTextContent('стане довіреним без жодного підтвердження');
         expect(devicesApi.forgetPhone).not.toHaveBeenCalled();
 
         await user.click(within(dialog).getByRole('button', { name: 'Забути пристрій' }));

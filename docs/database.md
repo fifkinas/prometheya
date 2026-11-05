@@ -2561,7 +2561,7 @@ paper in silence. The count is printed.
 ### A worker's chat remembers its phone («СК-35», `d1f4a8c3e672`)
 
 - `workers.tg_bound_device_id INTEGER NULL`, `fk_workers_tg_bound_device_id` → `worker_devices(id)` ON DELETE SET NULL — the phone whose cabinet link bound the chat. The two tables now point at each other, so the model's key is `use_alter=True` and `WorkerDevice.worker` names its `foreign_keys`. A person with such a row can still be deleted: the CASCADE takes the phones and the row they would have emptied is already gone.
-- An empty `tg_chat_id` beside a filled `tg_bound_device_id` means the chat went with that phone, and `_drop_chat_with` is the only writer of that pair (`docs/auth.md` «A chat goes with the phone that bound it»).
+- An empty `tg_chat_id` beside a filled `tg_bound_device_id` means the chat went with that phone, and `_settle_chat` is the only writer of that pair (`docs/auth.md` «A chat stands on a live trusted phone, or on nothing»).
 
 **No backfill, nothing to repair.** The column arrives empty: nothing on the plant says which phone an existing chat was bound from, and a guess would drop a person's chat over a phone that never bound it. NULL means «bound from a password, or before the column», and such a chat never goes with a phone. The downgrade drops the key and the column, keeps every chat and prints how many phones it forgot. `scripts/check_migration_repairs.py` [65/66].
 

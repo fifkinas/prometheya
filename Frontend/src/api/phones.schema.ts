@@ -36,7 +36,14 @@ const KnownPhoneSchema = z.object({
     revoked_reason: z.string().nullable(),
 });
 
-export const OwnPhoneSchema = KnownPhoneSchema.extend({ is_current: z.boolean() });
+export const OwnPhoneSchema = KnownPhoneSchema.extend({
+    is_current: z.boolean(),
+    /**
+     * The person's chat stands on this phone («СК-39»), so forgetting it takes the
+     * chat along. Optional so a rolled-back server draws the screen it always drew.
+     */
+    binds_telegram: z.boolean().optional(),
+});
 export type OwnPhone = z.infer<typeof OwnPhoneSchema>;
 
 export const PlantPhoneSchema = KnownPhoneSchema.extend({
@@ -90,6 +97,8 @@ export type PhoneAnswerResult = z.infer<typeof PhoneAnswerResultSchema>;
 /** The old phone's answer: `ended_self` says this very phone was replaced. */
 export const OwnPhoneAnswerResultSchema = PhoneAnswerResultSchema.extend({
     ended_self: z.boolean(),
+    /** The answer took the person's chat with the phone it stood on («СК-39»). */
+    chat_gone: z.boolean().optional(),
 });
 export type OwnPhoneAnswerResult = z.infer<typeof OwnPhoneAnswerResultSchema>;
 

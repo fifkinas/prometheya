@@ -1092,7 +1092,7 @@ async def _bind_chat(db, worker, chat_id, device_id: int | None = None) -> bool:
     """Write the binding and confirm it to the chat; False when the phone is gone.
 
     The chat remembers the phone whose link bound it («СК-35»). That phone is
-    locked first and the worker's row second, the order `_drop_chat_with` takes
+    locked first and the worker's row second, the order `_settle_chat` takes
     them in, so a bind and a forget of the same phone cannot both win: either the
     forget sees the bound phone and drops the chat, or this sees a revoked phone.
     """

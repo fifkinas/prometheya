@@ -113,7 +113,10 @@ function withSession(permissions: string[] | null, over: Record<string, unknown>
     );
 }
 
-function renderWithAuth(auth: Partial<ReturnType<typeof useWorkerAuth>>) {
+function renderWithAuth(
+    auth: Partial<ReturnType<typeof useWorkerAuth>>,
+    entry: string | { pathname: string; state: unknown } = '/',
+) {
     vi.mocked(useWorkerAuth).mockReturnValue({
         status: 'success',
         message: '',
@@ -137,7 +140,7 @@ function renderWithAuth(auth: Partial<ReturnType<typeof useWorkerAuth>>) {
     return render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
-                <MemoryRouter initialEntries={['/']}>
+                <MemoryRouter initialEntries={[entry]}>
                     <Routes>
                         <Route path="/" element={<MobileAuth />} />
                         <Route path="/control-panel" element={<div>control-panel-page</div>} />
@@ -428,6 +431,25 @@ describe('MobileAuth login screen', () => {
         expect(screen.getByLabelText('Номер телефону')).toBeInTheDocument();
         expect(screen.queryByText('Вхід для керівництва')).not.toBeInTheDocument();
         expect(screen.queryByText('Потрібен код з екрана стола')).not.toBeInTheDocument();
+    });
+
+    it('says what the browser just did to itself, above the field and not as a refusal', () => {
+        renderWithAuth(
+            { status: 'needs_interaction', hasQrSession: false },
+            { pathname: '/', state: { notice: 'Цей телефон забуто — його сеанси завершено.' } },
+        );
+
+        expect(screen.getByRole('status')).toHaveTextContent(
+            'Цей телефон забуто — його сеанси завершено.',
+        );
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Вхід у систему' })).toBeInTheDocument();
+    });
+
+    it('with nothing carried there is nothing to say', () => {
+        renderWithAuth({ status: 'needs_interaction', hasQrSession: false });
+
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
     });
 
     it('opens the password step by itself for a management contact', async () => {

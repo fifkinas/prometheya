@@ -196,7 +196,7 @@ export default function MyProfileModal({ onClose }: MyProfileModalProps) {
                             {error && (
                                 <div
                                     role="alert"
-                                    className="rounded-md border border-danger/30 bg-danger/15 p-3 text-sm font-semibold text-danger"
+                                    className="rounded-md border border-danger/30 p-3 text-sm font-semibold text-danger"
                                 >
                                     {error}
                                 </div>

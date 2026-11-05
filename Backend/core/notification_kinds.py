@@ -217,7 +217,8 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="telegram_service.send_phone_vouched",
         audience_note="the person's bound chat, as it stood before the answer",
     ),
-    # «СК-35»: somebody other than the phone itself ended the phone that bound this chat.
+    # «СК-35», «СК-39»: a revoke of the phone this chat stood on dropped it, the phone
+    # forgetting itself included; a move to the next phone says nothing.
     NotificationKind(
         code="chat_gone_with_phone",
         label_uk="Telegram відв'язано разом із телефоном",
@@ -225,7 +226,8 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         offered_to=None,
         mutable=False,
         sent_by="telegram_service.send_chat_unbound_with_phone",
-        audience_note="the chat that was just dropped, in its last message",
+        audience_note="the chat that was just dropped, in its last message; "
+        "the phone that forgot itself gets its own wording",
     ),
     # ---- The shift floor.
     NotificationKind(

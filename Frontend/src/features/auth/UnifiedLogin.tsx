@@ -45,6 +45,12 @@ interface UnifiedLoginProps {
      * said over the form, where the next step is decided.
      */
     notice?: string | null;
+    /**
+     * What this browser just did to itself, on its way out here («СК-40»): the
+     * reason the person is looking at a login form. Not a refusal, so not in the
+     * refusal's colours.
+     */
+    leaveNotice?: string | null;
 }
 
 function formatPhoneNumber(value: string) {
@@ -64,6 +70,7 @@ export function UnifiedLogin({
     onManagementLogin,
     isSubmitting,
     notice = null,
+    leaveNotice = null,
 }: UnifiedLoginProps) {
     const toast = useToast();
     const [step, setStep] = useState<Step>('CONTACT');
@@ -244,6 +251,15 @@ export function UnifiedLogin({
                     Введіть свій {kind === 'phone' ? 'номер телефону' : 'email'} — далі система
                     підкаже, що робити.
                 </p>
+
+                {leaveNotice && (
+                    <p
+                        role="status"
+                        className="mb-5 rounded-md border border-line bg-surface-raised p-3 text-sm font-semibold text-ink"
+                    >
+                        {leaveNotice}
+                    </p>
+                )}
 
                 {notice && (
                     <p

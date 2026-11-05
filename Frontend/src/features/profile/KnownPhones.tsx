@@ -34,6 +34,11 @@ import { whenLabel } from './whenLabel';
 /** A waiting old phone has to see the question without reopening the tab. */
 const REFRESH_MS = 30_000;
 
+/** Before a press that takes the person's chat with the phone it stands on («СК-39»). */
+const WILL_UNBIND =
+    "Разом із ним відв'яжеться Telegram — підключити знову можна з телефону, якому система довіряє.";
+const UNBOUND = "Telegram відв'язано разом із ним.";
+
 function PhoneRow({
     phone,
     canForget,
@@ -184,7 +189,11 @@ export default function KnownPhones() {
         refetchInterval: REFRESH_MS,
     });
 
-    const refresh = () => queryClient.invalidateQueries({ queryKey: authKeys.myPhones() });
+    // The profile too: «Мої дані» says the chat went with a phone, and says it at once.
+    const refresh = () => {
+        void queryClient.invalidateQueries({ queryKey: authKeys.myPhones() });
+        void queryClient.invalidateQueries({ queryKey: authKeys.myProfile() });
+    };
 
     const forget = useMutation({
         // Not paused while the browser says it is offline: a press fails now and
@@ -194,13 +203,22 @@ export default function KnownPhones() {
         onSuccess: (result, phone) => {
             // The cookie went in this same response: there is no list left to read.
             if (result.ended_self) {
-                leave();
+                leave(
+                    `Цей телефон забуто — його сеанси завершено.${result.chat_gone ? ` ${UNBOUND}` : ''}`,
+                );
                 return;
             }
-            void refresh();
-            toast.success(`«${phone.label}» забуто, його сеанси завершено`, 6000);
+            refresh();
+            toast.success(
+                `«${phone.label}» забуто, його сеанси завершено${result.chat_gone ? `. ${UNBOUND}` : ''}`,
+                6000,
+            );
         },
-        onError: (e: Error) => toast.error(e.message || "Помилка з'єднання з сервером", 6000),
+        // A phone that went elsewhere meanwhile goes with the refetch.
+        onError: (e: Error) => {
+            refresh();
+            toast.error(e.message || "Помилка з'єднання з сервером", 6000);
+        },
     });
 
     const answer = useMutation({
@@ -209,35 +227,43 @@ export default function KnownPhones() {
             authApi.answerPhoneRequest(request.request_id, choice),
         onSuccess: (result) => {
             if (result.ended_self) {
-                leave();
+                leave(
+                    `Телефон замінено — цей телефон вийшов з акаунта.${result.chat_gone ? ` ${UNBOUND}` : ''}`,
+                );
                 return;
             }
-            void refresh();
+            refresh();
             if (result.result === 'denied') toast.success('Вхід з нового телефону відхилено', 6000);
             else
                 toast.success(
                     result.replaced > 0
-                        ? `Новий телефон підтверджено, старих телефонів забуто: ${result.replaced}`
+                        ? `Новий телефон підтверджено, старих телефонів забуто: ${result.replaced}${result.chat_gone ? `. ${UNBOUND}` : ''}`
                         : 'Новий телефон підтверджено, працюють обидва',
                     6000,
                 );
         },
         // A request that died or was answered elsewhere goes with the refetch.
         onError: (e: Error) => {
-            void refresh();
+            refresh();
             toast.error(e.message || "Помилка з'єднання з сервером", 6000);
         },
     });
 
     if (phones.isPending) return <Skeleton lines={2} className="h-16 w-full" />;
 
-    if (phones.isError) {
-        // A table's session has no phones of its own to show; the route says so.
-        if (phones.error instanceof ApiError && phones.error.status === 403) return null;
+    // A table's session has no phones of its own to show; the route says so.
+    if (phones.isError && phones.error instanceof ApiError && phones.error.status === 403) {
+        return null;
+    }
+
+    // Nothing ever came back. A refetch that failed keeps the list it has, below:
+    // the person came here to act on a phone, and the 30 s poll must not take the
+    // buttons away over one lost answer.
+    if (!phones.data) {
         return (
             <div className="flex flex-col items-start gap-2">
                 <p role="alert" className="m-0 text-sm font-semibold text-danger">
-                    Список телефонів не завантажився: {phones.error.message}
+                    Список телефонів не завантажився: {phones.error?.message}
                 </p>
                 <Button variant="outline" size="sm" onClick={() => void phones.refetch()}>
                     Завантажити ще раз
@@ -253,17 +279,21 @@ export default function KnownPhones() {
     const ended = devices.filter((phone) => phone.state === 'revoked');
     const trustedCount = live.filter((phone) => phone.state === 'trusted').length;
     const busy = forget.isPending || answer.isPending;
+    // The anchor in another hand: from the anchor itself a replace moves the chat to
+    // the new phone, and a warning there would be untrue.
+    const replaceTakesTheChat = devices.some((phone) => phone.binds_telegram && !phone.is_current);
 
     const askForget = async (phone: OwnPhone) => {
         const after =
             trustedCount > 1
                 ? 'Щоб увійти з нього знову, знадобиться підтвердження.'
                 : 'Це ваш єдиний телефон: перший телефон, з якого відскановують код після цього, стане вашим без жодного підтвердження.';
+        const chat = phone.binds_telegram ? ` ${WILL_UNBIND}` : '';
         const ok = await confirm({
             title: phone.is_current ? 'Забути цей телефон?' : `Забути «${phone.label}»?`,
             message: phone.is_current
-                ? `Ви вийдете з акаунта просто зараз, і всі сеанси на цьому телефоні завершаться. ${after}`
-                : `Усі сеанси на цьому телефоні завершаться. ${after}`,
+                ? `Ви вийдете з акаунта просто зараз, і всі сеанси на цьому телефоні завершаться. ${after}${chat}`
+                : `Усі сеанси на цьому телефоні завершаться. ${after}${chat}`,
             confirmLabel: 'Забути пристрій',
             danger: true,
         });
@@ -274,7 +304,7 @@ export default function KnownPhones() {
         if (choice === 'replace') {
             const ok = await confirm({
                 title: 'Замінити цей телефон новим?',
-                message: `Працюватиме лише «${request.label}». Цей телефон і всі інші ваші телефони вийдуть з акаунта, їхні сеанси завершаться.`,
+                message: `Працюватиме лише «${request.label}». Цей телефон і всі інші ваші телефони вийдуть з акаунта, їхні сеанси завершаться.${replaceTakesTheChat ? ` ${WILL_UNBIND}` : ''}`,
                 confirmLabel: 'Замінити телефон',
                 danger: true,
             });
@@ -297,6 +327,22 @@ export default function KnownPhones() {
     return (
         <section aria-label="Телефони" className="flex flex-col gap-3">
             <h3 className="m-0 text-base font-semibold tracking-tight text-ink">Телефони</h3>
+
+            {phones.isError && (
+                <div className="flex flex-col items-start gap-2">
+                    <p role="alert" className="m-0 text-sm font-semibold text-danger">
+                        Список не оновився: {phones.error.message}
+                    </p>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        isLoading={phones.isFetching}
+                        onClick={() => void phones.refetch()}
+                    >
+                        Оновити
+                    </Button>
+                </div>
+            )}
 
             {requests.length > 0 && (
                 <ul className="m-0 flex list-none flex-col gap-2 p-0">
