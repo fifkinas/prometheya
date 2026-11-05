@@ -216,6 +216,8 @@ refused or that were not re-read keep their 28–30.10 date).
   The only written promise for this tablet is RAM's Tough-Dock for the Tab A9+/A11+ (≈ $276 + a $119 sleeve).
   Whether a tablet takes charge while it hosts USB is the tablet's own behaviour, and Samsung states it for neither
   the A8 nor the A9+: the hour's sample check decides, one hub first (`docs/stations.md`).
+- 05.11: the owner ordered one Orico PAPW2AC-C3 and one Ugreen CM478 as samples; the hour's check at a table picks the
+  hub for the order. Neither has RJ45, so the CM512 check (T6 in `docs/network-100.md`) waits until the radio fails at a table.
 
 ### E. Tempered glass — 120
 
