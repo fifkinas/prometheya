@@ -168,6 +168,26 @@ describe('Modal', () => {
         expect(overlay.className).toContain('items-end');
     });
 
+    it('placement="fullscreen" takes the whole screen, no gutter and no width cap', () => {
+        render(
+            <Modal
+                isOpen
+                onClose={() => {}}
+                placement="fullscreen"
+                chrome={false}
+                ariaLabel="Бейдж"
+            >
+                вміст
+            </Modal>,
+        );
+
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toHaveAccessibleName('Бейдж');
+        expect(dialog.className).toContain('h-dvh');
+        expect(dialog.className).not.toContain('max-w-');
+        expect(dialog.parentElement!.className).not.toMatch(/\bp-\d/);
+    });
+
     it('has no accessibility violations', async () => {
         const { baseElement } = render(
             <Modal isOpen onClose={() => {}} title="Розрахунок ЗП" description="Ставки">

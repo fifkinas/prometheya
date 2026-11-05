@@ -77,6 +77,11 @@ export const authKeys = {
      */
     myTable: () => ['auth', 'my-table'] as const,
     /**
+     * «Мій бейдж» (GET /auth/my-badge, «Т-7»). A one-time code: every read mints a
+     * new one, and the view that reads it holds the entry with `gcTime: 0`.
+     */
+    myBadge: () => ['auth', 'my-badge'] as const,
+    /**
      * The same question asked from a station's own browser («Т-2a»). The route
      * still answers for the cookie's owner; the table and the person the
      * station draws are in the key only so a cabinet read for somebody who has

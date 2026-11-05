@@ -490,6 +490,16 @@ A badge is a sticker with a QR the station's own scanner reads (`docs/auth.md`,
 «The badge»). It does what the table PIN does, with nothing typed, which is what
 a tablet without a keyboard needs.
 
+A phone can be the badge too («Т-7», `docs/auth.md`, «The badge on the phone»):
+the same twenty-five digits to the scanner and the same route, spent on the first
+read. Today that first read is the whole of it, and this is open as the plan's
+P-70. At an occupied table the first scan spends the code and answers `occupied`;
+«Пересісти сюди» sends those digits again and hears «Бейдж не діє», and a new code
+answers `occupied` again, so a phone cannot displace. At a held table the first
+scan answers `held`, and the second scan of the card still on screen is refused and
+frees nothing; a new code read inside the 15 seconds does free it, which means
+closing the card and opening it again. The printed badge does both as below.
+
 - **The scan.** A burst of exactly twenty-five digits is a badge
   (`classifyScan`, `features/stations/scans.ts`); the work screen drops it
   (`isStationGesture`), and the header's hook (`useBadgeSeat`) sends it to

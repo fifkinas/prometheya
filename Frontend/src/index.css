@@ -45,6 +45,7 @@
   --color-surface: var(--p-surface);
   --color-surface-raised: var(--p-surface-raised);
   --color-surface-hover: var(--p-surface-hover);
+  --color-scan-ground: var(--p-scan-ground);
 
   /* Текст */
   --color-ink: var(--p-ink);
@@ -136,6 +137,9 @@
   --p-surface: #131317;
   --p-surface-raised: #1c1c22;
   --p-surface-hover: #24242b;
+  /* «Т-7»: under a code a scanner reads off a screen. White in either theme:
+     the scanner reads the symbol off its quiet zone, whatever the screen is set to. */
+  --p-scan-ground: #ffffff;
 
   --p-ink: #fafafa;
   --p-ink-muted: #a1a1ab;
@@ -211,6 +215,7 @@
   --p-surface: #ffffff;
   --p-surface-raised: #ffffff;
   --p-surface-hover: #f0f0f2;
+  --p-scan-ground: #ffffff;
 
   --p-ink: #18181b;
   --p-ink-muted: #52525b;

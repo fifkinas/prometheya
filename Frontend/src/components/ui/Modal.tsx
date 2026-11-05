@@ -23,8 +23,16 @@ export interface ModalProps {
      * bottom -- a sheet from the bottom of the screen. Not cosmetic: on a shop
      * tablet the top of the screen is out of thumb reach, so choosing an absence
      * reason and filing a shift complaint open down there.
+     *
+     * fullscreen -- the whole screen, no gutter and no width cap («Т-7»): a badge
+     * held up to a scanner is the only thing on the phone while it is open.
      */
-    placement?: 'center' | 'bottom';
+    placement?: 'center' | 'bottom' | 'fullscreen';
+    /**
+     * The dialog's name to a screen reader when no `title` is drawn, which is the
+     * case for a `chrome={false}` dialog: `title` is what its header would show.
+     */
+    ariaLabel?: string;
     /**
      * false -- the primitive supplies only the portal, backdrop, Escape, focus trap
      * and role="dialog", while the content draws its own frame and padding. Needed
@@ -74,6 +82,7 @@ export const Modal: React.FC<ModalProps> = ({
     closeLabel = 'Закрити',
     placement = 'center',
     chrome = true,
+    ariaLabel,
     className = '',
 }) => {
     const panelRef = useRef<HTMLDivElement>(null);
@@ -218,7 +227,11 @@ export const Modal: React.FC<ModalProps> = ({
             // under it is thumb reach rather than decoration.
             className={[
                 'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)]',
-                placement === 'bottom' ? 'items-end p-4 pb-8' : 'items-center p-3 sm:p-5',
+                placement === 'bottom'
+                    ? 'items-end p-4 pb-8'
+                    : placement === 'fullscreen'
+                      ? 'items-stretch'
+                      : 'items-center p-3 sm:p-5',
             ].join(' ')}
             onMouseDown={(e) => {
                 // mousedown specifically, and on the backdrop specifically: otherwise the dialog
@@ -231,15 +244,17 @@ export const Modal: React.FC<ModalProps> = ({
                 ref={panelRef}
                 role="dialog"
                 aria-modal="true"
+                aria-label={ariaLabel}
                 aria-labelledby={title ? titleId : undefined}
                 aria-describedby={description ? descId : undefined}
                 tabIndex={-1}
                 className={[
                     'animate-fade-in-up w-full outline-none',
-                    sizes[size],
-                    chrome
+                    placement === 'fullscreen' ? 'h-dvh overflow-y-auto' : sizes[size],
+                    chrome && placement !== 'fullscreen'
                         ? 'max-h-[90vh] overflow-y-auto rounded-lg border border-line bg-surface shadow-3'
                         : '',
+                    chrome && placement === 'fullscreen' ? 'bg-surface' : '',
                     className,
                 ]
                     .filter(Boolean)

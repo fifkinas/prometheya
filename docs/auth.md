@@ -864,7 +864,8 @@ not the plan's `PMB.<token>`: a wedge scanner types through the keyboard
 layout, and a Ukrainian layout turns letters into Cyrillic while digits arrive
 whole on every layout. A unit serial is exactly ten digits, so the length alone
 tells a badge from a pack. The code exists on the sticker and, as a sha256, in
-`worker_badges.token_hash` — never in an answer, a journal line or a log. sha256
+`worker_badges.token_hash` — never in an answer, a journal line or a log (the
+phone's one-time code is its own thing, «The badge on the phone» below). sha256
 rather than bcrypt: this is 83 bits of randomness, not a human secret, and the
 scan must answer in milliseconds.
 
@@ -941,6 +942,44 @@ browser. `core.security.is_table_session` reads it off the session row, and:
   clock_without_money`, the station header's own rule).
 
 The phone's session carries no `station_code` and reads all of it.
+
+### The badge on the phone («Т-7», 05.11.2026)
+
+The printed code is permanent, so a photo of it is a badge in somebody else's
+gallery; the phone never draws it. It asks for a new one
+(`services/phone_badges.py`): the same twenty-five digits, one read or ninety
+seconds, bound to the person whose cookie asked. A screenshot is dead after
+either.
+
+**`GET /api/v1/auth/my-badge`** mints on every read and answers `{code,
+expires_at}` with `Cache-Control: no-store`; the service worker's `/api/` rule is
+`NetworkOnly`, so no cache holds a code either. Redis holds `sha256(code) ->
+worker id` for 90 s under a key that is the hash: the code itself reaches this
+answer and the QR it draws, never a log, a journal line, a Redis key or the row
+`worker_badges`.
+
+- **Who is refused.** A table session (`refuse_table_session_profile`: a badge at
+  a shared screen must not buy credentials). A view-as session, 403: `get_current_user`
+  answers with the person being viewed, and nobody mints for another. A post in
+  `password_2fa_roles()`, 403: a badge seats it but does not sign it in, and such
+  an account has no phone door, so it keeps the printed badge (`offered_to`).
+  `GET /auth/profile` carries the same answer as `phone_badge`, which is what draws
+  the button; the rule is the route's, the field only saves a refused tap.
+- **The rate limit** is `RateLimit("my_badge", 12, 600)` keyed per session
+  (`key_by=cookie_session_subject`), not per address: behind the plant's NAT an
+  address is the whole hall. A card held open spends seven in ten minutes.
+- **A Redis that does not answer.** On minting: 503 with a Ukrainian sentence that
+  names the cause and the two other ways in, never a 500. On the station's read:
+  `consume` answers None and `authenticate_badge` goes on to the printed check, so
+  the printed badge works through the outage.
+- **At the station** the digits take the route above with the phone tried first.
+  `consume` is GETDEL, so of two scanners racing for one code one reads it. An
+  archived person's unspent code is the same «Бейдж не діє» as a printed one. The
+  journal names the channel: «Увійшов бейджем з телефону на столі «{label}»», the
+  printed wording unchanged.
+- **`consume` is the only place a code is spent.** A code does not survive its
+  first read, and the two steps that send the same digits again are the plan's open
+  P-70; what they do today is in `docs/stations.md`, «Taking a table with a badge».
 
 ## The print agent — a credential held by a machine («М»)
 

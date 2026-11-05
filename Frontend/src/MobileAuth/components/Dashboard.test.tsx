@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Dashboard } from './Dashboard';
 import { authApi, type MyProduction, type MyTable } from '@/api/authService';
 import { productionApi } from '@/api/production.api';
+import { ApiError, NetworkError } from '@/api/client';
 import { authKeys } from '@/api/queryKeys';
 import type { WorkerStats } from '@/api/stats.api';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
@@ -58,6 +59,12 @@ vi.mock('@/api/production.api', async (importOriginal) => {
 
 vi.mock('@/MobileAuth/components/WorkerPayTab', () => ({
     WorkerPayTab: ({ month }: { month: string }) => <div>pay-tab-stub {month}</div>,
+}));
+
+vi.mock('@/MobileAuth/components/MyBadge', () => ({
+    MyBadge: ({ name, onClose }: { name: string; onClose: () => void }) => (
+        <button onClick={onClose}>badge-card-stub {name}</button>
+    ),
 }));
 
 vi.mock('@/features/profile/MyProfileModal', () => ({
@@ -388,6 +395,66 @@ describe('Dashboard when the chat went with a phone («СК-35»)', () => {
 
         await waitFor(() => expect(authApi.getProfile).toHaveBeenCalled());
         expect(screen.queryByText(LINE)).toBeNull();
+    });
+});
+
+describe('Dashboard «Мій бейдж»', () => {
+    const PROFILE = {
+        full_name: 'Тест Людина',
+        unique_code: '042',
+        specialization: null,
+        phone: null,
+        email: null,
+        editable: [],
+    };
+    const BUTTON = { name: 'Мій бейдж' };
+
+    afterEach(() => {
+        vi.mocked(authApi.getProfile).mockReset();
+    });
+
+    it('offers it on the first screen and opens the card in one tap', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getProfile).mockResolvedValue({ ...PROFILE, phone_badge: true });
+        renderCabinet();
+
+        await user.click(await screen.findByRole('button', BUTTON));
+
+        expect(screen.getByText('badge-card-stub Тест Людина')).toBeInTheDocument();
+    });
+
+    it('offers nothing to an account the server says has no badge on the phone', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue({ ...PROFILE, phone_badge: false });
+        renderCabinet();
+
+        await waitFor(() => expect(authApi.getProfile).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByText('Тест Людина')).toBeInTheDocument());
+        expect(screen.queryByRole('button', BUTTON)).toBeNull();
+    });
+
+    it('offers nothing to a table session, whose profile read is refused', async () => {
+        vi.mocked(authApi.getProfile).mockRejectedValue(
+            new ApiError(403, { detail: 'Цей вхід за столом.' }),
+        );
+        renderCabinet();
+
+        await waitFor(() => expect(authApi.getProfile).toHaveBeenCalled());
+        await act(async () => {});
+        expect(screen.queryByRole('button', BUTTON)).toBeNull();
+    });
+
+    it('still offers it when the read never reached the server: the card says what to do', async () => {
+        vi.mocked(authApi.getProfile).mockRejectedValue(new NetworkError('немає'));
+        renderCabinet();
+
+        expect(await screen.findByRole('button', BUTTON)).toBeInTheDocument();
+    });
+
+    it('stands once on the first screen, beside the name', async () => {
+        vi.mocked(authApi.getProfile).mockResolvedValue({ ...PROFILE, phone_badge: true });
+        renderCabinet();
+
+        expect(await screen.findAllByRole('button', BUTTON)).toHaveLength(1);
     });
 });
 

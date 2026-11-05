@@ -27,7 +27,7 @@ issued again, which kills the codes nobody holds.
 """
 
 from collections.abc import Sequence
-from typing import Any, TypedDict, cast
+from typing import Any, NamedTuple, TypedDict, cast
 
 from fastapi import HTTPException
 from sqlalchemy import CursorResult, func, select, update
@@ -39,7 +39,7 @@ from core.printer_registry import BADGE_KIND, printer_for_kind
 from core.schemas import post_label
 from core.timeutils import now_kyiv
 from database.models import AdminActionLog, Worker, WorkerBadge
-from services import printer_service, worker_journal
+from services import phone_badges, printer_service, worker_journal
 from services.admin_authority import assert_can_manage, can_manage
 from services.foreman_service import on_the_floor_today
 from services.label_render import LabelOverflowError, badge_items, ezpl_items
@@ -185,21 +185,36 @@ async def revoke_badge(db: AsyncSession, target: Worker, actor: Worker | None, r
     return bool(revoked)
 
 
-async def authenticate_badge(db: AsyncSession, scanned: str | None) -> Worker:
-    """The person whose badge this is, or BADGE_REFUSED -- the same for every miss."""
+class BadgeHolder(NamedTuple):
+    """Whose badge was read, and whether a phone showed it («Т-7»): the journal says which."""
+
+    worker: Worker
+    from_phone: bool
+
+
+async def authenticate_badge(db: AsyncSession, scanned: str | None) -> BadgeHolder:
+    """The person whose badge this is, or BADGE_REFUSED -- the same for every miss.
+
+    The phone's one-time code first, spent by the read (`phone_badges.consume`);
+    then the printed badge. An archived person's unspent code is refused as a
+    printed one is.
+    """
     code = badge_code_from_scan(scanned)
     if code is None:
         raise HTTPException(status_code=401, detail=BADGE_REFUSED)
-    worker = (
-        await db.execute(
+    minted_for = await phone_badges.consume(code)
+    if minted_for is not None:
+        statement = select(Worker).where(Worker.id == minted_for)
+    else:
+        statement = (
             select(Worker)
             .join(WorkerBadge, WorkerBadge.worker_id == Worker.id)
             .where(WorkerBadge.token_hash == badge_hash(code), WorkerBadge.revoked_at.is_(None))
         )
-    ).scalar_one_or_none()
+    worker = (await db.execute(statement)).scalar_one_or_none()
     if worker is None or worker.archived_at is not None:
         raise HTTPException(status_code=401, detail=BADGE_REFUSED)
-    return worker
+    return BadgeHolder(worker, minted_for is not None)
 
 
 # --------------------------------------------------------------------------

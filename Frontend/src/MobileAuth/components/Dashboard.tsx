@@ -1,15 +1,25 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { CalendarDays, Printer, SlidersHorizontal, TrendingDown, TrendingUp } from 'lucide-react';
+import {
+    CalendarDays,
+    Printer,
+    QrCode,
+    SlidersHorizontal,
+    TrendingDown,
+    TrendingUp,
+} from 'lucide-react';
 
 import { authApi } from '@/api/authService';
+import { NetworkError } from '@/api/client';
 import { authKeys } from '@/api/queryKeys';
+import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import type { WorkerStats } from '@/api/stats.api';
 import {
+    Avatar,
     Badge,
     Button,
     Card,
@@ -25,6 +35,7 @@ import { formatFullDate, todayKyivISO } from '@/lib/date';
 import { ShiftToday } from './ShiftToday';
 import { WorkerPayTab } from './WorkerPayTab';
 import { MyLabelsBlock } from './MyLabelsBlock';
+import { MyBadge } from './MyBadge';
 import { MyProductionBlock } from './MyProductionBlock';
 import { TableTab } from './TableTab';
 import { TakeTableTab } from './TakeTableTab';
@@ -207,6 +218,27 @@ export function Dashboard({
 }: DashboardProps) {
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
+    const [badgeOpen, setBadgeOpen] = useState(false);
+    /**
+     * The card: the face, the post and whether «Мій бейдж» is offered («Т-7»).
+     *
+     * The server's answer decides the button: a table session is refused this
+     * read, and an account with a password or a view-as session reads
+     * `phone_badge: false`. A read that never reached the server still offers it,
+     * because that person is the one the card's offline sentence is for.
+     */
+    const profile = useQuery({
+        queryKey: authKeys.myProfile(),
+        queryFn: authApi.getProfile,
+        retry: false,
+    });
+    const offersBadge = profile.data
+        ? profile.data.phone_badge === true
+        : profile.error instanceof NetworkError;
+    const ownPhoto = (size: 'thumb' | 'full') =>
+        profile.data?.worker_id === undefined
+            ? undefined
+            : workerPhotoUrl(profile.data.worker_id, size, profile.data.photo_version);
     /**
      * The tab the person has chosen, or null while they have chosen none.
      *
@@ -314,17 +346,30 @@ export function Dashboard({
         // the very thing the shop floor reads, capped so the column does not
         // stretch to 1900px of white space.
         <div className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-5 bg-canvas p-5 pb-8">
-            <header className="flex items-start justify-between gap-3 pt-2">
-                <div className="min-w-0">
-                    <p className="overline">З поверненням,</p>
-                    <h1 className="mt-1 truncate text-2xl font-semibold tracking-tight text-ink">
-                        {workerName}
-                    </h1>
-                    <Badge tone="accent" className="mt-3">
-                        Табельний № {workerNumber}
-                    </Badge>
+            <header className="flex flex-col gap-4 pt-2">
+                <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                        <Avatar name={workerName} src={ownPhoto('thumb')} size="lg" />
+                        <div className="min-w-0">
+                            <p className="overline">З поверненням,</p>
+                            <h1 className="mt-1 break-words text-2xl font-semibold tracking-tight text-ink">
+                                {workerName}
+                            </h1>
+                            <Badge tone="accent" className="mt-3">
+                                Табельний № {workerNumber}
+                            </Badge>
+                        </div>
+                    </div>
+                    <ThemeToggleButton />
                 </div>
-                <ThemeToggleButton />
+                {/* P-63: on the first screen, beside the name and the face, and in
+                    no tab: at a scanner this is the one thing the phone is for. */}
+                {offersBadge && (
+                    <Button size="xl" className="w-full" onClick={() => setBadgeOpen(true)}>
+                        <QrCode size={20} aria-hidden="true" />
+                        Мій бейдж
+                    </Button>
+                )}
             </header>
 
             <ChatWentWithPhone onOpenProfile={() => setProfileOpen(true)} />
@@ -528,6 +573,14 @@ export function Dashboard({
             </div>
 
             {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+            {badgeOpen && (
+                <MyBadge
+                    name={workerName}
+                    post={profile.data?.specialization_label}
+                    photoSrc={ownPhoto('full')}
+                    onClose={() => setBadgeOpen(false)}
+                />
+            )}
         </div>
     );
 }

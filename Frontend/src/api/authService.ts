@@ -216,10 +216,23 @@ export const ProfileSchema = z.object({
     telegram_bound: z.boolean().optional(),
     /** The chat went with the phone that bound it («СК-35»), until the person binds again. */
     telegram_lost_with_phone: z.boolean().optional(),
+    /** Whose card this is: the photograph's URL is built from it («Т-7»). */
+    worker_id: z.number().optional(),
+    /** The photograph's version, null with no photograph. See `workerPhotoUrl`. */
+    photo_version: z.number().nullable().optional(),
+    /**
+     * Whether «Мій бейдж» is offered («Т-7»): the gate `GET /auth/my-badge` itself
+     * applies, shipped once. Absent on a rolled-back server: no button.
+     */
+    phone_badge: z.boolean().optional(),
     /** Only on the answer to a save — whether anything actually moved. */
     changed: z.boolean().optional(),
 });
 export type MyProfile = z.infer<typeof ProfileSchema>;
+
+/** «Т-7»: a one-time badge code. It stays in the view that draws it (`MyBadge`). */
+export const MyBadgeSchema = z.object({ code: z.string(), expires_at: z.string() });
+export type MyBadgeCode = z.infer<typeof MyBadgeSchema>;
 
 export const TelegramLinkSchema = z.object({ status: z.string(), ticket: z.string() });
 export type TelegramLink = z.infer<typeof TelegramLinkSchema>;
@@ -612,6 +625,7 @@ export const StationBadgeResultSchema = BindResultSchema.extend({
 export type StationBadgeResult = z.infer<typeof StationBadgeResultSchema>;
 
 const StationBadgeEnvelope = z.object({ status: z.string(), data: StationBadgeResultSchema });
+const MyBadgeEnvelope = z.object({ status: z.string(), data: MyBadgeSchema });
 
 export interface StationLoginPayload {
     payroll_number: string;
@@ -1030,6 +1044,12 @@ export const authApi = {
     stationBadge: async (payload: StationBadgePayload): Promise<StationBadgeResult> => {
         const data = await api.post<unknown>('/api/v1/auth/station-badge', payload);
         return validate(StationBadgeEnvelope, data, 'auth/station-badge').data;
+    },
+
+    /** A new one-time badge code for this phone: every call mints one («Т-7»). */
+    getMyBadge: async (): Promise<MyBadgeCode> => {
+        const data = await api.get<unknown>('/api/v1/auth/my-badge');
+        return validate(MyBadgeEnvelope, data, 'auth/my-badge').data;
     },
 
     /** Whether this account has a table PIN, and since when. */

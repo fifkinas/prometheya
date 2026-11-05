@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 
 import { Modal } from './Modal';
 
-export type AvatarSize = 'sm' | 'md' | 'lg' | 'xl';
+export type AvatarSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl';
 
 export interface AvatarProps {
     /** The person's full name. The initials come from it, and so does the tint. */
@@ -46,6 +46,9 @@ const sizes: Record<AvatarSize, string> = {
     // name: the card a foreman opens off a roster row, on a tablet held at
     // arm's length. 64px there is still a thumbnail of somebody.
     xl: 'h-24 w-24 text-2xl',
+    // The phone's badge («Т-7»): whoever is beside the scanner matches this
+    // face to the person holding it, at arm's length.
+    '2xl': 'h-28 w-28 text-3xl',
 };
 
 /**

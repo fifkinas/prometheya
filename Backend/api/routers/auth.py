@@ -75,6 +75,7 @@ from services import (
     canvas_service,
     notification_prefs,
     payments,
+    phone_badges,
     production_service,
     productivity,
     self_attendance,
@@ -788,7 +789,7 @@ async def station_badge(
     holds this table is an ordinary badge scan. Another person's badge is the
     take-over it always was.
     """
-    worker = await worker_badges.authenticate_badge(db, data.code)
+    worker, from_phone = await worker_badges.authenticate_badge(db, data.code)
     if data.release:
         released = await production_service.release_by_badge(db, worker, data.workplace_code)
         if released is not None:
@@ -812,7 +813,10 @@ async def station_badge(
         worker_id=worker.id,
         actor_name=worker.full_name,
         action_type="other",
-        details=f"Увійшов бейджем на столі «{workplace.get('label_uk') or workplace['code']}»",
+        details=(
+            f"Увійшов бейджем{' з телефону' if from_phone else ''} на столі "
+            f"«{workplace.get('label_uk') or workplace['code']}»"
+        ),
     )
     if station_pin.may_hold_station_cookie(worker):
         lifetime = station_pin.STATION_SESSION_LIFETIME
@@ -823,6 +827,42 @@ async def station_badge(
     else:
         await db.commit()
     return {"status": "success", "data": result}
+
+
+@router.get(
+    "/my-badge",
+    dependencies=[
+        # By session, not by the default address: the whole hall leaves through
+        # one, and a badge open on one phone asks every 90 s by itself.
+        Depends(
+            RateLimit(
+                "my_badge",
+                limit=12,
+                window=600,
+                key_by=cookie_session_subject,
+                message=phone_badges.RATE_LIMITED,
+            )
+        ),
+    ],
+)
+async def my_badge(
+    request: Request,
+    response: Response,
+    current_user: Worker = Depends(refuse_table_session_profile),
+):
+    """A one-time badge code for the phone that asks («Т-7»): one read or 90 seconds.
+
+    A GET that mints, so `no-store`, and the route refuses a table session: a
+    badge at a shared screen must not buy a code that seats its finder again.
+    `get_current_user` answers a view-as session with the person being viewed,
+    and a director must not hold a code that seats somebody else.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    if getattr(request.state, "viewing_as", None) is not None:
+        raise HTTPException(status_code=403, detail=phone_badges.VIEW_AS_REFUSED)
+    if not phone_badges.offered_to(current_user):
+        raise HTTPException(status_code=403, detail=phone_badges.MANAGEMENT_LOGIN_REFUSED)
+    return {"status": "success", "data": await phone_badges.mint(current_user)}
 
 
 class StationPinRequest(BaseModel):
@@ -1199,13 +1239,22 @@ class ProfileEdit(BaseModel):
 
 
 @router.get("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])
-async def my_profile(current_user: Worker = Depends(refuse_table_session_profile)):
+async def my_profile(
+    request: Request,
+    current_user: Worker = Depends(refuse_table_session_profile),
+    db: AsyncSession = Depends(get_db),
+):
     """Name, payroll number, post, phone, email -- and which of those are yours.
 
     Refused on a session a table PIN or a badge opened («Т-1»): the contacts
     stay off a shared screen.
     """
-    return {"status": "success", "profile": self_profile.own_profile(current_user)}
+    profile = await self_profile.own_profile_with_photo(db, current_user)
+    # The person being viewed is not the person holding the phone: `/my-badge`
+    # refuses this session, so its button is not offered («Т-7»).
+    if getattr(request.state, "viewing_as", None) is not None:
+        profile["phone_badge"] = False
+    return {"status": "success", "profile": profile}
 
 
 @router.patch("/profile", dependencies=[Depends(RateLimit("my_profile", limit=240, window=600))])

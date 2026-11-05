@@ -20,13 +20,14 @@ from core.logger import logger
 from core.role_registry import password_2fa_roles
 from core.schemas import post_label
 from database.models import AdminActionLog, Worker
-from services import worker_journal
+from services import phone_badges, worker_journal
 from services.admin_people import (
     contact_conflict_detail,
     normalized_email,
     normalized_phone,
     unchanged_contact,
 )
+from services.photo_service import photo_versions
 
 
 class ContactEdit(Protocol):
@@ -56,6 +57,7 @@ def own_profile(worker: Worker) -> dict[str, object]:
     the server will refuse.
     """
     return {
+        "worker_id": worker.id,
         "full_name": worker.full_name,
         "unique_code": worker.unique_code,
         "specialization": worker.specialization,
@@ -79,7 +81,21 @@ def own_profile(worker: Worker) -> dict[str, object]:
         # filled column, which only `_settle_chat` leaves. It stays until the
         # person binds again, so a refetch cannot lose the sentence.
         "telegram_lost_with_phone": not worker.tg_chat_id and worker.tg_bound_device_id is not None,
+        # «Мій бейдж» on the cabinet's first screen reads this («Т-7»): the route's
+        # own gate, said once, as `password_login` above is.
+        "phone_badge": phone_badges.offered_to(worker),
     }
+
+
+async def own_profile_with_photo(db: AsyncSession, worker: Worker) -> dict[str, object]:
+    """`own_profile` plus the photograph's version, or None when there is no photograph.
+
+    The cabinet's header and the phone badge draw the face from it («Т-7»), and
+    the screen keeps the answer of an edit as its copy, so an edit answers with
+    the version too.
+    """
+    versions = await photo_versions(db, [worker.id])
+    return {**own_profile(worker), "photo_version": versions.get(worker.id)}
 
 
 async def update_own_contacts(
@@ -142,4 +158,4 @@ async def update_own_contacts(
         await db.commit()
         logger.info("[ПРОФІЛЬ] %s: %s", worker.full_name, "; ".join(changes))
 
-    return {**own_profile(worker), "changed": bool(changes)}
+    return {**await own_profile_with_photo(db, worker), "changed": bool(changes)}
