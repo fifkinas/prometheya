@@ -135,6 +135,41 @@ describe('readTablet', () => {
 });
 
 describe('runTabletCommand', () => {
+    it('answers a move first, then carries it out («СК-38»)', async () => {
+        const order: string[] = [];
+        vi.mocked(productionApi.ackTabletCommand).mockImplementation(() => {
+            order.push('answer');
+            return Promise.resolve();
+        });
+
+        await runTabletCommand(
+            '1_1',
+            FULLY_ID,
+            { id: 'c9', kind: 'move_table', to_code: '2_2' },
+            (toCode) => order.push(`go ${toCode}`),
+        );
+
+        expect(order).toEqual(['answer', 'go 2_2']);
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c9', {
+            device_id: FULLY_ID,
+            status: 'done',
+        });
+    });
+
+    it('still moves when the answer did not reach the server', async () => {
+        vi.mocked(productionApi.ackTabletCommand).mockRejectedValue(new Error('offline'));
+        const go = vi.fn();
+
+        await runTabletCommand(
+            null,
+            FULLY_ID,
+            { id: 'c10', kind: 'move_table', to_code: '2_2' },
+            go,
+        );
+
+        expect(go).toHaveBeenCalledWith('2_2');
+    });
+
     it('answers before it reloads: the reload ends the page', async () => {
         const order: string[] = [];
         vi.mocked(productionApi.ackTabletCommand).mockImplementation(() => {
@@ -143,7 +178,7 @@ describe('runTabletCommand', () => {
         });
         setFully({ loadStartUrl: () => order.push('reload') });
 
-        await runTabletCommand('1_1', FULLY_ID, { id: 'c1', kind: 'reload_page' });
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c1', kind: 'reload_page' }, vi.fn());
 
         expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c1', {
             device_id: FULLY_ID,
@@ -160,13 +195,13 @@ describe('runTabletCommand', () => {
         });
         setFully({ rebootDevice: () => order.push('reboot') });
 
-        await runTabletCommand('1_1', FULLY_ID, { id: 'c2', kind: 'reboot_tablet' });
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c2', kind: 'reboot_tablet' }, vi.fn());
 
         expect(order).toEqual(['answer', 'reboot']);
     });
 
     it('refuses a reboot outside Fully with the reason', async () => {
-        await runTabletCommand('1_1', FULLY_ID, { id: 'c3', kind: 'reboot_tablet' });
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c3', kind: 'reboot_tablet' }, vi.fn());
         expect(productionApi.ackTabletCommand).toHaveBeenCalledWith('1_1', 'c3', {
             device_id: FULLY_ID,
             status: 'failed',
@@ -179,7 +214,7 @@ describe('runTabletCommand', () => {
         const loadStartUrl = vi.fn();
         setFully({ loadStartUrl });
 
-        await runTabletCommand('1_1', FULLY_ID, { id: 'c4', kind: 'reload_page' });
+        await runTabletCommand('1_1', FULLY_ID, { id: 'c4', kind: 'reload_page' }, vi.fn());
 
         expect(loadStartUrl).toHaveBeenCalledTimes(1);
     });

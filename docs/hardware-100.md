@@ -31,7 +31,7 @@ workstation»; `scripts/station-tablet/install.md`), whose software is already o
                                                                            the SERVER prints to it on TCP 9100
 ```
 
-- **The tablet** runs `/station/<code>` full screen in Fully Kiosk Browser, provisioned as Device Owner by
+- **The tablet** runs its table's page (one start address, the site says which table, «СК-38») full screen in Fully Kiosk Browser, provisioned as Device Owner by
   QR at first boot (Т-4, `scripts/station-tablet/install.md`): no navigation bar, no notifications,
   battery protection on, «Перезавантажити планшет» from «Пристрої». It is signed in as nobody; the person
   is whoever holds the table (the phone's QR — СК-9a puts the login QR on the station page itself — or the

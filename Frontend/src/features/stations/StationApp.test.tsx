@@ -2,7 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
@@ -10,7 +10,7 @@ import { productionApi, type StationView } from '@/api/production.api';
 import type { ChannelListener } from '@/hooks/useStationChannel';
 import StationApp from './StationApp';
 import { makeQueryClient, makeStationView } from './stationFixtures';
-import { STATION_CODE_KEY } from './stationHoming';
+import { STATION_CODE_KEY, STATION_MOVED_OFF_KEY } from './stationHoming';
 
 // The socket is useStationChannel's own test's business; here it never opens.
 // The passenger it is handed — the login code («СК-9a») — is kept, so a case
@@ -110,6 +110,152 @@ function renderAt(path = '/station/weld_1') {
         </QueryClientProvider>,
     );
 }
+
+/**
+ * «СК-38»: the start address of every tablet is the bare `/station`, and the
+ * table is the server's word. An old `/station/<code>` keeps working.
+ */
+describe('StationApp on a tablet', () => {
+    const TABLET_UA =
+        'Mozilla/5.0 (Linux; Android 14; SM-X230 Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/129.0.6668.100 Safari/537.36';
+    const UNBOUND = {
+        tablet_id: 7,
+        name: 'Планшет № 4',
+        commands: [],
+        bound: null,
+        kiosk_id: 'abc123xyz',
+    };
+    const SENTENCE =
+        'Планшет «Планшет № 4» ще не закріплений за столом — закріпіть його на «Пристрої → Планшети»';
+
+    beforeEach(() => {
+        window.localStorage.clear();
+        Object.defineProperty(navigator, 'userAgent', { value: TABLET_UA, configurable: true });
+        vi.spyOn(productionApi, 'tabletBeat').mockResolvedValue({ tablet_id: 7, commands: [] });
+        vi.spyOn(productionApi, 'ackTabletCommand').mockResolvedValue(undefined);
+    });
+
+    afterEach(() => {
+        Reflect.deleteProperty(navigator, 'userAgent');
+        vi.restoreAllMocks();
+    });
+
+    it('opens the table its cookie is bound to, whatever the storage remembers', async () => {
+        window.localStorage.setItem(STATION_CODE_KEY, 'weld_1');
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockResolvedValue({
+            ...UNBOUND,
+            bound: 'sold_1',
+        });
+        const getStation = vi
+            .spyOn(productionApi, 'getStation')
+            .mockImplementation(stationByCode());
+        renderAt('/station');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(getStation).toHaveBeenCalledWith('sold_1');
+        expect(getStation).not.toHaveBeenCalledWith('weld_1');
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+
+    it('says its name and the sentence when unbound, with the identity to compare', async () => {
+        window.localStorage.setItem(STATION_CODE_KEY, 'weld_1');
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockResolvedValue(UNBOUND);
+        const getStation = vi.spyOn(productionApi, 'getStation');
+        renderAt('/station');
+
+        expect(await screen.findByText(SENTENCE)).toBeInTheDocument();
+        expect(screen.getByText('Пристрій abc123')).toBeInTheDocument();
+        expect(getStation).not.toHaveBeenCalled();
+    });
+
+    it('is never silent about a scan on the unbound screen', async () => {
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockResolvedValue(UNBOUND);
+        renderAt('/station');
+        await screen.findByText(SENTENCE);
+
+        await scan('PACK-1');
+
+        expect(screen.getByRole('status')).toHaveTextContent('це не наклейка стола');
+    });
+
+    it('asks for the password with no cookie, and asks the server again after it', async () => {
+        const beat = vi
+            .spyOn(productionApi, 'tabletHomeBeat')
+            .mockRejectedValueOnce(new ApiError(401, { detail: LOCKED }))
+            .mockResolvedValue(UNBOUND);
+        const unlock = vi.spyOn(authApi, 'unlockKiosk').mockResolvedValue({ status: 'success' });
+        const user = userEvent.setup();
+        renderAt('/station');
+
+        expect(await screen.findByText(LOCKED)).toBeInTheDocument();
+        await user.type(screen.getByLabelText('Пароль планшета'), 'correct-horse');
+        await user.click(screen.getByRole('button', { name: 'Розблокувати' }));
+
+        // No table here, so the cookie is minted unbound.
+        expect(unlock).toHaveBeenCalledWith('correct-horse', undefined);
+        expect(await screen.findByText(SENTENCE)).toBeInTheDocument();
+        expect(beat).toHaveBeenCalledTimes(2);
+    });
+
+    it('goes where a move from «Пристрої» sends it, once the page has answered', async () => {
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockResolvedValue({
+            ...UNBOUND,
+            commands: [{ id: 'c1', kind: 'move_table', to_code: 'sold_1' }],
+        });
+        vi.spyOn(productionApi, 'getStation').mockImplementation(stationByCode());
+        renderAt('/station');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith(
+            null,
+            'c1',
+            expect.objectContaining({ status: 'done' }),
+        );
+        expect(window.localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+    });
+
+    it('reaches the remembered table when nobody answers', async () => {
+        window.localStorage.setItem(STATION_CODE_KEY, 'sold_1');
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockRejectedValue(new TypeError('offline'));
+        vi.spyOn(productionApi, 'getStation').mockImplementation(stationByCode());
+        renderAt('/station');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+    });
+
+    it('says so when nobody answers and it remembers nothing', async () => {
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockRejectedValue(new TypeError('offline'));
+        renderAt('/station');
+
+        expect(await screen.findByRole('alert')).toBeInTheDocument();
+        expect(screen.getByText('Планшет сам спробує ще раз за хвилину.')).toBeInTheDocument();
+    });
+
+    it('keeps an old start URL working as it did, without asking the server', async () => {
+        const home = vi.spyOn(productionApi, 'tabletHomeBeat');
+        vi.spyOn(productionApi, 'getStation').mockImplementation(stationByCode());
+        renderAt('/station/weld_1');
+
+        expect(await screen.findByRole('heading', { name: 'Зварювання 1' })).toBeInTheDocument();
+        expect(productionApi.tabletBeat).toHaveBeenCalledWith('weld_1', expect.anything());
+        expect(home).not.toHaveBeenCalled();
+    });
+
+    it('asks the server at an old URL naming the table a move took it off', async () => {
+        window.localStorage.setItem(STATION_MOVED_OFF_KEY, 'weld_1');
+        vi.spyOn(productionApi, 'tabletHomeBeat').mockResolvedValue({
+            ...UNBOUND,
+            bound: 'sold_1',
+        });
+        const getStation = vi
+            .spyOn(productionApi, 'getStation')
+            .mockImplementation(stationByCode());
+        renderAt('/station/weld_1');
+
+        expect(await screen.findByRole('heading', { name: 'Паяння 1' })).toBeInTheDocument();
+        expect(getStation).not.toHaveBeenCalledWith('weld_1');
+    });
+});
 
 describe('StationApp', () => {
     beforeEach(() => {

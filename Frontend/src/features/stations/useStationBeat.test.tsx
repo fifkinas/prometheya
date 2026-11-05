@@ -29,7 +29,7 @@ import { productionApi } from '@/api/production.api';
 import * as idb from 'idb-keyval';
 
 import { flushOutbox, loadOutbox, OUTBOX_KEY, resetOutboxForTests } from './scanOutbox';
-import { STATION_CODE_KEY } from './stationHoming';
+import { STATION_CODE_KEY, STATION_MOVED_OFF_KEY } from './stationHoming';
 import {
     PC_BEAT_MS,
     PC_DEVICE_ID_KEY,
@@ -102,6 +102,44 @@ describe('stationBeatKind and pcDeviceId', () => {
         expect(first).toMatch(/^[0-9a-f]{32}$/);
         expect(localStorage.getItem(PC_DEVICE_ID_KEY)).toBe(first);
         expect(pcDeviceId()).toBe(first);
+    });
+});
+
+describe('useStationBeat on a tablet («СК-38»)', () => {
+    it('goes to the table a move names, keeps the code and notes the table it left', async () => {
+        setUserAgent(TABLET_UA);
+        vi.mocked(productionApi.ackTabletCommand).mockResolvedValue(undefined);
+        vi.mocked(productionApi.tabletBeat).mockResolvedValueOnce({
+            tablet_id: 7,
+            commands: [{ id: 'c1', kind: 'move_table', to_code: 'sold_1' }],
+            kiosk_id: 'abc123xyz',
+        });
+        const { result } = renderBeat('tablet');
+        await settle();
+
+        expect(result.current).toBe('/station/sold_1');
+        expect(productionApi.ackTabletCommand).toHaveBeenCalledWith(
+            'weld_1',
+            'c1',
+            expect.objectContaining({ status: 'done' }),
+        );
+        expect(localStorage.getItem(STATION_CODE_KEY)).toBe('sold_1');
+        expect(localStorage.getItem(STATION_MOVED_OFF_KEY)).toBe('weld_1');
+    });
+
+    it('returns the kiosk identity its beat came under, for the corner of the screen', async () => {
+        setUserAgent(TABLET_UA);
+        vi.mocked(productionApi.tabletBeat).mockResolvedValue({
+            tablet_id: 7,
+            commands: [],
+            kiosk_id: 'abc123xyz',
+        });
+        const { result } = renderHook(() => useStationBeat('tablet', 'weld_1', false), {
+            wrapper,
+        });
+        await settle();
+
+        expect(result.current).toBe('abc123xyz');
     });
 });
 

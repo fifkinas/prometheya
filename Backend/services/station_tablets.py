@@ -1,4 +1,4 @@
-"""The table tablet: its heartbeat, its row on «Пристрої», its two acts («Т-2b»).
+"""The table tablet: its heartbeat, its row on «Пристрої», its acts («Т-2b», «СК-38»).
 
 Batch «Т» (designed 27.09.2026): the table's screen is a tablet in a locked box
 running `/station/<code>` in Fully Kiosk. Nothing on the server knew a tablet:
@@ -21,6 +21,23 @@ overwritten by the next scan's. The box is in process memory, one command per
 tablet, the `station_commands` idiom («С-4») keyed by tablet id; the station
 view carries `tablet_command_waiting` so the page, which refetches that view on
 every push of its topic, beats at once instead of at the end of its minute.
+
+**The move («СК-38», the owner 04.11.2026, plan P-62).** A third command in the
+same box: «Поставити на стіл…» / «Перенести на стіл…» on the tablet's row. The
+beat that takes it answers with the table, the route re-mints the kiosk cookie
+bound to it (`api/routers/production.py`, as `pc_beat` does since «СК-28») and
+the page writes its homed code and navigates. The refusals are the PC page's
+own (`device_admin._refuse_move`), and the move is addressed to the kiosk
+identity the admin saw («СК-29»): `_kids` keeps the identity of each tablet's
+last beat, in memory like the box, because a tablet the refusals let through
+has beaten within two and a half minutes. After a restart the row names no
+identity until its next beat, and a press in that minute is refused.
+
+**The page with no table (`record_home_beat`).** The start address of every
+tablet is the bare `/station`; its beat goes to `POST /station/tablet-beat` and
+its answer says which table the kiosk cookie is bound to. Bound, the row takes
+that table and the page opens it. Unbound, the row reads no table, the page
+says so and keeps beating, and the office sees it at once.
 """
 
 from __future__ import annotations
@@ -68,7 +85,10 @@ BEATS_MISSED_MAX = 32_767
 
 RELOAD_PAGE = "reload_page"
 REBOOT_TABLET = "reboot_tablet"
-KINDS = (RELOAD_PAGE, REBOOT_TABLET)
+MOVE_TABLE = "move_table"
+KINDS = (RELOAD_PAGE, REBOOT_TABLET, MOVE_TABLE)
+# What `send` queues; the move names a table and comes through `send_move`.
+ACTS = (RELOAD_PAGE, REBOOT_TABLET)
 # A beat comes every minute and the page beats at once on the station view's
 # flag: a command nobody fetched in two and a half minutes is a tablet that
 # went quiet after the send.
@@ -94,10 +114,15 @@ TABLET_NOT_FULLY = (
 )
 TABLET_BUSY = "Попередню команду для планшета «{name}» ще не виконано — зачекайте хвилину."
 FORGET_ONLINE = "Планшет «{name}» на зв'язку — забути можна лише той, що мовчить."
+# The PC page's three refusals (`station_pages`), in the tablet's words.
+MOVE_OCCUPIED = "Спершу звільніть стіл «{label}», потім переносьте планшет."
+MOVE_ALREADY_THERE = "Планшет уже стоїть за столом «{label}»."
+MOVE_TABLE_OFF = "Стіл «{label}» вимкнено — планшет на нього не перенести."
 
 _WHAT = {
     RELOAD_PAGE: "Перезапустити сторінку",
     REBOOT_TABLET: "Перезавантажити планшет",
+    MOVE_TABLE: "Перенести на стіл",
 }
 
 
@@ -135,9 +160,13 @@ def day_counters(
     return (min(readings) if readings else None), min(missed, BEATS_MISSED_MAX)
 
 
+def _name_of(label: str, model: str, device_id: str) -> str:
+    return label or model or f"Планшет {device_id[:6]}"
+
+
 def tablet_name(tablet: StationTablet) -> str:
     """The name people gave it, else the model, else the start of its id."""
-    return tablet.label_uk or tablet.model or f"Планшет {tablet.device_id[:6]}"
+    return _name_of(tablet.label_uk, tablet.model, tablet.device_id)
 
 
 def tablet_state(tablet: StationTablet, now: datetime | None = None) -> str:
@@ -172,12 +201,21 @@ class _Command:
     answered_at: datetime | None = None
     status: str = "sent"  # sent → fetched → done | failed; expired / lost read lazily
     error: str = ""
+    # «СК-38», the move only: where it goes, where it leaves, and the kiosk
+    # identity it is addressed to («СК-29»).
+    to_code: str | None = None
+    to_label: str | None = None
+    from_label: str | None = None
+    kid: str | None = None
 
 
 # tablet id -> its latest command, answered or not.
 _latest: dict[int, _Command] = {}
 # command id -> the tablet it was handed to, for the ack.
 _issued: dict[str, int] = {}
+# tablet id -> the kiosk identity of its last beat, None for a beat with no
+# cookie identity at all («СК-38»). Absent: no beat since this process started.
+_kids: dict[int, str | None] = {}
 
 
 def _settle(command: _Command, now: datetime) -> _Command:
@@ -207,6 +245,7 @@ def status_of(tablet_id: int, now: datetime | None = None) -> dict | None:
         "sent_by": command.sent_by,
         "answered_at": command.answered_at,
         "error": command.error,
+        "to_label": command.to_label,
     }
 
 
@@ -228,8 +267,13 @@ def _pending(tablet_id: int, now: datetime) -> _Command | None:
     return command if command.status in ("sent", "fetched") else None
 
 
-def take(tablet_id: int) -> list[dict]:
-    """What the beat hands the tablet: its command, once, if one is waiting."""
+def take(tablet_id: int, kid: str | None = None) -> list[dict]:
+    """What the beat hands the tablet: its command, once, if one is waiting.
+
+    A move goes only to a beat under the kiosk identity it is addressed to
+    («СК-29»): the beat that takes it gets its cookie re-minted. Another
+    identity's beat leaves it in the box and is logged, as a PC page's is.
+    """
     command = _latest.get(tablet_id)
     if command is None:
         return []
@@ -237,15 +281,25 @@ def take(tablet_id: int) -> list[dict]:
     _settle(command, now)
     if command.status != "sent":
         return []
+    if command.kind == MOVE_TABLE and command.kid != kid:
+        logger.warning(
+            "[ПРИСТРОЇ] move of tablet %s is addressed to kiosk %s, a beat came from %s",
+            tablet_id,
+            (command.kid or "none")[:6],
+            (kid or "none")[:6],
+        )
+        return []
     command.status = "fetched"
     command.fetched_at = now
-    return [{"id": command.id, "kind": command.kind}]
+    handed = {"id": command.id, "kind": command.kind}
+    return [{**handed, "to_code": command.to_code} if command.kind == MOVE_TABLE else handed]
 
 
 def reset() -> None:
     """For the tests: the box as a fresh process has it."""
     _latest.clear()
     _issued.clear()
+    _kids.clear()
 
 
 async def _repaint() -> None:
@@ -273,21 +327,36 @@ def _where(table: Workplace | None) -> str:
     return f" (стіл «{table.label_uk}»)" if table is not None else ""
 
 
+def _put_in_box(command: _Command) -> None:
+    previous = _latest.get(command.tablet_id)
+    if previous is not None:
+        _issued.pop(previous.id, None)
+    _latest[command.tablet_id] = command
+    _issued[command.id] = command.tablet_id
+
+
+def refuse_unless_ready(tablet: StationTablet, now: datetime | None = None) -> None:
+    """The box's two refusals: a tablet that cannot take a command, one that has one."""
+    name = tablet_name(tablet)
+    now = now or _now()
+    if tablet_state(tablet, now) != STATE_ONLINE:
+        raise ConflictError(TABLET_NOT_ONLINE.format(name=name))
+    if _pending(tablet.id, now) is not None:
+        raise ConflictError(TABLET_BUSY.format(name=name))
+
+
 async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> dict:
     """Queue one of the two acts for this tablet, or say why not."""
-    if kind not in KINDS:
+    if kind not in ACTS:
         raise ValidationError(UNKNOWN_KIND)
-    tablet = await db.get(StationTablet, tablet_id)
-    if tablet is None:
-        raise NotFoundError(NO_SUCH_TABLET)
+    tablet = await load_tablet(db, tablet_id)
     name = tablet_name(tablet)
     now = _now()
     if tablet_state(tablet, now) != STATE_ONLINE:
         raise ConflictError(TABLET_NOT_ONLINE.format(name=name))
     if kind == REBOOT_TABLET and not tablet.app.startswith("Fully"):
         raise ConflictError(TABLET_NOT_FULLY.format(name=name))
-    if _pending(tablet.id, now) is not None:
-        raise ConflictError(TABLET_BUSY.format(name=name))
+    refuse_unless_ready(tablet, now)
 
     table = await _workplace_of(db, tablet)
     command = _Command(
@@ -298,11 +367,7 @@ async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> di
         sent_at=now,
         sent_by=actor.full_name,
     )
-    previous = _latest.get(tablet.id)
-    if previous is not None:
-        _issued.pop(previous.id, None)
-    _latest[tablet.id] = command
-    _issued[command.id] = tablet.id
+    _put_in_box(command)
 
     verb = "Перезапустив сторінку на планшеті" if kind == RELOAD_PAGE else "Перезавантажив планшет"
     db.add(
@@ -317,6 +382,59 @@ async def send(db: AsyncSession, tablet_id: int, kind: str, actor: Worker) -> di
     await _nudge(command.workplace_code)
     await _repaint()
     return {"status": "sent", "kind": kind}
+
+
+def known_kiosk(tablet_id: int) -> tuple[bool, str | None]:
+    """Whether a beat has named this tablet's kiosk identity, and which («СК-38»)."""
+    return tablet_id in _kids, _kids.get(tablet_id)
+
+
+def _move_line(name: str, from_label: str | None, to_label: str | None) -> str:
+    """The journal's sentence for a move that has landed."""
+    if from_label is None:
+        return f"Планшет «{name}» поставлено на стіл «{to_label}»"
+    return f"Планшет «{name}» переставлено зі столу «{from_label}» на стіл «{to_label}»"
+
+
+async def send_move(
+    db: AsyncSession,
+    tablet: StationTablet,
+    source: Workplace | None,
+    target: Workplace,
+    actor: Worker,
+) -> dict:
+    """Queue the move the refusals have let through; the next beat takes it («СК-38»).
+
+    The press is journaled under the person who pressed; the sentence that says
+    the tablet moved is written when the page answers (`answer`), because until
+    then nothing has moved.
+    """
+    name = tablet_name(tablet)
+    command = _Command(
+        id=secrets.token_urlsafe(12),
+        tablet_id=tablet.id,
+        workplace_code=source.code if source is not None else "",
+        kind=MOVE_TABLE,
+        sent_at=_now(),
+        sent_by=actor.full_name,
+        to_code=target.code,
+        to_label=target.label_uk,
+        from_label=source.label_uk if source is not None else None,
+        kid=_kids.get(tablet.id),
+    )
+    _put_in_box(command)
+    db.add(
+        AdminActionLog(
+            admin_name=actor.full_name,
+            action_type=JOURNAL,
+            description=f"Надіслав планшет «{name}»{_where(source)} на стіл «{target.label_uk}»",
+        )
+    )
+    await db.commit()
+    logger.info(f"[ПРИСТРОЇ] {actor.full_name} moves tablet {tablet.id} to {target.code}")
+    await _nudge(command.workplace_code)
+    await _repaint()
+    return {"status": "sent", "kind": MOVE_TABLE, "to_code": target.code}
 
 
 async def answer(
@@ -334,11 +452,12 @@ async def answer(
     command.error = _printable(error, 300)
     name = tablet_name(tablet)
     if command.status == "done":
-        text = (
-            f"Планшет «{name}»: сторінку перезапущено"
-            if command.kind == RELOAD_PAGE
-            else f"Планшет «{name}» передав команду на перезавантаження у Fully"
-        )
+        if command.kind == MOVE_TABLE:
+            text = _move_line(name, command.from_label, command.to_label)
+        elif command.kind == RELOAD_PAGE:
+            text = f"Планшет «{name}»: сторінку перезапущено"
+        else:
+            text = f"Планшет «{name}» передав команду на перезавантаження у Fully"
     else:
         text = (
             f"Планшет «{name}» не виконав «{_WHAT[command.kind]}»: "
@@ -373,6 +492,80 @@ async def record_beat(
     plugged: bool | None,
     address: str | None,
     bursts: object = None,
+    kid: str | None = None,
+) -> dict:
+    """The beat of a page at a table. `kid` is the kiosk identity it came under («СК-38»)."""
+    if not DEVICE_ID_RE.match(device_id or ""):
+        raise ValidationError(BAD_DEVICE_ID)
+    table = (await db.execute(select(Workplace).where(Workplace.code == code))).scalar_one_or_none()
+    if table is None:
+        raise NotFoundError(NO_SUCH_TABLE.format(code=code))
+    return await _record(
+        db,
+        table,
+        device_id=device_id,
+        model=model,
+        app=app,
+        battery=battery,
+        plugged=plugged,
+        address=address,
+        bursts=bursts,
+        kid=kid,
+    )
+
+
+async def record_home_beat(
+    db: AsyncSession,
+    bound: str | None,
+    *,
+    device_id: str,
+    model: str | None,
+    app: str | None,
+    battery: int | None,
+    plugged: bool | None,
+    address: str | None,
+    kid: str | None = None,
+) -> dict:
+    """The beat of a page on the bare `/station`: the page asks where it belongs («СК-38»).
+
+    `bound` is the table the kiosk cookie names; the answer's `bound` is that
+    table while it still exists, and None for no bond or a table gone since.
+    The row reads that same table, so an unbound tablet reads none.
+    """
+    if not DEVICE_ID_RE.match(device_id or ""):
+        raise ValidationError(BAD_DEVICE_ID)
+    table = (
+        (await db.execute(select(Workplace).where(Workplace.code == bound))).scalar_one_or_none()
+        if bound
+        else None
+    )
+    result = await _record(
+        db,
+        table,
+        device_id=device_id,
+        model=model,
+        app=app,
+        battery=battery,
+        plugged=plugged,
+        address=address,
+        bursts=None,
+        kid=kid,
+    )
+    return {**result, "bound": table.code if table is not None else None}
+
+
+async def _record(
+    db: AsyncSession,
+    table: Workplace | None,
+    *,
+    device_id: str,
+    model: str | None,
+    app: str | None,
+    battery: int | None,
+    plugged: bool | None,
+    address: str | None,
+    bursts: object,
+    kid: str | None,
 ) -> dict:
     """Write the tablet's row and hand it its command. One UPDATE on a quiet beat.
 
@@ -380,12 +573,6 @@ async def record_beat(
     to the pilot's measure (`pilot_meter`) after the row is committed, so a
     Redis hiccup never costs the tablet its row.
     """
-    if not DEVICE_ID_RE.match(device_id or ""):
-        raise ValidationError(BAD_DEVICE_ID)
-    table = (await db.execute(select(Workplace).where(Workplace.code == code))).scalar_one_or_none()
-    if table is None:
-        raise NotFoundError(NO_SUCH_TABLE.format(code=code))
-
     before = (
         await db.execute(select(StationTablet).where(StationTablet.device_id == device_id))
     ).scalar_one_or_none()
@@ -404,7 +591,7 @@ async def record_beat(
     lowest, missed = day_counters(before, charge, now)
     insert = pg_insert(StationTablet).values(
         device_id=device_id,
-        workplace_id=table.id,
+        workplace_id=table.id if table is not None else None,
         model=_printable(model, MODEL_LEN),
         app=_printable(app, APP_LEN),
         battery=charge,
@@ -438,9 +625,11 @@ async def record_beat(
             "battery_min_today": insert.excluded.battery_min_today,
             "beats_missed_today": insert.excluded.beats_missed_today,
         },
-    ).returning(StationTablet.id)
-    tablet_id = int((await db.execute(stmt)).scalar_one())
+    ).returning(StationTablet.id, StationTablet.label_uk, StationTablet.model)
+    tablet_id, label, written_model = (await db.execute(stmt)).one()
     await db.commit()
+    kid_was = _kids.get(tablet_id, "")
+    _kids[tablet_id] = kid
     await pilot_meter.record(
         tablet_id,
         battery=charge,
@@ -449,13 +638,19 @@ async def record_beat(
         now=now,
     )
 
+    table_id = table.id if table is not None else None
     if before is None:
-        logger.info(f"[ПРИСТРОЇ] Новий планшет за столом «{table.label_uk}»: {device_id[:12]}")
+        logger.info(f"[ПРИСТРОЇ] Новий планшет{_where(table)}: {device_id[:12]}")
     # The panel polls every 30 s; a push is for what changes a line on it.
-    now_state = (STATE_ONLINE, plugged, table.id, charge)
-    if was is None or was[:3] != now_state[:3]:
+    now_state = (STATE_ONLINE, plugged, table_id, charge)
+    if was is None or was[:3] != now_state[:3] or kid_was != kid:
         await _repaint()
-    return {"tablet_id": tablet_id, "commands": take(tablet_id)}
+    return {
+        "tablet_id": tablet_id,
+        "name": _name_of(label, written_model, device_id),
+        "commands": take(tablet_id, kid),
+        "kiosk_id": kid,
+    }
 
 
 async def load_by_device(db: AsyncSession, device_id: str) -> StationTablet | None:
@@ -493,6 +688,9 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
 
     return [
         {
+            # «СК-29»: left out until a beat has named it, so the row says nothing
+            # rather than «no cookie»; a press in that minute is refused.
+            **({"kiosk_id": _kids[t.id]} if t.id in _kids else {}),
             "id": t.id,
             "device_id": t.device_id,
             "name": tablet_name(t),
@@ -528,7 +726,7 @@ async def list_tablets(db: AsyncSession) -> list[dict]:
     ]
 
 
-async def _load(db: AsyncSession, tablet_id: int) -> StationTablet:
+async def load_tablet(db: AsyncSession, tablet_id: int) -> StationTablet:
     tablet = await db.get(StationTablet, tablet_id)
     if tablet is None:
         raise NotFoundError(NO_SUCH_TABLET)
@@ -537,7 +735,7 @@ async def _load(db: AsyncSession, tablet_id: int) -> StationTablet:
 
 async def rename_tablet(db: AsyncSession, tablet_id: int, label_uk: str, actor: Worker) -> dict:
     """The tablet's name on the site. Empty gives the model back."""
-    tablet = await _load(db, tablet_id)
+    tablet = await load_tablet(db, tablet_id)
     was = tablet_name(tablet)
     label = _printable(label_uk, LABEL_LEN)
     if label != tablet.label_uk:
@@ -557,7 +755,7 @@ async def rename_tablet(db: AsyncSession, tablet_id: int, label_uk: str, actor: 
 
 async def set_scanner(db: AsyncSession, tablet_id: int, scanner_label: str, actor: Worker) -> dict:
     """«Сканер»: which scanner hangs on this tablet («СК-4»). Empty clears it."""
-    tablet = await _load(db, tablet_id)
+    tablet = await load_tablet(db, tablet_id)
     label = _printable(scanner_label, SCANNER_LEN) or None
     if label != tablet.scanner_label:
         name = tablet_name(tablet)
@@ -577,7 +775,7 @@ async def set_scanner(db: AsyncSession, tablet_id: int, scanner_label: str, acto
 
 async def forget_tablet(db: AsyncSession, tablet_id: int, actor: Worker) -> None:
     """A tablet replaced or reset leaves a silent row; this removes it."""
-    tablet = await _load(db, tablet_id)
+    tablet = await load_tablet(db, tablet_id)
     name = tablet_name(tablet)
     if tablet_state(tablet) == STATE_ONLINE:
         raise ConflictError(FORGET_ONLINE.format(name=name))
@@ -589,5 +787,6 @@ async def forget_tablet(db: AsyncSession, tablet_id: int, actor: Worker) -> None
     )
     await db.commit()
     _latest.pop(tablet_id, None)
+    _kids.pop(tablet_id, None)
     await pilot_meter.forget(tablet_id)
     await _repaint()

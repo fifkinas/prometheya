@@ -702,12 +702,15 @@ def create_kiosk_token(tid: str | None = None, table: str | None = None) -> str:
     from the client for one reason: it is what `send_auth_success` addresses. A
     tablet id a device could name for itself would let any device on the LAN
     claim a neighbour's id and receive the unlock meant for it. It is passed in
-    only by the server re-minting a cookie it already read (`pc_beat`, «СК-28»),
-    so the identity a device had survives the re-mint.
+    only by the server re-minting a cookie it already read (`pc_beat`, «СК-28»;
+    `tablet_beat` and `tablet_home_beat`, «СК-38»), so the identity a device had
+    survives the re-mint.
 
     `tbl` («СК-28») is the table this cookie is bound to: the code the lock
     card was typed at, or the table a move from «Пристрої» sent the page to.
-    Absent for the wall tablet and for every cookie minted before the claim.
+    Absent for the wall tablet, for a table tablet unlocked on the bare
+    `/station` and not yet put on a table, and for every cookie minted before
+    the claim.
 
     `kiosk_ver` is which password this was bought with — see above.
     """

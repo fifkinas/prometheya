@@ -17,9 +17,8 @@ brigadier, and nowhere else.
 - A USB-C cable to a computer with `adb` (Android platform-tools) — for step 3 only.
 - The PD hub (USB-C in, USB-C PD pass-through, USB-A out), the 25 W charger, the
   table's wedge scanner, three tempered-glass protectors, the box and its mount.
-- The table's code as the plant has it — read it on «Столи» in the control panel, the
-  `code` column, not the label. The page this tablet shows is
-  `https://svarog.net.ua/station/<code>`.
+- Which table this tablet goes to. Nothing about it is typed on the tablet: the start
+  URL is one constant, and the table is chosen on the site after the unlock (step 6).
 
 ## 1. The device, before any account
 
@@ -83,7 +82,7 @@ little between versions; the names below are the setting's own).
 
 | Setting | Value | Why |
 |---|---|---|
-| Start URL | `https://svarog.net.ua/station/<code>` | the table's own page, over https: the plant runs `COOKIE_SECURE=true`, and the kiosk cookie is refused over plain http (`docs/stations.md`, the wall PC section) |
+| Start URL | `https://svarog.net.ua/station` | one constant on every tablet, no code: the site says which table («СК-38»). Over https: the plant runs `COOKIE_SECURE=true`, and the kiosk cookie is refused over plain http (`docs/stations.md`, the wall PC section) |
 | Kiosk mode | on | the person at the bench cannot leave the page |
 | Kiosk exit PIN | the owner's | typed by the owner on the tablet; never in this repository, never in chat |
 | Clear cache on start / clear cookies on start | **off** | **load-bearing.** The one-year kiosk cookie lives in Fully's web profile and is the tablet's only credential. A profile cleared at start is a tablet that asks for the tablet password every morning |
@@ -103,7 +102,7 @@ settings) and commit it as `scripts/station-tablet/fully-settings.json` **after*
 it and blanking every PIN and password field — an export carries the kiosk exit PIN and
 the remote-admin password if one is set; `grep -i -E "pin|pass" fully-settings.json`
 before the commit must show only empty values. Every next tablet imports that file
-(«Import settings»), and the start URL is the only value typed by hand.
+(«Import settings»), and nothing on it is typed by hand: the start URL is in the file.
 
 ## 5. The box, the mount, the scanner
 
@@ -129,6 +128,12 @@ The page opens on «Станцію заблоковано. Введіть пар
 the tablet password on the touch keyboard, once. The kiosk cookie is then good for a
 year, and it survives Fully's restarts and a pulled plug because Fully keeps its web
 profile (step 4, «Clear cache on start» off).
+
+The page then says «Планшет «…» ще не закріплений за столом — закріпіть його на «Пристрої →
+Планшети»». On «Пристрої» → «Планшети столів», at this tablet's row, choose the table in
+«Поставити на стіл…» and press «Поставити». Compare «Пристрій …» on the row with the corner
+of the tablet's screen first. The tablet opens the table within a minute. Moving it later
+is the same field, «Перенести на стіл…», with nobody walking to the tablet.
 
 A rotation of the tablet password locks this tablet with every station and every wall
 tablet (`docs/stations.md`, «The kiosk-password rule»): the brigadier's round of the

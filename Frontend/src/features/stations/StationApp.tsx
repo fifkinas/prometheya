@@ -23,7 +23,7 @@ import {
 import { classifyScan } from './scans';
 import { noEnterScanText, quotedScan, stationErrorText } from './stationErrors';
 import StationHeader from './StationHeader';
-import { forgetHomedCode, readHomedCode, tableCodeFromScan } from './stationHoming';
+import { forgetHomedCode, readHomedCode, readMovedOff, tableCodeFromScan } from './stationHoming';
 import StationInstructions from './StationInstructions';
 import { StationLoginContext, type StationLoginContextValue } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
@@ -39,6 +39,7 @@ import {
 import TestingStation from './TestingStation';
 import { useOutboxFlusher } from './useOutbox';
 import { stationBeatKind, useStationBeat } from './useStationBeat';
+import { useTabletHome, unboundTabletText } from './useTabletHome';
 import { NOT_LISTENING, useScreenListens } from './useScreenListens';
 import { useStationHoming, type StationHoming } from './useStationHoming';
 import { StationButton } from './StationButton';
@@ -84,10 +85,17 @@ export default function StationApp() {
     const code = (params.code ?? '').trim().toLowerCase();
     const queryClient = useQueryClient();
 
+    // «СК-38»: a tablet's table is the server's word, so its bare `/station`
+    // asks, and the code in storage is only for when nobody answers.
+    const [onTablet] = useState(() => stationBeatKind() === 'tablet');
+    // A tablet moved off this table whose start URL still names it. A tablet
+    // nobody moved has nothing in that key, and its old URL works as it did.
+    const movedOffHere = code !== '' && onTablet && readMovedOff() === code;
+
     const station = useQuery({
         queryKey: productionKeys.station(code),
         queryFn: () => productionApi.getStation(code),
-        enabled: code !== '',
+        enabled: code !== '' && !movedOffHere,
         refetchInterval: STATION_POLL_MS,
         refetchIntervalInBackground: true,
         // An answer from the server is final until the next poll: retrying a
@@ -161,8 +169,13 @@ export default function StationApp() {
     // redirect replaces rather than pushes: a kiosk has no Back button, and a
     // history entry nobody can reach is a history entry that only breaks the
     // next redirect.
-    if (code === '' && homedAtMount !== null) {
+    if (code === '' && homedAtMount !== null && !onTablet) {
         return <Navigate to={`/station/${homedAtMount}`} replace />;
+    }
+
+    // The bare `/station` asks the server where this tablet belongs now.
+    if (movedOffHere) {
+        return <Navigate to="/station" replace />;
     }
 
     const error = station.error;
@@ -170,25 +183,16 @@ export default function StationApp() {
     /** The work screen is up, and draws its own header. */
     let working = false;
 
-    if (code === '') {
+    if (code === '' && onTablet) {
+        content = <TabletHomeScreen homing={homing} onUnlock={unlock} />;
+    } else if (code === '') {
         content = <UnhomedScreen homing={homing} />;
     } else if (missing) {
         // The server's sentence first — it names the code that is gone —
         // then the way out, exactly as the bare `/station` gives it.
         content = <UnhomedScreen homing={homing} reason={stationErrorText(error)} />;
     } else if (error instanceof ApiError && error.status === 401) {
-        content = (
-            <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
-                {/* The gate's own sentence, verbatim. It is what tells a
-                    locked station from a station whose password was
-                    rotated — «Пароль планшета змінено…» — and the unlock
-                    card below cannot say which of the two this is. */}
-                <p role="alert" className="max-w-[40ch] text-st-header font-semibold text-warning">
-                    {stationErrorText(error)}
-                </p>
-                <KioskUnlockScreen onUnlock={unlock} />
-            </div>
-        );
+        content = <LockedScreen sentence={stationErrorText(error)} onUnlock={unlock} />;
     } else if (error instanceof ApiError && error.status < 500) {
         // Off the factory LAN (403): the server's sentence names the repair,
         // and the poll keeps asking, so a cable plugged back in brings the
@@ -269,6 +273,28 @@ export default function StationApp() {
 }
 
 /**
+ * The lock card. The gate's own sentence comes first, verbatim: it is what
+ * tells a locked station from a station whose password was rotated —
+ * «Пароль планшета змінено…» — and the card below cannot say which it is.
+ */
+function LockedScreen({
+    sentence,
+    onUnlock,
+}: {
+    sentence: string;
+    onUnlock: (password: string) => Promise<void>;
+}) {
+    return (
+        <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
+            <p role="alert" className="max-w-[40ch] text-st-header font-semibold text-warning">
+                {sentence}
+            </p>
+            <KioskUnlockScreen onUnlock={onUnlock} />
+        </div>
+    );
+}
+
+/**
  * «О-4d»: a whole scan that is not a table sticker. A badge has its own
  * sentence, with none of its digits (M2-21a, F13): this screen has no table
  * to seat anybody at yet, so the person only needs the order of the two scans.
@@ -303,13 +329,99 @@ function notAStickerText(text: string): string {
  * nothing else, mounted no beat, and wanted the sticker scanned twice.
  */
 function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: string }) {
-    const [said, setSaid] = useState<string | null>(null);
-    const { dismiss } = homing;
-    const flash = useScanFlash();
+    const said = useUnhomedScanWords(homing);
 
     // «СК-29»: the kiosk identity, if this page holds a cookie at all.
     const kioskId = useStationBeat(stationBeatKind(), null, false);
     const kiosk = kioskIdText(kioskId);
+
+    return (
+        <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
+            {reason && (
+                <p role="alert" className="max-w-[40ch] text-st-header font-semibold text-warning">
+                    {reason}
+                </p>
+            )}
+            <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
+            <p className={STATE_TEXT}>
+                Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.
+            </p>
+            <p className={STATE_TEXT}>
+                Або попросіть керівника: «Пристрої» → цей ПК → «Перенести на стіл…»
+            </p>
+            <ScanWords said={said} />
+            {kiosk && <p className="text-st-body tnum text-ink-subtle">{kiosk}</p>}
+        </div>
+    );
+}
+
+/**
+ * A tablet on the bare `/station`, its start address on every tablet («СК-38»).
+ *
+ * The beat asks the server which table the kiosk cookie is bound to, and a
+ * bound tablet leaves this screen as soon as it answers. An unbound one says
+ * its name and the place that seats it, and keeps beating: the office sees it
+ * on «Пристрої → Планшети», and the move arrives on a beat like any command.
+ * No cookie yet is the lock card, the same one a table's page shows.
+ */
+function TabletHomeScreen({
+    homing,
+    onUnlock,
+}: {
+    homing: StationHoming;
+    onUnlock: (password: string) => Promise<void>;
+}) {
+    const said = useUnhomedScanWords(homing);
+    const { home, askAgain } = useTabletHome();
+
+    switch (home.state) {
+        case 'asking':
+            return null;
+        case 'locked':
+            return (
+                <LockedScreen
+                    sentence={home.sentence}
+                    onUnlock={async (password) => {
+                        await onUnlock(password);
+                        askAgain();
+                    }}
+                />
+            );
+        case 'unbound': {
+            const kiosk = kioskIdText(home.kioskId);
+            return (
+                <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
+                    <p className={`${STATE_TITLE} max-w-[40ch]`}>{unboundTabletText(home.name)}</p>
+                    <ScanWords said={said} />
+                    {kiosk && <p className="text-st-body tnum text-ink-subtle">{kiosk}</p>}
+                </div>
+            );
+        }
+        case 'refused':
+            return (
+                <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
+                    <p role="alert" className={STATE_TITLE}>
+                        {home.sentence}
+                    </p>
+                </div>
+            );
+        case 'unreachable':
+            return (
+                <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
+                    <p role="alert" className={STATE_TITLE}>
+                        {home.sentence}
+                    </p>
+                    <p className={STATE_TEXT}>Планшет сам спробує ще раз за хвилину.</p>
+                </div>
+            );
+    }
+}
+
+/** The screen with no table is never silent about a scan («О-4d»): its sentence, or null. */
+function useUnhomedScanWords(homing: StationHoming): string | null {
+    const [said, setSaid] = useState<string | null>(null);
+    const { dismiss } = homing;
+    const flash = useScanFlash();
 
     // Each sentence is also the red flash's («СК-14»); a sticker's flash is
     // the homing hook's, green when it homes and red when it is refused.
@@ -337,31 +449,18 @@ function UnhomedScreen({ homing, reason }: { homing: StationHoming; reason?: str
         [dismiss, flash],
     );
     useWedgeScanner({ enabled: true, onScan, onIncomplete });
+    return said;
+}
 
+function ScanWords({ said }: { said: string | null }) {
+    if (!said) return null;
     return (
-        <div className={`${STATION_MAIN} ${STATE_SCREEN}`}>
-            {reason && (
-                <p role="alert" className="max-w-[40ch] text-st-header font-semibold text-warning">
-                    {reason}
-                </p>
-            )}
-            <p className={STATE_TITLE}>Цей ПК ще не знає, за яким столом стоїть.</p>
-            <p className={STATE_TEXT}>
-                Відскануйте наклейку столу сканером цього ПК — і екран відкриє цей стіл.
-            </p>
-            <p className={STATE_TEXT}>
-                Або попросіть керівника: «Пристрої» → цей ПК → «Перенести на стіл…»
-            </p>
-            {said && (
-                <p
-                    role="status"
-                    className="max-w-[60ch] rounded-md bg-warning/10 px-[2vmin] py-[1vmin] text-center text-st-header font-semibold text-warning"
-                >
-                    {said}
-                </p>
-            )}
-            {kiosk && <p className="text-st-body tnum text-ink-subtle">{kiosk}</p>}
-        </div>
+        <p
+            role="status"
+            className="max-w-[60ch] rounded-md bg-warning/10 px-[2vmin] py-[1vmin] text-center text-st-header font-semibold text-warning"
+        >
+            {said}
+        </p>
     );
 }
 

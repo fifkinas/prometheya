@@ -171,10 +171,11 @@ export function commandLine(command: PcCommand): { text: string; tone: 'muted' |
     }
 }
 
-/** The tablet's two acts («Т-2b»), in the buttons' words. */
+/** The tablet's acts («Т-2b») and its move («СК-38»), in the buttons' words. */
 export const TABLET_COMMAND_WORD: Record<TabletCommandKind, string> = {
     reload_page: 'Перезапустити сторінку',
     reboot_tablet: 'Перезавантажити планшет',
+    move_table: 'Перенести на стіл',
 };
 
 /** The tablet's latest command, said the way a PC's is. */
@@ -182,7 +183,10 @@ export function tabletCommandLine(command: TabletCommandStatus): {
     text: string;
     tone: 'muted' | 'good' | 'bad';
 } {
-    const what = `«${TABLET_COMMAND_WORD[command.kind]}»`;
+    const what =
+        command.kind === 'move_table' && command.to_label
+            ? `«${TABLET_COMMAND_WORD.move_table} «${command.to_label}»»`
+            : `«${TABLET_COMMAND_WORD[command.kind]}»`;
     const who = `${command.sent_by}, ${kyivDayClock(command.sent_at)}`;
     switch (command.status) {
         case 'sent':

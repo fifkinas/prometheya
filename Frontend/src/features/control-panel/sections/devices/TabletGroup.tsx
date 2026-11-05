@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
-import { devicesApi, type StationTablet, type TabletCommandKind } from '@/api/devices.api';
+import { devicesApi, type StationTablet, type TableRef, type TabletAct } from '@/api/devices.api';
 import { staffKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, CardHeader, useConfirm, useToast } from '@/components/ui';
+import { Badge, Button, Card, CardHeader, Select, useConfirm, useToast } from '@/components/ui';
+import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { stationErrorText } from '@/features/stations/stationErrors';
 
 import InlineName from './InlineName';
@@ -29,7 +31,7 @@ function tableOf(tablet: StationTablet): string {
 
 function commandConfirm(
     tablet: StationTablet,
-    kind: TabletCommandKind,
+    kind: TabletAct,
 ): { title: string; message: string } {
     const table = tableOf(tablet);
     if (kind === 'reload_page') {
@@ -44,7 +46,70 @@ function commandConfirm(
     };
 }
 
-function TabletRow({ tablet }: { tablet: StationTablet }) {
+/**
+ * «Поставити на стіл…» / «Перенести на стіл…» («СК-38»), the PC row's two
+ * fields (`PageMove`) rather than a modal: a table and a press. The press only
+ * sends, and names the kiosk identity the row showed («СК-29»); the line under
+ * the tablet says what became of it. The choice is cleared when the server has
+ * taken the press and kept for a second try when it has refused.
+ */
+function TabletMove({
+    tablet,
+    tables,
+    disabled,
+}: {
+    tablet: StationTablet;
+    tables: readonly TableRef[];
+    disabled: boolean;
+}) {
+    const queryClient = useQueryClient();
+    const toast = useToast();
+    const [target, setTarget] = useState('');
+    const reread = () => void queryClient.invalidateQueries({ queryKey: staffKeys.devices() });
+    const move = useMutation({
+        mutationFn: (toCode: string) =>
+            devicesApi.moveTablet(tablet.id, toCode, tablet.kiosk_id ?? null),
+        onSuccess: () => {
+            setTarget('');
+            reread();
+        },
+        onError: (error) => {
+            toast.error(stationErrorText(error), 8000);
+            reread();
+        },
+    });
+    const seated = tablet.workplace !== null;
+    const options = tables
+        .filter((table) => table.code !== tablet.workplace?.code)
+        .map((table) => ({ value: table.code, label: `${table.label_uk} (${table.code})` }));
+
+    return (
+        <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-0 basis-64">
+                <Select
+                    label={seated ? 'Перенести на стіл…' : 'Поставити на стіл…'}
+                    aria-label={`${seated ? 'Перенести' : 'Поставити'} на стіл: ${tablet.name}`}
+                    selectSize="sm"
+                    options={[{ value: '', label: 'Оберіть стіл' }, ...options]}
+                    value={target}
+                    disabled={disabled}
+                    onChange={(event) => setTarget(event.target.value)}
+                />
+            </div>
+            <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled || target === ''}
+                isLoading={move.isPending}
+                onClick={() => move.mutate(target)}
+            >
+                {seated ? 'Перенести' : 'Поставити'}
+            </Button>
+        </div>
+    );
+}
+
+function TabletRow({ tablet, tables }: { tablet: StationTablet; tables: readonly TableRef[] }) {
     const queryClient = useQueryClient();
     const toast = useToast();
     const confirm = useConfirm();
@@ -54,7 +119,7 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
     // No toast on success: the line under the tablet turns to «надіслано»
     // and then to the page's own answer.
     const send = useMutation({
-        mutationFn: (kind: TabletCommandKind) => devicesApi.sendTabletCommand(tablet.id, kind),
+        mutationFn: (kind: TabletAct) => devicesApi.sendTabletCommand(tablet.id, kind),
         onSuccess: refresh,
         onError: fail,
     });
@@ -64,7 +129,7 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
         onError: fail,
     });
 
-    const askCommand = async (kind: TabletCommandKind) => {
+    const askCommand = async (kind: TabletAct) => {
         const yes = await confirm({
             ...commandConfirm(tablet, kind),
             confirmLabel: TABLET_COMMAND_WORD[kind],
@@ -116,8 +181,11 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
                 <span className="text-sm text-ink-muted">
                     {tablet.workplace
                         ? `показує стіл «${tablet.workplace.label_uk}»`
-                        : 'стіл, який він показував, видалено'}
+                        : 'ще не закріплений за столом'}
                 </span>
+                {tablet.kiosk_id !== undefined && (
+                    <span className="text-sm text-ink-muted">{kioskIdLine(tablet.kiosk_id)}</span>
+                )}
                 <InlineName
                     name={scanner ? `Сканер: ${scanner}` : 'Сканер не записано'}
                     value={scanner}
@@ -188,6 +256,7 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
                         {command.text}
                     </span>
                 )}
+                {online && <TabletMove tablet={tablet} tables={tables} disabled={waiting} />}
             </div>
             <div className="flex flex-wrap gap-2">
                 {online && (
@@ -236,8 +305,17 @@ function TabletRow({ tablet }: { tablet: StationTablet }) {
  * it. The scanner on its hub is never detected — a wedge is a keyboard to the
  * page and invisible to it — so a person writes down which one hangs there
  * («СК-4», the scanner register); a table whose scans stop is the idle notice's.
+ *
+ * «СК-38»: the table is given here. A tablet whose kiosk cookie is bound to no
+ * table reads «ще не закріплений за столом» and offers every active table.
  */
-export default function TabletGroup({ tablets }: { tablets: readonly StationTablet[] }) {
+export default function TabletGroup({
+    tablets,
+    tables,
+}: {
+    tablets: readonly StationTablet[];
+    tables: readonly TableRef[];
+}) {
     return (
         <Card padding="md" className="min-w-0">
             <CardHeader
@@ -251,7 +329,7 @@ export default function TabletGroup({ tablets }: { tablets: readonly StationTabl
             ) : (
                 <ul className="m-0 list-none divide-y divide-line p-0">
                     {tablets.map((tablet) => (
-                        <TabletRow key={tablet.id} tablet={tablet} />
+                        <TabletRow key={tablet.id} tablet={tablet} tables={tables} />
                     ))}
                 </ul>
             )}

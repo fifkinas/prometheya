@@ -454,17 +454,30 @@ export interface TabletBeatBody {
     touches?: number;
 }
 
-export const TabletCommandSchema = z.object({
-    id: z.string(),
-    kind: z.enum(['reload_page', 'reboot_tablet']),
-});
+export const TabletCommandSchema = z.discriminatedUnion('kind', [
+    z.object({ id: z.string(), kind: z.enum(['reload_page', 'reboot_tablet']) }),
+    /** «СК-38»: go to this table; the beat that brought it has re-minted the kiosk cookie. */
+    z.object({ id: z.string(), kind: z.literal('move_table'), to_code: z.string() }),
+]);
 export type TabletCommand = z.infer<typeof TabletCommandSchema>;
 
 const TabletBeatResultSchema = z.object({
     tablet_id: z.number().int(),
     commands: z.array(TabletCommandSchema),
+    /** «СК-29»: the kiosk identity the beat came under, for the screen's corner. */
+    kiosk_id: z.string().nullish(),
 });
 export type TabletBeatResult = z.infer<typeof TabletBeatResultSchema>;
+
+/**
+ * The answer to the beat of a tablet on the bare `/station` («СК-38»): its name,
+ * and the table its kiosk cookie is bound to, the server's word, or null.
+ */
+const TabletHomeResultSchema = TabletBeatResultSchema.extend({
+    name: z.string(),
+    bound: z.string().nullable(),
+});
+export type TabletHomeResult = z.infer<typeof TabletHomeResultSchema>;
 
 /** What a station page on a PC says once a minute («О-4b», door 2). */
 export interface PcBeatBody {
@@ -1891,6 +1904,12 @@ export const productionApi = {
         return validate(TabletBeatResultSchema, res.data, 'production/station/tablet');
     },
 
+    /** The beat of a tablet with no table in its address («СК-38»): which table is mine? */
+    tabletHomeBeat: async (body: TabletBeatBody): Promise<TabletHomeResult> => {
+        const res = await api.post<Envelope>(`${BASE}/station/tablet-beat`, body);
+        return validate(TabletHomeResultSchema, res.data, 'production/station/tablet-beat');
+    },
+
     /** The PC page's heartbeat («О-4b»): its table on «Пристрої», and a move if one waits. */
     pcBeat: async (code: string, body: PcBeatBody): Promise<PcBeatResult> => {
         const res = await api.post<Envelope>(
@@ -1909,14 +1928,18 @@ export const productionApi = {
         return validate(PcBeatResultSchema, res.data, 'production/station/pc-beat (unseated)');
     },
 
-    /** The page's answer to a command, sent before it acts on it. */
+    /**
+     * The page's answer to a command, sent before it acts on it. `code` is null
+     * on the bare `/station` («СК-38»), which has no table to put in the address.
+     */
     ackTabletCommand: async (
-        code: string,
+        code: string | null,
         commandId: string,
         body: { device_id: string; status: 'done' | 'failed'; error?: string },
     ): Promise<void> => {
+        const page = code === null ? 'tablet-beat' : `${encodeURIComponent(code)}/tablet`;
         await api.post(
-            `${BASE}/station/${encodeURIComponent(code)}/tablet/commands/${encodeURIComponent(commandId)}/ack`,
+            `${BASE}/station/${page}/commands/${encodeURIComponent(commandId)}/ack`,
             body,
         );
     },

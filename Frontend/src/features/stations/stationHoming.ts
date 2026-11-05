@@ -23,6 +23,16 @@ import { log } from '@/lib/log';
 export const STATION_CODE_KEY = 'station.code';
 
 /**
+ * The table a move from «Пристрої» took this tablet off («СК-38»).
+ *
+ * A tablet still on an old start URL `/station/<code>` keeps working as it did,
+ * but its next boot opens that URL again, and the cookie is now bound elsewhere.
+ * Only the code kept here sends the page to the bare `/station` instead, so a
+ * tablet nobody moved never reads this.
+ */
+export const STATION_MOVED_OFF_KEY = 'station.moved_off';
+
+/**
  * How long a second scan has to confirm a move.
  *
  * Moving a PC that is already working is the one destructive thing a scan can
@@ -72,11 +82,35 @@ export function readHomedCode(): string | null {
 export function writeHomedCode(code: string): void {
     try {
         window.localStorage.setItem(STATION_CODE_KEY, code);
+        if (window.localStorage.getItem(STATION_MOVED_OFF_KEY) === code) {
+            window.localStorage.removeItem(STATION_MOVED_OFF_KEY);
+        }
     } catch (error) {
         // A PC whose storage refuses to write still works for this shift — it
         // will ask for the sticker again after a reboot, and the screen says
         // nothing, because there is nothing the person at the bench can do.
         log.error(`Failed to write localStorage key ${STATION_CODE_KEY}`, error);
+    }
+}
+
+/** What a move from «Пристрої» leaves behind: the new home, and the table it left. */
+export function recordTabletMove(from: string | null, to: string): void {
+    writeHomedCode(to);
+    if (from === null || from === to) return;
+    try {
+        window.localStorage.setItem(STATION_MOVED_OFF_KEY, from);
+    } catch (error) {
+        log.error(`Failed to write localStorage key ${STATION_MOVED_OFF_KEY}`, error);
+    }
+}
+
+/** The table a move took this tablet off, or null. */
+export function readMovedOff(): string | null {
+    try {
+        return window.localStorage.getItem(STATION_MOVED_OFF_KEY);
+    } catch (error) {
+        log.error(`Failed to read localStorage key ${STATION_MOVED_OFF_KEY}`, error);
+        return null;
     }
 }
 

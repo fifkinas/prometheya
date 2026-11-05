@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { productionApi, type TabletBeatBody, type TabletCommand } from '@/api/production.api';
 
@@ -37,6 +37,11 @@ import { putBackBursts, startWedgeMeter, takeBursts } from './wedgeMeter';
  * «СК-20»: the tablet's beat is the one the scan outbox sends before every
  * flush (`setOutboxBeat`) — the server believes a queued scan's time only
  * inside a break in contact that a beat has closed.
+ *
+ * «СК-38»: the third command, the move. The beat that brought it has already
+ * re-minted the kiosk cookie for the new table, so the page answers, then
+ * navigates through `onMove`. The hook returns the kiosk identity the beat came
+ * under, printed in the screen's corner as a PC page prints its own («СК-29»).
  */
 
 /** `station_tablets.TABLET_BEAT_SECONDS` on the server, kept in step by hand. */
@@ -160,11 +165,14 @@ export async function readTablet(): Promise<TabletBeatBody> {
  * Answer first, then act: a reboot or a reload ends this page, and an answer
  * sent after it would never leave. A failed answer does not stop the act —
  * the panel then reads «відповіді не було», and the tablet's return says the rest.
+ *
+ * `code` is null on the bare `/station` («СК-38»); `onMove` carries out a move.
  */
 export async function runTabletCommand(
-    code: string,
+    code: string | null,
     deviceId: string,
     command: TabletCommand,
+    onMove: (toCode: string) => void,
 ): Promise<void> {
     const fully = fullyBridge();
     const answer = async (status: 'done' | 'failed', error?: string) => {
@@ -178,6 +186,11 @@ export async function runTabletCommand(
             // Logged by the client; the act below does not wait on it.
         }
     };
+    if (command.kind === 'move_table') {
+        await answer('done');
+        onMove(command.to_code);
+        return;
+    }
     if (command.kind === 'reload_page') {
         await answer('done');
         if (typeof fully?.loadStartUrl === 'function') fully.loadStartUrl();
@@ -195,10 +208,22 @@ export async function runTabletCommand(
 /**
  * The tablet's branch of `useStationBeat` («О-4b» generalised the beat).
  * `enabled` is how the station hook switches it off on a PC; left out, it
- * behaves exactly as it did before the PC had a beat of its own.
+ * behaves exactly as it did before the PC had a beat of its own. `onMove`
+ * carries out a move from «Пристрої» («СК-38»). Returns the kiosk identity.
  */
-export function useTabletBeat(code: string, commandWaiting: boolean, enabled = true): void {
+export function useTabletBeat(
+    code: string,
+    commandWaiting: boolean,
+    enabled = true,
+    onMove: (toCode: string) => void = () => undefined,
+): string | null {
     const beatNow = useRef<(() => Promise<void>) | null>(null);
+    const [kioskId, setKioskId] = useState<string | null>(null);
+    // Read through a ref: a new function on every render must not restart the beat.
+    const moveRef = useRef(onMove);
+    useEffect(() => {
+        moveRef.current = onMove;
+    }, [onMove]);
 
     useEffect(() => {
         if (!enabled || !runsOnTablet()) return;
@@ -224,10 +249,13 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
                 const answer = await productionApi.tabletBeat(code, body);
                 delivered = true;
                 noteBeatAnswered();
+                if (!stopped && answer.kiosk_id !== undefined) setKioskId(answer.kiosk_id);
                 for (const command of answer.commands) {
                     if (handled.has(command.id)) continue;
                     handled.add(command.id);
-                    await runTabletCommand(code, body.device_id, command);
+                    await runTabletCommand(code, body.device_id, command, (toCode) =>
+                        moveRef.current(toCode),
+                    );
                 }
             } catch {
                 // The next beat tries again; a tablet that stays silent is
@@ -276,4 +304,6 @@ export function useTabletBeat(code: string, commandWaiting: boolean, enabled = t
     useEffect(() => {
         if (commandWaiting) void beatNow.current?.();
     }, [commandWaiting]);
+
+    return kioskId;
 }

@@ -252,7 +252,7 @@ export default function DevicesTab() {
                         <PagesWithoutPc pages={data.pages.without_pc} tables={data.tables ?? []} />
                     )}
 
-                    <TabletGroup tablets={data.tablets} />
+                    <TabletGroup tablets={data.tablets} tables={data.tables ?? []} />
 
                     <TouchesTable />
 

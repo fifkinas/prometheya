@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { productionApi, type PcBeatBody } from '@/api/production.api';
@@ -10,7 +10,7 @@ import {
     outboxState,
     setOutboxBeat,
 } from './scanOutbox';
-import { writeHomedCode } from './stationHoming';
+import { recordTabletMove, writeHomedCode } from './stationHoming';
 import { startTouchCounter, takeTouches } from './touchCounter';
 import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
 
@@ -39,8 +39,10 @@ import { freshId, runsOnTablet, useTabletBeat } from './useTabletBeat';
  *
  * «СК-29»: the answer names the kiosk identity the beat came under; the hook
  * returns it, and the station prints it in its corner, so the admin compares
- * it with the PC's row on «Пристрої» before «Закріпити». A tablet's beat and
- * a page with no cookie return null.
+ * it with the PC's row on «Пристрої» before «Закріпити». A page with no
+ * cookie returns null. A tablet's beat does the same since «СК-38», and a move
+ * from «Пристрої» takes the tablet where it takes a PC: its code into storage,
+ * then the route; `recordTabletMove` also notes the table it left.
  */
 
 export type StationBeatKind = 'tablet' | 'pc';
@@ -77,8 +79,9 @@ export function pcDeviceId(): string {
  * `code` is null on the bare `/station` of a PC that knows no table yet
  * («О-4c»): the page then beats to the LAN-only route, which needs no kiosk
  * cookie — none can exist before a table — and «Пристрої» can seat it with
- * «Перенести на стіл…». A tablet with no table does not beat at all: its row
- * belongs to a table.
+ * «Перенести на стіл…». A tablet with no table does not beat here: the bare
+ * `/station` beats through `useTabletHome` («СК-38»), and a table that has
+ * disappeared under an old address stays silent, as it always was.
  */
 export function useStationBeat(
     kind: StationBeatKind,
@@ -88,7 +91,19 @@ export function useStationBeat(
     const navigate = useNavigate();
     const [kioskId, setKioskId] = useState<string | null>(null);
 
-    useTabletBeat(code ?? '', commandWaiting, kind === 'tablet' && code !== null);
+    const moveTablet = useCallback(
+        (toCode: string) => {
+            recordTabletMove(code, toCode);
+            void navigate(`/station/${toCode}`, { replace: true });
+        },
+        [code, navigate],
+    );
+    const tabletKioskId = useTabletBeat(
+        code ?? '',
+        commandWaiting,
+        kind === 'tablet' && code !== null,
+        moveTablet,
+    );
 
     useEffect(() => {
         // A tablet never beats as a page: one machine, one line on the panel.
@@ -159,5 +174,5 @@ export function useStationBeat(
         };
     }, [kind, code, navigate]);
 
-    return kind === 'pc' ? kioskId : null;
+    return kind === 'pc' ? kioskId : tabletKioskId;
 }

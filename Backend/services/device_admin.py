@@ -20,6 +20,7 @@ touches.
 import asyncio
 import re
 from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -51,7 +52,7 @@ from database.models import (
     Workplace,
     WorkplaceBinding,
 )
-from services import station_commands, station_pages, station_touches
+from services import station_commands, station_pages, station_tablets, station_touches
 from services.device_inventory import device_label
 from services.print_agent_service import (
     ENROLL_TTL_SECONDS,
@@ -126,6 +127,11 @@ PAGE_CHANGED = (
 # a line no beat has stamped with one yet. Addressing «whoever is on the line
 # now» was the very thing the addressee rule ended, so neither becomes a command.
 PAGE_STALE = "Оновіть сторінку «Пристрої» і натисніть ще раз — цей рядок застарів"
+# «СК-38»: the tablet's twin of `PAGE_CHANGED`.
+TABLET_CHANGED = (
+    "Рядок планшета оновився — за цим номером тепер інший пристрій; "
+    "перегляньте рядок і натисніть ще раз"
+)
 
 
 class Unsaid:
@@ -357,12 +363,10 @@ async def list_devices(db: AsyncSession) -> dict:
         "attached_unbound": await discover_new_printers(db),
     }
     pcs, loose = await _station_pcs(db, printers)
-    # Imported here: station_tablets is a leaf the station view also reads,
-    # and scan_refusals reads the production service's sentences.
+    # Imported here: scan_refusals reads the production service's sentences.
     from services import scan_refusals
-    from services.station_tablets import list_tablets
 
-    tablets = await list_tablets(db)
+    tablets = await station_tablets.list_tablets(db)
     # «СК-2»: today's refusals under every table a screen shows -- one read
     # for the whole page, whatever the fleet's size.
     refusals = await scan_refusals.read(
@@ -679,6 +683,57 @@ async def move_page(
     return await _move(db, page, to_code, actor, page.address or page.device_id[:12], kiosk_id)
 
 
+@dataclass(frozen=True)
+class _MoveWords:
+    """The three table refusals of a move, in the words of what is being moved."""
+
+    already_there: str
+    table_off: str
+    occupied: str
+
+
+_PC_WORDS = _MoveWords(
+    station_pages.ALREADY_THERE, station_pages.TABLE_OFF, station_pages.TABLE_OCCUPIED
+)
+_TABLET_WORDS = _MoveWords(
+    station_tablets.MOVE_ALREADY_THERE,
+    station_tablets.MOVE_TABLE_OFF,
+    station_tablets.MOVE_OCCUPIED,
+)
+
+
+async def _refuse_move(
+    db: AsyncSession, from_code: str | None, to_code: str, words: _MoveWords
+) -> tuple[Workplace | None, Workplace]:
+    """The table refusals of a move, one copy for a PC and a tablet; the two tables if none.
+
+    Both tables are checked for a person, the bench's rule: the target, because
+    the screen would arrive on somebody else's work, and the one it leaves,
+    because a person working there would lose the screen their scans go to.
+    """
+    target = (
+        await db.execute(select(Workplace).where(Workplace.code == to_code))
+    ).scalar_one_or_none()
+    if target is None:
+        raise NotFoundError(NO_SUCH_TABLE)
+    if target.code == from_code:
+        raise ValidationError(words.already_there.format(label=target.label_uk))
+    if not target.is_active:
+        raise ValidationError(words.table_off.format(label=target.label_uk))
+    # A screen that knows no table yet («О-4c») leaves none, so only the target is asked.
+    source = (
+        (
+            await db.execute(select(Workplace).where(Workplace.code == from_code))
+        ).scalar_one_or_none()
+        if from_code
+        else None
+    )
+    for table in (source, target):
+        if table is not None and await _held(db, table.id):
+            raise ConflictError(words.occupied.format(label=table.label_uk), code="table_occupied")
+    return source, target
+
+
 async def _move(
     db: AsyncSession,
     page: station_pages.Page,
@@ -689,36 +744,11 @@ async def _move(
 ) -> dict:
     """One refusal and one journal line for every door that moves a PC.
 
-    Both tables are checked for a person, the bench's rule: the target, because
-    the screen would arrive on somebody else's work, and the one it leaves,
-    because a person working there would lose the screen their scans go to.
-
     «СК-29»: the move is addressed to the kiosk identity on the line, and
     refused with `PAGE_CHANGED` when the admin saw another one.
     """
     _same_page(page, kiosk_id)
-    target = (
-        await db.execute(select(Workplace).where(Workplace.code == to_code))
-    ).scalar_one_or_none()
-    if target is None:
-        raise NotFoundError(NO_SUCH_TABLE)
-    if target.code == page.code:
-        raise ValidationError(station_pages.ALREADY_THERE.format(label=target.label_uk))
-    if not target.is_active:
-        raise ValidationError(station_pages.TABLE_OFF.format(label=target.label_uk))
-    # A page that knows no table yet («О-4c») leaves none, so only the target is asked.
-    source = (
-        (
-            await db.execute(select(Workplace).where(Workplace.code == page.code))
-        ).scalar_one_or_none()
-        if page.code
-        else None
-    )
-    for table in (source, target):
-        if table is not None and await _held(db, table.id):
-            raise ConflictError(
-                station_pages.TABLE_OCCUPIED.format(label=table.label_uk), code="table_occupied"
-            )
+    source, target = await _refuse_move(db, page.code, to_code, _PC_WORDS)
 
     await station_pages.send_move(page.device_id, target.code, page.kiosk_id)
     if page.code is None:
@@ -730,6 +760,33 @@ async def _move(
     await _repaint()
     logger.info(f"[ПРИСТРОЇ] {actor.full_name} moves PC {label}: {page.code} -> {target.code}")
     return {"device_id": page.device_id, "move_to": target.code}
+
+
+async def move_tablet(
+    db: AsyncSession,
+    tablet_id: int,
+    to_code: str,
+    actor: Worker,
+    kiosk_id: str | Unsaid | None = UNSAID,
+) -> dict:
+    """«Поставити на стіл…» / «Перенести на стіл…» on the tablet's row («СК-38»).
+
+    The PC page's refusals: a tablet not on the line (`TABLET_ONLINE_WITHIN_SECONDS`,
+    which is when its row stops saying «на зв'язку»), a command already on its
+    way, the kiosk identity the admin saw («СК-29»), then the two tables.
+    """
+    tablet = await station_tablets.load_tablet(db, tablet_id)
+    station_tablets.refuse_unless_ready(tablet)
+    known, kid = station_tablets.known_kiosk(tablet.id)
+    if isinstance(kiosk_id, Unsaid) or not known:
+        raise ValidationError(PAGE_STALE)
+    if kiosk_id != kid:
+        raise ValidationError(TABLET_CHANGED)
+    shown = await db.get(Workplace, tablet.workplace_id) if tablet.workplace_id else None
+    source, target = await _refuse_move(
+        db, shown.code if shown is not None else None, to_code, _TABLET_WORDS
+    )
+    return await station_tablets.send_move(db, tablet, source, target, actor)
 
 
 async def bind_page(

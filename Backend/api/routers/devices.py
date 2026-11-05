@@ -74,7 +74,7 @@ def _command_subject(request: Request) -> str:
 
 
 class TabletCommandDraft(BaseModel):
-    """«Перезапустити сторінку» or «Перезавантажити планшет» («Т-2b»)."""
+    """«Перезапустити сторінку» or «Перезавантажити планшет» («Т-2b»); a move has its own route."""
 
     kind: Literal["reload_page", "reboot_tablet"]
 
@@ -361,6 +361,28 @@ async def move_page(
         "status": "success",
         "data": await device_admin.move_page(
             db, device_id, data.to_code, current_user, _said_kiosk(data)
+        ),
+    }
+
+
+@router.post(
+    "/devices/tablets/{tablet_id}/move",
+    dependencies=[
+        _devices_write,
+        Depends(RateLimit("tablet_command", limit=3, window=60, key_by=_tablet_command_subject)),
+    ],
+)
+async def move_tablet(
+    tablet_id: int,
+    data: MoveDraft,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_DEVICES)),
+) -> dict:
+    """«Поставити на стіл…» («СК-38»): the tablet goes on its next beat, its cookie bound there."""
+    return {
+        "status": "success",
+        "data": await device_admin.move_tablet(
+            db, tablet_id, data.to_code, current_user, _said_kiosk(data)
         ),
     }
 

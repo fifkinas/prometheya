@@ -79,7 +79,8 @@ The repair is `sudo touch-egalax` at the table, proved by a tap test: the native
 
 The owner's decision of 27.09.2026: the final table is a tablet, not a PC with a monitor,
 a keyboard and a mouse. An Android tablet in a locked metal box on a mount runs the
-table's own `/station/<code>` page in Fully Kiosk Browser; the person reads it and works
+table's own page in Fully Kiosk Browser (one start address on every tablet, and the site
+says which table, «СК-38» below); the person reads it and works
 it with their fingers; the table's wedge scanner types into it over a USB-C hub; a print
 goes from the server to the printer, never through the tablet. The plan's «Batch Т» holds
 the reasoning; what a table needs is here.
@@ -107,7 +108,8 @@ the reasoning; what a table needs is here.
   with isopropyl alcohol. A polycarbonate lid only where a protector shows pits within a
   month.
 - **The install and the acceptance** — the device-owner command, Fully's settings and
-  which of them is load-bearing (the web profile that holds the one-year kiosk cookie is
+  which of them is load-bearing (the start URL is the one constant
+  `https://svarog.net.ua/station` on every tablet, «СК-38»; the web profile that holds the one-year kiosk cookie is
   never cleared), the box, the unlock, eleven acceptance lines (the badge the last) and the
   pilot's two weeks —
   are `scripts/station-tablet/install.md`.
@@ -234,6 +236,52 @@ tablet becomes a row in «Пристрої» → «Планшети столів
 - **Caps.** `TABLETS_MAX` (300) rows at most, counted only when a new device beats — a
   runaway page cannot fill the table; the beat is limited per device, not per address,
   because the whole floor shares one address through the router's hairpin.
+
+### A tablet gets its table from the site («СК-38», on dev 05.11.2026)
+
+The owner, 04.11.2026 (plan P-62): typing a code into Fully on every tablet is a mistake
+waiting to happen, and moving a tablet meant walking to it with the exit PIN. So the link
+no longer says where a tablet stands.
+
+- **The start address is one constant:** `https://svarog.net.ua/station`, the same on every
+  tablet, and the imported Fully settings carry it. Nothing is typed per tablet.
+- **The bare address asks.** A tablet on `/station` beats `POST /production/station/tablet-beat`
+  (the station gate, the tablet beat's own rate; `useTabletHome`), and the answer carries its
+  name, its commands and `bound`, the table its kiosk cookie is bound to (`kiosk_table`). A
+  bound tablet writes its homed code and opens the table. An unbound one says «Планшет «X» ще
+  не закріплений за столом — закріпіть його на «Пристрої → Планшети»» and keeps beating, so
+  its row is on «Пристрої» and a move can reach it. No cookie: the lock card, and the cookie
+  the password buys is unbound. The server's word beats the homed code; the code is used only
+  when nobody has answered since the page loaded, so a tablet rebooted in an outage still
+  reaches its table and a Wi-Fi blip does not walk an unbound one to a table typed long ago.
+  A PC's bare `/station` is untouched: it still goes to its homed code or waits for a sticker.
+- **«Поставити на стіл…» / «Перенести на стіл…»** on the tablet's row
+  (`POST /devices/tablets/{id}/move`, `device_admin.move_tablet`, the same right and rate as
+  the two acts). The third kind in the command box, `move_table {to_code}`, rides the next
+  beat's answer: at once for a seated tablet through `tablet_command_waiting`, within a minute
+  for an unbound one, which reads no station view. The beat that hands it over re-mints the
+  kiosk cookie bound to the new table, as `pc_beat` does since «СК-28»; the page answers, writes
+  its homed code and navigates.
+- **The refusals are the PC page's** (`_refuse_move`, one rule with the tablet's words): an
+  occupied target, a table the tablet leaves while somebody holds it, a switched-off table,
+  a tablet off the line. «Off the line» is `TABLET_ONLINE_WITHIN_SECONDS` (150), the moment the
+  row stops reading «на зв'язку», which is inside the block's three minutes. Its own table is
+  refused too, and a second command while one is on its way is `TABLET_BUSY`.
+- **The addressee stands («СК-29»).** The row prints the kiosk identity a tablet last beat under
+  and the page prints it in its corner; a press names it, and a different one is refused and
+  the row reloaded. A command in the box goes only to that identity: another cookie beating
+  under the same device id gets nothing and the move stays. The identity is kept in memory
+  like the box itself, so after a restart the row offers no identity until the next beat, and
+  a press in between is refused as a stale page. There is no schema: no migration.
+- **The journal has two lines.** The press, under who pressed: «Надіслав планшет «X» (стіл «A»)
+  на стіл «B»». The landing, when the page answers: «Планшет «X» переставлено зі столу «A» на
+  стіл «B»», or «Планшет «X» поставлено на стіл «B»» from no table.
+- **An old start URL keeps working.** `/station/<code>` on a tablet nobody moved runs exactly
+  as it did and needs no visit. A move through the site notes the table it left
+  (`station.moved_off`, `recordTabletMove`), so a tablet whose Fully still names that table
+  goes to the bare address at its next boot instead of walking back to it. The note clears when
+  the tablet is moved back. `fully.setStartUrl` is not used: Fully's own setting stays as typed.
+- **Who sits there is unchanged:** the zone's posts and the day plan already say it.
 
 ### The pilot's measure («СК-3»)
 

@@ -216,11 +216,17 @@ const ServerPrinterSchema = z.object({
 });
 export type ServerPrinter = z.infer<typeof ServerPrinterSchema>;
 
-export const TabletCommandKindSchema = z.enum(['reload_page', 'reboot_tablet']);
+export const TabletCommandKindSchema = z.enum(['reload_page', 'reboot_tablet', 'move_table']);
 export type TabletCommandKind = z.infer<typeof TabletCommandKindSchema>;
+/** The two acts a press sends by name; the move names a table too («СК-38»). */
+export type TabletAct = Exclude<TabletCommandKind, 'move_table'>;
 
 /** The tablet's latest command («Т-2b»): the PC's states, taken by the page's beat. */
-export const TabletCommandStatusSchema = PcCommandSchema.extend({ kind: TabletCommandKindSchema });
+export const TabletCommandStatusSchema = PcCommandSchema.extend({
+    kind: TabletCommandKindSchema,
+    /** «СК-38»: the table a move goes to; null for the two acts. */
+    to_label: z.string().nullish(),
+});
 export type TabletCommandStatus = z.infer<typeof TabletCommandStatusSchema>;
 
 /**
@@ -290,6 +296,11 @@ export const StationTabletSchema = z.object({
     beats_missed_today: z.number().int().nullish(),
     /** «Т-6a»: its table's touches and phone opens today. */
     touches_today: TouchesTodaySchema.nullish(),
+    /**
+     * «СК-29»: the kiosk identity of its last beat, null for none; left out until
+     * a beat since the server's start has named it. A move names what the row showed.
+     */
+    kiosk_id: z.string().nullish(),
 });
 export type StationTablet = z.infer<typeof StationTabletSchema>;
 
@@ -515,8 +526,15 @@ export const devicesApi = {
         }),
 
     /** «Перезапустити сторінку» / «Перезавантажити планшет»: taken by the page's next beat. */
-    sendTabletCommand: (tabletId: number, kind: TabletCommandKind) =>
+    sendTabletCommand: (tabletId: number, kind: TabletAct) =>
         api.post<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}/command`, { kind }),
+
+    /** «Поставити на стіл…» («СК-38»): the tablet goes on its next beat, its cookie bound there. */
+    moveTablet: (tabletId: number, toCode: string, kioskId: string | null) =>
+        api.post<Envelope>(`/api/v1/admin/devices/tablets/${tabletId}/move`, {
+            to_code: toCode,
+            kiosk_id: kioskId,
+        }),
 
     /** «Забути»: a tablet that has gone silent. */
     forgetTablet: (tabletId: number) =>

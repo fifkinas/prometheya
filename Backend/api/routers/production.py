@@ -651,11 +651,37 @@ class TabletAck(BaseModel):
     error: str = Field(default="", max_length=300)
 
 
+def _bind_cookie(response: Response, identity: str, table: str) -> None:
+    """Re-mint the kiosk cookie for the table a delivered move sends it to («СК-28»)."""
+    response.set_cookie(
+        value=create_kiosk_token(tid=identity, table=table),
+        max_age=KIOSK_SESSION_EXPIRE_MINUTES * 60,
+        **KIOSK_COOKIE_PARAMS,
+    )
+
+
+def _follow_tablet_move(response: Response, identity: str | None, commands: list[dict]) -> None:
+    """A tablet's beat that took a move re-mints its cookie, as `pc_beat`'s does («СК-38»)."""
+    for command in commands:
+        if command["kind"] == station_tablets.MOVE_TABLE and identity is not None:
+            _bind_cookie(response, identity, command["to_code"])
+
+
 @router.post("/station/{code}/tablet", dependencies=[_station, _beat_rate])
 async def tablet_beat(
-    code: str, data: TabletBeat, request: Request, db: AsyncSession = Depends(get_db)
+    code: str,
+    data: TabletBeat,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
 ) -> dict:
-    """The tablet's heartbeat: its row on «Пристрої», and its command if one waits."""
+    """The tablet's heartbeat: its row on «Пристрої», and its command if one waits.
+
+    «СК-38»: a page at a table beats here whatever its cookie's bond says, so
+    an old start URL `/station/<code>` keeps working as it did.
+    """
+    identity = kiosk_device_id(kiosk_token)
     result = await station_tablets.record_beat(
         db,
         code,
@@ -666,11 +692,44 @@ async def tablet_beat(
         plugged=data.plugged,
         address=client_ip(request),
         bursts=data.bursts,
+        kid=identity,
     )
+    _follow_tablet_move(response, identity, result["commands"])
     # After the row: `record_beat` has proved the table exists («Т-6a»).
     await station_touches.add_touches(code, data.touches)
     # The server's record of contact with this table («СК-20», the evidence).
     await scan_replay.record_contact(code)
+    return _ok(result)
+
+
+@router.post("/station/tablet-beat", dependencies=[_station, _beat_rate])
+async def tablet_home_beat(
+    data: TabletBeat,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    kiosk_token: str | None = Cookie(None),
+) -> dict:
+    """The beat of a tablet on the bare `/station`: which table is mine («СК-38»)?
+
+    The answer's `bound` is the table its kiosk cookie is bound to, or None:
+    the server's word, never the page's. The page opens that table, or says
+    its name and keeps beating until «Пристрої» gives it one. A move taken by
+    this beat comes in `commands`, and the page goes there rather than to `bound`.
+    """
+    identity = kiosk_device_id(kiosk_token)
+    result = await station_tablets.record_home_beat(
+        db,
+        kiosk_table(kiosk_token),
+        device_id=data.device_id,
+        model=data.model,
+        app=data.app,
+        battery=data.battery,
+        plugged=data.plugged,
+        address=client_ip(request),
+        kid=identity,
+    )
+    _follow_tablet_move(response, identity, result["commands"])
     return _ok(result)
 
 
@@ -734,11 +793,7 @@ async def pc_beat(
     command = result.get("command")
     move_to = command.get("move_to") if isinstance(command, dict) else None
     if isinstance(move_to, str) and move_to and identity is not None:
-        response.set_cookie(
-            value=create_kiosk_token(tid=identity, table=move_to),
-            max_age=KIOSK_SESSION_EXPIRE_MINUTES * 60,
-            **KIOSK_COOKIE_PARAMS,
-        )
+        _bind_cookie(response, identity, move_to)
     return _ok(result)
 
 
@@ -791,6 +846,19 @@ async def tablet_command_ack(
     code: str, command_id: str, data: TabletAck, db: AsyncSession = Depends(get_db)
 ) -> dict:
     """The page says what came of a command, before it acts on a reboot."""
+    del code
+    return await _answer_tablet_command(db, command_id, data)
+
+
+@router.post("/station/tablet-beat/commands/{command_id}/ack", dependencies=[_station, _beat_rate])
+async def tablet_home_command_ack(
+    command_id: str, data: TabletAck, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """The same answer from a page with no table to put in the address («СК-38»)."""
+    return await _answer_tablet_command(db, command_id, data)
+
+
+async def _answer_tablet_command(db: AsyncSession, command_id: str, data: TabletAck) -> dict:
     tablet = await station_tablets.load_by_device(db, data.device_id)
     if tablet is None or not await station_tablets.answer(
         db, tablet, command_id, data.status, data.error
