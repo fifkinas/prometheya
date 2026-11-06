@@ -2358,6 +2358,7 @@ the resolve test is there so the column cannot rot again.
 | `day_unlocked` | Табель за день розблоковано | important | `OVERRIDE_ATTENDANCE` | yes | `director_day_export.reopen_exported_day` |
 | `stale_shifts` | Старі зміни без вивантаження | routine | `OVERRIDE_ATTENDANCE` | yes | `unexported_shifts.remind_unexported_shifts` |
 | `defect_weekly` | Тижневий звіт про брак | routine | `ACCESS_CONTROL_PANEL` | yes | `conflict_watch.weekly_defect_report` |
+| `worker_idle` | Людина за столом довго без сканувань | routine | `SUBMIT_REPORTS`, narrowed by reach; `MANAGE_PRODUCTION` hears everybody; never about oneself | yes | `idle_watch.notify_idle_workers` (every 15 min, Mon–Sat 06:00–18:59; the silence inside the shift and outside the breaks since «АВ-2»; once per binding and «since») |
 | `quality_person` | Частка браку людини вища за поріг | routine | `SUBMIT_REPORTS`, narrowed by reach; `MANAGE_PRODUCTION` hears everybody; never about oneself | yes | `quality_alerts.check_defect` (once a person a day) |
 | `quality_article` | Частка браку виробу вища за поріг | routine | `MANAGE_PRODUCTION` | yes | `quality_alerts.check_defect` (once an article a day) |
 | `refusal_streak` | Стіл кілька разів поспіль відмовив у скануванні | routine | `SUBMIT_REPORTS` reaching the table's holder, `MANAGE_PRODUCTION`; a free table: `MANAGE_PRODUCTION` | yes | `quality_alerts.check_streak` (once a streak) |
@@ -2377,7 +2378,7 @@ the resolve test is there so the column cannot rot again.
 | `printer_appeared` | Новий принтер на ПК столу | routine | `MANAGE_PRINTERS` | yes | `device_inventory.sync_devices` (a Godex attached to no card) |
 | `printer_lost` | Принтер зник з ПК столу | important | `MANAGE_PRINTERS` | yes | `device_inventory.confirm_lost` (attached cards only, after 30 s) |
 | `scanner_lost` | Сканер зник з ПК столу | important | `MANAGE_PRODUCTION` | yes | `device_inventory.confirm_lost` (rows marked «сканер» only, after 30 s) |
-| `station_offline` | ПК столу не на зв'язку | important | `MANAGE_PRODUCTION` | yes | `station_watch.watch_stations` (5 min silent, 06:00–19:00 Mon–Sat, once per silence) |
+| `station_offline` | ПК столу не на зв'язку | important | `MANAGE_SYSTEM` (since «АВ-2») | yes | `station_watch.watch_stations` (5 min silent, 06:00–19:00 Mon–Sat, once per silence) |
 | `warehouse_confirm` | Підтвердіть отримання матеріалу | important | `SUBMIT_REPORTS`, `MANAGE_WAREHOUSE` | yes | `warehouse_service.process_transaction` (the person issued to); `foreman_warehouse._tell_the_storekeepers` (every `MANAGE_WAREHOUSE` holder but the actor, when a foreman records a take or a return from the phone, «Ж-4b») |
 | `low_stock` | Матеріали закінчуються | routine | `MANAGE_WAREHOUSE` | yes | `stock_prediction.analyze_stock_and_predict` |
 | `backup_ok` | Бекап бази вдався | routine | `MANAGE_SYSTEM` | yes | `backup_job._notify_backup_success` |

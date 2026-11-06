@@ -37,7 +37,7 @@ import asyncio
 import os
 import re
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, NamedTuple, cast
 
 from fastapi import HTTPException
@@ -100,6 +100,7 @@ from services import (
     day_plan,
     exported_day,
     norms_service,
+    presence,
     production_reads,
     quality_alerts,
     scan_replay,
@@ -4230,13 +4231,66 @@ async def release_by_badge(
 
 
 class IdleSeat(NamedTuple):
-    """One open binding whose person has scanned nothing for too long."""
+    """One open binding whose person has scanned nothing for too long.
+
+    `last_scan` and `article` are the person's last work scan since sitting
+    down and its battery's name («АВ-2»), None when there was none.
+    """
 
     binding_id: int
     worker: Worker
     workplace: Workplace
     since: datetime
     minutes: int
+    last_scan: datetime | None = None
+    article: str | None = None
+
+
+class IdleClock(NamedTuple):
+    """What the idle clock stops for («АВ-2»): the shift's start and the breaks."""
+
+    shift_start: time
+    breaks: list[presence.BreakRule]
+
+
+async def idle_clock(db: AsyncSession, settings: ProductionSettings) -> IdleClock:
+    return IdleClock(settings.shift_start, await presence.load_breaks(db))
+
+
+def idle_minutes(since: datetime, moment: datetime, clock: IdleClock) -> int:
+    """The silence from `since` to `moment`, whole minutes, inside the shift and outside the breaks.
+
+    «АВ-2» (P-78): a lunch is not idleness, so every break in force that day
+    pauses the clock, deducted or not -- `now − since − Σ(break ∩ [since, now])`.
+    A `since` inside a break therefore starts at the break's end. Nothing is
+    counted before today's `shift_start`: a person who sat down at 06:40 for an
+    08:00 shift has been idle since 08:00 at the earliest.
+    """
+    local = to_kyiv(moment)
+    start = datetime.combine(local.date(), clock.shift_start, tzinfo=KYIV_TZ)
+    lo = max(since, start)
+    if lo >= moment:
+        return 0
+    seconds = (moment - lo).total_seconds() - presence.seconds_in_breaks(lo, moment, clock.breaks)
+    return max(0, int(seconds // 60))
+
+
+async def _last_article(db: AsyncSession, worker_id: int, at: datetime) -> str | None:
+    """The battery of the person's work scan at `at` -- the idle line's «Останній скан»."""
+    return (
+        await db.execute(
+            select(BatteryConfig.name)
+            .join(BatteryUnit, BatteryUnit.battery_id == BatteryConfig.id)
+            .join(StageEvent, StageEvent.unit_id == BatteryUnit.id)
+            .where(
+                StageEvent.worker_id == worker_id,
+                StageEvent.scanned_at == at,
+                StageEvent.stage.in_(_WORK_STAGES),
+            )
+            .order_by(StageEvent.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int, list[IdleSeat]]:
@@ -4247,13 +4301,16 @@ async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int
     replaced label, not a pack. Only tables that record something are asked
     about: at a bench whose stage nobody has set there is no scan to wait for,
     and a notice there would say «nobody scanned» about a table where nobody
-    could have.
+    could have. The length is `idle_minutes`: inside the shift, breaks cut
+    out («АВ-2»).
 
     The people are the floor's (`on_the_floor_today`), so a hidden card never
     reaches a foreman's phone by this road either.
     """
     moment = now or now_kyiv()
-    threshold = int((await ensure_settings(db)).idle_after_minutes)
+    settings = await ensure_settings(db)
+    threshold = int(settings.idle_after_minutes)
+    clock = await idle_clock(db, settings)
     last_work = (
         select(func.max(StageEvent.scanned_at))
         .where(
@@ -4283,9 +4340,11 @@ async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int
         if await _effective_kind(db, workplace, worker) is None:
             continue
         since = max(bound_at, last_scan) if last_scan is not None else bound_at
-        minutes = int((moment - since).total_seconds() // 60)
-        if minutes >= threshold:
-            seats.append(IdleSeat(binding_id, worker, workplace, since, minutes))
+        minutes = idle_minutes(since, moment, clock)
+        if minutes < threshold:
+            continue
+        article = await _last_article(db, worker.id, last_scan) if last_scan is not None else None
+        seats.append(IdleSeat(binding_id, worker, workplace, since, minutes, last_scan, article))
     return threshold, seats
 
 

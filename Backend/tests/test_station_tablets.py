@@ -547,7 +547,7 @@ async def test_a_silent_tablet_is_told_once_and_the_next_beat_clears_it(db, clie
     assert await station_watch.watch_stations(MONDAY_MORNING) == 1
     [notice] = sent
     assert notice.code == "station_offline"
-    assert notice.audience == Permission.MANAGE_PRODUCTION
+    assert notice.audience == Permission.MANAGE_SYSTEM
     assert "Планшет «Планшет збирання» (стіл «Збирання 1») не на зв'язку з 09:53" in notice.text
     assert "Wi-Fi" in notice.text
     assert await station_watch.watch_stations(MONDAY_MORNING + timedelta(minutes=1)) == 0

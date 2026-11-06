@@ -101,7 +101,7 @@ async def test_a_pc_silent_for_five_minutes_is_told_once_with_its_table(db, told
     assert await station_watch.watch_stations(MONDAY_MORNING + timedelta(minutes=1)) == 0
 
     assert [n.code for n in told] == ["station_offline"]
-    assert told[0].audience == Permission.MANAGE_PRODUCTION
+    assert told[0].audience == Permission.MANAGE_SYSTEM
     assert "station-1" in told[0].text
     assert "Збирання 7" in told[0].text
     assert "09:53" in told[0].text

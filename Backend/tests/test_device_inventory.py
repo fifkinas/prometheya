@@ -430,7 +430,7 @@ def test_the_four_device_kinds_reach_whoever_acts_on_them_and_can_be_muted():
         "printer_appeared": (ROUTINE, Permission.MANAGE_PRINTERS),
         "printer_lost": (IMPORTANT, Permission.MANAGE_PRINTERS),
         "scanner_lost": (IMPORTANT, Permission.MANAGE_PRODUCTION),
-        "station_offline": (IMPORTANT, Permission.MANAGE_PRODUCTION),
+        "station_offline": (IMPORTANT, Permission.MANAGE_SYSTEM),
     }
     for code, (importance, audience) in expected.items():
         entry = by_code[code]

@@ -611,14 +611,17 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="device_inventory.confirm_lost",
         audience_note="MANAGE_PRODUCTION holders; rows marked «сканер», never a keyboard",
     ),
+    # «АВ-2» (P-78): a dead screen is the programmer's and the director's
+    # errand, MANAGE_SYSTEM's; the foreman learns of the person at that table
+    # through the idle line (`worker_idle`), not through the machine.
     NotificationKind(
         code="station_offline",
         label_uk="ПК столу не на зв'язку",
         importance=IMPORTANT,
-        offered_to=Permission.MANAGE_PRODUCTION,
+        offered_to=Permission.MANAGE_SYSTEM,
         mutable=True,
         sent_by="station_watch.watch_stations",
-        audience_note="MANAGE_PRODUCTION holders; 5 min silent, 06–19 Mon–Sat, once per silence",
+        audience_note="MANAGE_SYSTEM holders; 5 min silent, 06–19 Mon–Sat, once per silence",
     ),
     # ---- The warehouse.
     NotificationKind(
