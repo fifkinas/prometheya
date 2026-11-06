@@ -2129,7 +2129,8 @@ here depends on anything else here.
   scan — every row before this file and every phone binding after it. A deleted
   card takes its name off the seatings it made and leaves the seatings.
 - **`production_settings.idle_after_minutes`** (NOT NULL, default 120,
-  `ck_production_settings_idle_after` 30..480) — the minutes without a scan
+  `ck_production_settings_idle_after` 30..480, 15..480 since «АВ-2»,
+  `bb9d82922acd`) — the minutes without a scan
   after which the foremen are told. 120 is the owner's «два часа» of
   20.09.2026. A hand-typed value outside the range is clamped rather than
   reset: somebody who typed 10 meant «soon», and 30 keeps that.
@@ -3004,6 +3005,16 @@ The same migration seeds `correct_exported_day` (`docs/auth.md`). `tests/test_ow
 «ТГ-1», 05.11.2026. `shift_start` (TIME NOT NULL DEFAULT 08:45) and `seat_notice_minutes` (INTEGER NOT NULL DEFAULT 30) on the one settings row, read by `services/seat_notice.py` and set on «Система». Three named CHECKs, each with its sentence in `CONSTRAINT_MESSAGES`: `ck_production_settings_shift_start` (06:00 to 18:59, whole minutes), `ck_production_settings_seat_notice` (5 to 240, and so no value that turns the message off, on the owner's word), and `ck_production_settings_seat_notice_window` (`start − N` not before 06:00, the hour the job starts sending: a message that could never go at its own time would be a setting that lies). The third is safe from `TIME` arithmetic's wrap at midnight because the first two keep `start − N` at 02:00 or later.
 
 Nothing to repair: both columns arrive with defaults that pass all three. `assigned_by_id` needs no migration although the design said one, because a plan's assignment is a list inside `canvas_documents.items` and the key lives there; see `docs/shifts-and-exports.md`. `stock_prediction.py`'s 08:45 is unchanged.
+
+## The quality signals and the idle floor (`quality_alerts`, `bb9d82922acd`)
+
+«АВ-1» and «АВ-2», 06.11.2026 (P-78). One migration after `e4a7c2f91d58`.
+
+- **Three thresholds on the settings row**, INTEGER NOT NULL with server defaults: `defect_alert_percent` 10 (`ck_production_settings_defect_alert_percent`, 1..50), `defect_alert_window_days` 7 (`ck_production_settings_defect_alert_window`, 1..31), `refusal_streak` 3 (`ck_production_settings_refusal_streak`, 2..10). Set on «Якість» by `production_service.set_quality_alerts` (MANAGE_PRODUCTION), journaled «Сигнали якості: …» with only what moved.
+- **The idle floor drops from 30 to 15 minutes.** `ck_production_settings_idle_after` is dropped and re-created under its own name as 15..480, after a clamp that brings any hand-typed value into the range and counts it («виправлено значень N»). The downgrade raises a value under 30 back to 30 (counted) before it restores 30..480.
+- **`quality_alerts`**: one row per signal sent — `at` timestamptz `now()`, `kind` String(8) (`ck_quality_alerts_kind`: person / article / streak), `worker_id`, `battery_id`, `workplace_id` each SET NULL (`fk_quality_alerts_worker`, `fk_quality_alerts_battery`, `fk_quality_alerts_workplace`), `window_days` SMALLINT NULL (the streak has none), `defects` NOT NULL (the refusals, for a streak), `total` NULL and `percent` NUMERIC(5,1) NULL (a share only), `threshold` NOT NULL, `text` String(1000) NOT NULL (the line as sent, unescaped — the record outlives the card it names), `recipients` (`ck_quality_alerts_recipients` ≥ 0; 0 is a signal nobody could be told, kept anyway).
+- **Indexes**: `ix_quality_alerts_at` for the period list and the digest's count; `ix_stage_events_workplace_scanned (workplace_id, scanned_at)` for the streak's «last accepted scan at this table».
+- Every name above has its sentence in `CONSTRAINT_MESSAGES`. The downgrade counts the signals it forgets. Proven on a broken base by stage [66/67] of `scripts/check_migration_repairs.py` (an idle value of 5 is clamped to 15 and counted; the downgrade raises 20 to 30).
 
 ## Indexes and performance
 

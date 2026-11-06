@@ -7,9 +7,7 @@ import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { daysAgoLocalISO, todayLocalISO } from '@/lib/date';
 import DefectReasonsPanel from '@/features/control-panel/sections/widgets/DefectReasonsPanel';
-
-/** Above this share of scrap the period is coloured as a problem. */
-const HIGH_DEFECT_RATE = 10;
+import QualityAlertsPanel from '@/features/control-panel/sections/widgets/QualityAlertsPanel';
 
 /** Longer than this and the lists stop being a ranking and become a report. */
 const TOP_ROWS = 10;
@@ -17,6 +15,8 @@ const TOP_ROWS = 10;
 interface QualityTabProps {
     /** manage_system: whether the reason dictionary is editable here. */
     canManage: boolean;
+    /** manage_production: whether the thresholds of the signals are editable here. */
+    canManageProduction: boolean;
 }
 
 interface BreakdownRow {
@@ -92,7 +92,7 @@ function Breakdown({
  * as good production. This tab is the whole picture — how much, whose, on what,
  * why, and at which stage it was caught — over any period the director picks.
  */
-export default function QualityTab({ canManage }: QualityTabProps) {
+export default function QualityTab({ canManage, canManageProduction }: QualityTabProps) {
     const [from, setFrom] = useState(daysAgoLocalISO(6));
     const [to, setTo] = useState(todayLocalISO());
 
@@ -105,6 +105,16 @@ export default function QualityTab({ canManage }: QualityTabProps) {
         // to make it say so while the director is still typing the second date.
         enabled: !invalidRange,
     });
+
+    // The share that colours the period is the stored threshold of the
+    // signals («АВ-1»), the same number the foremen are told by; until it has
+    // arrived nothing is coloured. One request with the panel below.
+    const signals = useQuery({
+        queryKey: directorKeys.qualityAlerts(from, to),
+        queryFn: () => directorApi.getQualityAlerts(from, to),
+        enabled: !invalidRange,
+    });
+    const highRate = signals.data?.settings.defect_alert_percent;
 
     const setPeriod = (days: number) => {
         setFrom(daysAgoLocalISO(days - 1));
@@ -195,9 +205,15 @@ export default function QualityTab({ canManage }: QualityTabProps) {
                             // instead of animating a count-up to 7.
                             value={`${data.totals.defect_rate}%`}
                             tone={
-                                data.totals.defect_rate >= HIGH_DEFECT_RATE ? 'danger' : 'default'
+                                highRate !== undefined && data.totals.defect_rate >= highRate
+                                    ? 'danger'
+                                    : 'default'
                             }
-                            hint="від усього виготовленого"
+                            hint={
+                                highRate === undefined
+                                    ? 'від усього виготовленого'
+                                    : `від усього виготовленого, поріг сигналу ${highRate}%`
+                            }
                         />
                         <StatCard label="Виготовлено разом" value={built} hint="шт. із браком" />
                     </section>
@@ -232,6 +248,10 @@ export default function QualityTab({ canManage }: QualityTabProps) {
                         />
                     </div>
                 </>
+            )}
+
+            {!invalidRange && (
+                <QualityAlertsPanel from={from} to={to} canEdit={canManageProduction} />
             )}
 
             <DefectReasonsPanel canManage={canManage} />

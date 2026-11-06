@@ -47,6 +47,22 @@ def quiet_topics(monkeypatch):
     monkeypatch.setattr(manager, "notify_topic", swallow)
 
 
+@pytest.fixture(autouse=True)
+def wall_clock(monkeypatch):
+    """The «Р-18» tests read the silence as plain minutes, at any hour, on any day.
+
+    The breaks, the shift's start and the plant's week are «АВ-2»'s, pinned at
+    fixed moments in `tests/test_idle_clock.py`; here they would make a test's
+    outcome depend on the hour and the weekday CI happens to run it.
+    """
+    monkeypatch.setattr(
+        production,
+        "idle_minutes",
+        lambda since, moment, clock: int((moment - since).total_seconds() // 60),
+    )
+    monkeypatch.setattr(idle_watch, "in_watch_hours", lambda now: True)
+
+
 @pytest.fixture
 def sent(monkeypatch):
     """Every Telegram message the watch would send, by chat."""
@@ -288,11 +304,11 @@ async def test_the_threshold_route_refuses_a_range_in_ukrainian(client, make_wor
     foreman = await make_worker("sub_admin", tg_chat_id="7180002")
 
     answer = await client.put(
-        f"{BASE}/idle-threshold", json={"minutes": 20}, headers=auth_cookie(foreman)
+        f"{BASE}/idle-threshold", json={"minutes": 14}, headers=auth_cookie(foreman)
     )
 
     assert answer.status_code == 422
-    assert "від 30 хвилин до 8 годин" in answer.text
+    assert "від 15 хвилин до 8 годин" in answer.text
 
 
 # --------------------------------------------------------------------------
@@ -320,7 +336,7 @@ async def test_the_same_threshold_twice_writes_nothing(db, make_worker):
     assert await journal_lines(db, foreman) == []
 
 
-@pytest.mark.parametrize("minutes", [29, 481])
+@pytest.mark.parametrize("minutes", [14, 481])
 async def test_a_threshold_outside_the_range_is_refused(db, make_worker, minutes):
     foreman = await make_worker("sub_admin")
 
@@ -414,7 +430,7 @@ async def test_the_notice_goes_out_once_per_crossing(db, make_worker, two_hours,
     told = [body for body in to(sent, "7180010") if welder.full_name in body]
     assert len(told) == 1
     assert table.label_uk in told[0]
-    assert "без сканувань 3 год" in told[0]
+    assert "3 год без сканувань (перерви не рахую). Від посадки о " in told[0]
     assert foreman.full_name not in told[0]
 
 
@@ -479,4 +495,4 @@ def test_the_duration_is_said_the_way_a_foreman_says_it(minutes, said):
 async def test_settings_row_default_is_two_hours(db):
     """The column's server default, which every plant row took at the migration."""
     row = (await db.execute(select(ProductionSettings))).scalar_one()
-    assert 30 <= row.idle_after_minutes <= 480
+    assert 15 <= row.idle_after_minutes <= 480

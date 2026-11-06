@@ -229,6 +229,7 @@ async def test_scheduled_notifications_go_through_the_retrying_sender():
     from services import (
         backup_job,
         conflict_watch,
+        day_digest,
         export_job,
         scheduler_service,
         stock_prediction,
@@ -242,6 +243,7 @@ async def test_scheduled_notifications_go_through_the_retrying_sender():
         unexported_shifts,
         stock_prediction,
         backup_job,
+        day_digest,
     ):
         source = inspect.getsource(module)
         assert "api.telegram.org" not in source, (
@@ -610,6 +612,7 @@ def test_no_recipient_list_is_kept_by_hand_any_more():
         backup_job,
         broadcast_service,
         conflict_watch,
+        day_digest,
         export_job,
         stealth_expiry,
         stock_prediction,
@@ -626,6 +629,7 @@ def test_no_recipient_list_is_kept_by_hand_any_more():
         conflict_watch,
         unexported_shifts,
         stock_prediction,
+        day_digest,
     ):
         source = inspect.getsource(module)
         assert 'Worker.system_role.in_(["' not in source, module.__name__

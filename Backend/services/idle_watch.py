@@ -14,6 +14,14 @@ for keys this pass created. The same person idle at 10:00 and still idle at
 is a new crossing and is told about again. Redis down means nothing is sent
 at all: without the key every quarter hour would repeat the whole list, and
 a notice that arrives four times an hour teaches foremen to mute it.
+
+**Inside the shift, outside the breaks** («АВ-2», P-78). The silence is
+`production_service.idle_minutes`: every break pauses it and nothing counts
+before the day's `shift_start`, so a lunch is never a line. The pass sends
+nothing outside `station_watch.in_watch_hours` -- Monday to Saturday,
+06:00-18:59, the plant's week -- although the cron keeps 06-22: Sunday and
+the evening are silent. Each crossing told adds to the day's counter
+`idle_notice:count:{day}`, which the evening digest reads («АВ-3»).
 """
 
 from __future__ import annotations
@@ -26,18 +34,27 @@ from core.logger import logger
 from core.permissions import Permission
 from core.redis_client import redis_client
 from core.security import permissions_for
-from core.timeutils import now_kyiv
+from core.timeutils import now_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Worker
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
 from services.production_service import IdleSeat, idle_seats
 from services.role_service import workers_with_permission
+from services.station_watch import in_watch_hours
 from services.telegram_service import escape_html, notify_chats
 
 KIND = "worker_idle"
 # A day: a binding cannot outlive the 23:50 close, so a key never needs to.
 _KEY_TTL_SECONDS = 86400
+# Eight days, not seven: Monday 08:00 reads the week before, and last Monday's
+# counter must still be there after its last 06:15 increment.
+_COUNT_TTL_SECONDS = 8 * 86400
+
+
+def count_key(day_iso: str) -> str:
+    """The day's tally of crossings told -- the digest's «Простої» («АВ-3»)."""
+    return f"idle_notice:count:{day_iso}"
 
 
 def idle_text(minutes: int) -> str:
@@ -90,12 +107,34 @@ async def _seats_for(db: AsyncSession, person: Worker, seats: list[IdleSeat]) ->
     return [seat for seat in others if reaches(person, seat.worker, reach, own_posts)]
 
 
-def _message(seats: list[IdleSeat], threshold: int) -> str:
-    lines = "\n".join(
-        f"• {escape_html(seat.worker.full_name)} за столом «{escape_html(seat.workplace.label_uk)}»"
-        f" — без сканувань {idle_text(seat.minutes)}"
-        for seat in seats
+def _clock(moment: datetime) -> str:
+    return to_kyiv(moment).strftime("%H:%M")
+
+
+def _line(seat: IdleSeat) -> str:
+    """One person's line: who, which table, how long, and the last scan with its article."""
+    head = (
+        f"• {escape_html(seat.worker.full_name)} за столом "
+        f"«{escape_html(seat.workplace.label_uk)}»: {idle_text(seat.minutes)} без сканувань "
+        "(перерви не рахую)."
     )
+    if seat.last_scan is None:
+        return f"{head} Від посадки о {_clock(seat.since)} сканів не було."
+    article = f", {escape_html(seat.article)}" if seat.article else ""
+    return f"{head} Останній скан: {_clock(seat.last_scan)}{article}."
+
+
+async def _count(day_iso: str, told: int) -> None:
+    try:
+        key = count_key(day_iso)
+        await redis_client.incrby(key, told)
+        await redis_client.expire(key, _COUNT_TTL_SECONDS)
+    except Exception as exc:
+        logger.warning(f"[ПРОСТІЙ] Лічильник дня не оновлено: {exc}")
+
+
+def _message(seats: list[IdleSeat], threshold: int) -> str:
+    lines = "\n".join(_line(seat) for seat in seats)
     return (
         "<b>ПРОСТІЙ ЗА СТОЛОМ</b>\n\n"
         f"{lines}\n\n"
@@ -106,12 +145,15 @@ def _message(seats: list[IdleSeat], threshold: int) -> str:
 
 
 async def _notify(db: AsyncSession, now: datetime) -> int:
+    if not in_watch_hours(now):
+        return 0
     threshold, seats = await idle_seats(db, now)
     if not seats:
         return 0
     fresh = await _first_time(seats)
     if not fresh:
         return 0
+    await _count(to_kyiv(now).date().isoformat(), len(fresh))
     for person in await _audience(db):
         mine = await _seats_for(db, person, fresh)
         if not mine:

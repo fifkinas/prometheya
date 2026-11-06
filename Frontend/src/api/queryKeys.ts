@@ -432,6 +432,14 @@ export const directorKeys = {
         ['director', 'quality', startDate, endDate] as const,
     /** The director's scrap-reason dictionary, retired entries included. */
     defectReasons: () => ['director', 'quality', 'reasons'] as const,
+    /**
+     * «Сигнали якості» over a period: the thresholds and the signals sent
+     * («АВ-1»). Every period's answer carries the thresholds, so a save
+     * invalidates the whole prefix (`qualityAlertsAll`), not one period.
+     */
+    qualityAlerts: (startDate: string, endDate: string) =>
+        ['director', 'quality-alerts', startDate, endDate] as const,
+    qualityAlertsAll: () => ['director', 'quality-alerts'] as const,
     /** Everyone parted with, and the payroll number each still holds. */
     archivedWorkers: () => ['director', 'archived-workers'] as const,
     /** One of them, opened: the contacts and dates the list does not carry. */

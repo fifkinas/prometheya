@@ -629,7 +629,13 @@ async def management_chat_ids(code: str) -> set[str]:
         return await filter_chats(db, code, recipients)
 
 
-async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):
+async def notify_chats(
+    chat_ids: set,
+    text: str,
+    document: tuple | None = None,
+    *,
+    reply_markup: dict | None = None,
+):
     """
     Fan a scheduled notification out to a set of chats.
 
@@ -638,9 +644,39 @@ async def notify_chats(chat_ids: set, text: str, document: tuple | None = None):
     POST: no retry, no backoff, and a bare `except Exception` -- so every
     scheduled notification, including the evening export sent as a file when
     Google Drive is down, had exactly one chance and a log line if it missed.
+
+    `reply_markup` is one keyboard every chat gets alike -- «Відкрити панель»
+    from `with_panel_button` («АВ-1», «АВ-3»).
     """
     if not chat_ids:
         return
 
     for chat_id in chat_ids:
-        await send_message(chat_id, text, document=document, context="ПЛАНУВАЛЬНИК")
+        if reply_markup is None:
+            await send_message(chat_id, text, document=document, context="ПЛАНУВАЛЬНИК")
+        else:
+            await send_message(
+                chat_id, text, reply_markup=reply_markup, document=document, context="ПЛАНУВАЛЬНИК"
+            )
+
+
+# «АВ-1», «АВ-3»: the quality signals and the digest end on the panel.
+PANEL_PATH = "/control-panel"
+PANEL_BUTTON = "Відкрити панель"
+
+
+def with_panel_button(text: str) -> tuple[str, dict | None]:
+    """The message and its «Відкрити панель» keyboard, or the link in the text.
+
+    `public_button_url`'s rule: a URL Telegram would refuse in a button takes
+    the whole message down, so without a public FRONTEND_URL the address goes
+    into the text, where Telegram does not validate it; with no FRONTEND_URL at
+    all the message goes alone.
+    """
+    link = public_button_url(PANEL_PATH)
+    if link:
+        return text, {"inline_keyboard": [[{"text": PANEL_BUTTON, "url": link}]]}
+    if FRONTEND_URL:
+        address = html.escape(f"{FRONTEND_URL.rstrip('/')}{PANEL_PATH}")
+        return f"{text}\n\n<code>{address}</code>", None
+    return text, None

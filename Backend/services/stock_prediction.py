@@ -1,11 +1,13 @@
 """The 08:45 stock forecast (split out of scheduler_service).
 
-Registered in scheduler_service under job_guard.
+Registered in scheduler_service under job_guard. Since «АВ-3» the list of what
+runs short is `stock_alerts`, read by the 08:45 message and by the director's
+evening digest alike; the 08:45 message itself is unchanged, word for word.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,13 +15,30 @@ from sqlalchemy.future import select
 
 from core.logger import logger
 from core.permissions import Permission
+from core.timeutils import now_kyiv
 from database.config import AsyncSessionLocal
 from database.models import Material, MaterialTransaction
 from services.notification_prefs import filter_chats
 from services.role_service import workers_with_permission
 from services.telegram_service import escape_html, notify_chats
 
-KYIV_TZ = ZoneInfo("Europe/Kyiv")
+# A material that lasts this many days or fewer at last week's pace is short.
+STOCK_DAYS_AHEAD = Decimal(3)
+
+
+@dataclass(frozen=True)
+class StockAlert:
+    """One material that runs out within `STOCK_DAYS_AHEAD` days, or is out.
+
+    `days_left` is None for a material at zero that nobody used last week:
+    there is no pace to divide by, and it is out all the same.
+    """
+
+    name: str
+    unit: str
+    stock: Decimal
+    days_left: Decimal | None
+    daily_usage: Decimal
 
 
 async def weekly_consumption(db: AsyncSession, since: datetime) -> dict[int, Decimal]:
@@ -50,69 +69,54 @@ async def weekly_consumption(db: AsyncSession, since: datetime) -> dict[int, Dec
     return {material_id: max(Decimal(0), -Decimal(net or 0)) for material_id, net in rows.all()}
 
 
-async def analyze_stock_and_predict():
-    """🤖 AI analytics: how many days the materials last, and a warning to whoever buys them."""
-    async with AsyncSessionLocal() as db:
-        try:
-            res_mat = await db.execute(select(Material))
-            materials = res_mat.scalars().all()
-            if not materials:
-                return
-
-            alerts = []
-            seven_days_ago = datetime.now(KYIV_TZ) - timedelta(days=7)
-
-            usage_by_material = await weekly_consumption(db, seven_days_ago)
-
-            for mat in materials:
-                # Decimal(7), not 7.0: the quantities are Numeric now, and
-                # Decimal / float is a TypeError rather than a rounding question.
-                avg_daily_usage = usage_by_material.get(mat.id, Decimal(0)) / Decimal(7)
-
-                # Both the name and the unit are typed in the warehouse panel,
-                # and this whole message goes out with parse_mode="HTML": one
-                # material called «Кабель <2.5>» would cost Telegram's 400,
-                # which is never retried, and the morning forecast would reach
-                # nobody. The quantities are Decimals the server formats.
-                name = escape_html(mat.name)
-                unit = escape_html(mat.unit)
-
-                if avg_daily_usage > 0:
-                    days_left = mat.current_stock / avg_daily_usage
-                    if days_left <= 3.0:
-                        alerts.append(
-                            f"⚠️ <b>{name}</b>: Залишок {mat.current_stock:.1f} {unit}.\n"
-                            f"📉 Вистачить на <b>{days_left:.1f} днів</b> (Витрата: {avg_daily_usage:.1f} {unit}/день)."
-                        )
-                elif mat.current_stock <= 0:
-                    alerts.append(f"🚨 <b>{name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!")
-
-            if alerts:
-                # The message says «Час робити закупівлі!», so the reader has
-                # to be somebody who may act on the warehouse rather than only
-                # look at it. MANAGE_WAREHOUSE is that right — VIEW_WAREHOUSE
-                # is the reading half and would tell a foreman to go and buy
-                # cable he cannot book in. Today: «Директор» and «Програміст»,
-                # plus whatever storekeeper's bundle the director ticks it
-                # into, which is the point of deriving it.
-                #
-                # It read `system_role == "super_admin"` until «Ж-1b»
-                # (05.09.2026), a literal that named the director and the
-                # shift supervisor because both wore the top bundle. The shift
-                # supervisor is off it now and is deliberately NOT here: his
-                # eleven rights include VIEW_WAREHOUSE and stop there — he
-                # settles the working day, he does not order materials.
-                recipients = await workers_with_permission(db, Permission.MANAGE_WAREHOUSE)
-                chat_ids = await filter_chats(db, "low_stock", recipients)
-
-                msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
-                msg += "\n\n".join(alerts)
-                msg += (
-                    "\n\n<i>Згенеровано автоматично на основі аналізу витрат за останні 7 днів.</i>"
+async def stock_alerts(db: AsyncSession, now: datetime | None = None) -> list[StockAlert]:
+    """Every material short at last week's pace, in the order the table holds them."""
+    materials = (await db.execute(select(Material))).scalars().all()
+    if not materials:
+        return []
+    usage_by_material = await weekly_consumption(db, (now or now_kyiv()) - timedelta(days=7))
+    alerts: list[StockAlert] = []
+    for mat in materials:
+        # Decimal(7), not 7.0: the quantities are Numeric now, and
+        # Decimal / float is a TypeError rather than a rounding question.
+        avg_daily_usage = usage_by_material.get(mat.id, Decimal(0)) / Decimal(7)
+        if avg_daily_usage > 0:
+            days_left = mat.current_stock / avg_daily_usage
+            if days_left <= STOCK_DAYS_AHEAD:
+                alerts.append(
+                    StockAlert(mat.name, mat.unit, mat.current_stock, days_left, avg_daily_usage)
                 )
+        elif mat.current_stock <= 0:
+            alerts.append(StockAlert(mat.name, mat.unit, mat.current_stock, None, avg_daily_usage))
+    return alerts
 
-                await notify_chats(chat_ids, msg)
 
+def alert_line(alert: StockAlert) -> str:
+    """The 08:45 message's paragraph for one material, exactly as it has always read.
+
+    Both the name and the unit are typed in the warehouse panel, and this whole
+    message goes out with parse_mode="HTML": one material called «Кабель <2.5>»
+    would cost Telegram's 400, which is never retried, and the morning forecast
+    would reach nobody. The quantities are Decimals the server formats.
+    """
+    name = escape_html(alert.name)
+    unit = escape_html(alert.unit)
+    if alert.days_left is None:
+        return f"🚨 <b>{name}</b>: ПОВНІСТЮ ЗАКІНЧИВСЯ НА СКЛАДІ!"
+    return (
+        f"⚠️ <b>{name}</b>: Залишок {alert.stock:.1f} {unit}.\n"
+        f"📉 Вистачить на <b>{alert.days_left:.1f} днів</b> (Витрата: {alert.daily_usage:.1f} {unit}/день)."
+    )
+
+
+async def analyze_stock_and_predict(db: AsyncSession | None = None) -> None:
+    """🤖 AI analytics: how many days the materials last, and a warning to whoever buys them."""
+    if db is not None:
+        await _predict(db)
+        return
+    async with AsyncSessionLocal() as session:
+        try:
+            await _predict(session)
         except Exception as e:
             # Re-raised, like the export and the backup. job_guard turns an
             # escaping exception into a Sentry event and a Telegram message to
@@ -121,3 +125,30 @@ async def analyze_stock_and_predict():
             # "nothing is running low".
             logger.error(f"[AI ПРЕДИКТОР] Помилка аналітики складу: {e}", exc_info=True)
             raise
+
+
+async def _predict(db: AsyncSession) -> None:
+    alerts = [alert_line(alert) for alert in await stock_alerts(db)]
+    if alerts:
+        # The message says «Час робити закупівлі!», so the reader has
+        # to be somebody who may act on the warehouse rather than only
+        # look at it. MANAGE_WAREHOUSE is that right — VIEW_WAREHOUSE
+        # is the reading half and would tell a foreman to go and buy
+        # cable he cannot book in. Today: «Директор» and «Програміст»,
+        # plus whatever storekeeper's bundle the director ticks it
+        # into, which is the point of deriving it.
+        #
+        # It read `system_role == "super_admin"` until «Ж-1b»
+        # (05.09.2026), a literal that named the director and the
+        # shift supervisor because both wore the top bundle. The shift
+        # supervisor is off it now and is deliberately NOT here: his
+        # eleven rights include VIEW_WAREHOUSE and stop there — he
+        # settles the working day, he does not order materials.
+        recipients = await workers_with_permission(db, Permission.MANAGE_WAREHOUSE)
+        chat_ids = await filter_chats(db, "low_stock", recipients)
+
+        msg = "🤖 <b>AI ПРОГНОЗ СКЛАДУ</b> 🤖\n\nЧас робити закупівлі! Наступні матеріали критично закінчуються:\n\n"
+        msg += "\n\n".join(alerts)
+        msg += "\n\n<i>Згенеровано автоматично на основі аналізу витрат за останні 7 днів.</i>"
+
+        await notify_chats(chat_ids, msg)

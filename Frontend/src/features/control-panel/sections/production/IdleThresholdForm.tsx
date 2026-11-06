@@ -12,7 +12,7 @@ import { idleText } from './idle';
  *
  * One number for the plant, stored beside the current battery. The field
  * starts from the stored value and is saved by its own button; the server's
- * sentence for a value outside 30…480 is shown under it word for word — the
+ * sentence for a value outside 15…480 is shown under it word for word — the
  * field does not repeat the range check, so the two cannot disagree.
  */
 export default function IdleThresholdForm() {
@@ -50,7 +50,7 @@ export default function IdleThresholdForm() {
     const submit = (event: SyntheticEvent) => {
         event.preventDefault();
         if (unreadable) {
-            setFailure('Введіть ціле число хвилин від 30 до 480.');
+            setFailure('Введіть ціле число хвилин від 15 до 480.');
             return;
         }
         save.mutate(minutes);
@@ -74,7 +74,7 @@ export default function IdleThresholdForm() {
                 <p className="min-w-0 flex-1 text-sm text-ink-muted">
                     {stored === undefined
                         ? 'Якщо людина за столом довго нічого не сканує, бригадири й старші її ділянки отримують повідомлення.'
-                        : `Зараз: ${idleText(stored)}. Якщо людина за столом стільки нічого не сканує, бригадири й старші її ділянки отримують повідомлення в Telegram.`}
+                        : `Зараз: ${idleText(stored)}. Якщо людина за столом стільки нічого не сканує (перерви й час до початку зміни не рахуються), бригадири й старші її ділянки отримують повідомлення в Telegram.`}
                 </p>
                 <Button
                     type="submit"

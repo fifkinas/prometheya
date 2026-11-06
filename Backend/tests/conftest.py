@@ -189,6 +189,34 @@ def no_outbound_telegram(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def quality_checks_scheduled(monkeypatch):
+    """«АВ-1»: the detached quality checks are recorded, never run, unless a test runs them.
+
+    In the application a defect or a refused scan schedules a check that opens
+    its own session (`quality_alerts.open_session`). Under the suite that
+    session is another connection: it cannot see the rows the test's
+    transaction holds, and a task left running past the test would outlive its
+    event loop. Each scheduled check lands in this list instead -- `("defect",
+    event_id)` or `("streak", workplace_id)` -- and the tests of the checks
+    themselves call `check_defect` / `check_streak` with the test's session.
+    """
+    from services import quality_alerts
+
+    scheduled: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        quality_alerts,
+        "schedule_defect_check",
+        lambda event_id: scheduled.append(("defect", event_id)),
+    )
+    monkeypatch.setattr(
+        quality_alerts,
+        "schedule_streak_check",
+        lambda workplace_id: scheduled.append(("streak", workplace_id)),
+    )
+    return scheduled
+
+
+@pytest.fixture(autouse=True)
 def no_outbound_hik(request, monkeypatch):
     """Nothing reaches the Hik-Connect cloud during a test run («ХК-1»).
 

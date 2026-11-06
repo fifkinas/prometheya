@@ -1,9 +1,11 @@
 """The station PC that went silent in shift hours («С-2», 27.09.2026).
 
 Run by the minute pulse (`heartbeat.pulse`). An enrolled, unrevoked PC that
-has not polled for `STATION_OFFLINE_AFTER_SECONDS` is told to whoever runs the
-floor -- once per silence: `offline_notified_at` is stamped here and cleared
-by the PC's next poll, and the return is not a message, the panel shows it.
+has not polled for `STATION_OFFLINE_AFTER_SECONDS` is told to MANAGE_SYSTEM
+holders, the programmer and the director («АВ-2», P-78: a dead screen is
+theirs; the foreman hears of the person through the idle line) -- once per
+silence: `offline_notified_at` is stamped here and cleared by the PC's next
+poll, and the return is not a message, the panel shows it.
 
 A table tablet («Т-2b») is watched by the same rule against its last beat, and
 told by the same kind with «планшет» in the sentence: the person who goes to
@@ -104,7 +106,7 @@ async def watch_stations(now: datetime | None = None) -> int:
             notices.append(
                 Notice(
                     code="station_offline",
-                    audience=Permission.MANAGE_PRODUCTION,
+                    audience=Permission.MANAGE_SYSTEM,
                     text=(
                         f"<b>ПК «{html.escape(pc_name(agent))}»{table_note} не на зв'язку "
                         f"з {seen}</b>\nПеревірте живлення і мережу."
@@ -123,7 +125,7 @@ async def watch_stations(now: datetime | None = None) -> int:
             notices.append(
                 Notice(
                     code="station_offline",
-                    audience=Permission.MANAGE_PRODUCTION,
+                    audience=Permission.MANAGE_SYSTEM,
                     text=(
                         f"<b>Планшет «{html.escape(tablet_name(tablet))}»{table_note} не на "
                         f"зв'язку з {seen}</b>\nПеревірте живлення і Wi-Fi."

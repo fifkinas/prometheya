@@ -37,7 +37,7 @@ import asyncio
 import os
 import re
 from collections.abc import Iterable
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Literal, NamedTuple, cast
 
 from fastapi import HTTPException
@@ -100,7 +100,9 @@ from services import (
     day_plan,
     exported_day,
     norms_service,
+    presence,
     production_reads,
+    quality_alerts,
     scan_replay,
     scan_write_off,
     station_tablets,
@@ -147,11 +149,17 @@ SHIFT_STARTS_HOUR = 6
 MAX_UNITS_PER_RUN = 200
 
 # The idle threshold's bounds («Р-18», owner 20.09.2026: «два часа» by
-# default). The same numbers as `ck_production_settings_idle_after`; checked
-# here first so a foreman typing 20 reads the range and the repair, not the
-# constraint's name.
-IDLE_MIN_MINUTES = 30
+# default; the floor 15 since «АВ-2»). The same numbers as
+# `ck_production_settings_idle_after`; checked here first so a foreman typing
+# 10 reads the range and the repair, not the constraint's name.
+IDLE_MIN_MINUTES = 15
 IDLE_MAX_MINUTES = 480
+
+# «АВ-1»: the bounds of «Сигнали якості», the same numbers as the three
+# `ck_production_settings_*` checks of bb9d82922acd.
+DEFECT_ALERT_PERCENT_RANGE = (1, 50)
+DEFECT_ALERT_WINDOW_RANGE = (1, 31)
+REFUSAL_STREAK_RANGE = (2, 10)
 
 # The stages that are a person's own work at a table. A reprint is a print, not
 # a scan -- a label replaced at welding says nothing about whether anybody is
@@ -282,7 +290,14 @@ SEAT_NOBODY = (
     "Оновіть список і оберіть людину з нього."
 )
 TABLE_ALREADY_FREE = "За столом «{label}» уже нікого немає."
-IDLE_OUT_OF_RANGE = "Поріг простою — від 30 хвилин до 8 годин. Введіть число хвилин від 30 до 480."
+IDLE_OUT_OF_RANGE = "Поріг простою — від 15 хвилин до 8 годин. Введіть число хвилин від 15 до 480."
+DEFECT_ALERT_PERCENT_OUT_OF_RANGE = (
+    "Поріг частки браку — від 1 до 50 %. Введіть ціле число відсотків."
+)
+DEFECT_ALERT_WINDOW_OUT_OF_RANGE = (
+    "Період для частки браку — від 1 до 31 дня. Введіть ціле число днів."
+)
+REFUSAL_STREAK_OUT_OF_RANGE = "Відмов поспіль для сигналу — від 2 до 10. Введіть ціле число."
 RETIRED_NO_STICKER = "Стіл вимкнено — наклейка не друкується."
 NO_STAGES_HERE = "На цьому столі не сканують етапи — це стіл «{label}»."
 NO_CURRENT_BATTERY = (
@@ -1491,6 +1506,59 @@ async def set_idle_threshold(db: AsyncSession, minutes: int, actor: Worker) -> d
         await db.commit()
         await _notify(["production"], "settings")
     return await settings_view(db)
+
+
+def quality_alert_view(settings: ProductionSettings) -> dict[str, int]:
+    """«Сигнали якості»: the three numbers the card edits and «Якість» colours by.
+
+    `min_packs` rides along read-only -- the floor below which no share is
+    told -- so the card states the rule with the server's number, not a copy.
+    """
+    return {
+        "defect_alert_percent": int(settings.defect_alert_percent),
+        "defect_alert_window_days": int(settings.defect_alert_window_days),
+        "refusal_streak": int(settings.refusal_streak),
+        "min_packs": quality_alerts.QUALITY_ALERT_MIN_PACKS,
+    }
+
+
+async def quality_alert_settings(db: AsyncSession) -> dict[str, int]:
+    return quality_alert_view(await ensure_settings(db))
+
+
+async def set_quality_alerts(
+    db: AsyncSession, percent: int, window_days: int, streak: int, actor: Worker
+) -> dict[str, int]:
+    """The thresholds of the quality signals («АВ-1»), journaled like the idle threshold.
+
+    Every number is checked before anything is written, so a card with one bad
+    field changes nothing; a save of the values already stored writes nothing.
+    The journal line names each number that moved, «було → стало».
+    """
+    checks = (
+        (percent, DEFECT_ALERT_PERCENT_RANGE, DEFECT_ALERT_PERCENT_OUT_OF_RANGE),
+        (window_days, DEFECT_ALERT_WINDOW_RANGE, DEFECT_ALERT_WINDOW_OUT_OF_RANGE),
+        (streak, REFUSAL_STREAK_RANGE, REFUSAL_STREAK_OUT_OF_RANGE),
+    )
+    for value, (low, high), refusal in checks:
+        if not low <= value <= high:
+            raise ValidationError(refusal)
+    settings = await ensure_settings(db)
+    moved = []
+    if settings.defect_alert_percent != percent:
+        moved.append(f"поріг браку {settings.defect_alert_percent} → {percent} %")
+        settings.defect_alert_percent = percent
+    if settings.defect_alert_window_days != window_days:
+        moved.append(f"період {settings.defect_alert_window_days} → {window_days} дн.")
+        settings.defect_alert_window_days = window_days
+    if settings.refusal_streak != streak:
+        moved.append(f"відмов поспіль {settings.refusal_streak} → {streak}")
+        settings.refusal_streak = streak
+    if moved:
+        _journal(db, actor, "Сигнали якості: " + "; ".join(moved))
+        await db.commit()
+        await _notify(["production"], "settings")
+    return quality_alert_view(settings)
 
 
 async def set_current_battery(
@@ -3132,10 +3200,13 @@ async def record_test_result(
     await _credit_note(
         db, workplace.id, unit.serial, worker, clock, marked.work_date if marked else None
     )
+    event_id = event.id
     await db.commit()
     await _after_trusted_write(db, workplace.code, clock, marked)
 
     await _notify([_station_topic(workplace.code), "production"], "scan" if ok else "defect")
+    if not ok:
+        quality_alerts.schedule_defect_check(event_id)
     return result
 
 
@@ -3239,9 +3310,11 @@ async def _floor_defect(
         serial=unit.serial, reason=reason or FLOOR_DEFECT_NO_REASON, stage=stage
     )
     result["message"] = done if holder is not None else f"{done} {UNATTRIBUTED_MESSAGE}"
+    event_id = event.id
     await db.commit()
 
     await _notify([_station_topic(workplace.code), "production"], "defect")
+    quality_alerts.schedule_defect_check(event_id)
     return result
 
 
@@ -3356,20 +3429,19 @@ async def mark_defect(
         raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
     await _assert_charges_reached(db, actor, unit, stage)
 
-    db.add(
-        StageEvent(
-            unit_id=unit.id,
-            stage="tested_defect",
-            pass_no=unit.rework_pass,
-            worker_id=actor.id,
-            specialization_code=actor.specialization,
-            workplace_id=None,
-            scanned_at=now_kyiv(),
-            source="manual",
-            defect_reason=reason,
-            defect_stage=stage,
-        )
+    event = StageEvent(
+        unit_id=unit.id,
+        stage="tested_defect",
+        pass_no=unit.rework_pass,
+        worker_id=actor.id,
+        specialization_code=actor.specialization,
+        workplace_id=None,
+        scanned_at=now_kyiv(),
+        source="manual",
+        defect_reason=reason,
+        defect_stage=stage,
     )
+    db.add(event)
     unit.current_stage = "defect"
     unit.defect_reason = reason
     unit.defect_stage = stage
@@ -3382,9 +3454,11 @@ async def mark_defect(
     )
     await db.flush()
     view = unit_view(unit, battery_name)
+    event_id = event.id
     await db.commit()
 
     await _notify(["production"], "defect")
+    quality_alerts.schedule_defect_check(event_id)
     return view
 
 
@@ -4157,13 +4231,66 @@ async def release_by_badge(
 
 
 class IdleSeat(NamedTuple):
-    """One open binding whose person has scanned nothing for too long."""
+    """One open binding whose person has scanned nothing for too long.
+
+    `last_scan` and `article` are the person's last work scan since sitting
+    down and its battery's name («АВ-2»), None when there was none.
+    """
 
     binding_id: int
     worker: Worker
     workplace: Workplace
     since: datetime
     minutes: int
+    last_scan: datetime | None = None
+    article: str | None = None
+
+
+class IdleClock(NamedTuple):
+    """What the idle clock stops for («АВ-2»): the shift's start and the breaks."""
+
+    shift_start: time
+    breaks: list[presence.BreakRule]
+
+
+async def idle_clock(db: AsyncSession, settings: ProductionSettings) -> IdleClock:
+    return IdleClock(settings.shift_start, await presence.load_breaks(db))
+
+
+def idle_minutes(since: datetime, moment: datetime, clock: IdleClock) -> int:
+    """The silence from `since` to `moment`, whole minutes, inside the shift and outside the breaks.
+
+    «АВ-2» (P-78): a lunch is not idleness, so every break in force that day
+    pauses the clock, deducted or not -- `now − since − Σ(break ∩ [since, now])`.
+    A `since` inside a break therefore starts at the break's end. Nothing is
+    counted before today's `shift_start`: a person who sat down at 06:40 for an
+    08:00 shift has been idle since 08:00 at the earliest.
+    """
+    local = to_kyiv(moment)
+    start = datetime.combine(local.date(), clock.shift_start, tzinfo=KYIV_TZ)
+    lo = max(since, start)
+    if lo >= moment:
+        return 0
+    seconds = (moment - lo).total_seconds() - presence.seconds_in_breaks(lo, moment, clock.breaks)
+    return max(0, int(seconds // 60))
+
+
+async def _last_article(db: AsyncSession, worker_id: int, at: datetime) -> str | None:
+    """The battery of the person's work scan at `at` -- the idle line's «Останній скан»."""
+    return (
+        await db.execute(
+            select(BatteryConfig.name)
+            .join(BatteryUnit, BatteryUnit.battery_id == BatteryConfig.id)
+            .join(StageEvent, StageEvent.unit_id == BatteryUnit.id)
+            .where(
+                StageEvent.worker_id == worker_id,
+                StageEvent.scanned_at == at,
+                StageEvent.stage.in_(_WORK_STAGES),
+            )
+            .order_by(StageEvent.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int, list[IdleSeat]]:
@@ -4174,13 +4301,16 @@ async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int
     replaced label, not a pack. Only tables that record something are asked
     about: at a bench whose stage nobody has set there is no scan to wait for,
     and a notice there would say «nobody scanned» about a table where nobody
-    could have.
+    could have. The length is `idle_minutes`: inside the shift, breaks cut
+    out («АВ-2»).
 
     The people are the floor's (`on_the_floor_today`), so a hidden card never
     reaches a foreman's phone by this road either.
     """
     moment = now or now_kyiv()
-    threshold = int((await ensure_settings(db)).idle_after_minutes)
+    settings = await ensure_settings(db)
+    threshold = int(settings.idle_after_minutes)
+    clock = await idle_clock(db, settings)
     last_work = (
         select(func.max(StageEvent.scanned_at))
         .where(
@@ -4210,9 +4340,11 @@ async def idle_seats(db: AsyncSession, now: datetime | None = None) -> tuple[int
         if await _effective_kind(db, workplace, worker) is None:
             continue
         since = max(bound_at, last_scan) if last_scan is not None else bound_at
-        minutes = int((moment - since).total_seconds() // 60)
-        if minutes >= threshold:
-            seats.append(IdleSeat(binding_id, worker, workplace, since, minutes))
+        minutes = idle_minutes(since, moment, clock)
+        if minutes < threshold:
+            continue
+        article = await _last_article(db, worker.id, last_scan) if last_scan is not None else None
+        seats.append(IdleSeat(binding_id, worker, workplace, since, minutes, last_scan, article))
     return threshold, seats
 
 

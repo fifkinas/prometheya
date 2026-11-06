@@ -390,6 +390,18 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="conflict_watch.weekly_defect_report",
         audience_note="the emitter also requires VIEW_ALL_LOGS",
     ),
+    # «АВ-3», 06.11.2026: the evening picture of the plant, and on Monday the
+    # week's. The weekly defect report's pair of rights, for the same reason:
+    # the reader can open every figure it names on «Панель керування».
+    NotificationKind(
+        code="day_digest",
+        label_uk="Підсумок дня і тижня",
+        importance=ROUTINE,
+        offered_to=Permission.ACCESS_CONTROL_PANEL,
+        mutable=True,
+        sent_by="day_digest.send_digest",
+        audience_note="the emitter also requires VIEW_ALL_LOGS; 18:00 Mon–Sat, Monday 08:00 the week",
+    ),
     # ---- The office.
     NotificationKind(
         code="worker_request_new",
@@ -462,6 +474,44 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         mutable=True,
         sent_by="idle_watch.notify_idle_workers",
         audience_note="SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant",
+    ),
+    # «АВ-1», 06.11.2026: quality that signals itself, at the moment of the
+    # defect or the refused scan (`services/quality_alerts.py`). The person and
+    # the streak go the idle line's way -- offered to SUBMIT_REPORTS, narrowed
+    # by reach at the emitter, never about oneself; the article goes to whoever
+    # runs production, because an article's scrap is a material or a design.
+    NotificationKind(
+        code="quality_person",
+        label_uk="Частка браку людини вища за поріг",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="quality_alerts.check_defect",
+        audience_note=(
+            "SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant; "
+            "once a person a day"
+        ),
+    ),
+    NotificationKind(
+        code="quality_article",
+        label_uk="Частка браку виробу вища за поріг",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_PRODUCTION,
+        mutable=True,
+        sent_by="quality_alerts.check_defect",
+        audience_note="MANAGE_PRODUCTION holders; once an article a day",
+    ),
+    NotificationKind(
+        code="refusal_streak",
+        label_uk="Стіл кілька разів поспіль відмовив у скануванні",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="quality_alerts.check_streak",
+        audience_note=(
+            "SUBMIT_REPORTS holders reaching the table's holder, MANAGE_PRODUCTION holders; "
+            "a free table: MANAGE_PRODUCTION; once a streak"
+        ),
     ),
     # ---- The orders («У-2», 02.10.2026). The owner's «уведомление всем»: the
     # placers, the foremen and the plant hear every order and every correction
@@ -573,14 +623,17 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="device_inventory.confirm_lost",
         audience_note="MANAGE_PRODUCTION holders; rows marked «сканер», never a keyboard",
     ),
+    # «АВ-2» (P-78): a dead screen is the programmer's and the director's
+    # errand, MANAGE_SYSTEM's; the foreman learns of the person at that table
+    # through the idle line (`worker_idle`), not through the machine.
     NotificationKind(
         code="station_offline",
         label_uk="ПК столу не на зв'язку",
         importance=IMPORTANT,
-        offered_to=Permission.MANAGE_PRODUCTION,
+        offered_to=Permission.MANAGE_SYSTEM,
         mutable=True,
         sent_by="station_watch.watch_stations",
-        audience_note="MANAGE_PRODUCTION holders; 5 min silent, 06–19 Mon–Sat, once per silence",
+        audience_note="MANAGE_SYSTEM holders; 5 min silent, 06–19 Mon–Sat, once per silence",
     ),
     # ---- The warehouse.
     NotificationKind(

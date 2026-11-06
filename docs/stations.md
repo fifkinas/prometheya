@@ -101,7 +101,8 @@ the reasoning; what a table needs is here.
 - **What the tablet does not see: its scanner.** A wedge over OTG is a keyboard to Android
   and invisible to a web page, so a scanner that falls out of the hub raises no message of
   its own (a PC's agent does — «С»). The signal there is the one «Р-18» already sends: a
-  seat with no scan for the idle threshold.
+  seat with no scan for the idle threshold, counted inside the shift and outside the
+  breaks since «АВ-2» (below, «The silent table»).
 - **Sparks, flux, dust.** A tempered-glass protector on every screen from day one (spatter
   pits the protector, not the screen), the box closing the back, the edges and the port,
   the box mounted outside the spark cone and away from the welding hand, the weekly wipe
@@ -375,9 +376,11 @@ Batch «С» (designed 27.09.2026; «С-2» is the server half) answers the owne
 | `printer_appeared` | `MANAGE_PRINTERS` | a Godex attached to no card is plugged in, new or back |
 | `printer_lost` | `MANAGE_PRINTERS` | an attached printer has been absent for 30 s — once per disappearance |
 | `scanner_lost` | `MANAGE_PRODUCTION` | a device marked «сканер» has been absent for 30 s; never a keyboard-class row, so nobody is woken for an office keyboard |
-| `station_offline` | `MANAGE_PRODUCTION` | an enrolled PC silent for 5 minutes, 06:00–19:00 Kyiv, Monday to Saturday — once per silence, cleared by its next poll (`services/station_watch.py`, run by the minute pulse) |
+| `station_offline` | `MANAGE_SYSTEM` (since «АВ-2», 06.11.2026; `MANAGE_PRODUCTION` before) | an enrolled PC silent for 5 minutes, 06:00–19:00 Kyiv, Monday to Saturday — once per silence, cleared by its next poll (`services/station_watch.py`, run by the minute pulse) |
 
-The absence is written at once and the message goes only when it has lasted, so a USB re-enumeration that comes back within a poll says nothing. A PC switched off at the end of the day is not a fault, which is why the watch keeps the plant's hours; there is no «повернувся» message — the page shows the return.
+The absence is written at once and the message goes only when it has lasted, so a USB re-enumeration that comes back within a poll says nothing. A PC switched off at the end of the day is not a fault, which is why the watch keeps the plant's hours; there is no «повернувся» message — the page shows the return. A dead screen is the programmer's and the director's errand, so `station_offline` goes to `MANAGE_SYSTEM` since «АВ-2» (P-78); the foreman learns of the person at that table through the idle line below.
+
+**The silent table** («Р-18», amended by «АВ-2», 06.11.2026; `services/idle_watch.py`). A person bound to a table that records something, with no work scan for `production_settings.idle_after_minutes` (15–480 since «АВ-2», 120 on the plant until the owner sets another; edited on «Столи», `IdleThresholdForm`), is told to the foremen and seniors who reach him and to `MANAGE_PRODUCTION`, never to himself — once per binding and «since» (Redis `SET NX`; Redis down sends nothing). The silence is `production_service.idle_minutes`: `now − since − Σ(break ∩ [since, now])` over every break in force that day, deducted or not (`presence.seconds_in_breaks`), so a `since` inside a break starts at its end, and nothing counts before the day's `shift_start`. The quarter-hour pass (cron 06–22) returns at once outside `station_watch.in_watch_hours` — Monday to Saturday, 06:00–18:59 — so Sunday and the evening send nothing. One line per person: «{ПІБ} за столом «{стіл}»: 45 хв без сканувань (перерви не рахую). Останній скан: 10:05, PRO-48V.», or «Від посадки о 08:02 сканів не було.» when there was none. Each crossing told adds to `idle_notice:count:{day}` (eight days), the evening digest's «Простої». «Люди» marks «простій N» by the same clock.
 
 **The PC's name is set on the site.** `print_agents.label_uk` is the name people give the PC on «Пристрої» («Збирання, лівий ПК»); empty shows the hostname. The hostname stays the `station-N` inventory number it was installed with and is never renamed from the site — the SSH rename of 19.09.2026 stops being anybody's errand.
 

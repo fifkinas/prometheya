@@ -184,6 +184,25 @@ def _overlap_seconds(lo: datetime, hi: datetime, span: tuple[time, time], day: d
     return max(0.0, (min(hi, end) - max(lo, start)).total_seconds())
 
 
+def seconds_in_breaks(lo: datetime, hi: datetime, breaks: Sequence[BreakRule]) -> float:
+    """The seconds of `[lo, hi)` that fall inside a break, every break («АВ-2»).
+
+    Deducted or not: a paid break pauses the idle clock as surely as lunch does,
+    because nobody is expected to scan in it. Each Kyiv day the range touches is
+    cut by that day's own merged spans, so a weekday-only break pauses only its
+    weekdays and two overlapping rows take their minutes once.
+    """
+    if hi <= lo:
+        return 0.0
+    total = 0.0
+    day, last = kyiv_day(lo), kyiv_day(hi)
+    while day <= last:
+        for span in merged_spans(breaks, day, deducted_only=False):
+            total += _overlap_seconds(lo, hi, span, day)
+        day += timedelta(days=1)
+    return total
+
+
 def _second_of(moment: datetime) -> datetime:
     return as_aware(moment).replace(microsecond=0)
 
