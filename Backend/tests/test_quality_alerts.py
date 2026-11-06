@@ -27,6 +27,7 @@ import services.quality_alerts as quality_alerts
 from core.errors import ValidationError
 from core.redis_client import redis_client
 from core.serials import mint_serial
+from core.stealth import HIDDEN_NAME
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -399,7 +400,9 @@ async def test_three_scans_of_one_pack_are_one_pack_built(db, make_worker, thres
 # --------------------------------------------------------------------------
 
 
-async def refused(db, table, holder=None, *, route="scan", reason="duplicate", minutes_ago=1):
+async def refused(
+    db, table, holder=None, *, route="scan", reason="duplicate", minutes_ago=1, detail=None
+):
     db.add(
         ScanRefusal(
             workplace_id=table.id,
@@ -408,7 +411,7 @@ async def refused(db, table, holder=None, *, route="scan", reason="duplicate", m
             worker_name=holder.full_name if holder is not None else None,
             route=route,
             reason=reason,
-            detail=f"Виріб уже відскановано {uuid.uuid4().hex[:4]}",
+            detail=detail or f"Виріб уже відскановано {uuid.uuid4().hex[:4]}",
             at=now_kyiv() - timedelta(minutes=minutes_ago),
         )
     )
@@ -666,3 +669,71 @@ async def test_the_list_route_is_bounded_like_the_analytics(client, make_worker,
     assert "Початок періоду пізніше за кінець" in reversed_.text
     assert too_long.status_code == 422
     assert "Період не може перевищувати рік" in too_long.text
+
+
+# --------------------------------------------------------------------------
+# Stealth: a hidden card is «приховано» below the gate («И-6j», «КЯ-10»)
+# --------------------------------------------------------------------------
+
+
+async def test_the_list_masks_a_maker_hidden_after_his_signal_below_the_gate(
+    db, client, make_worker, auth_cookie, thresholds, told
+):
+    """VIEW_ALL_LOGS is granted by post («Ч»): a foreman holds it below the stealth gate.
+
+    The kept sentence named the maker when it was sent; hidden since, he is
+    «приховано» in the name and in the sentence, and his id is not in the row.
+    """
+    foreman = await make_worker("sub_admin", tg_chat_id="7810041")
+    boss = await make_worker("shift_lead")
+    welder = await make_worker("worker", specialization="welder", full_name="Тихий Остап АВ")
+    table, testing = await make_workplace(db), await make_workplace(db, "testing")
+    batteries = [await make_battery(db) for _ in range(18)]
+    units = [await welded(db, battery, welder, table) for battery in batteries]
+    event = await run(db, units, 2, testing, reason="Пробій")
+    assert await quality_alerts.check_defect(event.id, db=db) >= 1
+    [alert] = await alerts_of(db, "person", worker_id=welder.id)
+    assert "Тихий Остап АВ" in alert.text
+    welder.is_hidden = True
+    await db.flush()
+
+    masked = await client.get(f"{DIRECTOR}/quality/alerts", headers=auth_cookie(foreman))
+    shown = await client.get(f"{DIRECTOR}/quality/alerts", headers=auth_cookie(boss))
+
+    assert masked.status_code == 200, masked.text
+    [row] = [r for r in masked.json()["data"]["alerts"]["rows"] if r["id"] == alert.id]
+    assert row["full_name"] == HIDDEN_NAME
+    assert row["text"].startswith(f"Брак у {HIDDEN_NAME} за 7 дн.")
+    assert "Тихий" not in str(row)
+    assert "worker_id" not in row
+    assert shown.status_code == 200, shown.text
+    [plain] = [r for r in shown.json()["data"]["alerts"]["rows"] if r["id"] == alert.id]
+    assert plain["full_name"] == "Тихий Остап АВ"
+    assert plain["text"] == alert.text
+
+
+async def test_a_streak_whose_last_sentence_names_a_hidden_card_says_and_keeps_the_mask(
+    db, make_worker, thresholds, told
+):
+    foreman = await make_worker("sub_admin", tg_chat_id="7810042")
+    await make_worker("worker", full_name="Тихий Остап АВ", is_hidden=True)
+    welder = await make_worker("worker", specialization="welder")
+    table = await make_workplace(db)
+    await refused(db, table, welder, minutes_ago=5)
+    await refused(db, table, welder, minutes_ago=4)
+    await refused(
+        db,
+        table,
+        welder,
+        minutes_ago=3,
+        detail="Цей номер уже відсканований на цьому етапі о 10:14, Тихий Остап АВ.",
+    )
+
+    assert await quality_alerts.check_streak(table.id, db=db) >= 1
+
+    [line] = to(told, foreman.tg_chat_id)
+    assert f"о 10:14, {HIDDEN_NAME}.»" in line
+    assert "Тихий" not in line
+    [row] = await alerts_of(db, "streak", workplace_id=table.id)
+    assert "Тихий" not in row.text
+    assert f"о 10:14, {HIDDEN_NAME}.»" in row.text

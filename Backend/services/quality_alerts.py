@@ -45,6 +45,7 @@ from core.permissions import Permission
 from core.plural import plural
 from core.redis_client import redis_client
 from core.security import permissions_for
+from core.stealth import stealth_mask
 from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import (
@@ -485,9 +486,13 @@ async def _check_streak(db: AsyncSession, workplace_id: int, now: datetime) -> i
         f"{REASON_WORDS.get(reason, reason)} — {n}"
         for reason, n in sorted(by_reason.items(), key=lambda item: (-item[1], item[0]))
     )
+    # The station's sentence can name a person («… о 10:14, Тихий Остап»), and
+    # the foremen who hear this sit below the stealth gate: a hidden card is
+    # «приховано» in the message and in the kept row alike.
+    detail = (await stealth_mask(db, None)).scrub(last.detail)
     text = (
         f"Стіл «{workplace.label_uk}»: {count} {plural(count, 'відмова', 'відмови', 'відмов')} "
-        f"поспіль ({classes}). Остання: «{last.detail}». Підійдіть."
+        f"поспіль ({classes}). Остання: «{detail}». Підійдіть."
     )
     told = await _send(db, KIND_STREAK, await foremen_of(db, holder), text)
     _record(
@@ -524,8 +529,18 @@ async def count_between(db: AsyncSession, start: datetime, end: datetime) -> int
     )
 
 
-async def alerts_between(db: AsyncSession, first: date, last: date) -> dict[str, Any]:
-    """«Сигнали» on «Якість»: the period's signals, newest first, with the names."""
+async def alerts_between(
+    db: AsyncSession, first: date, last: date, viewer: Worker | None
+) -> dict[str, Any]:
+    """«Сигнали» on «Якість»: the period's signals, newest first, with the names.
+
+    The reports' half of `core/stealth.py`, as the scan refusals read it:
+    VIEW_ALL_LOGS is granted by post («Ч»), so a reader below «Керівник зміни»
+    reads a hidden card as «приховано» -- in the name and inside the kept
+    sentence, which named the person when it was sent even if the card was
+    hidden only afterwards. The worker's id is never in the row.
+    """
+    mask = await stealth_mask(db, viewer)
     start = start_of_day_kyiv(first)
     end = start_of_day_kyiv(last + timedelta(days=1))
     total = await count_between(db, start, end)
@@ -549,7 +564,7 @@ async def alerts_between(db: AsyncSession, first: date, last: date) -> dict[str,
                 "at": to_kyiv(alert.at).isoformat(),
                 "kind": alert.kind,
                 "kind_label": KIND_WORDS.get(alert.kind, alert.kind),
-                "full_name": full_name,
+                "full_name": mask.name(alert.worker_id, full_name),
                 "battery_name": battery_name,
                 "workplace_label": label,
                 "window_days": alert.window_days,
@@ -559,7 +574,7 @@ async def alerts_between(db: AsyncSession, first: date, last: date) -> dict[str,
                 # string (invariant 5).
                 "percent": float(alert.percent) if alert.percent is not None else None,
                 "threshold": alert.threshold,
-                "text": alert.text,
+                "text": mask.scrub(alert.text),
                 "recipients": alert.recipients,
             }
             for alert, full_name, battery_name, label in rows

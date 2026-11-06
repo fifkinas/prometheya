@@ -830,7 +830,7 @@ async def get_quality_alerts(
         "status": "success",
         "data": {
             "settings": await production_service.quality_alert_settings(db),
-            "alerts": await quality_alerts.alerts_between(db, start, end),
+            "alerts": await quality_alerts.alerts_between(db, start, end, current_user),
         },
     }
 

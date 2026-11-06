@@ -415,6 +415,7 @@ Structural check: `scheduler_service` must not contain a Telegram URL — that w
 - **Once.** Redis `SET NX`: `quality_alert:person:{id}:{day}` and `quality_alert:article:{id}:{day}` for a day, `refusal_streak:{table}:{since}` for an hour. Redis down sends nothing (a warning), as `idle_watch`.
 - **Who hears** (`foremen_of`): MANAGE_PRODUCTION holders about everybody, SUBMIT_REPORTS holders about the people they reach (`foreman_service.reaches`), never anybody about themselves; a free table goes to MANAGE_PRODUCTION. Through `filter_chats` with the kinds `quality_person`, `quality_article`, `refusal_streak`, and the «Відкрити панель» button (`telegram_service.with_panel_button`).
 - **Kept.** Every signal is a `quality_alerts` row with the text as sent and how many chats got it, 0 included. «Якість» lists the period's rows («Надіслані сигнали») beside the three thresholds («Пороги сигналів», `GET/PUT /api/v1/director/quality/alerts`); the tab's «% браку» is coloured by the stored percent.
+- **Stealth.** The list is the reports' half of `core/stealth.py`, as the scan refusals are: VIEW_ALL_LOGS is granted by post («Ч»), so a reader below «Керівник зміни» reads a hidden card as «приховано» in the name and inside the kept sentence — a maker hidden after his signal included — and the row never carries the worker's id. The streak's last sentence is the station's and can name a person; it is scrubbed for every hidden card before it is sent and kept.
 
 ## The door's time beside the mark («ХК-6», 18.10.2026)
 
