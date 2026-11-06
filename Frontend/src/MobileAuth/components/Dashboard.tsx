@@ -223,7 +223,7 @@ export function Dashboard({
      * The card: the face, the post and whether «Мій бейдж» is offered («Т-7»).
      *
      * The server's answer decides the button: a table session is refused this
-     * read, and an account with a password or a view-as session reads
+     * read, and a management account («Т-9») or a view-as session reads
      * `phone_badge: false`. A read that never reached the server still offers it,
      * because that person is the one the card's offline sentence is for.
      */
