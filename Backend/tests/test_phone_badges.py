@@ -14,6 +14,9 @@ and only management goes without the button.
 page names. `station()` mints a fresh device on every call, so a sequence that
 proves the bond holds ONE cookie across its steps, and a second step from
 another cookie is the photo on another kiosk.
+
+«Т-11» (P-75): a dead phone code -- expired, spent, or claimed on another kiosk
+-- hears the phone's sentence, from a fifteen-minute marker the mint leaves.
 """
 
 import asyncio
@@ -267,10 +270,26 @@ async def test_nobody_mints_for_the_person_they_are_viewing(client, make_worker,
 async def test_a_redis_that_does_not_answer_is_a_sentence_not_a_500(
     client, make_worker, auth_cookie, monkeypatch
 ):
-    async def down(*args, **kwargs):
-        raise RedisConnectionError("connection refused")
+    """The mint's pipeline fails; the route's own rate-limit pipeline is left alone."""
+    real_pipeline = redis_client.pipeline
 
-    monkeypatch.setattr(redis_client, "set", down)
+    def failing_pipeline(*args, **kwargs):
+        pipe = real_pipeline(*args, **kwargs)
+        queue_set = pipe.set
+
+        def set_then_fail(name, *set_args, **set_kwargs):
+            if str(name).startswith(phone_badges.KEY_PREFIX):
+
+                async def down(*_args, **_kwargs):
+                    raise RedisConnectionError("connection refused")
+
+                pipe.execute = down
+            return queue_set(name, *set_args, **set_kwargs)
+
+        pipe.set = set_then_fail
+        return pipe
+
+    monkeypatch.setattr(redis_client, "pipeline", failing_pipeline)
 
     resp = await client.get(MY_BADGE, headers=auth_cookie(await make_worker("worker")))
 
@@ -298,11 +317,30 @@ async def test_the_budget_is_each_session_s_own_and_not_the_halls(
 
 async def test_the_code_reaches_no_log(client, db, make_worker, auth_cookie, caplog):
     table = await make_workplace(db)
+    worker = await make_worker("worker")
     with caplog.at_level(logging.DEBUG):
-        code = await mint(client, auth_cookie(await make_worker("worker")))
+        code = await mint(client, auth_cookie(worker))
         assert (await scan(client, code, table)).status_code == 200
+        # A dead code read again asks the marker («Т-11»): that path logs nothing of it either.
+        assert (await scan(client, code, table)).status_code == 401
 
     assert code not in caplog.text
+    marker = f"{phone_badges.MARKER_PREFIX}{badges.badge_hash(code)}"
+    assert code not in marker
+    assert await redis_client.get(marker) == "1"
+
+
+async def test_the_mint_leaves_a_fifteen_minute_marker_with_nobody_in_it(
+    client, make_worker, auth_cookie
+):
+    worker = await make_worker("worker")
+    code = await mint(client, auth_cookie(worker))
+    marker = f"{phone_badges.MARKER_PREFIX}{badges.badge_hash(code)}"
+
+    assert await redis_client.get(marker) == "1"
+    assert 890 <= await redis_client.ttl(marker) <= 900
+    assert await phone_badges.was_minted(code) is True
+    assert await phone_badges.was_minted(badges.new_badge_code()) is False
 
 
 # --------------------------------------------------------------------------
@@ -333,7 +371,7 @@ async def test_a_one_time_code_seats_once_and_dies(client, db, make_worker, auth
     again = await scan(client, code, other_table)
 
     assert again.status_code == 401
-    assert again.json()["detail"] == worker_badges.BADGE_REFUSED
+    assert again.json()["detail"] == phone_badges.PHONE_CODE_DEAD
 
 
 async def test_two_kiosks_racing_for_one_code_one_claims_it(make_worker, client, auth_cookie):
@@ -383,7 +421,7 @@ async def test_a_new_seat_spends_the_code_at_its_own_table_too(
     again = await scan(client, code, table, kiosk)
 
     assert again.status_code == 401
-    assert again.json()["detail"] == worker_badges.BADGE_REFUSED
+    assert again.json()["detail"] == phone_badges.PHONE_CODE_DEAD
     assert await redis_client.exists(f"{phone_badges.KEY_PREFIX}{badges.badge_hash(code)}") == 0
 
 
@@ -398,7 +436,7 @@ async def test_a_code_claimed_on_one_kiosk_is_dead_on_another(client, db, make_w
     elsewhere = await scan(client, code, second, station())
 
     assert elsewhere.status_code == 401
-    assert elsewhere.json()["detail"] == worker_badges.BADGE_REFUSED
+    assert elsewhere.json()["detail"] == phone_badges.PHONE_CODE_DEAD
 
 
 async def test_occupied_then_displace_with_the_same_code_takes_the_table(
@@ -507,7 +545,7 @@ async def test_after_held_a_rescan_naming_the_same_table_from_another_kiosk_is_r
     stolen = await scan(client, code, table, station())
 
     assert stolen.status_code == 401
-    assert stolen.json()["detail"] == worker_badges.BADGE_REFUSED
+    assert stolen.json()["detail"] == phone_badges.PHONE_CODE_DEAD
     assert "set-cookie" not in stolen.headers
     assert len(await journal_lines(db)) == lines_before
     assert await production_service.holds_table(db, worker, table.code)
@@ -596,7 +634,8 @@ async def test_a_legacy_cookie_is_a_device_too(client, db, make_worker, auth_coo
     assert freed.json()["data"]["result"] == "released"
 
 
-async def test_an_expired_code_is_the_one_sentence(client, db, make_worker, auth_cookie):
+async def test_an_expired_code_hears_the_phone_s_sentence(client, db, make_worker, auth_cookie):
+    """«Т-11»: «новий видає бригадир» is wrong for a phone; the card makes a new one."""
     code = await mint(client, auth_cookie(await make_worker("worker")))
     await redis_client.pexpire(f"{phone_badges.KEY_PREFIX}{badges.badge_hash(code)}", 1)
     await asyncio.sleep(0.05)
@@ -604,7 +643,46 @@ async def test_an_expired_code_is_the_one_sentence(client, db, make_worker, auth
     resp = await scan(client, code, await make_workplace(db))
 
     assert resp.status_code == 401
+    assert resp.json()["detail"] == phone_badges.PHONE_CODE_DEAD
+
+
+async def test_a_code_nobody_minted_hears_the_printed_sentence(client, db):
+    resp = await scan(client, badges.new_badge_code(), await make_workplace(db))
+
+    assert resp.status_code == 401
     assert resp.json()["detail"] == worker_badges.BADGE_REFUSED
+
+
+async def test_a_dead_phone_code_with_redis_down_hears_the_printed_sentence(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    """No marker can be read: the sentence before «Т-11», never a 500."""
+    code = await mint(client, auth_cookie(await make_worker("worker")))
+
+    async def down(*args, **kwargs):
+        raise RedisConnectionError("connection refused")
+
+    monkeypatch.setattr(redis_client, "eval", down)
+    monkeypatch.setattr(redis_client, "exists", down)
+
+    resp = await scan(client, code, await make_workplace(db))
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == worker_badges.BADGE_REFUSED
+
+
+async def test_the_phone_s_sentence_is_counted_as_a_badge_refusal(
+    client, db, make_worker, auth_cookie
+):
+    table = await make_workplace(db)
+    code = await mint(client, auth_cookie(await make_worker("worker")))
+    assert (await scan(client, code, table)).status_code == 200
+
+    assert (await scan(client, code, table)).json()["detail"] == phone_badges.PHONE_CODE_DEAD
+
+    counted = (await scan_refusals.read([table.code]))[table.code]
+    assert counted["total"] == 1
+    assert scan_refusals.classify(401, phone_badges.PHONE_CODE_DEAD) == scan_refusals.BADGE
 
 
 async def test_an_archived_person_s_unspent_code_is_refused(client, db, make_worker, auth_cookie):

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LogOut, Printer, TrendingUp } from 'lucide-react';
+import { LogOut, Printer, QrCode, TrendingUp } from 'lucide-react';
 
 import { Badge, Button, Card, CardHeader, Input, useConfirm, useToast } from '@/components/ui';
 import { useLogout } from '@/features/auth/hooks/useLogout';
@@ -11,6 +11,8 @@ import { staffKeys } from '@/api/queryKeys';
 import { bundleLabel, getRoleLabel, normalizeRoleKey } from '@/lib/roles';
 import { todayLocalISO } from '@/lib/date';
 import StaffCard, { type EditableField } from '@/MobileAuth/components/StaffCard';
+import { MyBadge } from '@/MobileAuth/components/MyBadge';
+import { useMyBadgeOffer } from '@/MobileAuth/hooks/useMyBadgeOffer';
 
 interface AdminDashboardProps {
     workerName: string;
@@ -50,6 +52,12 @@ export function AdminDashboard({
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
+    // «Т-11»: the same server flag as the one-person cabinet decides the button
+    // here too. Today every bundle that lands here is management and reads
+    // `phone_badge: false`; a director-made bundle that leads the whole plant
+    // without the management flag reads true and must get its badge.
+    const [badgeOpen, setBadgeOpen] = useState(false);
+    const { profile, offersBadge, ownPhoto } = useMyBadgeOffer();
 
     /**
      * Who sees the whole-plant Excel («Л-2d», fix 7iii).
@@ -215,6 +223,12 @@ export function AdminDashboard({
                     bundle's own name, which for a post clone IS the post's
                     name, and `bundleLabel` pairs the two («Л-2d», fix 8). */}
                 <Badge tone="accent">{`${bundleLabel(role, roleLabel)} · ID ${workerNumber}`}</Badge>
+                {offersBadge && (
+                    <Button size="xl" className="mt-6 w-full" onClick={() => setBadgeOpen(true)}>
+                        <QrCode size={20} aria-hidden="true" />
+                        Мій бейдж
+                    </Button>
+                )}
             </div>
 
             {/* Search */}
@@ -304,6 +318,15 @@ export function AdminDashboard({
                     Вийти з профілю
                 </Button>
             </div>
+
+            {badgeOpen && (
+                <MyBadge
+                    name={workerName}
+                    post={profile.data?.specialization_label}
+                    photoSrc={ownPhoto('full')}
+                    onClose={() => setBadgeOpen(false)}
+                />
+            )}
         </div>
     );
 }

@@ -15,7 +15,9 @@ Three rules the routes lean on:
   prints.
 - **One refusal for every failure at the table.** An unknown code, a revoked
   badge and an archived person all hear BADGE_REFUSED: a table is a shared
-  screen, and which of the three it was is nobody's business there.
+  screen, and which of the three it was is nobody's business there. The one
+  exception is a dead phone code («Т-11»): it says the phone's own sentence,
+  because the person holding it makes a new one on the phone, not at HR.
 - **The code is never read back.** Not in an answer, a journal line or a log:
   the row holds its sha256, and a lost code is replaced, not looked up.
 
@@ -207,6 +209,10 @@ async def authenticate_badge(db: AsyncSession, scanned: str | None, holder: str)
     (`phone_badges.claim_holder`: the kiosk that read it, «Т-10»; good there for
     the rest of its 90 s, dead on any other kiosk); then the printed badge. An
     archived person's unspent code is refused as a printed one is.
+
+    «Т-11»: when neither lookup finds anybody and the code was minted for a
+    phone in the last fifteen minutes (expired, spent, or claimed on another
+    kiosk), the refusal is the phone's sentence, `phone_badges.PHONE_CODE_DEAD`.
     """
     code = badge_code_from_scan(scanned)
     if code is None:
@@ -221,6 +227,8 @@ async def authenticate_badge(db: AsyncSession, scanned: str | None, holder: str)
             .where(WorkerBadge.token_hash == badge_hash(code), WorkerBadge.revoked_at.is_(None))
         )
     worker = (await db.execute(statement)).scalar_one_or_none()
+    if worker is None and minted_for is None and await phone_badges.was_minted(code):
+        raise HTTPException(status_code=401, detail=phone_badges.PHONE_CODE_DEAD)
     if worker is None or worker.archived_at is not None:
         raise HTTPException(status_code=401, detail=BADGE_REFUSED)
     return BadgeHolder(worker, code if minted_for is not None else None)

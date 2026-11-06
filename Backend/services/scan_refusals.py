@@ -97,6 +97,7 @@ from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
 from services import production_service as production
+from services.phone_badges import PHONE_CODE_DEAD
 from services.production_reads import _within, binding_at, scope_mask
 from services.scan_replay import clock_of_body
 from services.spec_order import name_sort_key, spec_priority_map, worker_sort_key
@@ -157,7 +158,8 @@ _SENTENCES: dict[str, tuple[str, ...]] = {
         production.ERASED_SERIAL,
     ),
     TABLE: (production.INACTIVE_WORKPLACE, production.TABLE_RESTRICTED),
-    BADGE: (BADGE_REFUSED,),
+    # «Т-11»: a dead phone code is a dead badge too, in the phone's words.
+    BADGE: (BADGE_REFUSED, PHONE_CODE_DEAD),
 }
 
 _PLACEHOLDER = re.compile(r"\\\{[a-z_]+\\\}")

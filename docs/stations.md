@@ -578,7 +578,10 @@ day plan) hands it back, and the same card takes the right table on any kiosk.
   are the badge route's own, unchanged.
 - **A badge that does not work** — lost, replaced, an archived person's, or
   not a badge of this plant — is one sentence under the header for ten
-  seconds: «Бейдж не діє. Новий видає бригадир або відділ кадрів.»
+  seconds: «Бейдж не діє. Новий видає бригадир або відділ кадрів.» A dead
+  phone code — expired, spent, or claimed on another kiosk, minted in the last
+  fifteen minutes — says the phone's own sentence instead («Т-11»): «Код із
+  телефону вже не діє. Відкрийте «Мій бейдж» ще раз і покажіть новий код.»
 - **The free-table line** reads «Стіл вільний — відскануйте свій бейдж або QR
   стола телефоном».
 - **Who prints badges.** HR from the dossier («Бейдж для входу за столом»:

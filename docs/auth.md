@@ -976,6 +976,23 @@ answer and the QR it draws, never a log, a journal line, a Redis key or the row
   the printed badge works through the outage.
 - **At the station** the digits take the route above with the phone tried first.
   An archived person's unspent code is the same «Бейдж не діє» as a printed one.
+- **A dead phone code says so in the phone's words («Т-11», plan P-75).** The scan
+  cannot tell a phone code from a printed one (both are `new_badge_code`) and a
+  dead live key is simply gone, so `mint` writes a marker `phone_badge:was:<hash>`
+  = "1" for `PHONE_BADGE_MEMORY_SECONDS` (900 s), in one pipeline with the live key
+  and before it; it holds no worker id and no code. When both lookups fail,
+  `authenticate_badge` asks `was_minted` and answers 401 with
+  `phone_badges.PHONE_CODE_DEAD` («Код із телефону вже не діє. Відкрийте «Мій
+  бейдж» ще раз і покажіть новий код.») — expired, spent, or claimed on another
+  kiosk — else `BADGE_REFUSED`; a Redis that does not answer is the printed
+  sentence. `count_refusals` counts it as a badge refusal (`scan_refusals`). A
+  screenshot older than fifteen minutes hears the printed sentence: that is a
+  thief, not the person.
+- **Both landings draw the button («Т-11»).** `useMyBadgeOffer`
+  (`Frontend/src/MobileAuth/hooks`) is the one rule — the profile read,
+  `phone_badge`, the offline clause and the face — for `Dashboard` and the
+  plant-wide `AdminDashboard`, so a bundle the director makes with «веде всіх» and
+  no management flag gets its badge wherever its session lands.
   The journal names the channel: «Увійшов бейджем з телефону на столі «{label}»»,
   the printed wording unchanged.
 - **Claimed by the first kiosk, spent by the seat («Т-9», plan P-70; «Т-10», plan

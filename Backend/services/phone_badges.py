@@ -29,6 +29,12 @@ its ninety seconds. `claim_holder` answers `d:<device>` -- the kiosk cookie's
 server's own -- and falls back to `t:<table code>` only where `station_gate`
 admits a request without a cookie (no kiosk password and the dev opt-in). The
 prefixes keep a device id and a table code from ever reading as one another.
+
+A dead phone code is told in the phone's words («Т-11», plan P-75): the scan
+cannot tell a phone code from a printed one (both are `new_badge_code`), and a
+dead live key is simply gone, so `mint` also leaves `phone_badge:was:<hash>` =
+"1" for fifteen minutes -- no worker id, no code. When both lookups fail,
+`was_minted` decides between `PHONE_CODE_DEAD` and the printed refusal.
 """
 
 from datetime import timedelta
@@ -47,6 +53,13 @@ from database.models import Worker
 
 PHONE_BADGE_TTL_SECONDS = 90
 KEY_PREFIX = "phone_badge:"
+# «Т-11»: how long a minted code is remembered as one, after it dies, so a scan
+# of a dead phone code hears the phone's sentence rather than the printed one's.
+# The marker holds "1": no worker id and no code.
+PHONE_BADGE_MEMORY_SECONDS = 900
+MARKER_PREFIX = f"{KEY_PREFIX}was:"
+
+PHONE_CODE_DEAD = "Код із телефону вже не діє. Відкрийте «Мій бейдж» ще раз і покажіть новий код."
 
 MANAGEMENT_LOGIN_REFUSED = (
     "Для керівного облікового запису бейдж на телефоні не видається. "
@@ -72,6 +85,10 @@ def _key(code: str) -> str:
     return f"{KEY_PREFIX}{badge_hash(code)}"
 
 
+def _marker(code: str) -> str:
+    return f"{MARKER_PREFIX}{badge_hash(code)}"
+
+
 def offered_to(worker: Worker) -> bool:
     """Whether this person has a badge on the phone at all (P-63, P-71).
 
@@ -85,10 +102,17 @@ def offered_to(worker: Worker) -> bool:
 
 
 async def mint(worker: Worker) -> PhoneBadge:
-    """A fresh code for `worker`. A Redis that does not answer is said, never a 500."""
+    """A fresh code for `worker`. A Redis that does not answer is said, never a 500.
+
+    The marker first, in one pipeline with the live key («Т-11»): a live code
+    always has its marker, so its death is always said in the phone's words.
+    """
     code = new_badge_code()
     try:
-        await redis_client.set(_key(code), str(worker.id), ex=PHONE_BADGE_TTL_SECONDS)
+        pipe = redis_client.pipeline(transaction=True)
+        pipe.set(_marker(code), "1", ex=PHONE_BADGE_MEMORY_SECONDS)
+        pipe.set(_key(code), str(worker.id), ex=PHONE_BADGE_TTL_SECONDS)
+        await pipe.execute()
     except (RedisError, OSError) as exc:
         logger.error("[PHONE BADGE] Redis refused a new code: %s", type(exc).__name__)
         raise HTTPException(status_code=503, detail=MINT_FAILED) from exc
@@ -163,6 +187,19 @@ async def claim(code: str, holder: str) -> int | None:
         )
         return None
     return int(raw) if raw else None
+
+
+async def was_minted(code: str) -> bool:
+    """Whether this code was minted for a phone in the last fifteen minutes («Т-11»).
+
+    Asked only after both lookups failed, to choose the sentence. A Redis that
+    does not answer is False: the printed sentence, as before the marker.
+    """
+    try:
+        return bool(await redis_client.exists(_marker(code)))
+    except (RedisError, OSError) as exc:
+        logger.warning("[PHONE BADGE] Redis did not answer a marker: %s", type(exc).__name__)
+        return False
 
 
 async def spend(code: str) -> None:

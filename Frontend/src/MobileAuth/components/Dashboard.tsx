@@ -11,9 +11,7 @@ import {
 } from 'lucide-react';
 
 import { authApi } from '@/api/authService';
-import { NetworkError } from '@/api/client';
 import { authKeys } from '@/api/queryKeys';
-import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import { ChunkUnavailable } from '@/features/instructions/ChunkUnavailable';
 import MyProfileModal from '@/features/profile/MyProfileModal';
@@ -36,6 +34,7 @@ import { ShiftToday } from './ShiftToday';
 import { WorkerPayTab } from './WorkerPayTab';
 import { MyLabelsBlock } from './MyLabelsBlock';
 import { MyBadge } from './MyBadge';
+import { useMyBadgeOffer } from '@/MobileAuth/hooks/useMyBadgeOffer';
 import { MyProductionBlock } from './MyProductionBlock';
 import { TableTab } from './TableTab';
 import { TakeTableTab } from './TakeTableTab';
@@ -219,26 +218,8 @@ export function Dashboard({
     const logout = useLogout();
     const [profileOpen, setProfileOpen] = useState(false);
     const [badgeOpen, setBadgeOpen] = useState(false);
-    /**
-     * The card: the face, the post and whether «Мій бейдж» is offered («Т-7»).
-     *
-     * The server's answer decides the button: a table session is refused this
-     * read, and a management account («Т-9») or a view-as session reads
-     * `phone_badge: false`. A read that never reached the server still offers it,
-     * because that person is the one the card's offline sentence is for.
-     */
-    const profile = useQuery({
-        queryKey: authKeys.myProfile(),
-        queryFn: authApi.getProfile,
-        retry: false,
-    });
-    const offersBadge = profile.data
-        ? profile.data.phone_badge === true
-        : profile.error instanceof NetworkError;
-    const ownPhoto = (size: 'thumb' | 'full') =>
-        profile.data?.worker_id === undefined
-            ? undefined
-            : workerPhotoUrl(profile.data.worker_id, size, profile.data.photo_version);
+    // The card: the face, the post and whether «Мій бейдж» is offered («Т-7»).
+    const { profile, offersBadge, ownPhoto } = useMyBadgeOffer();
     /**
      * The tab the person has chosen, or null while they have chosen none.
      *
