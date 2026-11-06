@@ -889,7 +889,7 @@ async def my_badge(
     if getattr(request.state, "viewing_as", None) is not None:
         raise HTTPException(status_code=403, detail=phone_badges.VIEW_AS_REFUSED)
     if not phone_badges.offered_to(current_user):
-        raise HTTPException(status_code=403, detail=phone_badges.MANAGEMENT_LOGIN_REFUSED)
+        raise HTTPException(status_code=403, detail=phone_badges.NOT_OFFERED)
     return {"status": "success", "data": await phone_badges.mint(current_user)}
 
 

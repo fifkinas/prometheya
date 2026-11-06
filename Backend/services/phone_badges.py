@@ -46,7 +46,6 @@ from redis.exceptions import RedisError
 from core.badges import badge_hash, new_badge_code
 from core.logger import logger
 from core.redis_client import redis_client
-from core.role_registry import management_roles
 from core.security import kiosk_device_id
 from core.timeutils import now_kyiv
 from database.models import Worker
@@ -61,10 +60,7 @@ MARKER_PREFIX = f"{KEY_PREFIX}was:"
 
 PHONE_CODE_DEAD = "Код із телефону вже не діє. Відкрийте «Мій бейдж» ще раз і покажіть новий код."
 
-MANAGEMENT_LOGIN_REFUSED = (
-    "Для керівного облікового запису бейдж на телефоні не видається. "
-    "За столом скористайтеся друкованим бейджем."
-)
+NOT_OFFERED = "Бейдж на телефоні є лише в чинного працівника: картку переведено в архів."
 VIEW_AS_REFUSED = "У режимі перегляду бейдж не видається: код діє лише для власника акаунта."
 MINT_FAILED = (
     "Код не створено: на сервері не відповідає сховище кодів. "
@@ -90,15 +86,16 @@ def _marker(code: str) -> str:
 
 
 def offered_to(worker: Worker) -> bool:
-    """Whether this person has a badge on the phone at all (P-63, P-71).
+    """Whether this person has a badge on the phone at all (P-63, P-71, P-80).
 
-    Everybody but management. A senior who signs in with a password and
-    Telegram has it too: a badge seats such a post without signing it in
+    Every active person, whatever the post («Т-12», the owner's note on «В-94»:
+    every new person gets it, whoever they are). Management
+    included: a badge seats a password post without signing it in
     (`station_pin.may_hold_station_cookie`, unchanged), exactly as the printed
-    one does, and a senior stands at a table. The plan's test says a management
-    account has no such button.
+    one does, so a director's code at a table buys a seat and never a session.
+    An archived card is nobody's to seat.
     """
-    return worker.system_role not in management_roles()
+    return worker.archived_at is None
 
 
 async def mint(worker: Worker) -> PhoneBadge:

@@ -960,10 +960,10 @@ answer and the QR it draws, never a log, a journal line, a Redis key or the row
 
 - **Who is refused.** A table session (`refuse_table_session_profile`: a badge at
   a shared screen must not buy credentials). A view-as session, 403: `get_current_user`
-  answers with the person being viewed, and nobody mints for another. A post in
-  `management_roles()`, 403 (`offered_to`, «Т-9», plan P-71): management keeps the
-  printed badge. A senior who signs in with a password is not management and has
-  the button; the badge seats him without signing him in
+  answers with the person being viewed, and nobody mints for another. An archived
+  card, 403 (`offered_to`). Every active post has the button since «Т-12» (plan
+  P-80, the owner's note on В-94), management included: a password post — a senior,
+  a director — is seated by the badge without being signed in
   (`station_pin.may_hold_station_cookie`), as the printed one does.
   `GET /auth/profile` carries the same answer as `phone_badge`, which is what draws
   the button; the rule is the route's, the field only saves a refused tap.

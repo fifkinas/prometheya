@@ -40,7 +40,7 @@ from core.security import (
     kiosk_password_fingerprint,
 )
 from core.timeutils import now_kyiv
-from database.models import WorkerBadge, WorkerJournalEntry, WorkerSession, Workplace
+from database.models import Worker, WorkerBadge, WorkerJournalEntry, WorkerSession, Workplace
 from services import phone_badges, production_service, scan_refusals, self_profile, worker_badges
 from services.ws_manager import manager
 
@@ -175,16 +175,43 @@ async def test_a_table_session_cannot_mint(client, db, make_worker):
 
 
 @pytest.mark.parametrize("role", ["super_admin", "programmer", "shift_lead", "sub_admin", "hr"])
-async def test_a_management_account_has_no_phone_badge(client, make_worker, auth_cookie, role):
-    """P-63's test, the server's half: the button is absent because the route refuses."""
+async def test_a_management_account_has_the_phone_badge_too(client, make_worker, auth_cookie, role):
+    """P-80 («Т-12»): every active person has the button, management included."""
     headers = auth_cookie(await make_worker(role))
 
-    refused = await client.get(MY_BADGE, headers=headers)
+    minted = await client.get(MY_BADGE, headers=headers)
     profile = await client.get(PROFILE, headers=headers)
 
-    assert refused.status_code == 403
-    assert refused.json()["detail"] == phone_badges.MANAGEMENT_LOGIN_REFUSED
-    assert profile.json()["profile"]["phone_badge"] is False
+    assert minted.status_code == 200, minted.text
+    assert profile.json()["profile"]["phone_badge"] is True
+
+
+async def test_a_director_s_phone_code_seats_him_without_a_station_session(
+    client, db, make_worker, auth_cookie
+):
+    """The safety of «Т-12»: a management code buys a seat, never a session at the table."""
+    director = await make_worker("super_admin")
+    table = await make_workplace(db)
+    code = await mint(client, auth_cookie(director))
+
+    seated = await scan(client, code, table)
+
+    assert seated.status_code == 200, seated.text
+    assert seated.json()["data"]["binding"]["worker_id"] == director.id
+    assert "set-cookie" not in seated.headers
+    at_tables = select(WorkerSession).where(
+        WorkerSession.worker_id == director.id, WorkerSession.station_code.isnot(None)
+    )
+    assert (await db.execute(at_tables)).scalars().all() == []
+
+
+def test_an_archived_card_is_not_offered_the_phone_badge():
+    """`offered_to` is the active card, nothing else («Т-12»)."""
+    active = Worker(full_name="Тест Активний", system_role="super_admin")
+    archived = Worker(full_name="Тест Архівний", system_role="worker", archived_at=now_kyiv())
+
+    assert phone_badges.offered_to(active) is True
+    assert phone_badges.offered_to(archived) is False
 
 
 async def test_a_senior_who_signs_in_by_password_has_it(client, make_worker, auth_cookie):
