@@ -2358,6 +2358,7 @@ the resolve test is there so the column cannot rot again.
 | `day_unlocked` | Табель за день розблоковано | important | `OVERRIDE_ATTENDANCE` | yes | `director_day_export.reopen_exported_day` |
 | `stale_shifts` | Старі зміни без вивантаження | routine | `OVERRIDE_ATTENDANCE` | yes | `unexported_shifts.remind_unexported_shifts` |
 | `defect_weekly` | Тижневий звіт про брак | routine | `ACCESS_CONTROL_PANEL` | yes | `conflict_watch.weekly_defect_report` |
+| `day_digest` | Підсумок дня і тижня | routine | `ACCESS_CONTROL_PANEL`, with `VIEW_ALL_LOGS` at the emitter | yes | `day_digest.send_digest` (18:00 Mon–Sat; the week Monday 08:00; once per period and day, «АВ-3») |
 | `worker_idle` | Людина за столом довго без сканувань | routine | `SUBMIT_REPORTS`, narrowed by reach; `MANAGE_PRODUCTION` hears everybody; never about oneself | yes | `idle_watch.notify_idle_workers` (every 15 min, Mon–Sat 06:00–18:59; the silence inside the shift and outside the breaks since «АВ-2»; once per binding and «since») |
 | `quality_person` | Частка браку людини вища за поріг | routine | `SUBMIT_REPORTS`, narrowed by reach; `MANAGE_PRODUCTION` hears everybody; never about oneself | yes | `quality_alerts.check_defect` (once a person a day) |
 | `quality_article` | Частка браку виробу вища за поріг | routine | `MANAGE_PRODUCTION` | yes | `quality_alerts.check_defect` (once an article a day) |

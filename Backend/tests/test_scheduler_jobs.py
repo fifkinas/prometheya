@@ -132,3 +132,26 @@ def test_the_offboarding_reminder_runs_at_nine(registered):
     assert len(jobs) == 1
     assert jobs[0].func.__name__ == "remind_overdue"
     assert _at(jobs[0]) == ("9", "0")
+
+
+def _days(job) -> str:
+    return {field.name: str(field) for field in job.trigger.fields}["day_of_week"]
+
+
+def test_the_day_digest_runs_at_six_monday_to_saturday(registered):
+    """«АВ-3»: twenty minutes after the 17:40 export, never on Sunday."""
+    jobs = registered.get("Підсумок дня", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "send_day_digest"
+    assert _at(jobs[0]) == ("18", "0")
+    assert _days(jobs[0]) == "mon-sat"
+    assert jobs[0].misfire_grace_time == 600
+
+
+def test_the_week_digest_runs_on_monday_at_eight(registered):
+    jobs = registered.get("Підсумок тижня", [])
+    assert len(jobs) == 1
+    assert jobs[0].func.__name__ == "send_week_digest"
+    assert _at(jobs[0]) == ("8", "0")
+    assert _days(jobs[0]) == "mon"
+    assert jobs[0].misfire_grace_time == 600

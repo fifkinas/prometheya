@@ -390,6 +390,18 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="conflict_watch.weekly_defect_report",
         audience_note="the emitter also requires VIEW_ALL_LOGS",
     ),
+    # «АВ-3», 06.11.2026: the evening picture of the plant, and on Monday the
+    # week's. The weekly defect report's pair of rights, for the same reason:
+    # the reader can open every figure it names on «Панель керування».
+    NotificationKind(
+        code="day_digest",
+        label_uk="Підсумок дня і тижня",
+        importance=ROUTINE,
+        offered_to=Permission.ACCESS_CONTROL_PANEL,
+        mutable=True,
+        sent_by="day_digest.send_digest",
+        audience_note="the emitter also requires VIEW_ALL_LOGS; 18:00 Mon–Sat, Monday 08:00 the week",
+    ),
     # ---- The office.
     NotificationKind(
         code="worker_request_new",

@@ -29,6 +29,7 @@ from services.backup_job import (
     sweep_sealed_copies_job,
 )
 from services.conflict_watch import check_and_spam_conflicts, weekly_defect_report
+from services.day_digest import send_day_digest, send_week_digest
 from services.door_ingest import run_poll as run_door_events_poll
 from services.employment_dates import stamp_employed_since, unarchive_started
 from services.export_job import (
@@ -309,6 +310,23 @@ def start_scheduler():
         job_guard("Перевірка простою за столами")(notify_idle_workers),
         CronTrigger(hour="6-22", minute="*/15"),
         misfire_grace_time=300,
+    )
+
+    # «АВ-3»: the director's digest. 18:00 Monday to Saturday, twenty minutes
+    # after the 17:40 export, which may still be running and sends its own
+    # message then; the week on Monday at 08:00, about Monday to Saturday
+    # before it. Ten minutes of misfire grace: a backend restarting across
+    # 18:00 still sends the evening's figures, and a Redis key per period and
+    # day keeps a pass inside the grace from sending them twice.
+    scheduler.add_job(
+        job_guard("Підсумок дня")(send_day_digest),
+        CronTrigger(day_of_week="mon-sat", hour=18, minute=0),
+        misfire_grace_time=600,
+    )
+    scheduler.add_job(
+        job_guard("Підсумок тижня")(send_week_digest),
+        CronTrigger(day_of_week="mon", hour=8, minute=0),
+        misfire_grace_time=600,
     )
 
     scheduler.start()
