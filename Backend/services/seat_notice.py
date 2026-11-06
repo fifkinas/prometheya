@@ -23,6 +23,19 @@ then given up for that table: a chat Telegram refuses would otherwise be asked
 every minute of the day. A chat that blocked the bot unbinds itself in
 `telegram_service`, so it leaves the list on its own.
 
+**A change settles first** («ТГ-1b», P-73). A person dragged across the board
+used to get one message a minute. A changed table is told only when two passes
+in a row see it: `tg:seat:seen:{worker}:{date}` holds the table the last pass
+saw, written for everybody on the list every pass, and the change goes when it
+equals this pass's table. The first message of the day waits for nothing, and a
+person taken off the board mid-drag is never told the table they passed through.
+
+**Absent today, not told** (P-73). A row of today's attendance with
+`is_present = false` silences the first message and the change alike, whoever
+wrote it: the foreman's mark or the person's own. A future day cannot be marked
+(`director_attendance`), so a person on leave hears the morning message until
+somebody marks the day; an absence calendar would cure that and is not designed.
+
 **Unseated after being told:** nothing is sent, and the key keeps the table. A
 re-seat at that table says nothing, because the person already knows it; a seat
 at another table is «змінено», because the table they know is no longer theirs.
@@ -49,7 +62,14 @@ from core.logger import logger
 from core.redis_client import redis_client
 from core.timeutils import KYIV_TZ, now_kyiv
 from database.config import AsyncSessionLocal
-from database.models import AdminActionLog, ProductionSettings, Worker, Workplace
+from database.models import (
+    AdminActionLog,
+    Attendance,
+    ProductionSettings,
+    Shift,
+    Worker,
+    Workplace,
+)
 from services import day_plan, telegram_service
 from services.production_service import JOURNAL_ACTION, ensure_settings
 from services.station_watch import STATION_WATCH_HOURS, in_watch_hours
@@ -175,6 +195,28 @@ def changed_message(label: str, seat: day_plan.Seat, author: str | None) -> str:
     return f"Ваш стіл змінено: тепер {_place(label, seat, author)}"
 
 
+async def _absent_today(db: AsyncSession, today: date, people: set[int]) -> set[int]:
+    """Who of `people` today's attendance marks absent, in any foreman's shift, by any reason.
+
+    One mark is enough, as in the payroll merge's default (`core/timesheet`): one
+    foreman's «Відгул» settles the day whatever another one says. No row, or a
+    row that says present, is not an absence.
+    """
+    if not people:
+        return set()
+    rows = await db.execute(
+        select(Attendance.worker_id)
+        .join(Shift, Shift.id == Attendance.shift_id)
+        .where(
+            Shift.date == today,
+            Attendance.worker_id.in_(people),
+            Attendance.is_present.is_(False),
+        )
+        .distinct()
+    )
+    return {worker_id for worker_id in rows.scalars().all() if worker_id is not None}
+
+
 async def _notices(db: AsyncSession, today: date) -> list[Notice]:
     """Today's plan as messages: only people on the floor, with a chat, at a table that is on."""
     _key, items, scheme = await day_plan.effective_plan(db, today)
@@ -189,7 +231,8 @@ async def _notices(db: AsyncSession, today: date) -> list[Notice]:
         )
     ).all()
     chats = {row.id: row for row in people if row.tg_chat_id}
-    seats = day_plan.seats_of(items, scheme, set(chats))
+    absent = await _absent_today(db, today, set(chats))
+    seats = day_plan.seats_of(items, scheme, set(chats) - absent)
     if not seats:
         return []
     tables = {
@@ -236,6 +279,11 @@ async def _notices(db: AsyncSession, today: date) -> list[Notice]:
 
 def seat_key(worker_id: int, day: date) -> str:
     return f"{KEY_PREFIX}:{worker_id}:{day.isoformat()}"
+
+
+def seen_key(worker_id: int, day: date) -> str:
+    """The table the last pass saw for this person: a change is told once it is seen twice."""
+    return f"{KEY_PREFIX}:seen:{worker_id}:{day.isoformat()}"
 
 
 def _tries_key(notice: Notice, day: date) -> str:
@@ -303,12 +351,24 @@ async def _tell_all(notices: list[Notice], day: date, moment: int) -> int:
     try:
         told = await redis_client.mget([seat_key(n.worker_id, day) for n in notices])
         tried = await redis_client.mget([_tries_key(n, day) for n in notices])
+        seen = await redis_client.mget([seen_key(n.worker_id, day) for n in notices])
+        # Everybody on the list, told or not: a person moved back to the told
+        # table and then away again must be seen at the new one twice as well.
+        pipe = redis_client.pipeline(transaction=False)
+        for notice in notices:
+            pipe.set(seen_key(notice.worker_id, day), str(notice.workplace_id), ex=KEY_SECONDS)
+        await pipe.execute()
     except Exception as exc:
         logger.warning("[SEAT NOTICE] Redis unavailable, nothing sent this pass: %s", exc)
         return 0
     sent = 0
-    for notice, was, try_word in zip(notices, told, tried, strict=True):
-        if _word(was) == str(notice.workplace_id):
+    for notice, was, try_word, last_seen in zip(notices, told, tried, seen, strict=True):
+        table = str(notice.workplace_id)
+        if _word(was) == table:
+            continue
+        # A change waits for the pass that sees the same table again; the first
+        # message of the day goes on first sight.
+        if was is not None and _word(last_seen) != table:
             continue
         tries, not_before = _tries_of(_word(try_word))
         if tries >= MAX_SEND_TRIES or moment < not_before:

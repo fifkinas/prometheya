@@ -1,10 +1,11 @@
 """«Ваш стіл на сьогодні» («ТГ-1», P-65).
 
 What is pinned here: a seat saved at 08:00 for a 08:45 start is told at 08:15; a
-change at 09:00 is told at once; no chat, nothing; no seat, nothing; a restart
+change at 09:00 is told once it settles, on the next pass («ТГ-1b»); no chat, nothing; no seat, nothing; a restart
 repeats nothing. Then what the design left to the build: the job needs no bound
 phone, a failed send is not told and is tried a bounded number of times, a person
-unseated and re-seated at the same table hears nothing more, Sunday and the evening
+unseated and re-seated at the same table hears nothing more, a drag across the board
+is one message, a person marked absent today hears nothing, Sunday and the evening
 are silent, the sentence drops what nobody knows, `assigned_by_id` belongs to whoever
 first seated the person and cannot be forged, and the settings' door and bounds.
 """
@@ -20,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from core.redis_client import redis_client
 from core.timeutils import KYIV_TZ, now_kyiv, today_kyiv
-from database.models import AdminActionLog, CanvasDocument, Workplace
+from database.models import AdminActionLog, Attendance, CanvasDocument, Workplace
 from main import CONSTRAINT_MESSAGES
 from services import canvas_service, day_plan, seat_notice, telegram_service
 from services.production_service import ensure_settings
@@ -144,14 +145,15 @@ async def test_a_seat_saved_at_eight_is_told_at_a_quarter_past_and_not_before(
     assert sent == [(person.tg_chat_id, "Олена, сьогодні ваш стіл — «Зварка 1».")]
 
 
-async def test_a_change_at_nine_is_told_at_once_in_its_own_words(db, make_worker, sent):
+async def test_a_change_at_nine_is_told_on_the_next_pass_in_its_own_words(db, make_worker, sent):
     person = await worker_with_chat(make_worker)
     first, second = await make_table(db), await make_table(db, "Зварка 2")
     await plan_today(db, [card(first, [person])])
     await seat_notice.notify_seats(db, at(8, 15))
 
     await plan_today(db, [card(second, [person])])
-    assert await seat_notice.notify_seats(db, at(9, 0)) == 1
+    assert await seat_notice.notify_seats(db, at(9, 0)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 1)) == 1
 
     assert sent[-1] == (person.tg_chat_id, "Ваш стіл змінено: тепер «Зварка 2».")
 
@@ -351,13 +353,18 @@ async def test_a_failed_change_keeps_the_table_they_were_told(db, make_worker, m
     await plan_today(db, [card(first, [person])])
     await seat_notice.notify_seats(db, at(8, 15))
 
+    calls: list[str] = []
+
     async def refused(chat_id, text, **kwargs):
+        calls.append(text)
         return False
 
     monkeypatch.setattr(telegram_service, "send_message", refused)
     await plan_today(db, [card(second, [person])])
     await seat_notice.notify_seats(db, at(9, 0))
+    await seat_notice.notify_seats(db, at(9, 1))
 
+    assert len(calls) == 1
     key = seat_notice.seat_key(person.id, THURSDAY.date())
     assert await redis_client.get(key) == str(first.id)
 
@@ -401,7 +408,8 @@ async def test_unseated_then_seated_elsewhere_is_a_change(db, make_worker, sent)
     await seat_notice.notify_seats(db, at(9, 0))
 
     await plan_today(db, [card(second, [person])])
-    assert await seat_notice.notify_seats(db, at(9, 30)) == 1
+    assert await seat_notice.notify_seats(db, at(9, 30)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 31)) == 1
     assert sent[-1][1].startswith("Ваш стіл змінено")
 
 
@@ -412,10 +420,165 @@ async def test_back_to_the_first_table_is_a_change_too(db, make_worker, sent):
     await seat_notice.notify_seats(db, at(8, 15))
     await plan_today(db, [card(second, [person])])
     await seat_notice.notify_seats(db, at(8, 30))
+    await seat_notice.notify_seats(db, at(8, 31))
 
     await plan_today(db, [card(first, [person])])
-    assert await seat_notice.notify_seats(db, at(8, 45)) == 1
+    assert await seat_notice.notify_seats(db, at(8, 45)) == 0
+    assert await seat_notice.notify_seats(db, at(8, 46)) == 1
     assert sent[-1][1] == "Ваш стіл змінено: тепер «Зварка 1»."
+
+
+# --------------------------------------------------------------------------
+# «ТГ-1b»: a change settles, an absence silences
+# --------------------------------------------------------------------------
+
+
+async def test_a_drag_across_three_tables_is_one_message_naming_the_last(db, make_worker, sent):
+    person = await worker_with_chat(make_worker)
+    first = await make_table(db)
+    a, b, c = [await make_table(db, f"Стіл {name}") for name in "ABC"]
+    await plan_today(db, [card(first, [person])])
+    await seat_notice.notify_seats(db, at(8, 15))
+
+    for minute, table in ((0, a), (1, b), (2, c)):
+        await plan_today(db, [card(table, [person])])
+        assert await seat_notice.notify_seats(db, at(9, minute)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 3)) == 1
+    assert await seat_notice.notify_seats(db, at(9, 4)) == 0
+
+    assert [text for _chat, text in sent[1:]] == ["Ваш стіл змінено: тепер «Стіл C»."]
+
+
+async def test_the_first_message_goes_on_the_first_pass(db, make_worker, sent):
+    person = await worker_with_chat(make_worker)
+    await plan_today(db, [card(await make_table(db), [person])])
+
+    assert await seat_notice.notify_seats(db, at(8, 15)) == 1
+    assert "сьогодні ваш стіл" in sent[0][1]
+
+
+async def test_back_to_the_told_table_before_it_settles_says_nothing(db, make_worker, sent):
+    person = await worker_with_chat(make_worker)
+    first, second = await make_table(db), await make_table(db, "Зварка 2")
+    await plan_today(db, [card(first, [person])])
+    await seat_notice.notify_seats(db, at(8, 15))
+
+    await plan_today(db, [card(second, [person])])
+    assert await seat_notice.notify_seats(db, at(9, 0)) == 0
+    await plan_today(db, [card(first, [person])])
+    assert await seat_notice.notify_seats(db, at(9, 1)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 2)) == 0
+    assert len(sent) == 1
+
+    # The table seen last is the told one, so a later move is seen twice again.
+    await plan_today(db, [card(second, [person])])
+    assert await seat_notice.notify_seats(db, at(9, 3)) == 0
+
+
+async def test_taken_off_the_board_mid_drag_is_not_told_the_table_passed_through(
+    db, make_worker, sent
+):
+    person = await worker_with_chat(make_worker)
+    first, second = await make_table(db), await make_table(db, "Зварка 2")
+    await plan_today(db, [card(first, [person])])
+    await seat_notice.notify_seats(db, at(8, 15))
+
+    await plan_today(db, [card(second, [person])])
+    await seat_notice.notify_seats(db, at(9, 0))
+    await plan_today(db, [card(second, [])])
+    assert await seat_notice.notify_seats(db, at(9, 1)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 2)) == 0
+
+    assert len(sent) == 1
+
+
+async def test_the_seen_key_lives_as_long_as_the_told_one(db, make_worker, sent):
+    person = await worker_with_chat(make_worker)
+    await plan_today(db, [card(await make_table(db), [person])])
+    await seat_notice.notify_seats(db, at(8, 15))
+
+    day = THURSDAY.date()
+    told_ttl = await redis_client.ttl(seat_notice.seat_key(person.id, day))
+    seen_ttl = await redis_client.ttl(seat_notice.seen_key(person.id, day))
+    assert seat_notice.KEY_SECONDS - 5 <= seen_ttl <= seat_notice.KEY_SECONDS
+    assert abs(seen_ttl - told_ttl) <= 5
+
+
+async def mark(db, shift, person, present: bool, reason: str | None = None) -> None:
+    db.add(
+        Attendance(
+            shift_id=shift.id,
+            worker_id=person.id,
+            is_present=present,
+            hours=9 if present else 0,
+            absence_reason=reason,
+        )
+    )
+    await db.flush()
+
+
+async def test_marked_absent_by_the_foreman_is_told_nothing(db, make_worker, make_shift, sent):
+    foreman = await make_worker(role="sub_admin", full_name="Бондар Іван", tg_chat_id=None)
+    person = await worker_with_chat(make_worker)
+    first, second = await make_table(db), await make_table(db, "Зварка 2")
+    await plan_today(db, [card(first, [person])])
+    await mark(db, await make_shift(foreman, date=THURSDAY.date()), person, False, "Відгул")
+
+    assert await seat_notice.notify_seats(db, at(8, 15)) == 0
+    await plan_today(db, [card(second, [person])])
+    assert await seat_notice.notify_seats(db, at(9, 0)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 1)) == 0
+    assert sent == []
+
+
+async def test_an_absence_marked_after_the_morning_silences_the_change(
+    db, make_worker, make_shift, sent
+):
+    foreman = await make_worker(role="sub_admin", full_name="Бондар Іван", tg_chat_id=None)
+    person = await worker_with_chat(make_worker)
+    first, second = await make_table(db), await make_table(db, "Зварка 2")
+    await plan_today(db, [card(first, [person])])
+    assert await seat_notice.notify_seats(db, at(8, 15)) == 1
+
+    shift = await make_shift(foreman, date=THURSDAY.date())
+    await mark(db, shift, person, False, "Лікарняний")
+    await plan_today(db, [card(second, [person])])
+    assert await seat_notice.notify_seats(db, at(9, 0)) == 0
+    assert await seat_notice.notify_seats(db, at(9, 1)) == 0
+    assert len(sent) == 1
+
+
+async def test_a_self_mark_of_absence_is_told_nothing(db, make_worker, make_shift, sent):
+    """«Моя явка» writes into the person's own shift: the same row, the same silence."""
+    person = await worker_with_chat(make_worker, role="senior")
+    await plan_today(db, [card(await make_table(db), [person])])
+    await mark(db, await make_shift(person, date=THURSDAY.date()), person, False, "Відгул")
+
+    assert await seat_notice.notify_seats(db, at(8, 15)) == 0
+    assert sent == []
+
+
+async def test_present_or_unmarked_is_told_as_before(db, make_worker, make_shift, sent):
+    foreman = await make_worker(role="sub_admin", full_name="Бондар Іван", tg_chat_id=None)
+    present = await worker_with_chat(make_worker, full_name="Присутня Олена")
+    unmarked = await worker_with_chat(make_worker, full_name="Невідмічений Петро")
+    await plan_today(
+        db,
+        [card(await make_table(db), [present]), card(await make_table(db, "Інший"), [unmarked])],
+    )
+    await mark(db, await make_shift(foreman, date=THURSDAY.date()), present, True)
+
+    assert await seat_notice.notify_seats(db, at(8, 15)) == 2
+
+
+async def test_an_absence_on_another_day_does_not_count(db, make_worker, make_shift, sent):
+    foreman = await make_worker(role="sub_admin", full_name="Бондар Іван", tg_chat_id=None)
+    person = await worker_with_chat(make_worker)
+    await plan_today(db, [card(await make_table(db), [person])])
+    yesterday = (THURSDAY - timedelta(days=1)).date()
+    await mark(db, await make_shift(foreman, date=yesterday), person, False, "Відгул")
+
+    assert await seat_notice.notify_seats(db, at(8, 15)) == 1
 
 
 async def test_a_new_day_starts_a_new_memory(db, make_worker, sent):
