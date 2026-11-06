@@ -1,6 +1,6 @@
 import logging
 from datetime import date, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import (
     APIRouter,
@@ -788,18 +788,38 @@ async def station_badge(
     session ended, a journal line); a `release` from somebody who no longer
     holds this table is an ordinary badge scan. Another person's badge is the
     take-over it always was.
+
+    «Т-9» (06.11.2026): a phone's code is claimed by this table at the read
+    (`phone_badges.claim`). A new seat and a release spend it; `occupied` and
+    `held` keep it, so «Пересісти сюди» and the release send the same digits
+    again; a seat `bind_worker` refused hands it back, so the person can scan
+    the right table with the same card.
     """
-    worker, from_phone = await worker_badges.authenticate_badge(db, data.code)
-    if data.release:
-        released = await production_service.release_by_badge(db, worker, data.workplace_code)
-        if released is not None:
-            return {"status": "success", "data": released}
-    held = await production_service.holds_table(db, worker, data.workplace_code)
-    result = await production_service.bind_worker(
-        db, worker, data.workplace_code, data.displace, data.expected_occupant_id
-    )
+    holder = await worker_badges.authenticate_badge(db, data.code, data.workplace_code)
+    worker, phone_code = holder.worker, holder.phone_code
+    released: dict[str, Any] | None = None
+    try:
+        if data.release:
+            released = await production_service.release_by_badge(db, worker, data.workplace_code)
+        if released is None:
+            held = await production_service.holds_table(db, worker, data.workplace_code)
+            result = await production_service.bind_worker(
+                db, worker, data.workplace_code, data.displace, data.expected_occupant_id
+            )
+    except Exception:
+        # Nothing was seated or freed: the code is the person's again.
+        if phone_code is not None:
+            await phone_badges.unclaim(phone_code, data.workplace_code)
+        raise
+    if released is not None:
+        if phone_code is not None:
+            await phone_badges.spend(phone_code)
+        return {"status": "success", "data": released}
     if result["result"] != "bound":
         return {"status": "success", "data": result}
+    # A new seat spends the code; `held` keeps it for the scan that frees the table.
+    if phone_code is not None and not held:
+        await phone_badges.spend(phone_code)
     if held:
         result = {
             **result,
@@ -814,7 +834,7 @@ async def station_badge(
         actor_name=worker.full_name,
         action_type="other",
         details=(
-            f"Увійшов бейджем{' з телефону' if from_phone else ''} на столі "
+            f"Увійшов бейджем{' з телефону' if holder.from_phone else ''} на столі "
             f"«{workplace.get('label_uk') or workplace['code']}»"
         ),
     )

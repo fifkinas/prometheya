@@ -186,23 +186,34 @@ async def revoke_badge(db: AsyncSession, target: Worker, actor: Worker | None, r
 
 
 class BadgeHolder(NamedTuple):
-    """Whose badge was read, and whether a phone showed it («Т-7»): the journal says which."""
+    """Whose badge was read, and the phone code it was if a phone showed it («Т-7»).
+
+    `phone_code` is what the route spends or hands back once the seat is
+    decided («Т-9»); None for a printed badge.
+    """
 
     worker: Worker
-    from_phone: bool
+    phone_code: str | None
+
+    @property
+    def from_phone(self) -> bool:
+        return self.phone_code is not None
 
 
-async def authenticate_badge(db: AsyncSession, scanned: str | None) -> BadgeHolder:
+async def authenticate_badge(
+    db: AsyncSession, scanned: str | None, workplace_code: str
+) -> BadgeHolder:
     """The person whose badge this is, or BADGE_REFUSED -- the same for every miss.
 
-    The phone's one-time code first, spent by the read (`phone_badges.consume`);
-    then the printed badge. An archived person's unspent code is refused as a
-    printed one is.
+    The phone's one-time code first, claimed for this table by the read
+    (`phone_badges.claim`: good here for the rest of its 90 s, dead at any
+    other table); then the printed badge. An archived person's unspent code is
+    refused as a printed one is.
     """
     code = badge_code_from_scan(scanned)
     if code is None:
         raise HTTPException(status_code=401, detail=BADGE_REFUSED)
-    minted_for = await phone_badges.consume(code)
+    minted_for = await phone_badges.claim(code, workplace_code)
     if minted_for is not None:
         statement = select(Worker).where(Worker.id == minted_for)
     else:
@@ -214,7 +225,7 @@ async def authenticate_badge(db: AsyncSession, scanned: str | None) -> BadgeHold
     worker = (await db.execute(statement)).scalar_one_or_none()
     if worker is None or worker.archived_at is not None:
         raise HTTPException(status_code=401, detail=BADGE_REFUSED)
-    return BadgeHolder(worker, minted_for is not None)
+    return BadgeHolder(worker, code if minted_for is not None else None)
 
 
 # --------------------------------------------------------------------------

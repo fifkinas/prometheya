@@ -947,7 +947,7 @@ The phone's session carries no `station_code` and reads all of it.
 
 The printed code is permanent, so a photo of it is a badge in somebody else's
 gallery; the phone never draws it. It asks for a new one
-(`services/phone_badges.py`): the same twenty-five digits, one read or ninety
+(`services/phone_badges.py`): the same twenty-five digits, one seat or ninety
 seconds, bound to the person whose cookie asked. A screenshot is dead after
 either.
 
@@ -961,8 +961,10 @@ answer and the QR it draws, never a log, a journal line, a Redis key or the row
 - **Who is refused.** A table session (`refuse_table_session_profile`: a badge at
   a shared screen must not buy credentials). A view-as session, 403: `get_current_user`
   answers with the person being viewed, and nobody mints for another. A post in
-  `password_2fa_roles()`, 403: a badge seats it but does not sign it in, and such
-  an account has no phone door, so it keeps the printed badge (`offered_to`).
+  `management_roles()`, 403 (`offered_to`, «Т-9», plan P-71): management keeps the
+  printed badge. A senior who signs in with a password is not management and has
+  the button; the badge seats him without signing him in
+  (`station_pin.may_hold_station_cookie`), as the printed one does.
   `GET /auth/profile` carries the same answer as `phone_badge`, which is what draws
   the button; the rule is the route's, the field only saves a refused tap.
 - **The rate limit** is `RateLimit("my_badge", 12, 600)` keyed per session
@@ -970,16 +972,21 @@ answer and the QR it draws, never a log, a journal line, a Redis key or the row
   address is the whole hall. A card held open spends seven in ten minutes.
 - **A Redis that does not answer.** On minting: 503 with a Ukrainian sentence that
   names the cause and the two other ways in, never a 500. On the station's read:
-  `consume` answers None and `authenticate_badge` goes on to the printed check, so
+  `claim` answers None and `authenticate_badge` goes on to the printed check, so
   the printed badge works through the outage.
 - **At the station** the digits take the route above with the phone tried first.
-  `consume` is GETDEL, so of two scanners racing for one code one reads it. An
-  archived person's unspent code is the same «Бейдж не діє» as a printed one. The
-  journal names the channel: «Увійшов бейджем з телефону на столі «{label}»», the
-  printed wording unchanged.
-- **`consume` is the only place a code is spent.** A code does not survive its
-  first read, and the two steps that send the same digits again are the plan's open
-  P-70; what they do today is in `docs/stations.md`, «Taking a table with a badge».
+  An archived person's unspent code is the same «Бейдж не діє» as a printed one.
+  The journal names the channel: «Увійшов бейджем з телефону на столі «{label}»»,
+  the printed wording unchanged.
+- **Claimed by the first table, spent by the seat («Т-9», plan P-70).** The first
+  read marks the value `<worker id>@<table code>` in one Lua script (`claim`, TTL
+  kept), so of two tables racing for one code one gets it, and from then on the
+  code is good at that table for every step of its 90 s and dead at any other. In
+  `/auth/station-badge` a new seat (`bound`, not the idempotent one answered `held`)
+  and a release spend it (`spend`); `occupied` and `held` keep it, so «Пересісти
+  сюди» and «КЯ-7»'s release send the same digits and are no refusal; a seat
+  `bind_worker` refused hands it back (`unclaim`), so the person scans the right
+  table with the same card.
 
 ## The print agent — a credential held by a machine («М»)
 

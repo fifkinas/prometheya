@@ -3,16 +3,23 @@
 The printed badge is a permanent code on paper; a photo of it is a badge in
 somebody else's gallery. So the phone never draws that code. It asks for a new
 one here: the same 25 random digits (`core/badges.new_badge_code`), good for one
-read and ninety seconds, bound to the person whose cookie asked. A screenshot is
+seat and ninety seconds, bound to the person whose cookie asked. A screenshot is
 dead after either.
 
-Redis holds `sha256(code) -> worker id` and nothing else, under a key that is
+Redis holds `sha256(code) -> worker id` (and, once read, the table that read
+it) and nothing else, under a key that is
 the hash: the code itself reaches the answer that draws the QR and no log, no
 journal line and no Redis key. The row `worker_badges` knows nothing of these
 codes, so a code leaves no trace once it is read or expired («Т-7», D5).
 
-`consume` is the only place a code is spent. Whether a code should survive the
-second step of a seat (the plan's P-70) is one decision in that one function.
+A seat is not one read («Т-9», plan P-70): «Пересісти сюди» after `occupied`
+and «КЯ-7»'s release after `held` send the same digits again. So the first read
+CLAIMS the code for its table -- the value becomes `<worker id>@<table code>`,
+the TTL untouched -- and from then on the code is good at that table only, for
+every step of its ninety seconds, and dead at any other. The route spends it on
+a new seat or a release (`spend`) and hands it back when the seat was refused
+(`unclaim`), so a person refused at the wrong bench scans the right one with
+the same card.
 """
 
 from datetime import timedelta
@@ -24,7 +31,7 @@ from redis.exceptions import RedisError
 from core.badges import badge_hash, new_badge_code
 from core.logger import logger
 from core.redis_client import redis_client
-from core.role_registry import password_2fa_roles
+from core.role_registry import management_roles
 from core.timeutils import now_kyiv
 from database.models import Worker
 
@@ -32,7 +39,7 @@ PHONE_BADGE_TTL_SECONDS = 90
 KEY_PREFIX = "phone_badge:"
 
 MANAGEMENT_LOGIN_REFUSED = (
-    "Для облікового запису з паролем бейдж на телефоні не видається. "
+    "Для керівного облікового запису бейдж на телефоні не видається. "
     "За столом скористайтеся друкованим бейджем."
 )
 VIEW_AS_REFUSED = "У режимі перегляду бейдж не видається: код діє лише для власника акаунта."
@@ -56,14 +63,15 @@ def _key(code: str) -> str:
 
 
 def offered_to(worker: Worker) -> bool:
-    """Whether this person has a badge on the phone at all (P-63).
+    """Whether this person has a badge on the phone at all (P-63, P-71).
 
-    Everybody who signs in with the phone's QR door. A post that signs in with a
-    password and Telegram is out: a badge seats it but never signs it in
-    (`station_pin.may_hold_station_cookie`, the same list), and the plan's test
-    says a management account has no such button.
+    Everybody but management. A senior who signs in with a password and
+    Telegram has it too: a badge seats such a post without signing it in
+    (`station_pin.may_hold_station_cookie`, unchanged), exactly as the printed
+    one does, and a senior stands at a table. The plan's test says a management
+    account has no such button.
     """
-    return worker.system_role not in password_2fa_roles()
+    return worker.system_role not in management_roles()
 
 
 async def mint(worker: Worker) -> PhoneBadge:
@@ -78,16 +86,68 @@ async def mint(worker: Worker) -> PhoneBadge:
     return {"code": code, "expires_at": expires.isoformat()}
 
 
-async def consume(code: str) -> int | None:
-    """The worker id a live code was minted for, spending it; None when there is none.
+# One step, so two scanners racing for one code cannot both claim it for two
+# tables. A bare id is a code nobody has read yet: it is marked with this table
+# and its id answered. Marked with this table: the id again (the second step of
+# a seat). Marked with another table, or no key: nil. KEEPTTL, so a claim never
+# stretches the ninety seconds the phone's ring shows.
+_CLAIM = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return nil end
+local at = string.find(raw, '@', 1, true)
+if not at then
+  redis.call('SET', KEYS[1], raw .. '@' .. ARGV[1], 'KEEPTTL')
+  return raw
+end
+if string.sub(raw, at + 1) == ARGV[1] then
+  return string.sub(raw, 1, at - 1)
+end
+return nil
+"""
 
-    GETDEL, so two scanners racing for one code cannot both read it. A Redis
-    that does not answer is None too: the caller goes on to the printed badge,
-    which must keep working through a Redis outage.
+# Back to a bare id, only while this table still holds the claim; the TTL kept.
+_UNCLAIM = """
+local raw = redis.call('GET', KEYS[1])
+if not raw then return 0 end
+local at = string.find(raw, '@', 1, true)
+if at and string.sub(raw, at + 1) == ARGV[1] then
+  redis.call('SET', KEYS[1], string.sub(raw, 1, at - 1), 'KEEPTTL')
+  return 1
+end
+return 0
+"""
+
+
+async def claim(code: str, workplace_code: str) -> int | None:
+    """The worker id a live code was minted for, claiming it for this table; None otherwise.
+
+    None for a code nobody minted, an expired one, one spent, and one claimed
+    by another table. A Redis that does not answer is None too: the caller goes
+    on to the printed badge, which must keep working through a Redis outage.
     """
     try:
-        raw = await redis_client.getdel(_key(code))
+        raw = await redis_client.eval(_CLAIM, 1, _key(code), workplace_code)
     except (RedisError, OSError) as exc:
         logger.warning("[PHONE BADGE] Redis did not answer a read: %s", type(exc).__name__)
         return None
     return int(raw) if raw else None
+
+
+async def spend(code: str) -> None:
+    """Kill the code for good: the seat it was read for has landed (a new seat or a release).
+
+    A Redis that does not answer leaves it to its TTL, still claimed by the
+    table it was spent at, so no other table can use it meanwhile.
+    """
+    try:
+        await redis_client.delete(_key(code))
+    except (RedisError, OSError) as exc:
+        logger.warning("[PHONE BADGE] Redis did not spend a code: %s", type(exc).__name__)
+
+
+async def unclaim(code: str, workplace_code: str) -> None:
+    """Hand a claimed code back: this table refused the seat, another one may take it."""
+    try:
+        await redis_client.eval(_UNCLAIM, 1, _key(code), workplace_code)
+    except (RedisError, OSError) as exc:
+        logger.warning("[PHONE BADGE] Redis did not return a code: %s", type(exc).__name__)

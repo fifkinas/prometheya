@@ -539,14 +539,14 @@ A badge is a sticker with a QR the station's own scanner reads (`docs/auth.md`,
 a tablet without a keyboard needs.
 
 A phone can be the badge too («Т-7», `docs/auth.md`, «The badge on the phone»):
-the same twenty-five digits to the scanner and the same route, spent on the first
-read. Today that first read is the whole of it, and this is open as the plan's
-P-70. At an occupied table the first scan spends the code and answers `occupied`;
-«Пересісти сюди» sends those digits again and hears «Бейдж не діє», and a new code
-answers `occupied` again, so a phone cannot displace. At a held table the first
-scan answers `held`, and the second scan of the card still on screen is refused and
-frees nothing; a new code read inside the 15 seconds does free it, which means
-closing the card and opening it again. The printed badge does both as below.
+the same twenty-five digits to the scanner and the same route. Since «Т-9»
+(06.11.2026, plan P-70) the first read claims the code for that table: there it is
+good for every step of its 90 seconds, at any other table it is dead. So the card
+still on screen answers both second steps exactly as a printed badge does —
+«Пересісти сюди» after `occupied`, and the second scan after `held` that frees the
+table — and neither is counted as a refusal. A new seat and a release spend the
+code; a seat the table refused (a bench for another post, the day plan) hands it
+back, and the same card takes the right table.
 
 - **The scan.** A burst of exactly twenty-five digits is a badge
   (`classifyScan`, `features/stations/scans.ts`); the work screen drops it

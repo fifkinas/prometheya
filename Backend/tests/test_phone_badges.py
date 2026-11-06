@@ -5,8 +5,10 @@ hold it to: the code is never kept in the clear, it seats once and dies, the
 printed badge keeps working beside it (a Redis outage included), and the code
 cannot be bought from a shared screen or minted for somebody else.
 
-What a spent code answers at the second step of a seat («Пересісти сюди», «КЯ-7»'s
-release) is the plan's open P-70, so nothing here holds those two steps to a verdict.
+«Т-9» (P-70, P-71): the first read claims the code for its table, so the second
+step of a seat («Пересісти сюди», «КЯ-7»'s release) works with the same digits
+there and nowhere else; a new seat or a release spends it, a refused seat hands
+it back; and only management goes without the button.
 """
 
 import asyncio
@@ -24,7 +26,7 @@ from core.redis_client import redis_client
 from core.security import TABLE_SESSION_NO_PROFILE, create_kiosk_token
 from core.timeutils import now_kyiv
 from database.models import WorkerBadge, WorkerJournalEntry, WorkerSession, Workplace
-from services import phone_badges, self_profile, worker_badges
+from services import phone_badges, scan_refusals, self_profile, worker_badges
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -59,11 +61,12 @@ def station() -> dict:
     return {"Cookie": f"kiosk_token={create_kiosk_token()}"}
 
 
-async def make_workplace(db) -> Workplace:
+async def make_workplace(db, *, allowed: list[str] | None = None) -> Workplace:
     workplace = Workplace(
         code=f"b_{uuid.uuid4().hex[:10]}",
         station_kind="welding",
         label_uk=f"Стіл {uuid.uuid4().hex[:4]}",
+        allowed_posts=allowed,
     )
     db.add(workplace)
     await db.flush()
@@ -76,10 +79,16 @@ async def mint(client, headers: dict) -> str:
     return resp.json()["data"]["code"]
 
 
-async def scan(client, code: str, table: Workplace):
+async def scan(client, code: str, table: Workplace, **step):
     return await client.post(
-        STATION_BADGE, json={"code": code, "workplace_code": table.code}, headers=station()
+        STATION_BADGE,
+        json={"code": code, "workplace_code": table.code, **step},
+        headers=station(),
     )
+
+
+async def refusals_at(table: Workplace) -> int:
+    return (await scan_refusals.read([table.code]))[table.code]["total"]
 
 
 async def journal_lines(db) -> list[str]:
@@ -139,10 +148,8 @@ async def test_a_table_session_cannot_mint(client, db, make_worker):
     assert await live_keys() == before
 
 
-@pytest.mark.parametrize("role", ["senior", "sub_admin", "super_admin"])
-async def test_an_account_with_a_password_has_no_phone_badge(
-    client, make_worker, auth_cookie, role
-):
+@pytest.mark.parametrize("role", ["super_admin", "programmer", "shift_lead", "sub_admin", "hr"])
+async def test_a_management_account_has_no_phone_badge(client, make_worker, auth_cookie, role):
     """P-63's test, the server's half: the button is absent because the route refuses."""
     headers = auth_cookie(await make_worker(role))
 
@@ -152,6 +159,37 @@ async def test_an_account_with_a_password_has_no_phone_badge(
     assert refused.status_code == 403
     assert refused.json()["detail"] == phone_badges.MANAGEMENT_LOGIN_REFUSED
     assert profile.json()["profile"]["phone_badge"] is False
+
+
+async def test_a_senior_who_signs_in_by_password_has_it(client, make_worker, auth_cookie):
+    """P-71: `senior` signs in with a password and is not management; he stands at a table."""
+    headers = auth_cookie(await make_worker("senior"))
+
+    minted = await client.get(MY_BADGE, headers=headers)
+    profile = await client.get(PROFILE, headers=headers)
+
+    assert minted.status_code == 200, minted.text
+    assert profile.json()["profile"]["phone_badge"] is True
+
+
+async def test_a_senior_s_phone_code_seats_him_without_a_station_session(
+    client, db, make_worker, auth_cookie
+):
+    """A badge seats a password post and signs nobody in, the printed badge's rule."""
+    senior = await make_worker("senior")
+    table = await make_workplace(db)
+    code = await mint(client, auth_cookie(senior))
+
+    seated = await scan(client, code, table)
+
+    assert seated.status_code == 200, seated.text
+    assert seated.json()["data"]["binding"]["worker_id"] == senior.id
+    assert "set-cookie" not in seated.headers
+    # His own phone's session is there (the cookie that minted); no table session is.
+    at_tables = select(WorkerSession).where(
+        WorkerSession.worker_id == senior.id, WorkerSession.station_code.isnot(None)
+    )
+    assert (await db.execute(at_tables)).scalars().all() == []
 
 
 async def test_the_profile_offers_it_to_a_worker(client, make_worker, auth_cookie):
@@ -275,14 +313,132 @@ async def test_a_one_time_code_seats_once_and_dies(client, db, make_worker, auth
     assert again.json()["detail"] == worker_badges.BADGE_REFUSED
 
 
-async def test_the_read_itself_spends_the_code_once_under_a_race(make_worker, client, auth_cookie):
+async def test_two_tables_racing_for_one_code_one_claims_it(make_worker, client, auth_cookie):
     worker = await make_worker("worker")
     code = await mint(client, auth_cookie(worker))
 
-    reads = await asyncio.gather(phone_badges.consume(code), phone_badges.consume(code))
+    reads = await asyncio.gather(
+        phone_badges.claim(code, "race_a"), phone_badges.claim(code, "race_b")
+    )
 
     assert sorted(read is not None for read in reads) == [False, True]
     assert worker.id in reads
+    winner, loser = ("race_a", "race_b") if reads[0] is not None else ("race_b", "race_a")
+    assert await phone_badges.claim(code, winner) == worker.id
+    assert await phone_badges.claim(code, loser) is None
+
+
+async def test_the_claim_keeps_the_ninety_seconds(make_worker, client, auth_cookie):
+    code = await mint(client, auth_cookie(await make_worker("worker")))
+    key = f"{phone_badges.KEY_PREFIX}{badges.badge_hash(code)}"
+    await redis_client.expire(key, 40)
+
+    assert await phone_badges.claim(code, "ttl_table") is not None
+    assert 30 <= await redis_client.ttl(key) <= 40
+    await phone_badges.unclaim(code, "ttl_table")
+    assert 30 <= await redis_client.ttl(key) <= 40
+
+
+async def test_a_new_seat_spends_the_code_at_its_own_table_too(
+    client, db, make_worker, auth_cookie
+):
+    table = await make_workplace(db)
+    code = await mint(client, auth_cookie(await make_worker("worker")))
+    assert (await scan(client, code, table)).json()["data"]["result"] == "bound"
+
+    again = await scan(client, code, table)
+
+    assert again.status_code == 401
+    assert again.json()["detail"] == worker_badges.BADGE_REFUSED
+    assert await redis_client.exists(f"{phone_badges.KEY_PREFIX}{badges.badge_hash(code)}") == 0
+
+
+async def test_a_code_claimed_at_one_table_is_dead_at_another(client, db, make_worker, auth_cookie):
+    """An `occupied` answer keeps the claim: the screenshot walks to the next bench."""
+    first, second = await make_workplace(db), await make_workplace(db)
+    occupant = await make_worker("worker")
+    assert (await scan(client, await mint(client, auth_cookie(occupant)), first)).status_code == 200
+    code = await mint(client, auth_cookie(await make_worker("worker")))
+    assert (await scan(client, code, first)).json()["data"]["result"] == "occupied"
+
+    elsewhere = await scan(client, code, second)
+
+    assert elsewhere.status_code == 401
+    assert elsewhere.json()["detail"] == worker_badges.BADGE_REFUSED
+
+
+async def test_occupied_then_displace_with_the_same_code_takes_the_table(
+    client, db, make_worker, auth_cookie
+):
+    """«Пересісти сюди» sends the held digits again; it is no refusal at all."""
+    table = await make_workplace(db)
+    occupant = await make_worker("worker")
+    assert (await scan(client, await mint(client, auth_cookie(occupant)), table)).status_code == 200
+    newcomer = await make_worker("worker")
+    code = await mint(client, auth_cookie(newcomer))
+
+    asked = await scan(client, code, table)
+    assert asked.json()["data"]["result"] == "occupied"
+    assert asked.json()["data"]["occupant"]["worker_id"] == occupant.id
+    taken = await scan(client, code, table, displace=True, expected_occupant_id=occupant.id)
+
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["data"]["result"] == "bound"
+    assert taken.json()["data"]["binding"]["worker_id"] == newcomer.id
+    assert await refusals_at(table) == 0
+    # The seat spent it: the same card cannot take the table back for anybody.
+    assert (await scan(client, code, table)).status_code == 401
+
+
+async def test_held_then_release_with_the_same_code_frees_the_table(
+    client, db, make_worker, auth_cookie
+):
+    """«КЯ-7»: the 2–15 s window is the station's clock (`useBadgeSeat`); the server
+    is asked the second scan with `release`, and the code must still be good for it."""
+    table = await make_workplace(db)
+    headers = auth_cookie(await make_worker("worker"))
+    assert (await scan(client, await mint(client, headers), table)).status_code == 200
+    code = await mint(client, headers)
+
+    held = await scan(client, code, table)
+    assert held.json()["data"]["result"] == "held"
+    freed = await scan(client, code, table, release=True)
+
+    assert freed.status_code == 200, freed.text
+    assert freed.json()["data"]["result"] == "released"
+    assert await refusals_at(table) == 0
+    assert (await scan(client, code, table)).status_code == 401
+
+
+async def test_a_plain_rescan_at_the_held_table_opens_the_window_again(
+    client, db, make_worker, auth_cookie
+):
+    """The window closed with nothing sent: the next read there is the first one again."""
+    table = await make_workplace(db)
+    headers = auth_cookie(await make_worker("worker"))
+    assert (await scan(client, await mint(client, headers), table)).status_code == 200
+    code = await mint(client, headers)
+
+    assert (await scan(client, code, table)).json()["data"]["result"] == "held"
+    assert (await scan(client, code, table)).json()["data"]["result"] == "held"
+    assert (await scan(client, code, table, release=True)).json()["data"]["result"] == "released"
+
+
+async def test_a_refused_seat_leaves_the_code_good_at_another_table(
+    client, db, make_worker, auth_cookie
+):
+    """A bench for another post refuses the solderer; the right bench takes the same card."""
+    solderer = await make_worker("worker", specialization="solderer")
+    wrong = await make_workplace(db, allowed=["welder"])
+    right = await make_workplace(db)
+    code = await mint(client, auth_cookie(solderer))
+
+    refused = await scan(client, code, wrong)
+    assert refused.status_code == 409, refused.text
+    seated = await scan(client, code, right)
+
+    assert seated.status_code == 200, seated.text
+    assert seated.json()["data"]["binding"]["worker_id"] == solderer.id
 
 
 async def test_an_expired_code_is_the_one_sentence(client, db, make_worker, auth_cookie):
@@ -354,7 +510,7 @@ async def test_the_printed_badge_keeps_working_through_a_redis_outage(
     async def down(*args, **kwargs):
         raise RedisConnectionError("connection refused")
 
-    monkeypatch.setattr(redis_client, "getdel", down)
+    monkeypatch.setattr(redis_client, "eval", down)
 
     resp = await scan(client, PRINTED, table)
 
