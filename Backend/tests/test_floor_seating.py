@@ -288,11 +288,11 @@ async def test_the_threshold_route_refuses_a_range_in_ukrainian(client, make_wor
     foreman = await make_worker("sub_admin", tg_chat_id="7180002")
 
     answer = await client.put(
-        f"{BASE}/idle-threshold", json={"minutes": 20}, headers=auth_cookie(foreman)
+        f"{BASE}/idle-threshold", json={"minutes": 14}, headers=auth_cookie(foreman)
     )
 
     assert answer.status_code == 422
-    assert "від 30 хвилин до 8 годин" in answer.text
+    assert "від 15 хвилин до 8 годин" in answer.text
 
 
 # --------------------------------------------------------------------------
@@ -320,7 +320,7 @@ async def test_the_same_threshold_twice_writes_nothing(db, make_worker):
     assert await journal_lines(db, foreman) == []
 
 
-@pytest.mark.parametrize("minutes", [29, 481])
+@pytest.mark.parametrize("minutes", [14, 481])
 async def test_a_threshold_outside_the_range_is_refused(db, make_worker, minutes):
     foreman = await make_worker("sub_admin")
 
@@ -479,4 +479,4 @@ def test_the_duration_is_said_the_way_a_foreman_says_it(minutes, said):
 async def test_settings_row_default_is_two_hours(db):
     """The column's server default, which every plant row took at the migration."""
     row = (await db.execute(select(ProductionSettings))).scalar_one()
-    assert 30 <= row.idle_after_minutes <= 480
+    assert 15 <= row.idle_after_minutes <= 480

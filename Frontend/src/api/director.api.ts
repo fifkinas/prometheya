@@ -1030,6 +1030,52 @@ export const DefectReasonRowSchema = z.object({
 });
 export type DefectReasonRow = z.infer<typeof DefectReasonRowSchema>;
 
+/**
+ * The three thresholds of the quality signals («АВ-1»): the defect share that
+ * tells the foreman, the days it is counted over, and the refused scans in a
+ * row that send him to the table. One row on the server, `production_settings`.
+ */
+export const QualityAlertSettingsSchema = z.object({
+    defect_alert_percent: z.number(),
+    defect_alert_window_days: z.number(),
+    refusal_streak: z.number(),
+    // Read-only: below this many packs no share is told, whatever it is.
+    min_packs: z.number(),
+});
+export type QualityAlertSettings = z.infer<typeof QualityAlertSettingsSchema>;
+/** What the card sends: the three numbers, not the server's fixed floor. */
+export type QualityAlertThresholds = Omit<QualityAlertSettings, 'min_packs'>;
+
+/** One signal the floor was sent, as `quality_alerts` keeps it. */
+export const QualityAlertRowSchema = z.object({
+    id: z.number(),
+    at: z.string(),
+    kind: z.enum(['person', 'article', 'streak']),
+    kind_label: z.string(),
+    // null once the person, card or table is gone; the text still names it.
+    full_name: z.string().nullable(),
+    battery_name: z.string().nullable(),
+    workplace_label: z.string().nullable(),
+    window_days: z.number().nullable(),
+    defects: z.number(),
+    total: z.number().nullable(),
+    percent: z.number().nullable(),
+    threshold: z.number(),
+    text: z.string(),
+    recipients: z.number(),
+});
+export type QualityAlertRow = z.infer<typeof QualityAlertRowSchema>;
+
+export const QualityAlertsSchema = z.object({
+    settings: QualityAlertSettingsSchema,
+    alerts: z.object({
+        total: z.number(),
+        capped: z.boolean(),
+        rows: z.array(QualityAlertRowSchema),
+    }),
+});
+export type QualityAlerts = z.infer<typeof QualityAlertsSchema>;
+
 export interface DirectorAttendanceUpdate {
     is_present: boolean;
     hours: number;
@@ -1800,6 +1846,24 @@ export const directorApi = {
             { params: { include_retired: includeRetired } },
         );
         return validateList(DefectReasonRowSchema, res.data ?? [], 'director/quality/reasons');
+    },
+
+    /** The thresholds of the quality signals and the period's signals («АВ-1»). */
+    getQualityAlerts: async (startDate: string, endDate: string): Promise<QualityAlerts> => {
+        const res = await api.get<{ status: string; data: unknown }>(
+            '/api/v1/director/quality/alerts',
+            { params: { start_date: startDate, end_date: endDate } },
+        );
+        return validate(QualityAlertsSchema, res.data, 'director/quality/alerts');
+    },
+
+    /** Store the three thresholds; the answer is what the server now holds. */
+    setQualityAlerts: async (settings: QualityAlertThresholds): Promise<QualityAlertSettings> => {
+        const res = await api.put<{ status: string; data: unknown }>(
+            '/api/v1/director/quality/alerts',
+            settings,
+        );
+        return validate(QualityAlertSettingsSchema, res.data, 'director/quality/alerts PUT');
     },
 
     createDefectReason: (name: string) =>

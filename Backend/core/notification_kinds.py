@@ -463,6 +463,44 @@ NOTIFICATION_KINDS: tuple[NotificationKind, ...] = (
         sent_by="idle_watch.notify_idle_workers",
         audience_note="SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant",
     ),
+    # «АВ-1», 06.11.2026: quality that signals itself, at the moment of the
+    # defect or the refused scan (`services/quality_alerts.py`). The person and
+    # the streak go the idle line's way -- offered to SUBMIT_REPORTS, narrowed
+    # by reach at the emitter, never about oneself; the article goes to whoever
+    # runs production, because an article's scrap is a material or a design.
+    NotificationKind(
+        code="quality_person",
+        label_uk="Частка браку людини вища за поріг",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="quality_alerts.check_defect",
+        audience_note=(
+            "SUBMIT_REPORTS holders by reach, MANAGE_PRODUCTION holders for the plant; "
+            "once a person a day"
+        ),
+    ),
+    NotificationKind(
+        code="quality_article",
+        label_uk="Частка браку виробу вища за поріг",
+        importance=ROUTINE,
+        offered_to=Permission.MANAGE_PRODUCTION,
+        mutable=True,
+        sent_by="quality_alerts.check_defect",
+        audience_note="MANAGE_PRODUCTION holders; once an article a day",
+    ),
+    NotificationKind(
+        code="refusal_streak",
+        label_uk="Стіл кілька разів поспіль відмовив у скануванні",
+        importance=ROUTINE,
+        offered_to=Permission.SUBMIT_REPORTS,
+        mutable=True,
+        sent_by="quality_alerts.check_streak",
+        audience_note=(
+            "SUBMIT_REPORTS holders reaching the table's holder, MANAGE_PRODUCTION holders; "
+            "a free table: MANAGE_PRODUCTION; once a streak"
+        ),
+    ),
     # ---- The orders («У-2», 02.10.2026). The owner's «уведомление всем»: the
     # placers, the foremen and the plant hear every order and every correction
     # of one, in words («було → стало»), over the name of who did it. Mutable,

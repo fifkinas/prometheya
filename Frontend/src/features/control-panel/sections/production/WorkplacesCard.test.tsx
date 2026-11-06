@@ -827,7 +827,7 @@ describe('WorkplacesCard, the idle threshold', () => {
         });
         vi.mocked(productionApi.setIdleThreshold).mockRejectedValue(
             new ApiError(422, {
-                detail: 'Поріг простою — від 30 хвилин до 8 годин. Введіть число хвилин від 30 до 480.',
+                detail: 'Поріг простою — від 15 хвилин до 8 годин. Введіть число хвилин від 15 до 480.',
             }),
         );
         renderPanel(true);
@@ -840,7 +840,7 @@ describe('WorkplacesCard, the idle threshold', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти поріг' }));
 
         expect(
-            await screen.findByText(/Поріг простою — від 30 хвилин до 8 годин/),
+            await screen.findByText(/Поріг простою — від 15 хвилин до 8 годин/),
         ).toBeInTheDocument();
     });
 
@@ -858,7 +858,7 @@ describe('WorkplacesCard, the idle threshold', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти поріг' }));
 
         expect(
-            await screen.findByText('Введіть ціле число хвилин від 30 до 480.'),
+            await screen.findByText('Введіть ціле число хвилин від 15 до 480.'),
         ).toBeInTheDocument();
         expect(productionApi.setIdleThreshold).not.toHaveBeenCalled();
     });

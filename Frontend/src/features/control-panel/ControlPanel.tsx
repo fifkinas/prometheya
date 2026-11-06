@@ -395,7 +395,10 @@ export default function ControlPanel() {
                 />
             </TabPanel>
             <TabPanel nested id="quality" active={activeTab}>
-                <QualityTab canManage={permissions.includes('manage_system')} />
+                <QualityTab
+                    canManage={permissions.includes('manage_system')}
+                    canManageProduction={permissions.includes('manage_production')}
+                />
             </TabPanel>
             <TabPanel nested id="warehouse" active={activeTab}>
                 {dashboardData && (

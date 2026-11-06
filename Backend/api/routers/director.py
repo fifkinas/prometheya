@@ -60,6 +60,8 @@ from services import (
     payments,
     period_daybook,
     printer_service,
+    production_service,
+    quality_alerts,
     retention_windows,
     worker_requests,
 )
@@ -104,6 +106,14 @@ class DefectReasonPayload(BaseModel):
 
 class DefectReasonRetirePayload(BaseModel):
     is_retired: bool
+
+
+class QualityAlertsPayload(BaseModel):
+    # Plain ints: the range is checked by `set_quality_alerts`, whose sentence
+    # names the field and its bounds, not by a schema error.
+    defect_alert_percent: int
+    defect_alert_window_days: int
+    refusal_streak: int
 
 
 class BatteryLabelLinePayload(BaseModel):
@@ -794,6 +804,51 @@ async def get_quality_analytics(
     if (end - start).days > 366:
         raise HTTPException(status_code=422, detail="Період не може перевищувати рік")
     data = await defect_service.get_quality_analytics(db, start, end)
+    return {"status": "success", "data": data}
+
+
+@router.get("/quality/alerts")
+async def get_quality_alerts(
+    start_date: date | None = None,
+    end_date: date | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+):
+    """«Сигнали якості» («АВ-1»): the three thresholds and the period's signals.
+
+    One read for the tab's two cards, bounded as the analytics route is: the
+    thresholds the card edits and colours the period by, and every signal the
+    floor was sent in the period, newest first.
+    """
+    end = end_date or today_kyiv()
+    start = start_date or (end - timedelta(days=6))
+    if start > end:
+        raise HTTPException(status_code=422, detail="Початок періоду пізніше за кінець")
+    if (end - start).days > 366:
+        raise HTTPException(status_code=422, detail="Період не може перевищувати рік")
+    return {
+        "status": "success",
+        "data": {
+            "settings": await production_service.quality_alert_settings(db),
+            "alerts": await quality_alerts.alerts_between(db, start, end),
+        },
+    }
+
+
+@router.put("/quality/alerts")
+async def put_quality_alerts(
+    payload: QualityAlertsPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_PRODUCTION)),
+):
+    """The thresholds of the quality signals, journaled («АВ-1»)."""
+    data = await production_service.set_quality_alerts(
+        db,
+        payload.defect_alert_percent,
+        payload.defect_alert_window_days,
+        payload.refusal_streak,
+        current_user,
+    )
     return {"status": "success", "data": data}
 
 

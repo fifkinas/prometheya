@@ -715,7 +715,24 @@ CONSTRAINT_MESSAGES = {
     # sticker size and who confirmed a catalogue file. The threshold is typed
     # into a number field, so its sentence gives both bounds; the other two are
     # floors under code that only ever writes the known literals.
-    "ck_production_settings_idle_after": "Поріг простою — від 30 хвилин до 8 годин",
+    "ck_production_settings_idle_after": "Поріг простою — від 15 хвилин до 8 годин",
+    # «АВ-1»: the three numbers of «Сигнали якості», each typed into a field, so
+    # each sentence gives its bounds. The signals' table is written by the server
+    # alone; its keys answer a card or a table deleted under a signal being kept.
+    "ck_production_settings_defect_alert_percent": (
+        "Поріг частки браку — від 1 до 50 %. Введіть ціле число відсотків"
+    ),
+    "ck_production_settings_defect_alert_window": (
+        "Період для частки браку — від 1 до 31 дня. Введіть ціле число днів"
+    ),
+    "ck_production_settings_refusal_streak": (
+        "Відмов поспіль для сигналу — від 2 до 10. Введіть ціле число"
+    ),
+    "ck_quality_alerts_kind": "Невідомий вид сигналу якості",
+    "ck_quality_alerts_recipients": "Кількість отримувачів сигналу не може бути від'ємною",
+    "fk_quality_alerts_worker": "Такого працівника немає — оновіть сторінку",
+    "fk_quality_alerts_battery": "Такої батареї немає в каталозі — оновіть сторінку",
+    "fk_quality_alerts_workplace": "Такого столу немає — оновіть сторінку",
     # «ТГ-1»: typed into two fields on «Система», so each sentence gives its bounds.
     "ck_production_settings_shift_start": (
         "Початок зміни — від 06:00 до 18:59, з точністю до хвилини"

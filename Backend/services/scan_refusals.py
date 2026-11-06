@@ -97,6 +97,7 @@ from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.config import AsyncSessionLocal
 from database.models import BatteryUnit, ScanRefusal, Worker, Workplace
 from services import production_service as production
+from services import quality_alerts
 from services.phone_badges import PHONE_CODE_DEAD
 from services.production_reads import _within, binding_at, scope_mask
 from services.scan_replay import clock_of_body
@@ -459,6 +460,13 @@ async def keep(
             await session.commit()
     except Exception as exc:
         logger.warning(f"[ВІДМОВИ] Відмову столу «{code}» не записано в журнал відмов: {exc}")
+        return
+    # «АВ-1»: a table refused again and again is a foreman's errand. The scan
+    # door only -- a verdict or a badge is not a pack the line turned away --
+    # and never `rate`, which is the station's pace, not the pack. Detached:
+    # the station's answer does not wait for the count.
+    if route == ROUTE_SCAN and reason != RATE and workplace_id is not None:
+        quality_alerts.schedule_streak_check(workplace_id)
 
 
 # --- The reads -------------------------------------------------------------
@@ -762,6 +770,15 @@ async def _count(db: AsyncSession, clauses: list[Any]) -> int:
             await db.execute(select(func.count()).select_from(ScanRefusal).where(*clauses))
         ).scalar_one()
     )
+
+
+async def total_between(db: AsyncSession, start: date, end: date) -> int:
+    """Every refusal kept in the Kyiv days `[start, end]` -- the digest's figure («АВ-3»).
+
+    From the rows, not the counters: the Monday digest reads a week the
+    counters no longer reach.
+    """
+    return await _count(db, _filters(start, end, None, None, None))
 
 
 async def person_summary(db: AsyncSession, worker_id: int, start: date, end: date) -> dict:

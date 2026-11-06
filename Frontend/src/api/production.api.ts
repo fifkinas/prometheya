@@ -2073,7 +2073,7 @@ export const productionApi = {
         return validate(ReleaseResultSchema, res.data, 'production/release-table');
     },
 
-    /** 30…480 minutes; outside it the server's own sentence comes back on a 422. */
+    /** 15…480 minutes («АВ-2»); outside it the server's own sentence comes back on a 422. */
     setIdleThreshold: async (minutes: number): Promise<ProductionSettings> => {
         const res = await api.put<Envelope>(`${BASE}/idle-threshold`, { minutes });
         return validate(ProductionSettingsSchema, res.data, 'production/idle-threshold');

@@ -3882,11 +3882,24 @@ class ProductionSettings(Base):
         nullable=True,
     )
     # How long a person bound to a table may go without a scan before the
-    # foremen are told («Р-18», owner 20.09.2026: «два часа»). 30..480: under
-    # half an hour fires on a cigarette break, over eight outlasts the shift
-    # the notice is about.
+    # foremen are told («Р-18», owner 20.09.2026: «два часа»). 15..480 since
+    # «АВ-2» (06.11.2026): the breaks no longer count towards the silence, so a
+    # short threshold no longer fires on a smoke break the plant scheduled;
+    # over eight hours outlasts the shift the notice is about.
     idle_after_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("120")
+    )
+    # «АВ-1»: when a defect share is a signal. A person's or an article's share
+    # over the last `defect_alert_window_days` reaching `defect_alert_percent`,
+    # and a table refused `refusal_streak` times in a row. Edited on «Якість».
+    defect_alert_percent: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("10")
+    )
+    defect_alert_window_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("7")
+    )
+    refusal_streak: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa_text("3")
     )
     # How the assembly station picks a run («У-4»): `both` -- by order or by
     # article -- until the owner says `order`, and then only by order.
@@ -3923,7 +3936,18 @@ class ProductionSettings(Base):
             name="ck_production_settings_seat_notice_window",
         ),
         CheckConstraint(
-            "idle_after_minutes BETWEEN 30 AND 480", name="ck_production_settings_idle_after"
+            "idle_after_minutes BETWEEN 15 AND 480", name="ck_production_settings_idle_after"
+        ),
+        CheckConstraint(
+            "defect_alert_percent BETWEEN 1 AND 50",
+            name="ck_production_settings_defect_alert_percent",
+        ),
+        CheckConstraint(
+            "defect_alert_window_days BETWEEN 1 AND 31",
+            name="ck_production_settings_defect_alert_window",
+        ),
+        CheckConstraint(
+            "refusal_streak BETWEEN 2 AND 10", name="ck_production_settings_refusal_streak"
         ),
         CheckConstraint(
             "assembly_pick_mode IN ('both', 'order')", name="ck_production_settings_pick_mode"
@@ -4296,6 +4320,8 @@ class StageEvent(Base):
         Index("ix_stage_events_unit_scanned", "unit_id", "scanned_at"),
         Index("ix_stage_events_worker_scanned", "worker_id", "scanned_at"),
         Index("ix_stage_events_stage_scanned", "stage", "scanned_at"),
+        # «АВ-1»: the last scan at one table, read at every refused scan there.
+        Index("ix_stage_events_workplace_scanned", "workplace_id", "scanned_at"),
         Index(
             "ix_stage_events_unattributed",
             "scanned_at",
@@ -4595,6 +4621,56 @@ class ScanRefusal(Base):
             unique=True,
             postgresql_where=sa_text("client_id IS NOT NULL"),
         ),
+    )
+
+
+class QualityAlert(Base):
+    """One quality signal the floor was sent («АВ-1», 06.11.2026).
+
+    `person`: a maker's defect share over the window reached the threshold;
+    `article`: an article's did; `streak`: a table was refused `defects` scans
+    in a row. The figures are the ones the message carried -- `total` and
+    `percent` are NULL for a streak, which has no share -- and `text` is the
+    sentence itself, unescaped, so «Якість» can show what was said. `recipients`
+    is how many chats it went to: 0 is a signal nobody could receive, kept so
+    the tab says so. Every key is SET NULL, and nothing deletes a row («Ш»).
+    """
+
+    __tablename__ = "quality_alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    worker_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_quality_alerts_worker", ondelete="SET NULL"),
+        nullable=True,
+    )
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_quality_alerts_battery", ondelete="SET NULL"),
+        nullable=True,
+    )
+    workplace_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workplaces.id", name="fk_quality_alerts_workplace", ondelete="SET NULL"),
+        nullable=True,
+    )
+    window_days: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    defects: Mapped[int] = mapped_column(Integer, nullable=False)
+    total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 1), nullable=True)
+    threshold: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(String(1000), nullable=False)
+    recipients: Mapped[int] = mapped_column(Integer, nullable=False, server_default=sa_text("0"))
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('person', 'article', 'streak')", name="ck_quality_alerts_kind"),
+        CheckConstraint("recipients >= 0", name="ck_quality_alerts_recipients"),
+        # «Сигнали» on «Якість» and the digest's count, both by period.
+        Index("ix_quality_alerts_at", "at"),
     )
 
 
