@@ -5,16 +5,22 @@ hold it to: the code is never kept in the clear, it seats once and dies, the
 printed badge keeps working beside it (a Redis outage included), and the code
 cannot be bought from a shared screen or minted for somebody else.
 
-«Т-9» (P-70, P-71): the first read claims the code for its table, so the second
-step of a seat («Пересісти сюди», «КЯ-7»'s release) works with the same digits
-there and nowhere else; a new seat or a release spends it, a refused seat hands
-it back; and only management goes without the button.
+«Т-9» (P-70, P-71): the first read claims the code, so the second step of a
+seat («Пересісти сюди», «КЯ-7»'s release) works with the same digits there and
+nowhere else; a new seat or a release spends it, a refused seat hands it back;
+and only management goes without the button.
+
+«Т-10» (P-74): "there" is the KIOSK that first read the code, not the table the
+page names. `station()` mints a fresh device on every call, so a sequence that
+proves the bond holds ONE cookie across its steps, and a second step from
+another cookie is the photo on another kiosk.
 """
 
 import asyncio
 import logging
 import re
 import uuid
+from datetime import timedelta
 
 import pytest
 import pytest_asyncio
@@ -23,10 +29,16 @@ from sqlalchemy import select
 
 from core import badges
 from core.redis_client import redis_client
-from core.security import TABLE_SESSION_NO_PROFILE, create_kiosk_token
+from core.security import (
+    TABLE_SESSION_NO_PROFILE,
+    create_access_token,
+    create_kiosk_token,
+    kiosk_device_id,
+    kiosk_password_fingerprint,
+)
 from core.timeutils import now_kyiv
 from database.models import WorkerBadge, WorkerJournalEntry, WorkerSession, Workplace
-from services import phone_badges, scan_refusals, self_profile, worker_badges
+from services import phone_badges, production_service, scan_refusals, self_profile, worker_badges
 from services.ws_manager import manager
 
 pytestmark = pytest.mark.db
@@ -58,7 +70,17 @@ async def fresh_budgets():
 
 
 def station() -> dict:
+    """A fresh kiosk: every call mints a new device (`tid`)."""
     return {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+
+
+def legacy_station() -> dict:
+    """A kiosk cookie minted before `tid` existed (`test_kiosk_bond.legacy_token`)."""
+    token = create_access_token(
+        {"sub": "kiosk", "typ": "kiosk", "kiosk_ver": kiosk_password_fingerprint()},
+        expires_delta=timedelta(hours=1),
+    )
+    return {"Cookie": f"kiosk_token={token}"}
 
 
 async def make_workplace(db, *, allowed: list[str] | None = None) -> Workplace:
@@ -79,11 +101,12 @@ async def mint(client, headers: dict) -> str:
     return resp.json()["data"]["code"]
 
 
-async def scan(client, code: str, table: Workplace, **step):
+async def scan(client, code: str, table: Workplace, kiosk: dict | None = None, **step):
+    """A scan at `table` from `kiosk` -- a fresh one unless the test holds its own."""
     return await client.post(
         STATION_BADGE,
         json={"code": code, "workplace_code": table.code, **step},
-        headers=station(),
+        headers=station() if kiosk is None else kiosk,
     )
 
 
@@ -313,19 +336,29 @@ async def test_a_one_time_code_seats_once_and_dies(client, db, make_worker, auth
     assert again.json()["detail"] == worker_badges.BADGE_REFUSED
 
 
-async def test_two_tables_racing_for_one_code_one_claims_it(make_worker, client, auth_cookie):
+async def test_two_kiosks_racing_for_one_code_one_claims_it(make_worker, client, auth_cookie):
     worker = await make_worker("worker")
     code = await mint(client, auth_cookie(worker))
+    first = phone_badges.claim_holder(create_kiosk_token(), "race_table")
+    second = phone_badges.claim_holder(create_kiosk_token(), "race_table")
 
-    reads = await asyncio.gather(
-        phone_badges.claim(code, "race_a"), phone_badges.claim(code, "race_b")
-    )
+    reads = await asyncio.gather(phone_badges.claim(code, first), phone_badges.claim(code, second))
 
     assert sorted(read is not None for read in reads) == [False, True]
     assert worker.id in reads
-    winner, loser = ("race_a", "race_b") if reads[0] is not None else ("race_b", "race_a")
+    winner, loser = (first, second) if reads[0] is not None else (second, first)
     assert await phone_badges.claim(code, winner) == worker.id
     assert await phone_badges.claim(code, loser) is None
+
+
+def test_the_holder_is_the_kiosk_s_device_and_the_table_only_without_a_cookie():
+    """The prefixes keep a device id and a table code from reading as one another."""
+    token = create_kiosk_token()
+
+    assert phone_badges.claim_holder(token, "tbl_a") == f"d:{kiosk_device_id(token)}"
+    assert phone_badges.claim_holder(token, "tbl_b") == f"d:{kiosk_device_id(token)}"
+    assert phone_badges.claim_holder(None, "tbl_a") == "t:tbl_a"
+    assert phone_badges.claim_holder("not-a-token", "tbl_a") == "t:tbl_a"
 
 
 async def test_the_claim_keeps_the_ninety_seconds(make_worker, client, auth_cookie):
@@ -343,25 +376,26 @@ async def test_a_new_seat_spends_the_code_at_its_own_table_too(
     client, db, make_worker, auth_cookie
 ):
     table = await make_workplace(db)
+    kiosk = station()
     code = await mint(client, auth_cookie(await make_worker("worker")))
-    assert (await scan(client, code, table)).json()["data"]["result"] == "bound"
+    assert (await scan(client, code, table, kiosk)).json()["data"]["result"] == "bound"
 
-    again = await scan(client, code, table)
+    again = await scan(client, code, table, kiosk)
 
     assert again.status_code == 401
     assert again.json()["detail"] == worker_badges.BADGE_REFUSED
     assert await redis_client.exists(f"{phone_badges.KEY_PREFIX}{badges.badge_hash(code)}") == 0
 
 
-async def test_a_code_claimed_at_one_table_is_dead_at_another(client, db, make_worker, auth_cookie):
+async def test_a_code_claimed_on_one_kiosk_is_dead_on_another(client, db, make_worker, auth_cookie):
     """An `occupied` answer keeps the claim: the screenshot walks to the next bench."""
     first, second = await make_workplace(db), await make_workplace(db)
     occupant = await make_worker("worker")
     assert (await scan(client, await mint(client, auth_cookie(occupant)), first)).status_code == 200
     code = await mint(client, auth_cookie(await make_worker("worker")))
-    assert (await scan(client, code, first)).json()["data"]["result"] == "occupied"
+    assert (await scan(client, code, first, station())).json()["data"]["result"] == "occupied"
 
-    elsewhere = await scan(client, code, second)
+    elsewhere = await scan(client, code, second, station())
 
     assert elsewhere.status_code == 401
     assert elsewhere.json()["detail"] == worker_badges.BADGE_REFUSED
@@ -372,22 +406,23 @@ async def test_occupied_then_displace_with_the_same_code_takes_the_table(
 ):
     """«Пересісти сюди» sends the held digits again; it is no refusal at all."""
     table = await make_workplace(db)
+    kiosk = station()
     occupant = await make_worker("worker")
     assert (await scan(client, await mint(client, auth_cookie(occupant)), table)).status_code == 200
     newcomer = await make_worker("worker")
     code = await mint(client, auth_cookie(newcomer))
 
-    asked = await scan(client, code, table)
+    asked = await scan(client, code, table, kiosk)
     assert asked.json()["data"]["result"] == "occupied"
     assert asked.json()["data"]["occupant"]["worker_id"] == occupant.id
-    taken = await scan(client, code, table, displace=True, expected_occupant_id=occupant.id)
+    taken = await scan(client, code, table, kiosk, displace=True, expected_occupant_id=occupant.id)
 
     assert taken.status_code == 200, taken.text
     assert taken.json()["data"]["result"] == "bound"
     assert taken.json()["data"]["binding"]["worker_id"] == newcomer.id
     assert await refusals_at(table) == 0
     # The seat spent it: the same card cannot take the table back for anybody.
-    assert (await scan(client, code, table)).status_code == 401
+    assert (await scan(client, code, table, kiosk)).status_code == 401
 
 
 async def test_held_then_release_with_the_same_code_frees_the_table(
@@ -396,18 +431,19 @@ async def test_held_then_release_with_the_same_code_frees_the_table(
     """«КЯ-7»: the 2–15 s window is the station's clock (`useBadgeSeat`); the server
     is asked the second scan with `release`, and the code must still be good for it."""
     table = await make_workplace(db)
+    kiosk = station()
     headers = auth_cookie(await make_worker("worker"))
     assert (await scan(client, await mint(client, headers), table)).status_code == 200
     code = await mint(client, headers)
 
-    held = await scan(client, code, table)
+    held = await scan(client, code, table, kiosk)
     assert held.json()["data"]["result"] == "held"
-    freed = await scan(client, code, table, release=True)
+    freed = await scan(client, code, table, kiosk, release=True)
 
     assert freed.status_code == 200, freed.text
     assert freed.json()["data"]["result"] == "released"
     assert await refusals_at(table) == 0
-    assert (await scan(client, code, table)).status_code == 401
+    assert (await scan(client, code, table, kiosk)).status_code == 401
 
 
 async def test_a_plain_rescan_at_the_held_table_opens_the_window_again(
@@ -415,16 +451,18 @@ async def test_a_plain_rescan_at_the_held_table_opens_the_window_again(
 ):
     """The window closed with nothing sent: the next read there is the first one again."""
     table = await make_workplace(db)
+    kiosk = station()
     headers = auth_cookie(await make_worker("worker"))
     assert (await scan(client, await mint(client, headers), table)).status_code == 200
     code = await mint(client, headers)
 
-    assert (await scan(client, code, table)).json()["data"]["result"] == "held"
-    assert (await scan(client, code, table)).json()["data"]["result"] == "held"
-    assert (await scan(client, code, table, release=True)).json()["data"]["result"] == "released"
+    assert (await scan(client, code, table, kiosk)).json()["data"]["result"] == "held"
+    assert (await scan(client, code, table, kiosk)).json()["data"]["result"] == "held"
+    released = await scan(client, code, table, kiosk, release=True)
+    assert released.json()["data"]["result"] == "released"
 
 
-async def test_a_refused_seat_leaves_the_code_good_at_another_table(
+async def test_a_refused_seat_leaves_the_code_good_on_another_kiosk(
     client, db, make_worker, auth_cookie
 ):
     """A bench for another post refuses the solderer; the right bench takes the same card."""
@@ -433,12 +471,129 @@ async def test_a_refused_seat_leaves_the_code_good_at_another_table(
     right = await make_workplace(db)
     code = await mint(client, auth_cookie(solderer))
 
-    refused = await scan(client, code, wrong)
+    refused = await scan(client, code, wrong, station())
     assert refused.status_code == 409, refused.text
-    seated = await scan(client, code, right)
+    seated = await scan(client, code, right, station())
 
     assert seated.status_code == 200, seated.text
     assert seated.json()["data"]["binding"]["worker_id"] == solderer.id
+
+
+# --------------------------------------------------------------------------
+# The claim is the kiosk's, not the page's word («Т-10», plan P-74)
+# --------------------------------------------------------------------------
+
+
+async def seated_and_held(client, db, make_worker, auth_cookie):
+    """A person seated at a table, and a fresh code of theirs answered `held` there on K1."""
+    worker = await make_worker("worker")
+    table = await make_workplace(db)
+    k1 = station()
+    headers = auth_cookie(worker)
+    assert (await scan(client, await mint(client, headers), table)).status_code == 200
+    code = await mint(client, headers)
+    held = await scan(client, code, table, k1)
+    assert held.json()["data"]["result"] == "held"
+    return worker, table, k1, code
+
+
+async def test_after_held_a_rescan_naming_the_same_table_from_another_kiosk_is_refused(
+    client, db, make_worker, auth_cookie
+):
+    """The photo of a held code: no station cookie, no journal line, the seat untouched."""
+    worker, table, _, code = await seated_and_held(client, db, make_worker, auth_cookie)
+    lines_before = len(await journal_lines(db))
+
+    stolen = await scan(client, code, table, station())
+
+    assert stolen.status_code == 401
+    assert stolen.json()["detail"] == worker_badges.BADGE_REFUSED
+    assert "set-cookie" not in stolen.headers
+    assert len(await journal_lines(db)) == lines_before
+    assert await production_service.holds_table(db, worker, table.code)
+
+
+async def test_a_code_shown_on_another_kiosk_is_logged_by_the_holder_alone(
+    client, db, make_worker, auth_cookie, caplog
+):
+    worker, table, _, code = await seated_and_held(client, db, make_worker, auth_cookie)
+    thief = station()
+    holder = phone_badges.claim_holder(thief["Cookie"].split("=", 1)[1], table.code)
+
+    with caplog.at_level(logging.WARNING):
+        assert (await scan(client, code, table, thief)).status_code == 401
+
+    assert f"a claimed code was shown on another kiosk (holder {holder})" in caplog.text
+    assert code not in caplog.text
+    assert worker.full_name not in caplog.text
+
+
+async def test_after_held_a_release_from_another_kiosk_is_refused(
+    client, db, make_worker, auth_cookie
+):
+    worker, table, k1, code = await seated_and_held(client, db, make_worker, auth_cookie)
+
+    stolen = await scan(client, code, table, station(), release=True)
+
+    assert stolen.status_code == 401
+    assert await production_service.holds_table(db, worker, table.code)
+    # The kiosk that read it first still finishes the step the person began.
+    freed = await scan(client, code, table, k1, release=True)
+    assert freed.json()["data"]["result"] == "released"
+
+
+async def test_after_occupied_a_displace_from_another_kiosk_is_refused(
+    client, db, make_worker, auth_cookie
+):
+    table = await make_workplace(db)
+    occupant = await make_worker("worker")
+    assert (await scan(client, await mint(client, auth_cookie(occupant)), table)).status_code == 200
+    code = await mint(client, auth_cookie(await make_worker("worker")))
+    assert (await scan(client, code, table, station())).json()["data"]["result"] == "occupied"
+
+    stolen = await scan(
+        client, code, table, station(), displace=True, expected_occupant_id=occupant.id
+    )
+
+    assert stolen.status_code == 401
+    assert await production_service.holds_table(db, occupant, table.code)
+
+
+async def test_without_a_kiosk_password_the_claim_is_by_table(
+    client, db, make_worker, auth_cookie, monkeypatch
+):
+    """A developer's stack (conftest's opt-in, no password): the gate needs no cookie."""
+    monkeypatch.delenv("TABLET_KIOSK_PASSWORD", raising=False)
+    no_cookie: dict = {}
+    worker = await make_worker("worker")
+    here, there = await make_workplace(db), await make_workplace(db)
+    headers = auth_cookie(worker)
+    assert (await scan(client, await mint(client, headers), here, no_cookie)).status_code == 200
+    code = await mint(client, headers)
+    assert (await scan(client, code, here, no_cookie)).json()["data"]["result"] == "held"
+
+    elsewhere = await scan(client, code, there, no_cookie)
+    freed = await scan(client, code, here, no_cookie, release=True)
+
+    assert elsewhere.status_code == 401
+    assert freed.status_code == 200, freed.text
+    assert freed.json()["data"]["result"] == "released"
+
+
+async def test_a_legacy_cookie_is_a_device_too(client, db, make_worker, auth_cookie):
+    """A cookie minted before `tid` holds its claim by its legacy id, not by the table."""
+    legacy = legacy_station()
+    worker, table = await make_worker("worker"), await make_workplace(db)
+    headers = auth_cookie(worker)
+    assert (await scan(client, await mint(client, headers), table)).status_code == 200
+    code = await mint(client, headers)
+    assert (await scan(client, code, table, legacy)).json()["data"]["result"] == "held"
+
+    stolen = await scan(client, code, table, station(), release=True)
+    freed = await scan(client, code, table, legacy, release=True)
+
+    assert stolen.status_code == 401
+    assert freed.json()["data"]["result"] == "released"
 
 
 async def test_an_expired_code_is_the_one_sentence(client, db, make_worker, auth_cookie):

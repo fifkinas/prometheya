@@ -978,15 +978,28 @@ answer and the QR it draws, never a log, a journal line, a Redis key or the row
   An archived person's unspent code is the same «Бейдж не діє» as a printed one.
   The journal names the channel: «Увійшов бейджем з телефону на столі «{label}»»,
   the printed wording unchanged.
-- **Claimed by the first table, spent by the seat («Т-9», plan P-70).** The first
-  read marks the value `<worker id>@<table code>` in one Lua script (`claim`, TTL
-  kept), so of two tables racing for one code one gets it, and from then on the
-  code is good at that table for every step of its 90 s and dead at any other. In
-  `/auth/station-badge` a new seat (`bound`, not the idempotent one answered `held`)
-  and a release spend it (`spend`); `occupied` and `held` keep it, so «Пересісти
-  сюди» and «КЯ-7»'s release send the same digits and are no refusal; a seat
-  `bind_worker` refused hands it back (`unclaim`), so the person scans the right
-  table with the same card.
+- **Claimed by the first kiosk, spent by the seat («Т-9», plan P-70; «Т-10», plan
+  P-74).** The first read marks the value `<worker id>@<holder>` in one Lua script
+  (`claim`, TTL kept), so of two kiosks racing for one code one gets it, and from
+  then on the code is good for that holder for every step of its 90 s and dead for
+  any other. The holder is `phone_badges.claim_holder`: `d:<device>` from the kiosk
+  cookie (`kiosk_device_id`: the server-minted `tid`, or the `legacy-<hash>` of a
+  cookie minted before `tid`), never the `workplace_code` the body names — that is
+  any unlocked kiosk's word, and a claim by table («Т-9» as first built) left a
+  photo of a `held` code alive on every kiosk on the LAN for the rest of its 90 s
+  (a station cookie for its owner, or `release` of their table). Only a stack
+  whose gate admits requests without a cookie (no kiosk password and the dev
+  opt-in) falls back to `t:<table code>`; on the plant that never applies. A code
+  claimed by another kiosk answers `0` from the script and `claim` logs
+  «a claimed code was shown on another kiosk (holder …)» — the holder only, never
+  the code or the person — and the route refuses before anything is seated, freed,
+  journalled or signed in. In `/auth/station-badge` a new seat (`bound`, not the
+  idempotent one answered `held`) and a release spend it (`spend`); `occupied` and
+  `held` keep it, so «Пересісти сюди» and «КЯ-7»'s release send the same digits
+  from the same kiosk and are no refusal; a seat `bind_worker` refused hands it
+  back (`unclaim`), so the person scans the right table — on any kiosk — with the
+  same card. A kiosk moved by «Пристрої» keeps its `tid`, so a claim survives the
+  move.
 
 ## The print agent — a credential held by a machine («М»)
 

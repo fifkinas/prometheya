@@ -200,20 +200,18 @@ class BadgeHolder(NamedTuple):
         return self.phone_code is not None
 
 
-async def authenticate_badge(
-    db: AsyncSession, scanned: str | None, workplace_code: str
-) -> BadgeHolder:
+async def authenticate_badge(db: AsyncSession, scanned: str | None, holder: str) -> BadgeHolder:
     """The person whose badge this is, or BADGE_REFUSED -- the same for every miss.
 
-    The phone's one-time code first, claimed for this table by the read
-    (`phone_badges.claim`: good here for the rest of its 90 s, dead at any
-    other table); then the printed badge. An archived person's unspent code is
-    refused as a printed one is.
+    The phone's one-time code first, claimed for `holder` by the read
+    (`phone_badges.claim_holder`: the kiosk that read it, «Т-10»; good there for
+    the rest of its 90 s, dead on any other kiosk); then the printed badge. An
+    archived person's unspent code is refused as a printed one is.
     """
     code = badge_code_from_scan(scanned)
     if code is None:
         raise HTTPException(status_code=401, detail=BADGE_REFUSED)
-    minted_for = await phone_badges.claim(code, workplace_code)
+    minted_for = await phone_badges.claim(code, holder)
     if minted_for is not None:
         statement = select(Worker).where(Worker.id == minted_for)
     else:

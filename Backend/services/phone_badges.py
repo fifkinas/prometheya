@@ -14,12 +14,21 @@ codes, so a code leaves no trace once it is read or expired («Т-7», D5).
 
 A seat is not one read («Т-9», plan P-70): «Пересісти сюди» after `occupied`
 and «КЯ-7»'s release after `held` send the same digits again. So the first read
-CLAIMS the code for its table -- the value becomes `<worker id>@<table code>`,
-the TTL untouched -- and from then on the code is good at that table only, for
-every step of its ninety seconds, and dead at any other. The route spends it on
+CLAIMS the code for its holder -- the value becomes `<worker id>@<holder>`, the
+TTL untouched -- and from then on the code is good for that holder only, for
+every step of its ninety seconds, and dead for any other. The route spends it on
 a new seat or a release (`spend`) and hands it back when the seat was refused
 (`unclaim`), so a person refused at the wrong bench scans the right one with
 the same card.
+
+The holder is the KIOSK, not the table («Т-10», plan P-74): `workplace_code` is
+the page's word, and any unlocked kiosk on the LAN can name any table, so a
+claim by table left a photo of the code alive on every kiosk for the rest of
+its ninety seconds. `claim_holder` answers `d:<device>` -- the kiosk cookie's
+`tid`, or the `legacy-<hash>` a cookie minted before `tid` gets, both the
+server's own -- and falls back to `t:<table code>` only where `station_gate`
+admits a request without a cookie (no kiosk password and the dev opt-in). The
+prefixes keep a device id and a table code from ever reading as one another.
 """
 
 from datetime import timedelta
@@ -32,6 +41,7 @@ from core.badges import badge_hash, new_badge_code
 from core.logger import logger
 from core.redis_client import redis_client
 from core.role_registry import management_roles
+from core.security import kiosk_device_id
 from core.timeutils import now_kyiv
 from database.models import Worker
 
@@ -86,11 +96,26 @@ async def mint(worker: Worker) -> PhoneBadge:
     return {"code": code, "expires_at": expires.isoformat()}
 
 
+def claim_holder(kiosk_token: str | None, workplace_code: str) -> str:
+    """Who claims a code read here («Т-10»): the kiosk's device, else the table the page names.
+
+    `kiosk_device_id` answers for every cookie the server minted (a real `tid`
+    or the legacy hash), so on the plant -- where `station_gate` admits nothing
+    without a valid cookie -- the holder is always the device. The table code
+    is the holder only on a stack whose gate is open without a cookie.
+    """
+    device = kiosk_device_id(kiosk_token)
+    if device is not None:
+        return f"d:{device}"
+    return f"t:{workplace_code}"
+
+
 # One step, so two scanners racing for one code cannot both claim it for two
-# tables. A bare id is a code nobody has read yet: it is marked with this table
-# and its id answered. Marked with this table: the id again (the second step of
-# a seat). Marked with another table, or no key: nil. KEEPTTL, so a claim never
-# stretches the ninety seconds the phone's ring shows.
+# holders. A bare id is a code nobody has read yet: it is marked with this
+# holder and its id answered. Marked with this holder: the id again (the second
+# step of a seat). No key: nil. Marked with another holder: 0, so the caller can
+# say a claimed code was shown elsewhere. KEEPTTL, so a claim never stretches
+# the ninety seconds the phone's ring shows.
 _CLAIM = """
 local raw = redis.call('GET', KEYS[1])
 if not raw then return nil end
@@ -102,10 +127,10 @@ end
 if string.sub(raw, at + 1) == ARGV[1] then
   return string.sub(raw, 1, at - 1)
 end
-return nil
+return 0
 """
 
-# Back to a bare id, only while this table still holds the claim; the TTL kept.
+# Back to a bare id, only while this holder still holds the claim; the TTL kept.
 _UNCLAIM = """
 local raw = redis.call('GET', KEYS[1])
 if not raw then return 0 end
@@ -118,17 +143,24 @@ return 0
 """
 
 
-async def claim(code: str, workplace_code: str) -> int | None:
-    """The worker id a live code was minted for, claiming it for this table; None otherwise.
+async def claim(code: str, holder: str) -> int | None:
+    """The worker id a live code was minted for, claiming it for this holder; None otherwise.
 
     None for a code nobody minted, an expired one, one spent, and one claimed
-    by another table. A Redis that does not answer is None too: the caller goes
-    on to the printed badge, which must keep working through a Redis outage.
+    by another holder -- that last one logged with the asking holder only, never
+    the code or the person. A Redis that does not answer is None too: the caller
+    goes on to the printed badge, which must keep working through a Redis outage.
     """
     try:
-        raw = await redis_client.eval(_CLAIM, 1, _key(code), workplace_code)
+        raw = await redis_client.eval(_CLAIM, 1, _key(code), holder)
     except (RedisError, OSError) as exc:
         logger.warning("[PHONE BADGE] Redis did not answer a read: %s", type(exc).__name__)
+        return None
+    if isinstance(raw, int):
+        # Lua's 0: the code is live and claimed by another kiosk.
+        logger.warning(
+            "[PHONE BADGE] a claimed code was shown on another kiosk (holder %s)", holder
+        )
         return None
     return int(raw) if raw else None
 
@@ -137,7 +169,7 @@ async def spend(code: str) -> None:
     """Kill the code for good: the seat it was read for has landed (a new seat or a release).
 
     A Redis that does not answer leaves it to its TTL, still claimed by the
-    table it was spent at, so no other table can use it meanwhile.
+    holder it was spent by, so no other kiosk can use it meanwhile.
     """
     try:
         await redis_client.delete(_key(code))
@@ -145,9 +177,9 @@ async def spend(code: str) -> None:
         logger.warning("[PHONE BADGE] Redis did not spend a code: %s", type(exc).__name__)
 
 
-async def unclaim(code: str, workplace_code: str) -> None:
-    """Hand a claimed code back: this table refused the seat, another one may take it."""
+async def unclaim(code: str, holder: str) -> None:
+    """Hand a claimed code back: the seat was refused here, any kiosk may take it now."""
     try:
-        await redis_client.eval(_UNCLAIM, 1, _key(code), workplace_code)
+        await redis_client.eval(_UNCLAIM, 1, _key(code), holder)
     except (RedisError, OSError) as exc:
         logger.warning("[PHONE BADGE] Redis did not return a code: %s", type(exc).__name__)

@@ -789,13 +789,21 @@ async def station_badge(
     holds this table is an ordinary badge scan. Another person's badge is the
     take-over it always was.
 
-    «Т-9» (06.11.2026): a phone's code is claimed by this table at the read
+    «Т-9» (06.11.2026): a phone's code is claimed at the read
     (`phone_badges.claim`). A new seat and a release spend it; `occupied` and
     `held` keep it, so «Пересісти сюди» and the release send the same digits
     again; a seat `bind_worker` refused hands it back, so the person can scan
     the right table with the same card.
+
+    «Т-10» (06.11.2026, plan P-74): the claim is held by the KIOSK that first
+    read the code (`phone_badges.claim_holder`: the cookie's device id), not by
+    the table the body names, which is any kiosk's word. A second step from
+    another kiosk is refused before anything is seated, freed, journalled or
+    signed in. Only a stack whose gate admits requests without a cookie falls
+    back to the table code.
     """
-    holder = await worker_badges.authenticate_badge(db, data.code, data.workplace_code)
+    claimer = phone_badges.claim_holder(request.cookies.get("kiosk_token"), data.workplace_code)
+    holder = await worker_badges.authenticate_badge(db, data.code, claimer)
     worker, phone_code = holder.worker, holder.phone_code
     released: dict[str, Any] | None = None
     try:
@@ -809,7 +817,7 @@ async def station_badge(
     except Exception:
         # Nothing was seated or freed: the code is the person's again.
         if phone_code is not None:
-            await phone_badges.unclaim(phone_code, data.workplace_code)
+            await phone_badges.unclaim(phone_code, claimer)
         raise
     if released is not None:
         if phone_code is not None:

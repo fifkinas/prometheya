@@ -540,13 +540,15 @@ a tablet without a keyboard needs.
 
 A phone can be the badge too («Т-7», `docs/auth.md`, «The badge on the phone»):
 the same twenty-five digits to the scanner and the same route. Since «Т-9»
-(06.11.2026, plan P-70) the first read claims the code for that table: there it is
-good for every step of its 90 seconds, at any other table it is dead. So the card
-still on screen answers both second steps exactly as a printed badge does —
-«Пересісти сюди» after `occupied`, and the second scan after `held` that frees the
-table — and neither is counted as a refusal. A new seat and a release spend the
-code; a seat the table refused (a bench for another post, the day plan) hands it
-back, and the same card takes the right table.
+(06.11.2026, plan P-70) the first read claims the code, and since «Т-10» (plan
+P-74) the claim is the kiosk's that read it (the kiosk cookie's device id), not
+the table the page names: on that kiosk it is good for every step of its 90
+seconds, on any other it is dead. So the card still on screen answers both second
+steps exactly as a printed badge does — «Пересісти сюди» after `occupied`, and the
+second scan after `held` that frees the table — and neither is counted as a
+refusal, while a photo of it shown on another kiosk is refused. A new seat and a
+release spend the code; a seat the table refused (a bench for another post, the
+day plan) hands it back, and the same card takes the right table on any kiosk.
 
 - **The scan.** A burst of exactly twenty-five digits is a badge
   (`classifyScan`, `features/stations/scans.ts`); the work screen drops it
