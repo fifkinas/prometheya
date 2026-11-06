@@ -105,7 +105,9 @@ describe('the quality signals on «Якість»', () => {
     it('gives a reader without the production right the rule and no form', async () => {
         renderPanel({ canEdit: false });
 
-        expect(await screen.findByText(/Змінює той, хто керує виробництвом\.$/)).toBeInTheDocument();
+        expect(
+            await screen.findByText(/Змінює той, хто керує виробництвом\.$/),
+        ).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Зберегти пороги сигналів' }),
         ).not.toBeInTheDocument();

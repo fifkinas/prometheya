@@ -200,8 +200,8 @@ function AlertList({ alerts }: { alerts: QualityAlerts['alerts'] }) {
                     </ul>
                     {alerts.rows.length < alerts.total && (
                         <p className="mt-3 text-sm text-ink-muted">
-                            Показано останні {alerts.rows.length} із {alerts.total}. Звузьте
-                            період, щоб побачити решту.
+                            Показано останні {alerts.rows.length} із {alerts.total}. Звузьте період,
+                            щоб побачити решту.
                         </p>
                     )}
                 </>
