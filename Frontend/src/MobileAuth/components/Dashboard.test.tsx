@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useSearchParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ vi.mock('@/api/authService', async (importOriginal) => {
             getMyTables: vi.fn(),
             getMyProduction: vi.fn(),
             getProfile: vi.fn(),
+            getMyPay: vi.fn(),
         },
     };
 });
@@ -106,6 +107,31 @@ const stats: WorkerStats = {
     },
 };
 
+/** The month on «Оплата»'s card («Р-27» pass 2): what the full page would say, in one line. */
+const PAY = {
+    worker: { id: 42, full_name: 'Тест Людина', specialization: 'welder', is_archived: false },
+    month: '2026-09-01',
+    days: [
+        {
+            date: '2026-09-02',
+            hours: 8,
+            spec_code: 'welder',
+            spec_label: 'Зварник',
+            amount: 1200,
+            paid: false,
+            rate: { amount: 150, label: 'Зварник', source: 'post' },
+        },
+    ],
+    absences: [],
+    unpaid: [],
+    totals: { today: 0, last3: 1200, week: 1200, month: 9840 },
+    debt: { days: 0, hours: 0, amount: 0, oldest: null },
+};
+
+beforeEach(() => {
+    vi.mocked(authApi.getMyPay).mockResolvedValue(PAY as never);
+});
+
 /** What is left in the address bar, so the hand-off can be shown to clean up after itself. */
 function QueryProbe() {
     const [params] = useSearchParams();
@@ -146,28 +172,44 @@ function renderCabinet(
     return { ...view, onDayChange, queryClient };
 }
 
-describe('Dashboard tabs', () => {
-    it('opens on the shift rather than on the label counters', () => {
+describe('Dashboard screens', () => {
+    it('opens on «Сьогодні» with the day, the table and the pay as cards', () => {
         renderCabinet();
 
-        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByText('8 год')).toBeInTheDocument();
-        expect(screen.getByText('Друк етикеток')).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'Сьогодні' })).toHaveAttribute(
+            'aria-selected',
+            'true',
+        );
+        for (const card of ['Сьогодні', 'Стіл', 'Оплата']) {
+            expect(screen.getByRole('region', { name: card })).toBeInTheDocument();
+        }
+        // The label counters went to «Друк», the shift to «Табель».
+        expect(screen.queryByText('Друк етикеток')).not.toBeInTheDocument();
     });
 
-    it('keeps the print button one tap away on its own tab', async () => {
+    it('draws four screens in the dock, in the approved order', () => {
+        renderCabinet();
+
+        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+            'Сьогодні',
+            'Друк',
+            'Табель',
+            'Профіль',
+        ]);
+    });
+
+    it('keeps the print button one tap away on its own screen', async () => {
         const user = userEvent.setup();
         const onPrintClick = vi.fn();
         renderCabinet({ onPrintClick });
 
-        // Not on «Огляд»: the point of the strip is that a month of days can
-        // never again push this below the fold.
         expect(screen.queryByText('Друк етикетки')).not.toBeInTheDocument();
 
         await user.click(screen.getByRole('tab', { name: 'Друк' }));
         await user.click(screen.getByText('Друк етикетки'));
 
         expect(onPrintClick).toHaveBeenCalled();
+        expect(screen.getByText('Друк етикеток')).toBeInTheDocument();
     });
 
     it('draws «Етикетки для стажерів» only for a session that was given it', async () => {
@@ -185,26 +227,40 @@ describe('Dashboard tabs', () => {
         expect(onClick).toHaveBeenCalled();
     });
 
-    it('shows the money tab and hands it the month', async () => {
+    it('sums the month on its card and opens the full page with the month', async () => {
         const user = userEvent.setup();
         renderCabinet();
 
-        await user.click(screen.getByRole('tab', { name: 'Оплата' }));
+        const card = screen.getByRole('region', { name: 'Оплата' });
+        expect(await within(card).findByText('9 840 ₴')).toBeInTheDocument();
+        expect(
+            within(card).getByText('1 зміна · 150 ₴/год · боргу перед вами немає'),
+        ).toBeInTheDocument();
 
+        await user.click(within(card).getByRole('button'));
+
+        expect(screen.getByRole('dialog', { name: 'Оплата' })).toBeInTheDocument();
         expect(screen.getByText(/pay-tab-stub/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Назад' }));
+        expect(screen.queryByText(/pay-tab-stub/)).not.toBeInTheDocument();
     });
 
-    it('keeps the account and the panel outside the tabs, reachable from all of them', async () => {
+    it('keeps the panel on the first screen and the account on «Профіль»', async () => {
         const user = userEvent.setup();
         const panelClick = vi.fn();
         renderCabinet({ panelAction: { label: 'Панель керування', onClick: panelClick } });
 
-        for (const tab of ['Огляд', 'Оплата', 'Друк']) {
-            await user.click(screen.getByRole('tab', { name: tab }));
-            expect(screen.getByText('Мій профіль')).toBeInTheDocument();
-            expect(screen.getByText('Вийти з акаунта')).toBeInTheDocument();
-            expect(screen.getByText('Панель керування')).toBeInTheDocument();
-        }
+        await user.click(screen.getByText('Панель керування'));
+        expect(panelClick).toHaveBeenCalled();
+        expect(screen.queryByText('Вийти з акаунта')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('tab', { name: 'Профіль' }));
+        expect(screen.getByText('Мій профіль')).toBeInTheDocument();
+        expect(screen.getByText('Вийти з акаунта')).toBeInTheDocument();
+        expect(screen.getByText('Табельний № 042')).toBeInTheDocument();
+
+        await user.click(screen.getByText('Мій профіль'));
+        expect(screen.getByText('profile-modal-stub')).toBeInTheDocument();
     });
 });
 
@@ -299,15 +355,19 @@ describe('Dashboard printing for somebody else', () => {
 });
 
 describe('Dashboard day picker', () => {
+    /** The picker lives on «Табель» since «Р-27» pass 2: «Сьогодні» is always today. */
+    async function openDays() {
+        await userEvent.setup().click(screen.getByRole('tab', { name: 'Табель' }));
+    }
+
     it('reports the picked day upwards, where the stats query is keyed by it', async () => {
         // The refetch is the query key's doing — the day is part of
-        // statsKeys.worker — so what this component owes is the report. A
-        // reload here would throw away the scanned session.
+        // statsKeys.worker — so what this component owes is the report.
         const { onDayChange } = renderCabinet();
+        await openDays();
 
-        // fireEvent rather than userEvent.type: the picker is controlled by
-        // the day above it, and a native date field in jsdom takes a whole
-        // value at once — which is also how a phone's date wheel hands one over.
+        // fireEvent rather than userEvent.type: a native date field in jsdom
+        // takes a whole value at once, as a phone's date wheel hands one over.
         fireEvent.change(screen.getByLabelText(/Дані за день/), {
             target: { value: '2026-08-12' },
         });
@@ -315,36 +375,34 @@ describe('Dashboard day picker', () => {
         await waitFor(() => expect(onDayChange).toHaveBeenCalledWith('2026-08-12'));
     });
 
-    it('offers no day that has not happened yet', () => {
-        // The server refuses one with «Цей день ще не настав», and a picker
-        // that offers a refusal is a picker inviting it.
+    it('offers no day that has not happened yet', async () => {
         renderCabinet();
+        await openDays();
 
         expect(screen.getByLabelText(/Дані за день/)).toHaveAttribute('max');
     });
 
-    it('stays above the tab strip, so switching tabs cannot lose the day', async () => {
+    it('keeps the day when the screens are switched', async () => {
         const user = userEvent.setup();
         renderCabinet({ day: '2026-08-12' });
 
-        for (const tab of ['Оплата', 'Друк', 'Огляд']) {
+        for (const tab of ['Друк', 'Сьогодні', 'Табель']) {
             await user.click(screen.getByRole('tab', { name: tab }));
-            expect(screen.getByLabelText(/Дані за день/)).toHaveValue('2026-08-12');
         }
+        expect(screen.getByLabelText(/Дані за день/)).toHaveValue('2026-08-12');
     });
 
-    it('names the day the counters are about instead of calling it today', () => {
+    it('names the day the counters are about instead of calling it today', async () => {
+        const user = userEvent.setup();
         renderCabinet({ day: '2026-08-12' });
 
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
         expect(screen.getByText('Етикеток за 12.08.2026')).toBeInTheDocument();
+        await user.click(screen.getByRole('tab', { name: 'Табель' }));
         expect(screen.getByText('Зміна 12.08.2026')).toBeInTheDocument();
     });
 
-    it('caps the picker at today in Kyiv, not at the day the handset believes', () => {
-        // A personal phone roams timezones and carries whatever clock its owner
-        // set; the server's day is the plant's, and it refuses a later one with
-        // «Цей день ще не настав». The cap has to be the plant's day or the
-        // picker offers the refusal.
+    it('caps the picker at today in Kyiv, not at the day the handset believes', async () => {
         const kyivToday = new Intl.DateTimeFormat('en-CA', {
             timeZone: 'Europe/Kyiv',
             year: 'numeric',
@@ -352,6 +410,7 @@ describe('Dashboard day picker', () => {
             day: '2-digit',
         }).format(new Date());
         renderCabinet();
+        await openDays();
 
         expect(screen.getByLabelText(/Дані за день/)).toHaveAttribute('max', kyivToday);
     });
@@ -467,6 +526,7 @@ describe('Dashboard when the counters could not be read', () => {
             statsError: new Error('Цей день ще не настав'),
             onRetryStats,
         });
+        await user.click(screen.getByRole('tab', { name: 'Табель' }));
 
         expect(screen.getByText('Цей день ще не настав')).toBeInTheDocument();
 
@@ -582,151 +642,137 @@ describe('Dashboard while a table is held', () => {
         );
     });
 
-    it('draws «Стіл» second and plain for a person at no table («П-10»)', async () => {
+    const tableCard = () => screen.getByRole('region', { name: 'Стіл' });
+
+    it('says «Ви зараз не за столом» on the card for a person at no table («П-10»)', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyTables).mockResolvedValue({
+            tables: [],
+            plan: null,
+            home_letter: null,
+        });
         renderCabinet();
-        await waitFor(() => expect(authApi.getMyTable).toHaveBeenCalled());
-        // At no table: the tab is where a table is taken now (owner, 19.09.2026).
-        expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-            'Огляд',
-            'Стіл',
-            'Оплата',
-            'Друк',
-            'Інструкції',
-        ]);
-        expect(screen.getByRole('tab', { name: 'Стіл' })).not.toHaveAttribute('data-emphasis');
+
+        expect(
+            await within(tableCard()).findByRole('heading', { name: 'Ви зараз не за столом' }),
+        ).toBeInTheDocument();
+        await user.click(within(tableCard()).getByRole('button', { name: 'Взяти стіл' }));
+        expect(screen.getByRole('dialog', { name: 'Взяти стіл' })).toBeInTheDocument();
     });
 
-    // «У-0b» (owner, 02.10.2026):
-    // «стол должен становиться такой большой кнопкой… с него можно зайти в свой профиль, в инструкции».
-    it('makes the held table the big button, first and named, with the rest beside it', async () => {
+    it('names the held table one step above the card and offers the two moves', async () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet();
 
-        const tab = await screen.findByRole('tab', { name: SEATED });
-        expect(tab).toHaveAttribute('data-emphasis', 'true');
-        expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
-            SEATED,
-            'Огляд',
-            'Оплата',
-            'Друк',
-            'Інструкції',
-        ]);
-        // One big button, not five.
+        expect(await within(tableCard()).findByText('Складання 1')).toBeInTheDocument();
+        expect(within(tableCard()).getByRole('button', { name: 'Пересісти' })).toBeInTheDocument();
         expect(
-            screen.getAllByRole('tab').filter((t) => t.hasAttribute('data-emphasis')),
-        ).toHaveLength(1);
+            within(tableCard()).getByRole('button', { name: 'Звільнити стіл' }),
+        ).toBeInTheDocument();
+        // Today's instructions, named by the article on the table.
+        expect(
+            within(tableCard()).getByRole('button', {
+                name: 'Інструкція PRO-6S3P-21700-EVE50E-01',
+            }),
+        ).toBeInTheDocument();
     });
 
-    it('opens on the table when the bind screen hands the person over, and lets the address go', async () => {
+    it('opens the table page when the bind screen hands the person over, and lets the address go', async () => {
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet({}, '/cabinet?from=table');
 
-        const tab = await screen.findByRole('tab', { name: SEATED });
-        await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'));
+        expect(await screen.findByRole('dialog', { name: SEATED })).toBeInTheDocument();
         // The parameter did its one job. Left in place, a reload or the back
-        // button a week later would open the table tab for somebody standing
-        // nowhere near a bench.
+        // button a week later would open the table for somebody nowhere near it.
         await waitFor(() => expect(screen.getByTestId('query')).toHaveTextContent(''));
     });
 
-    // «У-0» (owner, 02.10.2026): a person at a table opens on «Стіл» however
-    // they reached the cabinet — until then only the hand-off from the sticker did.
-    it('opens on the table for a seated person whose cabinet was not opened from a table', async () => {
+    it('opens on «Сьогодні» for a seated person, the table one tap away on its card', async () => {
+        const user = userEvent.setup();
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         renderCabinet();
 
-        await waitFor(() =>
-            expect(screen.getByRole('tab', { name: SEATED })).toHaveAttribute(
-                'aria-selected',
-                'true',
-            ),
-        );
-        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute(
+        await within(tableCard()).findByText('Складання 1');
+        expect(screen.getByRole('tab', { name: 'Сьогодні' })).toHaveAttribute(
             'aria-selected',
-            'false',
+            'true',
         );
-        expect(await screen.findByRole('button', { name: 'Звільнити стіл' })).toBeInTheDocument();
+        await user.click(within(tableCard()).getByText('Складання 1'));
+        expect(screen.getByRole('dialog', { name: SEATED })).toBeInTheDocument();
     });
 
-    it('opens on the shift for a person at no table', async () => {
-        renderCabinet();
-
-        await waitFor(() => expect(authApi.getMyTable).toHaveBeenCalled());
-        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute('aria-selected', 'false');
-    });
-
-    it('keeps the tab the person chose when the table is polled again', async () => {
+    it('keeps the screen the person chose when the table is polled again', async () => {
         const user = userEvent.setup();
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
         const { queryClient } = renderCabinet();
 
-        await screen.findByRole('button', { name: 'Звільнити стіл' });
-        await user.click(screen.getByRole('tab', { name: 'Оплата' }));
+        await within(tableCard()).findByText('Складання 1');
+        await user.click(screen.getByRole('tab', { name: 'Друк' }));
         await act(() => queryClient.invalidateQueries({ queryKey: authKeys.myTable() }));
 
-        expect(screen.getByRole('tab', { name: 'Оплата' })).toHaveAttribute(
-            'aria-selected',
-            'true',
-        );
-        expect(screen.getByRole('tab', { name: SEATED })).toHaveAttribute('aria-selected', 'false');
+        expect(screen.getByRole('tab', { name: 'Друк' })).toHaveAttribute('aria-selected', 'true');
     });
 
-    it('falls back to the shift when the table is let go from the tab itself', async () => {
+    it('lets the table go from the card, and the card offers a table again', async () => {
         const user = userEvent.setup();
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
-        renderCabinet({}, '/cabinet?from=table');
+        renderCabinet();
 
-        await screen.findByRole('tab', { name: SEATED });
+        await within(tableCard()).findByText('Складання 1');
         vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
-        await user.click(await screen.findByRole('button', { name: 'Звільнити стіл' }));
+        await user.click(within(tableCard()).getByRole('button', { name: 'Звільнити стіл' }));
 
-        // Back to the shift; «Стіл» stays in the strip for the next table.
-        await waitFor(() =>
-            expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute(
-                'aria-selected',
-                'true',
-            ),
-        );
-        expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute('aria-selected', 'false');
+        expect(productionApi.release).toHaveBeenCalled();
+        expect(
+            await within(tableCard()).findByRole('heading', { name: 'Ви зараз не за столом' }),
+        ).toBeInTheDocument();
     });
 
-    it.each([
-        ['handed over from the sticker', '/cabinet?from=table'],
-        ['who opened the cabinet on their own', '/cabinet'],
-    ])(
-        'keeps a person %s and displaced at the wall on «Стіл», now showing the doors',
-        async (_, route) => {
-            vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
-            vi.mocked(authApi.getMyTables).mockResolvedValue({
-                tables: [],
-                plan: null,
-                home_letter: null,
-            });
-            const { queryClient } = renderCabinet({}, route);
-
-            await screen.findByRole('button', { name: 'Звільнити стіл' });
-            // Somebody else took the table at its sticker; the poll brings it.
-            vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
-            await act(() => queryClient.invalidateQueries({ queryKey: authKeys.myTable() }));
-
-            expect(
-                await screen.findByRole('heading', { name: 'Ви зараз не за столом' }),
-            ).toBeInTheDocument();
-            expect(screen.getByRole('tab', { name: 'Стіл' })).toHaveAttribute(
-                'aria-selected',
-                'true',
-            );
-        },
-    );
-
-    it('never opens a websocket, at any tab', async () => {
+    it('opens the doors to another table from «Пересісти», naming the table being left', async () => {
         const user = userEvent.setup();
         vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
-        renderCabinet({}, '/cabinet?from=table');
+        vi.mocked(authApi.getMyTables).mockResolvedValue({
+            tables: [],
+            plan: null,
+            home_letter: null,
+        });
+        renderCabinet();
 
-        await screen.findByRole('tab', { name: SEATED });
-        for (const name of ['Огляд', SEATED]) {
+        await user.click(await within(tableCard()).findByRole('button', { name: 'Пересісти' }));
+
+        expect(screen.getByRole('dialog', { name: 'Пересісти' })).toBeInTheDocument();
+        expect(
+            await screen.findByRole('heading', { name: 'Пересісти зі столу Складання 1' }),
+        ).toBeInTheDocument();
+    });
+
+    it('shows the doors on the open table page when somebody takes the table at the wall', async () => {
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        vi.mocked(authApi.getMyTables).mockResolvedValue({
+            tables: [],
+            plan: null,
+            home_letter: null,
+        });
+        const { queryClient } = renderCabinet({}, '/cabinet?from=table');
+
+        const page = await screen.findByRole('dialog', { name: SEATED });
+        await within(page).findByRole('button', { name: 'Звільнити стіл' });
+        vi.mocked(authApi.getMyTable).mockResolvedValue(FREE);
+        await act(() => queryClient.invalidateQueries({ queryKey: authKeys.myTable() }));
+
+        const doors = await screen.findByRole('dialog', { name: 'Стіл' });
+        expect(
+            await within(doors).findByRole('heading', { name: 'Ви зараз не за столом' }),
+        ).toBeInTheDocument();
+    });
+
+    it('never opens a websocket, on any screen', async () => {
+        const user = userEvent.setup();
+        vi.mocked(authApi.getMyTable).mockResolvedValue(TABLE);
+        renderCabinet();
+
+        await within(tableCard()).findByText('Складання 1');
+        for (const name of ['Друк', 'Табель', 'Профіль', 'Сьогодні']) {
             await user.click(screen.getByRole('tab', { name }));
         }
 
