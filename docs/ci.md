@@ -2,7 +2,7 @@
 
 ## Branches (owner rule)
 
-Exactly two long-lived branches: `main` (production — `deploy.yml` fires on every push, no path filter; the owner decides when) and `dev` (all work happens here). Task sub-branches fork off `dev` and are deleted right after their merge. Dependabot version PRs are disabled (`.github/dependabot.yml`, `open-pull-requests-limit: 0`) to stop `dependabot/*` branch spam — do not re-enable. Full statement: CLAUDE.md «Git workflow».
+Exactly two long-lived branches: `main` (production — `deploy.yml` fires on every push, no path filter; pushed once a batch is ready, under the conditions in CLAUDE.md «Git workflow», 07.11.2026) and `dev` (all work happens here). Task sub-branches fork off `dev` and are deleted right after their merge. Dependabot version PRs are disabled (`.github/dependabot.yml`, `open-pull-requests-limit: 0`) to stop `dependabot/*` branch spam — do not re-enable. Full statement: CLAUDE.md «Git workflow».
 
 ## Type-checking
 

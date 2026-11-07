@@ -48,7 +48,7 @@ alembic upgrade head
 **Exactly two long-lived branches exist: `main` and `dev`. Never create others that outlive their task.**
 
 - All code is written on `dev`. A short-lived sub-branch off `dev` is allowed for one task, but it merges back into `dev` and is deleted (local AND remote) the moment it merges — a branch left behind after its merge is a bug.
-- `main` is the production deploy trigger (`deploy.yml` runs on every push to it, no path filter). Push `dev` → `main` only when the owner says to deploy — the owner decides deploy timing, always. Pushing `dev` to origin is never asked about (owner, 08.10.2026): push it whenever the work needs it; the only push question the owner answers is the one about `main`.
+- `main` is the production deploy trigger (`deploy.yml` runs on every push to it, no path filter). The session pushes `dev` → `main` on its own decision once a batch is ready (the owner's decision, 07.11.2026). Ready means three things. Dev CI is green on that exact sha. Every migration in the batch has been rehearsed on a copy of the live data (`docs/staging.md`). The Kyiv clock is outside 17:20–18:20 and 02:50–03:45. Report after the push, with the run number. A stop for the day from the owner holds every `main` push until he lifts it. Pushing `dev` to origin is never asked about either (owner, 08.10.2026).
 - Dependabot version-update PRs are disabled in `.github/dependabot.yml` (`open-pull-requests-limit: 0`) precisely to stop `dependabot/*` branch spam. Do not re-enable them. If a security PR appears, merge or close it and delete its branch immediately.
 
 ## The roadmap is always current — owner rule (06.10.2026), no exceptions
