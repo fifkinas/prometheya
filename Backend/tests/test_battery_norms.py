@@ -42,8 +42,8 @@ from database.models import (
     BatteryConfig,
     BatteryNorm,
     BatteryUnit,
-    PaidDay,
-    Payout,
+    PremiumPaidDay,
+    PremiumPayout,
     StageEvent,
 )
 from main import CONSTRAINT_MESSAGES
@@ -122,16 +122,28 @@ async def scans(db, card, person, packs: int, days_ago: int) -> None:
 
 
 async def pay(db, person, days_ago: int) -> None:
-    payout = Payout(worker_id=person.id, worker_name=person.full_name, total_amount=Decimal(100))
+    """A premium receipt settling one day: what freezes the balance since «ПР-1»."""
+    payout = PremiumPayout(
+        worker_id=person.id,
+        date_from=ago(days_ago),
+        date_to=ago(days_ago),
+        base_amount=Decimal(100),
+        coefficient=Decimal("1.30"),
+        amount=Decimal(130),
+        percent=Decimal("110.0"),
+        days_count=1,
+    )
     db.add(payout)
     await db.flush()
     db.add(
-        PaidDay(
+        PremiumPaidDay(
             payout_id=payout.id,
             worker_id=person.id,
-            work_date=ago(days_ago),
+            day=ago(days_ago),
+            percent=Decimal("110.0"),
             hours=Decimal(8),
-            amount=Decimal(100),
+            rate_amount=Decimal(150),
+            delta_amount=Decimal(100),
         )
     )
     await db.flush()

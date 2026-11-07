@@ -2546,10 +2546,12 @@ class BatteryRoleBonus(Base):
     solderer's. Until now that was a number in somebody's head at the end of
     the fortnight.
 
-    **Nothing computes with these rows yet.** They are stored, shown on the
-    card and journalled; the payroll that reads them is «З-7». The editor says so
-    in as many words, because a field that looks like it changes pay and does
-    not is worse than no field.
+    **Retired by «ПР-4» (07.11.2026).** These rows priced the piece bonus that
+    was computed and never paid; the premium for exceeding the norm
+    (`services/premium.py`, the day's percent over the day's pay) replaced it.
+    Nothing reads them now and the card no longer edits them. They stay, as
+    every business row does (the «Ш» rule): deleting them would erase what the
+    plant once considered paying.
 
     Kopecks, not hryvnia, and integer like every other money column here: the
     owner's own example was «20,50», and two decimal places of a currency in a
@@ -5135,17 +5137,19 @@ class KioskSettings(Base):
 
 
 class PayrollSettings(Base):
-    """The plant's payroll settings, in one row: the default rate and the piece bonus.
+    """The plant's payroll settings, in one row: the default rate and the premium.
 
     It held the two hourly rates from 29.08.2026 (batch «Д6», out of the
     browser's `localStorage`) until «Щ» (16.10.2026) made the rates a list,
-    `pay_rates`, with a post pointing at one. What stays here is the one fact
-    that is a singleton: which rate prices a day with no known post.
+    `pay_rates`, with a post pointing at one. What stays here is the facts that
+    are singletons: which rate prices a day with no known post, and the three
+    numbers of the premium for exceeding the norm («ПР-1», 07.11.2026).
 
     What was actually paid is not here. `salary_report_runs` records what each
-    workbook was priced with, and `paid_days` freezes the rate on every receipt
-    line — because the rate can change tomorrow and a receipt handed over
-    yesterday must keep saying what was handed over.
+    workbook was priced with, `paid_days` freezes the rate on every receipt
+    line and `premium_payouts` the coefficient on every premium — because the
+    rate can change tomorrow and a receipt handed over yesterday must keep
+    saying what was handed over.
     """
 
     __tablename__ = "payroll_settings"
@@ -5164,25 +5168,34 @@ class PayrollSettings(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
-    # The piece bonus paid from scans (batch «З», 11.09.2026, a3f7d1c5e982).
-    # Off until the owner turns it on: the scanned output runs beside the
-    # foreman's typed one first, and a bonus paid from a count nobody has
-    # reconciled yet is a payroll dispute with a date on it. The threshold is
-    # the percent of norm above which each further unit earns its
-    # `battery_role_bonuses` amount — below 100 the plant would pay for
-    # falling short, above 200 nobody would ever reach it.
-    piece_bonus_enabled: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=sa_text("false"), nullable=False
-    )
+    # «Премія від, % норми» (batch «З», a3f7d1c5e982; relabelled by «ПР-1»): a
+    # payout period earns a premium only when its percent is above this —
+    # below 100 the plant would pay for falling short, above 200 nobody would
+    # ever reach it. The name stays from the retired piece bonus, whose switch
+    # `piece_bonus_enabled` the «ПР-1» migration dropped.
     piece_bonus_threshold: Mapped[int] = mapped_column(
         SmallInteger, default=105, server_default=sa_text("105"), nullable=False
     )
+    # The owner's 1,3 (В-100): the premium is this times the period's Σ Δ.
+    # A setting, not a constant, and frozen on every receipt.
+    premium_coefficient: Mapped[Decimal] = mapped_column(
+        Numeric(4, 2), default=Decimal("1.30"), server_default=sa_text("1.30"), nullable=False
+    )
+    # The switch is a date: NULL is off (the migration leaves it NULL, so the
+    # deploy moves no money), and days before it earn nothing — a boolean
+    # would have paid a premium on days whose salary was settled under the
+    # old rule.
+    premium_from: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_payroll_settings_singleton"),
         CheckConstraint(
             "piece_bonus_threshold BETWEEN 100 AND 200",
             name="ck_payroll_settings_bonus_threshold",
+        ),
+        CheckConstraint(
+            "premium_coefficient BETWEEN 1.00 AND 3.00",
+            name="ck_payroll_settings_premium_coefficient",
         ),
     )
 
@@ -5869,6 +5882,142 @@ class NormBalanceReset(Base):
         ),
         # Everybody's latest reset is read per request: by person, then time.
         Index("ix_norm_balance_resets_worker_at", "worker_id", "at"),
+    )
+
+
+class PremiumPayout(Base):
+    """One premium for exceeding the norm, handed over («ПР-1», 07.11.2026, «В-100»).
+
+    The owner's formula: a day's premium is (the day's percent − 100) × the
+    day's pay × 1,3 — netted over a payout period («В-101», answer a): Σ Δ of the
+    period's days, paid × the coefficient when Σ Δ > 0 and the period's
+    money-weighted percent is above «Премія від». `services/premium.py` is the
+    one place that computes it; this row is what was handed over, with the
+    coefficient and the period's percent frozen, the amount quantized once.
+
+    The period is fixed, not chosen: it starts the day after the person's last
+    live receipt (or at «Премія діє з», or at a norm-balance reset), and the
+    accountant picks only its last day. A void is a status, never a delete:
+    the receipt stays listed with who voided it and why, its days are released
+    (`premium_paid_days.void`), and the next receipt may cover them again.
+
+    `worker_id` is RESTRICT: people are archive-only (the «Ш» rule), and a
+    premium without its person is a receipt nobody can read.
+    """
+
+    __tablename__ = "premium_payouts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_premium_payouts_worker", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    date_from: Mapped[date] = mapped_column(Date, nullable=False)
+    date_to: Mapped[date] = mapped_column(Date, nullable=False)
+    # Σ Δ over the period's days, quantized once (the exact sum is the one
+    # multiplied by the coefficient).
+    base_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    coefficient: Mapped[Decimal] = mapped_column(Numeric(4, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    # The period's money-weighted percent, rounded half-up to one decimal.
+    percent: Mapped[Decimal] = mapped_column(Numeric(6, 1), nullable=False)
+    days_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    paid_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_premium_payouts_paid_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    paid_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_premium_payouts_voided_by", ondelete="SET NULL"),
+        nullable=True,
+    )
+    void_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    days: Mapped[list["PremiumPaidDay"]] = relationship(
+        "PremiumPaidDay", back_populates="payout", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint("date_to >= date_from", name="ck_premium_payouts_dates"),
+        CheckConstraint("amount >= 0", name="ck_premium_payouts_amount"),
+        CheckConstraint("coefficient BETWEEN 1.00 AND 3.00", name="ck_premium_payouts_coefficient"),
+        CheckConstraint("days_count > 0", name="ck_premium_payouts_days"),
+        # A void carries its reason, three characters at least; a live receipt
+        # carries none.
+        CheckConstraint(
+            "(voided_at IS NULL AND void_reason IS NULL) OR "
+            "(voided_at IS NOT NULL AND void_reason IS NOT NULL "
+            "AND char_length(btrim(void_reason)) >= 3)",
+            name="ck_premium_payouts_void",
+        ),
+        # The person page reads a person's receipts newest first; the workbook
+        # reads the receipts paid in a period.
+        Index("ix_premium_payouts_worker_paid", "worker_id", "paid_at"),
+        Index("ix_premium_payouts_paid_at", "paid_at"),
+    )
+
+
+class PremiumPaidDay(Base):
+    """One day a premium receipt settled, with what it was priced at («ПР-1»).
+
+    The day's percent (NULL on a debit-only day, «КЯ-5b»), its hours and the
+    hourly rate in force that day, and its Δ in hryvnia — frozen, so a rate or
+    a correction afterwards moves nothing already handed over. `void` mirrors
+    the receipt's void in the same transaction: the partial unique index needs
+    it here, and the norm balance («КЯ-5») reads these lines alone to know
+    which days are paid.
+    """
+
+    __tablename__ = "premium_paid_days"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # CASCADE: a paid day without its receipt makes a day look settled with no
+    # receipt behind it.
+    payout_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("premium_payouts.id", name="fk_premium_paid_days_payout", ondelete="CASCADE"),
+        nullable=False,
+    )
+    worker_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("workers.id", name="fk_premium_paid_days_worker", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    percent: Mapped[Decimal | None] = mapped_column(Numeric(6, 1), nullable=True)
+    hours: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False)
+    rate_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    # The day's Δ as a person reads it, rounded per day; the receipt's
+    # `base_amount` is the exact sum rounded once, so the two may differ by a
+    # kopiyka a day.
+    delta_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    void: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=sa_text("false"), nullable=False
+    )
+
+    payout: Mapped["PremiumPayout"] = relationship("PremiumPayout", back_populates="days")
+
+    __table_args__ = (
+        CheckConstraint("hours >= 0", name="ck_premium_paid_days_hours"),
+        CheckConstraint("rate_amount > 0", name="ck_premium_paid_days_rate"),
+        # A day is paid by one live premium receipt. Two people pressing
+        # «Виплатити премію» at the same second is how it would otherwise be
+        # paid twice; the loser is told «Цей день уже оплачено премією».
+        Index(
+            "uq_premium_paid_days_worker_day_live",
+            "worker_id",
+            "day",
+            unique=True,
+            postgresql_where=sa_text("NOT void"),
+        ),
+        Index("ix_premium_paid_days_payout", "payout_id"),
     )
 
 

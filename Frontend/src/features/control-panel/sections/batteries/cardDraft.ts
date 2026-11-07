@@ -20,12 +20,10 @@ import type {
     BatteryConfig,
     BatteryConfigPayload,
     BatteryLabelLine,
-    BatteryRoleBonusInput,
     TitleFont,
 } from '@/api/director.api';
 import type { BatteryLabelKind } from '@/api/staff.api';
 import type { ArticleParts } from '@/features/control-panel/sections/batteries/article';
-import { kopecksFromInput } from '@/lib/money';
 
 /** What the plant weighs batteries in, and what an empty card starts on. */
 export const DEFAULT_UNIT = 'кг';
@@ -289,12 +287,6 @@ export interface ComponentRow {
     quantity: string;
 }
 
-/** One post's premium while it is being edited, in hryvnia as typed. */
-export interface BonusRow {
-    specialization_code: string;
-    amount: string;
-}
-
 /**
  * The rows the server will accept, and nothing else.
  *
@@ -311,15 +303,6 @@ export const toComponentInputs = (rows: ComponentRow[]): BatteryComponentInput[]
             material_id: row.material_id,
             quantity_per_unit: Number(row.quantity.replace(',', '.')),
         }));
-
-/** The same rule for the premiums: an empty amount is «no premium on this post». */
-export const toBonusInputs = (rows: BonusRow[]): BatteryRoleBonusInput[] =>
-    rows
-        .map((row) => ({
-            specialization_code: row.specialization_code,
-            bonus_kopecks: kopecksFromInput(row.amount) ?? 0,
-        }))
-        .filter((row) => row.bonus_kopecks > 0);
 
 /**
  * Whether two full-replacement lists say the same thing.
@@ -338,16 +321,5 @@ export const sameComponents = (a: BatteryComponentInput[], b: BatteryComponentIn
         (row, index) =>
             row.material_id === right[index]?.material_id &&
             row.quantity_per_unit === right[index]?.quantity_per_unit,
-    );
-};
-
-export const sameBonuses = (a: BatteryRoleBonusInput[], b: BatteryRoleBonusInput[]): boolean => {
-    if (a.length !== b.length) return false;
-    const left = [...a].sort((x, y) => x.specialization_code.localeCompare(y.specialization_code));
-    const right = [...b].sort((x, y) => x.specialization_code.localeCompare(y.specialization_code));
-    return left.every(
-        (row, index) =>
-            row.specialization_code === right[index]?.specialization_code &&
-            row.bonus_kopecks === right[index]?.bonus_kopecks,
     );
 };

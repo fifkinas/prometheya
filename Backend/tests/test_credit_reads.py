@@ -169,13 +169,12 @@ async def test_the_phone_names_the_minus_one_and_the_plus_one(db, owners_scenari
     assert (redo["kind"], redo["delta"], redo["task"]) == ("redo", 1, "welding")
 
 
-async def test_the_percent_and_the_premium_follow_the_net_count(
+async def test_the_percent_follows_the_net_count_and_prices_nothing(
     db, make_worker, make_card, make_unit, scan
 ):
-    """Three welds of a norm-1 card are 300 % and two premium units; one found faulty
-    the same day leaves 200 % and one premium unit."""
+    """Three welds of a norm-1 card are 300 %; one found faulty the same day leaves
+    200 %. The card's old piece bonus is read by nothing («ПР-4»): no money in the block."""
     settings = await payroll_settings(db)
-    settings.piece_bonus_enabled = False
     settings.piece_bonus_threshold = 105
     post = Specialization(
         code=f"post_{uuid.uuid4().hex[:8]}", label_uk="Посада для норми", display_order=900
@@ -196,12 +195,8 @@ async def test_the_percent_and_the_premium_follow_the_net_count(
     )
     [after] = (await norms_service.day_norms(db, DAY1, [welder.id]))[welder.id]["tasks"]
 
-    assert (before["percent"], before["over_norm_units"], before["bonus_kopecks"]) == (
-        300.0,
-        2,
-        1000,
-    )
-    assert (after["percent"], after["over_norm_units"], after["bonus_kopecks"]) == (200.0, 1, 500)
+    assert (before["percent"], after["percent"]) == (300.0, 200.0)
+    assert set(after) == {"task", "percent", "without_norm", "articles"}
 
 
 async def test_a_defect_at_vtk_changes_nobodys_count(db, make_worker, make_card, make_unit, scan):

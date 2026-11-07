@@ -9,14 +9,15 @@
  * never says one thing on the phone and another on the wall.
  *
  * Nothing here guesses. A card without a norm for the task says so; a day with
- * fewer than two intervals has no tempo and says that; the premium is a
- * display the payroll does not pay, and its sentence says that too.
+ * fewer than two intervals has no tempo and says that. No money: the piece
+ * bonus that used to be shown here and never paid is retired («ПР-4»), and the
+ * premium for exceeding the norm is a period's figure, said on the phone
+ * under «Норма за період» («ПР-3») and never on a wall.
  */
 
 import { spanText, tempoText } from './tempo';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 import type { NormClock } from '@/api/production.api';
-import { moneyFromKopecks } from '@/lib/money';
 
 const TASK_WORDS: Record<NormClock['task'], string> = {
     assembly: 'збирання',
@@ -45,8 +46,7 @@ export interface ClockLines {
 
 /**
  * The clock as sentences. `own` is the cabinet («за вашим темпом»); the wall
- * and the board speak of the person in the third person and never carry money
- * (the server leaves it off the wall, and `own: false` drops it here too).
+ * and the board speak of the person in the third person.
  */
 export function clockLines(clock: NormClock, own: boolean): ClockLines {
     const article = clock.battery_name;
@@ -72,16 +72,6 @@ export function clockLines(clock: NormClock, own: boolean): ClockLines {
         main = 'Норму виконано';
         if (clock.packs_to_premium !== null) {
             details.push(`до премії ще ${clock.packs_to_premium} шт`);
-        }
-    }
-    if ((clock.over_norm_units ?? 0) > 0) {
-        details.push(`понад норму: ${clock.over_norm_units} шт`);
-        if (own && clock.rate_missing) {
-            details.push(`ставку для ${article} не задано`);
-        } else if (own && (clock.bonus_kopecks ?? 0) > 0) {
-            details.push(
-                `премія ≈ ${moneyFromKopecks(clock.bonus_kopecks ?? 0)} — показ, не нарахування`,
-            );
         }
     }
     return { main, details };

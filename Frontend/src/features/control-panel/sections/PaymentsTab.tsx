@@ -9,6 +9,7 @@ import {
     Button,
     Card,
     CardHeader,
+    Collapsible,
     EmptyState,
     Input,
     Modal,
@@ -17,6 +18,7 @@ import {
     type SelectOption,
 } from '@/components/ui';
 import { shortenName } from '@/features/control-panel/sections/director.utils';
+import PremiumPanel from '@/features/control-panel/sections/payments/PremiumPanel';
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import SalaryRatesPanel from '@/features/control-panel/sections/widgets/SalaryRatesPanel';
 import SalaryRunsList from '@/features/control-panel/sections/widgets/SalaryRunsList';
@@ -256,6 +258,15 @@ export default function PaymentsTab({ canPay, canOverride }: PaymentsTabProps) {
                 the grid below. Answering one moves no money by itself — the
                 payment is still made in that grid. */}
             <WorkerRequestsPanel />
+
+            {/* «ПР-2»: the second pay line, behind the same right as the
+                workbook. Folded until opened, so its periods are computed
+                only for somebody who asks. */}
+            {canPay && (
+                <Collapsible title="Премії" storageKey="payments_premiums">
+                    <PremiumPanel />
+                </Collapsible>
+            )}
 
             <Card padding="none">
                 <div className="flex flex-col gap-3 border-b border-line px-4 py-3">

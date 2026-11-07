@@ -408,11 +408,12 @@ async def test_a_deleted_table_leaves_its_scans_behind(db, unit, workplace):
 # --------------------------------------------------------------------------
 
 
-async def test_the_piece_bonus_ships_off_at_105_percent(db):
+async def test_the_premium_ships_off_at_105_percent(db):
+    """«ПР-1»: no «Премія діє з», «Премія від» 105, the coefficient 1,30."""
     assert await one(
         db,
-        "SELECT NOT piece_bonus_enabled AND piece_bonus_threshold = 105 "
-        "FROM payroll_settings WHERE id = 1",
+        "SELECT premium_from IS NULL AND piece_bonus_threshold = 105 "
+        "AND premium_coefficient = 1.30 FROM payroll_settings WHERE id = 1",
     )
     for edge in (100, 200):
         await accepted(

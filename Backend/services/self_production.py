@@ -22,12 +22,10 @@ What is left out, and why:
 * `pass_no` and `source` on an event — the floor's bookkeeping. A person needs
   to know a pack came back for a second weld; the pass number is how the
   system counts it, not how they read it.
-* The task blocks' `bonus_kopecks`, `bonus_enabled`, `threshold` — money the
-  payroll does not yet pay (`payroll_settings.piece_bonus_enabled` is off,
-  and «З-7» ships the line last on purpose). The one exception is the
-  clock's premium line («У-5»; the owner of 02.10.2026 asked for the premium
-  beyond the norm): the phone draws it as a display, never an accrual, and on
-  the person's own phone only — the station's wall gets the clock without it.
+* The day's `threshold` — the clock already counts «до премії ще N шт» to it.
+  The piece bonus the task blocks once priced is retired («ПР-4»); the
+  premium the plant pays is the period's, read on the phone from
+  `services/premium.py` under «Норма за період», never on the station's wall.
 * Anybody else's name. `worker_day` carries the person's own name on every
   event because management reads it that way; here it is the caller's, and
   the caller knows it.
@@ -43,7 +41,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, Worker
-from services import credit_reads, norm_balance, norms_service, production_reads, production_service
+from services import (
+    credit_reads,
+    norm_balance,
+    norms_service,
+    premium,
+    production_reads,
+    production_service,
+)
 
 # What a scan says to the person who made it.
 EVENT_FIELDS = (
@@ -72,10 +77,10 @@ EVENT_FIELDS = (
 # carries it («КЯ-15»): the plant's breaks, the norms, the mark.
 FRAME_FIELDS = ("breaks_schedule", "family_norms", "norm_articles", "day_norm", "attendance")
 
-# What a norm says to them: the percent the people board draws, the articles
-# behind it, and never the premium the plant does not pay yet.
+# What a norm says to them: the percent the people board draws and the
+# articles behind it.
 ARTICLE_FIELDS = ("battery_name", "count", "norm", "percent")
-TASK_FIELDS = ("task", "percent", "without_norm", "over_norm_units")
+TASK_FIELDS = ("task", "percent", "without_norm")
 
 
 def _norm_view(norm_day: norms_service.NormDay, at_table: bool) -> dict[str, Any]:
@@ -188,6 +193,9 @@ async def own_production(
         # «КЯ-5»: the unpaid days of the last month, a short day made up on a
         # good one; None when no such day had a norm, and the phone says nothing.
         "norm_balance": await norm_balance.own_balance(db, worker.id, day),
+        # «ПР-3»: the premium's lines under the balance; money, so never on a
+        # session opened at a table, and None while «Премія діє з» is empty.
+        "premium": None if at_table else await premium.own_lines(db, worker),
     }
 
 

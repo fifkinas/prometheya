@@ -1000,7 +1000,8 @@ says so; the registry's `BUILTIN_LABEL_KINDS` carries the same entry.
 
 **`payroll_settings.piece_bonus_enabled` (false) and `piece_bonus_threshold` (105, within 100-200
 by `ck_payroll_settings_bonus_threshold`).** Off by default: a bonus paid from a count nobody has
-reconciled against the floor is a payroll dispute waiting for a date.
+reconciled against the floor is a payroll dispute waiting for a date. `piece_bonus_enabled` was
+dropped by `f6b3d8a2c917` («ПР-4», 07.11.2026), read by nothing; the threshold became «Премія від».
 
 **The downgrade is a rehearsal step, not a rollback plan.** It drops the five tables and the
 sequence, removes the two columns, the `unit_qr` row, and both rights from every bundle and from
@@ -3015,6 +3016,17 @@ Nothing to repair: both columns arrive with defaults that pass all three. `assig
 - **`quality_alerts`**: one row per signal sent — `at` timestamptz `now()`, `kind` String(8) (`ck_quality_alerts_kind`: person / article / streak), `worker_id`, `battery_id`, `workplace_id` each SET NULL (`fk_quality_alerts_worker`, `fk_quality_alerts_battery`, `fk_quality_alerts_workplace`), `window_days` SMALLINT NULL (the streak has none), `defects` NOT NULL (the refusals, for a streak), `total` NULL and `percent` NUMERIC(5,1) NULL (a share only), `threshold` NOT NULL, `text` String(1000) NOT NULL (the line as sent, unescaped — the record outlives the card it names), `recipients` (`ck_quality_alerts_recipients` ≥ 0; 0 is a signal nobody could be told, kept anyway).
 - **Indexes**: `ix_quality_alerts_at` for the period list and the digest's count; `ix_stage_events_workplace_scanned (workplace_id, scanned_at)` for the streak's «last accepted scan at this table».
 - Every name above has its sentence in `CONSTRAINT_MESSAGES`. The downgrade counts the signals it forgets. Proven on a broken base by stage [66/67] of `scripts/check_migration_repairs.py` (an idle value of 5 is clamped to 15 and counted; the downgrade raises 20 to 30).
+
+## The premium for exceeding the norm (`premium_payouts`, `premium_paid_days`, `f6b3d8a2c917`)
+
+«ПР-1» and «ПР-4», 07.11.2026 (P-85). One migration after `bb9d82922acd`. The rule and its surfaces: `docs/shifts-and-exports.md` «Премія за перевиконання норми».
+
+- **Two columns on `payroll_settings`.** `premium_coefficient` NUMERIC(4,2) NOT NULL DEFAULT 1.30, `ck_payroll_settings_premium_coefficient` 1.00..3.00 («Коефіцієнт премії — від 1,00 до 3,00»); `premium_from` DATE NULL — the switch: NULL is off, and **the migration leaves it NULL**, so the deploy moves no money. `piece_bonus_threshold` stays and is now «Премія від»; its CHECK `ck_payroll_settings_bonus_threshold` (100..200) is dropped and re-created under its own name after a clamp, and its sentence reads «Премія від» since this migration.
+- **`piece_bonus_enabled` is dropped** («ПР-4»): the retired piece bonus's switch, read by nothing. The upgrade prints whether it was on. The downgrade gives it back, `BOOLEAN NOT NULL DEFAULT false`. `battery_role_bonuses` is untouched — its rows stay, read by nothing.
+- **`premium_payouts`**: one premium handed over — `worker_id` RESTRICT (`fk_premium_payouts_worker`: a person with a receipt is archived, never deleted), `date_from`/`date_to` (`ck_premium_payouts_dates`, to ≥ from), `base_amount` NUMERIC(12,2) (Σ Δ rounded once), `coefficient` NUMERIC(4,2) (`ck_premium_payouts_coefficient`, frozen), `amount` NUMERIC(12,2) (`ck_premium_payouts_amount` ≥ 0), `percent` NUMERIC(6,1), `days_count` (`ck_premium_payouts_days` > 0), `paid_by_id`/`voided_by_id` SET NULL, `paid_at` timestamptz `now()`, `voided_at`, `void_reason` String(200), `note` String(500). The void is a status: `ck_premium_payouts_void` — no reason on a live receipt, and a reason of at least 3 characters after `btrim` on a voided one. Indexes `ix_premium_payouts_worker_paid (worker_id, paid_at)` (a person's receipts) and `ix_premium_payouts_paid_at` (the workbook's «by paid_at»).
+- **`premium_paid_days`**: a line per settled day — `payout_id` CASCADE, `worker_id` RESTRICT, `day`, `percent` NUMERIC(6,1) NULL (NULL on a debit-only day), `hours` NUMERIC(6,2) (`ck_premium_paid_days_hours` ≥ 0), `rate_amount` NUMERIC(10,2) (`ck_premium_paid_days_rate` > 0), `delta_amount` NUMERIC(12,2), `void` BOOLEAN NOT NULL DEFAULT false, mirrored from the receipt in the void's transaction.
+- **One live premium per day**: the partial unique index `uq_premium_paid_days_worker_day_live (worker_id, day) WHERE NOT void` («Цей день уже оплачено премією»). The payout inserts its lines `ON CONFLICT DO NOTHING` against it with `index_where=text("NOT void")` — word for word: Postgres picks a partial index by implication, and `void IS false` does not imply `NOT void` to it («there is no unique or exclusion constraint matching the ON CONFLICT specification»).
+- **Repair, then constrain.** A coefficient added by hand is adopted: NULL becomes 1,30 and a value outside the range is clamped, each counted; a `premium_from` somebody typed is cleared and counted; a threshold outside 100..200 is clamped and counted. Every name above has its sentence in `CONSTRAINT_MESSAGES`. The downgrade counts the receipts and lines it forgets. Proven on a broken base by stage [67/68] of `scripts/check_migration_repairs.py` (250 clamped to 200, 0,50 to 1,00, a typed date cleared, the old switch on and reported; every CHECK and the partial index bite; down counts one receipt and two days).
 
 ## Indexes and performance
 

@@ -551,14 +551,13 @@ export const MyProductionSchema = z.object({
         percent: z.number().nullable(),
         without_norm: z.number().int(),
         source: z.enum(['scans', 'foreman']),
-        /** «У-5»: «до норми», the day in segments, the premium shown and not paid. */
+        /** «У-5»: «до норми» and the day in segments; no money since «ПР-4». */
         clock: NormClockSchema.nullable().optional(),
         tasks: z.array(
             z.object({
                 task: z.string(),
                 percent: z.number().nullable(),
                 without_norm: z.number().int(),
-                over_norm_units: z.number().int(),
                 articles: z.array(
                     z.object({
                         battery_name: z.string(),
@@ -572,6 +571,15 @@ export const MyProductionSchema = z.object({
     }),
     /** «КЯ-5»: the unpaid days of the last month; null when none had a norm. */
     norm_balance: OwnNormBalanceSchema.nullable().optional(),
+    /**
+     * «ПР-3»: the premium's lines under the balance — the last receipt and the
+     * open period, the server's own sentences. Null while the premium is off
+     * and on a session opened at a table.
+     */
+    premium: z
+        .object({ lines: z.array(z.string()) })
+        .nullable()
+        .optional(),
 });
 export type MyProduction = z.infer<typeof MyProductionSchema>;
 

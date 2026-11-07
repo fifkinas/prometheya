@@ -29,13 +29,15 @@ from database.models import (
     MaterialTransaction,
     PaidDay,
     Payout,
+    PremiumPaidDay,
+    PremiumPayout,
     Printer,
     ProductionOrder,
     ProductionOrderItem,
     StageEvent,
     UnitCorrection,
 )
-from services import credit_reads, norms_service, production_reads, unit_labels
+from services import credit_reads, norms_service, premium, production_reads, unit_labels
 from services.production_service import CORRECTION_OFF_SECTION
 from services.warehouse_ledger import default_warehouse_id
 from services.ws_manager import manager
@@ -221,6 +223,53 @@ async def test_the_preview_answers_every_pack_and_writes_nothing(client, db, aut
     assert {await battery_of(db, x.id) for x in case["packs"]} == {case["wrong"].id}
     assert (await db.execute(select(UnitCorrection))).first() is None
     assert await journal_lines(db, "Змінено виріб") == []
+
+
+async def premium_paid(db, worker, day: date) -> date:
+    """A live premium receipt settling `day` («ПР-1»), paid that evening; its date."""
+    paid_at = start_of_day_kyiv(day) + timedelta(hours=19)
+    payout = PremiumPayout(
+        worker_id=worker.id,
+        date_from=day,
+        date_to=day,
+        base_amount=Decimal(100),
+        coefficient=Decimal("1.30"),
+        amount=Decimal(130),
+        percent=Decimal("110.0"),
+        days_count=1,
+        paid_at=paid_at,
+    )
+    db.add(payout)
+    await db.flush()
+    db.add(
+        PremiumPaidDay(
+            payout_id=payout.id,
+            worker_id=worker.id,
+            day=day,
+            hours=Decimal(8),
+            rate_amount=Decimal(150),
+            delta_amount=Decimal(100),
+        )
+    )
+    await db.flush()
+    return day
+
+
+async def test_a_premium_paid_day_refuses_the_change_of_its_pack(
+    client, db, auth_cookie, make_worker, case
+):
+    tester = await make_worker()
+    pack = await make_pack(
+        db, case["wrong"], [("welded", case["welder"]), ("tested_ok", tester)], "ready", 40
+    )
+    receipt = await premium_paid(db, tester, DAY)
+
+    resp = await change(client, auth_cookie(case["director"]), [pack.serial], case["right"].id)
+
+    # The only pack refused: nothing changed, and the reason is the premium's.
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"].endswith(premium.paid_day_refusal(DAY, receipt, tester.full_name))
+    assert await battery_of(db, pack.id) == case["wrong"].id
 
 
 async def test_each_refusal_refuses_its_own_pack_and_the_rest_are_changed(

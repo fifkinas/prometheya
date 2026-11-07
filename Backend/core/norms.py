@@ -1,21 +1,18 @@
-"""The percent norm: how much of a day's norm a person made, and which units were above it.
+"""The percent norm: how much of a day's norm a person made, and the clock to it.
 
 The owner's rule (K7, 03.09.2026): a person may touch several articles in one
 day, so the day is not measured in pieces but in norms. Each article's count is
 divided by that article's norm for the task, the shares are summed, and 100 %
-is one full norm. Up to the threshold (105 % by default) is still «норма»;
-every unit made past it earns the per-battery, per-post premium from
-`battery_role_bonuses`. Welding and soldering keep separate norms, so every
-figure here is one task's figure — a person who welded and soldered on the
-same day has two percentages, never a blend of both.
+is one full norm. Welding and soldering keep separate norms, so a task block's
+figure is one task's figure; the day's figure across tasks is
+`norms_service.day_percent`, the people board's bar and the premium's percent
+(«ПР-1», `services/premium.py`).
 
 **Mixed articles with a missing norm** (plan, 11.09.2026). An article without a
 norm for the task is excluded from the percentage rather than guessed at, and
 its units are reported beside it as «без норми: N шт.». If no article the
 person touched has a norm, there is no percentage at all — the screen says
 «норму не задано», never 0 %, because 0 % would say the person did nothing.
-Only units of articles with a norm can be over the norm, so only those can
-earn a premium.
 
 **A missing welding norm is None, never 1.** `battery_configs.norm_weld` is
 NULL until somebody enters a measured figure, and reading NULL as 1 would turn
@@ -29,32 +26,22 @@ soldering percentage over such a card is arithmetic on a placeholder. Telling
 a placeholder from a measurement is the card's job; this module takes the norm
 it is given.
 
-**The over-norm units are the chronological tail.** The day is walked in scan
-order and each unit adds `100 / norm` of its own article; a unit is over the
-norm when the running percentage *after* it is strictly above the threshold.
-So exactly 105 % is still the norm, the unit that crosses it is the first
-premium unit, and which article that unit happens to be decides its rate —
-not which article was «mostly» made that day.
-
 **Exact arithmetic.** Every share is a `Fraction`; only the displayed
 percentage is rounded, once, to one decimal, half away from zero. A float
-running sum would misplace the threshold: sixty-three units of an article with
+running sum would misplace a threshold: sixty-three units of an article with
 a norm of 60 are exactly 105 %, and the float sum of 63 × (100 / 60) is
-105.00000000000009 — a premium for a unit that was still the norm.
+105.00000000000009. `norm_share` hands the exact figure to the premium, which
+decides its gate on it, never on the displayed one.
 
-The tail is decided on the exact figure, not the displayed one, so a day
-whose exact total lies in (105, 105.05) reads «105.0» on screen and still has
-a unit over the norm (eight units at a norm of 9 and five at a norm of 31 are
-105.018 %). A screen must show the over-norm count it is given, never infer
-it from the rounded percentage.
-
-**Payroll stays hourly** (owner, 03.09.2026). The premium in kopecks is
-computed and shown in reconciliation; it is not paid until
-`payroll_settings.piece_bonus_enabled` is switched on, and the owner switches
-it only after the pilot's two books agree. The threshold itself is
-`payroll_settings.piece_bonus_threshold`, a number the owner picks from the
-pilot's data. Neither lives here: this module does no I/O and reads no
-settings, so the service passes both in.
+**The piece bonus is retired** («ПР-4», 07.11.2026). Until then every unit past
+the threshold was priced at its card's `battery_role_bonuses` amount by a
+chronological walk over the day — computed, shown on the phone as a display
+line, and never paid. The premium for exceeding the norm
+replaced it: the day's percent over the whole day's pay, netted across a
+payout period (`services/premium.py`). The walk and its pricing are gone; the
+rows stay on the cards (the «Ш» rule), read by nothing. The threshold itself
+(`payroll_settings.piece_bonus_threshold`, «Премія від») is still passed in for
+the clock's «до премії ще N шт».
 """
 
 from __future__ import annotations
@@ -110,16 +97,14 @@ def _round_one_decimal(value: Fraction) -> float:
     return float(Fraction(whole if tenths >= 0 else -whole, 10))
 
 
-def percent_of_norm(
+def norm_share(
     counts: Mapping[int, int], norms: Mapping[int, int | None]
-) -> tuple[float | None, int]:
-    """The day's percentage over the articles that have a norm, and the units of those that do not.
+) -> tuple[Fraction | None, int]:
+    """Σ(count / norm) over the articles that have a norm, exact, and the units of those that do not.
 
-    `counts` is units per battery id for one person, one task, one day; `norms`
-    is that task's norm per battery id (an id absent from `norms` has none).
-    Returns `(percent, without_norm)`: percent is Σ(count / norm) × 100 over the
-    articles with a norm, rounded to one decimal, or None when no article in
-    `counts` has one; `without_norm` is the units that were left out.
+    1 is one full norm. None when no article in `counts` has a norm. The one
+    sum both the displayed percentage and the premium read, so the two cannot
+    disagree about a day by anything but the rounding of the display.
     """
     total = Fraction(0)
     any_norm = False
@@ -131,74 +116,24 @@ def percent_of_norm(
             continue
         any_norm = True
         total += Fraction(count, norm)
-    if not any_norm:
+    return (total if any_norm else None), without_norm
+
+
+def percent_of_norm(
+    counts: Mapping[int, int], norms: Mapping[int, int | None]
+) -> tuple[float | None, int]:
+    """The day's percentage over the articles that have a norm, and the units of those that do not.
+
+    `counts` is units per battery id for one person, one task, one day; `norms`
+    is that task's norm per battery id (an id absent from `norms` has none).
+    Returns `(percent, without_norm)`: percent is Σ(count / norm) × 100 over the
+    articles with a norm, rounded to one decimal, or None when no article in
+    `counts` has one; `without_norm` is the units that were left out.
+    """
+    share, without_norm = norm_share(counts, norms)
+    if share is None:
         return None, without_norm
-    return _round_one_decimal(total * 100), without_norm
-
-
-@dataclass(frozen=True, slots=True)
-class UnitTick:
-    """One unit a person finished at one task, as the norm walk sees it.
-
-    `specialization_code` is the post snapshot taken at scan time (a promotion
-    must not reprice last month); `norm` is the card's norm for this task,
-    already resolved through `norm_for`.
-    """
-
-    battery_id: int
-    specialization_code: str | None
-    scanned_at: datetime
-    norm: int | None
-
-
-def over_norm_units(
-    units: Sequence[UnitTick], threshold: int, debits: Sequence[UnitTick] = ()
-) -> list[UnitTick]:
-    """The units made after the running percentage passed `threshold`, in scan order.
-
-    Units without a norm add nothing and are never over. Units scanned at the
-    same moment keep the order they were given in (the sort is stable), and
-    that order decides which article's unit, and so which rate, lands in the
-    tail — the caller hands them over in a deterministic order (scan time,
-    then event id).
-
-    `debits` are the day's defects charged to the person («КЯ-3»,
-    `core/credit.py`), each taken off its own article's share before the walk
-    starts: the premium tail is what stands above the threshold once the
-    faulty packs are out, so a day's premium follows its net count, and the
-    walk never pays a unit the same day took back.
-    """
-    limit = Fraction(threshold)
-    running = Fraction(0)
-    for debit in debits:
-        debit_norm = _usable(debit.norm)
-        if debit_norm is not None:
-            running -= Fraction(100, debit_norm)
-    over: list[UnitTick] = []
-    for unit in sorted(units, key=lambda tick: tick.scanned_at):
-        norm = _usable(unit.norm)
-        if norm is None:
-            continue
-        running += Fraction(100, norm)
-        if running > limit:
-            over.append(unit)
-    return over
-
-
-def bonus_kopecks(over: Sequence[UnitTick], rate_by: Mapping[tuple[int, str], int]) -> int:
-    """The premium for the over-norm units, in kopecks.
-
-    `rate_by` is `battery_role_bonuses` keyed by `(battery_id,
-    specialization_code)`. A unit whose post has no rate on that battery, or
-    that was scanned with no post on record, earns nothing: no row is «no
-    premium», which is what the table's own CHECK says a zero would mean.
-    """
-    total = 0
-    for unit in over:
-        if unit.specialization_code is None:
-            continue
-        total += rate_by.get((unit.battery_id, unit.specialization_code), 0)
-    return total
+    return _round_one_decimal(share * 100), without_norm
 
 
 # The soldering column's placeholder. `norm` shipped as 1 on every card the
@@ -295,9 +230,8 @@ def norm_clock(
     a clock with no tempo says so instead of guessing one.
 
     Between 100 % and the threshold `packs_to_premium` is the units until the
-    first one the premium walk counts (strictly above the threshold, as
-    `over_norm_units` decides it). Nothing here is money: the caller attaches
-    the premium the task block already priced.
+    task in hand stands strictly above the threshold («Премія від»). Nothing
+    here is money: the premium is the period's (`services/premium.py`).
 
     `debits` («КЯ-3») are the day's defects charged to the person; those of
     the task in hand come off `done`, so the clock counts down from the net

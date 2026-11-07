@@ -59,6 +59,7 @@ from services import (
     pay_sheet,
     payments,
     period_daybook,
+    premium,
     printer_service,
     production_service,
     quality_alerts,
@@ -2524,6 +2525,120 @@ async def void_payout(
     """
     data = await payments.void_payout(db, payout_id, current_user)
     return {"status": "success", **data}
+
+
+class PremiumSettingsRequest(BaseModel):
+    """The premium's three numbers («ПР-1»): the coefficient, «Премія від», «Премія діє з».
+
+    Decimal for the coefficient (it multiplies into money); the range and the
+    two decimals are checked in `premium.set_settings`, so a refusal reads as
+    the Ukrainian sentence the schema's CHECK would also give.
+    """
+
+    coefficient: Decimal = Field(allow_inf_nan=False)
+    threshold: int
+    premium_from: date | None = None
+
+
+class PremiumPayRequest(BaseModel):
+    """«Виплатити премію»: the period's end and the amount the page showed.
+
+    No price: the premium is recomputed on the server. `expected_amount`
+    refuses a figure that moved since the page was drawn.
+    """
+
+    date_to: date
+    expected_amount: Decimal | None = Field(default=None, allow_inf_nan=False)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class PremiumVoidRequest(BaseModel):
+    reason: str = Field(max_length=200)
+
+
+@router.get("/premiums")
+async def premiums_people(
+    end: date | None = Query(default=None, description="The periods' last day; yesterday if empty"),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """«Оплати → Премії»: everybody's open period, and the settings."""
+    return {"status": "success", "data": await premium.people(db, end)}
+
+
+@router.get("/premiums/settings")
+async def premiums_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    return {"status": "success", "data": await premium.get_settings(db)}
+
+
+@router.put("/premiums/settings")
+async def premiums_settings_save(
+    payload: PremiumSettingsRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Journaled «було → стало»; setting «Премія діє з» is what switches the premium on."""
+    data = await premium.set_settings(
+        db, payload.coefficient, payload.threshold, payload.premium_from, current_user
+    )
+    return {"status": "success", "data": data}
+
+
+@router.get("/premiums/worker/{worker_id}")
+async def premiums_worker(
+    worker_id: int,
+    end: date | None = Query(default=None, description="The period's last day; yesterday if empty"),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """One person's open period day by day, what it pays, and their receipts."""
+    data = await premium.person(db, worker_id, end)
+    data["worker"]["own_hours_locked"] = own_hours_locked(current_user, worker_id)
+    return {"status": "success", "data": data}
+
+
+@router.post("/premiums/worker/{worker_id}")
+async def premiums_pay(
+    worker_id: int,
+    payload: PremiumPayRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Pays the open period through `date_to`, as the preview computes it."""
+    data = await premium.pay(
+        db,
+        worker_id,
+        payload.date_to,
+        current_user,
+        expected_amount=payload.expected_amount,
+        note=payload.note,
+    )
+    return {"status": "success", "data": data}
+
+
+@router.post("/premiums/payout/{payout_id}/void")
+async def premiums_void(
+    payout_id: int,
+    payload: PremiumVoidRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    """Annuls the person's latest receipt with its reason; its days return to the period."""
+    data = await premium.void(db, payout_id, payload.reason, current_user)
+    return {"status": "success", "data": data}
+
+
+@router.get("/premiums/receipts")
+async def premiums_receipts(
+    start_date: date = Query(description="First day, by the day the premium was paid"),
+    end_date: date = Query(description="Last day, at most 92 days after the first"),
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.EXPORT_SALARY)),
+):
+    return {"status": "success", "data": await premium.receipts(db, start_date, end_date)}
 
 
 class WorkerRequestVerdict(BaseModel):

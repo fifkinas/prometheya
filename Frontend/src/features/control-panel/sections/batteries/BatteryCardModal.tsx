@@ -7,7 +7,6 @@ import {
     type BatteryCell,
     type BatteryComponentInput,
     type BatteryConfig,
-    type BatteryRoleBonusInput,
     type NormCorrection,
     type NormTask,
 } from '@/api/director.api';
@@ -28,7 +27,6 @@ import LabelLinesEditor from '@/features/control-panel/sections/widgets/LabelLin
 import ArticleBuilder, {
     ArticlePartsBadges,
 } from '@/features/control-panel/sections/batteries/ArticleBuilder';
-import BonusesEditor from '@/features/control-panel/sections/batteries/BonusesEditor';
 import { NormHistory, NormSince } from '@/features/control-panel/sections/batteries/NormDates';
 import ColorField from '@/features/control-panel/sections/batteries/ColorField';
 import ComponentsEditor from '@/features/control-panel/sections/batteries/ComponentsEditor';
@@ -46,7 +44,6 @@ import {
     emptyArticleDraft,
     type ArticleDraft,
 } from '@/features/control-panel/sections/batteries/articleDraft';
-import { inputFromKopecks } from '@/lib/money';
 import {
     buildPayload,
     draftFromCard,
@@ -54,30 +51,25 @@ import {
     parseCount,
     parseLengthCm,
     parseWeight,
-    sameBonuses,
     sameComponents,
-    toBonusInputs,
     toComponentInputs,
-    type BonusRow,
     type CardDraft,
     type ComponentRow,
 } from '@/features/control-panel/sections/batteries/cardDraft';
 import { BATTERY_LABEL_SIZES, labelKindOf } from '@/features/staff/batteryLabelSizes';
 import { formatFullDate } from '@/lib/date';
-import { plural } from '@/lib/plural';
 
 /** The sentinel the unit list carries for «I need one that is not here». */
 const ADD_UNIT = '__add__';
 
 /**
- * Where the two writable folds remember whether they are open.
+ * Where the writable fold remembers whether it is open.
  *
  * Named here rather than inline because a refused sub-resource PUT has to
  * reopen the section it was refused for — see `expandSection` below.
  */
 const SECTION_STORAGE = {
     components: 'battery_card_components',
-    bonuses: 'battery_card_bonuses',
 } as const;
 
 type SectionKey = keyof typeof SECTION_STORAGE;
@@ -97,7 +89,6 @@ export interface BatteryCardPrefill {
     identity: ArticleDraft;
     card: CardDraft;
     components: ComponentRow[];
-    bonuses: BonusRow[];
     /** The card this one is a variant of, so the new one can say where it came from. */
     copiedFrom: string;
 }
@@ -215,7 +206,6 @@ export default function BatteryCardModal({
     const [componentDraft, setComponentDraft] = useState<ComponentRow[] | null>(
         () => prefill?.components ?? null,
     );
-    const [bonusDraft, setBonusDraft] = useState<BonusRow[] | null>(() => prefill?.bonuses ?? null);
 
     // What the server last accepted for the two sub-resources, so a second
     // attempt after one of them was refused does not rewrite the one that went
@@ -223,7 +213,6 @@ export default function BatteryCardModal({
     const [writtenComponents, setWrittenComponents] = useState<BatteryComponentInput[] | null>(
         null,
     );
-    const [writtenBonuses, setWrittenBonuses] = useState<BatteryRoleBonusInput[] | null>(null);
 
     // The id of a card created inside this modal. Without it a components PUT
     // refused straight after a successful POST would leave «Зберегти» creating
@@ -314,13 +303,6 @@ export default function BatteryCardModal({
             quantity_per_unit: row.quantity_per_unit,
         })) ??
         [];
-    const serverBonuses: BatteryRoleBonusInput[] =
-        writtenBonuses ??
-        details?.bonuses.map((row) => ({
-            specialization_code: row.specialization_code,
-            bonus_kopecks: row.bonus_kopecks,
-        })) ??
-        [];
 
     const componentRows: ComponentRow[] =
         componentDraft ??
@@ -328,18 +310,10 @@ export default function BatteryCardModal({
             material_id: row.material_id,
             quantity: String(row.quantity_per_unit).replace('.', ','),
         }));
-    const bonusRows: BonusRow[] =
-        bonusDraft ??
-        (details?.bonuses ?? []).map((row) => ({
-            specialization_code: row.specialization_code,
-            amount: inputFromKopecks(row.bonus_kopecks),
-        }));
 
     const componentInputs = toComponentInputs(componentRows);
-    const bonusInputs = toBonusInputs(bonusRows);
     const componentsChanged =
         componentDraft !== null && !sameComponents(componentInputs, serverComponents);
-    const bonusesChanged = bonusDraft !== null && !sameBonuses(bonusInputs, serverBonuses);
 
     const editing = card !== null || savedId !== null;
     // The name rule («Ж-1e»): one line, at most 48. Not a label count — how
@@ -414,19 +388,6 @@ export default function BatteryCardModal({
                         section: 'components',
                         message:
                             error instanceof Error ? error.message : 'Комплектуючі не збережено',
-                    };
-                }
-            }
-
-            if (bonusesChanged) {
-                try {
-                    await directorApi.replaceBatteryBonuses(id, bonusInputs);
-                    setWrittenBonuses(bonusInputs);
-                } catch (error) {
-                    return {
-                        ok: false,
-                        section: 'bonuses',
-                        message: error instanceof Error ? error.message : 'Надбавки не збережено',
                     };
                 }
             }
@@ -528,7 +489,6 @@ export default function BatteryCardModal({
             },
             card: { ...draft, label_lines: draft.label_lines.map((line) => ({ ...line })) },
             components: componentRows.map((row) => ({ ...row })),
-            bonuses: bonusRows.map((row) => ({ ...row })),
             copiedFrom: article.name,
         });
     };
@@ -980,22 +940,9 @@ export default function BatteryCardModal({
                             />
                         </Collapsible>
 
-                        <Collapsible
-                            key={`bonuses-${foldNonce}`}
-                            storageKey={SECTION_STORAGE.bonuses}
-                            title="Надбавки за понаднорму"
-                            badge={
-                                <span className="text-sm text-ink-muted">
-                                    ·{' '}
-                                    {bonusInputs.length
-                                        ? `${bonusInputs.length} ${plural(bonusInputs.length, 'посада', 'посади', 'посад')}`
-                                        : 'не вказано'}
-                                </span>
-                            }
-                        >
-                            <BonusesEditor rows={bonusRows} onChange={setBonusDraft} />
-                        </Collapsible>
-
+                        {/* «Надбавки за понаднорму» is gone since «ПР-4»: the piece
+                            bonus was priced and never paid. The premium for
+                            exceeding the norm is paid on «Оплати → Премії». */}
                         <Collapsible
                             key={`description-${foldNonce}`}
                             storageKey="battery_card_description"

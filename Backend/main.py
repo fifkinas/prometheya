@@ -424,7 +424,12 @@ CONSTRAINT_MESSAGES = {
     "fk_pay_rate_amounts_rate_id": "Ставку не знайдено — оновіть сторінку",
     "fk_payroll_settings_default_pay_rate_id": "Типова ставка має бути зі списку ставок",
     "fk_specializations_pay_rate_id": "Посада має стояти на ставці зі списку",
-    "ck_payroll_settings_bonus_threshold": "Поріг преміювання — від 100 до 200 відсотків норми",
+    # «ПР-1»: the three numbers of the premium, each typed into a field on
+    # «Оплати → Премії → Налаштування», so each sentence gives its bounds.
+    "ck_payroll_settings_bonus_threshold": (
+        "«Премія від» — від 100 до 200 % норми. Введіть ціле число відсотків"
+    ),
+    "ck_payroll_settings_premium_coefficient": "Коефіцієнт премії — від 1,00 до 3,00",
     "ck_export_settings_singleton": "Розклад вивантаження зберігається одним записом",
     # «К-N1»: the pause is a closed range, an end needs a start.
     "ck_export_settings_skip_range": "Кінець паузи не може бути раніше за її початок",
@@ -565,6 +570,26 @@ CONSTRAINT_MESSAGES = {
     ),
     "fk_norm_balance_resets_worker": "Такої людини немає — оновіть сторінку",
     "fk_norm_balance_resets_by": "Такої людини немає — оновіть сторінку",
+    # «ПР-1»: the premium's receipts. The service names the days and the
+    # bounds first; these sentences are for the race it cannot see and for a
+    # write that bypassed it.
+    "uq_premium_paid_days_worker_day_live": "Цей день уже оплачено премією",
+    "ck_premium_paid_days_hours": "Годин у дні премії не може бути менше нуля",
+    "ck_premium_paid_days_rate": "Ставка дня премії має бути більшою за нуль",
+    "fk_premium_paid_days_payout": "Квитанцію премії не знайдено — оновіть сторінку",
+    "fk_premium_paid_days_worker": (
+        "Ця людина має оплачені дні премії — картку не видаляють, її архівують"
+    ),
+    "ck_premium_payouts_dates": "Кінець періоду премії не може бути раніше за його початок",
+    "ck_premium_payouts_amount": "Сума премії не може бути відʼємною",
+    "ck_premium_payouts_coefficient": "Коефіцієнт премії — від 1,00 до 3,00",
+    "ck_premium_payouts_days": "Премію не виплачують за період без днів з нормою",
+    "ck_premium_payouts_void": "Анулювання премії потребує причини — щонайменше 3 символи",
+    "fk_premium_payouts_worker": (
+        "Ця людина має квитанції премії — картку не видаляють, її архівують"
+    ),
+    "fk_premium_payouts_paid_by": "Такої людини немає — оновіть сторінку",
+    "fk_premium_payouts_voided_by": "Такої людини немає — оновіть сторінку",
     # «КЯ-18»: a battery's norms as dated rows.
     "ck_battery_norms_task": "Невідомий етап для норми батареї — оновіть сторінку",
     "ck_battery_norms_norm": "Норма має бути більшою за нуль",

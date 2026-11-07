@@ -160,8 +160,6 @@ const NORM_TASK = {
     percent: 50,
     without_norm: 0,
     articles: [NORM_ARTICLE],
-    over_norm_units: 0,
-    bonus_kopecks: 0,
 };
 
 const NORM_DAY = {
@@ -169,7 +167,6 @@ const NORM_DAY = {
     worker_id: 17,
     source: 'scans',
     tasks: [NORM_TASK],
-    bonus_enabled: false,
     threshold: 100,
 };
 

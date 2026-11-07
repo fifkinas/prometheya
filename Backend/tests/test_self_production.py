@@ -387,9 +387,8 @@ async def test_a_persons_scans_are_their_own_and_carry_no_bookkeeping(
 async def test_the_premium_the_plant_does_not_pay_is_not_on_the_phone(
     client, db, make_worker, auth_cookie
 ):
-    """`piece_bonus_enabled` is off and «З-7» ships the payroll line last; a
-    figure on a phone is read as a promise. The one premium figure on the phone
-    is the clock's display line («У-5»), and with no scan there is no clock."""
+    """A figure on a phone is read as a promise: the day's block carries no
+    money («ПР-4»), and with no scan there is no clock either."""
     worker = await make_worker("worker", specialization="welder")
 
     resp = await client.get(PRODUCTION, headers=auth_cookie(worker))

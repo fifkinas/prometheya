@@ -26,8 +26,8 @@ from database.models import (
     BatteryConfig,
     BatteryUnit,
     NormBalanceReset,
-    PaidDay,
-    Payout,
+    PremiumPaidDay,
+    PremiumPayout,
     Role,
     RolePermission,
     StageEvent,
@@ -84,24 +84,33 @@ async def scans(db, card, person, stage: str, packs: int, days_ago: int = 0):
 
 
 async def pay(db, person, days_ago: int, voided: bool = False) -> None:
+    """A premium receipt settling one day: what freezes the balance since «ПР-1»."""
     day = today_kyiv() - timedelta(days=days_ago)
     stamp = start_of_day_kyiv(today_kyiv()) if voided else None
-    payout = Payout(
+    payout = PremiumPayout(
         worker_id=person.id,
-        worker_name=person.full_name,
-        total_amount=Decimal("100"),
+        date_from=day,
+        date_to=day,
+        base_amount=Decimal("120"),
+        coefficient=Decimal("1.30"),
+        amount=Decimal("156"),
+        percent=Decimal("110.0"),
+        days_count=1,
         voided_at=stamp,
+        void_reason="перевірка" if voided else None,
     )
     db.add(payout)
     await db.flush()
     db.add(
-        PaidDay(
+        PremiumPaidDay(
             payout_id=payout.id,
             worker_id=person.id,
-            work_date=day,
+            day=day,
+            percent=Decimal("110.0"),
             hours=Decimal("8"),
-            amount=Decimal("100"),
-            voided_at=stamp,
+            rate_amount=Decimal("150"),
+            delta_amount=Decimal("120"),
+            void=voided,
         )
     )
     await db.flush()

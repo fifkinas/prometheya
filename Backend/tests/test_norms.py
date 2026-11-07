@@ -8,35 +8,20 @@ service's concern, and those cases need a database.
 """
 
 from datetime import UTC, datetime, timedelta
+from fractions import Fraction
 
 import pytest
 
 from core.norms import (
     ClockScan,
-    UnitTick,
-    bonus_kopecks,
     clock_norm,
     norm_clock,
     norm_for,
-    over_norm_units,
+    norm_share,
     percent_of_norm,
 )
 
 MORNING = datetime(2026, 9, 11, 5, 0, tzinfo=UTC)
-
-
-def tick(
-    battery_id: int,
-    minute: int,
-    norm: int | None,
-    spec: str | None = "welder",
-) -> UnitTick:
-    return UnitTick(
-        battery_id=battery_id,
-        specialization_code=spec,
-        scanned_at=MORNING + timedelta(minutes=minute),
-        norm=norm,
-    )
 
 
 # --- which norm, and when there is none -----------------------------------
@@ -58,7 +43,7 @@ def test_a_norm_at_or_below_zero_counts_as_missing():
     assert norm_for("welding", norm=30, norm_weld=-3) is None
 
     assert percent_of_norm({1: 4, 2: 10}, {1: 0, 2: 20}) == (50.0, 4)
-    assert over_norm_units([tick(1, m, norm=0) for m in range(50)], threshold=105) == []
+    assert norm_share({1: 50}, {1: 0}) == (None, 50)
 
 
 def test_an_unknown_task_is_refused():
@@ -111,74 +96,30 @@ def test_a_half_rounds_away_from_zero():
     assert percent_of_norm({1: 1}, {1: 16}) == (6.3, 0)
 
 
-# --- the chronological tail -----------------------------------------------
+# --- the exact share the premium reads («ПР-1») -----------------------------
 
 
-def test_exactly_the_threshold_is_not_over_and_the_unit_that_crosses_it_is():
-    # A norm of 20 makes each unit 5 %: the 21st unit lands on 105 % exactly,
-    # which is still the norm; the 22nd is the first unit above it.
-    units = [tick(1, m, norm=20) for m in range(22)]
-    assert over_norm_units(units, threshold=105) == [units[21]]
-
-
-def test_the_threshold_survives_a_share_that_floats_cannot_hold():
+def test_exactly_the_threshold_is_exact():
     # 63 units at a norm of 60 are exactly 105 %. Summed in floats they come
-    # to 105.00000000000009, which would pay the 63rd unit.
-    units = [tick(1, m, norm=60) for m in range(64)]
-    assert over_norm_units(units, threshold=105) == [units[63]]
+    # to 105.00000000000009, which would put the day above a gate of 105.
+    assert norm_share({1: 63}, {1: 60}) == (Fraction(105, 100), 0)
 
 
-def test_the_tail_is_chronological_not_by_article():
-    # Article 1 at 10 % a unit, article 2 at 5 %. By the clock: six of article
-    # 1 (60 %), eight of article 2 (100 %), then one of each. The two units
-    # after 100 % are the tail, whichever article they are.
-    first = [tick(1, m, norm=10) for m in range(6)]
-    second = [tick(2, 10 + m, norm=20) for m in range(8)]
-    late_first = tick(1, 30, norm=10)
-    late_second = tick(2, 31, norm=20)
-
-    # Handed over grouped by article, as a query ordered by battery would.
-    by_article = [*first, late_first, *second, late_second]
-    assert over_norm_units(by_article, threshold=100) == [late_first, late_second]
-
-
-def test_the_tail_is_decided_on_the_exact_figure_not_the_displayed_one():
+def test_the_exact_share_is_above_where_the_display_reads_the_gate():
     # Eight units at a norm of 9 and five at a norm of 31 are 105.018 %: the
-    # screen reads 105.0, yet the last unit took the day past 105 %.
-    units = [tick(1, m, norm=9) for m in range(8)] + [tick(2, 10 + m, norm=31) for m in range(5)]
+    # screen reads 105.0, and the premium's gate sees the figure above it.
     assert percent_of_norm({1: 8, 2: 5}, {1: 9, 2: 31}) == (105.0, 0)
-    assert over_norm_units(units, threshold=105) == [units[-1]]
+    share, _ = norm_share({1: 8, 2: 5}, {1: 9, 2: 31})
+    assert share is not None and share > Fraction(105, 100)
 
 
-def test_units_scanned_at_the_same_moment_keep_their_order():
-    units = [tick(1, 0, norm=1, spec="welder"), tick(2, 0, norm=1, spec="senior_welder")]
-    assert over_norm_units(units, threshold=100) == [units[1]]
-    assert over_norm_units(list(reversed(units)), threshold=100) == [units[0]]
+def test_units_without_a_norm_add_nothing_to_the_share():
+    assert norm_share({1: 11, 2: 100}, {1: 10, 2: None}) == (Fraction(11, 10), 100)
 
 
-def test_units_without_a_norm_are_never_over():
-    # Article 2 has no norm: far past the threshold by count, yet it adds
-    # nothing and none of its units is in the tail.
-    unpriced = [tick(2, m, norm=None) for m in range(100)]
-    priced = [tick(1, 200 + m, norm=10) for m in range(11)]
-    assert over_norm_units([*unpriced, *priced], threshold=100) == [priced[10]]
-
-
-# --- the premium ----------------------------------------------------------
-
-
-def test_a_missing_rate_pays_nothing():
-    over = [
-        tick(1, 0, norm=10, spec="welder"),
-        tick(2, 1, norm=10, spec="welder"),  # no rate for this battery
-        tick(1, 2, norm=10, spec=None),  # scanned with no post on record
-        tick(1, 3, norm=10, spec="welder"),
-    ]
-    assert bonus_kopecks(over, {(1, "welder"): 1500, (2, "solderer"): 900}) == 3000
-
-
-def test_nothing_over_the_norm_pays_nothing():
-    assert bonus_kopecks([], {(1, "welder"): 1500}) == 0
+def test_a_negative_count_is_a_negative_share():
+    # A debit-only day («КЯ-5b»): two packs taken back at a norm of 10.
+    assert norm_share({1: -2}, {1: 10}) == (Fraction(-1, 5), 0)
 
 
 # --- the norm clock («У-5», «У-5a») ----------------------------------------

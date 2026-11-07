@@ -4,6 +4,13 @@ The one report in the panel that the bookkeeper takes away as a file, so the
 sheet's shape is part of the contract. Hours are merged by the rule in
 `core/timesheet.py` before anything is multiplied — the lowest figure wins
 across shifts, rows add up inside one — and never re-derived here.
+
+The premium for exceeding the norm («ПР-3», P-85) is the second pay line: a
+«Премія, ₴» column with the live premium receipts PAID in the period (by
+`paid_at`, Kyiv days) and a sheet «Премії» listing them. The accountant
+reconciles it against money handed over, never against an accrual: a premium
+period nets its days across a month's end, so an accrual column would not add
+up to anything anybody was given.
 """
 
 import asyncio
@@ -23,6 +30,7 @@ from database.models import (
     Specialization,
     Worker,
 )
+from services import premium
 from services.excel_service import SAFE_STRINGS
 from services.pay_rates import PERSONAL_LABEL, Pricing, load_pricing
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
@@ -32,6 +40,91 @@ from services.worked_days import (
     load_worked_days,
 )
 
+PREMIUM_COLUMN = "Премія, ₴"
+PREMIUM_SHEET = "Премії"
+PREMIUM_HEADERS = [
+    "Працівник",
+    "Посада",
+    "Період",
+    "Днів",
+    "Період, %",
+    "База, ₴",
+    "Коефіцієнт",
+    "Премія, ₴",
+    "Виплачено",
+    "Виплатив",
+]
+PREMIUM_NOTE = "За датою виплати: премія входить у період, коли її видали, а не коли її заробили"
+NO_PREMIUMS = "Премій за цей період не виплачували"
+
+
+def _write_premiums(
+    workbook, premiums: list[premium.PaidPremium], start_date: date, end_date: date
+) -> None:
+    """The sheet «Премії»: every live premium receipt paid in the period, and their sum."""
+    ws = workbook.add_worksheet(PREMIUM_SHEET)
+    base = {"valign": "vcenter", "border": 1}
+    title_format = workbook.add_format(
+        {**base, "bold": True, "align": "center", "font_size": 14, "bg_color": "#D9E1F2"}
+    )
+    note_format = workbook.add_format({**base, "italic": True, "align": "left", "font_size": 9})
+    header_format = workbook.add_format(
+        {**base, "bold": True, "align": "center", "fg_color": "#4CAF50", "font_color": "white"}
+    )
+    cell = workbook.add_format({**base, "align": "center"})
+    left = workbook.add_format({**base, "align": "left"})
+    percent_format = workbook.add_format({**base, "align": "center", "num_format": "0.0"})
+    coefficient_format = workbook.add_format({**base, "align": "center", "num_format": "0.00"})
+    money_format = workbook.add_format({**base, "align": "center", "num_format": "#,##0.00 ₴"})
+    signed_format = workbook.add_format(
+        {**base, "align": "center", "num_format": "+#,##0.00 ₴;-#,##0.00 ₴;0.00 ₴"}
+    )
+    date_format = workbook.add_format({**base, "align": "center", "num_format": "dd.mm.yyyy"})
+    total = {**base, "bold": True, "align": "center", "bg_color": "#FFD966"}
+    total_format = workbook.add_format(total)
+    total_money_format = workbook.add_format({**total, "num_format": "#,##0.00 ₴"})
+
+    last_col = len(PREMIUM_HEADERS) - 1
+    ws.merge_range(0, 0, 0, last_col, f"ПРЕМІЇ З {start_date} ПО {end_date}", title_format)
+    ws.merge_range(1, 0, 1, last_col, PREMIUM_NOTE, note_format)
+    for col, name in enumerate(PREMIUM_HEADERS):
+        ws.write_string(2, col, name, header_format)
+
+    row = 3
+    if not premiums:
+        ws.merge_range(row, 0, row, last_col, NO_PREMIUMS, cell)
+    for receipt in premiums:
+        ws.write_string(row, 0, receipt.full_name, left)
+        ws.write_string(row, 1, receipt.post, cell)
+        ws.write_string(row, 2, f"{receipt.date_from:%d.%m.%Y}–{receipt.date_to:%d.%m.%Y}", cell)
+        ws.write_number(row, 3, receipt.days_count, cell)
+        ws.write_number(row, 4, float(receipt.percent), percent_format)
+        ws.write_number(row, 5, float(receipt.base_amount), signed_format)
+        ws.write_number(row, 6, float(receipt.coefficient), coefficient_format)
+        ws.write_number(row, 7, float(receipt.amount), money_format)
+        ws.write_datetime(row, 8, receipt.paid_on, date_format)
+        ws.write_string(row, 9, receipt.paid_by or "—", cell)
+        row += 1
+    if premiums:
+        ws.write_string(row, 0, "ВСЬОГО:", total_format)
+        for col in range(1, last_col + 1):
+            ws.write_string(row, col, "", total_format)
+        ws.write_number(
+            row, 7, float(sum((r.amount for r in premiums), Decimal(0))), total_money_format
+        )
+
+    ws.set_column(0, 0, 35)
+    ws.set_column(1, 1, 22)
+    ws.set_column(2, 2, 24)
+    ws.set_column(3, 4, 10)
+    ws.set_column(5, 5, 16)
+    ws.set_column(6, 6, 12)
+    ws.set_column(7, 7, 16)
+    ws.set_column(8, 8, 13)
+    ws.set_column(9, 9, 30)
+    ws.freeze_panes(3, 0)
+    ws.fit_to_pages(1, 0)
+
 
 def _generate_salary_excel(
     df: pd.DataFrame,
@@ -40,6 +133,7 @@ def _generate_salary_excel(
     total_hours_sum: float,
     total_salary_sum: float,
     stamp: str,
+    premiums: list[premium.PaidPremium] | None = None,
 ) -> io.BytesIO:
     output = io.BytesIO()
     with pd.ExcelWriter(
@@ -139,8 +233,18 @@ def _generate_salary_excel(
         worksheet.write(last_row_index, 2, round(total_hours_sum, 2), total_row_format)
         worksheet.write(last_row_index, 3, "-", total_row_format)
         worksheet.write(last_row_index, 4, round(total_salary_sum, 2), total_money_format)
+        if PREMIUM_COLUMN in df.columns:
+            worksheet.set_column("F:F", 16, money_format)
+            worksheet.write(
+                last_row_index,
+                5,
+                round(float(sum((r.amount for r in premiums or []), Decimal(0))), 2),
+                total_money_format,
+            )
 
         worksheet.fit_to_pages(1, 0)
+        if premiums is not None:
+            _write_premiums(workbook, premiums, start_date, end_date)
 
     output.seek(0)
     return output
@@ -265,7 +369,9 @@ def _report_stamp(note: str, generated_by: Worker | None) -> str:
     return f"{note} Сформовано {now_kyiv():%d.%m.%Y %H:%M}{who}"
 
 
-def _salary_rows(people: dict) -> tuple[list, Decimal, Decimal]:
+def _salary_rows(
+    people: dict, premiums: dict[int, Decimal] | None = None
+) -> tuple[list, Decimal, Decimal]:
     """Price the totals into sheet rows; returns (rows, hours sum, salary sum).
 
     One row per person, as before -- a second row under the same name is how a
@@ -273,13 +379,16 @@ def _salary_rows(people: dict) -> tuple[list, Decimal, Decimal]:
     the «Ставка» cell prints them as text in the order the days ran («150 →
     180», «180 → 200 (особиста)»), because no one number is the rate; with one
     price it is a number.
+
+    `premiums` («ПР-3») is each person's premium receipts paid in the period;
+    given, every row carries its «Премія, ₴» cell, 0 when nothing was paid.
     """
     data = []
     kop = Decimal("0.01")
     total_hours_sum = Decimal(0)
     total_salary_sum = Decimal(0)
 
-    for person in people.values():
+    for worker_id, person in people.items():
         # Quantized once, over the exact sum of the days -- not per stretch and
         # then added, which can differ by a kopiyka from the same person's sum.
         salary = person["money"].quantize(kop, rounding=ROUND_HALF_UP)
@@ -305,6 +414,11 @@ def _salary_rows(people: dict) -> tuple[list, Decimal, Decimal]:
                 "Всього год": float(person["hours"].quantize(kop, rounding=ROUND_HALF_UP)),
                 f"Ставка, {PER_HOUR}": rate_cell,
                 "Зароблено, ₴": float(salary),
+                **(
+                    {PREMIUM_COLUMN: float(premiums.get(worker_id, Decimal(0)))}
+                    if premiums is not None
+                    else {}
+                ),
                 # Not printed: the post a person ENDS the period on, which is
                 # what the sheet is sorted by. A joined «A -> B» label matches
                 # no row of the posts dictionary, so sorting on the printed
@@ -314,6 +428,33 @@ def _salary_rows(people: dict) -> tuple[list, Decimal, Decimal]:
         )
 
     return data, total_hours_sum, total_salary_sum
+
+
+def _premium_only_rows(paid: list[premium.PaidPremium], people: dict) -> list[dict]:
+    """A row for each person paid a premium in the period who worked no hours in it.
+
+    A premium is paid after its days, so a person who left on the 31st may be
+    handed theirs on the 2nd; without a row the column would not add up to
+    the sheet «Премії» beside it.
+    """
+    rows: dict[int, dict] = {}
+    for receipt in paid:
+        if receipt.worker_id in people:
+            continue
+        row = rows.setdefault(
+            receipt.worker_id,
+            {
+                "Працівник": receipt.full_name,
+                "Спеціалізація": receipt.post,
+                "Всього год": 0.0,
+                f"Ставка, {PER_HOUR}": "—",
+                "Зароблено, ₴": 0.0,
+                PREMIUM_COLUMN: 0.0,
+                "_Посада": receipt.post,
+            },
+        )
+        row[PREMIUM_COLUMN] = float(Decimal(str(row[PREMIUM_COLUMN])) + receipt.amount)
+    return list(rows.values())
 
 
 async def generate_salary_report(
@@ -340,13 +481,22 @@ async def generate_salary_report(
     pricing = await load_pricing(db, None, e_date)
 
     people = _sum_worker_hours(days, pricing)
-    data, total_hours_sum, total_salary_sum = _salary_rows(people)
+    # «ПР-3»: the premiums handed over in the period, by the day they were
+    # paid — what the accountant gave out, not what the days earned.
+    paid_premiums = await premium.paid_in(db, s_date, e_date)
+    premium_by_worker: dict[int, Decimal] = {}
+    for receipt in paid_premiums:
+        premium_by_worker[receipt.worker_id] = (
+            premium_by_worker.get(receipt.worker_id, Decimal(0)) + receipt.amount
+        )
+    data, total_hours_sum, total_salary_sum = _salary_rows(people, premium_by_worker)
     kop = Decimal("0.01")
 
     # Closed shifts with nobody present in them is a different answer from no
     # shifts at all, and both are answers rather than faults.
     if not data:
         raise ValueError("За цей період ніхто не має відпрацьованих годин")
+    data += _premium_only_rows(paid_premiums, people)
 
     df = pd.DataFrame(data)
     spec_priority = await spec_priority_map(db)
@@ -358,6 +508,15 @@ async def generate_salary_report(
     df["_Прізвище"] = df["Працівник"].map(name_sort_key)
     df = df.sort_values(by=["Пріоритет", "_Прізвище"]).drop(
         columns=["Пріоритет", "_Прізвище", "_Посада"]
+    )
+    # The sheet «Премії» in the main sheet's order: post, then surname, then id.
+    paid_premiums.sort(
+        key=lambda r: (
+            spec_priority.get(r.post_code or r.post, UNKNOWN_ORDER),
+            name_sort_key(r.full_name),
+            r.worker_id,
+            r.paid_on,
+        )
     )
 
     personal_people = sum(1 for person in people.values() if person["personal"])
@@ -374,6 +533,7 @@ async def generate_salary_report(
         float(total_hours_sum.quantize(kop, rounding=ROUND_HALF_UP)),
         float(total_salary_sum),
         stamp,
+        paid_premiums,
     )
 
     # Written after the workbook exists, so a run that failed to build is not
