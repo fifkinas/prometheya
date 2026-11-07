@@ -419,6 +419,36 @@ describe('MyProductionBlock', () => {
         expect(screen.getByText('Сканувань за цей день ще немає.')).toBeInTheDocument();
     });
 
+    it('says the premium lines under the balance only when the server sends them («ПР-3»)', async () => {
+        read.mockResolvedValue(
+            dayOf(
+                { welded: 3 },
+                {
+                    premium: {
+                        lines: [
+                            'Премія: 390\u00A0₴ за 25–31.10 · виплачено 01.11',
+                            'Премії за період немає: 97,0 %',
+                        ],
+                    },
+                },
+            ),
+        );
+        renderBlock();
+
+        const lines = await screen.findByTestId('premium-lines');
+        expect(lines).toHaveTextContent('Премія: 390 ₴ за 25–31.10 · виплачено 01.11');
+        expect(lines).toHaveTextContent('Премії за період немає: 97,0 %');
+    });
+
+    it('says nothing about a premium while it is off', async () => {
+        read.mockResolvedValue(dayOf({ welded: 3 }, { premium: null }));
+        renderBlock();
+
+        await screen.findByText('Зварено');
+        expect(screen.queryByTestId('premium-lines')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Премі/)).not.toBeInTheDocument();
+    });
+
     it('stays silent about the balance with no day that had a norm', async () => {
         read.mockResolvedValue(dayOf({ welded: 3 }, { norm_balance: null }));
         renderBlock();

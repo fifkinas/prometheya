@@ -1225,12 +1225,6 @@ export interface BatteryComponentInput {
     quantity_per_unit: number;
 }
 
-/** One post's premium per unit above the norm, in kopecks. */
-export interface BatteryRoleBonusInput {
-    specialization_code: string;
-    bonus_kopecks: number;
-}
-
 /**
  * One row of the cell directory, as the create and edit forms send it.
  *
@@ -2298,18 +2292,6 @@ export const directorApi = {
             { components },
         );
         return validateList(BatteryComponentSchema, res.data ?? [], 'director/battery-components');
-    },
-
-    /** The same full-replacement contract for what each post earns per unit. */
-    replaceBatteryBonuses: async (
-        batteryId: number,
-        bonuses: BatteryRoleBonusInput[],
-    ): Promise<BatteryRoleBonus[]> => {
-        const res = await api.put<{ status: string; data: unknown }>(
-            `/api/v1/director/batteries/${batteryId}/bonuses`,
-            { bonuses },
-        );
-        return validateList(BatteryRoleBonusSchema, res.data ?? [], 'director/battery-bonuses');
     },
 
     /**

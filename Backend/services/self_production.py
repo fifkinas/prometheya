@@ -41,7 +41,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.timeutils import now_kyiv
 from database.models import BatteryConfig, BatteryUnit, Worker
-from services import credit_reads, norm_balance, norms_service, production_reads, production_service
+from services import (
+    credit_reads,
+    norm_balance,
+    norms_service,
+    premium,
+    production_reads,
+    production_service,
+)
 
 # What a scan says to the person who made it.
 EVENT_FIELDS = (
@@ -186,6 +193,9 @@ async def own_production(
         # «КЯ-5»: the unpaid days of the last month, a short day made up on a
         # good one; None when no such day had a norm, and the phone says nothing.
         "norm_balance": await norm_balance.own_balance(db, worker.id, day),
+        # «ПР-3»: the premium's lines under the balance; money, so never on a
+        # session opened at a table, and None while «Премія діє з» is empty.
+        "premium": None if at_table else await premium.own_lines(db, worker),
     }
 
 

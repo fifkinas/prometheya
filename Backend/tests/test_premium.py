@@ -17,17 +17,19 @@ that one day pays 390 ₴. The rules pinned are the ones that move money:
   latest receipt.
 """
 
+import io
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
+import openpyxl
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from core.errors import ConflictError, ValidationError
 from core.serials import mint_serial
-from core.timeutils import now_kyiv, start_of_day_kyiv, today_kyiv
+from core.timeutils import now_kyiv, start_of_day_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     Attendance,
@@ -43,7 +45,8 @@ from database.models import (
     WorkerPayRate,
 )
 from main import CONSTRAINT_MESSAGES
-from services import norm_balance, norms_service, premium
+from services import director_salary, norm_balance, norms_service, pay_sheet, premium
+from services.director_service import generate_salary_report
 from services.pay_rates import payroll_settings
 
 pytestmark = pytest.mark.db
@@ -52,6 +55,8 @@ PEOPLE = "/api/v1/director/premiums"
 PERSON = "/api/v1/director/premiums/worker/{id}"
 SETTINGS = "/api/v1/director/premiums/settings"
 RECEIPTS = "/api/v1/director/premiums/receipts"
+PRODUCTION = "/api/v1/auth/profile/production"
+NBSP = "\u00a0"
 
 
 def ago(days: int) -> date:
@@ -793,3 +798,167 @@ async def test_receipts_are_listed_by_the_day_they_were_paid_and_bounded(db, mak
 async def test_the_station_strips_a_premium_from_the_clock():
     clock = {"packs_left": 2, "premium": "390.00", "bonus_kopecks": 1, "rate_missing": False}
     assert norms_service.clock_without_money(clock) == {"packs_left": 2}
+
+
+# --- the surfaces («ПР-3»): the pay sheet, the workbook, the phone ------------------------
+
+
+def _rows(content: bytes, sheet: str) -> list[tuple]:
+    book = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
+    return [tuple(row) for row in book[sheet].iter_rows(values_only=True)]
+
+
+async def test_the_pay_sheet_carries_each_day_premium_and_its_status(db, make_worker, floor):
+    person, foreman = await floor()
+    boss = await make_worker("super_admin")
+    await a_day(db, foreman, person, ago(3), norm=10, packs=12)  # 120 %: +300 ₴
+    await a_day(db, foreman, person, ago(2), norm=25, packs=26)  # 104 %: +60 ₴
+    await premium.pay(db, person.id, ago(3), boss, Decimal("390.00"))
+
+    sheet = await pay_sheet.collect(db, person, ago(5), ago(1))
+
+    assert [(line.work_date, line.premium) for line in sheet.lines] == [
+        (ago(3), Decimal("300.00")),
+        (ago(2), Decimal("60.00")),
+    ]
+    paid = f"{today_kyiv():%d.%m}"
+    assert sheet.premium_status == f"Премія: виплачено {paid} · не виплачено 1 день"
+
+    rows = _rows(pay_sheet.build(sheet, "Тест", now_kyiv()).getvalue(), pay_sheet.SHEET)
+    header = next(row for row in rows if row[0] == "Дата")
+    assert list(header) == pay_sheet.HEADERS
+    column = pay_sheet.HEADERS.index("Премія, ₴")
+    first = rows.index(header) + 1
+    assert [rows[first][column], rows[first + 1][column]] == [300, 60]
+    total = next(row for row in rows if row[0] == "ВСЬОГО:")
+    assert total[column] == 360
+    assert total[column + 1] == sheet.premium_status
+
+
+async def test_a_pay_sheet_without_a_premium_day_says_nothing_about_it(db, make_worker, floor):
+    person, foreman = await floor()
+    row = await payroll_settings(db)
+    row.premium_from = None
+    await db.flush()
+    await a_day(db, foreman, person, ago(2), norm=10, packs=12)
+
+    sheet = await pay_sheet.collect(db, person, ago(5), ago(1))
+
+    assert [line.premium for line in sheet.lines] == [None]
+    assert sheet.premium_status is None and sheet.total_premium is None
+
+
+async def _receipt(db, worker, paid_at, amount: str, voided: bool = False) -> PremiumPayout:
+    payout = PremiumPayout(
+        worker_id=worker.id,
+        date_from=to_kyiv(paid_at).date() - timedelta(days=7),
+        date_to=to_kyiv(paid_at).date() - timedelta(days=1),
+        base_amount=Decimal("100.00"),
+        coefficient=Decimal("1.30"),
+        amount=Decimal(amount),
+        percent=Decimal("110.0"),
+        days_count=1,
+        paid_at=paid_at,
+        **({"voided_at": paid_at, "void_reason": "помилка"} if voided else {}),
+    )
+    db.add(payout)
+    await db.flush()
+    return payout
+
+
+async def test_the_workbook_counts_the_premiums_paid_in_its_period(db, make_worker, floor):
+    person, foreman = await floor()
+    boss = await make_worker("super_admin")
+    await a_day(db, foreman, person, ago(3), norm=10, packs=12)
+    await premium.pay(db, person.id, ago(3), boss, Decimal("390.00"))
+    # Paid in the period with no hours in it: a row of its own, or the column
+    # would not add up to the sheet «Премії».
+    left = await make_worker("worker", specialization="welder", full_name="Пішов Раніше")
+    await _receipt(db, left, now_kyiv() - timedelta(hours=1), "130.00")
+    # Paid before the period, and voided inside it: neither is money handed
+    # over in these days.
+    early = await make_worker("worker", specialization="welder", full_name="Давно Виплачено")
+    await _receipt(db, early, now_kyiv() - timedelta(days=40), "999.00")
+    await _receipt(db, early, now_kyiv() - timedelta(hours=2), "555.00", voided=True)
+
+    content = (await generate_salary_report(db, ago(5), today_kyiv())).getvalue()
+
+    salary = _rows(content, "Зарплата")
+    header = salary[2]
+    column = header.index(director_salary.PREMIUM_COLUMN)
+    by_name = {row[0]: row for row in salary[3:] if row[0] and row[0] != "ВСЬОГО:"}
+    assert by_name[person.full_name][column] == 390
+    assert by_name["Пішов Раніше"][column] == 130
+    assert by_name["Пішов Раніше"][2] == 0
+    assert "Давно Виплачено" not in by_name
+    total = next(row for row in salary if row[0] == "ВСЬОГО:")
+    assert total[column] == 520
+
+    premiums = _rows(content, director_salary.PREMIUM_SHEET)
+    assert list(premiums[2]) == director_salary.PREMIUM_HEADERS
+    listed = [row for row in premiums[3:] if row[0] and row[0] != "ВСЬОГО:"]
+    assert sorted((row[0], row[7]) for row in listed) == [
+        ("Пішов Раніше", 130),
+        (person.full_name, 390),
+    ]
+    assert next(row for row in premiums if row[0] == "ВСЬОГО:")[7] == 520
+
+
+async def test_a_workbook_period_without_premiums_says_so(db, make_worker, floor):
+    person, foreman = await floor()
+    await a_day(db, foreman, person, ago(2), norm=10, packs=12)
+
+    content = (await generate_salary_report(db, ago(5), ago(1))).getvalue()
+
+    premiums = _rows(content, director_salary.PREMIUM_SHEET)
+    assert premiums[3][0] == director_salary.NO_PREMIUMS
+    salary = _rows(content, "Зарплата")
+    column = salary[2].index(director_salary.PREMIUM_COLUMN)
+    mine = next(row for row in salary if row[0] == person.full_name)
+    assert mine[column] == 0
+
+
+async def test_paid_in_reads_only_live_receipts_paid_inside_the_days(db, make_worker):
+    person = await make_worker("worker", specialization="welder")
+    inside = await _receipt(db, person, start_of_day_kyiv(ago(3)) + timedelta(hours=18), "130.00")
+    await _receipt(db, person, start_of_day_kyiv(ago(6)) + timedelta(hours=18), "260.00")
+    await _receipt(db, person, start_of_day_kyiv(ago(2)) + timedelta(hours=18), "390.00", True)
+
+    paid = await premium.paid_in(db, ago(4), ago(1))
+
+    assert [(r.worker_id, r.amount, r.paid_on) for r in paid] == [
+        (person.id, inside.amount, ago(3))
+    ]
+
+
+async def test_the_phone_line_follows_the_period_and_the_receipt(
+    db, client, auth_cookie, make_worker, floor
+):
+    person, foreman = await floor()
+    boss = await make_worker("super_admin")
+    await a_day(db, foreman, person, ago(3), norm=10, packs=12)
+
+    phone = await client.get(PRODUCTION, headers=auth_cookie(person))
+    assert phone.status_code == 200, phone.text
+    # The period is the system's: from «Премія діє з», 30 days back, to yesterday.
+    span = premium._span(ago(30), ago(1))
+    assert phone.json()["data"]["premium"] == {
+        "lines": [f"Премія: 390{NBSP}₴ за {span} · не виплачено"]
+    }
+
+    await premium.pay(db, person.id, ago(1), boss, Decimal("390.00"))
+
+    lines = (await premium.own_lines(db, person))["lines"]
+    assert lines == [f"Премія: 390{NBSP}₴ за {span} · виплачено {today_kyiv():%d.%m}"]
+
+
+async def test_the_phone_says_a_period_below_the_gate_and_nothing_when_off(db, make_worker, floor):
+    person, foreman = await floor()
+    await a_day(db, foreman, person, ago(2), norm=100, packs=97)
+
+    assert (await premium.own_lines(db, person))["lines"] == ["Премії за період немає: 97,0 %"]
+
+    row = await payroll_settings(db)
+    row.premium_from = None
+    await db.flush()
+    assert await premium.own_lines(db, person) is None

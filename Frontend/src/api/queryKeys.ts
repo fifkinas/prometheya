@@ -493,6 +493,17 @@ export const directorKeys = {
      * sweep as the grid.
      */
     workerRequests: () => ['director', 'payments', 'worker-requests'] as const,
+    /**
+     * «Оплати → Премії» («ПР-2»): the list, a person's page and the settings,
+     * for one invalidation after a payout, a void or a save — a payout moves
+     * the person's period AND the list row they were opened from.
+     */
+    allPremiums: ['director', 'payments', 'premium'] as const,
+    /** Everybody's open period up to `end` (the «по» of the list, yesterday by default). */
+    premiumPeople: (end: string) => ['director', 'payments', 'premium', 'people', end] as const,
+    /** One person's page: the period up to `end` day by day, and their receipts. */
+    premiumPerson: (workerId: number, end: string) =>
+        ['director', 'payments', 'premium', 'worker', workerId, end] as const,
 };
 
 export const audioKeys = {

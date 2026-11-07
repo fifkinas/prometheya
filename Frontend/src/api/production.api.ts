@@ -238,9 +238,6 @@ export const NormClockSchema = z.object({
             }),
         )
         .default([]),
-    over_norm_units: z.number().int().optional(),
-    bonus_kopecks: z.number().int().optional(),
-    rate_missing: z.boolean().optional(),
 });
 export type NormClock = z.infer<typeof NormClockSchema>;
 

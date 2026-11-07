@@ -4,10 +4,20 @@ import { Banknote, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 
 import { directorApi, type PayDay } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Badge, Button, Card, EmptyState, Input, useConfirm, useToast } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Card,
+    Collapsible,
+    EmptyState,
+    Input,
+    useConfirm,
+    useToast,
+} from '@/components/ui';
 import { REASON_LABELS, findAbsenceReason } from '@/features/control-panel/sections/director.utils';
 import PayDayModal from '@/features/control-panel/sections/payments/PayDayModal';
 import PersonPayRate from '@/features/control-panel/sections/payments/PersonPayRate';
+import PremiumPerson from '@/features/control-panel/sections/payments/PremiumPerson';
 import {
     WEEKDAY_LABELS,
     dayMonth,
@@ -575,6 +585,19 @@ export default function WorkerPaymentsPanel({
                     </div>
                 )}
             </Card>
+
+            {/* «ПР-3»: the second pay line — the same block as the premium
+                section of «Оплати», behind the right its routes ask for.
+                Folded, so a dossier opened to read the calendar computes no
+                period. */}
+            {viewerMayPay && (
+                <Collapsible
+                    title="Премія за перевиконання норми"
+                    storageKey="worker_payments_premium"
+                >
+                    <PremiumPerson workerId={workerId} />
+                </Collapsible>
+            )}
 
             {/* ONE DAY, OPENED */}
             {editingDate && (

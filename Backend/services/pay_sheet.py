@@ -23,6 +23,13 @@ Three choices, each the design's (22.10.2026):
   merge rule of `core/timesheet.py` already applied — and a day with zero
   hours or an absence is not a line.
 
+The premium («ПР-3», P-85) is the second pay line: a «Премія, ₴» column
+with each day's signed Δ — frozen on a live premium receipt, live from the
+open period otherwise (`premium.sheet_days`, the one computing place) — and a
+status in the total row, «виплачено DD.MM» or «не виплачено». The Δ is the
+day's share of the base, not money handed over: the premium itself is the
+coefficient × the period's Σ Δ, and only above «Премія від».
+
 Archived people are not filtered: settling somebody who has left is the main
 case this sheet exists for («Archived people are paid»). Nothing here filters
 on stealth either — the workbook pays a hidden person like anybody else, and a
@@ -52,7 +59,7 @@ from database.models import (
     Worker,
     WorkerPayRate,
 )
-from services import norm_balance
+from services import norm_balance, premium
 from services.excel_service import SAFE_STRINGS
 from services.pay_rates import JOURNAL, load_pricing
 from services.worked_days import hours_amount, load_worked_days
@@ -72,6 +79,7 @@ HEADERS = [
     f"Ставка, {PER_HOUR}",
     "Зароблено, ₴",
     "Виплачено",
+    "Премія, ₴",
     "Примітка",
 ]
 
@@ -94,6 +102,8 @@ class SheetLine:
     amount: Decimal
     paid_on: date | None
     note: str
+    # «ПР-3»: the day's signed Δ of the premium; None on a day it does not count.
+    premium: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +118,8 @@ class PaySheet:
     # «КЯ-5»: the norm balance over the period's unpaid days, one sentence;
     # None when no day of the period had a norm.
     norm_balance: str | None = None
+    # «ПР-3»: «Премія: виплачено 08.11» / «Премія: не виплачено»; None without a premium day.
+    premium_status: str | None = None
 
     @property
     def total_hours(self) -> Decimal:
@@ -116,6 +128,11 @@ class PaySheet:
     @property
     def total_amount(self) -> Decimal:
         return sum((line.amount for line in self.lines), Decimal(0))
+
+    @property
+    def total_premium(self) -> Decimal | None:
+        deltas = [line.premium for line in self.lines if line.premium is not None]
+        return sum(deltas, Decimal(0)) if deltas else None
 
     @property
     def paid_count(self) -> int:
@@ -192,6 +209,9 @@ async def collect(db: AsyncSession, worker: Worker, start: date, end: date) -> P
         ).all()
     ]
 
+    # «ПР-3»: each day's Δ from the one place that computes the premium.
+    premium_days = await premium.sheet_days(db, worker, start, end)
+
     lines: list[SheetLine] = []
     for day in days:
         if day.hours <= 0:
@@ -209,6 +229,7 @@ async def collect(db: AsyncSession, worker: Worker, start: date, end: date) -> P
                 amount=hours_amount(day.hours, rate.amount),
                 paid_on=to_kyiv(receipt.paid_at).date() if receipt is not None else None,
                 note=_personal_note(entries, day.work_date) if rate.source == "personal" else "",
+                premium=premium_days.deltas.get(day.work_date),
             )
         )
 
@@ -223,6 +244,7 @@ async def collect(db: AsyncSession, worker: Worker, start: date, end: date) -> P
         norm_balance=norm_balance.sheet_line(
             await norm_balance.person_balance(db, worker.id, start, end)
         ),
+        premium_status=premium_days.status([line.work_date for line in lines]),
     )
 
 
@@ -256,6 +278,10 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
     total_format = workbook.add_format(total)
     total_hours_format = workbook.add_format({**total, "num_format": "0.00"})
     total_money_format = workbook.add_format({**total, "num_format": "#,##0.00 ₴"})
+    # The premium's Δ is signed: a short day lowers the base as a long one raises it.
+    signed = "+#,##0.00 ₴;-#,##0.00 ₴;0.00 ₴"
+    premium_format = workbook.add_format({**base, "align": "center", "num_format": signed})
+    total_premium_format = workbook.add_format({**total, "num_format": signed})
     note_format = workbook.add_format({"italic": True, "font_size": 9, "align": "left"})
 
     last_col = len(HEADERS) - 1
@@ -289,7 +315,11 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
             )
         ws.write_number(row, 4, float(line.amount), money_format)
         ws.write_string(row, 5, f"{line.paid_on:%d.%m.%Y}" if line.paid_on else "—", cell)
-        ws.write_string(row, 6, line.note, left)
+        if line.premium is None:
+            ws.write_string(row, 6, "—", cell)
+        else:
+            ws.write_number(row, 6, float(line.premium), premium_format)
+        ws.write_string(row, 7, line.note, left)
         row += 1
 
     ws.write_string(row, 0, "ВСЬОГО:", total_format)
@@ -303,7 +333,12 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
     ws.write_string(row, 3, "-", total_format)
     ws.write_number(row, 4, float(sheet.total_amount), total_money_format)
     ws.write_string(row, 5, f"оплачено {sheet.paid_count} з {len(sheet.lines)} дн.", total_format)
-    ws.write_string(row, 6, "", total_format)
+    total_premium = sheet.total_premium
+    if total_premium is None:
+        ws.write_string(row, 6, "—", total_format)
+    else:
+        ws.write_number(row, 6, float(total_premium), total_premium_format)
+    ws.write_string(row, 7, sheet.premium_status or "", total_format)
     ws.write_string(row + 1, 0, TOTAL_NOTE, note_format)
     if sheet.norm_balance:
         ws.write_string(row + 2, 0, sheet.norm_balance, note_format)
@@ -314,7 +349,8 @@ def build(sheet: PaySheet, generated_by: str | None, generated_at: datetime) -> 
     ws.set_column(3, 3, 26)
     ws.set_column(4, 4, 16)
     ws.set_column(5, 5, 18)
-    ws.set_column(6, 6, 34)
+    ws.set_column(6, 6, 14)
+    ws.set_column(7, 7, 34)
     ws.freeze_panes(header_row + 1, 0)
     ws.fit_to_pages(1, 0)
 

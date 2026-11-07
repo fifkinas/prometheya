@@ -172,6 +172,19 @@ export function MyProductionBlock({ day }: MyProductionBlockProps) {
                 </p>
             )}
 
+            {/* «ПР-3»: the second pay line, under the balance it grows from —
+                the last receipt and the open period, in the server's words.
+                Nothing while the premium is off. */}
+            {data.premium && data.premium.lines.length > 0 && (
+                <div className="flex flex-col gap-0.5" data-testid="premium-lines">
+                    {data.premium.lines.map((line) => (
+                        <p key={line} className="m-0 text-sm text-ink">
+                            {line}
+                        </p>
+                    ))}
+                </div>
+            )}
+
             <CreditCard lines={data.credit ?? []} />
 
             {/* «КЯ-15»: the day as a strip, with its own ‹ date ›. Folded by

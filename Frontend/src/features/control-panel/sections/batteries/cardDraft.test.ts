@@ -9,9 +9,7 @@ import {
     parseCount,
     parseLengthCm,
     parseWeight,
-    sameBonuses,
     sameComponents,
-    toBonusInputs,
     toComponentInputs,
 } from './cardDraft';
 
@@ -173,15 +171,6 @@ describe('the rows a full-replacement list sends', () => {
         ).toEqual([{ material_id: 6, quantity_per_unit: 0.5 }]);
     });
 
-    it('reads an empty premium as «no premium on this post»', () => {
-        expect(
-            toBonusInputs([
-                { specialization_code: 'welder', amount: '' },
-                { specialization_code: 'solderer', amount: '20,50' },
-            ]),
-        ).toEqual([{ specialization_code: 'solderer', bonus_kopecks: 2050 }]);
-    });
-
     it('does not call a reordered list a change', () => {
         // The order of a replacement list carries no meaning to the server, and
         // a write nobody asked for is a journal line nobody can explain.
@@ -197,12 +186,6 @@ describe('the rows a full-replacement list sends', () => {
                 ],
             ),
         ).toBe(true);
-        expect(
-            sameBonuses(
-                [{ specialization_code: 'welder', bonus_kopecks: 100 }],
-                [{ specialization_code: 'welder', bonus_kopecks: 200 }],
-            ),
-        ).toBe(false);
     });
 });
 

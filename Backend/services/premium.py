@@ -65,6 +65,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.money import hryvnia
 from core.plural import plural
+from core.schemas import post_label
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
@@ -79,7 +80,7 @@ from services.norm_balance import active_days, debit_days, latest_resets
 from services.norms_service import day_bounds
 from services.pay_rates import JOURNAL, Pricing, load_pricing, payroll_settings
 from services.self_attendance import refuse_own_hours
-from services.spec_order import spec_priority_map, worker_sort_key
+from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
 from services.worked_days import WorkedDay, load_worked_days
 
 logger = logging.getLogger(f"prometheya.{__name__}")
@@ -543,13 +544,15 @@ async def _worker(db: AsyncSession, worker_id: int) -> Worker:
     return worker
 
 
-def _person_view(worker: Worker, posts: dict[str, str]) -> dict[str, Any]:
+def _person_view(worker: Worker, posts: dict[str, str], ranks: dict[str, int]) -> dict[str, Any]:
     post = worker.specialization
     return {
         "worker_id": worker.id,
         "full_name": worker.full_name,
         "specialization": post,
         "post_label": posts.get(post, post) if post else None,
+        # The screen sorts by `compareWorkers` («посада → прізвище → id»).
+        "spec_order": spec_rank(ranks, worker),
         "is_archived": worker.archived_at is not None,
     }
 
@@ -561,7 +564,7 @@ async def person(db: AsyncSession, worker_id: int, end: date | None = None) -> d
     settings = await payroll_settings(db)
     period = await _period(db, settings, worker, last)
     return {
-        "worker": _person_view(worker, await _posts(db, [worker])),
+        "worker": _person_view(worker, await _posts(db, [worker]), await spec_priority_map(db)),
         "settings": settings_view(settings),
         "period": period.view(),
         "receipts": await _receipts_of(db, worker_id),
@@ -628,7 +631,7 @@ async def people(db: AsyncSession, end: date | None = None) -> dict[str, Any]:
         receipt = latest.get(worker.id)
         rows.append(
             {
-                **_person_view(worker, posts),
+                **_person_view(worker, posts, ranks),
                 **view,
                 "last_receipt": _receipt_view(receipt, names) if receipt is not None else None,
             }
@@ -927,6 +930,175 @@ async def premium_paid_day(
         if (int(worker_id), day) in wanted:
             return int(worker_id), day, to_kyiv(paid_at).date()
     return None
+
+
+@dataclass(frozen=True)
+class SheetDays:
+    """The premium column of one person's pay sheet («ПР-3»): each day's signed Δ."""
+
+    # Frozen on a live receipt, live from the open period otherwise.
+    deltas: dict[date, Decimal]
+    # The Kyiv day the receipt holding the day was paid.
+    paid_on: dict[date, date]
+
+    def status(self, days: Iterable[date]) -> str | None:
+        """«Премія: виплачено 08.11» / «Премія: не виплачено» over the sheet's days.
+
+        None when no day of the sheet carries a premium Δ, so the cell stays
+        empty rather than saying «не виплачено» about nothing.
+        """
+        shown = sorted({day for day in days if day in self.deltas})
+        if not shown:
+            return None
+        paid = sorted({self.paid_on[day] for day in shown if day in self.paid_on})
+        unpaid = sum(1 for day in shown if day not in self.paid_on)
+        parts = []
+        if paid:
+            parts.append("виплачено " + ", ".join(f"{day:%d.%m}" for day in paid))
+        if unpaid:
+            parts.append(
+                f"не виплачено {unpaid} {plural(unpaid, 'день', 'дні', 'днів')}"
+                if paid
+                else "не виплачено"
+            )
+        return "Премія: " + " · ".join(parts)
+
+
+async def sheet_days(db: AsyncSession, worker: Worker, start: date, end: date) -> SheetDays:
+    """Each day's premium Δ in `[start, end]` for the pay sheet («ПР-3»).
+
+    A day a live receipt settled shows the Δ the receipt froze; a day of the
+    open period shows the live Δ the person page shows, from `_period` — the
+    one computing place. Days before «Премія діє з», days without a norm and
+    days with no marked hours carry nothing.
+    """
+    rows = (
+        await db.execute(
+            select(PremiumPaidDay.day, PremiumPaidDay.delta_amount, PremiumPayout.paid_at)
+            .join(PremiumPayout, PremiumPayout.id == PremiumPaidDay.payout_id)
+            .where(
+                PremiumPaidDay.worker_id == worker.id,
+                PremiumPaidDay.day >= start,
+                PremiumPaidDay.day <= end,
+                PremiumPaidDay.void.is_(False),
+            )
+        )
+    ).all()
+    deltas: dict[date, Decimal] = {row.day: row.delta_amount for row in rows}
+    paid_on = {row.day: to_kyiv(row.paid_at).date() for row in rows}
+    settings = await payroll_settings(db)
+    last = min(end, today_kyiv() - timedelta(days=1))
+    if settings.premium_from is not None and last >= start:
+        period = await _period(db, settings, worker, last)
+        for line in period.lines:
+            if line.settled and start <= line.day <= end and line.day not in deltas:
+                deltas[line.day] = _kopecks(line.delta)
+    return SheetDays(deltas=deltas, paid_on=paid_on)
+
+
+@dataclass(frozen=True)
+class PaidPremium:
+    """One live premium receipt as the salary workbook prints it («ПР-3»)."""
+
+    worker_id: int
+    full_name: str
+    # The post the person is on now, as the workbook's own rows name it.
+    post_code: str
+    post: str
+    date_from: date
+    date_to: date
+    days_count: int
+    percent: Decimal
+    base_amount: Decimal
+    coefficient: Decimal
+    amount: Decimal
+    paid_on: date
+    paid_by: str | None
+
+
+async def paid_in(db: AsyncSession, start: date, end: date) -> list[PaidPremium]:
+    """The live receipts paid in `[start, end]` by their Kyiv `paid_at`, oldest first.
+
+    The salary workbook's «Премія»: money handed over in the period, never an
+    accrual. Bounded by the two dates on `ix_premium_payouts_paid_at`; a voided
+    receipt is no money handed over and is left out.
+    """
+    first, _ = day_bounds(start)
+    _, last = day_bounds(end)
+    rows = (
+        await db.execute(
+            select(PremiumPayout, Worker.full_name, Worker.specialization)
+            .outerjoin(Worker, Worker.id == PremiumPayout.worker_id)
+            .where(
+                PremiumPayout.paid_at >= first,
+                PremiumPayout.paid_at < last,
+                PremiumPayout.voided_at.is_(None),
+            )
+            .order_by(PremiumPayout.paid_at, PremiumPayout.id)
+        )
+    ).all()
+    names = await _names(db, [payout.paid_by_id for payout, _, _ in rows])
+    return [
+        PaidPremium(
+            worker_id=payout.worker_id,
+            full_name=full_name or "—",
+            post_code=code or "",
+            post=post_label(code) if code else "—",
+            date_from=payout.date_from,
+            date_to=payout.date_to,
+            days_count=payout.days_count,
+            percent=payout.percent,
+            base_amount=payout.base_amount,
+            coefficient=payout.coefficient,
+            amount=payout.amount,
+            paid_on=to_kyiv(payout.paid_at).date(),
+            paid_by=names.get(payout.paid_by_id) if payout.paid_by_id is not None else None,
+        )
+        for payout, full_name, code in rows
+    ]
+
+
+async def own_lines(db: AsyncSession, worker: Worker) -> dict[str, Any] | None:
+    """The phone's premium lines under «Норма за період» («ПР-3»); None while it is off.
+
+    Two lines at most, oldest first. The person's last live receipt, while it
+    was paid in the last month:
+    «Премія: 390 ₴ за 25–31.10 · виплачено 01.11».
+    The open period up to yesterday:
+    «Премія: 1 612 ₴ за 01–07.11 · не виплачено»,
+    or at or under «Премія від»: «Премії за період немає: 97,0 %».
+    Nothing about days still held: the office answers that.
+    """
+    settings = await payroll_settings(db)
+    if settings.premium_from is None:
+        return None
+    yesterday = today_kyiv() - timedelta(days=1)
+    lines: list[str] = []
+    recent_from, _ = day_bounds(yesterday - timedelta(days=RECENT_RECEIPT_DAYS))
+    receipt = (
+        await db.execute(
+            select(PremiumPayout)
+            .where(PremiumPayout.worker_id == worker.id, PremiumPayout.voided_at.is_(None))
+            .order_by(PremiumPayout.date_to.desc(), PremiumPayout.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if receipt is not None and receipt.paid_at >= recent_from:
+        lines.append(
+            f"Премія: {hryvnia(receipt.amount)} за {_span(receipt.date_from, receipt.date_to)}"
+            f" · виплачено {to_kyiv(receipt.paid_at):%d.%m}"
+        )
+    period = await _period(db, settings, worker, yesterday)
+    percent = period.percent
+    if period.start is not None and percent is not None:
+        amount = period.amount
+        if amount is not None and amount > 0:
+            lines.append(
+                f"Премія: {hryvnia(amount)} за {_span(period.start, period.end)} · не виплачено"
+            )
+        elif not period.above_gate:
+            lines.append(f"Премії за період немає: {_comma(_tenth(percent), 1)} %")
+    return {"lines": lines} if lines else None
 
 
 def paid_day_refusal(day: date, receipt: date, name: str) -> str:

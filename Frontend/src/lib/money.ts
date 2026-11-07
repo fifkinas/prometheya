@@ -28,6 +28,9 @@ export const PER_HOUR = '₴/год';
 /** The unit of a per-piece premium field: the field shows «20,50», the label says what of. */
 export const PER_UNIT = '₴ за одиницю';
 
+/** The sign alone, for a column heading: «Δ, ₴» («ПР-2»). */
+export const UAH = '₴';
+
 /** «1 583 200» — whole hryvnias grouped by thousands with a hard space. */
 function grouped(whole: number): string {
     return String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
@@ -58,6 +61,16 @@ export function moneyFromKopecks(kopecks: number): string {
 export function money(hryvnia: number): string {
     if (!Number.isFinite(hryvnia)) return '—';
     return moneyFromKopecks(Math.round(hryvnia * 100));
+}
+
+/**
+ * «+1 240 ₴» / «−430 ₴» / «0 ₴» — a signed sum: the premium's day Δ and its
+ * base («ПР-2»), where the sign is the point — a short day lowers the base.
+ */
+export function signedMoney(hryvnia: number): string {
+    if (!Number.isFinite(hryvnia)) return '—';
+    const kopecks = Math.round(hryvnia * 100);
+    return kopecks > 0 ? `+${moneyFromKopecks(kopecks)}` : moneyFromKopecks(kopecks);
 }
 
 /** «180 ₴/год» / «162,50 ₴/год» — one hourly rate («Щ»: the rates are a list). */

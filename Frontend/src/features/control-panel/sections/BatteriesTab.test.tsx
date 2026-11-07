@@ -22,7 +22,6 @@ vi.mock('@/api/director.api', () => ({
         getMaterials: vi.fn(),
         getMaterialKinds: vi.fn(),
         replaceBatteryComponents: vi.fn(),
-        replaceBatteryBonuses: vi.fn(),
         getBatteryTitleFit: vi.fn(),
     },
 }));

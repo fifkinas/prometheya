@@ -61,31 +61,14 @@ describe('the norm clock in words («У-5»)', () => {
         expect(details).toEqual(['до премії ще 2 шт']);
     });
 
-    it('shows the premium on the own phone as a display, never an accrual', () => {
-        const over = clock({
-            packs_left: 0,
-            seconds_left: 0,
-            over_norm_units: 3,
-            bonus_kopecks: 4500,
-            rate_missing: false,
-        });
+    it('carries no money: the piece bonus line is retired («ПР-4»)', () => {
+        const done = clock({ packs_left: 0, seconds_left: 0 });
 
-        expect(clockLines(over, true).details).toEqual([
-            'понад норму: 3 шт',
-            'премія ≈ 45\u00A0₴ — показ, не нарахування',
-        ]);
-        expect(clockLines(over, false).details).toEqual(['понад норму: 3 шт']);
-    });
-
-    it('names an article with no rate instead of drawing ₴0', () => {
-        const over = clock({
-            packs_left: 0,
-            over_norm_units: 1,
-            bonus_kopecks: 0,
-            rate_missing: true,
-        });
-
-        expect(clockLines(over, true).details).toContain('ставку для 8S4P не задано');
+        for (const own of [true, false]) {
+            const { details } = clockLines(done, own);
+            expect(details.some((line) => line.includes('премія ≈'))).toBe(false);
+            expect(details.some((line) => line.includes('понад норму'))).toBe(false);
+        }
     });
 
     it('fills the board cell with the time, the units, «виконано» or a dash', () => {
