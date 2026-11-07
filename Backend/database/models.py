@@ -2944,6 +2944,165 @@ class CatalogMediaJob(Base):
     )
 
 
+# The nine layer codes, written once for the three CHECKs below. They are the
+# codes of `core.battery_layers.LAYERS` (q2 b, 07.11.2026: the nine are fixed),
+# and `tests/test_catalog_tuning.py` holds the two lists equal.
+LAYER_CODES_SQL = (
+    "'cells', 'weld_strip', 'balancer', 'holder', 'power', 'insulation', 'solder', 'shell', 'other'"
+)
+
+
+# 🔥 ENTITY 4g: what a part of a model is called and where it belongs («Р-25g-a»)
+class PartRule(Base):
+    """A name or a layer a person gave a group of parts — the classifier's data.
+
+    `scope` 'plant' is the plant's dictionary (keyed by the CAD name after
+    `normalise`, the table «Р-25f» was going to be); 'card' is one battery's
+    own (by name, by the CAD appearance `[Color …]`, or by one node of one
+    file). `state` 'draft' is what the tuning screen saved and the tables do
+    not see yet; «Показувати на столах» makes it 'live'. Nothing is deleted:
+    a replaced or withdrawn rule gets `retired_at` (the batch «Ш» rule).
+    """
+
+    __tablename__ = "part_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scope: Mapped[str] = mapped_column(String(5), nullable=False)
+    # The card a 'card' rule belongs to; NULL for the plant. CASCADE, as
+    # `catalog_media.battery_id`: a card deleted (only ever one with no
+    # history) takes its model and the rules about that model with it.
+    battery_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_part_rules_battery", ondelete="CASCADE"),
+        nullable=True,
+    )
+    match_kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    match_key: Mapped[str] = mapped_column(String(300), nullable=False)
+    # The digest of the file's binary chunk a 'node' rule's index points into.
+    media_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    layer_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    name_uk: Mapped[str | None] = mapped_column(String, nullable=True)
+    state: Mapped[str] = mapped_column(String(5), nullable=False, server_default=sa_text("'draft'"))
+    created_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "(scope = 'plant' AND battery_id IS NULL) OR (scope = 'card' AND battery_id IS NOT NULL)",
+            name="ck_part_rules_scope",
+        ),
+        CheckConstraint(
+            "match_kind IN ('name', 'appearance', 'node')", name="ck_part_rules_match_kind"
+        ),
+        # The CAD look is no evidence across batteries: only a card's rule
+        # may match by appearance or by one node.
+        CheckConstraint(
+            "match_kind = 'name' OR scope = 'card'", name="ck_part_rules_card_only_kinds"
+        ),
+        CheckConstraint("btrim(match_key) <> ''", name="ck_part_rules_match_key"),
+        CheckConstraint(
+            "(match_kind = 'node') = (media_sha IS NOT NULL) "
+            "AND (media_sha IS NULL OR media_sha ~ '^[0-9a-f]{64}$')",
+            name="ck_part_rules_media_sha",
+        ),
+        CheckConstraint(
+            f"layer_code IS NULL OR layer_code IN ({LAYER_CODES_SQL})",
+            name="ck_part_rules_layer_code",
+        ),
+        CheckConstraint(
+            "name_uk IS NULL OR char_length(btrim(name_uk)) BETWEEN 1 AND 60",
+            name="ck_part_rules_name_uk",
+        ),
+        CheckConstraint("state IN ('draft', 'live')", name="ck_part_rules_state"),
+        CheckConstraint(
+            "(retired_at IS NULL) = (retired_by_name IS NULL)", name="ck_part_rules_retired"
+        ),
+        # One draft and one live rule per key, among the rules not retired.
+        # NULLS NOT DISTINCT, or every plant rule (battery_id NULL) would be
+        # distinct from every other and the plant could hold two live rules
+        # for one CAD name.
+        Index(
+            "uq_part_rules_key",
+            "scope",
+            "battery_id",
+            "match_kind",
+            "match_key",
+            "state",
+            unique=True,
+            postgresql_where=sa_text("retired_at IS NULL"),
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+
+class LayerLabel(Base):
+    """What each of the nine layers is called on every screen and every table.
+
+    Plant-wide (concept §5 ★): one switch must not read differently on two
+    tables. Seeded by the migration with the labels of `LAYERS`.
+    """
+
+    __tablename__ = "layer_labels"
+
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    label_uk: Mapped[str] = mapped_column(String, nullable=False)
+    # NULL on the nine rows the migration seeded: nobody typed them.
+    updated_by_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(f"code IN ({LAYER_CODES_SQL})", name="ck_layer_labels_code"),
+        CheckConstraint(
+            "char_length(btrim(label_uk)) BETWEEN 1 AND 40", name="ck_layer_labels_label"
+        ),
+    )
+
+
+class CatalogStageView(Base):
+    """One stage's view of one battery's model: each layer shown, ghosted or hidden.
+
+    The table only, in «Р-25g-a»; the route that writes it and the default
+    views are «Р-25g-c». A publish stamps the card's rows into the file's root
+    `extras.stage_views`.
+    """
+
+    __tablename__ = "catalog_stage_views"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    battery_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("battery_configs.id", name="fk_catalog_stage_views_battery", ondelete="CASCADE"),
+        nullable=False,
+    )
+    stage: Mapped[str] = mapped_column(String(10), nullable=False)
+    layers: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    updated_by_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('assembly', 'welding', 'soldering', 'testing')",
+            name="ck_catalog_stage_views_stage",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(layers) = 'object' AND NOT jsonb_path_exists(layers, "
+            "'$.keyvalue() ? (!(@.key like_regex \"^(cells|weld_strip|balancer|holder|"
+            'power|insulation|solder|shell|other)$") '
+            '|| !(@.value == "shown" || @.value == "ghost" || @.value == "hidden"))\')',
+            name="ck_catalog_stage_views_layers",
+        ),
+        UniqueConstraint("battery_id", "stage", name="uq_catalog_stage_views_battery_stage"),
+    )
+
+
 class WorkerSession(Base):
     """One signed-in device, so that signing out of one is possible at all.
 

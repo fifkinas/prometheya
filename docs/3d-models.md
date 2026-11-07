@@ -256,6 +256,34 @@ The classifier is linear in what the file contains, because the file is whoever 
 
 A layer no part has is still dropped from the manifest, «Інше» included. The two reference exports classify exactly as before — `by_family` is 0 on both, and every count in the table above is unchanged; the report now carries `layers_resolved_by_family` and `layers_other` beside `layers_resolved_by_material`. On the owner's ten names: the two cells → `cells`, `Duct tape_2x9` → `insulation`, `OuterShell` → `shell`, the four strips → `weld_strip`, and the two the refusal did not print land in «Інше» unless a family word names them.
 
+## Names and layers as data (Р-25g-a)
+
+Since 07.11.2026 a part's group and its Ukrainian name are rows, not code. Two CAD exports in seven weeks each needed a code change and a deploy to leave «Інше»; now a director names the part on the card and publishes, and the file on the tables is rewritten once. The routes are in `api/routers/catalog_tuning.py`, the logic in `services/catalog_tuning_service.py`, the classifier and the rule types in `core/battery_layers.py`, the stamp and the restamp in `services/catalog_media_service.py`.
+
+**The rule order.** `classify(gltf, rules)` places every mesh node by the first step that answers:
+
+1. **The card's rules** — by node (`match_kind='node'`, the node index, valid only for the geometry it was made on), then by the CAD name, then by the appearance (the sorted, de-duplicated material names of a nameless body: `[Color I05]`).
+2. **The plant's rules** — by the CAD name only. A plant rule by appearance is refused by the schema (`ck_part_rules_card_only_kinds`) and ignored by the classifier if one is ever hand-written: `[Color I05]` on another battery may be anything.
+3. **The exact table** (`PART_LAYERS`, `Kvadrat_`), then **the family words**, then **the material** of a nameless body, then **«Інше»** — the order «Ж-2c» set, unchanged.
+
+A rule carries a layer, a name, or both; a rule with only a name names the part and leaves its layer to the steps below. Without rules the classifier gives exactly what it gave before — the reference pack's 162 / 14 / 24 / 6 / 14 / 18 / 7 is asserted both ways. The match key is the CAD name after `normalise` (copy marks dropped, case folded), the same key the table uses. A material clone that `split_by_layer` renamed (`Nickel (weld_strip)`) answers to its own material: the classifier strips the ` (layer)` tail, so a restamp classifies the stored file exactly as the upload classified the source, and part keys stay stable.
+
+**Who decides the scope (the owner's answer «a» to q1).** A name rule for a part the CAD named is the plant's — every card with that name gets it — unless the rule is marked `card_only`. An appearance rule and a node rule are always the card's.
+
+**The stamp.** Every mesh node's `extras` carries `layer`, `part` (`n:<key>` for a named part, `a:<appearance>` for a nameless body — two nameless bodies of the same materials share a part), `pid` (the node index) and `name_uk` (the rule's name, else the layer's label). The root `extras.layers` manifest takes its labels from `layer_labels`, keys and types unchanged; the root `extras.stage_views` is written only when the card has rows in `catalog_stage_views` (the table exists; its screen is a later batch).
+
+**The restamp is idempotent.** `restamp(content, inputs=…)` re-reads the stored gzip, re-classifies, rewrites the JSON chunk only — the BIN chunk, the meshes, accessors, materials and images byte-identical — and packs it with `gzip mtime=0`. The same file and the same rules give the same bytes and the same sha, so a publish that changed nothing writes nothing and keeps the `?v=` every station has cached. A rule moving a node into another layer does not re-split its material: the look stays what the upload made, only the switches move.
+
+**The draft and the publish.** `PUT …/model3d/tuning/rules` saves a draft (`state='draft'`): it changes nothing on the tables. `POST …/model3d/tuning/publish {base_v}` makes the card's drafts live — and a plant draft only when this card's model has that part — restamps the file once, and answers 409 «Модель змінили, поки ви налаштовували (who о HH:MM). Оновіть сторінку — ваші чернетки збережено» when `base_v` is not the version on the tables. A new version only when the sha moved; the snapshot (`thumb`) is cleared only when the membership of «Інше» changed, because that is the only change a snapshot shows. The journal line reads «…: показано на столах: N змін».
+
+**The refusals, verbatim.** «Назва порожня — напишіть, що це за деталь»; «Назва містить російську літеру «ы» — напишіть українською» (the letter named: ы, э, ё, ъ); «Назва довша за 60 символів (61) — скоротіть її»; and one name for two groups of one model: «Назва «…» вже є у цій моделі (шар «…»). Оберіть іншу — або перенесіть деталь у ту саму групу». The duplicate is checked against the names people gave, not against the default labels — two parts both called «Холдер» by default are not a conflict.
+
+**Nothing is deleted.** A replaced draft, a withdrawn rule and a plant rule taken off the dictionary are retired (`retired_at`, `retired_by_name`), never DELETEd. Every action writes one «Каталог» line at once — «деталь «…» ×N: назва «а» → «б»», «шар «…» → «…»», « — для всього заводу» for a plant rule.
+
+**Every path that stores a model stamps with the rules live at that moment**: the direct upload (≤ 6 MB), the worker's result, and «Підтвердити», which restamps the ready job, so a rule added while the job waited is on the card.
+
+**The plant's dictionary** — `GET /api/v1/catalog/part-rules` and `POST /part-rules/{id}/retire`, `GET /layer-labels` and `PUT /layer-labels/{code}` (a label of 1–40 characters) — is MANAGE_SYSTEM. A station reads none of these routes; it gets the names inside the file at the next `?v=`.
+
 ## What the metals look like, and how the viewer is lit
 
 These two belong in one section because they were twice mistaken for each other.

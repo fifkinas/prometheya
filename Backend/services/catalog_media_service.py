@@ -47,8 +47,8 @@ import asyncio
 import gzip
 import hashlib
 import io
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from PIL import Image
@@ -660,8 +660,60 @@ def _refuse_a_scene_that_is_not_a_pack(
     return cells_box or scene_box, scene_box
 
 
-def _stamp(gltf: dict[str, Any], assignments: dict[int, str]) -> None:
-    """Write the layer code into every classified mesh node's `extras`.
+@dataclass(frozen=True)
+class StampInputs:
+    """What the stamp reads from the database («Р-25g-a»), loaded before the thread starts.
+
+    `rows` are the rules in force (the card's and the plant's), `labels` the
+    nine layers' names from `layer_labels`, `views` the card's stage views
+    from `catalog_stage_views` (stage → layer code → shown / ghost / hidden).
+    Empty everywhere is a stamp exactly as it was before rules existed, with
+    the labels of `LAYERS`.
+    """
+
+    rows: tuple[battery_layers.RuleRow, ...] = ()
+    labels: Mapping[str, str] = field(default_factory=dict)
+    views: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+
+
+NO_STAMP_INPUTS = StampInputs()
+
+_DEFAULT_LABELS = {layer.code: layer.label_uk for layer in battery_layers.LAYERS}
+
+
+def label_of(code: str, labels: Mapping[str, str]) -> str:
+    """The layer's name on the tables: `layer_labels`, else the label `LAYERS` carries."""
+    return labels.get(code) or _DEFAULT_LABELS.get(code, code)
+
+
+def labelled(manifest: list[dict[str, Any]], labels: Mapping[str, str]) -> list[dict[str, Any]]:
+    """The manifest with each `label_uk` read from `layer_labels` — same keys, same types."""
+    return [{**entry, "label_uk": label_of(entry["code"], labels)} for entry in manifest]
+
+
+def geometry_sha(glb: Glb) -> str:
+    """The digest of the binary chunk — what a node rule is pinned to («Р-25g-a»).
+
+    The stored file's own `sha256` changes at every publish, because the JSON
+    chunk is rewritten; the binary chunk is never touched after the upload, so
+    this digest names the geometry a node index points into, and a new upload
+    of other geometry never inherits a rule about one of its nodes.
+    """
+    return hashlib.sha256(glb.bin).hexdigest()
+
+
+def classify_with(glb: Glb, inputs: StampInputs) -> battery_layers.Classification:
+    """The classifier over this file with the rules of `inputs`."""
+    rules = battery_layers.PartRules.from_rows(inputs.rows, geometry_sha=geometry_sha(glb))
+    return battery_layers.classify(glb.gltf, rules)
+
+
+def _stamp(
+    gltf: dict[str, Any],
+    classification: battery_layers.Classification,
+    labels: Mapping[str, str] | None = None,
+) -> None:
+    """Write the layer code, the group, the index and the name into every mesh node's `extras`.
 
     This is the whole reason the classification happens on the server. three.js
     hands `extras` back verbatim as `object.userData`, while it SANITISES the
@@ -673,22 +725,34 @@ def _stamp(gltf: dict[str, Any], assignments: dict[int, str]) -> None:
     An `extras` that is not an object is replaced rather than merged into. It
     is not a shape any exporter in this chain writes, and the alternative is a
     TypeError inside the upload of a file whose only fault is cosmetic.
+
+    «Р-25g-a» adds three keys beside `layer`, and never renames or retypes it:
+    `part` (the group key — `n:` and the normalised CAD name, or `a:` and the
+    sorted materials of a nameless body), `pid` (the node's index in this file,
+    which a rewrite of the JSON never moves) and `name_uk` (the name a rule
+    gave, else the layer's label from `layer_labels`). The viewer overlays a
+    draft by `part` / `pid` and never by the CAD name, for the reason above.
     """
     nodes = gltf.get("nodes")
     if not isinstance(nodes, list):
         return
-    for index, code in assignments.items():
+    labels = labels or {}
+    for index, code in classification.assignments.items():
         extras = nodes[index].get("extras")
         if not isinstance(extras, dict):
             extras = {}
             nodes[index]["extras"] = extras
         extras["layer"] = code
+        extras["part"] = classification.parts.get(index, battery_layers.PART_NAMELESS)
+        extras["pid"] = index
+        extras["name_uk"] = classification.names.get(index) or label_of(code, labels)
 
 
 def _stamp_root(
     gltf: dict[str, Any],
     layers: list[dict[str, Any]] | None,
     frame_box: dict[str, list[float]] | None,
+    views: Mapping[str, Mapping[str, str]] | None = None,
 ) -> None:
     """Put the manifest and the camera box into the glTF's own root `extras`.
 
@@ -712,9 +776,22 @@ def _stamp_root(
         extras["layers"] = layers
     if frame_box is not None:
         extras["frame_box"] = frame_box
+    # «Р-25g-a»: the card's stage views, only when the card has any — a file
+    # with no views carries no key, so the viewer's default is the one place
+    # a default lives («Р-25g-c»).
+    if views:
+        extras["stage_views"] = {stage: dict(view) for stage, view in sorted(views.items())}
+    else:
+        extras.pop("stage_views", None)
 
 
-def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) -> PreparedModel:
+def prepare_model(
+    raw: bytes,
+    *,
+    owner_kind: str,
+    limit: int = MAX_MODEL_BYTES,
+    inputs: StampInputs | None = None,
+) -> PreparedModel:
     """Measure, refuse, stamp, compress. Synchronous and slow — call it in a thread.
 
     The size check is here as well as in the router, and they answer with
@@ -728,7 +805,11 @@ def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) 
     `MAX_STORED_MODEL_BYTES` for the output of its seven passes and gets the
     sentence that fits a file the server already compressed. Every other caller
     keeps the 6 MiB and today's sentence.
+
+    `inputs` («Р-25g-a») are the rules, labels and stage views live at this
+    moment, loaded by the caller; None stamps with none of them.
     """
+    inputs = inputs or NO_STAMP_INPUTS
     if owner_kind not in OWNER_KINDS:
         raise ValueError(f"unknown owner kind {owner_kind!r}")
     if len(raw) > limit:
@@ -747,15 +828,17 @@ def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) 
             # a connector or a reel of wire: classifying those against a table
             # of battery part names would refuse every one of them for a
             # «невідома деталь» that is the whole model.
-            classification = battery_layers.classify(glb.gltf)
+            classification = classify_with(glb, inputs)
             frame_box, _scene = _refuse_a_scene_that_is_not_a_pack(glb, classification)
         else:
             frame_box = box_union(_mesh_boxes(glb, mesh_node_indices(glb.gltf)).values())
 
-        layers = classification.manifest if classification is not None else None
+        layers = (
+            labelled(classification.manifest, inputs.labels) if classification is not None else None
+        )
         corrected = 0
         if classification is not None:
-            _stamp(glb.gltf, classification.assignments)
+            _stamp(glb.gltf, classification, inputs.labels)
             # Before `apply_looks`, and only for a battery: it is the layer
             # codes that were just stamped which say which of the 62 nodes
             # wearing `Nickel` are the strip and which are the cell caps. A
@@ -768,7 +851,9 @@ def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) 
         corrected += apply_looks(glb.gltf)
 
         json_box = _as_json_box(frame_box)
-        _stamp_root(glb.gltf, layers, json_box)
+        _stamp_root(
+            glb.gltf, layers, json_box, inputs.views if classification is not None else None
+        )
         stamped = write_glb(glb)
     except GlbError as exc:
         # Everything the parser can still discover while the file is being
@@ -808,6 +893,100 @@ def prepare_model(raw: bytes, *, owner_kind: str, limit: int = MAX_MODEL_BYTES) 
         layers=layers,
         frame_box=json_box,
     )
+
+
+# --- the restamp («Р-25g-a») ------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Restamped:
+    """A saved model with its names and layers written again, and what moved."""
+
+    #: In the stored form it came in (gzip, `mtime=0`, or as it was).
+    content: bytes
+    #: The DECOMPRESSED length, as everywhere else.
+    byte_size: int
+    #: Of the DECOMPRESSED bytes — equal to the old one when nothing changed.
+    sha256: str
+    layers: list[dict[str, Any]]
+    classification: battery_layers.Classification
+    geometry_sha: str
+    #: The mesh nodes in «Інше» before and after: the card's snapshot is reset
+    #: only when this set moved (grey ↔ coloured), never for a name alone.
+    other_before: frozenset[int]
+    other_after: frozenset[int]
+
+
+def _unpack(content: bytes, encoding: str) -> bytes:
+    return gzip.decompress(content) if encoding == "gzip" else content
+
+
+def _pack(stamped: bytes, encoding: str) -> bytes:
+    # `mtime=0`, as `prepare_model` does: the same model twice is the same bytes.
+    return gzip.compress(stamped, compresslevel=9, mtime=0) if encoding == "gzip" else stamped
+
+
+def read_stored(content: bytes, encoding: str = "gzip") -> Glb:
+    """A stored model parsed back — synchronous, call it in a thread."""
+    try:
+        return read_glb(_unpack(content, encoding))
+    except (GlbError, OSError, EOFError) as exc:
+        raise ValidationError(NOT_A_GLB_REFUSAL) from exc
+
+
+def restamp(
+    content: bytes, *, inputs: StampInputs, encoding: str = "gzip", pack: bool = True
+) -> Restamped:
+    """Write the names and layers into a saved model again. Pure; synchronous and slow.
+
+    Only the JSON chunk changes, and in it only the `extras` the stamp owns:
+    every node's `layer` / `part` / `pid` / `name_uk`, and the root's `layers`
+    and `stage_views`. Geometry, textures, materials, the node tree and the
+    binary chunk come out byte-identical — no `gltf-transform`, no metal
+    correction again, no new camera box. The classifier runs over the CAD
+    names the file still carries, with `inputs` — which is how an old file
+    without `part` / `pid` gets them at its first publish.
+
+    Idempotent: the same file and the same inputs give the same bytes and the
+    same `sha256`, so a publish with nothing to change makes no new version.
+    `pack=False` skips the gzip when only the digest is wanted.
+    """
+    glb = read_stored(content, encoding)
+    meshes = mesh_node_indices(glb.gltf)
+    nodes = glb.gltf.get("nodes") or []
+    other_before = frozenset(
+        index
+        for index in meshes
+        if isinstance(nodes[index].get("extras"), dict)
+        and nodes[index]["extras"].get("layer") == battery_layers.OTHER
+    )
+    classification = classify_with(glb, inputs)
+    layers = labelled(classification.manifest, inputs.labels)
+    _stamp(glb.gltf, classification, inputs.labels)
+    root = glb.gltf.get("extras")
+    frame_box = root.get("frame_box") if isinstance(root, dict) else None
+    _stamp_root(glb.gltf, layers, frame_box, inputs.views)
+    stamped = write_glb(glb)
+    return Restamped(
+        content=_pack(stamped, encoding) if pack else stamped,
+        byte_size=len(stamped),
+        sha256=hashlib.sha256(stamped).hexdigest(),
+        layers=layers,
+        classification=classification,
+        geometry_sha=geometry_sha(glb),
+        other_before=other_before,
+        other_after=frozenset(
+            index
+            for index, code in classification.assignments.items()
+            if code == battery_layers.OTHER
+        ),
+    )
+
+
+async def restamp_async(
+    content: bytes, *, inputs: StampInputs, encoding: str = "gzip"
+) -> Restamped:
+    return await asyncio.to_thread(restamp, content, inputs=inputs, encoding=encoding)
 
 
 # --- the photograph pipeline ----------------------------------------------
@@ -1294,8 +1473,10 @@ def media_block(versions: dict[int, dict[str, str | None]], owner_id: int) -> di
 # plant waiting for one director's upload.
 
 
-async def prepare_model_async(raw: bytes, *, owner_kind: str) -> PreparedModel:
-    return await asyncio.to_thread(prepare_model, raw, owner_kind=owner_kind)
+async def prepare_model_async(
+    raw: bytes, *, owner_kind: str, inputs: StampInputs | None = None
+) -> PreparedModel:
+    return await asyncio.to_thread(prepare_model, raw, owner_kind=owner_kind, inputs=inputs)
 
 
 async def prepare_photo_async(raw: bytes) -> PreparedPhoto:

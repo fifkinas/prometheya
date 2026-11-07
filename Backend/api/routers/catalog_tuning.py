@@ -1,0 +1,168 @@
+"""The tuning routes of a card's model («Р-25g-a»): drafts, publish, the plant's dictionary.
+
+A sibling of `catalog_media.py` under the same prefix, and included BEFORE it
+in `main.py` on purpose: `POST /api/v1/catalog/part-rules/{id}/retire` has the
+shape of that router's `POST /{owner_kind}/{owner_id}/{kind}`, and FastAPI
+answers the first route whose path matches — a 422 about an unknown owner
+kind, not this route — if the general one is registered first.
+
+Every write is behind a right: a card's rules behind the card's own write
+right (`_assert_may_write`; a battery is MANAGE_SYSTEM), the plant's
+dictionary and the layer labels behind MANAGE_SYSTEM. The station reads
+nothing here; it gets the names inside the file, at the next `?v=`.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api.routers.catalog_media import OwnerKind, _assert_may_write
+from core.ratelimit import RateLimit
+from core.security import Permission, RequirePermission, get_current_user
+from database.config import get_db
+from database.models import Worker
+from services import catalog_tuning_service as tuning
+
+router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
+
+_WRITES = [Depends(RateLimit("catalog_tuning", limit=300, window=600))]
+
+
+class RuleBody(BaseModel):
+    match_kind: str = Field(max_length=20)
+    match_key: str = Field(max_length=300)
+    media_sha: str | None = Field(default=None, max_length=64)
+    layer_code: str | None = Field(default=None, max_length=20)
+    # Not capped here: the 61st character is the service's Ukrainian sentence,
+    # not pydantic's English one.
+    name_uk: str | None = Field(default=None, max_length=2000)
+    card_only: bool = False
+
+
+class PublishBody(BaseModel):
+    base_v: str = Field(max_length=64)
+
+
+class LabelBody(BaseModel):
+    label_uk: str | None = Field(default=None, max_length=2000)
+
+
+def _writer(user: Worker, owner_kind: str) -> None:
+    _assert_may_write(user, owner_kind)
+    tuning.require_battery(owner_kind)
+
+
+@router.get("/{owner_kind}/{owner_id}/model3d/tuning")
+async def get_model_tuning(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """The live version, the groups of parts, the drafts and their diffs."""
+    _writer(current_user, owner_kind)
+    return {"status": "success", "data": await tuning.tuning_state(db, owner_id)}
+
+
+@router.put("/{owner_kind}/{owner_id}/model3d/tuning/rules", dependencies=_WRITES)
+async def put_model_rule(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    body: RuleBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Create or replace one draft rule; journaled at once, «було → стало»."""
+    _writer(current_user, owner_kind)
+    rule = await tuning.put_rule(
+        db,
+        owner_id,
+        tuning.RuleInput(
+            match_kind=body.match_kind,
+            match_key=body.match_key,
+            media_sha=body.media_sha,
+            layer_code=body.layer_code,
+            name_uk=body.name_uk,
+            card_only=body.card_only,
+        ),
+        actor_name=current_user.full_name,
+    )
+    return {"status": "success", "data": rule}
+
+
+@router.post("/{owner_kind}/{owner_id}/model3d/tuning/rules/{rule_id}/retire", dependencies=_WRITES)
+async def retire_model_rule(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    rule_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Withdraw a rule — never a DELETE; the row is retired and journaled."""
+    _writer(current_user, owner_kind)
+    rule = await tuning.retire_card_rule(db, owner_id, rule_id, actor_name=current_user.full_name)
+    return {"status": "success", "data": rule}
+
+
+@router.post("/{owner_kind}/{owner_id}/model3d/tuning/publish", dependencies=_WRITES)
+async def publish_model_tuning(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    body: PublishBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """«Показувати на столах»: the drafts go live and the file is rewritten once.
+
+    409 when `base_v` is not the version on the tables — somebody published or
+    uploaded meanwhile; the drafts stay.
+    """
+    _writer(current_user, owner_kind)
+    answer = await tuning.publish(
+        db, owner_id, base_v=body.base_v, actor_name=current_user.full_name
+    )
+    return {"status": "success", "data": answer}
+
+
+@router.get("/part-rules")
+async def list_part_rules(
+    limit: int = Query(tuning.LIST_LIMIT_DEFAULT, ge=1, le=tuning.LIST_LIMIT_MAX),
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict[str, Any]:
+    """The plant's dictionary, live and retired, newest first."""
+    return {"status": "success", "data": await tuning.plant_rules(db, limit=limit)}
+
+
+@router.post("/part-rules/{rule_id}/retire", dependencies=_WRITES)
+async def retire_part_rule(
+    rule_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict[str, Any]:
+    rule = await tuning.retire_plant_rule(db, rule_id, actor_name=current_user.full_name)
+    return {"status": "success", "data": rule}
+
+
+@router.get("/layer-labels")
+async def list_layer_labels(
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict[str, Any]:
+    return {"status": "success", "data": await tuning.layer_labels(db)}
+
+
+@router.put("/layer-labels/{code}", dependencies=_WRITES)
+async def put_layer_label(
+    code: str,
+    body: LabelBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict[str, Any]:
+    """Rename one of the nine layers for the whole plant; journaled."""
+    label = await tuning.set_layer_label(db, code, body.label_uk, actor_name=current_user.full_name)
+    return {"status": "success", "data": label}

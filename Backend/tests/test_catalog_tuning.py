@@ -1,0 +1,915 @@
+"""Names and layers of a model's parts as data («Р-25g-a»).
+
+The defect this batch answers: every new CAD export with a part name the code
+did not know landed in «Інше», and the only repairs were a code change and a
+deploy (twice in seven weeks) or a CAD re-export (the owner's answer «a» to
+«В-39»). Now a director names the part on the site; the rule is a row, the
+classifier reads it, and the saved file is rewritten once at publish.
+
+What is pinned here: the rule order of the classifier (card → plant → table
+→ family → material → «Інше», a plant rule never by appearance, a node rule
+only on its own geometry), the stamp's keys, the idempotent restamp, the
+schema's refusals, and the routes — each Ukrainian sentence verbatim, the
+rights, the 409, the journal, the snapshot reset.
+"""
+
+import gzip
+import json
+import re
+import struct
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy import text as sa_text
+from sqlalchemy.exc import IntegrityError
+
+from core import battery_layers
+from core.glb import read_glb
+from core.security import create_kiosk_token
+from core.timeutils import to_kyiv
+from database.models import (
+    LAYER_CODES_SQL,
+    AdminActionLog,
+    BatteryConfig,
+    CatalogMedia,
+    CatalogMediaJob,
+    PartRule,
+)
+from main import CONSTRAINT_MESSAGES
+from services import catalog_media_service as media
+from services import catalog_tuning_service as tuning
+from services import model_jobs
+
+CELL_NAME = "Cell_21700 _Sams_50S"
+BINARY = bytes(range(16)) * 4
+
+
+def _padded(payload: bytes, filler: bytes) -> bytes:
+    return payload + filler * ((4 - len(payload) % 4) % 4)
+
+
+def make_glb(gltf: dict, binary: bytes = BINARY) -> bytes:
+    body = _padded(json.dumps(gltf, ensure_ascii=False).encode("utf-8"), b" ")
+    chunks = struct.pack("<II", len(body), 0x4E4F534A) + body
+    if binary:
+        blob = _padded(binary, b"\x00")
+        chunks += struct.pack("<II", len(blob), 0x004E4942) + blob
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
+
+
+def an_assembly(bodies: list[tuple[str | None, str | None]]) -> dict:
+    """The SimLab shape of the owner's exports: an axis node, the root assembly, the parts.
+
+    One named cell first, so the assembly has a named part below it and is
+    the root, not a part; then one body per `(part name or None, material)`.
+    """
+    materials: list[str] = []
+    nodes: list[dict] = [
+        {"matrix": [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1], "children": [1]},
+        {"name": "Assembly-424", "children": []},
+    ]
+    meshes: list[dict] = []
+
+    def body(part: str | None, material: str | None) -> int:
+        primitive: dict = {"attributes": {"POSITION": 0}, "mode": 4}
+        if material is not None:
+            if material not in materials:
+                materials.append(material)
+            primitive["material"] = materials.index(material)
+        meshes.append({"primitives": [primitive]})
+        nodes.append({"name": "Geom3D", "mesh": len(meshes) - 1})
+        leaf = len(nodes) - 1
+        nodes.append({"name": part, "children": [leaf]} if part else {"children": [leaf]})
+        return len(nodes) - 1
+
+    nodes[1]["children"].append(body(CELL_NAME, None))
+    for part, material in bodies:
+        nodes[1]["children"].append(body(part, material))
+
+    gltf: dict = {
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "scene": 0,
+        "nodes": nodes,
+        "meshes": meshes,
+        "accessors": [
+            {
+                "componentType": 5126,
+                "count": 3,
+                "type": "VEC3",
+                "min": [0.0, 0.0, 0.0],
+                "max": [0.1, 0.1, 0.1],
+            }
+        ],
+        "buffers": [{"byteLength": len(BINARY)}],
+    }
+    if materials:
+        gltf["materials"] = [{"name": name} for name in materials]
+    return gltf
+
+
+# The second export's twelve faces, two kinds, and two unknown CAD names.
+BODIES: list[tuple[str | None, str | None]] = [
+    ("Difference", None),
+    ("Bracket 4", None),
+    ("Bracket 5", None),
+    ("Strip 3P", None),
+    (None, "[Color I05]"),
+    (None, "[Color I05]"),
+    (None, "Nickel"),
+]
+
+
+def a_pack() -> bytes:
+    return make_glb(an_assembly(BODIES))
+
+
+def pids_of(classification: battery_layers.Classification, part: str) -> list[int]:
+    return sorted(pid for pid, key in classification.parts.items() if key == part)
+
+
+def gltf_of(content: bytes) -> dict:
+    return read_glb(gzip.decompress(content)).gltf
+
+
+def plant(key: str, **kwargs) -> battery_layers.RuleRow:
+    return battery_layers.RuleRow(scope="plant", match_kind="name", match_key=key, **kwargs)
+
+
+def card(kind: str, key: str, **kwargs) -> battery_layers.RuleRow:
+    return battery_layers.RuleRow(scope="card", match_kind=kind, match_key=key, **kwargs)
+
+
+def rules(*rows: battery_layers.RuleRow, sha: str | None = None) -> battery_layers.PartRules:
+    return battery_layers.PartRules.from_rows(rows, geometry_sha=sha)
+
+
+# --- the classifier reads rules -------------------------------------------------
+
+
+class TestTheRuleOrder:
+    def test_without_rules_the_reference_pack_keeps_the_doc_counts(self):
+        """162 / 14 / 24 / 6 / 14 / 18 / 7 — `docs/3d-models.md`, «The layers»."""
+        parts = (
+            [(f"{CELL_NAME}_{n}", None) for n in range(161)]
+            + [(f"Kvadrat_{n}", None) for n in range(14)]
+            + [("JST XH2.54 7P", None)] * 12
+            + [("od=1,7 cm id=0,7 cm", None)] * 12
+            + [("Difference", None)] * 6
+            + [("od=4,6 cm id=2,4 cm", None)] * 14
+            + [(f"Insulating ring 21700#{n}", None) for n in range(18)]
+            + [("Soldering", None)] * 7
+        )
+        gltf = an_assembly(parts)
+        plain = battery_layers.classify(gltf)
+        ruled = battery_layers.classify(gltf, battery_layers.NO_RULES)
+
+        counts = {entry["code"]: entry["node_count"] for entry in plain.manifest}
+        assert counts == {
+            "cells": 162,
+            "weld_strip": 14,
+            "balancer": 24,
+            "holder": 6,
+            "power": 14,
+            "insulation": 18,
+            "solder": 7,
+        }
+        assert plain.assignments == ruled.assignments
+        assert plain.manifest == ruled.manifest
+        assert plain.by_family == 0 and plain.unresolved == []
+
+    def test_a_card_rule_beats_a_plant_rule(self):
+        gltf = an_assembly(BODIES)
+        result = battery_layers.classify(
+            gltf,
+            rules(
+                plant("Bracket 4", layer_code="holder", name_uk="Кронштейн"),
+                card("name", "bracket 4", layer_code="power", name_uk="Тримач проводу"),
+            ),
+        )
+        (pid,) = pids_of(result, "n:bracket 4")
+        assert result.assignments[pid] == "power"
+        assert result.names[pid] == "Тримач проводу"
+        assert result.sources[pid] == battery_layers.SOURCE_RULE
+
+    def test_a_plant_rule_beats_the_exact_table(self):
+        gltf = an_assembly(BODIES)
+        result = battery_layers.classify(gltf, rules(plant("Difference", layer_code="shell")))
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == "shell"
+
+    def test_a_rule_without_a_layer_only_names_the_part(self):
+        gltf = an_assembly(BODIES)
+        result = battery_layers.classify(gltf, rules(plant("Difference", name_uk="Пластини")))
+        (pid,) = pids_of(result, "n:difference")
+        assert result.assignments[pid] == "holder"
+        assert result.sources[pid] == battery_layers.SOURCE_TABLE
+        assert result.names[pid] == "Пластини"
+
+    def test_an_appearance_key_in_a_plant_rule_is_ignored(self):
+        """`[Color I05]` on another battery may be anything — the CAD look is no evidence."""
+        gltf = an_assembly(BODIES)
+        hand_written = battery_layers.RuleRow(
+            scope="plant", match_kind="appearance", match_key="[Color I05]", layer_code="weld_strip"
+        )
+        result = battery_layers.classify(gltf, rules(hand_written))
+        faces = pids_of(result, "a:[Color I05]")
+        assert len(faces) == 2
+        assert {result.assignments[pid] for pid in faces} == {"other"}
+
+        mine = battery_layers.classify(
+            gltf, rules(card("appearance", "[Color I05]", layer_code="weld_strip"))
+        )
+        assert {mine.assignments[pid] for pid in faces} == {"weld_strip"}
+
+    def test_a_node_rule_applies_only_to_its_own_geometry(self):
+        gltf = an_assembly(BODIES)
+        (pid,) = pids_of(battery_layers.classify(gltf), "n:bracket 5")
+        row = card("node", str(pid), layer_code="holder", media_sha="a" * 64)
+
+        here = battery_layers.classify(gltf, rules(row, sha="a" * 64))
+        elsewhere = battery_layers.classify(gltf, rules(row, sha="b" * 64))
+
+        assert here.assignments[pid] == "holder"
+        assert elsewhere.assignments[pid] == "other"
+
+    def test_a_named_rule_puts_a_group_out_of_the_unknown_list(self):
+        gltf = an_assembly(BODIES)
+        before = battery_layers.classify(gltf)
+        after = battery_layers.classify(gltf, rules(plant("Bracket 4", layer_code="holder")))
+        assert "Bracket 4" in before.unknown_parts
+        assert "Bracket 4" not in after.unknown_parts
+
+    def test_the_strip_clone_answers_to_its_own_material(self):
+        """`split_by_layer` renames `Nickel` to `Nickel (weld_strip)` in the stored file."""
+        gltf = an_assembly([(None, "Nickel")])
+        gltf["materials"][0]["name"] = "Nickel (weld_strip)"
+        result = battery_layers.classify(gltf)
+        (pid,) = pids_of(result, "a:Nickel")
+        assert result.assignments[pid] == "weld_strip"
+
+
+# --- the stamp ------------------------------------------------------------------
+
+
+def mesh_nodes(gltf: dict) -> list[dict]:
+    return [node for node in gltf["nodes"] if "mesh" in node]
+
+
+class TestTheStamp:
+    def test_every_mesh_node_carries_layer_part_pid_and_name(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        gltf = gltf_of(prepared.content)
+        for index, node in enumerate(gltf["nodes"]):
+            if "mesh" not in node:
+                continue
+            extras = node["extras"]
+            assert set(extras) >= {"layer", "part", "pid", "name_uk"}
+            assert extras["pid"] == index
+            assert isinstance(extras["layer"], str) and isinstance(extras["part"], str)
+
+    def test_the_name_falls_back_to_the_layer_label(self):
+        labels = {"holder": "Пластини холдера"}
+        prepared = media.prepare_model(
+            a_pack(), owner_kind="battery", inputs=media.StampInputs(labels=labels)
+        )
+        gltf = gltf_of(prepared.content)
+        by_layer = {node["extras"]["layer"]: node["extras"]["name_uk"] for node in mesh_nodes(gltf)}
+        assert by_layer["holder"] == "Пластини холдера"
+        assert by_layer["cells"] == "Комірки 21700"
+        manifest = {entry["code"]: entry["label_uk"] for entry in gltf["extras"]["layers"]}
+        assert manifest["holder"] == "Пластини холдера"
+
+    def test_the_manifest_keeps_its_keys_and_types(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        for entry in prepared.layers or []:
+            assert set(entry) - {"unknown_parts"} == {"code", "label_uk", "node_count"}
+            assert isinstance(entry["node_count"], int)
+        other = (prepared.layers or [])[-1]
+        assert other["code"] == "other" and isinstance(other["unknown_parts"], list)
+        assert "stage_views" not in gltf_of(prepared.content)["extras"]
+
+    def test_two_nameless_bodies_of_the_same_materials_share_one_part(self):
+        gltf = gltf_of(media.prepare_model(a_pack(), owner_kind="battery").content)
+        faces = [n for n in mesh_nodes(gltf) if n["extras"]["part"] == "a:[Color I05]"]
+        assert len(faces) == 2
+
+    def test_stage_views_are_stamped_only_when_the_card_has_them(self):
+        views = {"soldering": {"solder": "shown", "cells": "ghost"}}
+        prepared = media.prepare_model(
+            a_pack(), owner_kind="battery", inputs=media.StampInputs(views=views)
+        )
+        assert gltf_of(prepared.content)["extras"]["stage_views"] == views
+
+    def test_an_old_file_without_the_keys_gets_them(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        glb = read_glb(gzip.decompress(prepared.content))
+        for node in mesh_nodes(glb.gltf):
+            node["extras"] = {"layer": node["extras"]["layer"]}
+        from core.glb import write_glb
+
+        old = gzip.compress(write_glb(glb), mtime=0)
+        restamped = media.restamp(old, inputs=media.NO_STAMP_INPUTS)
+        assert restamped.sha256 == prepared.sha256
+        for node in mesh_nodes(gltf_of(restamped.content)):
+            assert {"part", "pid", "name_uk"} <= set(node["extras"])
+
+
+# --- the restamp ----------------------------------------------------------------
+
+
+class TestTheRestamp:
+    def test_twice_gives_the_same_bytes_and_sha(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        inputs = media.StampInputs(rows=(plant("Bracket 4", name_uk="Кронштейн"),))
+        once = media.restamp(prepared.content, inputs=inputs)
+        twice = media.restamp(once.content, inputs=inputs)
+        assert once.content == twice.content
+        assert once.sha256 == twice.sha256
+
+    def test_only_the_stamps_extras_change(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        inputs = media.StampInputs(rows=(plant("Bracket 4", layer_code="holder", name_uk="Кр"),))
+        before = read_glb(gzip.decompress(prepared.content))
+        after = read_glb(gzip.decompress(media.restamp(prepared.content, inputs=inputs).content))
+
+        assert after.bin == before.bin
+        for key in ("meshes", "accessors", "materials", "buffers", "scenes", "asset"):
+            assert after.gltf.get(key) == before.gltf.get(key), key
+
+        def bare(nodes: list[dict]) -> list[dict]:
+            return [{k: v for k, v in node.items() if k != "extras"} for node in nodes]
+
+        assert bare(after.gltf["nodes"]) == bare(before.gltf["nodes"])
+        assert after.gltf["extras"]["frame_box"] == before.gltf["extras"]["frame_box"]
+
+    def test_a_rule_change_is_a_new_sha_and_no_change_is_the_same(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        same = media.restamp(prepared.content, inputs=media.NO_STAMP_INPUTS)
+        moved = media.restamp(
+            prepared.content,
+            inputs=media.StampInputs(rows=(plant("Bracket 4", layer_code="holder"),)),
+        )
+        assert same.sha256 == prepared.sha256
+        assert same.content == prepared.content
+        assert moved.sha256 != prepared.sha256
+        assert moved.other_before != moved.other_after
+
+
+# --- the schema -----------------------------------------------------------------
+
+
+@pytest.mark.db
+class TestTheSchema:
+    async def refused(self, db, constraint: str, sql: str, **params) -> None:
+        with pytest.raises(IntegrityError, match=constraint):
+            async with db.begin_nested():
+                await db.execute(sa_text(sql), params)
+        assert CONSTRAINT_MESSAGES[constraint]
+
+    async def test_the_checks_bite(self, db):
+        battery = BatteryConfig(name=f"PRO-TUNE-{uuid.uuid4().hex[:6].upper()}")
+        db.add(battery)
+        await db.flush()
+        insert = (
+            "INSERT INTO part_rules (scope, battery_id, match_kind, match_key, media_sha, "
+            "layer_code, name_uk, created_by_name) VALUES ({})"
+        )
+        bid = battery.id
+        await self.refused(
+            db,
+            "ck_part_rules_scope",
+            insert.format(f"'plant', {bid}, 'name', 'x', NULL, NULL, 'a', 'T'"),
+        )
+        await self.refused(
+            db,
+            "ck_part_rules_scope",
+            insert.format("'card', NULL, 'name', 'x', NULL, NULL, 'a', 'T'"),
+        )
+        await self.refused(
+            db,
+            "ck_part_rules_card_only_kinds",
+            insert.format("'plant', NULL, 'appearance', '[Color I05]', NULL, NULL, 'a', 'T'"),
+        )
+        await self.refused(
+            db,
+            "ck_part_rules_layer_code",
+            insert.format("'plant', NULL, 'name', 'x', NULL, 'heat_shrink', NULL, 'T'"),
+        )
+        await self.refused(
+            db,
+            "ck_part_rules_name_uk",
+            insert.format(f"'plant', NULL, 'name', 'x', NULL, NULL, '{'я' * 61}', 'T'"),
+        )
+        await self.refused(
+            db,
+            "ck_part_rules_media_sha",
+            insert.format(f"'card', {bid}, 'node', '5', NULL, 'holder', NULL, 'T'"),
+        )
+        await self.refused(
+            db,
+            "ck_part_rules_retired",
+            "INSERT INTO part_rules (scope, match_kind, match_key, name_uk, created_by_name, "
+            "retired_at) VALUES ('plant', 'name', 'x', 'a', 'T', now())",
+        )
+
+    async def test_one_live_rule_per_key_until_it_is_retired(self, db):
+        live = (
+            "INSERT INTO part_rules (scope, match_kind, match_key, name_uk, state, "
+            "created_by_name) VALUES ('plant', 'name', 'tuning-key', 'Назва', 'live', 'T')"
+        )
+        await db.execute(sa_text(live))
+        await self.refused(db, "uq_part_rules_key", live)
+        await db.execute(
+            sa_text(
+                "UPDATE part_rules SET retired_at = now(), retired_by_name = 'T' "
+                "WHERE match_key = 'tuning-key'"
+            )
+        )
+        await db.execute(sa_text(live))
+
+    async def test_the_nine_labels_are_seeded(self, db):
+        rows = dict((await db.execute(sa_text("SELECT code, label_uk FROM layer_labels"))).all())
+        assert {code: rows[code] for code in rows} == {
+            layer.code: layer.label_uk for layer in battery_layers.LAYERS
+        }
+
+    async def test_a_stage_view_names_the_nine_and_three_states(self, db):
+        battery = BatteryConfig(name=f"PRO-TUNE-{uuid.uuid4().hex[:6].upper()}")
+        db.add(battery)
+        await db.flush()
+        insert = (
+            "INSERT INTO catalog_stage_views (battery_id, stage, layers, updated_by_name) "
+            "VALUES (:battery, :stage, CAST(:layers AS jsonb), 'T')"
+        )
+        bad = [
+            ("ck_catalog_stage_views_stage", "packing", '{"cells": "shown"}'),
+            ("ck_catalog_stage_views_layers", "welding", '{"cells": "faded"}'),
+            ("ck_catalog_stage_views_layers", "welding", '{"glue": "shown"}'),
+        ]
+        for constraint, stage, layers in bad:
+            await self.refused(
+                db, constraint, insert, battery=battery.id, stage=stage, layers=layers
+            )
+        good = '{"cells": "shown", "holder": "ghost"}'
+        await db.execute(
+            sa_text(insert), {"battery": battery.id, "stage": "welding", "layers": good}
+        )
+
+    def test_the_nine_codes_are_the_classifiers(self):
+        codes = re.findall(r"'([a-z_]+)'", LAYER_CODES_SQL)
+        assert tuple(codes) == tuple(layer.code for layer in battery_layers.LAYERS)
+
+
+# --- the routes -----------------------------------------------------------------
+
+
+async def a_card_with_a_model(db) -> BatteryConfig:
+    battery = BatteryConfig(name=f"PRO-6S3P-21700-50S-{uuid.uuid4().hex[:4].upper()}")
+    db.add(battery)
+    await db.flush()
+    await media.store(
+        db,
+        owner_kind="battery",
+        owner_id=battery.id,
+        kind="model3d",
+        prepared=media.prepare_model(a_pack(), owner_kind="battery"),
+        actor_name="Тест Завантажувач",
+    )
+    return battery
+
+
+def tuning_url(battery_id: int) -> str:
+    return f"/api/v1/catalog/battery/{battery_id}/model3d/tuning"
+
+
+async def journal(db, needle: str) -> list[str]:
+    rows = await db.scalars(
+        select(AdminActionLog.description).where(
+            AdminActionLog.action_type == "Каталог", AdminActionLog.description.contains(needle)
+        )
+    )
+    return list(rows.all())
+
+
+@pytest.fixture
+async def boss(make_worker):
+    return await make_worker("super_admin", full_name="Тест Директор")
+
+
+@pytest.mark.db
+class TestTheRights:
+    async def test_a_worker_without_the_right_is_refused(
+        self, client, db, make_worker, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        worker = await make_worker("worker")
+        assert (
+            await client.get(tuning_url(battery.id), headers=auth_cookie(worker))
+        ).status_code == 403
+        put = await client.put(
+            f"{tuning_url(battery.id)}/rules",
+            json={"match_kind": "name", "match_key": "bracket 4", "name_uk": "Кронштейн"},
+            headers=auth_cookie(worker),
+        )
+        assert put.status_code == 403
+        labels = await client.get("/api/v1/catalog/layer-labels", headers=auth_cookie(worker))
+        assert labels.status_code == 403
+
+    async def test_a_station_reads_nothing_new(self, client, db, monkeypatch):
+        monkeypatch.setenv("TABLET_KIOSK_PASSWORD", "correct-horse-battery")
+        battery = await a_card_with_a_model(db)
+        kiosk = {"Cookie": f"kiosk_token={create_kiosk_token()}"}
+        assert (await client.get(tuning_url(battery.id))).status_code == 401
+        assert (await client.get(tuning_url(battery.id), headers=kiosk)).status_code == 401
+        assert (await client.get("/api/v1/catalog/part-rules", headers=kiosk)).status_code == 401
+
+    async def test_a_cell_has_no_tuning(self, client, db, boss, auth_cookie):
+        response = await client.get(
+            "/api/v1/catalog/cell/1/model3d/tuning", headers=auth_cookie(boss)
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == tuning.NOT_A_BATTERY
+
+
+@pytest.mark.db
+class TestTheDraft:
+    async def put(self, client, battery_id, headers, **body):
+        return await client.put(f"{tuning_url(battery_id)}/rules", json=body, headers=headers)
+
+    @pytest.mark.parametrize(
+        ("name", "sentence"),
+        [
+            ("   ", "Назва порожня — напишіть, що це за деталь"),
+            ("Площадка сварки ы", "Назва містить російську літеру «ы» — напишіть українською"),
+            ("я" * 61, "Назва довша за 60 символів (61) — скоротіть її"),
+        ],
+        ids=["empty", "russian", "61"],
+    )
+    async def test_a_bad_name_is_refused_with_its_sentence(
+        self, client, db, boss, auth_cookie, name, sentence
+    ):
+        battery = await a_card_with_a_model(db)
+        response = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="name",
+            match_key="Bracket 4",
+            name_uk=name,
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == sentence
+
+    async def test_one_name_for_two_groups_is_refused(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        first = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="name",
+            match_key="Bracket 4",
+            name_uk="Майданчик",
+            layer_code="weld_strip",
+        )
+        assert first.status_code == 200, first.text
+        second = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="name",
+            match_key="Bracket 5",
+            name_uk="майданчик",
+        )
+        assert second.status_code == 422
+        assert second.json()["detail"] == (
+            "Назва «Майданчик» вже є у цій моделі (шар «Нікелева стрічка»). "
+            "Оберіть іншу — або перенесіть деталь у ту саму групу"
+        )
+
+    async def test_a_name_rule_is_the_plants_unless_narrowed(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        wide = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="name",
+            match_key="Bracket 4",
+            name_uk="Кронштейн",
+        )
+        narrow = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="name",
+            match_key="Bracket 5",
+            name_uk="Тримач",
+            card_only=True,
+        )
+        look = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="appearance",
+            match_key="[Color I05]",
+            name_uk="Майданчик зварювання",
+        )
+        assert wide.json()["data"]["scope"] == "plant"
+        assert wide.json()["data"]["battery_id"] is None
+        assert wide.json()["data"]["match_key"] == "bracket 4"
+        assert narrow.json()["data"]["scope"] == "card"
+        assert look.json()["data"]["scope"] == "card"
+        assert look.json()["data"]["state"] == "draft"
+
+    async def test_each_action_is_journaled_at_once(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        response = await self.put(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="appearance",
+            match_key="[Color I05]",
+            name_uk="Майданчик зварювання",
+            layer_code="weld_strip",
+        )
+        assert response.status_code == 200, response.text
+        lines = await journal(db, battery.name)
+        assert (
+            f"{battery.name}, деталь «без назви ([Color I05])» ×2: назва «Інше» → «Майданчик зварювання»"
+            in lines
+        )
+        assert (
+            f"{battery.name}, деталь «без назви ([Color I05])» ×2: шар «Інше» → «Нікелева стрічка»"
+            in lines
+        )
+
+    async def test_a_replaced_draft_is_retired_never_deleted(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        first = await self.put(
+            client,
+            battery.id,
+            headers,
+            match_kind="name",
+            match_key="Bracket 4",
+            name_uk="Кронштейн",
+            card_only=True,
+        )
+        second = await self.put(
+            client,
+            battery.id,
+            headers,
+            match_kind="name",
+            match_key="Bracket 4",
+            name_uk="Тримач",
+            card_only=True,
+        )
+        assert second.status_code == 200
+        old = await db.get(PartRule, first.json()["data"]["id"])
+        await db.refresh(old)
+        assert old.retired_at is not None and old.retired_by_name == "Тест Директор"
+
+        retire = await client.post(
+            f"{tuning_url(battery.id)}/rules/{second.json()['data']['id']}/retire", headers=headers
+        )
+        assert retire.status_code == 200
+        assert retire.json()["data"]["retired_at"] is not None
+        rows = (await db.scalars(select(PartRule).where(PartRule.battery_id == battery.id))).all()
+        assert len(rows) == 2
+        assert await journal(db, "чернетку знято")
+
+    async def test_the_state_lists_groups_marks_and_drafts(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        await self.put(
+            client,
+            battery.id,
+            headers,
+            match_kind="name",
+            match_key="Bracket 4",
+            layer_code="holder",
+        )
+        state = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        groups = {group["part"]: group for group in state["groups"]}
+        assert groups["a:[Color I05]"]["mark"] == "unnamed"
+        assert groups["a:[Color I05]"]["count"] == 2
+        assert groups["n:bracket 5"]["mark"] == "unrecognised"
+        assert groups["n:strip 3p"]["mark"] == "guessed"
+        assert groups["n:strip 3p"]["guessed_word"] == "strip"
+        assert groups["n:difference"]["mark"] is None
+        assert state["draft_count"] == 1
+        diff = state["drafts"][0]["diff"]
+        assert diff["before"]["layer"] == "other" and diff["after"]["layer"] == "holder"
+        assert state["base_v"] == state["live"]["v"]
+        assert state["stale"] is False
+
+
+@pytest.mark.db
+class TestThePublish:
+    async def test_a_stale_base_is_refused_with_the_time(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        row = (
+            await db.scalars(select(CatalogMedia).where(CatalogMedia.battery_id == battery.id))
+        ).one()
+        response = await client.post(
+            f"{tuning_url(battery.id)}/publish",
+            json={"base_v": "0" * 16},
+            headers=auth_cookie(boss),
+        )
+        assert response.status_code == 409
+        at = to_kyiv(row.updated_at).strftime("%H:%M")
+        assert response.json()["detail"] == (
+            f"Модель змінили, поки ви налаштовували (Тест Завантажувач о {at}). "
+            "Оновіть сторінку — ваші чернетки збережено"
+        )
+
+    async def test_publish_makes_drafts_live_and_a_new_version(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        state = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        for key in ("Bracket 4", "Bracket 5"):
+            response = await client.put(
+                f"{tuning_url(battery.id)}/rules",
+                json={
+                    "match_kind": "name",
+                    "match_key": key,
+                    "layer_code": "holder",
+                    "card_only": True,
+                },
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+
+        published = await client.post(
+            f"{tuning_url(battery.id)}/publish", json={"base_v": state["base_v"]}, headers=headers
+        )
+        assert published.status_code == 200, published.text
+        answer = published.json()["data"]
+        assert answer["changed"] is True and answer["published"] == 2
+        assert answer["v"] != state["base_v"]
+        assert await journal(db, f"{battery.name}: показано на столах: 2 зміни")
+
+        versions = await media.versions_for(db, "battery", [battery.id])
+        assert versions[battery.id]["model3d"] == answer["v"]
+        live = (await db.scalars(select(PartRule).where(PartRule.battery_id == battery.id))).all()
+        assert {rule.state for rule in live} == {"live"}
+
+        again = await client.post(
+            f"{tuning_url(battery.id)}/publish", json={"base_v": answer["v"]}, headers=headers
+        )
+        assert again.json()["data"] == {
+            "v": answer["v"],
+            "changed": False,
+            "published": 0,
+            "thumb_reset": False,
+        }
+
+    async def test_the_snapshot_resets_only_when_other_changes(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        row = (
+            await db.scalars(select(CatalogMedia).where(CatalogMedia.battery_id == battery.id))
+        ).one()
+        row.thumb, row.thumb_sha256 = b"webp", "b" * 64
+        await db.flush()
+
+        async def publish_one(**body) -> dict:
+            v = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]["base_v"]
+            put = await client.put(f"{tuning_url(battery.id)}/rules", json=body, headers=headers)
+            assert put.status_code == 200, put.text
+            done = await client.post(
+                f"{tuning_url(battery.id)}/publish", json={"base_v": v}, headers=headers
+            )
+            assert done.status_code == 200, done.text
+            return done.json()["data"]
+
+        named = await publish_one(
+            match_kind="name", match_key="Difference", name_uk="Пластини", card_only=True
+        )
+        await db.refresh(row)
+        assert named["changed"] is True and named["thumb_reset"] is False
+        assert row.thumb == b"webp"
+
+        moved = await publish_one(
+            match_kind="name", match_key="Bracket 4", layer_code="holder", card_only=True
+        )
+        await db.refresh(row)
+        assert moved["thumb_reset"] is True
+        assert row.thumb is None and row.thumb_sha256 is None
+
+        stamped = gltf_of(row.content)
+        names = {n["extras"]["part"]: n["extras"]["name_uk"] for n in mesh_nodes(stamped)}
+        assert names["n:difference"] == "Пластини"
+
+
+@pytest.mark.db
+class TestThePlantDictionary:
+    async def test_labels_are_read_renamed_and_journaled(self, client, db, boss, auth_cookie):
+        headers = auth_cookie(boss)
+        listed = await client.get("/api/v1/catalog/layer-labels", headers=headers)
+        assert [row["code"] for row in listed.json()["data"]] == list(tuning.LAYER_CODES)
+
+        renamed = await client.put(
+            "/api/v1/catalog/layer-labels/weld_strip", json={"label_uk": "Нікель"}, headers=headers
+        )
+        assert renamed.status_code == 200
+        assert await journal(db, "Підпис шару «Нікелева стрічка» → «Нікель»")
+
+        too_long = await client.put(
+            "/api/v1/catalog/layer-labels/weld_strip", json={"label_uk": "я" * 41}, headers=headers
+        )
+        assert too_long.json()["detail"] == "Підпис довший за 40 символів (41) — скоротіть його"
+        unknown = await client.put(
+            "/api/v1/catalog/layer-labels/glue", json={"label_uk": "Клей"}, headers=headers
+        )
+        assert unknown.status_code == 404
+
+    async def test_a_plant_rule_is_listed_and_retired_not_deleted(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        made = await client.put(
+            f"{tuning_url(battery.id)}/rules",
+            json={"match_kind": "name", "match_key": "Bracket 4", "name_uk": "Кронштейн"},
+            headers=headers,
+        )
+        rule_id = made.json()["data"]["id"]
+        listed = await client.get("/api/v1/catalog/part-rules", headers=headers)
+        assert rule_id in [row["id"] for row in listed.json()["data"]]
+
+        retired = await client.post(f"/api/v1/catalog/part-rules/{rule_id}/retire", headers=headers)
+        assert retired.status_code == 200, retired.text
+        again = await client.post(f"/api/v1/catalog/part-rules/{rule_id}/retire", headers=headers)
+        assert again.status_code == 409
+        assert await db.get(PartRule, rule_id) is not None
+
+
+@pytest.mark.db
+class TestTheConfirm:
+    async def a_ready_job(self, db, battery: BatteryConfig) -> CatalogMediaJob:
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        job = CatalogMediaJob(
+            battery_id=battery.id,
+            status="ready",
+            size_in=len(a_pack()),
+            original_name="pack.glb",
+            uploaded_by_name="Тест Завантажувач",
+            attempts=1,
+            started_at=datetime.now(UTC),
+            finished_at=datetime.now(UTC),
+            content=prepared.content,
+            byte_size=prepared.byte_size,
+            sha256=prepared.sha256,
+            report=dict(prepared.report),
+            layers={"layers": prepared.layers},
+            frame_box=prepared.frame_box,
+        )
+        db.add(job)
+        await db.flush()
+        return job
+
+    async def a_bare_card(self, db) -> BatteryConfig:
+        battery = BatteryConfig(name=f"PRO-6S3P-21700-50S-{uuid.uuid4().hex[:4].upper()}")
+        db.add(battery)
+        await db.flush()
+        return battery
+
+    async def test_nothing_changed_keeps_the_workers_sha(self, db):
+        battery = await self.a_bare_card(db)
+        job = await self.a_ready_job(db, battery)
+        sha = job.sha256
+        row = await model_jobs.confirm(
+            db, owner_kind="battery", owner_id=battery.id, actor_name="Тест Директор"
+        )
+        assert row.sha256 == sha
+
+    async def test_a_rule_added_while_it_waited_is_on_the_card(self, db):
+        battery = await self.a_bare_card(db)
+        job = await self.a_ready_job(db, battery)
+        sha = job.sha256
+        db.add(
+            PartRule(
+                scope="card",
+                battery_id=battery.id,
+                match_kind="name",
+                match_key="bracket 4",
+                layer_code="holder",
+                name_uk="Кронштейн",
+                state="live",
+                created_by_name="Тест",
+            )
+        )
+        await db.flush()
+        row = await model_jobs.confirm(
+            db, owner_kind="battery", owner_id=battery.id, actor_name="Тест Директор"
+        )
+        assert row.sha256 != sha
+        stamped = mesh_nodes(gltf_of(row.content))
+        names = {node["extras"]["part"]: node["extras"]["name_uk"] for node in stamped}
+        assert names["n:bracket 4"] == "Кронштейн"
+        assert {
+            node["extras"]["layer"] for node in stamped if node["extras"]["part"] == "n:bracket 4"
+        } == {"holder"}

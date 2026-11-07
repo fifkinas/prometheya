@@ -1,0 +1,807 @@
+"""Names and layers of a model's parts as data («Р-25g-a»): the rules, the labels, the publish.
+
+The tuning screen («Р-25g-b») lets a director name a group of parts and move
+it to another layer without a CAD re-export or a deploy. What he types is a
+row of `part_rules`: for the whole plant, keyed by the CAD name (q1 a, owner
+07.11.2026 — a name typed for a CAD-named part applies plant-wide unless
+«лише для цього виробу» narrows it), or for one card, keyed by the name, by
+the CAD appearance `[Color …]` of a nameless body, or by one node of one
+file. A saved rule is a DRAFT: the tables keep the confirmed file until
+«Показувати на столах: N змін» publishes, and then the saved GLB is rewritten
+once (`catalog_media_service.restamp`), with a new `sha256` and so a new
+`?v=` — the station's next read draws the new names, from the file.
+
+Every create, replace and retire is one «Каталог» journal line at once, in
+the shape «було → стало» (concept §9 ★: a draft is already somebody's
+decision). Nothing is deleted: a replaced or withdrawn rule is retired.
+
+Who may: the card's write right (`catalog_media._assert_may_write`; a battery
+is MANAGE_SYSTEM), and MANAGE_SYSTEM for the plant's dictionary and the
+layer labels. The station reads nothing new here.
+
+The slow part — decompressing and classifying a saved model of up to 16 MB —
+runs in a thread (invariant 21); every read of the rules is bounded.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from core import battery_layers
+from core.errors import ConflictError, NotFoundError, ValidationError
+from core.glb import mesh_node_indices
+from core.plural import plural
+from core.timeutils import to_kyiv
+from database.models import (
+    AdminActionLog,
+    CatalogMedia,
+    CatalogStageView,
+    LayerLabel,
+    PartRule,
+)
+from services import catalog_media_service as media
+
+# The longest name on a table (concept §4) and the longest layer label.
+NAME_MAX = 60
+LABEL_MAX = 40
+
+# A plant's dictionary and a card's rules are tens of rows; this is the
+# ceiling a read never passes, whatever a script wrote.
+MAX_RULES = 5_000
+LIST_LIMIT_DEFAULT = 200
+LIST_LIMIT_MAX = 1_000
+
+# The four letters Russian has and Ukrainian does not. A name with one is a
+# name typed on the wrong keyboard layout, and it would go onto every table.
+RUSSIAN_LETTERS = "ыэёъ"
+
+LAYER_CODES = tuple(layer.code for layer in battery_layers.LAYERS)
+
+# The marks of the tuning tree (concept §2), from where the classifier placed
+# a group.
+MARK_UNNAMED = "unnamed"
+MARK_UNRECOGNISED = "unrecognised"
+MARK_GUESSED = "guessed"
+
+NOT_A_BATTERY = "Назви й шари деталей налаштовують лише для моделі батареї"
+NO_MODEL = "3D-модель не знайдено"
+NO_SUCH_PART = "Такої деталі в цій моделі немає — оновіть сторінку"
+NOTHING_TO_SAY = "Правило нічого не змінює — оберіть шар або напишіть назву"
+RACED = "Цю деталь щойно змінив хтось інший — оновіть сторінку"
+OTHER_FILE = "Правило на одну деталь зроблено для іншого файлу моделі — оновіть сторінку"
+NO_RULE = "Правило не знайдено — оновіть сторінку"
+ALREADY_RETIRED = "Правило вже знято"
+EMPTY_NAME = "Назва порожня — напишіть, що це за деталь"
+EMPTY_LABEL = "Підпис порожній — напишіть, як називати шар"
+
+
+# --- the words -------------------------------------------------------------
+
+
+def russian_letter(text: str) -> str | None:
+    """The first Russian-only letter in the text, lower-cased, or None."""
+    for char in text:
+        if char.lower() in RUSSIAN_LETTERS:
+            return char.lower()
+    return None
+
+
+def clean_name(raw: str | None) -> str:
+    """A part's name as typed, trimmed, or the Ukrainian sentence that refuses it (§4)."""
+    text = (raw or "").strip()
+    if not text:
+        raise ValidationError(EMPTY_NAME)
+    letter = russian_letter(text)
+    if letter is not None:
+        raise ValidationError(f"Назва містить російську літеру «{letter}» — напишіть українською")
+    if len(text) > NAME_MAX:
+        raise ValidationError(f"Назва довша за {NAME_MAX} символів ({len(text)}) — скоротіть її")
+    return text
+
+
+def clean_label(raw: str | None) -> str:
+    """A layer's label as typed, trimmed, or its refusal."""
+    text = (raw or "").strip()
+    if not text:
+        raise ValidationError(EMPTY_LABEL)
+    letter = russian_letter(text)
+    if letter is not None:
+        raise ValidationError(f"Підпис містить російську літеру «{letter}» — напишіть українською")
+    if len(text) > LABEL_MAX:
+        raise ValidationError(
+            f"Підпис довший за {LABEL_MAX} символів ({len(text)}) — скоротіть його"
+        )
+    return text
+
+
+def changes_word(count: int) -> str:
+    return f"{count} {plural(count, 'зміна', 'зміни', 'змін')}"
+
+
+def _guess_word(key: str) -> str | None:
+    """The family word that placed this normalised name — what the amber mark quotes."""
+    for _code, words in battery_layers.FAMILY_RULES:
+        for word in words:
+            if word in key:
+                return word
+    return None
+
+
+# --- loading what the stamp reads ---------------------------------------------
+
+
+def _row(rule: PartRule) -> battery_layers.RuleRow:
+    return battery_layers.RuleRow(
+        scope=rule.scope,
+        match_kind=rule.match_kind,
+        match_key=rule.match_key,
+        layer_code=rule.layer_code,
+        name_uk=rule.name_uk,
+        media_sha=rule.media_sha,
+    )
+
+
+async def _rules(db: AsyncSession, battery_id: int, *, with_drafts: bool) -> list[PartRule]:
+    """The card's and the plant's rules not retired; drafts after live, so a draft wins.
+
+    A plant draft made from another card's screen is a draft of THAT card's
+    publish — `from_rows` applies it here only if this model has the part it
+    names, which is the same test `publish` uses to make it live.
+    """
+    states = ("live", "draft") if with_drafts else ("live",)
+    stmt = (
+        select(PartRule)
+        .where(
+            PartRule.retired_at.is_(None),
+            PartRule.state.in_(states),
+            or_(
+                PartRule.scope == "plant",
+                and_(PartRule.scope == "card", PartRule.battery_id == battery_id),
+            ),
+        )
+        .order_by(PartRule.state.desc(), PartRule.id)
+        .limit(MAX_RULES)
+    )
+    # `desc()` on the state puts 'live' before 'draft'.
+    return list((await db.scalars(stmt)).all())
+
+
+async def load_labels(db: AsyncSession) -> dict[str, str]:
+    rows = (await db.execute(select(LayerLabel.code, LayerLabel.label_uk))).tuples().all()
+    return dict(rows)
+
+
+async def load_views(db: AsyncSession, battery_id: int) -> dict[str, dict[str, str]]:
+    rows = (
+        await db.execute(
+            select(CatalogStageView.stage, CatalogStageView.layers).where(
+                CatalogStageView.battery_id == battery_id
+            )
+        )
+    ).all()
+    return {stage: dict(layers or {}) for stage, layers in rows}
+
+
+async def stamp_inputs(
+    db: AsyncSession, owner_kind: str, owner_id: int, *, with_drafts: bool = False
+) -> media.StampInputs | None:
+    """The rules, labels and stage views live now — None for a cell or a material.
+
+    The upload door, the worker and «Підтвердити» call this at the moment they
+    stamp, so a model is always stamped with the rules of that moment (§6).
+    """
+    if owner_kind != "battery":
+        return None
+    rules = await _rules(db, owner_id, with_drafts=with_drafts)
+    return media.StampInputs(
+        rows=tuple(_row(rule) for rule in rules),
+        labels=await load_labels(db),
+        views=await load_views(db, owner_id),
+    )
+
+
+# --- the live model ---------------------------------------------------------
+
+
+async def _live(db: AsyncSession, battery_id: int, *, lock: bool = False) -> CatalogMedia:
+    stmt = select(CatalogMedia).where(
+        CatalogMedia.battery_id == battery_id, CatalogMedia.kind == "model3d"
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        raise NotFoundError(NO_MODEL)
+    return row
+
+
+def require_battery(owner_kind: str) -> None:
+    if owner_kind != "battery":
+        raise ValidationError(NOT_A_BATTERY)
+
+
+@dataclass(frozen=True)
+class _Reading:
+    """One saved model classified twice: with the live rules and with the drafts."""
+
+    geometry_sha: str
+    live: battery_layers.Classification
+    drafted: battery_layers.Classification
+    mesh_nodes: frozenset[int]
+
+
+def _read(content: bytes, encoding: str, live: list[Any], drafted: list[Any]) -> _Reading:
+    glb = media.read_stored(content, encoding)
+    geometry = media.geometry_sha(glb)
+    return _Reading(
+        geometry_sha=geometry,
+        live=battery_layers.classify(
+            glb.gltf, battery_layers.PartRules.from_rows(live, geometry_sha=geometry)
+        ),
+        drafted=battery_layers.classify(
+            glb.gltf, battery_layers.PartRules.from_rows(drafted, geometry_sha=geometry)
+        ),
+        mesh_nodes=frozenset(mesh_node_indices(glb.gltf)),
+    )
+
+
+def _name(
+    classification: battery_layers.Classification, pid: int, labels: Mapping[str, str]
+) -> str:
+    return classification.names.get(pid) or media.label_of(classification.assignments[pid], labels)
+
+
+def _mark(classification: battery_layers.Classification, pid: int) -> str | None:
+    source = classification.sources.get(pid)
+    nameless = classification.parts.get(pid, "").startswith(battery_layers.PART_NAMELESS)
+    if source == battery_layers.SOURCE_OTHER:
+        if nameless and pid not in classification.names:
+            return MARK_UNNAMED
+        return MARK_UNRECOGNISED
+    if source == battery_layers.SOURCE_FAMILY:
+        return MARK_GUESSED
+    return None
+
+
+def _match_of(part: str) -> tuple[str, str]:
+    """The rule that names a whole group: by name for a named one, by appearance otherwise."""
+    if part.startswith(battery_layers.PART_NAMED):
+        return "name", part[len(battery_layers.PART_NAMED) :]
+    return "appearance", part[len(battery_layers.PART_NAMELESS) :]
+
+
+def _groups(
+    classification: battery_layers.Classification, labels: Mapping[str, str]
+) -> list[dict[str, Any]]:
+    """The tree's rows: one per group key, in the viewer's layer order, then by CAD name."""
+    pids: dict[str, list[int]] = {}
+    for pid in sorted(classification.assignments):
+        pids.setdefault(classification.parts[pid], []).append(pid)
+    order = {code: position for position, code in enumerate(LAYER_CODES)}
+    groups: list[dict[str, Any]] = []
+    for part, members in pids.items():
+        first = members[0]
+        layer = classification.assignments[first]
+        match_kind, match_key = _match_of(part)
+        mark = _mark(classification, first)
+        groups.append(
+            {
+                "part": part,
+                "cad_name": classification.part_names.get(part, ""),
+                "count": len(members),
+                "pids": members,
+                "layer": layer,
+                "layer_label": media.label_of(layer, labels),
+                "name_uk": _name(classification, first, labels),
+                "mark": mark,
+                "guessed_word": _guess_word(match_key) if mark == MARK_GUESSED else None,
+                "match_kind": match_kind,
+                "match_key": match_key,
+            }
+        )
+    groups.sort(key=lambda group: (order.get(group["layer"], 99), group["cad_name"].lower()))
+    return groups
+
+
+def _targets(
+    rule: PartRule | battery_layers.RuleRow,
+    classification: battery_layers.Classification,
+    mesh_nodes: frozenset[int],
+) -> list[int]:
+    """The mesh nodes of this model a rule speaks about."""
+    key = rule.match_key.strip()
+    if rule.match_kind == "node":
+        return [int(key)] if key.isdecimal() and int(key) in mesh_nodes else []
+    if rule.match_kind == "name":
+        part = battery_layers.PART_NAMED + battery_layers.normalise(key)
+    else:
+        part = battery_layers.PART_NAMELESS + key
+    return sorted(pid for pid, value in classification.parts.items() if value == part)
+
+
+def _relevant_drafts(
+    rules: Iterable[PartRule], battery_id: int, reading: _Reading
+) -> list[PartRule]:
+    """The drafts this card's publish makes live: its own, and the plant's it has the part for."""
+    chosen: list[PartRule] = []
+    for rule in rules:
+        if rule.state != "draft":
+            continue
+        own = rule.scope == "card" and rule.battery_id == battery_id
+        if own or (rule.scope == "plant" and _targets(rule, reading.live, reading.mesh_nodes)):
+            chosen.append(rule)
+    return chosen
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def rule_view(rule: PartRule) -> dict[str, Any]:
+    return {
+        "id": rule.id,
+        "scope": rule.scope,
+        "battery_id": rule.battery_id,
+        "match_kind": rule.match_kind,
+        "match_key": rule.match_key,
+        "media_sha": rule.media_sha,
+        "layer_code": rule.layer_code,
+        "name_uk": rule.name_uk,
+        "state": rule.state,
+        "created_by_name": rule.created_by_name,
+        "created_at": _iso(rule.created_at),
+        "retired_at": _iso(rule.retired_at),
+        "retired_by_name": rule.retired_by_name,
+    }
+
+
+def _side(
+    classification: battery_layers.Classification, pids: list[int], labels: Mapping[str, str]
+) -> dict[str, Any]:
+    first = pids[0]
+    layer = classification.assignments[first]
+    return {
+        "layer": layer,
+        "layer_label": media.label_of(layer, labels),
+        "name_uk": _name(classification, first, labels),
+    }
+
+
+# --- the tuning state -------------------------------------------------------
+
+
+async def tuning_state(db: AsyncSession, battery_id: int) -> dict[str, Any]:
+    """What the tuning screen draws: the live version, the groups, the drafts and their diffs."""
+    await media._require_owner(db, "battery", battery_id)
+    row = await _live(db, battery_id)
+    rules = await _rules(db, battery_id, with_drafts=True)
+    labels = await load_labels(db)
+    views = await load_views(db, battery_id)
+    live_rows = [_row(rule) for rule in rules if rule.state == "live"]
+    all_rows = [_row(rule) for rule in rules]
+
+    def compute() -> tuple[_Reading, str]:
+        reading = _read(row.content, row.content_encoding, live_rows, all_rows)
+        # Whether the file on the tables carries what is live now — an old file
+        # without `part` / `pid`, a live rule retired, a label renamed.
+        fresh = media.restamp(
+            row.content,
+            inputs=media.StampInputs(rows=tuple(live_rows), labels=labels, views=views),
+            encoding=row.content_encoding,
+            pack=False,
+        )
+        return reading, fresh.sha256
+
+    reading, live_sha = await asyncio.to_thread(compute)
+    drafts = _relevant_drafts(rules, battery_id, reading)
+    draft_views: list[dict[str, Any]] = []
+    for rule in drafts:
+        view = rule_view(rule)
+        pids = _targets(rule, reading.drafted, reading.mesh_nodes)
+        if pids:
+            part = reading.live.parts[pids[0]]
+            view["diff"] = {
+                "part": part,
+                "cad_name": reading.live.part_names.get(part, ""),
+                "count": len(pids),
+                "before": _side(reading.live, pids, labels),
+                "after": _side(reading.drafted, pids, labels),
+            }
+        else:
+            view["diff"] = None
+        draft_views.append(view)
+
+    version = row.sha256[:16]
+    return {
+        "live": {
+            "sha": row.sha256,
+            "v": version,
+            "confirmed_at": _iso(row.confirmed_at),
+            "confirmed_by_name": row.confirmed_by_name,
+            "updated_at": _iso(row.updated_at),
+        },
+        "base_v": version,
+        "geometry_sha": reading.geometry_sha,
+        # True when a publish with no drafts would still write a new file.
+        "stale": live_sha != row.sha256,
+        "groups": _groups(reading.live, labels),
+        "drafts": draft_views,
+        "draft_count": len(draft_views),
+        "layers": [
+            {"code": code, "label_uk": media.label_of(code, labels)} for code in LAYER_CODES
+        ],
+    }
+
+
+# --- writing a rule ---------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RuleInput:
+    match_kind: str
+    match_key: str
+    media_sha: str | None = None
+    layer_code: str | None = None
+    name_uk: str | None = None
+    card_only: bool = False
+
+
+def _scope(payload: RuleInput) -> str:
+    # q1 a: a name rule is the plant's unless narrowed; the CAD look and one
+    # node are only ever this card's.
+    if payload.match_kind == "name" and not payload.card_only:
+        return "plant"
+    return "card"
+
+
+def _journal(db: AsyncSession, actor: str, description: str) -> None:
+    db.add(AdminActionLog(admin_name=actor, action_type="Каталог", description=description))
+
+
+def _what(owner_name: str, cad_name: str, count: int) -> str:
+    return f"{owner_name}, деталь «{cad_name}» ×{count}"
+
+
+async def put_rule(
+    db: AsyncSession, battery_id: int, payload: RuleInput, *, actor_name: str
+) -> dict[str, Any]:
+    """Create or replace one draft rule; the old draft for the same key is retired."""
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    if payload.match_kind not in battery_layers.RULE_MATCH_KINDS:
+        raise ValidationError("Правило шукає деталь за назвою, за виглядом або за однією деталлю")
+    layer = payload.layer_code
+    if layer is not None and layer not in LAYER_CODES:
+        raise ValidationError(f"Такого шару немає: «{layer}» — оберіть один із дев'яти")
+    name = clean_name(payload.name_uk) if payload.name_uk is not None else None
+    if layer is None and name is None:
+        raise ValidationError(NOTHING_TO_SAY)
+
+    raw_key = (payload.match_key or "").strip()
+    if payload.match_kind == "name":
+        key = battery_layers.normalise(raw_key)
+    elif payload.match_kind == "node":
+        if not raw_key.isdecimal():
+            raise ValidationError(NO_SUCH_PART)
+        key = str(int(raw_key))
+    else:
+        key = raw_key
+    if not key:
+        raise ValidationError(NO_SUCH_PART)
+    scope = _scope(payload)
+    media_sha = (payload.media_sha or "").strip().lower() or None
+    if payload.match_kind != "node":
+        media_sha = None
+
+    row = await _live(db, battery_id)
+    rules = await _rules(db, battery_id, with_drafts=True)
+    labels = await load_labels(db)
+    candidate = battery_layers.RuleRow(
+        scope=scope,
+        match_kind=payload.match_kind,
+        match_key=key,
+        layer_code=layer,
+        name_uk=name,
+        media_sha=media_sha,
+    )
+    before_rows = [_row(rule) for rule in rules]
+    after_rows = [*before_rows, candidate]
+    reading = await asyncio.to_thread(
+        _read, row.content, row.content_encoding, before_rows, after_rows
+    )
+    if payload.match_kind == "node" and media_sha != reading.geometry_sha:
+        raise ConflictError(OTHER_FILE)
+    pids = _targets(candidate, reading.drafted, reading.mesh_nodes)
+    if not pids:
+        raise ValidationError(NO_SUCH_PART)
+    part = reading.drafted.parts[pids[0]]
+
+    if name is not None:
+        # §4 ★: one name, one group, inside one model, case-insensitively.
+        # Compared with the names people GAVE the other groups — two groups
+        # that both show their layer's label are not a duplicate anybody typed.
+        folded = name.casefold()
+        for pid, other in reading.drafted.names.items():
+            if reading.drafted.parts.get(pid) == part or other.casefold() != folded:
+                continue
+            layer_label = media.label_of(reading.drafted.assignments[pid], labels)
+            raise ValidationError(
+                f"Назва «{other}» вже є у цій моделі (шар «{layer_label}»). "
+                "Оберіть іншу — або перенесіть деталь у ту саму групу"
+            )
+
+    identity = (
+        PartRule.scope == scope,
+        PartRule.battery_id.is_(None) if scope == "plant" else PartRule.battery_id == battery_id,
+        PartRule.match_kind == payload.match_kind,
+        PartRule.match_key == key,
+        PartRule.state == "draft",
+        PartRule.retired_at.is_(None),
+    )
+    await db.execute(
+        update(PartRule)
+        .where(*identity)
+        .values(retired_at=func.now(), retired_by_name=actor_name)
+        .execution_options(synchronize_session=False)
+    )
+    inserted = (
+        await db.execute(
+            pg_insert(PartRule)
+            .values(
+                scope=scope,
+                battery_id=None if scope == "plant" else battery_id,
+                match_kind=payload.match_kind,
+                match_key=key,
+                media_sha=media_sha,
+                layer_code=layer,
+                name_uk=name,
+                state="draft",
+                created_by_name=actor_name,
+            )
+            .on_conflict_do_nothing(
+                index_elements=["scope", "battery_id", "match_kind", "match_key", "state"],
+                index_where=PartRule.retired_at.is_(None),
+            )
+            .returning(PartRule.id)
+        )
+    ).scalar_one_or_none()
+    if inserted is None:
+        raise ConflictError(RACED)
+
+    cad_name = reading.drafted.part_names.get(part, "")
+    if payload.match_kind == "node":
+        cad_name = f"{cad_name}, деталь №{key}"
+    what = _what(owner_name, cad_name, len(pids))
+    where = " — для всього заводу" if scope == "plant" else ""
+    before = _side(reading.live, pids, labels)
+    after = _side(reading.drafted, pids, labels)
+    if name is not None:
+        _journal(
+            db, actor_name, f"{what}: назва «{before['name_uk']}» → «{after['name_uk']}»{where}"
+        )
+    if layer is not None:
+        _journal(
+            db,
+            actor_name,
+            f"{what}: шар «{before['layer_label']}» → «{after['layer_label']}»{where}",
+        )
+    await db.commit()
+    created = await db.get(PartRule, inserted)
+    if created is None:  # retired by somebody between the commit and this read
+        raise NotFoundError(NO_RULE)
+    return rule_view(created)
+
+
+async def _retire(db: AsyncSession, rule: PartRule, actor_name: str) -> None:
+    if rule.retired_at is not None:
+        raise ConflictError(ALREADY_RETIRED)
+    result = await db.execute(
+        update(PartRule)
+        .where(PartRule.id == rule.id, PartRule.retired_at.is_(None))
+        .values(retired_at=func.now(), retired_by_name=actor_name)
+        .execution_options(synchronize_session=False)
+    )
+    if not getattr(result, "rowcount", 0):
+        raise ConflictError(ALREADY_RETIRED)
+
+
+def _says(rule: PartRule, labels: Mapping[str, str]) -> str:
+    parts = []
+    if rule.name_uk is not None:
+        parts.append(f"назва «{rule.name_uk}»")
+    if rule.layer_code is not None:
+        parts.append(f"шар «{media.label_of(rule.layer_code, labels)}»")
+    return ", ".join(parts)
+
+
+async def retire_card_rule(
+    db: AsyncSession, battery_id: int, rule_id: int, *, actor_name: str
+) -> dict[str, Any]:
+    """Withdraw a rule from the tuning screen: this card's, or a plant rule this model has."""
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    rule = await db.get(PartRule, rule_id)
+    if rule is None or (rule.scope == "card" and rule.battery_id != battery_id):
+        raise NotFoundError(NO_RULE)
+    labels = await load_labels(db)
+    await _retire(db, rule, actor_name)
+    word = "чернетку" if rule.state == "draft" else "правило"
+    where = " — для всього заводу" if rule.scope == "plant" else ""
+    _journal(
+        db,
+        actor_name,
+        f"{owner_name}, деталь «{rule.match_key}»: {word} знято ({_says(rule, labels)}){where}",
+    )
+    await db.commit()
+    await db.refresh(rule)
+    return rule_view(rule)
+
+
+# --- the publish ------------------------------------------------------------
+
+
+def stale_sentence(row: CatalogMedia) -> str:
+    """The 409 of a publish over a version somebody else changed (§6)."""
+    report = row.report or {}
+    if report.get("published_sha") == row.sha256 and report.get("published_by_name"):
+        who = str(report["published_by_name"])
+    else:
+        who = row.confirmed_by_name or row.uploaded_by_name
+    at = to_kyiv(row.updated_at).strftime("%H:%M")
+    return (
+        f"Модель змінили, поки ви налаштовували ({who} о {at}). "
+        "Оновіть сторінку — ваші чернетки збережено"
+    )
+
+
+async def publish(
+    db: AsyncSession, battery_id: int, *, base_v: str, actor_name: str
+) -> dict[str, Any]:
+    """Make the drafts live and rewrite the saved file once — a new version only if it changed."""
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    row = await _live(db, battery_id, lock=True)
+    if (base_v or "").strip().lower() != row.sha256[:16]:
+        raise ConflictError(stale_sentence(row))
+
+    rules = await _rules(db, battery_id, with_drafts=True)
+    live_rows = [_row(rule) for rule in rules if rule.state == "live"]
+    reading = await asyncio.to_thread(
+        _read, row.content, row.content_encoding, live_rows, live_rows
+    )
+    drafts = _relevant_drafts(rules, battery_id, reading)
+    for draft in drafts:
+        await db.execute(
+            update(PartRule)
+            .where(
+                PartRule.scope == draft.scope,
+                PartRule.battery_id.is_(None)
+                if draft.battery_id is None
+                else PartRule.battery_id == draft.battery_id,
+                PartRule.match_kind == draft.match_kind,
+                PartRule.match_key == draft.match_key,
+                PartRule.state == "live",
+                PartRule.retired_at.is_(None),
+            )
+            .values(retired_at=func.now(), retired_by_name=actor_name)
+            .execution_options(synchronize_session=False)
+        )
+        await db.execute(
+            update(PartRule)
+            .where(PartRule.id == draft.id)
+            .values(state="live")
+            .execution_options(synchronize_session=False)
+        )
+
+    inputs = await stamp_inputs(db, "battery", battery_id)
+    if inputs is None:  # unreachable for a battery; the type says it may be
+        raise ValidationError(NOT_A_BATTERY)
+    restamped = await media.restamp_async(row.content, inputs=inputs, encoding=row.content_encoding)
+    changed = restamped.sha256 != row.sha256
+    thumb_reset = changed and restamped.other_before != restamped.other_after
+    if changed:
+        values: dict[str, Any] = {
+            "content": restamped.content,
+            "byte_size": restamped.byte_size,
+            "sha256": restamped.sha256,
+            "layers": {"layers": restamped.layers},
+            "report": {
+                **(row.report or {}),
+                "published_by_name": actor_name,
+                "published_sha": restamped.sha256,
+                "published_changes": len(drafts),
+            },
+        }
+        if thumb_reset:
+            # §6: the snapshot shows which parts are grey; a name alone keeps it.
+            values["thumb"] = None
+            values["thumb_sha256"] = None
+        await db.execute(
+            update(CatalogMedia)
+            .where(CatalogMedia.id == row.id)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+    if changed or drafts:
+        _journal(db, actor_name, f"{owner_name}: показано на столах: {changes_word(len(drafts))}")
+    await db.commit()
+    return {
+        "v": restamped.sha256[:16],
+        "changed": changed,
+        "published": len(drafts),
+        "thumb_reset": thumb_reset,
+    }
+
+
+# --- the plant's dictionary and the labels ------------------------------------
+
+
+async def plant_rules(db: AsyncSession, *, limit: int = LIST_LIMIT_DEFAULT) -> list[dict[str, Any]]:
+    """The plant's rules, live and retired, newest first — bounded."""
+    bounded = max(1, min(limit, LIST_LIMIT_MAX))
+    rows = await db.scalars(
+        select(PartRule)
+        .where(PartRule.scope == "plant")
+        .order_by(PartRule.created_at.desc(), PartRule.id.desc())
+        .limit(bounded)
+    )
+    return [rule_view(rule) for rule in rows.all()]
+
+
+async def retire_plant_rule(db: AsyncSession, rule_id: int, *, actor_name: str) -> dict[str, Any]:
+    rule = await db.get(PartRule, rule_id)
+    if rule is None or rule.scope != "plant":
+        raise NotFoundError(NO_RULE)
+    labels = await load_labels(db)
+    await _retire(db, rule, actor_name)
+    word = "чернетку" if rule.state == "draft" else "правило"
+    _journal(
+        db,
+        actor_name,
+        f"Назви деталей: {word} «{rule.match_key}» знято ({_says(rule, labels)})",
+    )
+    await db.commit()
+    await db.refresh(rule)
+    return rule_view(rule)
+
+
+async def layer_labels(db: AsyncSession) -> list[dict[str, Any]]:
+    rows = {label.code: label for label in (await db.scalars(select(LayerLabel))).all()}
+    answer = []
+    for layer in battery_layers.LAYERS:
+        stored = rows.get(layer.code)
+        answer.append(
+            {
+                "code": layer.code,
+                "label_uk": stored.label_uk if stored is not None else layer.label_uk,
+                "default_uk": layer.label_uk,
+                "updated_by_name": stored.updated_by_name if stored is not None else None,
+                "updated_at": _iso(stored.updated_at) if stored is not None else None,
+            }
+        )
+    return answer
+
+
+async def set_layer_label(
+    db: AsyncSession, code: str, label_uk: str | None, *, actor_name: str
+) -> dict[str, Any]:
+    if code not in LAYER_CODES:
+        raise NotFoundError("Такого шару немає — підписують лише дев'ять шарів")
+    label = clean_label(label_uk)
+    labels = await load_labels(db)
+    before = media.label_of(code, labels)
+    await db.execute(
+        pg_insert(LayerLabel)
+        .values(code=code, label_uk=label, updated_by_name=actor_name)
+        .on_conflict_do_update(
+            index_elements=["code"],
+            set_={"label_uk": label, "updated_by_name": actor_name, "updated_at": func.now()},
+        )
+    )
+    _journal(db, actor_name, f"Підпис шару «{before}» → «{label}»")
+    await db.commit()
+    return {"code": code, "label_uk": label}
