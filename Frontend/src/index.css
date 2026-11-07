@@ -573,3 +573,44 @@
 .animate-day-fade {
   animation: day-fade 0.2s ease-out;
 }
+
+/* Р-27 pass 2: the phone and the attendance screen */
+/* Tokens only, from the approved round-2 pictures (`p27_r2/tools/base.css`,
+   `att.css`, the badge page's own sheet). Glass is for a layer over moving
+   content and nothing else — the phone's dock, the attendance selection bar
+   and its popup; it is built from the theme's own surface so it follows the
+   theme. The badge screen's ink is fixed, not themed: it sits on the white
+   scan ground in both themes («Т-7»). */
+:root {
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+  --p-glass: color-mix(in srgb, var(--p-surface) 72%, transparent);
+  --p-glass-line: color-mix(in srgb, var(--p-ink) 12%, transparent);
+  --p-badge-ink: #111111;
+  --p-badge-muted: #55504a;
+  --p-badge-track: #e5e2dd;
+  --p-badge-tip: #f5f4f2;
+  --p-badge-tip-line: #e4e1dc;
+  --p-badge-sun: #8a4b06;
+}
+:root,
+[data-theme="dark"] {
+  --p-scrim-light: rgb(10 9 8 / 0.38);
+}
+[data-theme="light"] {
+  --p-glass: color-mix(in srgb, var(--p-surface) 78%, transparent);
+  --p-glass-line: color-mix(in srgb, var(--p-ink) 10%, transparent);
+  --p-scrim-light: rgb(27 25 22 / 0.22);
+}
+@theme inline {
+  --color-glass: var(--p-glass);
+  --color-glass-line: var(--p-glass-line);
+  --color-scrim-light: var(--p-scrim-light);
+  --color-badge-ink: var(--p-badge-ink);
+  --color-badge-muted: var(--p-badge-muted);
+  --color-badge-track: var(--p-badge-track);
+  --color-badge-tip: var(--p-badge-tip);
+  --color-badge-tip-line: var(--p-badge-tip-line);
+  --color-badge-sun: var(--p-badge-sun);
+}

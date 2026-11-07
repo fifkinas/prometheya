@@ -504,7 +504,50 @@ export interface AuthRequestResponse {
     detail?: string;
 }
 
+/**
+ * The roster's day under each name on «Явка» («Р-27» pass 2), from
+ * `GET /foreman/shift/current/day` — `Backend/services/forecast.py`.
+ *
+ * `today_output` is the person's main task today and its credited count;
+ * `forecast` the hour the norm closes at their own tempo and with their
+ * evening ratio (`ratio_days` says how many working days backed it, 1,15
+ * until ten); `table` the table they stand at now; `mark` today's newest mark
+ * and whether they made it themselves. Null when there is nothing to say,
+ * never a zero.
+ */
+export const ShiftDayRowSchema = z.object({
+    worker_id: z.number().int(),
+    today_output: z
+        .object({
+            task: z.enum(['assembly', 'welding', 'soldering', 'testing']),
+            count: z.number().int(),
+        })
+        .nullable(),
+    forecast: z
+        .object({
+            at_tempo: z.string(),
+            with_evening: z.string(),
+            ratio_days: z.number().int(),
+        })
+        .nullable(),
+    table: z.object({ label: z.string(), since: z.string() }).nullable(),
+    mark: z.object({ at: z.string().nullable(), self: z.boolean() }).nullable(),
+});
+export type ShiftDayRow = z.infer<typeof ShiftDayRowSchema>;
+
+export const ShiftDaySchema = z.object({
+    date: z.string(),
+    workers: z.array(ShiftDayRowSchema),
+});
+export type ShiftDay = z.infer<typeof ShiftDaySchema>;
+
 export const foremanApi = {
+    /** The roster's day line: output, the forecast, the table and the mark («Р-27»). */
+    getShiftDay: async (): Promise<ShiftDay> => {
+        const data = await api.get<unknown>('/api/v1/foreman/shift/current/day');
+        return validate(ShiftDaySchema, data, 'foreman/shift/current/day');
+    },
+
     getWorkers: async (): Promise<WorkerInfo[]> => {
         const data = await api.get<unknown>('/api/v1/foreman/workers');
         return validateList(WorkerInfoSchema, data, 'foreman/workers');

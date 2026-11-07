@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { QRCodeSVG } from 'qrcode.react';
+import { ChevronLeft, Sun } from 'lucide-react';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
@@ -18,7 +19,7 @@ export const BADGE_LIFETIME_MS = 90_000;
 export const BADGE_OFFLINE =
     "Немає зв'язку з сервером — скористайтеся друкованим бейджем або QR столу";
 
-const RING_RADIUS = 24;
+const RING_RADIUS = 28;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 /** What is left of the code: the ring and the number say the same thing. */
@@ -28,23 +29,23 @@ function BadgeRing({ secondsLeft }: { secondsLeft: number }) {
         <div
             role="timer"
             aria-label={`Код оновиться за ${secondsLeft} с`}
-            className="relative h-14 w-14 shrink-0"
+            className="relative h-16 w-16 shrink-0"
         >
-            <svg viewBox="0 0 56 56" aria-hidden="true" className="h-full w-full -rotate-90">
+            <svg viewBox="0 0 64 64" aria-hidden="true" className="h-full w-full -rotate-90">
                 <circle
-                    cx="28"
-                    cy="28"
+                    cx="32"
+                    cy="32"
                     r={RING_RADIUS}
                     fill="none"
-                    strokeWidth="4"
-                    className="stroke-line"
+                    strokeWidth="5"
+                    className="stroke-badge-track"
                 />
                 <circle
-                    cx="28"
-                    cy="28"
+                    cx="32"
+                    cy="32"
                     r={RING_RADIUS}
                     fill="none"
-                    strokeWidth="4"
+                    strokeWidth="5"
                     strokeLinecap="round"
                     strokeDasharray={RING_LENGTH}
                     strokeDashoffset={RING_LENGTH * spent}
@@ -53,7 +54,7 @@ function BadgeRing({ secondsLeft }: { secondsLeft: number }) {
             </svg>
             <span
                 aria-hidden="true"
-                className="absolute inset-0 flex items-center justify-center text-sm font-semibold tabular-nums text-ink"
+                className="absolute inset-0 flex items-center justify-center text-[22px] font-extrabold tabular-nums text-badge-ink"
             >
                 {secondsLeft}
             </span>
@@ -81,10 +82,17 @@ interface MyBadgeProps {
  * and `networkMode: 'always'` makes a phone with no network fail and say so
  * rather than wait in silence.
  *
- * Dark screen, white block: the ground under the symbol is the one thing here
- * the theme may not choose, because a scanner reads the symbol off its quiet
- * zone. `marginSize={4}` is that zone, and the block is 78 % of the width so a
- * version-1 symbol's module stays near 10 px on a 375 px phone.
+ * The whole card stands on the white scan ground since «Р-27» pass 2 (the
+ * owner's approved round-2 picture): the ground under the symbol is the one
+ * thing here the theme may not choose, because a scanner reads the symbol off
+ * its quiet zone, and a white card with dark ink around it is what the
+ * picture drew. `marginSize={4}` is that zone. The block is the phone's full
+ * width less the 16 px gutters, capped at 60 % of the height so the ring and
+ * the instruction stay on the same screen — on a 360 px phone a version-1
+ * symbol's module is then about 11 px.
+ *
+ * The face stays, small, beside the name at the foot: the person who reads the
+ * card at a table compares it with whoever is holding the phone.
  */
 export function MyBadge({ name, post, photoSrc, onClose }: MyBadgeProps) {
     const badge = useQuery({
@@ -110,26 +118,32 @@ export function MyBadge({ name, post, photoSrc, onClose }: MyBadgeProps) {
     return (
         <Modal isOpen onClose={onClose} placement="fullscreen" chrome={false} ariaLabel="Мій бейдж">
             {/* The tap on the card closes it, as the design says; the keyboard
-                has Escape and the button below, so the card needs no key
-                handler of its own. */}
+                has Escape and «Назад», so the card needs no key handler of
+                its own. */}
             {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events */}
             <div
                 onClick={onClose}
-                className="flex min-h-dvh w-full flex-col items-center gap-3 bg-canvas p-4"
+                className="flex min-h-dvh w-full flex-col items-center gap-4 bg-scan-ground p-4 text-badge-ink"
             >
-                <div className="flex w-full max-w-lg items-center gap-3">
-                    <Avatar name={name} src={photoSrc} size="2xl" />
-                    <div className="min-w-0">
-                        <p className="break-words text-xl font-semibold leading-tight text-ink">
-                            {name}
-                        </p>
-                        {post && <p className="mt-1 text-sm text-ink-muted">{post}</p>}
-                    </div>
+                <div className="flex w-full items-center justify-between">
+                    <button
+                        type="button"
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            onClose();
+                        }}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-md pr-2.5 pl-1 text-base font-semibold text-badge-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    >
+                        <ChevronLeft size={20} aria-hidden="true" />
+                        Назад
+                    </button>
+                    <h1 className="m-0 text-[17px] font-bold">Мій бейдж</h1>
+                    <span aria-hidden="true" className="w-[84px]" />
                 </div>
 
                 {badge.isError ? (
-                    <div className="flex w-full max-w-lg flex-1 flex-col justify-center gap-4">
-                        <p role="alert" className="text-lg font-semibold leading-relaxed text-ink">
+                    <div className="flex w-full flex-1 flex-col justify-center gap-4">
+                        <p role="alert" className="text-lg leading-relaxed font-semibold">
                             {badge.error instanceof ApiError
                                 ? refusalText(badge.error, BADGE_OFFLINE)
                                 : BADGE_OFFLINE}
@@ -150,7 +164,7 @@ export function MyBadge({ name, post, photoSrc, onClose }: MyBadgeProps) {
                     <>
                         <div
                             data-testid="badge-symbol"
-                            className="aspect-square w-[min(78vw,60dvh)] shrink-0 rounded-md bg-scan-ground"
+                            className="aspect-square w-[min(calc(100vw-32px),60dvh)] shrink-0 bg-scan-ground"
                         >
                             {code && (
                                 <QRCodeSVG
@@ -163,35 +177,38 @@ export function MyBadge({ name, post, photoSrc, onClose }: MyBadgeProps) {
                                 />
                             )}
                         </div>
-                        <div className="flex w-full max-w-lg items-center justify-center gap-3">
-                            {code ? (
-                                <BadgeRing secondsLeft={secondsLeft} />
-                            ) : (
-                                <p role="status" className="py-4 text-sm text-ink-muted">
-                                    Готуємо код…
-                                </p>
-                            )}
-                            <p className="text-lg font-semibold text-ink">
-                                Покажіть сканеру на столі
+                        {code ? (
+                            <BadgeRing secondsLeft={secondsLeft} />
+                        ) : (
+                            <p role="status" className="py-4 text-sm text-badge-muted">
+                                Готуємо код…
                             </p>
-                        </div>
-                        <p className="text-center text-sm text-ink-muted">
-                            Сканер не читає — додайте яскравості екрана.
+                        )}
+                        <p className="m-0 text-center text-[22px] leading-tight font-bold">
+                            Покажіть сканеру на столі
                         </p>
+                        <p className="m-0 text-center text-[15px] leading-normal text-badge-muted">
+                            Код живе 90 секунд і оновлюється сам.
+                        </p>
+                        <div className="flex w-full items-start gap-2.5 rounded-lg border border-badge-tip-line bg-badge-tip px-3.5 py-3 text-sm text-badge-muted">
+                            <Sun size={20} aria-hidden="true" className="shrink-0 text-badge-sun" />
+                            <span>Сканер не читає — додайте яскравості екрана.</span>
+                        </div>
                     </>
                 )}
 
-                <Button
-                    size="lg"
-                    variant="secondary"
-                    className="mt-auto w-full max-w-lg"
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        onClose();
-                    }}
-                >
-                    Назад
-                </Button>
+                <div className="mt-auto flex items-center gap-2.5 text-[15px] text-badge-muted">
+                    <Avatar name={name} src={photoSrc} size="sm" />
+                    <span>
+                        <span className="break-words">{name}</span>
+                        {post && (
+                            <>
+                                {' · '}
+                                <span>{post}</span>
+                            </>
+                        )}
+                    </span>
+                </div>
             </div>
         </Modal>
     );
