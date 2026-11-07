@@ -51,7 +51,7 @@ from core.redis_client import redis_client
 from database.config import AsyncSessionLocal
 from database.models import CatalogMediaJob, Worker
 from services import catalog_media_service as media
-from services import model_jobs, telegram_service
+from services import catalog_tuning_service, model_jobs, telegram_service
 
 # Five seconds between looks at an empty queue: the uploader is watching the
 # panel, and an indexed «is anything queued» costs Postgres nothing.
@@ -455,12 +455,17 @@ async def process(job: Claimed) -> str:
             # not a reason to hold hundreds of megabytes in this process.
             raise PassFailedError(media.stored_too_large_refusal(size_out))
         raw = await asyncio.to_thread(output.read_bytes)
+        # «Р-25g-a»: the names and layers live now, read in a session of its
+        # own — a repeated job stamps with the rules of its own moment.
+        async with AsyncSessionLocal() as db:
+            inputs = await catalog_tuning_service.stamp_inputs(db, job.owner_kind, job.owner_id)
         try:
             prepared = await asyncio.to_thread(
                 media.prepare_model,
                 raw,
                 owner_kind=job.owner_kind,
                 limit=media.MAX_STORED_MODEL_BYTES,
+                inputs=inputs,
             )
         except DomainError as exc:
             raise PassFailedError(exc.detail) from exc

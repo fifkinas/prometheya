@@ -42,6 +42,7 @@ from core.redis_client import redis_client
 from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, CatalogMedia, CatalogMediaJob, Worker
 from services import catalog_media_service as media
+from services import catalog_tuning_service
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
@@ -499,6 +500,20 @@ async def confirm(
         layers=(job.layers or {}).get("layers"),
         frame_box=job.frame_box,
     )
+    # «Р-25g-a»: stamped once more with the names and layers live at the
+    # moment of the press — a rule added while the job waited is on the card.
+    # The same file and the same rules give the same bytes and the same sha.
+    inputs = await catalog_tuning_service.stamp_inputs(db, owner_kind, owner_id)
+    if inputs is not None:
+        restamped = await media.restamp_async(job.content, inputs=inputs)
+        prepared = media.PreparedModel(
+            content=restamped.content,
+            byte_size=restamped.byte_size,
+            sha256=restamped.sha256,
+            report=prepared.report,
+            layers=restamped.layers,
+            frame_box=prepared.frame_box,
+        )
     uploader = job.uploaded_by_name or actor_name
     journal = (
         f"Підтверджено 3D-модель {_label(job.original_name)} для "

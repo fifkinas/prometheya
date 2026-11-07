@@ -19,6 +19,7 @@ from api.routers import (
     auth,
     battery_colors,
     catalog_media,
+    catalog_tuning,
     changes,
     devices,
     director,
@@ -792,6 +793,33 @@ CONSTRAINT_MESSAGES = {
         "Для цієї картки вже є модель у черзі або на підтвердженні — "
         "спершу підтвердіть або видаліть її"
     ),
+    # «Р-25g-a»: names and layers of a model's parts as data.
+    "ck_part_rules_scope": (
+        "Правило діє або на весь завод (без картки), або на одну картку батареї — не на обидва"
+    ),
+    "ck_part_rules_match_kind": "Правило шукає деталь за назвою, за виглядом або за однією деталлю",
+    "ck_part_rules_card_only_kinds": (
+        "За виглядом [Color …] або за однією деталлю правило діє лише для цього виробу, "
+        "не на весь завод"
+    ),
+    "ck_part_rules_match_key": "Правило не каже, яку деталь змінює — оновіть сторінку",
+    "ck_part_rules_media_sha": (
+        "Правило на одну деталь пишеться разом із файлом моделі, і лише воно — оновіть сторінку"
+    ),
+    "ck_part_rules_layer_code": "Такого шару немає — оберіть один із дев'яти",
+    "ck_part_rules_name_uk": "Назва деталі — від 1 до 60 символів",
+    "ck_part_rules_state": "Правило або чернетка, або показане на столах",
+    "ck_part_rules_retired": "Зняття правила записують разом — час і ім'я",
+    "uq_part_rules_key": "Цю деталь щойно змінив хтось інший — оновіть сторінку",
+    "ck_layer_labels_code": "Такого шару немає — підписують лише дев'ять шарів",
+    "ck_layer_labels_label": "Підпис шару — від 1 до 40 символів",
+    "ck_catalog_stage_views_stage": "Вигляд буває лише для етапів Збірка, Зварювання, Паяння, ВТК",
+    "ck_catalog_stage_views_layers": (
+        "У вигляді етапу кожен шар показано, фоном або сховано — і лише дев'ять шарів"
+    ),
+    "uq_catalog_stage_views_battery_stage": (
+        "Для цього етапу вигляд уже є — збережіть його замість нового"
+    ),
     # Batch «Р», item «Р-22»: how a day two foremen marked differently is
     # settled. The card offers only the two rules and a reorderable list of the
     # four reasons, so these are floors under it, worded for the person who
@@ -983,6 +1011,10 @@ CONSTRAINT_MESSAGES = {
     ),
     "fk_catalog_media_jobs_uploader": (
         "Вашу картку не знайдено — увійдіть ще раз і завантажте модель повторно"
+    ),
+    "fk_part_rules_battery": "Батарею, для якої пишеться правило, не знайдено — оновіть сторінку",
+    "fk_catalog_stage_views_battery": (
+        "Батарею, для якої зберігається вигляд, не знайдено — оновіть сторінку"
     ),
     # The tombstone of a label erased for good keeps who printed it.
     "fk_erased_labels_printed_by": (
@@ -1199,6 +1231,9 @@ app.include_router(public.router)
 app.include_router(workers.router)
 app.include_router(audio.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")
+# Before catalog_media: `POST /part-rules/{id}/retire` has the shape of its
+# `POST /{owner_kind}/{owner_id}/{kind}`, and the first match answers.
+app.include_router(catalog_tuning.router)
 app.include_router(catalog_media.router)
 app.include_router(instructions.router)
 app.include_router(production.router)

@@ -15,6 +15,7 @@ rolls back. The spool is a temporary folder for the same reason.
 
 import asyncio
 import contextlib
+import gzip
 import json
 import os
 import shlex
@@ -29,9 +30,10 @@ import pytest_asyncio
 from sqlalchemy import delete
 
 from core.errors import DomainError
+from core.glb import read_glb
 from core.model_passes import CLI_VERSION, PASSES, STEP_LABELS_UK
 from core.redis_client import redis_client
-from database.models import BatteryCell, BatteryConfig, CatalogMediaJob
+from database.models import BatteryCell, BatteryConfig, CatalogMediaJob, PartRule
 from services import catalog_media_service as media
 from services import model_jobs, model_worker, telegram_service
 
@@ -481,6 +483,37 @@ async def test_a_battery_keeps_its_layers_wrapped_for_the_column(worker_db, spoo
     assert expected.layers
     assert job.layers == {"layers": expected.layers}
     assert job.frame_box == expected.frame_box
+
+
+async def test_the_worker_stamps_with_the_names_live_at_that_moment(worker_db, spool, stub, told):
+    """«Р-25g-a»: a plant rule live when the job runs is in the result's extras."""
+    battery = BatteryConfig(name=f"PRO-6S3P-21700-50S-{uuid.uuid4().hex[:4].upper()}")
+    worker_db.add(battery)
+    worker_db.add(
+        PartRule(
+            scope="plant",
+            match_kind="name",
+            match_key=HOLDER_NAME.lower(),
+            name_uk="Пластини тримача",
+            state="live",
+            created_by_name="Тест",
+        )
+    )
+    await worker_db.flush()
+    job = await a_job(worker_db, battery=battery, raw=A_PACK)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    job = await reread(worker_db, job)
+    plain = media.prepare_model(A_PACK, owner_kind="battery", limit=media.MAX_STORED_MODEL_BYTES)
+    assert job.sha256 != plain.sha256
+    gltf = read_glb(gzip.decompress(job.content)).gltf
+    names = {
+        node["extras"]["name_uk"]
+        for node in gltf["nodes"]
+        if node.get("extras", {}).get("layer") == "holder"
+    }
+    assert names == {"Пластини тримача"}
 
 
 # --- the refusals ---------------------------------------------------------------------

@@ -61,7 +61,7 @@ nothing is still the lie this module exists to prevent — «Інше» hides ex
 the parts it lists.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -101,6 +101,8 @@ LAYERS: tuple[Layer, ...] = (
 # The remainder layer's code — the viewer paints it muted, and its manifest
 # entry carries the names (`unknown_parts`) that landed in it.
 OTHER = "other"
+
+_LAYER_CODES = frozenset(layer.code for layer in LAYERS)
 
 # A node name the exporter duplicated carries a `_2`, `_17` tail; the part is
 # the same part. The CAD's own instance mark `#1` is the same accident written
@@ -255,6 +257,118 @@ NO_MATERIAL_UK = "без матеріалу"
 NAMELESS_UK = "без назви"
 
 
+# «Р-25g-a» — the names and layers people give, as data. A rule says what a
+# group of parts is: its layer (None = leave it to the classifier below) and
+# its name on the tables (None = the layer's label). The rules live in the
+# `part_rules` table and are read by the service; this module only receives
+# them, so it stays pure and its own tables above stay untouched by hand.
+#
+# The order a body is placed in (concept §5): the card's rules (by node, then
+# by name or by appearance), the plant's rules (by name only), then the exact
+# table, the family words, the material, «Інше». A plant rule never matches by
+# appearance: `[Color I05]` is a swatch the CAD painted, and on another
+# battery it may be anything (see `_is_appearance`).
+
+RULE_SCOPES = ("plant", "card")
+RULE_MATCH_KINDS = ("name", "appearance", "node")
+
+# The prefix of the group key written into every mesh node as `extras.part`:
+# a named body by its part name after `normalise`, a nameless body by the
+# sorted set of its material names.
+PART_NAMED = "n:"
+PART_NAMELESS = "a:"
+
+# Where a body's layer came from — what the tuning screen marks.
+SOURCE_RULE = "rule"
+SOURCE_TABLE = "table"
+SOURCE_FAMILY = "family"
+SOURCE_MATERIAL = "material"
+SOURCE_OTHER = "other"
+
+
+@dataclass(frozen=True)
+class PartRule:
+    """What a rule says about the parts it matches."""
+
+    layer: str | None = None
+    name_uk: str | None = None
+
+
+@dataclass(frozen=True)
+class RuleRow:
+    """One `part_rules` row as the service hands it over — no ORM in this module."""
+
+    scope: str
+    match_kind: str
+    match_key: str
+    layer_code: str | None = None
+    name_uk: str | None = None
+    media_sha: str | None = None
+
+
+@dataclass(frozen=True)
+class PartRules:
+    """The rules in force for one model, split by what they match.
+
+    Built by `from_rows`, which drops what may never match: a plant rule by
+    appearance or by node (the schema refuses both, and this refuses them a
+    second time so a hand-written row cannot place a part), a node rule made
+    on another file, a layer code that is not one of the nine.
+    """
+
+    card_nodes: Mapping[int, PartRule] = field(default_factory=dict)
+    card_names: Mapping[str, PartRule] = field(default_factory=dict)
+    card_appearances: Mapping[str, PartRule] = field(default_factory=dict)
+    plant_names: Mapping[str, PartRule] = field(default_factory=dict)
+
+    @classmethod
+    def from_rows(cls, rows: Iterable[RuleRow], *, geometry_sha: str | None) -> "PartRules":
+        """Sort the rows into the four lookups. A later row wins over an earlier one.
+
+        `geometry_sha` is the digest of the file's binary chunk — the geometry
+        a node rule's `pid` points into. The file's own sha changes at every
+        publish (its JSON is rewritten), the binary chunk never does, so this
+        is what keeps a node rule on its node across publishes and off any
+        other upload.
+        """
+        codes = {layer.code for layer in LAYERS}
+        card_nodes: dict[int, PartRule] = {}
+        card_names: dict[str, PartRule] = {}
+        card_appearances: dict[str, PartRule] = {}
+        plant_names: dict[str, PartRule] = {}
+        for row in rows:
+            layer = row.layer_code if row.layer_code in codes else None
+            name = (row.name_uk or "").strip() or None
+            if layer is None and name is None:
+                continue
+            rule = PartRule(layer=layer, name_uk=name)
+            key = row.match_key.strip()
+            if row.scope == "plant":
+                if row.match_kind == "name":
+                    plant_names[normalise(key)] = rule
+            elif row.scope == "card":
+                if row.match_kind == "name":
+                    card_names[normalise(key)] = rule
+                elif row.match_kind == "appearance":
+                    card_appearances[key] = rule
+                elif (
+                    row.match_kind == "node"
+                    and geometry_sha is not None
+                    and row.media_sha == geometry_sha
+                    and key.isdecimal()
+                ):
+                    card_nodes[int(key)] = rule
+        return cls(
+            card_nodes=card_nodes,
+            card_names=card_names,
+            card_appearances=card_appearances,
+            plant_names=plant_names,
+        )
+
+
+NO_RULES = PartRules()
+
+
 @dataclass(frozen=True)
 class Classification:
     """The whole of what the upload service needs to store and to decide.
@@ -282,6 +396,14 @@ class Classification:
     nameless_bodies: int = 0
     by_family: int = 0
     unknown_parts: list[str] = field(default_factory=list)
+    # «Р-25g-a», per mesh node index: the group key (`extras.part`), the name a
+    # rule gave (absent = the layer's label), and where the layer came from
+    # (one of the `SOURCE_*` words). `part_names` is the group key → the name
+    # the CAD tree shows for it, the way the tuning screen prints it.
+    parts: dict[int, str] = field(default_factory=dict)
+    names: dict[int, str] = field(default_factory=dict)
+    sources: dict[int, str] = field(default_factory=dict)
+    part_names: dict[str, str] = field(default_factory=dict)
 
 
 def _part_name(node: Mapping[str, Any]) -> str | None:
@@ -390,6 +512,24 @@ def _is_appearance(name: str) -> bool:
     return stripped.startswith("*") or (stripped.startswith("[") and stripped.endswith("]"))
 
 
+def _unsplit(name: str) -> str:
+    """A material name without the `" (layer)"` tail `split_by_layer` gives its clone.
+
+    The stored file carries `Nickel (weld_strip)` where the upload carried
+    `Nickel` (`core/material_looks.py`). A saved model is classified again at
+    every publish («Р-25g-a»), and a nameless strip body must then land where
+    it landed at upload and keep its group key — so the clone answers to the
+    material it was cloned from. Only a tail that names one of the nine layers
+    is dropped; `Paper (1)` is a name.
+    """
+    stripped = name.strip()
+    if stripped.endswith(")"):
+        head, sep, tail = stripped[:-1].rpartition(" (")
+        if sep and tail in _LAYER_CODES:
+            return head.strip()
+    return stripped
+
+
 def _material_names(index: int, gltf: Mapping[str, Any]) -> list[str]:
     """The material names of the node's primitives, in primitive order."""
     nodes = gltf.get("nodes") or []
@@ -407,7 +547,7 @@ def _material_names(index: int, gltf: Mapping[str, Any]) -> list[str]:
             continue
         name = materials[material_index].get("name")
         if isinstance(name, str) and name.strip():
-            names.append(name.strip())
+            names.append(_unsplit(name))
     return names
 
 
@@ -429,7 +569,46 @@ def _material_layer(material_names: list[str]) -> str | None:
     return None
 
 
-def classify(gltf: dict[str, Any]) -> Classification:
+def part_key(ancestor: str | None, material_names: list[str]) -> str:
+    """The group key a mesh node is stamped with as `extras.part` («Р-25g-a»).
+
+    A named body is grouped by its part name after `normalise` — the 162 cells
+    of the reference pack are one group, whatever copy index each carries. A
+    nameless body is grouped by what the file does say about it, the sorted set
+    of its material names: the eight `[Color I05]` faces of the second export
+    are one group, and two bodies of the same materials always share a key.
+    """
+    if ancestor is not None:
+        return PART_NAMED + normalise(ancestor[:MAX_NAME_CHARS])
+    return PART_NAMELESS + appearance_key(material_names)
+
+
+def appearance_key(material_names: list[str]) -> str:
+    """What an appearance rule of a card matches: the body's materials, sorted, deduplicated."""
+    return ", ".join(sorted({name for name in material_names if len(name) <= MAX_NAME_CHARS}))
+
+
+def nameless_label(material_names: list[str]) -> str:
+    """How a nameless body is listed — «без назви (…)», as the upload warning prints it."""
+    shown = sorted({_shown(name) for name in material_names})
+    return f"{NAMELESS_UK} ({', '.join(shown)})" if shown else NAMELESS_UK
+
+
+def _first(*rules: PartRule | None) -> tuple[str | None, str | None]:
+    """The layer of the first rule that sets one, and the name of the first that names."""
+    layer: str | None = None
+    name: str | None = None
+    for rule in rules:
+        if rule is None:
+            continue
+        if layer is None and rule.layer is not None:
+            layer = rule.layer
+        if name is None and rule.name_uk is not None:
+            name = rule.name_uk
+    return layer, name
+
+
+def classify(gltf: dict[str, Any], rules: PartRules | None = None) -> Classification:
     """Place every mesh node of a parsed glTF into one of `LAYERS`.
 
     Pure over the JSON chunk: no I/O, no mutation of `gltf`, and no dependency
@@ -440,12 +619,22 @@ def classify(gltf: dict[str, Any]) -> Classification:
     is placed by the exact table, then by the family words, then into
     `OTHER`. A body with no part name above it is placed by its material, or
     into `OTHER`. Every mesh node gets a layer; nothing is refused here.
+
+    `rules` («Р-25g-a») go first: the card's (by node, by name or by
+    appearance), then the plant's (by name). A rule that sets no layer leaves
+    the layer to the steps above and only names the part. Without rules the
+    answer is exactly what it was before rules existed.
     """
+    rules = rules or NO_RULES
     nodes: list[dict[str, Any]] = gltf.get("nodes") or []
     parents = parent_map(gltf)
     ancestors = _ancestor_names(nodes, parents)
 
     assignments: dict[int, str] = {}
+    parts: dict[int, str] = {}
+    names: dict[int, str] = {}
+    sources: dict[int, str] = {}
+    part_names: dict[str, str] = {}
     unresolved: list[str] = []
     nameless: list[str] = []
     nameless_parts: list[str] = []
@@ -455,40 +644,66 @@ def classify(gltf: dict[str, Any]) -> Classification:
 
     for index in mesh_node_indices(gltf):
         ancestor = ancestors[index] if 0 <= index < len(ancestors) else None
+        material_names = _material_names(index, gltf)
+        group = part_key(ancestor, material_names)
+        parts[index] = group
+        if group not in part_names:
+            part_names[group] = (
+                _shown(ancestor) if ancestor is not None else nameless_label(material_names)
+            )
 
-        layer: str | None = None
-        if ancestor is not None:
-            # A name past `MAX_NAME_CHARS` is never looked up: no part a
-            # person typed is that long, and it lands in «Інше» under its
-            # first characters, never rescued by its material.
-            if len(ancestor) <= MAX_NAME_CHARS:
-                key = normalise(ancestor)
+        # The rules first. A name past `MAX_NAME_CHARS` is never looked up —
+        # neither by the table nor by a rule; a node rule still reaches it.
+        looked_up = ancestor is not None and len(ancestor) <= MAX_NAME_CHARS
+        key = normalise(ancestor) if looked_up and ancestor is not None else None
+        if ancestor is None:
+            ruled_layer, ruled_name = _first(
+                rules.card_nodes.get(index),
+                rules.card_appearances.get(appearance_key(material_names)),
+            )
+        else:
+            ruled_layer, ruled_name = _first(
+                rules.card_nodes.get(index),
+                rules.card_names.get(key) if key is not None else None,
+                rules.plant_names.get(key) if key is not None else None,
+            )
+        if ruled_name is not None:
+            names[index] = ruled_name
+
+        layer: str | None = ruled_layer
+        if layer is not None:
+            sources[index] = SOURCE_RULE
+        elif ancestor is not None:
+            if key is not None:
                 layer = PART_LAYERS.get(key)
                 if layer is None and ancestor.lower().startswith(WELD_STRIP_PREFIX):
                     layer = "weld_strip"
-                if layer is None:
+                if layer is not None:
+                    sources[index] = SOURCE_TABLE
+                else:
                     layer = family_layer(key)
                     if layer is not None:
                         by_family += 1
+                        sources[index] = SOURCE_FAMILY
             if layer is None:
                 # The name is what the director sees in the CAD tree, and it
                 # is what the warning prints. The material is not consulted:
                 # an unknown name is a gap in the table, not a nameless body.
                 unresolved.append(_shown(ancestor))
                 layer = OTHER
+                sources[index] = SOURCE_OTHER
         else:
-            material_names = _material_names(index, gltf)
             layer = _material_layer(material_names)
             if layer is None:
                 shown = sorted({_shown(name) for name in material_names})
                 nameless.extend(shown or [NO_MATERIAL_UK])
-                nameless_parts.append(
-                    f"{NAMELESS_UK} ({', '.join(shown)})" if shown else NAMELESS_UK
-                )
+                nameless_parts.append(nameless_label(material_names))
                 nameless_bodies += 1
                 layer = OTHER
+                sources[index] = SOURCE_OTHER
             else:
                 by_material += 1
+                sources[index] = SOURCE_MATERIAL
 
         assignments[index] = layer
 
@@ -524,4 +739,8 @@ def classify(gltf: dict[str, Any]) -> Classification:
         nameless_bodies=nameless_bodies,
         by_family=by_family,
         unknown_parts=unknown_parts,
+        parts=parts,
+        names=names,
+        sources=sources,
+        part_names=part_names,
     )

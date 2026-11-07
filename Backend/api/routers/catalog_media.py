@@ -45,7 +45,7 @@ from core.ratelimit import RateLimit
 from core.security import Permission, get_current_user, permissions_for
 from database.config import get_db
 from database.models import CatalogMedia, Worker
-from services import catalog_media_service, model_jobs
+from services import catalog_media_service, catalog_tuning_service, model_jobs
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
@@ -214,7 +214,11 @@ async def upload_catalog_media(
 
     prepared: catalog_media_service.PreparedModel | catalog_media_service.PreparedPhoto
     if kind == "model3d":
-        prepared = await catalog_media_service.prepare_model_async(raw, owner_kind=owner_kind)
+        # «Р-25g-a»: stamped with the names and layers live at this moment.
+        inputs = await catalog_tuning_service.stamp_inputs(db, owner_kind, owner_id)
+        prepared = await catalog_media_service.prepare_model_async(
+            raw, owner_kind=owner_kind, inputs=inputs
+        )
     else:
         prepared = await catalog_media_service.prepare_photo_async(raw)
 
