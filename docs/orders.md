@@ -299,9 +299,11 @@ is inherited from there).
   Δ = percent − 100. A day counts only with a norm and some output: a day with
   no scan and no book line is the timesheet's (absence, day off), never −100.
   Per article Δ is also in units, `count − norm`.
-- **Paid days are frozen.** A day named by a live `paid_days` line of a live
-  payout (both `voided_at IS NULL`, «Ш-6») is listed, marked «оплачено», and
-  left out. The balance is Σ Δ over the **unpaid** counted days; `since` is
+- **Premium-paid days are frozen.** A day named by a live `premium_paid_days`
+  line of a live premium receipt (`void IS FALSE`; since ПР-1 of 07.11.2026 the
+  salary receipt no longer freezes the balance — the premium receipt does, and
+  the balance starts anew from its `date_to` + 1) is listed, marked «оплачено»,
+  and left out. The balance is Σ Δ over the **unpaid** counted days; `since` is
   the first of them. Worked: −20 % on Monday, +30 % on Tuesday, a paid −50 %
   last week → +10 % = «+0,1 дня».
 - **Days and units.** Days = Σ Δ ÷ 100, one decimal, a real minus, the
