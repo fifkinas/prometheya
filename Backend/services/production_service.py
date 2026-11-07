@@ -100,6 +100,7 @@ from services import (
     day_plan,
     exported_day,
     norms_service,
+    premium,
     presence,
     production_reads,
     quality_alerts,
@@ -3567,9 +3568,11 @@ async def _assert_days_unpaid(
     """A paid day is frozen: no correction moves credit on or off it.
 
     Paid is a `paid_days` line of a payout neither of which is voided -- the
-    reading the payments panel and the norm balance share. A void returns the
-    day to the debt, and with it to the corrections. The earliest paid day is
-    named, for the first person who has one.
+    reading the payments panel shares -- or, since «ПР-1», a live premium line
+    (`premium.premium_paid_day`, the norm balance's reading): the premium was
+    priced on the day's credit, so moving it would change money already
+    handed over. A void returns the day to the corrections. The earliest paid
+    day is named, for the first person who has one.
     """
     for person in people:
         paid = (
@@ -3592,6 +3595,17 @@ async def _assert_days_unpaid(
                     day=f"{paid:%d.%m.%Y}", name=mask_person(actor, person)["full_name"]
                 )
             )
+    by_id = {person.id: person for person in people}
+    found = await premium.premium_paid_day(
+        db, [(person.id, day) for person in people for day in days]
+    )
+    if found is not None:
+        worker_id, day, receipt = found
+        raise ConflictError(
+            premium.paid_day_refusal(
+                day, receipt, mask_person(actor, by_id[worker_id])["full_name"]
+            )
+        )
 
 
 class NobodysScanError(ForbiddenError):

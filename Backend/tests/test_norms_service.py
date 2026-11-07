@@ -110,12 +110,17 @@ def scan(db):
 
 @pytest.fixture
 async def bonus_off(db):
-    """The shipped settings: threshold 105, premium not paid."""
+    """The shipped settings: «Премія від» 105, the premium off («ПР-1»)."""
     settings = await payroll_settings(db)
-    settings.piece_bonus_enabled = False
     settings.piece_bonus_threshold = 105
+    settings.premium_from = None
     await db.flush()
     return settings
+
+
+# A task block carries no money since «ПР-4»: the premium is the period's.
+TASK_KEYS = {"task", "percent", "without_norm", "articles"}
+MONEY_KEYS = {"over_norm_units", "bonus_kopecks", "rate_missing", "bonus_enabled"}
 
 
 async def rate(db, card, post, kopecks: int) -> None:
@@ -161,7 +166,7 @@ async def test_a_null_welding_norm_reports_no_percentage(db, make_worker, make_c
             "percent": None,
         }
     ]
-    assert (welding["over_norm_units"], welding["bonus_kopecks"]) == (0, 0)
+    assert set(welding) == TASK_KEYS
 
 
 async def test_the_mixed_article_rule_leaves_the_unmeasured_article_beside_the_figure(
@@ -199,14 +204,13 @@ async def test_the_whole_day_sums_norm_shares_across_both_tasks(db, make_worker,
     assert norms_service.day_percent(day) == (100.0, 3)
 
 
-async def test_over_norm_units_are_the_tail_and_priced_by_their_own_article(
+async def test_a_card_bonus_prices_nothing_any_more(
     db, make_worker, make_card, make_post, scan, bonus_off
 ):
-    """Exactly 105 % is still the norm; the unit that crosses it is the first premium unit.
+    """The cards' old piece bonus stays on the rows and is read by nothing («ПР-4»).
 
-    Ten units of a norm-10 card are 100 %, the first unit of a norm-20 card
-    brings the day to exactly 105 % (not over), the second to 110 % (over) —
-    and it is that card's rate that the one premium unit earns.
+    Ten units of a norm-10 card are 100 %, two of a norm-20 card bring the
+    day to 110 % — and the block says the percent, not a price.
     """
     post = await make_post()
     worker = await make_worker(specialization=post.code)
@@ -220,8 +224,7 @@ async def test_over_norm_units_are_the_tail_and_priced_by_their_own_article(
     [welding] = (await norms_service.worker_norms(db, worker.id, DAY))["tasks"]
 
     assert welding["percent"] == 110.0
-    assert welding["over_norm_units"] == 1
-    assert welding["bonus_kopecks"] == 2050
+    assert set(welding) == TASK_KEYS
 
 
 async def test_a_rework_pass_does_not_count(db, make_worker, make_card, scan):
@@ -250,10 +253,10 @@ async def test_a_rework_pass_does_not_count(db, make_worker, make_card, scan):
     assert welding["percent"] == 50.0
 
 
-async def test_the_bonus_line_is_computed_while_the_toggle_is_off(
+async def test_the_day_carries_the_threshold_and_no_money(
     db, make_worker, make_card, make_post, scan, bonus_off
 ):
-    """Shown in reconciliation first, paid only once the owner switches it on."""
+    """The threshold still reaches the clock; nothing priced reaches the day («ПР-4»)."""
     post = await make_post()
     worker = await make_worker(specialization=post.code)
     card = await make_card(norm_weld=1)
@@ -262,28 +265,10 @@ async def test_the_bonus_line_is_computed_while_the_toggle_is_off(
 
     day = await norms_service.worker_norms(db, worker.id, DAY)
 
-    assert day["bonus_enabled"] is False
     assert day["threshold"] == 105
-    # 100 %, 200 %, 300 %: the second and the third are past 105.
-    assert day["tasks"][0]["over_norm_units"] == 2
-    assert day["tasks"][0]["bonus_kopecks"] == 1000
-
-
-async def test_the_rate_follows_the_post_the_scan_was_made_under(
-    db, make_worker, make_card, make_post, scan, bonus_off
-):
-    """A promotion after the shift does not reprice the shift."""
-    then = await make_post()
-    now = await make_post()
-    worker = await make_worker(specialization=now.code)
-    card = await make_card(norm_weld=1)
-    await rate(db, card, then, 700)
-    await rate(db, card, now, 5)
-    await scan(worker, card, "welded", 2, spec=then.code)
-
-    [welding] = (await norms_service.worker_norms(db, worker.id, DAY))["tasks"]
-
-    assert welding["bonus_kopecks"] == 700
+    assert not MONEY_KEYS & set(day)
+    assert day["tasks"][0]["percent"] == 300.0
+    assert set(day["tasks"][0]) == TASK_KEYS
 
 
 async def test_the_fallback_goes_through_consolidate_output_and_two_foremen_do_not_double(
@@ -328,10 +313,10 @@ async def test_the_fallback_is_net_of_defects(db, make_worker, make_shift, make_
     assert welding["percent"] == 100.0
 
 
-async def test_the_fallback_prices_premium_units_by_the_current_post(
+async def test_the_fallback_prices_nothing_either(
     db, make_worker, make_shift, make_card, make_post, bonus_off
 ):
-    """The foreman's book has no post snapshot; the approximation says whose post it used."""
+    """The foreman's book reads the same block: a percent, no price."""
     post = await make_post()
     worker = await make_worker(specialization=post.code)
     card = await make_card(norm=1)
@@ -342,8 +327,8 @@ async def test_the_fallback_prices_premium_units_by_the_current_post(
     day = await norms_service.worker_norms(db, worker.id, DAY)
 
     assert day["source"] == "foreman"
-    assert day["tasks"][0]["over_norm_units"] == 2
-    assert day["tasks"][0]["bonus_kopecks"] == 600
+    assert day["tasks"][0]["percent"] == 300.0
+    assert set(day["tasks"][0]) == TASK_KEYS
 
 
 async def test_a_day_with_scans_ignores_the_foreman_book(
@@ -516,28 +501,20 @@ async def test_the_clock_names_the_hour_only_on_its_own_day(db, make_worker, mak
     assert later["clock"]["finish_at"] is None
 
 
-async def test_the_clock_carries_the_premium_and_names_a_missing_rate(
+async def test_the_clock_counts_to_the_threshold_and_carries_no_money(
     db, make_worker, make_card, make_post, scan, bonus_off
 ):
     post = await make_post()
     worker = await make_worker(specialization=post.code)
     priced = await make_card(norm_weld=2)
-    unpriced = await make_card(norm_weld=2)
     await rate(db, priced, post, 1500)
-    await scan(worker, priced, "welded", 4)
+    await scan(worker, priced, "welded", 2)
 
     day = await norms_service.worker_norms(db, worker.id, DAY)
 
-    # Two units close the norm, the third is 150 %: units 3 and 4 are over.
-    assert day["clock"]["over_norm_units"] == 2
-    assert day["clock"]["bonus_kopecks"] == 3000
-    assert day["clock"]["rate_missing"] is False
-
-    await scan(worker, unpriced, "welded", 1, first=10)
-    day = await norms_service.worker_norms(db, worker.id, DAY)
-
-    assert day["clock"]["battery_id"] == unpriced.id
-    assert day["clock"]["rate_missing"] is True
+    # Two units close the norm; one more stands above «Премія від» 105 %.
+    assert day["clock"]["packs_to_premium"] == 1
+    assert not MONEY_KEYS & set(day["clock"])
 
 
 async def test_the_day_in_segments(db, make_worker, make_card, scan):

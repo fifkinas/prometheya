@@ -22,7 +22,6 @@ from core.credit import (
     net_by_task,
     pack_lines,
 )
-from core.norms import UnitTick, over_norm_units
 from core.timeutils import KYIV_TZ
 
 P1, P2, S1, TESTER, FOREMAN = 1, 2, 3, 4, 5
@@ -290,20 +289,6 @@ def test_a_retest_after_a_rework_is_the_testers_work_again():
     pack.step("tested_ok", TESTER, DAY1 + timedelta(hours=2), pass_no=2)
 
     assert whole(pack_lines(pack.events))[TESTER] == {"testing": 2}
-
-
-def test_the_premium_walk_follows_the_net_count():
-    """A unit taken back the same day is never paid as the tail of the walk."""
-    norm = 10
-    ticks = [UnitTick(7, "post_x", DAY1 + timedelta(minutes=i), norm) for i in range(12)]
-    debit = UnitTick(7, "post_x", DAY1 + timedelta(hours=3), norm)
-
-    # Twelve of ten: 120 %, the eleventh crosses 105 % — two units over.
-    assert len(over_norm_units(ticks, 105)) == 2
-    # One of them found faulty: eleven net, 110 %, one unit over.
-    assert len(over_norm_units(ticks, 105, [debit])) == 1
-    # Two found faulty: ten net, 100 %, nothing over.
-    assert over_norm_units(ticks, 105, [debit, debit]) == []
 
 
 def test_a_scans_debits_land_on_the_days_its_faults_were_found():

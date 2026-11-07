@@ -1397,8 +1397,6 @@ export const NormTaskSchema = z.object({
     percent: z.number().nullable(),
     without_norm: z.number().int(),
     articles: z.array(NormArticleSchema),
-    over_norm_units: z.number().int(),
-    bonus_kopecks: z.number().int(),
 });
 export type NormTask = z.infer<typeof NormTaskSchema>;
 
@@ -1408,7 +1406,6 @@ export const NormDaySchema = z.object({
     worker_id: z.number().int(),
     source: z.enum(['scans', 'foreman']),
     tasks: z.array(NormTaskSchema),
-    bonus_enabled: z.boolean(),
     threshold: z.number().int(),
 });
 export type NormDay = z.infer<typeof NormDaySchema>;

@@ -48,7 +48,6 @@ function threeScans() {
         worker_id: 7,
         source: 'scans',
         tasks: [],
-        bonus_enabled: false,
         threshold: 100,
     });
     vi.mocked(productionApi.getChangeBatteryOptions).mockResolvedValue({
@@ -108,11 +107,8 @@ describe('PersonScans', () => {
                             percent: null,
                         },
                     ],
-                    over_norm_units: 0,
-                    bonus_kopecks: 0,
                 },
             ],
-            bonus_enabled: false,
             threshold: 100,
         });
         renderScans();
@@ -174,7 +170,6 @@ describe('PersonScans', () => {
             worker_id: 7,
             source: 'scans',
             tasks: [],
-            bonus_enabled: false,
             threshold: 100,
         });
         renderScans();
@@ -224,7 +219,6 @@ describe('PersonScans', () => {
             worker_id: 7,
             source: 'scans',
             tasks: [],
-            bonus_enabled: false,
             threshold: 100,
         });
         renderScans();
@@ -247,7 +241,6 @@ describe('PersonScans', () => {
             worker_id: 7,
             source: 'foreman',
             tasks: [],
-            bonus_enabled: false,
             threshold: 100,
         });
         renderScans();

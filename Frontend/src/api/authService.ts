@@ -558,7 +558,6 @@ export const MyProductionSchema = z.object({
                 task: z.string(),
                 percent: z.number().nullable(),
                 without_norm: z.number().int(),
-                over_norm_units: z.number().int(),
                 articles: z.array(
                     z.object({
                         battery_name: z.string(),

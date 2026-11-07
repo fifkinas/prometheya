@@ -19,20 +19,17 @@ rule for choosing between them is the plan's:
   same function, so the two screens cannot disagree about what the foreman's
   side of a day said.
 
-The foreman's book has no scan times and no post snapshot, so the over-norm
-walk over it is an approximation and is labelled as one by `source: "foreman"`:
-each consolidated article becomes that many ticks at the day's start,
-articles in the order of their names, priced by the person's CURRENT post.
-Deterministic, and never paid — the premium is paid only once
-`payroll_settings.piece_bonus_enabled` is on, and the owner turns it on only
-after the scan book and the foreman's book reconcile.
+A day read from the foreman's book is labelled `source: "foreman"`: that book
+has no scan times and no post snapshot, so it counts but draws no clock.
 
-Premium rates are `battery_role_bonuses`, keyed by the scan's own
-`specialization_code` snapshot (a promotion next month does not reprice this
-month). The threshold and the toggle come from `payroll_settings`; the
-premium line is computed whether or not the toggle is on, because it is
-shown in reconciliation before anybody is paid from it. Nothing here writes,
-and `services/payments.py` and the salary workbook do not read this module.
+**No money here** («ПР-4», 07.11.2026). The piece bonus — every unit past the
+threshold priced at its card's `battery_role_bonuses` amount — was computed
+here and never paid; it is retired, and the rows stay on the cards, read by
+nothing. The premium for exceeding the norm reads this module's day percent
+(`day_share`) and prices it on the day's pay in `services/premium.py`. The
+threshold («Премія від», `payroll_settings.piece_bonus_threshold`) is still
+read for the clock's «до премії ще N шт». Nothing here writes, and
+`services/payments.py` and the salary workbook do not read this module.
 
 A card's norm for a task is the one in force on the day priced («КЯ-18»,
 `services/battery_norms.py`), then `core.norms.norm_for`: welding reads the
@@ -49,6 +46,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
 from typing import Any, Literal, TypedDict
 
 from sqlalchemy import or_, select
@@ -60,24 +58,20 @@ from core.norms import (
     ClockScan,
     NormClock,
     Task,
-    UnitTick,
-    bonus_kopecks,
     norm_clock,
     norm_for,
-    over_norm_units,
+    norm_share,
     percent_of_norm,
 )
 from core.output import consolidate_output
 from core.timeutils import KYIV_TZ, start_of_day_kyiv
 from database.models import (
     BatteryConfig,
-    BatteryRoleBonus,
     BatteryUnit,
     PayrollSettings,
     Shift,
     StageEvent,
     TaskType,
-    Worker,
     WorkLog,
 )
 from services import battery_norms, credit_reads, presence
@@ -137,8 +131,6 @@ class NormTask(TypedDict):
     percent: float | None
     without_norm: int
     articles: list[NormArticle]
-    over_norm_units: int
-    bonus_kopecks: int
 
 
 class NormDay(TypedDict):
@@ -146,7 +138,6 @@ class NormDay(TypedDict):
     worker_id: int
     source: Literal["scans", "foreman"]
     tasks: list[NormTask]
-    bonus_enabled: bool
     threshold: int
     clock: dict[str, Any] | None
 
@@ -297,17 +288,14 @@ async def _cards(
     return cards_by_id, cards_by_name
 
 
-async def _bonus_settings(db: AsyncSession) -> tuple[bool, int]:
-    row = (
+async def _threshold(db: AsyncSession) -> int:
+    """«Премія від» — the clock's «до премії ще N шт» counts to it."""
+    value = (
         await db.execute(
-            select(
-                PayrollSettings.piece_bonus_enabled, PayrollSettings.piece_bonus_threshold
-            ).where(PayrollSettings.id == 1)
+            select(PayrollSettings.piece_bonus_threshold).where(PayrollSettings.id == 1)
         )
-    ).first()
-    if row is None:
-        return False, DEFAULT_THRESHOLD
-    return bool(row[0]), int(row[1])
+    ).scalar_one_or_none()
+    return DEFAULT_THRESHOLD if value is None else int(value)
 
 
 def _article_percent(count: int, norm: int | None) -> float | None:
@@ -319,13 +307,9 @@ def _task_block(
     counts: Mapping[int, int],
     names: Mapping[int, str],
     norms: Mapping[int, int | None],
-    ticks: list[UnitTick],
-    threshold: int,
-    rates: Mapping[tuple[int, str], int],
-    debits: list[UnitTick] | None = None,
 ) -> NormTask:
+    """One task's units and percent. No money since «ПР-4»: the piece bonus is retired."""
     percent, without_norm = percent_of_norm(counts, norms)
-    over = over_norm_units(ticks, threshold, debits or ())
     articles: list[NormArticle] = [
         {
             "battery_id": battery_id,
@@ -341,14 +325,14 @@ def _task_block(
         "percent": percent,
         "without_norm": without_norm,
         "articles": articles,
-        "over_norm_units": len(over),
-        "bonus_kopecks": bonus_kopecks(over, rates),
     }
 
 
-# The clock's money fields. A wall and a table tablet are shared screens, and
-# money opens on the person's own phone only («Т-1», the cabinet's premium line).
-CLOCK_MONEY_KEYS = frozenset({"bonus_kopecks", "rate_missing"})
+# The money a clock once carried. A wall and a table tablet are shared screens,
+# and money opens on the person's own phone only («Т-1»). Since «ПР-4» the clock
+# carries none, and shared screens still pass through this filter: a money key
+# added to the clock later is kept off them by default, not by remembering.
+CLOCK_MONEY_KEYS = frozenset({"bonus_kopecks", "rate_missing", "premium"})
 
 
 def clock_without_money(clock: dict[str, Any]) -> dict[str, Any]:
@@ -356,20 +340,11 @@ def clock_without_money(clock: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in clock.items() if key not in CLOCK_MONEY_KEYS}
 
 
-def _clock_view(
-    clock: NormClock | None,
-    block: NormTask | None,
-    rate: int | None,
-    now: datetime | None,
-    day: date,
-) -> dict[str, Any] | None:
-    """The clock as the screens read it: times in ISO, the hour of the day, the premium beside it.
+def _clock_view(clock: NormClock | None, now: datetime | None, day: date) -> dict[str, Any] | None:
+    """The clock as the screens read it: times in ISO and the hour of the day.
 
     `finish_at` is drawn only on the day itself — on a past day the hour
-    the norm would close is a time that has gone. The premium is the task block's own figure
-    (the threshold walk priced it); `rate_missing` says that the article in
-    hand has no rate for the post it was scanned under, so the screen can name
-    the gap instead of drawing ₴0.
+    the norm would close is a time that has gone.
     """
     if clock is None:
         return None
@@ -378,7 +353,6 @@ def _clock_view(
         local_now = now.astimezone(KYIV_TZ)
         if local_now.date() == day:
             finish_at = (local_now + timedelta(seconds=clock["seconds_left"])).isoformat()
-    over = block["over_norm_units"] if block else 0
     return {
         **clock,
         "segments": [
@@ -386,9 +360,6 @@ def _clock_view(
             for segment in clock["segments"]
         ],
         "finish_at": finish_at,
-        "over_norm_units": over,
-        "bonus_kopecks": block["bonus_kopecks"] if block else 0,
-        "rate_missing": over > 0 and rate is None,
     }
 
 
@@ -508,42 +479,16 @@ async def day_norms(
         for index, name in enumerate(sorted(n for n in battery_names if n not in cards_by_name))
     }
 
-    rates: dict[tuple[int, str], int] = {}
-    if cards_by_id:
-        for battery_id, spec_code, kopecks in (
-            await db.execute(
-                select(
-                    BatteryRoleBonus.battery_id,
-                    BatteryRoleBonus.specialization_code,
-                    BatteryRoleBonus.bonus_kopecks,
-                ).where(BatteryRoleBonus.battery_id.in_(list(cards_by_id)))
-            )
-        ).all():
-            rates[(battery_id, spec_code)] = kopecks
-
-    current_post: dict[int, str | None] = {}
-    if fallback:
-        for worker_id, spec in (
-            await db.execute(
-                select(Worker.id, Worker.specialization).where(Worker.id.in_(fallback))
-            )
-        ).all():
-            current_post[worker_id] = spec
-
-    enabled, threshold = await _bonus_settings(db)
-    day_start = start_of_day_kyiv(day)
+    threshold = await _threshold(db)
     breaks = await break_spans(db, day, day) if events else []
 
     result: dict[int, NormDay] = {}
     for worker_id in people:
         counts: dict[Task, dict[int, int]] = {task: defaultdict(int) for task in TASKS}
-        ticks: dict[Task, list[UnitTick]] = {task: [] for task in TASKS}
         names: dict[int, str] = {}
         norms: dict[Task, dict[int, int | None]] = {task: {} for task in TASKS}
-        debits: dict[Task, list[UnitTick]] = {task: [] for task in TASKS}
         clock_scans: list[ClockScan] = []
         clock_debits: list[ClockScan] = []
-        last_spec: str | None = None
 
         source: Literal["scans", "foreman"] = "scans"
         jobs: list[tuple[str, Task, int]] = []
@@ -564,18 +509,13 @@ async def day_norms(
             names[card.id] = card.name
             norms[line.task][card.id] = norm
             counts[line.task][card.id] += line.delta
-            tick = UnitTick(card.id, line.specialization_code, line.at, norm)
             clocked = ClockScan(line.task, card.id, card.name, line.at, norm)
             if line.delta > 0:
-                ticks[line.task].append(tick)
                 clock_scans.append(clocked)
-                last_spec = line.specialization_code
             else:
-                debits[line.task].append(tick)
                 clock_debits.append(clocked)
 
         if source == "foreman":
-            post = current_post.get(worker_id)
             for name, task, net in jobs:
                 known = cards_by_name.get(name)
                 battery_id = known.id if known else unknown_ids[name]
@@ -583,12 +523,9 @@ async def day_norms(
                 names[battery_id] = name
                 norms[task][battery_id] = norm
                 counts[task][battery_id] += net
-                ticks[task].extend(UnitTick(battery_id, post, day_start, norm) for _ in range(net))
 
         blocks = {
-            task: _task_block(
-                task, counts[task], names, norms[task], ticks[task], threshold, rates, debits[task]
-            )
+            task: _task_block(task, counts[task], names, norms[task])
             for task in TASKS
             if counts[task]
         }
@@ -605,19 +542,13 @@ async def day_norms(
                 threshold,
                 clock_debits,
             )
-            rate = (
-                rates.get((clock_scans[-1].battery_id, last_spec))
-                if last_spec is not None
-                else None
-            )
-            clock_view = _clock_view(clock, blocks.get(current_task), rate, now, day)
+            clock_view = _clock_view(clock, now, day)
 
         result[worker_id] = {
             "date": day.isoformat(),
             "worker_id": worker_id,
             "source": source,
             "tasks": list(blocks.values()),
-            "bonus_enabled": enabled,
             "threshold": threshold,
             "clock": clock_view,
         }
@@ -631,15 +562,8 @@ async def worker_norms(
     return (await day_norms(db, day, [worker_id], now))[worker_id]
 
 
-def day_percent(norm_day: NormDay) -> tuple[float | None, int]:
-    """The whole day across BOTH tasks: `(percent, without_norm)`.
-
-    The mixed-article rule extended across tasks: Σ(count / norm) × 100 over
-    every (task, article) pair that has a norm for its task, the units of the
-    pairs without one reported beside it, None when no pair has a norm. It is
-    the people board's single bar; the per-task figures in `tasks` stay the
-    ones the premium is decided on, because the threshold is a per-task rule.
-    """
+def _pairs(norm_day: NormDay) -> tuple[dict[int, int], dict[int, int | None]]:
+    """Every (task, article) pair of the day as one mapping of counts and one of norms."""
     counts: dict[int, int] = {}
     norms: dict[int, int | None] = {}
     index = 0
@@ -648,4 +572,27 @@ def day_percent(norm_day: NormDay) -> tuple[float | None, int]:
             counts[index] = article["count"]
             norms[index] = article["norm"]
             index += 1
+    return counts, norms
+
+
+def day_percent(norm_day: NormDay) -> tuple[float | None, int]:
+    """The whole day across every task: `(percent, without_norm)`.
+
+    The mixed-article rule extended across tasks: Σ(count / norm) × 100 over
+    every (task, article) pair that has a norm for its task, the units of the
+    pairs without one reported beside it, None when no pair has a norm. It is
+    the people board's single bar, the station's «Разом за день» and the
+    premium's day percent («ПР-1», which reads it exact through `day_share`).
+    """
+    counts, norms = _pairs(norm_day)
     return percent_of_norm(counts, norms)
+
+
+def day_share(norm_day: NormDay) -> Fraction | None:
+    """`day_percent` exact and ÷ 100: 1 is one full norm, None without a norm («ПР-1»).
+
+    The premium decides its gate and its money on this figure, never on the
+    rounded one, so a day read «105,0» on the board can still be above 105.
+    """
+    counts, norms = _pairs(norm_day)
+    return norm_share(counts, norms)[0]

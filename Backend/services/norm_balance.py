@@ -22,12 +22,16 @@ it is not a worked day, it has no day percent, and it is not counted in
 `unpaid_days`. «29.10 — брак знайдено: −1 шт → −2,5 % (день без сканів)». The
 window, the payouts and the resets treat it like any counted day.
 
-**Paid days are frozen.** A day is paid when a `paid_days` line of a live payout
-names it (`paid_days.voided_at IS NULL` and `payouts.voided_at IS NULL` — a
-voided receipt settles nothing, «Ш-6»). A paid day is listed, marked
-«оплачено», and left out of the balance: what was handed over was handed over,
-and a good day after the payout does not reopen it. The balance is Σ Δ over the
-UNPAID counted days of the range; `since` is the first of them.
+**Paid days are frozen — by the premium receipt** («ПР-1», 07.11.2026). A day
+is paid when a live `premium_paid_days` line names it (`void` false — a voided
+premium receipt settles nothing). The premium is this balance's money
+(`services/premium.py` nets the same Δ over a payout period), so its receipt
+is what closes a day here; the salary receipt (`paid_days`) no longer does.
+A paid day is listed, marked «оплачено», and left out of the balance: what was
+handed over was handed over, and a good day after the payout does not reopen
+it. The balance is Σ Δ over the UNPAID counted days of the range; `since` is
+the first of them, so after a premium receipt it starts anew the day after
+the receipt's last day.
 
 **A reset** («КЯ-12», 30.10.2026, «Скинути баланс з дати…»). A dated row of
 `norm_balance_resets`, never an edit. The person's row with the latest `at`
@@ -48,8 +52,9 @@ the «Ж-6» sheet), and over the last `WINDOW_DAYS` days for the people board a
 the person's own phone, which have no period of their own.
 
 **What it does not do.** It never changes what a day counts — `day_norms` owns
-that, and the net rule of «КЯ-3» lands there, inherited here. It pays nothing:
-`piece_bonus_enabled` is untouched and nothing reads this for money.
+that, and the net rule of «КЯ-3» lands there, inherited here. It pays nothing
+itself: `services/premium.py` reads the same days (`active_days`, `debit_days`,
+`latest_resets`) and prices their Δ on the day's pay.
 
 Cost: one `day_norms` (six queries) per counted day. The board and the phone
 skip every day already paid for everybody it concerns, and every day before
@@ -73,8 +78,7 @@ from core.timeutils import KYIV_TZ, now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     AdminActionLog,
     NormBalanceReset,
-    PaidDay,
-    Payout,
+    PremiumPaidDay,
     Shift,
     StageEvent,
     Worker,
@@ -139,7 +143,7 @@ def short_name(full_name: str) -> str:
     return f"{words[0]} {words[1][0]}."
 
 
-async def _active_days(
+async def active_days(
     db: AsyncSession, start: date, end: date, worker_ids: list[int] | None
 ) -> dict[int, set[date]]:
     """Who has output on which Kyiv day of the range: a counted scan or a book line.
@@ -182,7 +186,7 @@ async def _active_days(
     return out
 
 
-async def _debit_days(
+async def debit_days(
     db: AsyncSession, start: date, end: date, worker_ids: list[int] | None
 ) -> dict[int, set[date]]:
     """Who was charged a defect found on which Kyiv day of the range («КЯ-5b»).
@@ -205,28 +209,27 @@ async def _debit_days(
 async def paid_days(
     db: AsyncSession, worker_ids: Iterable[int], start: date, end: date
 ) -> dict[int, set[date]]:
-    """The days of the range a live receipt settled, per person.
+    """The days of the range a live premium receipt settled, per person («ПР-1»).
 
-    The WHERE follows `ix_paid_days_worker_date` (worker, then date).
+    `void` is mirrored from the receipt in the same transaction as its void, so
+    the line alone answers. The WHERE follows
+    `uq_premium_paid_days_worker_day_live` (worker, then day, live lines).
     """
     ids = sorted(set(worker_ids))
     out: dict[int, set[date]] = defaultdict(set)
     if not ids:
         return out
-    for worker_id, work_date in (
+    for worker_id, day in (
         await db.execute(
-            select(PaidDay.worker_id, PaidDay.work_date)
-            .join(Payout, Payout.id == PaidDay.payout_id)
-            .where(
-                PaidDay.worker_id.in_(ids),
-                PaidDay.work_date >= start,
-                PaidDay.work_date <= end,
-                PaidDay.voided_at.is_(None),
-                Payout.voided_at.is_(None),
+            select(PremiumPaidDay.worker_id, PremiumPaidDay.day).where(
+                PremiumPaidDay.worker_id.in_(ids),
+                PremiumPaidDay.day >= start,
+                PremiumPaidDay.day <= end,
+                PremiumPaidDay.void.is_(False),
             )
         )
     ).all():
-        out[int(worker_id)].add(work_date)
+        out[int(worker_id)].add(day)
     return out
 
 
@@ -386,8 +389,8 @@ async def person_balance(
     db: AsyncSession, worker_id: int, start: date, end: date
 ) -> dict[str, Any]:
     """One person's counted days over `[start, end]`, each marked paid or not, and the balance."""
-    active = (await _active_days(db, start, end, [worker_id])).get(worker_id, set())
-    debits = (await _debit_days(db, start, end, [worker_id])).get(worker_id, set()) - active
+    active = (await active_days(db, start, end, [worker_id])).get(worker_id, set())
+    debits = (await debit_days(db, start, end, [worker_id])).get(worker_id, set()) - active
     paid = (await paid_days(db, [worker_id], start, end)).get(worker_id, set())
     reset = (await latest_resets(db, [worker_id], end)).get(worker_id)
     lines: list[dict[str, Any]] = []
@@ -429,8 +432,8 @@ async def window_balances(
     the charts do. A person's own phone reads their own figure without it.
     """
     start, end = window(day)
-    active = await _active_days(db, start, end, worker_ids)
-    debits = await _debit_days(db, start, end, worker_ids)
+    active = await active_days(db, start, end, worker_ids)
+    debits = await debit_days(db, start, end, worker_ids)
     people = set(active) | set(debits)
     if visible_only and people:
         visible = set(

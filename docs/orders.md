@@ -273,19 +273,19 @@ each article's norm — 60 × 3S4P at 150 and 27 × 8S4P at 90 is 0,40 + 0,30 =
 of that stage today, `core/tempo`; under two intervals there is no tempo and no
 time, and the screen says «темп ще не виміряно»). `finish_at` is now plus that
 time, on today's date only. Past the norm: «Норму виконано», then «до премії ще
-N шт» while below `payroll_settings.piece_bonus_threshold`, then «понад норму: N
-шт». The day in segments: consecutive packs of one article are one segment, a
+N шт» while below `payroll_settings.piece_bonus_threshold` («Премія від»). The
+day in segments: consecutive packs of one article are one segment, a
 return to an earlier article opens a new one, each with its share of the norm —
 «08:05–14:30 · 3S4P × 60 · 0,40 норми».
 
 **Where it shows.** The cabinet's «Норма» block: the headline («До норми ≈ 1 год
 5 хв — о 16:40»), the article and the tempo, the segments when there are two or
-more, and — on the person's own phone only — «премія ≈ 45 ₴ — показ, не
-нарахування» from `battery_role_bonuses`, or «ставку для {article} не задано».
-The «Люди» board: a «До норми» column, the sentence on hover. The station's seat
-header: one line, never money — `production_service._seat_clock` drops
-`bonus_kopecks` and `rate_missing` before the wall reads it. Nothing is paid:
-`piece_bonus_enabled` stays off.
+more. No money since «ПР-4» (07.11.2026): the piece bonus over
+`battery_role_bonuses` is retired, and the premium is the period's
+(`docs/shifts-and-exports.md` «Премія за перевиконання норми»). The «Люди» board:
+a «До норми» column, the sentence on hover. The station's seat header: one line,
+never money — `production_service._seat_clock` strips the money keys
+(`clock_without_money`) before the wall reads it.
 
 ### The balance over the unpaid days («КЯ-5»)
 

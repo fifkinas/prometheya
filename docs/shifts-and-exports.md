@@ -291,6 +291,34 @@ The consequences worth knowing:
 
 `tests/test_payments.py`, `tests/test_salary_report.py`, `tests/test_pay_rates.py`.
 
+## Премія за перевиконання норми («ПР-1», P-85, 07.11.2026)
+
+The money for working above the norm. It replaced the piece bonus («ПР-4»: `_task_block` priced every unit past the threshold at its card's `battery_role_bonuses` amount, showed it on the phone as «премія ≈ X — показ, не нарахування», and paid nothing). `services/premium.py` is the one place it is computed: the people list, the person's page and the payout all read `_period`, and a test pays what the preview showed.
+
+**The formula.** A counted day has output with a norm (`norms_service.day_share`, both tasks together, exact) and marked hours on a closed shift (`load_worked_days`). Its pay is the rate in force that day (`Pricing.rate_for`: personal → post → default) × the hours; its Δ is `(share − 1) × pay`. A debit-only day («КЯ-5b») has `share ≤ 0` and Δ = `share × pay` (0 without hours); its pay does not join the base, because nobody worked to a norm on it. Over the period:
+
+- **period %** = 100 + Σ Δ / Σ pay × 100 — weighted by each day's pay, so 120 % on a full day and 80 % on a half day is 106,7 %, not 100 %;
+- **premium** = coefficient × Σ Δ, only when the period % is strictly **above** «Премія від» (`piece_bonus_threshold`, default 105) — 105,0 % exactly pays nothing;
+- a period at or under the gate pays nothing and writes nothing: the next look starts from the same first day, so a shortfall (or a small surplus) carries.
+
+The gate is decided on the exact `Fraction`, never on the rounded figure. The money is rounded once: the base and the premium are the exact Σ quantized half-up to the kopiyka; each day's Δ on the receipt line is rounded on its own and need not add up to the base (three days of +214,2857 ₴ are 214,29 each and 642,86 together).
+
+**What does not count.** A day without a norm («без норми») is listed and left out. A day with output and no marked hours («явку не відмічено») **holds the whole period**: the button says «Явку не відмічено за N днів — премія чекає (DD.MM, …)», and the accountant may still pay through an earlier «по».
+
+**The period** is the system's, not the accountant's: it starts on the latest of the day after the person's last live receipt, «Премія діє з» (`payroll_settings.premium_from`) and the norm balance's reset in force («КЯ-12», `latest_resets`). Only «по» is picked, and never later than yesterday.
+
+**Off until a date is set.** `premium_from` is NULL after the migration; while it is, the pages say «Премію не ввімкнено — задайте «Премія діє з»», the list is empty, and a payout is refused with that sentence. No job, no scan and no export writes a premium; only an `EXPORT_SALARY` holder pressing «Виплатити премію» does. The settings («Коефіцієнт премії» 1,00..3,00, «Премія від» 100..200 %, «Премія діє з») are edited by `EXPORT_SALARY` and journaled «було → стало».
+
+**The receipt** (`premium_payouts` + `premium_paid_days`) freezes the coefficient, each day's hours, rate and Δ. The payout recomputes everything on the server: the request carries «по» and, optionally, the amount the page showed — a figure that moved since is refused with the new one. Lines go in `ON CONFLICT DO NOTHING` against the partial index; a day another live premium holds is refused «Цей день уже оплачено премією: DD.MM.YYYY» and the whole payout is rolled back.
+
+**The void** is a status with its reason (≥ 3 characters), never a delete: `voided_at`, `voided_by_id`, `void_reason`, the lines' `void` mirrored, the days released into the period again. Only the person's latest live receipt can be voided — the next period starts the day after it, so a voided receipt in the middle could never be settled again.
+
+**What a premium freezes.** The norm balance («КЯ-5») counts only the days no live premium line holds (`norm_balance.paid_days`): «оплачено» on the balance card means the premium receipt, and the salary receipt no longer freezes it. A correction («КЯ-4», `_assert_days_unpaid`) and an article change («КЯ-14», `_paid_refusal`) refuse a premium-paid day as they refuse a salary-paid one: «День уже оплачено премією (квитанція від DD.MM): …».
+
+**Never on the floor.** `/station`, `/w`, `/tv` and the foreman's tablet show no premium: `clock_without_money` strips `premium` with the old keys. The АВ-3 digest does not carry it.
+
+**A risk the owner should know before setting the date.** The soldering norm reads 1 on the cards nobody timed (`core/norms.py`, `PLACEHOLDER_SOLDERING_NORM`): a day over such a card is thousands of per cent, and the premium would price it. Set real norms on the cards in use first; a day past 99 999 % is refused by name rather than paid.
+
 ## Period exports: one person's sheet and the day-book («Ж-6», 22.10.2026)
 
 Two downloads cover a period where the office used to glue days together by

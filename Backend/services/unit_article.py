@@ -64,7 +64,7 @@ from database.models import (
     Worker,
     Workplace,
 )
-from services import credit_reads, production_service, unit_labels
+from services import credit_reads, premium, production_service, unit_labels
 from services.foreman_service import print_reach_of, reaches
 
 # The reasons the dialog offers («КЯ-14»). The last one asks for the person's
@@ -195,7 +195,8 @@ async def _paid_refusal(
     day, each debit on the day its defect was found (`core.credit.pack_lines`)
     -- is weighed by its article's norm, so a change moves every one of them.
     Paid is the reading `production_service._assert_days_unpaid` uses: a
-    `paid_days` line of a payout, neither voided.
+    `paid_days` line of a payout, neither voided, or a live premium line
+    («ПР-1», `premium.premium_paid_day`).
     """
     pairs: set[tuple[int, date]] = {
         (line.worker_id, to_kyiv(line.at).date()) for line in pack_lines(history)
@@ -226,6 +227,12 @@ async def _paid_refusal(
         person = people.get(worker_id) or await db.get(Worker, worker_id)
         name = mask_person(ctx.actor, person)["full_name"] if person is not None else "—"
         return UNIT_CHANGE_PAID_DAY.format(day=f"{work_date:%d.%m.%Y}", name=name)
+    found = await premium.premium_paid_day(db, pairs)
+    if found is not None:
+        worker_id, day, receipt = found
+        person = people.get(worker_id) or await db.get(Worker, worker_id)
+        name = mask_person(ctx.actor, person)["full_name"] if person is not None else "—"
+        return premium.paid_day_refusal(day, receipt, name)
     return None
 
 

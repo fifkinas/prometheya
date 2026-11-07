@@ -30,12 +30,14 @@ from database.models import (
     DefectReason,
     PaidDay,
     Payout,
+    PremiumPaidDay,
+    PremiumPayout,
     Role,
     RolePermission,
     StageEvent,
     StageEventCorrection,
 )
-from services import norms_service
+from services import norms_service, premium
 
 pytestmark = pytest.mark.db
 
@@ -473,6 +475,52 @@ async def test_a_paid_day_of_the_person_it_counts_for_is_frozen(
     assert resp.json()["detail"] == production.RECREDIT_PAID_DAY.format(
         day="09.09.2026", name=weld["scanned_as"].full_name
     )
+    await assert_untouched(db, weld)
+
+
+async def premium_paid(db, worker, day: date) -> date:
+    """A live premium receipt settling `day` («ПР-1»), paid that evening; its date."""
+    paid_at = start_of_day_kyiv(day) + timedelta(hours=19)
+    payout = PremiumPayout(
+        worker_id=worker.id,
+        date_from=day,
+        date_to=day,
+        base_amount=Decimal(100),
+        coefficient=Decimal("1.30"),
+        amount=Decimal(130),
+        percent=Decimal("110.0"),
+        days_count=1,
+        paid_at=paid_at,
+    )
+    db.add(payout)
+    await db.flush()
+    db.add(
+        PremiumPaidDay(
+            payout_id=payout.id,
+            worker_id=worker.id,
+            day=day,
+            hours=Decimal(8),
+            rate_amount=Decimal(150),
+            delta_amount=Decimal(100),
+        )
+    )
+    await db.flush()
+    return day
+
+
+async def test_a_premium_paid_day_is_frozen_as_a_salary_paid_one(
+    client, db, make_worker, auth_cookie, weld
+):
+    lead = await make_worker("shift_lead")
+    receipt = await premium_paid(db, weld["scanned_as"], DAY)
+
+    resp = await recredit(client, auth_cookie(lead), weld["event"].id, weld["did_it"].id)
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == premium.paid_day_refusal(
+        DAY, receipt, weld["scanned_as"].full_name
+    )
+    assert resp.json()["detail"].startswith("День уже оплачено премією (квитанція від 09.09)")
     await assert_untouched(db, weld)
 
 

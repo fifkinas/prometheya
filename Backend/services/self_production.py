@@ -22,12 +22,10 @@ What is left out, and why:
 * `pass_no` and `source` on an event — the floor's bookkeeping. A person needs
   to know a pack came back for a second weld; the pass number is how the
   system counts it, not how they read it.
-* The task blocks' `bonus_kopecks`, `bonus_enabled`, `threshold` — money the
-  payroll does not yet pay (`payroll_settings.piece_bonus_enabled` is off,
-  and «З-7» ships the line last on purpose). The one exception is the
-  clock's premium line («У-5»; the owner of 02.10.2026 asked for the premium
-  beyond the norm): the phone draws it as a display, never an accrual, and on
-  the person's own phone only — the station's wall gets the clock without it.
+* The day's `threshold` — the clock already counts «до премії ще N шт» to it.
+  The piece bonus the task blocks once priced is retired («ПР-4»); the
+  premium the plant pays is the period's, read on the phone from
+  `services/premium.py` under «Норма за період», never on the station's wall.
 * Anybody else's name. `worker_day` carries the person's own name on every
   event because management reads it that way; here it is the caller's, and
   the caller knows it.
@@ -72,10 +70,10 @@ EVENT_FIELDS = (
 # carries it («КЯ-15»): the plant's breaks, the norms, the mark.
 FRAME_FIELDS = ("breaks_schedule", "family_norms", "norm_articles", "day_norm", "attendance")
 
-# What a norm says to them: the percent the people board draws, the articles
-# behind it, and never the premium the plant does not pay yet.
+# What a norm says to them: the percent the people board draws and the
+# articles behind it.
 ARTICLE_FIELDS = ("battery_name", "count", "norm", "percent")
-TASK_FIELDS = ("task", "percent", "without_norm", "over_norm_units")
+TASK_FIELDS = ("task", "percent", "without_norm")
 
 
 def _norm_view(norm_day: norms_service.NormDay, at_table: bool) -> dict[str, Any]:
