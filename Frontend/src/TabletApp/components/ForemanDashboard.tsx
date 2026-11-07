@@ -381,6 +381,8 @@ export default function ForemanDashboard({
                             submittedAt={state.submittedAt}
                             onRecall={handleReopenShift}
                             recallPending={reopenShiftMut.isPending}
+                            day={computed.shiftDate}
+                            people={computed.tabCounts.present + computed.tabCounts.absent}
                         />
                     </div>
                 )}
@@ -450,6 +452,8 @@ export default function ForemanDashboard({
                                     setAbsenceModalOpen(true);
                                 }}
                                 onSaveComment={actions.saveComment}
+                                dayByWorker={computed.dayByWorker}
+                                applyToMany={actions.applyToMany}
                             />
                         </TabPanel>
                     )}

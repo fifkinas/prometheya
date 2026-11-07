@@ -1,19 +1,9 @@
-import type { NormClock } from '@/api/production.api';
-
 /**
  * Words the phone cabinet («Р-27» pass 2) shares between its cards, kept out
  * of the component files so fast refresh keeps working on them.
  */
 
-type Task = NormClock['task'];
-
-/** «112 зварено» — the impersonal past participle, so no gender is guessed from a name. */
-export const DONE_WORDS: Record<Task, string> = {
-    assembly: 'зібрано',
-    welding: 'зварено',
-    soldering: 'спаяно',
-    testing: 'перевірено',
-};
+export { DONE_WORDS } from '@/lib/doneWords';
 
 const WEEKDAYS = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 
