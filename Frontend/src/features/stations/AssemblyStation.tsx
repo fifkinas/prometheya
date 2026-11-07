@@ -8,6 +8,7 @@ import { eventStageLabel } from '@/features/production/stageLabels';
 import { UNIT_ROW_TONE, unitRow } from '@/features/production/unitRowState';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import { serialForPeople } from '@/lib/serial';
+import BatchPanel from './BatchPanel';
 import { lastSerialOf } from './floorDefect';
 import LastScanFeedback, { type StationFeedback } from './LastScanFeedback';
 import OrderPicker from './OrderPicker';
@@ -22,7 +23,7 @@ import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
-import { StationButton } from './StationButton';
+import { DefectButton, StationButton } from './StationButton';
 import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
 import {
@@ -31,8 +32,8 @@ import {
     CHOICE_ON,
     STATION_ACTIONS,
     STATION_SCROLL,
-    STATION_WORK_MAIN,
 } from './stationStyles';
+import StationWorkArea from './StationWorkArea';
 import { lastAtTable, offerWhen, rememberArticle } from './tableArticle';
 import { useFloorDefect } from './useFloorDefect';
 import { queuedFeedback, useOutbox, useOutboxAnswers } from './useOutbox';
@@ -372,32 +373,45 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
 
     return (
         <>
-            <div className={STATION_WORK_MAIN}>
+            <StationWorkArea view={view}>
                 {/* The scan half. Since «П-1» this is the repeated action at
                     this bench, so it reads the way it does at welding and
                     soldering. Mounted under the other views too, only out of
                     sight: the tone and the flash of an answer are its
                     effects, and a card mounted afresh on every return would
                     play the last answer again. */}
-                <div className={pane === 'scan' ? 'h-full min-h-0' : 'hidden'}>
+                <div className={pane === 'scan' ? 'h-full min-h-0 flex-1' : 'hidden'}>
                     <LastScanFeedback
                         feedback={feedback}
                         lastScan={view.last_scan}
                         notice={notice}
-                        counters={[
-                            {
-                                label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
-                                value: view.today.assembled,
-                            },
-                        ]}
+                        counters={
+                            view.binding
+                                ? []
+                                : [
+                                      {
+                                          label: `${eventStageLabel('assembled')} на цьому столі сьогодні`,
+                                          value: view.today.assembled,
+                                      },
+                                  ]
+                        }
                         idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
                         foundAt="assembly"
                     />
                 </div>
 
                 {(pane === 'orders' || pane === 'battery') && (
-                    <div className="grid h-full min-h-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-[2vmin] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,2fr)_minmax(0,3fr)]">
-                        <div className={`flex flex-col gap-[1.5vmin] ${STATION_SCROLL}`}>
+                    <div className="flex h-full min-h-0 flex-1 flex-col gap-[2vmin]">
+                        {/* «Р-27»: the list until a run is picked, then the
+                            card alone with room for its picture and its
+                            ticks; «Ні, інший виріб» brings the list back. */}
+                        <div
+                            className={
+                                subject
+                                    ? 'hidden'
+                                    : `flex min-h-0 flex-1 flex-col gap-[1.5vmin] ${STATION_SCROLL}`
+                            }
+                        >
                             {orders.isPending ? (
                                 <p className="text-st-body text-ink-muted">
                                     Завантаження замовлень…
@@ -510,7 +524,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                             )}
                         </div>
 
-                        <div className="min-h-0 min-w-0">
+                        <div className={subject ? 'min-h-0 min-w-0 flex-1' : 'shrink-0'}>
                             {subject ? (
                                 <RunConfirmCard
                                     key={`${subject.key}#${runCount}`}
@@ -540,7 +554,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                 {pane === 'batch' && batch && (
                     <section
                         aria-label="Надруковані етикетки"
-                        className="flex h-full min-h-0 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
+                        className="flex h-full min-h-0 flex-1 flex-col gap-[1.5vmin] rounded-lg border border-line bg-surface px-[2.5vmin] py-[2vmin]"
                     >
                         <div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-[3vmin] gap-y-[0.5vmin]">
                             <span className="overline">
@@ -615,14 +629,16 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                         </ul>
                     </section>
                 )}
-            </div>
+
+                {/* «Р-27»: the table's last print job under whatever the
+                    work area shows, while somebody holds the table. */}
+                {view.binding && <BatchPanel batch={view.batch} />}
+            </StationWorkArea>
 
             <div className={STATION_ACTIONS}>
                 {/* «КЯ-1»: a bad pack picked up here is put aside here, with
                     the same weight as the testing bench's «Брак». */}
-                <StationButton tone="danger" className="min-w-[22vmin]" onClick={defect.open}>
-                    Брак
-                </StationButton>
+                <DefectButton armed={defect.isOpen} onClick={defect.open} />
                 {defect.dialog}
                 {/* The confirmation card puts its print button here, so the
                     run is printed from the row every other action is in. */}

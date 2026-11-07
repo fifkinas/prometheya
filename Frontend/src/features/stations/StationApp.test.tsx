@@ -412,7 +412,9 @@ describe('StationApp', () => {
 
         await scan('0000000017');
 
-        expect(await screen.findByText('Цей пакет ще не зварено.')).toBeInTheDocument();
+        // The answer in the work area and the refusal on the glass, which
+        // since «Р-27» stays until the next scan or «Брак».
+        expect(await screen.findAllByText('Цей пакет ще не зварено.')).toHaveLength(2);
         expect(screen.queryByRole('region', LOGIN_CARD)).toBeNull();
         expect(screen.getByRole('button', { name: 'QR входу' })).toBeInTheDocument();
     });

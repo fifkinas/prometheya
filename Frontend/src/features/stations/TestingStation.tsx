@@ -10,16 +10,11 @@ import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
-import { StationButton } from './StationButton';
+import { DefectButton } from './StationButton';
 import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
-import {
-    CHOICE_BASE,
-    CHOICE_OFF,
-    CHOICE_ON,
-    STATION_ACTIONS,
-    STATION_WORK_MAIN,
-} from './stationStyles';
+import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, STATION_ACTIONS } from './stationStyles';
+import StationWorkArea from './StationWorkArea';
 import { queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
 
@@ -181,23 +176,33 @@ export default function TestingStation({ code, view }: TestingStationProps) {
 
     return (
         <>
-            <div className={STATION_WORK_MAIN}>
+            <StationWorkArea view={view}>
+                {/* With somebody at the table the counts are the person
+                    column's «Стіл сьогодні» («Р-27»). */}
                 <LastScanFeedback
                     feedback={feedback}
                     lastScan={view.last_scan}
                     notice={notice}
-                    counters={[
-                        { label: 'Готово на цьому столі сьогодні', value: view.today.tested_ok },
-                        { label: 'Брак на цьому столі сьогодні', value: view.today.tested_defect },
-                    ]}
+                    counters={
+                        view.binding
+                            ? []
+                            : [
+                                  {
+                                      label: 'Готово на цьому столі сьогодні',
+                                      value: view.today.tested_ok,
+                                  },
+                                  {
+                                      label: 'Брак на цьому столі сьогодні',
+                                      value: view.today.tested_defect,
+                                  },
+                              ]
+                    }
                     idle={freeTile ? <LoginQrTile /> : undefined}
                 />
-            </div>
+            </StationWorkArea>
 
             <div className={STATION_ACTIONS}>
-                <StationButton tone="danger" className="min-w-[22vmin]" onClick={openDefect}>
-                    Брак
-                </StationButton>
+                <DefectButton armed={defectOpen} onClick={openDefect} />
                 {/* What the scan does here, beside the one button, so the row
                     keeps its height. */}
                 <p className="flex min-w-0 flex-1 items-center text-st-body text-ink-muted">

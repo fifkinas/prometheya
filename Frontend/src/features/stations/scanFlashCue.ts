@@ -20,10 +20,14 @@ export type ScanFlashTone = 'accepted' | 'refused';
  * nothing for an accepted scan, a dimmed hold under the sentence for a
  * refused one. An accepted scan is the common case and must not slow the
  * next one; a refusal has to be read, so it stays long enough for that.
+ *
+ * Since «Р-27» (07.11.2026) a refusal does not end with its rest: the wash
+ * thins to a trace and the sentence stays on the glass until the next scan
+ * or «Брак» (the approved picture S2, «refused»).
  */
 export const FLASH_TIMING: Record<ScanFlashTone, { solidMs: number; restMs: number }> = {
     accepted: { solidMs: 150, restMs: 600 },
-    refused: { solidMs: 250, restMs: 1500 },
+    refused: { solidMs: 250, restMs: 1750 },
 };
 
 export interface ScanFlashCue {
@@ -37,8 +41,12 @@ export interface ScanFlashEvent extends ScanFlashCue {
     id: number;
 }
 
-/** Raise a flash. Outside a station page it does nothing (a card tested alone). */
-export type RaiseScanFlash = (cue: ScanFlashCue) => void;
+/**
+ * Raise a flash, or take one down with null («Брак» clears a refusal that
+ * is still on the glass). Outside a station page it does nothing (a card
+ * tested alone).
+ */
+export type RaiseScanFlash = (cue: ScanFlashCue | null) => void;
 
 const flashNowhere: RaiseScanFlash = () => undefined;
 

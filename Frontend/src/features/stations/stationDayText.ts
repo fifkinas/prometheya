@@ -1,0 +1,62 @@
+import type { NextBreak, StationBatch, StationView } from '@/api/production.api';
+import { plural } from '@/lib/plural';
+import { shortSerial } from '@/lib/serial';
+
+/*
+ * The words of the station's day («Р-27», pass 1): the person column's
+ * figures and the header strip's lines, kept apart from the components so
+ * both can be tested as plain functions.
+ */
+
+/** «68,3» — one decimal with the Ukrainian comma; a whole number without it. */
+export function decimalUk(value: number): string {
+    return Number.isInteger(value) ? String(value) : value.toFixed(1).replace('.', ',');
+}
+
+/** The table's own count for today, in the words of its stage. */
+export function tableDayText(view: StationView): string {
+    const t = view.today;
+    switch (view.effective_kind) {
+        case 'assembly':
+            return `${t.assembled} зібрано · ${t.printed} ${plural(t.printed, 'етикетка', 'етикетки', 'етикеток')}`;
+        case 'welding':
+            return `${t.welded} зварено`;
+        case 'soldering':
+            return `${t.soldered} спаяно`;
+        case 'testing':
+            return `${t.tested_ok} готово · ${t.tested_defect} брак`;
+        default:
+            return '—';
+    }
+}
+
+/** «1 год 5 хв», «42 хв» — the minutes a break is away. */
+export function minutesText(minutes: number): string {
+    if (minutes < 60) return `${minutes} хв`;
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest === 0 ? `${hours} год` : `${hours} год ${rest} хв`;
+}
+
+/**
+ * The break on the strip («Р-27», the owner's note 2 of 07.11.2026): how long
+ * until the next one, the end of the one in progress, or that none is left.
+ */
+export function breakText(next: NextBreak | null | undefined): string {
+    if (!next) return 'Перерв сьогодні більше немає';
+    if (next.now) return `Перерва до ${next.ends} · сканування працює`;
+    return `До перерви ${minutesText(next.minutes_left)}`;
+}
+
+/** «Останній друк 11:52 — № 2893–2912, 20 етикеток»: the last print job, read off the batch. */
+export function lastPrintText(batch: StationBatch): string {
+    const numbers = batch.labels.map((label) => shortSerial(label.serial));
+    const sorted = [...numbers].sort((a, b) => Number(a) - Number(b));
+    const range =
+        sorted.length === 0
+            ? ''
+            : sorted.length === 1
+              ? ` — № ${sorted[0]}`
+              : ` — № ${sorted[0]}–${sorted[sorted.length - 1]}`;
+    return `Останній друк ${batch.printed_at}${range}, ${batch.printed} ${plural(batch.printed, 'етикетка', 'етикетки', 'етикеток')}`;
+}

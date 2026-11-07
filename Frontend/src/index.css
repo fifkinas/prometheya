@@ -86,6 +86,17 @@
   --color-hall-glass: var(--p-hall-glass);
   --color-on-zone: var(--p-on-zone);
 
+  /* «Р-27»: the assembly table's batch panel and the station's status chips,
+     concept B's set carried over as values; nowhere else on the screen. */
+  --color-batch-ok: var(--p-batch-ok);
+  --color-batch-bad: var(--p-batch-bad);
+  --color-on-batch-bad: var(--p-batch-on-bad);
+  --color-batch-wait: var(--p-batch-wait);
+  --color-batch-info: var(--p-batch-info);
+  --color-batch-slot: var(--p-batch-slot);
+  --color-batch-chip: var(--p-batch-chip);
+  --color-batch-chip-line: var(--p-batch-chip-line);
+
   /* Radius scale — the only three radii components may use (+ rounded-full).
      Overrides Tailwind's defaults for these names on purpose. */
   --radius-sm: 8px;   /* chips, badges, small inner elements */
@@ -121,6 +132,13 @@
   /* A whole-screen sentence: the lock, the PC that knows no table. */
   --text-st-title: clamp(22px, 4vmin, 48px);
   --text-st-title--line-height: 1.2;
+  /* «Р-27»: the seated person's percent of the norm for the day — the figure
+     the owner said the eye must land on first (07.11.2026). */
+  --text-st-display: clamp(44px, 10vmin, 120px);
+  --text-st-display--line-height: 0.95;
+  /* The batch tiles' numbers and the runs' article, a step under the body. */
+  --text-st-small: clamp(12px, 1.7vmin, 19px);
+  --text-st-small--line-height: 1.25;
   --spacing-st-action: clamp(64px, 12vmin, 128px);
 }
 
@@ -203,6 +221,15 @@
 
   --p-overlay: rgb(0 0 0 / 0.78);
   --p-shadow: rgb(0 0 0 / 0.45);
+
+  --p-batch-ok: #22c07e;
+  --p-batch-bad: #f05252;
+  --p-batch-on-bad: #ffffff;
+  --p-batch-wait: #f2a93b;
+  --p-batch-info: #4f8ff0;
+  --p-batch-slot: #1a1a20;
+  --p-batch-chip: #1a1a20;
+  --p-batch-chip-line: #2e2e36;
 }
 
 /* -------------------------------------------------------------
@@ -283,6 +310,15 @@
      was already at 0.78 and needed nothing. */
   --p-overlay: rgb(24 24 27 / 0.62);
   --p-shadow: rgb(24 24 27 / 0.12);
+
+  --p-batch-ok: #0f9a62;
+  --p-batch-bad: #d12f2a;
+  --p-batch-on-bad: #ffffff;
+  --p-batch-wait: #d98a12;
+  --p-batch-info: #2563eb;
+  --p-batch-slot: #ecebe8;
+  --p-batch-chip: #ffffff;
+  --p-batch-chip-line: #e4e1dc;
 }
 
 /* «И-6f», «Я-6»: the personnel board on paper. Black on white whatever the
@@ -572,4 +608,18 @@
 }
 .animate-day-fade {
   animation: day-fade 0.2s ease-out;
+}
+
+/* «Р-27»: a batch tile filling as its label is scanned — left to right, the
+   clip's 240 ms on the house curve. Reduced motion takes the step. */
+@keyframes batch-fill {
+  from { transform: scaleX(0); }
+  to { transform: none; }
+}
+.batch-fill {
+  transform-origin: left center;
+  animation: batch-fill 240ms var(--ease-swift) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .batch-fill { animation: none; }
 }

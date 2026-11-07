@@ -381,6 +381,63 @@ export type TablePlan = z.infer<typeof TablePlanSchema>;
  * side by side under one heading would be comparing two different questions.
  * It counts labels minted, not packs built — the name says so since «П-0».
  */
+/**
+ * «Р-27», pass 1: the seated person's day as the station draws it — the
+ * board's percent across every task, the runs of one task and one article in
+ * scan order, and what is still owed in units of the article in hand
+ * (`Backend/services/station_day.py`). `remaining` is null at or over the
+ * norm and when the article in hand has no norm (`norm_missing`).
+ */
+export const StationDaySchema = z.object({
+    percent: z.number().nullable(),
+    runs: z.array(
+        z.object({
+            from: z.string(),
+            to: z.string().nullable(),
+            task: z.string(),
+            article: z.string(),
+            battery_id: z.number().int(),
+            count: z.number().int(),
+            percent: z.number().nullable(),
+        }),
+    ),
+    remaining: z
+        .object({ count: z.number().int(), article: z.string(), percent_left: z.number() })
+        .nullable(),
+    norm_missing: z.boolean(),
+    /** The bar under the figures: the day in units of the article in hand. */
+    norm: z.number().int().nullable().default(null),
+    done: z.number().int().nullable().default(null),
+    article: z.string().nullable().default(null),
+    tempo_seconds: z.number().nullable().default(null),
+});
+export type StationDay = z.infer<typeof StationDaySchema>;
+
+/** One label of the table's last print job, in scan order. */
+export const BatchLabelStateSchema = z.enum(['scanned', 'waiting', 'refused']);
+export type BatchLabelState = z.infer<typeof BatchLabelStateSchema>;
+
+/** «Р-27»: the assembly table's last label run today, label by label. */
+export const StationBatchSchema = z.object({
+    printed: z.number().int(),
+    scanned: z.number().int(),
+    refused: z.number().int().default(0),
+    waiting: z.number().int(),
+    printed_at: z.string(),
+    labels: z.array(z.object({ serial: z.string(), state: BatchLabelStateSchema })),
+});
+export type StationBatch = z.infer<typeof StationBatchSchema>;
+
+/** «Р-27»: the first break today whose end is still ahead; `now` while inside it. */
+export const NextBreakSchema = z.object({
+    name: z.string(),
+    starts: z.string(),
+    ends: z.string(),
+    minutes_left: z.number().int(),
+    now: z.boolean(),
+});
+export type NextBreak = z.infer<typeof NextBreakSchema>;
+
 export const StationViewSchema = z.object({
     workplace: WorkplaceSchema,
     /**
@@ -430,6 +487,14 @@ export const StationViewSchema = z.object({
     tablet_command_waiting: z.boolean().default(false),
     /** «И-6d»: who today's plan puts at this table. */
     plan: TablePlanSchema.nullish(),
+    /** «Р-27»: the seated person's day; null with nobody at the table. */
+    day: StationDaySchema.nullish(),
+    /** «Р-27»: the assembly table's last print job today; null elsewhere and before one. */
+    batch: StationBatchSchema.nullish(),
+    /** «Р-27»: the next break, or null when none is left today. */
+    next_break: NextBreakSchema.nullish(),
+    /** «Р-27»: who made the cells of the article in hand; null when the card does not say. */
+    cells_from: z.string().nullish(),
 });
 export type StationView = z.infer<typeof StationViewSchema>;
 

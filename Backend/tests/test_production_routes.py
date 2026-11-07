@@ -216,6 +216,12 @@ async def test_a_station_with_a_valid_cookie_reads_its_screen(client, db, monkey
         "tablet_command_waiting",
         # «И-6d»: whom today's plan puts at this table, or null.
         "plan",
+        # «Р-27» pass 1: the seated person's day in runs, the assembly
+        # table's last print job, the next break, who made the cells.
+        "day",
+        "batch",
+        "next_break",
+        "cells_from",
     }
     # «П-1»: the fifth count is the assembly scan — what the wall means by
     # «зібрано» is packs read on filled holders, not labels the mint made.

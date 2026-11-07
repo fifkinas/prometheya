@@ -1,5 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
 
+import { useScanFlash } from './scanFlashCue';
+
 /**
  * The station's buttons («СК-17»): one family, three tones, two sizes, on the
  * kiosk scale.
@@ -66,3 +68,46 @@ export const StationButton = forwardRef<HTMLButtonElement, StationButtonProps>(
         );
     },
 );
+
+interface DefectButtonProps {
+    /** «Брак» is open and the next scan names the pack («КЯ-1»): the button is red. */
+    armed: boolean;
+    onClick: () => void;
+}
+
+/**
+ * «Брак», the first button of every station's action row («Р-27», pass 1;
+ * concept B's big button on the approved picture S2). Outlined at rest and
+ * red while armed, with the order of the two steps under the word — press,
+ * then scan — so the rule of «КЯ-1» is read where it is obeyed.
+ *
+ * The press also takes down a refusal still on the glass (`ScanFlash`): the
+ * person has seen it and is acting on it.
+ */
+export function DefectButton({ armed, onClick }: DefectButtonProps) {
+    const flash = useScanFlash();
+    return (
+        <button
+            type="button"
+            aria-label="Брак"
+            data-armed={armed}
+            onClick={() => {
+                flash(null);
+                onClick();
+            }}
+            className={`flex min-h-st-action min-w-[22vmin] shrink-0 flex-col items-start justify-center rounded-md border-2 px-[3vmin] text-left text-st-header leading-tight font-bold transition-colors active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                armed
+                    ? 'border-danger-solid bg-danger-solid text-white'
+                    : 'border-line-strong bg-surface text-ink hover:bg-surface-hover'
+            }`}
+        >
+            Брак
+            <span
+                aria-hidden="true"
+                className={`mt-[0.2em] text-st-body font-medium ${armed ? 'text-white' : 'text-ink-muted'}`}
+            >
+                спершу натисніть, потім скануйте
+            </span>
+        </button>
+    );
+}

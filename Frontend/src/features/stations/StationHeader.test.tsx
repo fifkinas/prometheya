@@ -8,6 +8,7 @@ import { ApiError, NetworkError } from '@/api/client';
 import { productionApi, type StationView } from '@/api/production.api';
 
 import { deliver, resetOutboxForTests } from './scanOutbox';
+import { breakText, lastPrintText, minutesText } from './stationDayText';
 import StationHeader from './StationHeader';
 import { playScanSound } from './scanSound';
 import { makeQueryClient, makeStationView } from './stationFixtures';
@@ -119,7 +120,10 @@ describe('StationHeader «Увійти паролем»', () => {
             ),
         );
 
-        expect(screen.getByText('Коваленко Олег')).toBeInTheDocument();
+        // «Р-27»: the person is the right column's; the header names the
+        // cells on the table, and says so when the card has no maker.
+        expect(screen.queryByText('Коваленко Олег')).toBeNull();
+        expect(screen.getByText('Виробник не вказано')).toBeInTheDocument();
         // «СК-17»: at an occupied table the header line has no room for it,
         // so it waits in the «QR входу» window, the other way in.
         expect(screen.queryByRole('button', { name: 'Увійти паролем' })).toBeNull();
@@ -192,48 +196,77 @@ describe('StationHeader «Мій кабінет»', () => {
     });
 });
 
-describe('StationHeader «до норми» («У-5»)', () => {
-    it('draws the seated person’s norm in one line, and nothing at a free table', () => {
+describe('StationHeader strip («Р-27»)', () => {
+    const BATCH = {
+        printed: 20,
+        scanned: 17,
+        refused: 1,
+        waiting: 2,
+        printed_at: '11:52',
+        labels: [
+            { serial: '0000002901', state: 'scanned' as const },
+            { serial: '0000002893', state: 'refused' as const },
+            { serial: '0000002912', state: 'waiting' as const },
+        ],
+    };
+
+    it('says the break in its three states', () => {
+        expect(
+            breakText({
+                name: 'Обід',
+                starts: '12:00',
+                ends: '12:30',
+                minutes_left: 42,
+                now: false,
+            }),
+        ).toBe('До перерви 42 хв');
+        expect(
+            breakText({
+                name: 'Перерва',
+                starts: '10:15',
+                ends: '10:25',
+                minutes_left: 0,
+                now: true,
+            }),
+        ).toBe('Перерва до 10:25 · сканування працює');
+        expect(breakText(null)).toBe('Перерв сьогодні більше немає');
+        expect(minutesText(60)).toBe('1 год');
+        expect(minutesText(65)).toBe('1 год 5 хв');
+    });
+
+    it('names the last print by its first and last numbers', () => {
+        expect(lastPrintText(BATCH)).toBe('Останній друк 11:52 — № 2893–2912, 20 етикеток');
+    });
+
+    it('draws the last print and the break, and no time estimate, at a seated table', () => {
         const seated = seatedView(5, 'Коваль Марія');
         const { rerenderWith } = renderHeader({
             ...seated,
-            norm_clock: {
-                task: 'welding' as const,
-                battery_id: 7,
-                battery_name: '8S4P',
-                norm: 90,
-                packs_left: 28,
-                seconds_left: 3900,
-                tempo_seconds: 138,
-                packs_to_premium: null,
-                finish_at: '2026-10-02T13:40:00+00:00',
-                segments: [
-                    {
-                        task: 'welding',
-                        battery_id: 3,
-                        battery_name: '3S4P',
-                        start: '2026-10-02T05:05:00+00:00',
-                        end: '2026-10-02T11:30:00+00:00',
-                        packs: 60,
-                        fraction: 0.4,
-                    },
-                    {
-                        task: 'welding',
-                        battery_id: 7,
-                        battery_name: '8S4P',
-                        start: '2026-10-02T11:32:00+00:00',
-                        end: '2026-10-02T12:35:00+00:00',
-                        packs: 27,
-                        fraction: 0.3,
-                    },
-                ],
+            cells_from: 'EVE',
+            batch: BATCH,
+            next_break: {
+                name: 'Обід',
+                starts: '12:00',
+                ends: '12:30',
+                minutes_left: 42,
+                now: false,
             },
         });
 
-        expect(screen.getByText('До норми ≈ 1 год 5 хв — о 16:40')).toBeInTheDocument();
+        expect(
+            screen.getByText('Останній друк 11:52 — № 2893–2912, 20 етикеток'),
+        ).toBeInTheDocument();
+        expect(screen.getByTestId('station-break')).toHaveTextContent('До перерви 42 хв');
+        expect(screen.getByText('EVE')).toBeInTheDocument();
+        // The time estimate «До норми ≈ …» left the strip: the remainder is
+        // the person column's, in pieces.
+        expect(screen.queryByText(/До норми/)).toBeNull();
 
         rerenderWith(makeStationView());
-        expect(screen.queryByText(/До норми/)).toBeNull();
+        expect(screen.queryByText(/Останній друк/)).toBeNull();
+        expect(screen.getByTestId('station-break')).toHaveTextContent(
+            'Перерв сьогодні більше немає',
+        );
     });
 });
 
