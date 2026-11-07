@@ -20,24 +20,28 @@ test('a table is taken from the cabinet by its code, and again on the hall plan'
     const table = seed.workplaces.take;
     const seeker = await phone(browser, seed.people.seeker.cookie);
 
-    // At no table: «Стіл» is in the strip anyway, and it offers the doors.
+    // At no table: the «Стіл» card on «Сьогодні» says so and offers the doors
+    // («Р-27» pass 2).
     await seeker.goto('/cabinet');
-    await seeker.getByRole('tab', { name: 'Стіл' }).click();
-    await expect(seeker.getByRole('heading', { name: 'Ви зараз не за столом' })).toBeVisible();
+    const card = seeker.getByRole('region', { name: 'Стіл' });
+    await expect(card.getByRole('heading', { name: 'Ви зараз не за столом' })).toBeVisible();
+    await card.getByRole('button', { name: 'Взяти стіл' }).click();
+    const doors = seeker.getByRole('dialog', { name: 'Взяти стіл' });
 
     // The code door.
-    await seeker.getByLabel('Код стола').fill(table.code.toUpperCase());
-    await seeker.getByRole('button', { name: 'Зайняти стіл' }).click();
-    const release = seeker.getByRole('button', { name: 'Звільнити стіл' });
+    await doors.getByLabel('Код стола').fill(table.code.toUpperCase());
+    await doors.getByRole('button', { name: 'Зайняти стіл' }).click();
+    const release = doors.getByRole('button', { name: 'Звільнити стіл' });
     await expect(release).toBeVisible();
-    await expect(seeker.getByRole('heading', { name: table.label })).toBeVisible();
+    await expect(doors.getByRole('heading', { name: table.label })).toBeVisible();
 
-    // Let go: back to the shift, «Стіл» still in the strip.
+    // Let go: back on «Сьогодні», the card offering a table again.
     await release.click();
-    await expect(seeker.getByRole('tab', { name: 'Огляд' })).toHaveAttribute(
+    await expect(seeker.getByRole('tab', { name: 'Сьогодні' })).toHaveAttribute(
         'aria-selected',
         'true',
     );
+    await expect(card.getByRole('heading', { name: 'Ви зараз не за столом' })).toBeVisible();
 
     // The plan door: the director draws the table into the welding zone.
     const admin = await desk(browser, seed.people.admin.cookie);
@@ -75,7 +79,10 @@ test('a table is taken from the cabinet by its code, and again on the hall plan'
     await admin.context().close();
 
     await seeker.reload();
-    await seeker.getByRole('tab', { name: 'Стіл' }).click();
+    await seeker
+        .getByRole('region', { name: 'Стіл' })
+        .getByRole('button', { name: 'Взяти стіл' })
+        .click();
     await expect(seeker.getByRole('heading', { name: 'Схема залу' })).toBeVisible();
     await seeker.locator(`[data-hall-item="wp-${table.code}"]`).click();
     const sheet = seeker.getByRole('dialog', { name: table.label });
