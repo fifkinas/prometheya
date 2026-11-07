@@ -884,52 +884,54 @@ export default function AttendanceTab({
                                     field. */}
                                 <div
                                     data-tail
-                                    className={`flex items-center justify-end gap-2.5 ${
+                                    className={`grid grid-cols-[minmax(0,1fr)_160px] items-center gap-2.5 ${
                                         applyToMany ? 'col-span-2 col-start-2' : 'col-span-2'
                                     } sm:col-span-1 sm:col-start-auto`}
                                 >
-                                    {/* «Р-5»: back to «Без відмітки», not to an
+                                    <span className="flex min-w-0 items-center justify-end gap-2.5">
+                                        {/* «Р-5»: back to «Без відмітки», not to an
                                         absence payroll pays out. No confirm:
                                         the next tap marks them again. */}
-                                    {clearAttendance && !isUnmarked && !isLocked && (
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="shrink-0 text-ink-subtle"
-                                            aria-label={`Зняти відмітку: ${w.full_name}`}
-                                            title="Зняти відмітку"
-                                            onClick={() => clearAttendance(w.id)}
-                                        >
-                                            <RotateCcw size={16} aria-hidden="true" />
-                                        </Button>
-                                    )}
-                                    {/* The state chip IS the presence switch:
+                                        {clearAttendance && !isUnmarked && !isLocked && (
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="shrink-0 text-ink-subtle"
+                                                aria-label={`Зняти відмітку: ${w.full_name}`}
+                                                title="Зняти відмітку"
+                                                onClick={() => clearAttendance(w.id)}
+                                            >
+                                                <RotateCcw size={16} aria-hidden="true" />
+                                            </Button>
+                                        )}
+                                        {/* The state chip IS the presence switch:
                                         one tap marks present, the next asks
                                         for the reason of an absence. */}
-                                    <button
-                                        type="button"
-                                        role="switch"
-                                        data-chip
-                                        aria-checked={isUnmarked ? false : att.isPresent}
-                                        aria-label={`Присутність: ${w.full_name}`}
-                                        disabled={isLocked}
-                                        onClick={() => {
-                                            // Unmarked: the first tap records
-                                            // presence — the fallback `att` is a
-                                            // display default, not a mark.
-                                            if (isUnmarked) toggleAttendance(w.id);
-                                            else if (att.isPresent && onRequireAbsenceReason)
-                                                onRequireAbsenceReason(w);
-                                            else toggleAttendance(w.id);
-                                        }}
-                                        className={`inline-flex min-h-11 shrink-0 items-center rounded-full px-3.5 text-[13.5px] font-semibold whitespace-nowrap transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed ${chip.tone}`}
-                                    >
-                                        {chip.text}
-                                    </button>
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            data-chip
+                                            aria-checked={isUnmarked ? false : att.isPresent}
+                                            aria-label={`Присутність: ${w.full_name}`}
+                                            disabled={isLocked}
+                                            onClick={() => {
+                                                // Unmarked: the first tap records
+                                                // presence — the fallback `att` is a
+                                                // display default, not a mark.
+                                                if (isUnmarked) toggleAttendance(w.id);
+                                                else if (att.isPresent && onRequireAbsenceReason)
+                                                    onRequireAbsenceReason(w);
+                                                else toggleAttendance(w.id);
+                                            }}
+                                            className={`inline-flex min-h-11 shrink-0 items-center rounded-full px-3.5 text-[13.5px] font-semibold whitespace-nowrap transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed ${chip.tone}`}
+                                        >
+                                            {chip.text}
+                                        </button>
+                                    </span>
                                     {!isUnmarked && att.isPresent ? (
                                         <span
                                             data-hours
-                                            className="flex w-[150px] shrink-0 items-center gap-1 text-sm text-ink-muted"
+                                            className="flex w-full items-center gap-1 text-sm text-ink-muted"
                                         >
                                             <span className="w-12">
                                                 <Input
@@ -970,7 +972,7 @@ export default function AttendanceTab({
                                         <span
                                             data-hours
                                             aria-label="годин немає"
-                                            className="flex w-[150px] shrink-0 items-center"
+                                            className="flex w-full items-center"
                                         >
                                             <span className="grid h-11 min-w-12 place-items-center rounded-sm border border-dashed border-line-strong px-2 text-ink-subtle">
                                                 —

@@ -138,7 +138,7 @@ export function MyBadge({ name, post, photoSrc, onClose }: MyBadgeProps) {
                         Назад
                     </button>
                     <h1 className="m-0 text-[17px] font-bold">Мій бейдж</h1>
-                    <span aria-hidden="true" className="w-[84px]" />
+                    <span aria-hidden="true" className="min-w-[84px]" />
                 </div>
 
                 {badge.isError ? (

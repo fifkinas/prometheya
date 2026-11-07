@@ -74,7 +74,7 @@ export function CabinetDock({ active, onChange }: CabinetDockProps) {
                                 selected ? 'text-ink' : 'text-ink-subtle'
                             }`}
                         >
-                            <span className="relative grid h-8 w-[60px] place-items-center rounded-full">
+                            <span className="relative grid h-8 min-w-[60px] place-items-center rounded-full">
                                 <span
                                     aria-hidden="true"
                                     className={`absolute inset-0 rounded-full bg-accent/[0.18] motion-safe:transition-opacity motion-safe:duration-[var(--dur-2)] motion-safe:ease-swift ${

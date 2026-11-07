@@ -581,7 +581,8 @@
    and its popup; it is built from the theme's own surface so it follows the
    theme. The badge screen's ink is fixed, not themed: it sits on the white
    scan ground in both themes («Т-7»). */
-:root {
+/* `html`, not `:root`: the theme keeps the one `:root` block (src/test/theme.test.ts). */
+html {
   --dur-1: 120ms;
   --dur-2: 200ms;
   --dur-3: 320ms;
@@ -594,7 +595,7 @@
   --p-badge-tip-line: #e4e1dc;
   --p-badge-sun: #8a4b06;
 }
-:root,
+html,
 [data-theme="dark"] {
   --p-scrim-light: rgb(10 9 8 / 0.38);
 }
