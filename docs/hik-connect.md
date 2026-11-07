@@ -202,6 +202,11 @@ neither: those rows stay unlinked and the line says «однакові імен�
 | `break_minutes` | the overlap of the span with the deducted breaks in force that day, overlapping or duplicate rows merged first (`merged_spans`) |
 | `net_minutes` | `span_minutes − break_minutes`, never below zero |
 
+The column for `last_out` on the «Прохідна» tab and in its Excel is «Останній прохід», not
+«Пішов» (07.11.2026). The plant has one terminal and it reads entries only, so no exit is ever
+seen: the last pass of the day is the person's last entry, and a header naming a departure said
+something the door never recorded.
+
 The day's status:
 
 - one pass today, or a last pass `in` today: `at_work`;

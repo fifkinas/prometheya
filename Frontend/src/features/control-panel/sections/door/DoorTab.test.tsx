@@ -103,6 +103,14 @@ describe('DoorTab («ХК-6»)', () => {
         expect(within(ivan).getByText('8 г 46 хв')).toBeInTheDocument();
         expect(within(ivan).getByText('відм. 9 г')).toBeInTheDocument();
 
+        // The one terminal sees entries only, so `last_out` is the last entry:
+        // the header names a pass, not a departure.
+        const headers = within(table)
+            .getAllByRole('columnheader')
+            .map((cell) => cell.textContent);
+        expect(headers).toContain('Останній прохід');
+        expect(headers).not.toContain('Пішов');
+
         // Marked present, nothing at the door: the gap is flagged, not settled.
         const olena = within(table).getByText('Бойко Олена').closest('tr')!;
         expect(within(olena).getByText('подій немає')).toBeInTheDocument();

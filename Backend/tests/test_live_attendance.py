@@ -22,15 +22,16 @@ today whatever the picker said, so a director reading last Friday was told
 nobody had started.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 from sqlalchemy import select
 
 from core.timeutils import KYIV_TZ, today_kyiv
 from database.models import Attendance, Shift
-from services import director_service
+from services import director_live, director_service
 from services.employment_dates import had_left_before
+from services.production_service import ensure_settings
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.db]
 
@@ -350,3 +351,36 @@ async def test_that_mornings_hours_are_still_owed_and_still_exported(db, make_wo
 
     assert not had_left_before(worker, today_kyiv()), "dismissed today is not «left before today»"
     assert had_left_before(worker, today_kyiv() + timedelta(days=1)), "and gone from tomorrow"
+
+
+async def test_todays_hours_count_from_the_shift_start_on_the_settings(
+    db, make_worker, make_shift, monkeypatch
+):
+    """The board caps today's hours by the time since the shift began.
+
+    That start was a constant 08:45 in `director_live`, while the plant's
+    start is a setting on «Система» (`production_settings.shift_start`). At
+    08:00 a nine-hour mark read as zero hours so far whatever the setting said;
+    with the start moved to 07:00 it is one hour in.
+    """
+    foreman = await make_worker(role="sub_admin")
+    worker = await make_worker(role="worker")
+    shift = await make_shift(foreman, status="closed")
+    db.add(Attendance(shift_id=shift.id, worker_id=worker.id, is_present=True, hours=9, minutes=0))
+    settings = await ensure_settings(db)
+    settings.shift_start = time(8, 45)
+    await db.flush()
+
+    eight = datetime.combine(today_kyiv(), time(8, 0), tzinfo=KYIV_TZ)
+    monkeypatch.setattr(director_live, "now_kyiv", lambda: eight)
+
+    async def live_hours() -> tuple[int, int]:
+        _, rows = await director_service.get_live_attendance_board(db, today_kyiv())
+        mark = next(r for r in rows if r["worker_id"] == worker.id)["marks"][0]
+        return mark["live_hours"], mark["live_minutes"]
+
+    assert await live_hours() == (0, 0), "before an 08:45 start nobody has worked yet"
+
+    settings.shift_start = time(7, 0)
+    await db.flush()
+    assert await live_hours() == (1, 0), "the board ignored «Початок зміни» from the settings"

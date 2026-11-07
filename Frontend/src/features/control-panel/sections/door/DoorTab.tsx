@@ -281,7 +281,10 @@ export default function DoorTab({ canImport }: { canImport: boolean }) {
                                     <th className="px-3 py-2 font-semibold">ПІБ</th>
                                     <th className="px-3 py-2 font-semibold">Посада</th>
                                     <th className="px-3 py-2 font-semibold">Прийшов</th>
-                                    <th className="px-3 py-2 font-semibold">Пішов</th>
+                                    {/* `last_out` is the day's last pass, and the plant's one
+                                        terminal reads entries only: it is the last entry, not a
+                                        departure, so the header says so. */}
+                                    <th className="px-3 py-2 font-semibold">Останній прохід</th>
                                     <th className="px-3 py-2 font-semibold">На заводі</th>
                                     <th className="px-3 py-2 font-semibold">Перерви</th>
                                     <th className="px-3 py-2 font-semibold">Чисто</th>

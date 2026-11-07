@@ -321,6 +321,9 @@ class TestExcel:
         sheet = book["Прохідна"]
         assert str(sheet.cell(1, 1).value).startswith("Прохідна за 19.10.2026")
         assert [sheet.cell(2, c).value for c in range(1, 12)] == presence_export.HEADERS
+        # The terminal reads entries only: the sixth column is the last pass, not a departure.
+        assert presence_export.HEADERS[5] == "Останній прохід"
+        assert "Пішов" not in presence_export.HEADERS
         rows = [
             [cell.value for cell in row]
             for row in sheet.iter_rows(min_row=3)

@@ -19,14 +19,15 @@ from core.timesheet import (
     manual_records,
     records_disagree,
 )
-from core.timeutils import to_kyiv
+from core.timeutils import KYIV_TZ, now_kyiv, to_kyiv, today_kyiv
 from database.models import (
     Attendance,
     Shift,
     Worker,
 )
 from services import merge_settings
-from services.director_common import KYIV_TZ, MANAGEMENT_SHIFT_LABEL
+from services.director_common import MANAGEMENT_SHIFT_LABEL
+from services.production_service import ensure_settings
 from services.role_service import permission_predicate
 from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 
@@ -36,7 +37,7 @@ async def get_live_shifts_status(db: AsyncSession, target_date: date | None = No
     # The panel can now also ask about any past day (owner, 03.09.2026):
     # «хто здав зміну і коли» has to follow the date picker, not the wall clock.
     if target_date is None:
-        target_date = datetime.now(KYIV_TZ).date()
+        target_date = today_kyiv()
 
     # Who belongs on this board: whoever may SUBMIT a shift, by capability
     # rather than by a list of bundle codes. The old hand-written
@@ -177,9 +178,17 @@ async def get_live_attendance_board(
     attendances = res_att.all()
 
     worker_data = {}
-    now = datetime.now(KYIV_TZ)
+    now = now_kyiv()
     is_today = target_date == now.date()
-    shift_start = now.replace(hour=8, minute=45, second=0, microsecond=0)
+    # Today's hours are capped by the time elapsed since the shift began, so a
+    # nine-hour mark made at ten reads as one hour so far. The start is the
+    # plant's setting on «Система» (`production_settings.shift_start`, 08:45
+    # by the migration's default), read through the same `ensure_settings` the
+    # idle watch and the seat notice use -- not a constant: a plant that moves
+    # its start to 08:00 would otherwise see every present person at zero
+    # hours until 08:45.
+    settings = await ensure_settings(db)
+    shift_start = datetime.combine(now.date(), settings.shift_start, tzinfo=KYIV_TZ)
 
     # Board order follows the director's drag-order of «Довідник посад».
     spec_priority = await spec_priority_map(db)

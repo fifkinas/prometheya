@@ -40,7 +40,9 @@ HEADERS = [
     "ПІБ",
     "Посада",
     "Прийшов",
-    "Пішов",
+    # `last_out`: the last pass of the day. The plant's one terminal reads
+    # entries only, so it is the last entry -- «Пішов» was a departure no door saw.
+    "Останній прохід",
     "На заводі",
     "Перерви",
     "Чисто",
@@ -149,7 +151,7 @@ def _clock(moment: Any) -> str:
 
 
 def _left(row: PresenceDay) -> str:
-    """«Пішов» as the tab says it: a time only for a closed day, else a dash."""
+    """«Останній прохід» as the tab says it: a time only for a closed day, else a dash."""
     if row.last_out is not None and row.status == presence.CLOSED:
         return _clock(row.last_out)
     return DASH
