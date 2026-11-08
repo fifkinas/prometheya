@@ -9,7 +9,7 @@ import PermissionMatrix, {
     type PermissionMatrixRow,
 } from '@/features/control-panel/sections/widgets/PermissionMatrix';
 import { catalogFields } from '@/features/control-panel/sections/widgets/permissionHints';
-import { sectionsFor } from '@/features/control-panel/nav';
+import { sectionsFor } from '@/features/panel/sections';
 import { BUNDLE_KIND_LABEL } from '@/lib/roles';
 import { rightsExceptions } from '@/features/staff/rightsExceptions';
 

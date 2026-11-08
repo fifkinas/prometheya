@@ -78,7 +78,7 @@ const MARKED: AttendanceRecord = {
     lockedAt: null,
 };
 
-function renderDashboard(permissions: string[], askedAboutTrials = false) {
+function renderDashboard(permissions: string[], askedAboutTrials = false, embedded = false) {
     // The dashboard now pulls useConfirm/useToast (the reopen flow) and a
     // React Query mutation, so the real providers wrap it — same pattern as
     // useManagementSession.test.tsx.
@@ -92,7 +92,7 @@ function renderDashboard(permissions: string[], askedAboutTrials = false) {
                             foremanCode="F1"
                             permissions={permissions}
                             askedAboutTrials={askedAboutTrials}
-                            onLogout={() => {}}
+                            {...(embedded ? { embedded: true } : { onLogout: () => {} })}
                         />
                     </MemoryRouter>
                 </ConfirmProvider>
@@ -120,14 +120,24 @@ beforeEach(() => {
 });
 
 describe('ForemanDashboard', () => {
-    it('shows the Control Panel button to an access_control_panel holder', () => {
+    it('shows the way to «Панель» to an access_control_panel holder', () => {
         renderDashboard(['access_control_panel']);
-        expect(screen.getByRole('button', { name: /Панель керування/ })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Панель' })).toBeInTheDocument();
     });
 
-    it('hides the Control Panel button from everyone else', () => {
+    it('hides the way to «Панель» from everyone else', () => {
         renderDashboard([]);
-        expect(screen.queryByText('Панель керування')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Панель' })).not.toBeInTheDocument();
+    });
+
+    // «Р-27», pass 3: inside «Панель» as «Зміна» the panel's bar is the
+    // header; the tabs of the foreman's day stay.
+    it('draws no header of its own when embedded, and keeps its tabs', () => {
+        renderDashboard(['access_control_panel', 'submit_reports'], false, true);
+        expect(screen.queryByRole('heading', { name: 'Панель бригадира' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Панель' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Мій профіль' })).not.toBeInTheDocument();
+        expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
     });
 
     it('has nothing to recall while the shift is a draft', () => {

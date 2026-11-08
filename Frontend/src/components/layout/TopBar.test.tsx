@@ -108,8 +108,8 @@ describe('TopBar', () => {
         renderTopBar({ permissions: ['access_control_panel', 'view_all_logs'] });
 
         const menu = await openMenu(user);
-        expect(menu.getByRole('menuitem', { name: 'Панель керування' })).toBeInTheDocument();
-        expect(menu.getByRole('menuitem', { name: 'HR-календар' })).toBeInTheDocument();
+        expect(menu.getByRole('menuitem', { name: 'Панель' })).toBeInTheDocument();
+        expect(menu.queryByRole('menuitem', { name: 'HR-календар' })).not.toBeInTheDocument();
         expect(menu.getByRole('menuitem', { name: 'Кабінет працівника' })).toBeInTheDocument();
         expect(menu.queryByRole('menuitem', { name: 'Склад' })).not.toBeInTheDocument();
     });

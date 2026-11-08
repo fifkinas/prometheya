@@ -22,6 +22,11 @@ interface TopBarProps {
     onLogout?: () => void;
     /** Open «Мій профіль». Absent — the control is not drawn at all. */
     onOpenProfile?: () => void;
+    /**
+     * Added to the bar's own classes: «Панель» draws it below 768 only
+     * (`md:hidden`), on the bar itself so it stays sticky to the page.
+     */
+    className?: string;
 }
 
 const ICON_BUTTON =
@@ -43,6 +48,7 @@ export default function TopBar({
     roleLabel,
     onLogout,
     onOpenProfile,
+    className = '',
 }: TopBarProps) {
     const navigate = useNavigate();
     const { pathname } = useLocation();
@@ -82,7 +88,7 @@ export default function TopBar({
     };
 
     return (
-        <header className="sticky top-0 z-10 border-b border-line bg-surface">
+        <header className={`sticky top-0 z-10 border-b border-line bg-surface ${className}`}>
             <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 lg:px-6">
                 <div className="min-w-0">
                     <h1 className="truncate text-xl font-semibold tracking-tight text-ink">

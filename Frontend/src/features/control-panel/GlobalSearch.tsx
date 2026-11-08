@@ -10,7 +10,8 @@ import { EmptyState, Input, Modal } from '@/components/ui';
 import { compareWorkers } from '@/lib/roles';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
-import { sectionLabel, type TabId } from './nav';
+import type { TabId } from './nav';
+import { sectionLabel } from '@/features/panel/sections';
 import { KIND_WORD } from './sections/devices/words';
 
 /** Where a hit lives, and what has to happen to get there. */

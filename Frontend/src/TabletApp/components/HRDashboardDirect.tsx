@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Briefcase, CalendarDays, ClipboardList, Users, Wallet } from 'lucide-react';
-import { useLogout } from '@/features/auth/hooks/useLogout';
+import { AlertTriangle, Users } from 'lucide-react';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
-import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
 import HRTab from '@/features/control-panel/sections/HRTab';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
@@ -15,73 +13,60 @@ import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
 import TraineeEmploymentPanel from '@/features/staff/TraineeEmploymentPanel';
 import WorkerCardModal from '@/features/staff/WorkerCardModal';
-import MyProfileModal from '@/features/profile/MyProfileModal';
-import { Badge, Card, EmptyState, FullScreenLoader } from '@/components/ui';
+import { Badge, Card, EmptyState, Skeleton, TabPanel, Tabs } from '@/components/ui';
 import { staffApi } from '@/api/staff.api';
 import { staffKeys } from '@/api/queryKeys';
-import AppShell from '@/components/layout/AppShell';
-import type { NavItem } from '@/components/layout/types';
 import { formatStartDate, todayLocalISO } from '@/lib/date';
-import { bundleLabel, canManageRank, compareWorkers, rankOf } from '@/lib/roles';
+import { canManageRank, compareWorkers, rankOf } from '@/lib/roles';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
 /**
+ * The HR page's body: «HR-календар», «Штат», «До заповнення», and
+ * «Довідник посад» and «Оплати» for whoever holds their rights. Since «Р-27»
+ * pass 3 it is not a page of its own: «Панель» mounts it as «Штат» in «Люди», and
+ * `/hr-dashboard` leads there. The session is the panel's; this draws what it
+ * is handed.
+ *
  * Two sections, not one — «доступ не только к HR-календарь, но и к штату»
- * (owner, 20.08.2026), so the HR manager can add people herself.
+ * (owner, 20.08.2026), so the HR manager can add people herself. That was
+ * already hers by right: the `hr` role carries `register_workers`.
  *
- * That was already hers by right: the `hr` role carries `register_workers`.
- * She simply had no screen with the form on it.
- */
-const NAV: NavItem[] = [
-    { id: 'hr', label: 'HR-календар', icon: CalendarDays },
-    { id: 'staff', label: 'Штат', icon: Users },
-    // «До заповнення» — HR's worklist, and the reason the count is on the
-    // label: it is the one section you visit BECAUSE it has something in it.
-    { id: 'todo', label: 'До заповнення', icon: ClipboardList },
-];
-
-/**
- * A third section since 21.08.2026 — the owner put the posts dictionary in HR's
- * hands. Appended on the right rather than written into NAV, because the bundle
- * a director builds decides who sees it, not the fact that somebody is HR.
- */
-const POSTS_NAV: NavItem = { id: 'posts', label: 'Посади', icon: Briefcase };
-
-/**
- * The control panel's «Оплати», unchanged, on the screen HR actually works
- * from: the same right opens both, and the routes behind the section are
- * gated on EXPORT_SALARY server-side either way.
+ * The posts dictionary since 21.08.2026: the owner put it in HR's hands. The
+ * bundle a director builds decides who sees it, not the fact that somebody
+ * is HR. «Оплати» is the control panel's own section, unchanged, on the screen
+ * HR works from: the same right opens both, and the routes behind it are
+ * gated on EXPORT_SALARY either way.
  *
- * Appended like «Посади» and for the same reason — the bundle a director
- * builds decides it, so it cannot be bolted onto the `hr` role code.
+ * The ids carry `hr-`: the panel around this body names its own items
+ * `staff` and `payments`, and two tabs with one id are one tab to a screen
+ * reader.
  */
-const PAYMENTS_NAV: NavItem = { id: 'payments', label: 'Оплати', icon: Wallet };
+type HrTab = 'hr-calendar' | 'hr-staff' | 'hr-todo' | 'hr-posts' | 'hr-payments';
 
-const TITLES: Record<string, string> = {
-    hr: 'HR-календар',
-    staff: 'Штат',
-    todo: 'До заповнення',
-    posts: 'Довідник посад',
-    payments: 'Оплати',
-};
+interface HRDashboardBodyProps {
+    /** The viewer's payroll number, from the session. */
+    workerCode: string | null;
+    /** The viewer's system role code. */
+    viewerRole: string | null;
+    rank: number | null;
+    permissions: string[];
+    mayEndTrial: boolean;
+    /**
+     * Draw «Оплати» here. False when the panel already opens «Оплати» as an
+     * item of «Люди» beside this one: the same table twice is one too many.
+     */
+    withPayments?: boolean;
+}
 
-export default function HRDashboardDirect() {
-    // Gate on the permission the screen actually needs, not a role list —
-    // the backend's session answer decides who gets in.
-    const {
-        isLoading: isAuthChecking,
-        isReady,
-        workerId: workerCode,
-        role,
-        rank,
-        roleLabel,
-        permissions,
-        mayEndTrial,
-    } = useManagementSession('view_all_logs');
-
-    const logout = useLogout();
-
-    const [active, setActive] = useState('hr');
+export default function HRDashboardBody({
+    workerCode,
+    viewerRole: role,
+    rank,
+    permissions,
+    mayEndTrial,
+    withPayments = true,
+}: HRDashboardBodyProps) {
+    const [stored, setActive] = useState<HrTab>('hr-calendar');
 
     // Whose card is open. The list used to be inert, with a line at the bottom
     // telling the reader to go and open the calendar instead — a screen
@@ -91,7 +76,6 @@ export default function HRDashboardDirect() {
     // «До заповнення» worklist. Cleared with the card, so the next person
     // opened from the staff list has nothing marked.
     const [highlightFields, setHighlightFields] = useState<string[]>([]);
-    const [profileOpen, setProfileOpen] = useState(false);
 
     // Was read-only, so this screen was permanently nailed to today. The
     // calendar owns the control now; the state stays here because the
@@ -157,13 +141,7 @@ export default function HRDashboardDirect() {
     // answer is in hand than three files away.
     const specLabel = useSpecLabels({ enabled: permissions.includes('register_workers') });
 
-    // While authorisation is being checked or data is loading, show the loader
-    if (isAuthChecking || !isReady || (isDataLoading && !dashboardData)) {
-        return <FullScreenLoader label="Завантажуємо панель" />;
-    }
-
-    const userName =
-        dashboardData?.workers.find((w) => w.unique_code === workerCode)?.full_name ?? '';
+    if (isDataLoading && !dashboardData) return <Skeleton lines={8} />;
 
     const editing = staff.find((w) => w.id === editingId) ?? null;
     // The same ladder the backend enforces: an HR manager may edit a worker or
@@ -179,28 +157,33 @@ export default function HRDashboardDirect() {
     // Both worklists in the section, so the badge counts both: a tab saying «3»
     // that opens on four things to do is a tab nobody trusts twice.
     const todoCount = (incomplete.data?.length ?? 0) + (finishedTrainees.data?.length ?? 0);
-    const withCount = NAV.map((item) =>
-        item.id === 'todo' && todoCount ? { ...item, badge: todoCount } : item,
-    );
-    const nav = [
-        ...withCount,
-        ...(permissions.includes('manage_posts') ? [POSTS_NAV] : []),
-        ...(permissions.includes('export_salary') ? [PAYMENTS_NAV] : []),
+    const tabs: { id: HrTab; label: string; badge?: number }[] = [
+        // «Р-27», pass 3: inside «Люди › Штат» the inner tabs need words of
+        // their own — no Latin «HR», and not the item's own name again.
+        { id: 'hr-calendar', label: 'Календар' },
+        { id: 'hr-staff', label: 'Список' },
+        // «До заповнення» — HR's worklist, and the reason the count is on the
+        // label: it is the one section you visit BECAUSE it has something in it.
+        { id: 'hr-todo', label: 'До заповнення', ...(todoCount ? { badge: todoCount } : {}) },
+        ...(permissions.includes('manage_posts')
+            ? [{ id: 'hr-posts' as const, label: 'Посади' }]
+            : []),
+        ...(withPayments && permissions.includes('export_salary')
+            ? [{ id: 'hr-payments' as const, label: 'Оплати' }]
+            : []),
     ];
+    // A remembered tab the rights no longer open falls back to the calendar.
+    const active: HrTab = tabs.some((tab) => tab.id === stored) ? stored : 'hr-calendar';
 
     return (
-        <AppShell
-            nav={nav}
-            active={active}
-            onSelect={setActive}
-            title={TITLES[active] ?? 'HR-календар'}
-            userName={userName}
-            roleLabel={bundleLabel(role, roleLabel)}
-            onLogout={() => void logout()}
-            onOpenProfile={() => setProfileOpen(true)}
-            permissions={permissions}
-        >
-            {profileOpen && <MyProfileModal onClose={() => setProfileOpen(false)} />}
+        <div className="flex min-w-0 flex-col gap-5">
+            <Tabs
+                tabs={tabs}
+                active={active}
+                onChange={(id) => setActive(id as HrTab)}
+                label="Розділи кадрів"
+                scrollHint
+            />
 
             {isError && (
                 <div className="text-danger mb-5 flex items-center justify-center gap-2 font-semibold">
@@ -212,20 +195,22 @@ export default function HRDashboardDirect() {
             {/* No «Показати чернетки» here: this screen is a fixed HR view with
                 no controls of its own, so it reads submitted statements only —
                 the same thing the backend returns by default. */}
-            {active === 'hr' && dashboardData && (
-                <HRTab
-                    data={dashboardData}
-                    showDrafts={false}
-                    attDate={attDate}
-                    setAttDate={setAttDate}
-                    canDownload={permissions.includes('download_excel')}
-                    viewerRole={role || ''}
-                    viewerRank={rank}
-                    viewerCode={workerCode ?? null}
-                />
-            )}
+            <TabPanel id="hr-calendar" active={active}>
+                {dashboardData && (
+                    <HRTab
+                        data={dashboardData}
+                        showDrafts={false}
+                        attDate={attDate}
+                        setAttDate={setAttDate}
+                        canDownload={permissions.includes('download_excel')}
+                        viewerRole={role || ''}
+                        viewerRank={rank}
+                        viewerCode={workerCode ?? null}
+                    />
+                )}
+            </TabPanel>
 
-            {active === 'staff' && (
+            <TabPanel id="hr-staff" active={active}>
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
                     {/* «Э» (the review of 18.10.2026): HR reaches the trial
                         questions and «Завершити стажування зараз» here — the
@@ -340,9 +325,9 @@ export default function HRDashboardDirect() {
                         <ArchivedWorkersPanel title="Архів" />
                     )}
                 </div>
-            )}
+            </TabPanel>
 
-            {active === 'todo' && (
+            <TabPanel id="hr-todo" active={active}>
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
                     {/* Above «До заповнення»: a finished trial is a person
                         being paid the wrong rate today, while a missing
@@ -364,29 +349,29 @@ export default function HRDashboardDirect() {
                         }}
                     />
                 </div>
-            )}
+            </TabPanel>
 
             {/* canEditBundles={false}: the rights matrix is every permission in
                 the system, and it is not what «додати посаду» is about. With
                 the flag off the panel never even asks for it. */}
-            {active === 'posts' && permissions.includes('manage_posts') && (
+            <TabPanel id="hr-posts" active={active}>
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
                     <SpecializationsPanel canEditBundles={false} />
                 </div>
-            )}
+            </TabPanel>
 
             {/* The right is read twice on purpose: the section is behind
                 export_salary, and `canPay` is the same right the payroll
                 workbook is behind — written out here exactly as the control
                 panel writes it, so the two usage sites stay comparable. */}
-            {active === 'payments' && permissions.includes('export_salary') && (
+            <TabPanel id="hr-payments" active={active}>
                 <div className="animate-fade-in min-w-0">
                     <PaymentsTab
                         canPay={permissions.includes('export_salary')}
                         canOverride={permissions.includes('override_attendance')}
                     />
                 </div>
-            )}
+            </TabPanel>
 
             {editing && (
                 <WorkerCardModal
@@ -399,6 +384,6 @@ export default function HRDashboardDirect() {
                     }}
                 />
             )}
-        </AppShell>
+        </div>
     );
 }

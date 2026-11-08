@@ -675,3 +675,25 @@ html,
   --color-badge-tip-line: var(--p-badge-tip-line);
   --color-badge-sun: var(--p-badge-sun);
 }
+
+/* «Р-27», pass 3a: the panel's rail. A finger up to 1280 px wide, or any
+   screen 768–1023 px, gets «Панель»'s sections as icons over their words with
+   68 px targets (S8b) instead of the 224 px sidebar of a desktop with a mouse
+   (S8a); below 768 the phone's strip takes over and `rail:` stops applying. */
+@custom-variant rail {
+  @media (min-width: 768px) and (max-width: 1023.98px) {
+    @slot;
+  }
+  @media (min-width: 768px) and (max-width: 1280px) and (pointer: coarse) {
+    @slot;
+  }
+}
+
+/* «Р-27», pass 3a: the plant's flame beside «Прометея» in the panel (the S8
+   mock-up's mark), one colour in both themes — it is a logo, not a state. */
+html {
+  --p-flame: #f96908;
+}
+@theme inline {
+  --color-flame: var(--p-flame);
+}

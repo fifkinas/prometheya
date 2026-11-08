@@ -85,8 +85,9 @@ describe('Sidebar', () => {
     it('offers a door to every panel the session may open', () => {
         renderSidebar(['access_control_panel', 'view_all_logs', 'view_warehouse'], '/warehouse');
 
-        expect(screen.getByRole('button', { name: 'Панель керування' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'HR-календар' })).toBeInTheDocument();
+        // «Р-27», pass 3: the control panel and the HR page are one «Панель».
+        expect(screen.getByRole('button', { name: 'Панель' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'HR-календар' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Кабінет працівника' })).toBeInTheDocument();
         // No right — no door; the server would refuse the screen anyway.
         expect(screen.queryByRole('button', { name: 'Панель бригадира' })).not.toBeInTheDocument();
@@ -95,7 +96,7 @@ describe('Sidebar', () => {
     // The order partner from Dnipro («У-1») is not on the plant's books, so
     // there is no worker's day behind «Кабінет працівника» for him.
     it('offers an outside partner no cabinet', () => {
-        renderSidebar(['access_control_panel', 'manage_orders'], '/control-panel', true);
+        renderSidebar(['access_control_panel', 'manage_orders'], '/panel', true);
 
         expect(
             screen.queryByRole('button', { name: 'Кабінет працівника' }),
@@ -103,9 +104,10 @@ describe('Sidebar', () => {
     });
 
     it('does not offer the screen the person is already standing on', () => {
-        renderSidebar(['access_control_panel', 'view_warehouse'], '/control-panel');
+        // Anywhere inside «Панель» is standing on it.
+        renderSidebar(['access_control_panel', 'view_warehouse'], '/panel/warehouse/warehouse');
 
-        expect(screen.queryByRole('button', { name: 'Панель керування' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Панель' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Склад' })).toBeInTheDocument();
     });
 

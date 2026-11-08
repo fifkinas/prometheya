@@ -143,8 +143,7 @@ function renderWithAuth(
                 <MemoryRouter initialEntries={[entry]}>
                     <Routes>
                         <Route path="/" element={<MobileAuth />} />
-                        <Route path="/control-panel" element={<div>control-panel-page</div>} />
-                        <Route path="/hr-dashboard" element={<div>hr-dashboard-page</div>} />
+                        <Route path="/panel" element={<div>panel-page</div>} />
                     </Routes>
                 </MemoryRouter>
             </ToastProvider>
@@ -172,25 +171,25 @@ describe('MobileAuth landing', () => {
         withSession(null);
     });
 
-    it('sends to the control panel whoever the server lands there', async () => {
+    it('sends to «Панель» whoever the server lands on the control panel', async () => {
         withSession(['access_control_panel', 'view_all_logs'], { landing: 'control_panel' });
         renderWithRole('super_admin');
-        expect(await screen.findByText('control-panel-page')).toBeInTheDocument();
+        expect(await screen.findByText('panel-page')).toBeInTheDocument();
     });
 
     // The regression this describe exists for.
-    it('sends «Програміст» to the control panel too, though no list names it', async () => {
+    it('sends «Програміст» to «Панель» too, though no list names it', async () => {
         withSession(['access_control_panel', 'view_all_logs', 'delete_action_logs'], {
             landing: 'control_panel',
         });
         renderWithRole('programmer');
-        expect(await screen.findByText('control-panel-page')).toBeInTheDocument();
+        expect(await screen.findByText('panel-page')).toBeInTheDocument();
     });
 
-    it('sends hr to the hr dashboard', async () => {
+    it('sends hr to «Панель» as well: the HR page is its «Штат»', async () => {
         withSession(['view_all_logs'], { landing: 'hr' });
         renderWithRole('hr');
-        expect(await screen.findByText('hr-dashboard-page')).toBeInTheDocument();
+        expect(await screen.findByText('panel-page')).toBeInTheDocument();
     });
 
     // The bug the older half of this file exists for: a management bundle
@@ -233,7 +232,7 @@ describe('MobileAuth landing', () => {
         renderWithRole('post_12');
 
         expect(await screen.findByText('admin-dashboard-stub')).toBeInTheDocument();
-        expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
+        expect(screen.queryByText('panel-page')).not.toBeInTheDocument();
     });
 
     it('reads a missing landing as the cabinet rather than guessing', async () => {
@@ -244,7 +243,7 @@ describe('MobileAuth landing', () => {
         renderWithRole('super_admin');
 
         expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
-        expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
+        expect(screen.queryByText('panel-page')).not.toBeInTheDocument();
     });
 
     it('leaves a session it could not read on the worker dashboard', async () => {
@@ -329,7 +328,7 @@ describe('MobileAuth as the worker cabinet', () => {
                     <MemoryRouter initialEntries={['/cabinet']}>
                         <Routes>
                             <Route path="/cabinet" element={<MobileAuth cabinet />} />
-                            <Route path="/control-panel" element={<div>control-panel-page</div>} />
+                            <Route path="/panel" element={<div>panel-page</div>} />
                         </Routes>
                     </MemoryRouter>
                 </ToastProvider>
@@ -337,7 +336,7 @@ describe('MobileAuth as the worker cabinet', () => {
         );
 
         expect(await screen.findByText('worker-dashboard-stub')).toBeInTheDocument();
-        expect(screen.queryByText('control-panel-page')).not.toBeInTheDocument();
+        expect(screen.queryByText('panel-page')).not.toBeInTheDocument();
     });
 });
 

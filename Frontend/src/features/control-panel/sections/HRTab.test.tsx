@@ -161,13 +161,26 @@ describe('the HR calendar before the first shift is handed in', () => {
 });
 
 describe('the HR calendar once somebody has been marked', () => {
-    it('brings every reason counter back the moment one person is present', () => {
+    it('counts the present and says in words that nobody is away', () => {
+        // «Р-27», pass 3: five reason cards all at «0» read as five facts;
+        // the sentence says the one fact there is.
         renderTab([marked(1, true)]);
 
         expect(screen.queryByText('Ще ніхто не здав явку')).not.toBeInTheDocument();
         expect(counter('present')).toBeInTheDocument();
+        expect(
+            screen.getByText(/немає: ні лікарняних, ні відпусток, ні прогулів/),
+        ).toBeInTheDocument();
+        expect(counter('sick')).not.toBeInTheDocument();
+        expect(counter('truancy')).not.toBeInTheDocument();
+    });
+
+    it('brings every reason counter back the moment one person is away', () => {
+        renderTab([marked(1, true), marked(2, false, 'Лікарняний')]);
+
         expect(counter('sick')).toBeInTheDocument();
         expect(counter('truancy')).toBeInTheDocument();
+        expect(screen.queryByText(/немає: ні лікарняних/)).not.toBeInTheDocument();
     });
 
     it('counts an absence as a decision too, not as silence', () => {

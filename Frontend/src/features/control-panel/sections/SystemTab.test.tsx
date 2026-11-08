@@ -27,17 +27,11 @@ vi.mock('@/features/control-panel/sections/system/RetentionPanel', () => ({
 vi.mock('@/features/control-panel/sections/system/MergeRulesPanel', () => ({
     default: () => <p>картка злиття</p>,
 }));
-vi.mock('@/features/control-panel/sections/system/HikConnectPanel', () => ({
-    default: () => <p>картка Hik-Connect</p>,
-}));
 vi.mock('@/features/control-panel/sections/system/WorkBreaksCard', () => ({
     default: () => <p>картка перерв</p>,
 }));
 vi.mock('@/features/control-panel/sections/system/BackupPanel', () => ({
     default: () => <p>картка копій</p>,
-}));
-vi.mock('@/features/control-panel/sections/system/AccessesCard', () => ({
-    default: () => <p>картка доступів</p>,
 }));
 
 vi.mock('@/api/staff.api', () => ({
@@ -49,13 +43,8 @@ vi.mock('@/api/staff.api', () => ({
 }));
 
 const DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
-const ACCESSES_LINE = 'Реєстр спільних доступів і списки офбордингу веде директор і програміст';
 
-function renderTab(
-    viewerRole = 'super_admin',
-    viewerRank: number | null = null,
-    canManageAccesses = false,
-) {
+function renderTab(viewerRole = 'super_admin', viewerRank: number | null = null) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -66,14 +55,7 @@ function renderTab(
             </ToastProvider>
         </QueryClientProvider>
     );
-    return render(
-        <SystemTab
-            viewerRole={viewerRole}
-            viewerRank={viewerRank}
-            canManageAccesses={canManageAccesses}
-        />,
-        { wrapper },
-    );
+    return render(<SystemTab viewerRole={viewerRole} viewerRank={viewerRank} />, { wrapper });
 }
 
 beforeEach(() => {
@@ -95,8 +77,8 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
         expect(screen.getByText(DOOR_LINE)).toBeInTheDocument();
         expect(screen.getByText('картка навантаження')).toBeInTheDocument();
         expect(screen.getByText('картка злиття')).toBeInTheDocument();
-        // «ХК-3»: the section's own MANAGE_SYSTEM is the card's door.
-        expect(screen.getByText('картка Hik-Connect')).toBeInTheDocument();
+        // «Р-27» pass 3: the access cards live in «Безпека» now (SecurityTab).
+        expect(screen.queryByText('Hik-Connect')).not.toBeInTheDocument();
         expect(screen.getByText('картка перерв')).toBeInTheDocument();
     });
 
@@ -109,20 +91,6 @@ describe('SystemTab («Ш-5»: the retention card behind rank 5, every card in a
 
         expect(screen.getByText('картка зберігання')).toBeInTheDocument();
         expect(screen.queryByText(DOOR_LINE)).not.toBeInTheDocument();
-    });
-
-    it('«Доступи та офбординг» is drawn for manage_accesses only («И-5b»)', () => {
-        renderTab('super_admin', 6, true);
-
-        expect(screen.getByText('картка доступів')).toBeInTheDocument();
-        expect(screen.queryByText(ACCESSES_LINE)).not.toBeInTheDocument();
-    });
-
-    it('the shift lead, whose manage_system opens the tab, gets the line and not the card', () => {
-        renderTab('shift_lead', 5, false);
-
-        expect(screen.queryByText('картка доступів')).not.toBeInTheDocument();
-        expect(screen.getByText(ACCESSES_LINE)).toBeInTheDocument();
     });
 
     it('a rank the server did not send falls back to the role', () => {
@@ -178,7 +146,6 @@ describe('the copies card («И-1»: the programmer alone)', () => {
             'картка навантаження',
             'картка копій',
             'картка зберігання',
-            'картка Hik-Connect',
             'картка злиття',
             'картка перерв',
             'Пароль планшетів',
