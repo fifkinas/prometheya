@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
+import * as fx from '../src/features/panel-overview/overviewFixtures.ts';
+
 /**
  * «Р-27», pass 3a: the one panel «Панель» — the shell at the three pieces of
  * glass the owner approved it on (S8): the director's desktop at 1440×900,
@@ -273,6 +275,24 @@ function answer(pathname: string, persona: Persona): { status: number; body: unk
                     marked_at: null,
                 },
             });
+        // «Огляд», the director's first screen: the reads its cards make, in
+        // the overview's own fixtures — an empty list here is not their shape.
+        case '/api/v1/production/hall':
+            return ok(envelope(fx.hall()));
+        case '/api/v1/production/workplaces':
+            return ok(envelope(fx.workplaces(DAY)));
+        case '/api/v1/personnel/board':
+            return ok(envelope(fx.board(DAY)));
+        case '/api/v1/hik/events/day':
+            return ok(envelope(fx.doorDay(DAY)));
+        case '/api/v1/public/production-today':
+            return ok(envelope(fx.productionToday()));
+        case '/api/v1/public/quality/today':
+            return ok(envelope(fx.qualityToday()));
+        case '/api/v1/orders':
+            return ok(envelope(fx.orders()));
+        case '/api/v1/director/action-logs':
+            return ok(envelope(fx.actionLogs(DAY)));
         default:
             return ok(envelope([]));
     }

@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 import { todayKyivISO } from '@/lib/date';
+import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 
 import ChangesCard from './ChangesCard';
 import DefectCard from './DefectCard';
@@ -90,27 +91,47 @@ export default function OverviewToday({
                 aria-label="Етапи сьогодні"
                 className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-line bg-surface md:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.9fr)]"
             >
-                <OutputCards
-                    floor={floor}
-                    seatedByKind={canViewProduction ? (hall.live?.seatedByKind ?? null) : null}
-                />
-                <DefectCard scrap={scrap} />
-                {canViewProduction && <HallCard hall={hall} onOpen={onOpenHall} when={when} />}
+                <CardBoundary name="Етапи сьогодні">
+                    <OutputCards
+                        floor={floor}
+                        seatedByKind={canViewProduction ? (hall.live?.seatedByKind ?? null) : null}
+                    />
+                </CardBoundary>
+                <CardBoundary name="Брак сьогодні">
+                    <DefectCard scrap={scrap} />
+                </CardBoundary>
+                {canViewProduction && (
+                    <CardBoundary name="Зал">
+                        <HallCard hall={hall} onOpen={onOpenHall} when={when} />
+                    </CardBoundary>
+                )}
             </section>
 
             <div className={row}>
-                <ForemenCard rows={foremen} />
-                <PeopleTodayCard people={people} seated={seated} onTimesheet={onOpenTimesheet} />
+                <CardBoundary name="Зміни бригадирів">
+                    <ForemenCard rows={foremen} />
+                </CardBoundary>
+                <CardBoundary name="Люди сьогодні">
+                    <PeopleTodayCard
+                        people={people}
+                        seated={seated}
+                        onTimesheet={onOpenTimesheet}
+                    />
+                </CardBoundary>
             </div>
 
             <div className={row}>
                 {canManageOrders && (
-                    <OrdersCard orders={orders} today={today} onOpenAll={onOpenOrders} />
+                    <CardBoundary name="Замовлення в роботі">
+                        <OrdersCard orders={orders} today={today} onOpenAll={onOpenOrders} />
+                    </CardBoundary>
                 )}
                 <div
                     className={`flex min-h-0 min-w-0 flex-col ${canManageOrders ? '' : 'lg:col-span-2'}`}
                 >
-                    <ChangesCard changes={changes} onOpenAll={onOpenChanges} />
+                    <CardBoundary name="Нововведення">
+                        <ChangesCard changes={changes} onOpenAll={onOpenChanges} />
+                    </CardBoundary>
                 </div>
             </div>
         </div>

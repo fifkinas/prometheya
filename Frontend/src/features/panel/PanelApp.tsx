@@ -27,6 +27,7 @@ import MyProfileModal from '@/features/profile/MyProfileModal';
 import { usePersistentState } from '@/hooks/usePersistentState';
 import { noteServerBuild } from '@/lib/appUpdate';
 import { todayLocalISO } from '@/lib/date';
+import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 import { bundleLabel, rankOf } from '@/lib/roles';
 
 import PanelHeader from './PanelHeader';
@@ -381,12 +382,16 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                                 className: 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col',
                             })}
                         >
-                            <PanelItemBody id={item.id} ctx={ctx} />
+                            <CardBoundary key={item.id} name={item.label}>
+                                <PanelItemBody id={item.id} ctx={ctx} />
+                            </CardBoundary>
                         </TabPanel>
                     </>
                 ) : (
                     <TabPanel nested id={item.id} active={item.id}>
-                        <PanelItemBody id={item.id} ctx={ctx} />
+                        <CardBoundary key={item.id} name={item.label}>
+                            <PanelItemBody id={item.id} ctx={ctx} />
+                        </CardBoundary>
                     </TabPanel>
                 )}
             </>

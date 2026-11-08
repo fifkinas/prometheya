@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ForemenCard from './ForemenCard';
 import * as fx from './overviewFixtures';
@@ -17,6 +17,26 @@ describe('ForemenCard', () => {
         expect(screen.getByText('Закрита')).toBeInTheDocument();
         expect(screen.getByText('Вивантажена')).toBeInTheDocument();
         expect(screen.getByText('збережено 12:31')).toBeInTheDocument();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('lets the second lines give way when the rows do not fit the card', () => {
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(164);
+        vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(144);
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
+        render(<ForemenCard rows={rows} />);
+        expect(screen.getByRole('list')).toHaveAttribute('data-tight');
+    });
+
+    it('keeps the second lines when the rows fit', () => {
+        vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(140);
+        vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(144);
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
+        render(<ForemenCard rows={rows} />);
+        expect(screen.getByRole('list')).not.toHaveAttribute('data-tight');
     });
 
     it('says nobody has opened a statement on an empty board', () => {
