@@ -7,6 +7,7 @@ import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
 import type { BatteryCard, ScanResult, StationView } from '../src/api/production.api.ts';
 import { FLASH_TIMING } from '../src/features/stations/scanFlashCue.ts';
 import { makeScanResult, makeStationView } from '../src/features/stations/stationFixtures.ts';
+import { serialForPeople } from '../src/lib/serial.ts';
 
 /**
  * «СК-17»: the station and the tablet are one screen — at every size a table
@@ -59,6 +60,19 @@ interface Answer {
 
 const ok = (data: unknown): Answer => ({ status: 200, body: envelope(data) });
 const refused = (status: number, detail: string): Answer => ({ status, body: { detail } });
+
+/**
+ * What every live scan and verdict carries besides its own fields since the
+ * offline outbox («СК-20», `scanOutbox.send`): the beep's id and clock, the
+ * send time, and the id the page's beat declared. Their values are minted in
+ * the page, so only their presence is checked.
+ */
+const BEEP_FIELDS = {
+    client_id: expect.any(String),
+    scanned_at: expect.any(String),
+    sent_at: expect.any(String),
+    device_id: expect.any(String),
+};
 
 // Two articles in the shape the catalogue writes them, each with the colour
 // of its group as «Ж-8» seeds it: «EVE» graphite, «Samsung» green. Test data,
@@ -656,7 +670,12 @@ for (const viewport of VIEWPORTS) {
                 await expect(page.getByTestId('scan-tile')).toContainText('ВТК: готово');
                 await flashGone(page);
                 expect(sent).toEqual([
-                    { serial: '0000000017', verdict: 'ok', workplace_code: VTK_CODE },
+                    {
+                        serial: '0000000017',
+                        verdict: 'ok',
+                        workplace_code: VTK_CODE,
+                        ...BEEP_FIELDS,
+                    },
                 ]);
                 await proveOneScreen(page, name('vtk-ok'), 'station-root', unanswered);
             });
@@ -702,6 +721,7 @@ for (const viewport of VIEWPORTS) {
                     defect_reason: 'Погана пайка',
                     defect_stage: 'ВТК',
                     workplace_code: VTK_CODE,
+                    ...BEEP_FIELDS,
                 });
                 await proveOneScreen(page, name('vtk-defect'), 'station-root', unanswered);
             });
@@ -1126,9 +1146,12 @@ for (const viewport of EYE_VIEWPORTS) {
                     );
                     await hold(1500);
 
+                    // The tile names the pack by its label number, «№ 17» («З-12»).
                     for (const serial of ['0000000017', '0000000018']) {
                         await wedgeScan(page, serial);
-                        await expect(page.getByTestId('scan-tile')).toContainText(serial);
+                        await expect(page.getByTestId('scan-tile')).toContainText(
+                            serialForPeople(serial),
+                        );
                         await hold(1800);
                     }
 

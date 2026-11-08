@@ -39,10 +39,15 @@ test('an instruction published for a post reaches a worker of that post, and raw
             .getByRole('switch', { name: 'Опубліковано' }),
     ).toBeChecked();
 
-    // A welder opens the cabinet's «Інструкції» tab: it lands on his own post.
+    // A welder opens the cabinet's instructions: since «Р-27» pass 2 a line at
+    // the foot of the «Стіл» card on «Сьогодні», no longer a tab. They land on
+    // his own post.
     const reader = await phone(browser, seed.people.reader.cookie);
     await reader.goto('/');
-    await reader.getByRole('tab', { name: 'Інструкції' }).click();
+    await reader
+        .getByRole('region', { name: 'Стіл' })
+        .getByRole('button', { name: 'Інструкції' })
+        .click();
     await expect(reader.getByLabel('Посада')).toHaveValue('welder');
     await reader.getByRole('button', { name: title }).click();
 

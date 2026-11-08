@@ -1,11 +1,16 @@
 import { expect, test } from '@playwright/test';
 
 import { WEDGE_REPEAT_MS } from '../src/features/stations/useWedgeScanner.ts';
+import { serialForPeople } from '../src/lib/serial.ts';
 import { mintUnits, readSeed, unlockStation, wedgeScan } from './fixtures.ts';
 
-const LOGIN_TILE = { name: 'Вхід з телефону' } as const;
+// The free table's work area: the table's one code («СК-23», `LoginQrTile`).
+const LOGIN_TILE = { name: 'Код стола' } as const;
+// The station's own line for a scan nobody is credited with («КЯ-13»,
+// `LastScanFeedback.UNATTRIBUTED_LINE`), retyped: importing it would load the
+// station's modules into Node.
 const UNATTRIBUTED =
-    'Стіл не закріплений — виробіток нікому не зараховано. Відскануйте QR зі столу своїм телефоном.';
+    'Записано, але нікому не зараховано — за столом нікого. Увійдіть бейджем або QR';
 const ASSEMBLED_AGAIN = new RegExp(
     'Цей пакет зібрали \\d{2}\\.\\d{2} о \\d{2}:\\d{2}, стіл не був закріплений\\. ' +
         'Якщо це інший акумулятор — скануйте його власну етикетку\\.',
@@ -45,7 +50,8 @@ test('the assembly table turns a printed blank into a pack, and refuses the same
     // the number a pack. Nobody is bound to this table, so the event is
     // written all the same and the station says whose output it is not.
     await wedgeScan(page, packed);
-    await expect(feedback).toContainText(packed);
+    // The station names a pack by its label number, «№ 17» («З-12»).
+    await expect(feedback).toContainText(serialForPeople(packed));
     await expect(feedback).toContainText('Зібрано');
     await expect(feedback).toContainText(UNATTRIBUTED);
     await expect(page.getByRole('region', LOGIN_TILE)).toBeHidden();
@@ -62,6 +68,6 @@ test('the assembly table turns a printed blank into a pack, and refuses the same
     await expect(assembledToday).toHaveText(showsAssembled(before + 1));
 
     await wedgeScan(page, second);
-    await expect(feedback).toContainText(second);
+    await expect(feedback).toContainText(serialForPeople(second));
     await expect(assembledToday).toHaveText(showsAssembled(before + 2));
 });

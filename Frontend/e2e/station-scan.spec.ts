@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { WEDGE_REPEAT_MS } from '../src/features/stations/useWedgeScanner.ts';
+import { serialForPeople } from '../src/lib/serial.ts';
 import {
     assembleUnits,
     literal,
@@ -10,8 +11,6 @@ import {
     unlockStation,
     wedgeScan,
 } from './fixtures.ts';
-
-const NO_SCAN_YET = "Відскануйте етикетку виробу. Номер з'явиться тут.";
 
 test('a wedge scan at welding is credited to the bound worker, a repeat is refused, soldering refuses an unwelded unit', async ({
     page,
@@ -38,24 +37,30 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
         welderPhone.getByText('Сканування на цьому столі зараховуються вам.'),
     ).toBeVisible();
 
-    // The station hears the binding on its socket (or its 30 s poll) and names him.
-    await expect(header.getByText(welder.full_name, { exact: true })).toBeVisible({
-        timeout: 40_000,
-    });
+    // The station hears the binding on its socket (or its 30 s poll) and names
+    // him in the person column («Р-27» pass 1; the header names the table).
+    await expect(
+        page.getByRole('region', { name: 'Людина за столом' }).getByText(welder.full_name, {
+            exact: true,
+        }),
+    ).toBeVisible({ timeout: 40_000 });
 
     const [credited, unwelded, blank] = await mintUnits(page, seed, 3);
     if (!credited || !unwelded || !blank) {
         throw new Error('the assembly route minted fewer than three units');
     }
 
+    // No «nothing scanned yet» check here: the tile opens on the table's own
+    // last scan, and `station-outage.spec.ts` scanned on this table just
+    // before. Every assertion below names the serial it scanned.
     const feedback = page.getByRole('status').filter({ hasText: 'Останнє сканування' });
-    await expect(feedback).toContainText(NO_SCAN_YET);
 
     // Since «П-1» a printed label is a blank. The welding bench refuses it and
     // names the bench that turns it into a pack, so nothing is ever welded
     // onto a number nobody scanned onto a filled holder.
     await wedgeScan(page, blank);
-    await expect(feedback).toContainText(blank);
+    // The station names a pack by its label number, «№ 17» («З-12»).
+    await expect(feedback).toContainText(serialForPeople(blank));
     await expect(feedback).toContainText(
         'Цей номер ще не зібрано: етикетку надруковано, але на столі збирання її не сканували. ' +
             'Відскануйте пакет на столі збирання — і поверніться сюди. ' +
@@ -66,7 +71,7 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     await assembleUnits(page, seed, [credited, unwelded]);
 
     await wedgeScan(page, credited);
-    await expect(feedback).toContainText(credited);
+    await expect(feedback).toContainText(serialForPeople(credited));
     await expect(feedback).toContainText(`Зараховано: ${welder.full_name}.`);
 
     // The same label again. The scanner hook drops a repeat inside
@@ -86,11 +91,11 @@ test('a wedge scan at welding is credited to the bound worker, a repeat is refus
     // assembled and never welded is refused.
     await page.goto(`/station/${solder.code}`);
     await expect(header).toContainText(solder.label);
-    // Nobody holds the soldering table: its work area is the login code until
-    // the first scan («СК-17»).
-    await expect(page.getByRole('region', { name: 'Вхід з телефону' })).toBeVisible();
+    // Nobody holds the soldering table: its work area is the table's one code
+    // until the first scan («СК-17», «СК-23»).
+    await expect(page.getByRole('region', { name: 'Код стола' })).toBeVisible();
     await wedgeScan(page, unwelded);
-    await expect(feedback).toContainText(unwelded);
+    await expect(feedback).toContainText(serialForPeople(unwelded));
     await expect(feedback).toContainText('Цей виріб ще не зварений. Спершу зварювання.');
 
     await welderPhone.context().close();

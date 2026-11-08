@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from '@playwright/test';
 
+import { serialForPeople } from '../src/lib/serial.ts';
 import { desk, phone, readSeed } from './fixtures.ts';
 import { BACKEND_URL } from './stack.ts';
 
@@ -233,8 +234,10 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         await expect(worker.getByText(`Надіслано на друк: ${printer.printer_label}`)).toBeVisible();
         await expect(worker.getByRole('button', { name: 'Надрукувати решту' })).toHaveCount(0);
 
-        const reprints = worker.getByRole('button', { name: /^Передрукувати \d{10}$/ });
-        const serialsOf = async (): Promise<string[]> =>
+        // The phone lists a run by its label numbers, «№ 17» («З-12»); the
+        // agent is handed the ten digits.
+        const reprints = worker.getByRole('button', { name: /^Передрукувати №\s\d+$/ });
+        const numbersOf = async (): Promise<string[]> =>
             reprints.evaluateAll((buttons) =>
                 buttons.map((button) =>
                     (button.getAttribute('aria-label') ?? '').replace('Передрукувати ', ''),
@@ -243,7 +246,7 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         await expect(reprints).toHaveCount(2);
         // The two halves meet here: the numbers on the phone are the numbers the
         // agent was handed, in the same order, and nothing else was printed.
-        expect(agent.handled).toEqual(await serialsOf());
+        expect(await numbersOf()).toEqual(agent.handled.map(serialForPeople));
         const printedFirstRun = agent.handled.length;
 
         // The roll runs out on the second label of the next run. What came out
@@ -254,9 +257,13 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         const owed = worker.getByRole('button', { name: 'Надрукувати решту' });
         await expect(owed).toBeVisible();
         await expect(reprints).toHaveCount(2);
-        const second = await serialsOf();
+        // The run's two serials, in the order the agent was handed them, are
+        // the two the phone lists.
+        const second = agent.handled.slice(printedFirstRun, printedFirstRun + 2);
+        expect(await numbersOf()).toEqual(second.map(serialForPeople));
         // The label named is the last one that DID come out, which is where the
-        // person finds the place in the stack the run stopped at.
+        // person finds the place in the stack the run stopped at. The server's
+        // sentence names it by its ten digits.
         const lastOut = second[0] ?? '';
         await expect(
             worker.getByText(

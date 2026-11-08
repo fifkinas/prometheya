@@ -235,10 +235,16 @@ async def seed(kiosk_password: str, admin_password: str) -> dict:
         # version tag. With no password set before, no current one is asked.
         await change_kiosk_password(db, "", kiosk_password, people["admin"])
 
+        # Every session is born proved at the plant («СК-24»), as a phone that
+        # signed in by a table's code would be: a browser here cannot scan a
+        # screen, and the routes that act on the floor (`require_floor_proof`:
+        # the bind, the phone's print) refuse a device with no `proved_at`.
+        # The station day starts at 06:00 Kyiv, so a stamp of now holds for
+        # the whole run.
         cookies: dict[str, str] = {}
         for key, person in people.items():
             lifetime = timedelta(minutes=session_expire_minutes(person.system_role))
-            session_id = await open_session(db, person, None, lifetime)
+            session_id = await open_session(db, person, None, lifetime, proved=True)
             cookies[key] = create_session_token(person, lifetime, session_id=session_id)
         await db.commit()
 
