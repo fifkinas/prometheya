@@ -84,6 +84,11 @@ interface MainTabProps {
      * that mounts this decides where they lead.
      */
     goToChanges?: (() => void) | undefined;
+    /**
+     * Opens the one person card (S8c) — a seat on «Хто де сидить» calls it.
+     * Without it a seat opens this tab's own dossier, as before «Р-27».
+     */
+    openPerson?: ((workerId: number) => void) | undefined;
     goToOrders?: (() => void) | undefined;
     /** «Схема залу» on «Виробництво»: «Розподіл» in «Схема»; absent below rank 5. */
     openScheme?: (() => void) | undefined;
@@ -157,6 +162,7 @@ export default function MainTab({
     goToJournal,
     goToChanges,
     goToOrders,
+    openPerson,
     openScheme,
     viewerRole,
     viewerRank = null,
@@ -310,8 +316,9 @@ export default function MainTab({
                     canViewProduction={canViewProduction}
                     rank={rank}
                     canViewActionLogs={canViewActionLogs}
-                    // The dossier this tab already opens off a roster card.
-                    onPersonClick={setSelectedWorkerId}
+                    // The one person card when the panel hands it over, else
+                    // the dossier this tab already opens off a roster card.
+                    onPersonClick={openPerson ?? setSelectedWorkerId}
                     onOpenJournal={goToJournal}
                 />
             </TabPanel>

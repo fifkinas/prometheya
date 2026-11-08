@@ -24,6 +24,7 @@ import ChangesTab from '@/features/control-panel/sections/ChangesTab';
 import DoorTab from '@/features/control-panel/sections/door/DoorTab';
 import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 import HRDashboardBody from '@/TabletApp/components/HRDashboardDirect';
+import { useOpenProfile } from '@/features/people/ProfileDrawerProvider';
 
 import type { PanelItemId } from './sections';
 import type { PanelSession } from './usePanelSession';
@@ -101,6 +102,7 @@ function NeedsDashboard({
  * the HR page drew for it, unchanged, with the props it was given there.
  */
 export default function PanelItemBody({ id, ctx }: { id: PanelItemId; ctx: PanelItemContext }) {
+    const openProfile = useOpenProfile();
     const { permissions } = ctx;
     const can = (right: string) => permissions.includes(right);
 
@@ -125,6 +127,9 @@ export default function PanelItemBody({ id, ctx }: { id: PanelItemId; ctx: Panel
                             canEraseLabels={can('erase_labels')}
                             canArchive={can('archive_workers')}
                             goToJournal={() => ctx.goTo('audit')}
+                            goToChanges={() => ctx.goTo('changes')}
+                            goToOrders={() => ctx.goTo('orders')}
+                            openPerson={openProfile}
                             openScheme={ctx.openScheme}
                             viewerRole={ctx.role || ''}
                             viewerRank={ctx.rank}
