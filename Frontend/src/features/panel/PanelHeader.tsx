@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
@@ -29,8 +29,6 @@ function useMinuteClock(): Date {
 interface PanelHeaderProps {
     fullName: string;
     roleLabel: string;
-    /** Search and the connection state, for a viewer whose sections read the floor. */
-    actions?: ReactNode;
     /** The other screens this session may open, for the viewer's own menu. */
     links: readonly PanelLink[];
     onOpenProfile: () => void;
@@ -51,7 +49,6 @@ const MENU_ROW =
 export default function PanelHeader({
     fullName,
     roleLabel,
-    actions,
     links,
     onOpenProfile,
     onLogout,
@@ -91,12 +88,11 @@ export default function PanelHeader({
                 <b className="font-bold text-ink">Прометея</b>
                 <span className="hidden lg:inline"> · цех батарей</span>
             </span>
-            <span className="tnum min-w-0 truncate text-sm text-ink-subtle">
+            <span className="tnum shrink-0 whitespace-nowrap text-sm text-ink-subtle">
                 <span className="hidden lg:inline">{date} · </span>
                 <time>{time}</time>
             </span>
             <span className="flex-1" />
-            {actions}
             <div ref={menuRef} className="relative min-w-0">
                 <button
                     type="button"

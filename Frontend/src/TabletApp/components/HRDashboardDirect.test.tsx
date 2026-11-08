@@ -210,7 +210,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
         expect(screen.getByText('Пайщик Павло')).toBeInTheDocument();
@@ -221,7 +221,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.getByText('Питання про стажування: 3')).toBeInTheDocument();
         expect(screen.getByText('Стажування триває: 3')).toBeInTheDocument();
@@ -232,7 +232,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.queryByText(/Питання про стажування/)).not.toBeInTheDocument();
         expect(screen.queryByText(/Стажування триває/)).not.toBeInTheDocument();
@@ -249,7 +249,7 @@ describe('HRDashboardBody', () => {
         });
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         // Two people are stored as `solderer`, which the stub above renames.
         expect(await screen.findAllByText('Мотальник')).toHaveLength(2);
@@ -271,7 +271,7 @@ describe('HRDashboardBody', () => {
         });
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(await screen.findAllByText('Паяльник')).toHaveLength(2);
         expect(screen.queryByText('Мотальник')).not.toBeInTheDocument();
@@ -285,7 +285,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.queryByText(/250/)).not.toBeInTheDocument();
         expect(screen.queryByText(/120/)).not.toBeInTheDocument();
@@ -298,7 +298,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.getByText('Новенький Назар')).toBeInTheDocument();
         expect(screen.getByText('з 01.09')).toBeInTheDocument();
@@ -311,7 +311,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
 
         const card = within(await screen.findByRole('dialog'));
@@ -387,7 +387,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.getByText('Архів звільнених')).toBeInTheDocument();
     });
@@ -397,7 +397,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
         expect(screen.queryByText('Архів звільнених')).not.toBeInTheDocument();
@@ -408,7 +408,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         const { unmount } = renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
         expect(
             within(await screen.findByRole('dialog')).getByRole('button', { name: /Архівувати/ }),
@@ -418,7 +418,7 @@ describe('HRDashboardBody', () => {
         session.permissions = ['view_all_logs', 'register_workers'];
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
         expect(
             within(await screen.findByRole('dialog')).queryByRole('button', { name: /Архівувати/ }),
@@ -432,7 +432,7 @@ describe('HRDashboardBody', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Список' }));
 
         // Once on the screen: her card. The bar with her name is the panel's.
         expect(screen.getAllByText('Кадровик Катерина')).toHaveLength(1);

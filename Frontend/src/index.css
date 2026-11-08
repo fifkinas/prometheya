@@ -688,3 +688,12 @@ html,
     @slot;
   }
 }
+
+/* «Р-27», pass 3a: the plant's flame beside «Прометея» in the panel (the S8
+   mock-up's mark), one colour in both themes — it is a logo, not a state. */
+html {
+  --p-flame: #f96908;
+}
+@theme inline {
+  --color-flame: var(--p-flame);
+}

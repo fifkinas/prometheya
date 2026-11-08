@@ -158,8 +158,10 @@ export default function HRDashboardBody({
     // that opens on four things to do is a tab nobody trusts twice.
     const todoCount = (incomplete.data?.length ?? 0) + (finishedTrainees.data?.length ?? 0);
     const tabs: { id: HrTab; label: string; badge?: number }[] = [
-        { id: 'hr-calendar', label: 'HR-календар' },
-        { id: 'hr-staff', label: 'Штат' },
+        // «Р-27», pass 3: inside «Люди › Штат» the inner tabs need words of
+        // their own — no Latin «HR», and not the item's own name again.
+        { id: 'hr-calendar', label: 'Календар' },
+        { id: 'hr-staff', label: 'Список' },
         // «До заповнення» — HR's worklist, and the reason the count is on the
         // label: it is the one section you visit BECAUSE it has something in it.
         { id: 'hr-todo', label: 'До заповнення', ...(todoCount ? { badge: todoCount } : {}) },

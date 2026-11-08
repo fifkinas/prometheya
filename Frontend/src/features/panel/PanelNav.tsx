@@ -1,11 +1,19 @@
+import type { ReactNode } from 'react';
+import { Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import type { NavItem } from '@/components/layout/types';
+
+import PanelMark from './PanelMark';
 
 interface PanelNavProps {
     /** The open sections, as nav entries: id, label, icon, count, «нове». */
     sections: readonly (NavItem & { path: string })[];
     active: string;
+    /** Open the search (Ctrl+K). Absent — no row is drawn. */
+    onSearch?: (() => void) | undefined;
+    /** At the foot of the sidebar: how fresh the data is. Not in the rail. */
+    footer?: ReactNode;
 }
 
 /**
@@ -25,23 +33,35 @@ interface PanelNavProps {
  * Pinned to the viewport (`sticky top-0 h-dvh`), its own scroll box: a long
  * section never pushes the list off the screen.
  */
-export default function PanelNav({ sections, active }: PanelNavProps) {
+export default function PanelNav({ sections, active, onSearch, footer }: PanelNavProps) {
     return (
         <aside
             data-testid="panel-nav"
             className="hidden w-56 shrink-0 flex-col gap-3.5 border-r border-line bg-canvas px-3 pt-4 pb-3 md:sticky md:top-0 md:flex md:h-dvh md:self-start rail:w-24 rail:px-2 rail:pt-3.5"
         >
-            <div className="px-2.5 pt-0.5 pb-1 rail:px-0 rail:text-center">
+            {/* The mock-up's flame beside the name; the rail keeps the flame. */}
+            <div className="flex items-center gap-2 px-2.5 pt-0.5 pb-1 rail:justify-center rail:px-0">
+                <PanelMark className="h-7 w-auto shrink-0 rail:h-[30px]" />
                 <span className="text-lg font-bold tracking-tight text-ink rail:hidden">
                     Прометея
                 </span>
-                <span
-                    className="hidden text-xl font-bold text-accent-text rail:inline"
-                    aria-hidden="true"
-                >
-                    П
-                </span>
             </div>
+            {/* The search sat in the old panel's top bar; the bar of S8 has
+                no room for it, so it heads the list it searches. */}
+            {onSearch && (
+                <button
+                    type="button"
+                    onClick={onSearch}
+                    aria-keyshortcuts="Control+K"
+                    className="flex min-h-10 items-center gap-3 rounded-md border border-line px-3 text-[14.5px] font-[550] text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink rail:min-h-[68px] rail:flex-col rail:justify-center rail:gap-[5px] rail:border-0 rail:px-1 rail:text-[13px] rail:font-semibold"
+                >
+                    <Search aria-hidden="true" className="size-5 shrink-0 rail:size-6" />
+                    <span>Пошук</span>
+                    <kbd className="ml-auto rounded border border-line px-1.5 font-sans text-xs font-semibold text-ink-subtle rail:hidden">
+                        Ctrl+K
+                    </kbd>
+                </button>
+            )}
             <nav
                 aria-label="Розділи панелі"
                 className="flex min-h-0 flex-col gap-0.5 overflow-y-auto rail:gap-1.5"
@@ -94,6 +114,7 @@ export default function PanelNav({ sections, active }: PanelNavProps) {
                     );
                 })}
             </nav>
+            {footer && <div className="mt-auto px-2.5 rail:hidden">{footer}</div>}
         </aside>
     );
 }

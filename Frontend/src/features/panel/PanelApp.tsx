@@ -251,6 +251,13 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     const activeSection = place.kind === 'door' ? null : place.section;
     const title = activeSection?.label ?? 'Панель';
 
+    const openSearch = () => {
+        setFocusWorkerId(null);
+        setSearchOpen(true);
+    };
+
+    // The phone's strip only: from 768 px up the search heads the sidebar and
+    // the connection line sits at its foot, and the bar is S8's alone.
     const actions = dashboardData ? (
         <div className="flex items-center gap-2">
             {/* Below `sm` the word goes and the icon stays, at 44px; the hint
@@ -404,13 +411,25 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                 />
             )}
 
-            <PanelNav sections={sectionNav} active={activeSection?.id ?? ''} />
+            <PanelNav
+                sections={sectionNav}
+                active={activeSection?.id ?? ''}
+                onSearch={dashboardData ? openSearch : undefined}
+                footer={
+                    dashboardData ? (
+                        <ConnectionBadge
+                            isLive={isLive}
+                            isError={isError}
+                            updatedAt={dataUpdatedAt}
+                        />
+                    ) : undefined
+                }
+            />
 
             <div className={`flex min-w-0 flex-1 flex-col ${fill ? 'lg:min-h-0' : ''}`}>
                 <PanelHeader
                     fullName={fullName}
                     roleLabel={userLabel}
-                    actions={actions}
                     links={links}
                     onOpenProfile={() => setProfileOpen(true)}
                     onLogout={() => void logout()}
@@ -446,7 +465,14 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                     }`}
                 >
                     {body}
-                    {behindDoor && <VersionLine version={changes.data?.version} />}
+                    {/* On a phone «Зміна» ends in its own save bar and dock, both
+                        fixed: its column carries the room under them, and a line
+                        after it would sit beneath the bar. */}
+                    {behindDoor && (
+                        <div className={activeItem === 'shift' ? 'hidden md:block' : undefined}>
+                            <VersionLine version={changes.data?.version} />
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

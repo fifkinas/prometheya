@@ -346,6 +346,10 @@ export default function HRTab({
      * both being empty is exactly «ніхто ще не вирішував».
      */
     const nobodyMarkedYet = stats.listed > 0 && stats.present === 0 && stats.absent === 0;
+    // The same rule one step on («Р-27», pass 3): people are marked present
+    // and nobody is away. Five reason cards all reading «0» say it in five
+    // numbers; one sentence says it once.
+    const nobodyAway = !nobodyMarkedYet && stats.absent === 0;
 
     const uniqueSpecs = useMemo(
         () =>
@@ -442,38 +446,50 @@ export default function HRTab({
                         onClick={() => setStatusFilter('present')}
                         ariaLabel="Показати присутніх"
                     />
-                    <StatCard
-                        label="Всього відсутніх"
-                        value={stats.absent}
-                        onClick={() => setStatusFilter('absent')}
-                        ariaLabel="Показати відсутніх"
-                    />
-                    <StatCard
-                        label="Лікарняні"
-                        value={stats.sick}
-                        onClick={() => setStatusFilter('sick')}
-                        ariaLabel="Показати лікарняні"
-                    />
-                    <StatCard
-                        label="Відпустки"
-                        value={stats.vacation}
-                        tone="success"
-                        onClick={() => setStatusFilter('vacation')}
-                        ariaLabel="Показати відпустки"
-                    />
-                    <StatCard
-                        label="Свій рахунок"
-                        value={stats.personal}
-                        onClick={() => setStatusFilter('personal')}
-                        ariaLabel="Показати відгули"
-                    />
-                    <StatCard
-                        label="Прогули"
-                        value={stats.truancy}
-                        tone={stats.truancy > 0 ? 'danger' : 'default'}
-                        onClick={() => setStatusFilter('truancy')}
-                        ariaLabel="Показати прогули"
-                    />
+                    {nobodyAway ? (
+                        <p
+                            role="status"
+                            className="col-span-full flex items-center rounded-lg border border-line bg-surface-raised px-4 py-3 text-sm text-ink-muted md:col-span-1"
+                        >
+                            Відсутніх за {formatStartDate(attDate)} немає: ні лікарняних, ні
+                            відпусток, ні прогулів.
+                        </p>
+                    ) : (
+                        <>
+                            <StatCard
+                                label="Всього відсутніх"
+                                value={stats.absent}
+                                onClick={() => setStatusFilter('absent')}
+                                ariaLabel="Показати відсутніх"
+                            />
+                            <StatCard
+                                label="Лікарняні"
+                                value={stats.sick}
+                                onClick={() => setStatusFilter('sick')}
+                                ariaLabel="Показати лікарняні"
+                            />
+                            <StatCard
+                                label="Відпустки"
+                                value={stats.vacation}
+                                tone="success"
+                                onClick={() => setStatusFilter('vacation')}
+                                ariaLabel="Показати відпустки"
+                            />
+                            <StatCard
+                                label="Свій рахунок"
+                                value={stats.personal}
+                                onClick={() => setStatusFilter('personal')}
+                                ariaLabel="Показати відгули"
+                            />
+                            <StatCard
+                                label="Прогули"
+                                value={stats.truancy}
+                                tone={stats.truancy > 0 ? 'danger' : 'default'}
+                                onClick={() => setStatusFilter('truancy')}
+                                ariaLabel="Показати прогули"
+                            />
+                        </>
+                    )}
                 </div>
             )}
 
