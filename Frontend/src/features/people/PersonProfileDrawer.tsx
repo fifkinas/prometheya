@@ -88,20 +88,24 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
                 {profile.data?.page && (
                     <Link
                         to={`/panel/people/${workerId}`}
-                        className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10"
+                        className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10"
                     >
                         <ExternalLink size={16} aria-hidden="true" />
                         Відкрити сторінку
                     </Link>
                 )}
                 {extra}
-                <Button
-                    variant="secondary"
-                    className={profile.data?.page || extra ? '' : 'flex-1'}
-                    onClick={onClose}
-                >
-                    Закрити
-                </Button>
+                {/* «Закрити» is in the top bar too; with an act lent beside the
+                    page link three buttons would not fit 480 px on one line. */}
+                {!extra && (
+                    <Button
+                        variant="secondary"
+                        className={profile.data?.page ? '' : 'flex-1'}
+                        onClick={onClose}
+                    >
+                        Закрити
+                    </Button>
+                )}
             </div>
         </Modal>
     );

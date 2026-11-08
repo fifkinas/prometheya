@@ -193,7 +193,7 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                     {today.norm !== null && today.norm > 0 && (
                         <div
                             aria-hidden="true"
-                            className="h-2.5 overflow-hidden rounded-sm bg-surface-raised"
+                            className="h-2.5 overflow-hidden rounded-sm bg-line"
                         >
                             <i
                                 className="block h-full origin-left rounded-sm bg-accent"
@@ -271,9 +271,9 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                             {data.journal.map((line, index) => (
                                 <li
                                     key={`${line.at ?? ''}-${index}`}
-                                    className="grid grid-cols-[86px_minmax(0,1fr)] gap-2.5 py-1 text-[13.5px] leading-snug"
+                                    className="grid grid-cols-[108px_minmax(0,1fr)] gap-2.5 py-1 text-[13.5px] leading-snug"
                                 >
-                                    <span className="text-ink-subtle tabular-nums">
+                                    <span className="whitespace-nowrap text-ink-subtle tabular-nums">
                                         {journalStamp(line.at)}
                                     </span>
                                     <span className="font-medium break-words text-ink">

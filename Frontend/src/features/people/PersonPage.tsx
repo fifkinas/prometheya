@@ -78,7 +78,7 @@ export default function PersonPage() {
     const can = (right: string) => permissions.includes(right);
 
     return (
-        <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col gap-4 bg-canvas px-4 py-5 sm:px-6">
+        <div className="flex min-h-screen w-full flex-col gap-4 bg-canvas px-4 py-5 sm:px-6">
             <Link
                 to="/control-panel"
                 className="inline-flex min-h-11 items-center gap-2 self-start rounded-md px-1 text-sm font-semibold text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-0"
@@ -95,7 +95,10 @@ export default function PersonPage() {
                     </p>
                 </Card>
             ) : (
-                <>
+                // Two columns from 1024 px: the card at the width its lines
+                // read at, the dossier — a form with tabs — taking the rest.
+                // One column below, the card first.
+                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
                     <Card padding="lg">
                         <CardBlock workerId={workerId} />
                     </Card>
@@ -134,7 +137,7 @@ export default function PersonPage() {
                             </p>
                         )}
                     </Card>
-                </>
+                </div>
             )}
         </div>
     );
