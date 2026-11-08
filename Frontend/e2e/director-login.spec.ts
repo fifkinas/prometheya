@@ -18,22 +18,28 @@ test('the director signs in with the password and the Telegram step, and the pan
 
     await loginAsDirector(page, seed);
 
+    // The old address still answers: it lands on «Огляд» of the one panel.
     await page.goto('/control-panel');
     // The panel's first section, not the promotion screen: the seed left
     // nothing pending.
     await expect(page.getByRole('heading', { level: 1, name: 'Огляд' })).toBeVisible();
     await expect(page.getByText(/Вас підвищено/)).toBeHidden();
 
-    // The sidebar's buttons; a section with something unread is named
-    // «{section}: нове», so the names are matched from the start.
+    // «Р-27» pass 3a: the sidebar lists the eight sections of «Панель» as
+    // links, and «Пристрої» is a tab inside «Система». A section or a tab with
+    // something unread carries «нове» in its name, so the names are matched
+    // from the start.
     const sections = page.getByRole('navigation', { name: 'Розділи панелі' });
-    await sections.getByRole('button', { name: /^Пристрої/ }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Пристрої' })).toBeVisible();
+    await sections.getByRole('link', { name: /^Система/ }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Система' })).toBeVisible();
+    const tabs = page.getByRole('tablist', { name: 'Розділ «Система»' });
+    await tabs.getByRole('tab', { name: /^Пристрої/ }).click();
+    await expect(tabs.getByRole('tab', { name: /^Пристрої/, selected: true })).toBeVisible();
     // The server's card is drawn from the devices answer, so it proves the
     // route let the director through, not only that the tab was clicked.
     await expect(page.getByRole('heading', { name: 'Сервер', exact: true })).toBeVisible();
 
-    await sections.getByRole('button', { name: /^Система/ }).click();
-    await expect(page.getByRole('heading', { level: 1, name: 'Система' })).toBeVisible();
+    await tabs.getByRole('tab', { name: /^Система/ }).click();
+    await expect(tabs.getByRole('tab', { name: /^Система/, selected: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Навантаження сервера' })).toBeVisible();
 });

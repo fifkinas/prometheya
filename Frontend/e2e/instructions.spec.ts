@@ -11,12 +11,18 @@ test('an instruction published for a post reaches a worker of that post, and raw
     const blockHtml = '<script>window.__e2eInjected = true</script>';
     const body = ['Перевірте стрічку перед зварюванням.', '', inlineHtml, '', blockHtml].join('\n');
 
-    // The director writes it in the control panel and publishes it for «Зварник».
+    // The director writes it in the panel and publishes it for «Зварник».
+    // «Р-27» pass 3a: «Інструкції» is a tab of the section «Виробництво»; a
+    // section or a tab with something unread carries «нове» in its name.
     const admin = await desk(browser, seed.people.admin.cookie);
     await admin.goto('/control-panel');
     await admin
         .getByRole('navigation', { name: 'Розділи панелі' })
-        .getByRole('button', { name: 'Інструкції', exact: true })
+        .getByRole('link', { name: /^Виробництво/ })
+        .click();
+    await admin
+        .getByRole('tablist', { name: 'Розділ «Виробництво»' })
+        .getByRole('tab', { name: /^Інструкції/ })
         .click();
     await admin.getByRole('button', { name: 'Нова інструкція' }).click();
 
