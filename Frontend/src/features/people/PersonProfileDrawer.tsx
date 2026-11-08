@@ -84,28 +84,34 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
             >
                 {body}
             </div>
-            <div className="flex shrink-0 flex-wrap gap-2 border-t border-line px-[22px] pt-3 pb-[calc(14px+env(safe-area-inset-bottom))]">
-                {profile.data?.page && (
-                    <Link
-                        to={`/panel/people/${workerId}`}
-                        className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10"
-                    >
-                        <ExternalLink size={16} aria-hidden="true" />
-                        Відкрити сторінку
-                    </Link>
-                )}
+            {/* S8c's pair, «Відкрити сторінку» · «Закрити», on the right; an
+                act the screen underneath lends («Архівувати» from «Явка») sits
+                apart at the left end, quiet until it is meant. */}
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-[22px] pt-3 pb-[calc(14px+env(safe-area-inset-bottom))]">
                 {extra}
-                {/* «Закрити» is in the top bar too; with an act lent beside the
-                    page link three buttons would not fit 480 px on one line. */}
-                {!extra && (
+                <div
+                    data-footer-pair
+                    className={`flex gap-2 ${extra ? 'ml-auto' : 'flex-1 justify-end'}`}
+                >
+                    {profile.data?.page && (
+                        <Link
+                            to={`/panel/people/${workerId}`}
+                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10 ${
+                                extra ? '' : 'flex-1'
+                            }`}
+                        >
+                            <ExternalLink size={16} aria-hidden="true" />
+                            Відкрити сторінку
+                        </Link>
+                    )}
                     <Button
                         variant="secondary"
-                        className={profile.data?.page ? '' : 'flex-1'}
+                        className={profile.data?.page || extra ? '' : 'flex-1'}
                         onClick={onClose}
                     >
                         Закрити
                     </Button>
-                )}
+                </div>
             </div>
         </Modal>
     );

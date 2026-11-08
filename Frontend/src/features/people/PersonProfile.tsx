@@ -37,6 +37,12 @@ function journalStamp(iso: string | null): string {
     return `${date}.${month} ${time}`;
 }
 
+/** «Листопад, 6 змін» — the month's name to start a line, then its shifts. */
+function monthLine(month: string, shifts: number): string {
+    const [name = month] = monthLabel(`${month}-01`).split(' ');
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)}, ${shiftsWord(shifts)}`;
+}
+
 /** «Зварка 1_0 з 07:52» — the table the person holds and since when. */
 function tableLine(table: PersonProfileData['person']['table']): string | null {
     return table ? `${table.label} з ${kyivClock(table.since)}` : null;
@@ -255,7 +261,7 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                     ))}
                     {data.month && (
                         <Pair
-                            name={`${monthLabel(`${data.month.month}-01`)}, ${shiftsWord(data.month.shifts)}`}
+                            name={monthLine(data.month.month, data.month.shifts)}
                             value={money(data.month.total)}
                         />
                     )}

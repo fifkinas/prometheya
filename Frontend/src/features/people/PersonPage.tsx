@@ -53,9 +53,19 @@ function CardBlock({ workerId }: { workerId: number }) {
  * carries (`useDirectorData`, its 120 s safety net untouched). A viewer whose
  * rights do not bring that row gets the card and one sentence instead.
  */
-export default function PersonPage() {
+interface PersonPageProps {
+    /** The person, when the panel hands it over instead of the address. */
+    workerId?: number | undefined;
+    /**
+     * Drawn inside the one panel (3a's `PanelApp`, `renderPerson`): the panel
+     * draws the frame — height, ground, padding — and the way back is «Люди».
+     */
+    inPanel?: boolean | undefined;
+}
+
+export default function PersonPage({ workerId: given, inPanel = false }: PersonPageProps = {}) {
     const { id } = useParams();
-    const workerId = id && /^\d+$/.test(id) ? Number(id) : null;
+    const workerId = given ?? (id && /^\d+$/.test(id) ? Number(id) : null);
     const {
         isLoading: isAuthChecking,
         isReady,
@@ -78,13 +88,19 @@ export default function PersonPage() {
     const can = (right: string) => permissions.includes(right);
 
     return (
-        <div className="flex min-h-screen w-full flex-col gap-4 bg-canvas px-4 py-5 sm:px-6">
+        <div
+            className={
+                inPanel
+                    ? 'flex w-full flex-col gap-4'
+                    : 'flex min-h-screen w-full flex-col gap-4 bg-canvas px-4 py-5 sm:px-6'
+            }
+        >
             <Link
-                to="/control-panel"
+                to={inPanel ? '/panel/people/people' : '/control-panel'}
                 className="inline-flex min-h-11 items-center gap-2 self-start rounded-md px-1 text-sm font-semibold text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-0"
             >
                 <ArrowLeft size={16} aria-hidden="true" />
-                Панель керування
+                {inPanel ? 'Люди' : 'Панель керування'}
             </Link>
             <h1 className="overline m-0 text-ink-subtle">Картка людини</h1>
 

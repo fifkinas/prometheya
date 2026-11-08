@@ -183,10 +183,16 @@ function ArchiveFromCard({
     const closeCard = useCloseProfile();
     return (
         <>
-            <Button variant="secondary" onClick={() => setAsking(true)}>
+            {/* Quiet and danger-outlined: it takes a person off the crew,
+                so it never looks like the card's own next step. */}
+            <button
+                type="button"
+                onClick={() => setAsking(true)}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-danger/40 bg-transparent px-3 text-sm font-semibold whitespace-nowrap text-danger hover:border-danger focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-danger md:min-h-10"
+            >
                 <Archive size={16} aria-hidden="true" />
                 Архівувати
-            </Button>
+            </button>
             {asking && (
                 <ArchiveWorkerDialog
                     fullName={worker.full_name}

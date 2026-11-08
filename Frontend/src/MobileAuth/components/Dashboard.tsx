@@ -473,7 +473,9 @@ export function Dashboard({
 
             <TabPanel id="profile" active={screen}>
                 <div className="flex flex-col gap-4">
-                    <h1 className="sr-only">Профіль</h1>
+                    <h1 className="m-0 text-[22px] leading-tight font-bold text-ink">
+                        Мій профіль
+                    </h1>
                     {/* «Р-27» pass 3: the person card in its own mode — the
                         same card a foreman opens, read from the same route. */}
                     <SelfProfile
