@@ -98,6 +98,7 @@
   --color-batch-chip-line: var(--p-batch-chip-line);
   /* «Р-27»: the station's accent of the approved S2 — the print button and the norm bar. */
   --color-st-accent: var(--p-st-accent);
+  --color-on-batch-ok: var(--p-on-batch-ok);
   --color-on-st-accent: var(--p-on-st-accent);
 
   /* Radius scale — the only three radii components may use (+ rounded-full).
@@ -234,6 +235,7 @@
   --p-batch-chip: #1a1a20;
   --p-batch-chip-line: #2e2e36;
   --p-st-accent: #e9631c;
+  --p-on-batch-ok: #0f0e0d;
   --p-on-st-accent: #ffffff;
 }
 
@@ -325,6 +327,7 @@
   --p-batch-chip: #ffffff;
   --p-batch-chip-line: #e4e1dc;
   --p-st-accent: #d2541a;
+  --p-on-batch-ok: #ffffff;
   --p-on-st-accent: #ffffff;
 }
 

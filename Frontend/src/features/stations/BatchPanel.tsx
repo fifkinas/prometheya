@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import type { BatchLabelState, StationBatch } from '@/api/production.api';
 import { shortSerial } from '@/lib/serial';
@@ -41,6 +41,30 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
     // from previous renders» pattern, so no ref is read during render.
     const [shown, setShown] = useState(batch);
     const [previous, setPrevious] = useState<Map<string, BatchLabelState> | null>(null);
+    const grid = useRef<HTMLOListElement | null>(null);
+    // The tile of the latest answer, by its place in the print order.
+    let latest = -1;
+    batch?.labels.forEach((label, index) => {
+        if (label.state !== 'waiting') latest = index;
+    });
+    const latestLabel = batch?.labels[latest];
+    const latestKey = latestLabel ? `${latestLabel.serial}:${latestLabel.state}` : '';
+    // «Р-27»: a long run scrolls inside the capped panel, and the latest
+    // answer stays in sight there — the grid's own scroller is moved, never
+    // the page, and at once (the house rule: native scroll, nothing smooth).
+    useLayoutEffect(() => {
+        const box = grid.current;
+        if (!box || latest < 0) return;
+        const tile = box.children[latest] as HTMLElement | undefined;
+        if (!tile) return;
+        const top =
+            tile.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+        const bottom = top + tile.getBoundingClientRect().height;
+        if (top < box.scrollTop) box.scrollTop = top;
+        else if (bottom > box.scrollTop + box.clientHeight)
+            box.scrollTop = bottom - box.clientHeight;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the tile
+    }, [latestKey]);
     if (batch !== shown) {
         setShown(batch);
         setPrevious(
@@ -61,11 +85,6 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
 
     const rows = Math.ceil(batch.labels.length / 10);
     const numbered = rows <= NUMBERED_ROWS;
-    // The newest answer, while the run is still being scanned.
-    let lastAnswered = -1;
-    batch.labels.forEach((label, index) => {
-        if (label.state !== 'waiting') lastAnswered = index;
-    });
     const running = batch.waiting > 0;
 
     return (
@@ -96,6 +115,8 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
                 <span className="ml-auto text-st-small text-ink-subtle">{batch.printed_at}</span>
             </p>
             <ol
+                ref={grid}
+                data-testid="station-batch-grid"
                 aria-label="Етикетки партії в порядку сканування"
                 className={`grid min-h-0 grid-cols-10 gap-[0.7vmin] ${STATION_SCROLL}`}
             >
@@ -120,7 +141,7 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
                                     : label.state === 'refused'
                                       ? 'border-[1.5px] border-batch-bad text-on-batch-bad'
                                       : 'border-[1.5px] border-dashed border-line-strong bg-batch-slot text-ink-subtle'
-                            } ${running && index === lastAnswered ? 'outline-2 outline-offset-2 outline-ink' : ''}`}
+                            } ${running && index === latest ? 'outline-2 outline-offset-2 outline-ink' : ''}`}
                         >
                             {filled && (
                                 <span

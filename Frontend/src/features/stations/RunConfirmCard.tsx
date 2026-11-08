@@ -14,13 +14,16 @@ import {
     type RunSubject,
 } from './runSubject';
 import { StationButton } from './StationButton';
-import { CHOICE_BASE, CHOICE_OFF, CHOICE_ON, STATION_SCROLL } from './stationStyles';
+import { CHOICE_BASE, CHOICE_OFF, STATION_SCROLL } from './stationStyles';
 import type { WedgeScanner } from './useWedgeScanner';
 
 /**
  * The card's quantity row («Р-27»): one glove-sized row, so it stays pinned
  * under the ticks at 1280×800 whatever the batch panel below takes.
  */
+/** A ticked check row: S2's `.check.on` — the ok green, faint fill, half-strength line. */
+const TICKED = 'border-batch-ok/55 bg-batch-ok/10 text-ink';
+
 const STEP =
     'grid size-[clamp(48px,7vmin,72px)] shrink-0 place-items-center rounded-full border-2 border-line-strong bg-surface text-st-header font-bold text-ink active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40';
 const QUANTITY =
@@ -181,14 +184,15 @@ export default function RunConfirmCard({
                                         type="button"
                                         role="checkbox"
                                         aria-checked={on}
-                                        className={`${CHOICE_BASE} flex items-center gap-3 ${on ? CHOICE_ON : CHOICE_OFF}`}
+                                        // «Р-27»: a ticked row is S2's green; the yellow stays the focus ring's.
+                                        className={`${CHOICE_BASE} flex items-center gap-3 ${on ? TICKED : CHOICE_OFF}`}
                                         onClick={() => toggle(row)}
                                     >
                                         <span
                                             aria-hidden="true"
                                             className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-sm border-2 ${
                                                 on
-                                                    ? 'border-accent bg-accent text-on-accent'
+                                                    ? 'border-batch-ok bg-batch-ok text-on-batch-ok'
                                                     : 'border-line-strong bg-surface'
                                             }`}
                                         >
