@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react';
 
 import { InstructionsPageUnavailable } from '@/features/instructions/ChunkUnavailable';
 import HallRedirect from '@/features/personnel/HallRedirect';
+import { ProfileDrawerProvider } from '@/features/people/ProfileDrawerProvider';
 
 import { PasswordChangeGate } from './PasswordChangeGate';
 import { PromotionGate } from './PromotionGate';
@@ -40,6 +41,8 @@ const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardD
 const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
 const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard.tsx'));
+// «Р-27» pass 3: one person's card and dossier as a page.
+const PersonPage = lazy(() => import('@/features/people/PersonPage.tsx'));
 // The one route whose chunk the service worker does NOT precache
 // (vite.config.ts, «З-11»): the wall tablet and the TV install the precache
 // and never open an instruction. So it is also the one route whose import can
@@ -94,6 +97,8 @@ export default function App() {
                 Last, so it stacks above the password gate it shares a layer
                 with — the two never stand at once. */}
             <PromotionGate />
+            {/* «Р-27» pass 3: the person card over any screen, from `?person=<id>`. */}
+            <ProfileDrawerProvider />
             <main>
                 <Suspense fallback={<RouteFallback />}>
                     <Routes>
@@ -117,6 +122,9 @@ export default function App() {
                         <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                         <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
                         <Route path="/control-panel" element={<ControlPanel />} />
+                        {/* «Р-27» pass 3: the person card at full width, the
+                            dossier under it; the panel's own gate. */}
+                        <Route path="/panel/people/:id" element={<PersonPage />} />
                         {/* Old bookmarks and muscle memory: the "/director" URL lives on as a redirect. */}
                         <Route
                             path="/director"

@@ -675,3 +675,17 @@ html,
   --color-badge-tip-line: var(--p-badge-tip-line);
   --color-badge-sun: var(--p-badge-sun);
 }
+
+/* «Р-27», pass 3c: the person card. The drawer comes in from the right edge, the
+   approved S8c's `dr-in`: 32 px and the house curve, 320 ms; reduced motion
+   takes the step. */
+@keyframes drawer-in {
+  from { transform: translateX(32px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.animate-drawer-in {
+  animation: drawer-in var(--dur-3) var(--ease-swift) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-drawer-in { animation: none; }
+}

@@ -1,5 +1,13 @@
-import { Fragment, useState, useMemo } from 'react';
-import { Check, Lock, MessageSquare, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
+import { Fragment, useCallback, useState, useMemo } from 'react';
+import {
+    Archive,
+    Check,
+    Lock,
+    MessageSquare,
+    RotateCcw,
+    Search,
+    SlidersHorizontal,
+} from 'lucide-react';
 import type { OtherForemanComment, OtherForemanMark, WorkerInfo } from '@/types';
 import type { ShiftDayRow } from '@/api/foreman.api';
 import { getWorkerSpec, tradeGroupOf, type TradeGroup } from '@/lib/roles';
@@ -12,7 +20,9 @@ import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersM
 import MyAttendanceBlock from '@/TabletApp/components/tabs/MyAttendanceBlock';
 import OtherMarkLine from '@/TabletApp/components/tabs/OtherMarkLine';
 import { differingMarks } from '@/TabletApp/components/tabs/otherMarks';
-import WorkerInfoModal from '@/TabletApp/components/modals/WorkerInfoModal';
+import ArchiveWorkerDialog from '@/features/staff/ArchiveWorkerDialog';
+import { useCloseProfile, useOpenProfile } from '@/features/people/ProfileDrawerProvider';
+import { useLendFooterAction } from '@/features/people/profileFooter';
 import type { ArchiveChoice } from '@/lib/workerStatus';
 import { useAttendanceVisibility } from '@/TabletApp/components/tabs/useAttendanceVisibility';
 import {
@@ -153,6 +163,51 @@ interface AttendanceTabProps {
     applyToMany?: ((ids: number[], choice: BatchChoice) => Promise<BatchOutcome>) | undefined;
 }
 
+/**
+ * «Архівувати» in the person card's footer, lent by «Явка» («Р-27» pass 3).
+ *
+ * The tablet's own card (`WorkerInfoModal`) carried this act and the drawer
+ * replaced that card, so the act moved with it: «Ш-3», the archive with its
+ * reason, is the one way off the crew, and a foreman stands here when somebody
+ * stops coming in. The card closes once the archive is asked for — the person
+ * is leaving the list it was opened from.
+ */
+function ArchiveFromCard({
+    worker,
+    onArchive,
+}: {
+    worker: WorkerInfo;
+    onArchive: (id: number, reason: ArchiveChoice) => void;
+}) {
+    const [asking, setAsking] = useState(false);
+    const closeCard = useCloseProfile();
+    return (
+        <>
+            <Button variant="secondary" onClick={() => setAsking(true)}>
+                <Archive size={16} aria-hidden="true" />
+                Архівувати
+            </Button>
+            {asking && (
+                <ArchiveWorkerDialog
+                    fullName={worker.full_name}
+                    message={
+                        `Зникне зі списку явки. Табельний номер ${worker.unique_code} ` +
+                        'лишається закріпленим за карткою назавжди — нікому іншому його не ' +
+                        'видати. Явка, виробіток і журнал друку залишаються у звітах. ' +
+                        'Повернути може «Директор».'
+                    }
+                    onCancel={() => setAsking(false)}
+                    onConfirm={(reason) => {
+                        setAsking(false);
+                        onArchive(worker.id, reason);
+                        closeCard();
+                    }}
+                />
+            )}
+        </>
+    );
+}
+
 export default function AttendanceTab({
     attendance,
     me,
@@ -185,9 +240,18 @@ export default function AttendanceTab({
         clearRosterFilters,
         searchQuery,
         setSearchQuery,
-        infoModalWorker,
-        setInfoModalWorker,
     } = useForemanStore();
+    // «Р-27» pass 3: a row opens the person card in the drawer, and the
+    // drawer's footer carries «Архівувати» while this screen is open.
+    const openProfile = useOpenProfile();
+    const lendArchive = useCallback(
+        (id: number) => {
+            const worker = filteredWorkers.find((w) => w.id === id);
+            return worker ? <ArchiveFromCard worker={worker} onArchive={archiveWorker} /> : null;
+        },
+        [filteredWorkers, archiveWorker],
+    );
+    useLendFooterAction(lendArchive);
     // The two «Статус» switches read from the same store, but the choice
     // belongs to the account rather than to the tablet («К-N11») — the hook
     // seeds them from the session check and writes every tap back.
@@ -366,14 +430,6 @@ export default function AttendanceTab({
                 isCategoryActive={isCategoryActive}
                 toggleCategory={toggleCategory}
                 resetFilters={isNarrowed ? resetFilters : undefined}
-            />
-            <WorkerInfoModal
-                worker={infoModalWorker}
-                onClose={() => setInfoModalWorker(null)}
-                onArchive={(id, reason) => {
-                    archiveWorker(id, reason);
-                    setInfoModalWorker(null);
-                }}
             />
 
             {/* COMMENT MODAL — the foreman's own note plus, read-only, what
@@ -782,7 +838,7 @@ export default function AttendanceTab({
                                             : '') +
                                         (isLocked ? ', явку закріпило керівництво' : '')
                                     }
-                                    onClick={() => setInfoModalWorker(w)}
+                                    onClick={() => openProfile(w.id)}
                                     className="flex min-w-0 items-start gap-2.5 rounded-md p-1 text-left transition-colors duration-100 hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                 >
                                     <Avatar

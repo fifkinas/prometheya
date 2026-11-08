@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 
 import type { StaffMember } from '@/api/admin.api';
 import { devicesApi } from '@/api/devices.api';
@@ -309,7 +310,17 @@ export default function GlobalSearch({
     // The target, not the hit: what the panel acts on is the section and the
     // person, and handing it the label and the hint as well would invite
     // something upstream to start depending on them.
+    //
+    // A person is the exception since «Р-27» pass 3: the hit opens the person's
+    // page (`/panel/people/:id`) — the card and the dossier under it — rather
+    // than switching the panel to «Люди».
+    const navigate = useNavigate();
     const go = (hit: Hit) => {
+        if (hit.section === 'people' && hit.workerId !== undefined) {
+            close();
+            void navigate(`/panel/people/${hit.workerId}`);
+            return;
+        }
         onGo({
             section: hit.section,
             ...(hit.workerId === undefined ? {} : { workerId: hit.workerId }),
