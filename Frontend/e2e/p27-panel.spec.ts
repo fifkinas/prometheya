@@ -103,8 +103,8 @@ const FOREMAN: Persona = {
 
 const WORKERS = [
     ['Гончар Світлана', 'director', '1001', 6],
-    ['Бондар Василь', 'foreman', '2040', 3],
-    ['Мельник Ірина', 'foreman', '2041', 3],
+    ['Бондар Василь', 'sub_admin', '2040', 3],
+    ['Мельник Ірина', 'sub_admin', '2041', 3],
     ['Бондаренко Ігор', 'welder', '3101', 1],
     ['Гнатюк Роман', 'welder', '3102', 1],
     ['Кравець Максим', 'welder', '3103', 1],
@@ -421,9 +421,16 @@ async function chrome(page: Page) {
             if (!icon || !label) return false;
             return icon.getBoundingClientRect().bottom <= label.getBoundingClientRect().top + 1;
         });
+        const bar = document.querySelector('[data-testid="panel-header"]');
+        const parts = bar ? [...bar.querySelectorAll('span, b, small, time, button')] : [];
+        const clipped = parts
+            .filter((el) => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1)
+            .map((el) => (el.textContent ?? '').trim().slice(0, 40));
         return {
             nav: box(nav),
-            header: box(document.querySelector('[data-testid="panel-header"]')),
+            header: box(bar),
+            headerClipped: clipped,
+            headerOverflow: bar ? bar.scrollWidth - bar.clientWidth : 0,
             strip: box(document.querySelector('header[class*="md:hidden"]')),
             links: links.map((link) => ({
                 text: (link.textContent ?? '').trim(),
@@ -469,6 +476,11 @@ test.describe('after: «Панель»', () => {
             expect(m.nav?.w).toBe(224);
             // One line: 60 px and its hairline. Two lines would be ≈ 100.
             expect(m.header?.h ?? 0).toBeLessThanOrEqual(72);
+            expect(m.headerClipped, 'nothing in the bar is cut').toEqual([]);
+            expect(m.headerOverflow).toBeLessThanOrEqual(0);
+            // S8's bar holds no search and no connection line.
+            await expect(page.getByTestId('panel-header').getByText('Пошук')).toHaveCount(0);
+            await expect(page.getByTestId('panel-header').getByText(/Оновлено/)).toHaveCount(0);
             record(`panel-director-1440x900-${theme}`, [
                 `sidebar width: ${m.nav?.w}px`,
                 `header height: ${m.header?.h}px (one line)`,
@@ -497,9 +509,12 @@ test.describe('after: «Панель»', () => {
             expect(m.nav?.w).toBe(96);
             expect(m.iconOverLabel, 'icon over label in the rail').toBe(true);
             for (const link of m.links) expect(link.h).toBeGreaterThanOrEqual(44);
+            expect(m.headerClipped, 'nothing in the bar is cut').toEqual([]);
+            expect(m.headerOverflow).toBeLessThanOrEqual(0);
+            expect(m.header?.h ?? 0).toBeLessThanOrEqual(72);
             record(`panel-foreman-1280x800-${theme}`, [
                 `rail width: ${m.nav?.w}px`,
-                `header height: ${m.header?.h}px`,
+                `header height: ${m.header?.h}px, nothing cut`,
                 `rail hit areas: ${m.links.map((l) => `${l.text} ${l.w}×${l.h}px`).join(' · ')}`,
                 `icon over label: ${m.iconOverLabel}`,
                 `sideways overflow: ${overflow}px`,
@@ -524,17 +539,71 @@ test.describe('after: «Панель»', () => {
         await expect(page.getByRole('tablist', { name: 'Розділи', exact: true })).toBeVisible();
         const overflow = await noSidewaysScroll(page);
         const m = await chrome(page);
+        await shoot(page, 'panel-phone-390x844');
+        const clear = await page.evaluate(() => {
+            window.scrollTo(0, document.documentElement.scrollHeight);
+            const fixedAncestor = (el: Element | null): boolean => {
+                for (let at = el; at; at = at.parentElement) {
+                    if (getComputedStyle(at).position === 'fixed') return true;
+                }
+                return false;
+            };
+            const save = [...document.querySelectorAll('button')].find(
+                (b) => (b.textContent ?? '').includes('Зберегти зміну') && fixedAncestor(b),
+            );
+            let bar: Element | null = save ?? null;
+            while (bar && getComputedStyle(bar).position !== 'fixed') bar = bar.parentElement;
+            const barTop = bar ? bar.getBoundingClientRect().top : window.innerHeight;
+            const reset = [...document.querySelectorAll('button')].find(
+                (b) => (b.textContent ?? '').trim() === 'Скинути явку',
+            );
+            let lowest = 0;
+            for (const el of document.querySelectorAll('main *')) {
+                // Leaves only: the page's own boxes reach the bottom by design.
+                if (el.children.length > 0 || fixedAncestor(el) || el.getClientRects().length === 0)
+                    continue;
+                lowest = Math.max(lowest, el.getBoundingClientRect().bottom);
+            }
+            const low = [...document.querySelectorAll('main *')]
+                .filter(
+                    (el) =>
+                        el.children.length === 0 &&
+                        !fixedAncestor(el) &&
+                        el.getClientRects().length > 0,
+                )
+                .sort(
+                    (a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom,
+                )[0];
+            return {
+                lowestText: (low?.textContent ?? '').trim().slice(0, 40),
+                barTop: Math.round(barTop),
+                lowest: Math.round(lowest),
+                resetReachable: Boolean(reset),
+            };
+        });
+        expect(clear.resetReachable).toBe(true);
+        expect(
+            clear.lowest,
+            `the last of the content («${clear.lowestText}») clears the save bar`,
+        ).toBeLessThanOrEqual(clear.barTop);
+        await shoot(page, 'panel-phone-390x844-end');
         record('panel-phone-390x844', [
             `strip height: ${m.strip?.h}px`,
+            `at the end of the page: content ends at ${clear.lowest}px («${clear.lowestText}»), the save bar starts at ${clear.barTop}px`,
             `sideways overflow: ${overflow}px`,
         ]);
-        await shoot(page, 'panel-phone-390x844');
     });
 
     test('the HR page at 1440×900 is «Люди › Штат»', async ({ browser }) => {
         const page = await openAs(browser, DIRECTOR, '/hr-dashboard', { width: 1440, height: 900 });
         await expect(page).toHaveURL(/\/panel\/people\/staff$/);
         await expect(page.getByRole('tab', { name: 'Штат', selected: true }).first()).toBeVisible();
+        const latin = await page.evaluate(() => [
+            ...new Set(
+                (document.body.innerText.match(/[A-Za-z]{3,}/g) ?? []).filter((w) => w !== 'Ctrl'),
+            ),
+        ]);
+        expect(latin, 'every visible word is Ukrainian').toEqual([]);
         const overflow = await noSidewaysScroll(page);
         record('panel-people-staff-1440x900', [`sideways overflow: ${overflow}px`]);
         await shoot(page, 'panel-people-staff-1440x900');
@@ -548,9 +617,12 @@ test.describe('after: «Панель»', () => {
         await expect(page.getByRole('heading', { name: 'Панель бригадира' })).toHaveCount(0);
         const overflow = await noSidewaysScroll(page);
         const m = await chrome(page);
+        expect(m.headerClipped, 'nothing in the bar is cut').toEqual([]);
+        expect(m.headerOverflow).toBeLessThanOrEqual(0);
+        expect(m.header?.h ?? 0).toBeLessThanOrEqual(72);
         record('panel-shift-embedded-1280x800', [
             `sidebar width: ${m.nav?.w}px`,
-            `header height: ${m.header?.h}px`,
+            `header height: ${m.header?.h}px, nothing cut`,
             `sideways overflow: ${overflow}px`,
         ]);
         await shoot(page, 'panel-shift-embedded-1280x800');
