@@ -14,13 +14,12 @@ interface AdvancedFiltersModalProps {
     activeFilters: Record<string, boolean>;
     toggleFilter: (spec: string) => void;
     /**
-     * The rail's own controls, drawn here only below `md`.
+     * The presence switches and the post groups, at every width.
      *
-     * «Л-3»: on a phone the 240px filter rail is `hidden`, so without these
-     * two sections the status switches and the post groups exist on the
-     * tablet and nowhere else — and a roster narrowed from somewhere the
-     * foreman cannot reach is the defect this screen already carries a
-     * counter line for.
+     * Since «Р-27» pass 2 the chip row over the list carries the trades and
+     * «Без відмітки», and these live only here, behind its «Всі фільтри»
+     * («Л-3»: a roster narrowed from somewhere the foreman cannot reach is the
+     * defect this screen already carries a counter line for).
      */
     showPresent: boolean;
     showAbsent: boolean;
@@ -96,7 +95,7 @@ export default function AdvancedFiltersModal({
                 scroll area inside a sheet that already scrolls, and a thumb
                 landing on the wrong one moved nothing. */}
             <div className="scrollbar-hide flex max-h-[80vh] flex-col gap-5 overflow-y-auto pr-2">
-                <div className="flex flex-col gap-2 md:hidden">
+                <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Статус</span>
                     <Switch
                         checked={showPresent}
@@ -120,7 +119,7 @@ export default function AdvancedFiltersModal({
                     />
                 </div>
 
-                <div className="flex flex-col gap-2 md:hidden">
+                <div className="flex flex-col gap-2">
                     <span className="overline pl-1">Групи посад</span>
                     <div className="flex flex-row flex-wrap gap-2">
                         {/* Only the groups somebody on this roster belongs to —
@@ -146,7 +145,7 @@ export default function AdvancedFiltersModal({
                 </div>
 
                 <div className="flex flex-col gap-2">
-                    <span className="overline pl-1 md:hidden">Окремі посади</span>
+                    <span className="overline pl-1">Окремі посади</span>
                     <div className="flex flex-wrap gap-2.5">
                         {availableSpecs.map((spec: string) => {
                             // activeFilters blocks rather than admits (useForemanStore):

@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
-import { Button, Input, Modal, Select } from '@/components/ui';
+import { Button, Input, Modal } from '@/components/ui';
 
 import { peopleWord } from './attendanceDay';
 
@@ -46,9 +47,14 @@ interface SelectionBarProps {
  * Glass, because the roster scrolls under it; it stands above the sticky
  * «Зберегти зміну» bar rather than replacing it, since a selection is not a
  * save and must not be mistaken for one.
+ *
+ * Portalled to `body`: the tab it belongs to enters with `animate-fade-in`,
+ * whose kept `transform` makes that tab the containing block of anything
+ * `fixed` inside it — the bar was pinned to the foot of the whole list, a
+ * screen or more below the rows that raised it.
  */
 export function SelectionBar({ count, onClear, onOpen }: SelectionBarProps) {
-    return (
+    return createPortal(
         <div
             role="region"
             aria-label="Вибрані люди"
@@ -57,6 +63,7 @@ export function SelectionBar({ count, onClear, onOpen }: SelectionBarProps) {
         >
             <span className="text-[15px] text-ink tabular-nums">
                 <b className="text-lg font-extrabold">{count}</b> вибрано
+                <span className="text-ink-muted"> · ще не збережено</span>
             </span>
             <span className="flex-1" />
             <Button variant="ghost" size="md" className="min-h-11" onClick={onClear}>
@@ -65,7 +72,8 @@ export function SelectionBar({ count, onClear, onOpen }: SelectionBarProps) {
             <Button size="md" className="min-h-11" onClick={onOpen}>
                 {`Змінити явку ${peopleWord(count)}`}
             </Button>
-        </div>
+        </div>,
+        document.body,
     );
 }
 
@@ -177,15 +185,20 @@ export function BatchPopup({ names, onClose, onApply }: BatchPopupProps) {
                             />
                         </span>
                         год
-                        <span className="w-[4.75rem]">
-                            <Select
-                                selectSize="sm"
+                        {/* The second box, drawn as the rows draw theirs. */}
+                        <span className="w-14">
+                            <select
                                 aria-label="Хвилин кожному"
                                 value={minutes}
                                 onChange={(e) => setMinutes(Number.parseInt(e.target.value, 10))}
-                                options={MINUTES}
-                                className="tnum h-11 pr-7 pl-2 text-center"
-                            />
+                                className="tnum h-11 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface-raised px-2 text-center text-sm text-ink [text-align-last:center] focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            >
+                                {MINUTES.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                        {o.label}
+                                    </option>
+                                ))}
+                            </select>
                         </span>
                         хв
                     </span>

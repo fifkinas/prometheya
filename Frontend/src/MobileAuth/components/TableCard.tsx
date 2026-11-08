@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { ArrowLeftRight, BookOpen, ChevronRight } from 'lucide-react';
+import { ArrowLeftRight, ChevronRight } from 'lucide-react';
 
 import { authApi, type MyTable } from '@/api/authService';
 import { authKeys } from '@/api/queryKeys';
@@ -182,9 +182,8 @@ export function TableCard({
             <button
                 type="button"
                 onClick={onOpenInstructions}
-                className="-mx-1 inline-flex min-h-11 items-center gap-2 self-start rounded-md px-1 text-[15px] font-semibold text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="-mx-1 inline-flex min-h-11 items-center self-start rounded-md px-1 text-[15px] font-semibold text-accent-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
-                <BookOpen size={18} aria-hidden="true" />
                 {binding && article ? `Інструкція ${article}` : 'Інструкції'}
             </button>
         </section>

@@ -10,13 +10,17 @@ import { BASE_URL } from './stack.ts';
  * «Р-27» pass 2: the alignment the approved pictures promise, measured in a
  * real browser rather than read off a screenshot.
  *
- * The phone at 360×800 and 390×844: the three cards share both edges to a
- * pixel, the hero figures are tabular, the four dock items are one width,
- * nothing scrolls sideways, and the norm's main line stays on one line. The
- * attendance screen at 1280×800 and 1440×900: every state chip ends on one
- * right edge, every hours field starts on one left edge, every name starts
- * on one left edge; at 360×800 nothing scrolls sideways and the hours stay
- * on screen.
+ * The phone at 360×800 and 390×844, as the seed's «forecast» welder (seated,
+ * six welds this morning): the three cards share both edges to a pixel, the
+ * hero figures are tabular, «До норми» stays on one line, the table card
+ * offers «Пересісти» and «Звільнити стіл», the four dock items are one width,
+ * nothing scrolls sideways, and the badge's symbol is the screen less the two
+ * 16 px gutters. The attendance screen at 1280×800 and 1440×900: every state
+ * chip ends on one right edge, every hours field starts on one left edge,
+ * every name starts on one left edge, the two hours boxes are one width, the
+ * welder's row says today's output and the forecast, and one tick raises the
+ * selection bar inside the window; at 360×800 nothing scrolls sideways and
+ * the hours stay on screen.
  *
  * Every number measured goes to `E2E_ALIGN_OUT` (one line each), so the
  * report quotes what the browser said, not what the test expected.
@@ -31,6 +35,9 @@ const CONTEXT = {
     locale: 'uk-UA',
     timezoneId: 'Europe/Kyiv',
     serviceWorkers: 'block' as const,
+    // The pictures and the measures are of the settled screen, never of a
+    // frame in the middle of a sub-screen sliding in.
+    reducedMotion: 'reduce' as const,
 };
 
 async function phoneAt(browser: Browser, cookie: string, width: number, height: number) {
@@ -53,11 +60,25 @@ async function deskAt(browser: Browser, cookie: string, width: number, height: n
     return context.newPage();
 }
 
+/** Every finite animation and transition on the page has run to its end. */
+async function settled(page: Page) {
+    await page.evaluate(() =>
+        Promise.all(
+            document
+                .getAnimations()
+                .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+                .map((a) => a.finished.catch(() => undefined)),
+        ),
+    );
+}
+
 /** How far the page scrolls sideways: zero is the only right answer. */
 const sideScroll = (page: Page) =>
     page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
 const spread = (values: number[]) => Math.max(...values) - Math.min(...values);
+
+const FORECAST_ROW = 'e2e_Зварник Прогнозний';
 
 for (const [width, height] of [
     [360, 800],
@@ -65,13 +86,14 @@ for (const [width, height] of [
 ] as const) {
     test(`the phone cabinet lines up at ${width}×${height}`, async ({ browser }) => {
         const seed = readSeed();
-        const page = await phoneAt(browser, seed.people.welder.cookie, width, height);
+        const page = await phoneAt(browser, seed.people.forecast.cookie, width, height);
         await page.goto('/cabinet');
         await expect(page.getByRole('tab', { name: 'Сьогодні' })).toHaveAttribute(
             'aria-selected',
             'true',
         );
         await expect(page.locator('[data-card="pay"] [data-hero]')).toBeVisible();
+        await expect(page.locator('[data-card="today"] [data-hero]')).toBeVisible();
 
         const cards = await page.locator('[data-card]').evaluateAll((nodes) =>
             nodes.map((n) => {
@@ -92,6 +114,24 @@ for (const [width, height] of [
             .evaluateAll((nodes) => nodes.map((n) => getComputedStyle(n).fontVariantNumeric));
         note(`phone ${width}x${height}: hero font-variant-numeric ${numeric.join(' | ')}`);
         for (const value of numeric) expect(value).toContain('tabular-nums');
+        const hero = await page.locator('[data-card="today"] [data-hero]').innerText();
+        note(`phone ${width}x${height}: «Сьогодні» hero ${hero.replace(/\s+/g, ' ')}`);
+
+        // The norm's main line: drawn for a seated welder with a tempo, one line high.
+        const normLine = page.locator('[data-norm-line]');
+        await expect(normLine).toBeVisible();
+        const lines = await normLine.evaluate((n) => {
+            const lh = parseFloat(getComputedStyle(n).lineHeight);
+            return Math.round(n.getBoundingClientRect().height / lh);
+        });
+        note(
+            `phone ${width}x${height}: «До норми» line «${(await normLine.innerText()).replace(/\s+/g, ' ')}», ${lines} line(s)`,
+        );
+        expect(lines).toBe(1);
+
+        const table = page.locator('[data-card="table"]');
+        await expect(table.getByRole('button', { name: 'Пересісти' })).toBeVisible();
+        await expect(table.getByRole('button', { name: 'Звільнити стіл' })).toBeVisible();
 
         const dock = await page
             .locator('[data-dock] [role="tab"]')
@@ -106,20 +146,24 @@ for (const [width, height] of [
         note(`phone ${width}x${height}: sideways scroll ${scroll} px`);
         expect(scroll).toBeLessThanOrEqual(0);
 
-        // The norm's main line, when the day has one: one line high.
-        const normLine = page.locator('[data-norm-line]');
-        if ((await normLine.count()) > 0) {
-            const lines = await normLine.evaluate((n) => {
-                const lh = parseFloat(getComputedStyle(n).lineHeight);
-                return Math.round(n.getBoundingClientRect().height / lh);
-            });
-            note(`phone ${width}x${height}: «До норми» line count ${lines}`);
-            expect(lines).toBe(1);
-        } else {
-            note(
-                `phone ${width}x${height}: «До норми» line not drawn (no scans for the seed today)`,
-            );
-        }
+        // The badge: the symbol block is the screen less the two 16 px
+        // gutters (capped at 60dvh, which neither size reaches). The quiet
+        // zone of four modules is inside it, so the dark modules span 21/29
+        // of it on a version-1 code.
+        await page.getByRole('button', { name: 'Мій бейдж' }).click();
+        const symbol = page.getByTestId('badge-symbol');
+        await expect(symbol.locator('svg')).toBeVisible();
+        await settled(page);
+        const box = await symbol.evaluate((n) => ({
+            width: n.getBoundingClientRect().width,
+            inner: window.innerWidth,
+            cap: window.innerHeight * 0.6,
+        }));
+        const expected = Math.min(box.inner - 32, box.cap);
+        note(
+            `phone ${width}x${height}: badge symbol ${box.width.toFixed(2)} px of ${box.inner} (expected ${expected.toFixed(2)})`,
+        );
+        expect(Math.abs(box.width - expected)).toBeLessThanOrEqual(1);
         await page.context().close();
     });
 }
@@ -145,11 +189,20 @@ for (const [width, height] of [
                     if (!el) throw new Error(`a row without ${selector}`);
                     return el.getBoundingClientRect();
                 };
+                const hours = n.querySelector('[data-hours] input');
+                const minutes = n.querySelector('[data-hours] select');
                 return {
                     chipRight: box('[data-chip]').right,
                     hoursLeft: box('[data-hours]').left,
                     nameLeft: box('[data-name]').left,
                     height: n.getBoundingClientRect().height,
+                    boxes:
+                        hours && minutes
+                            ? [
+                                  hours.getBoundingClientRect().width,
+                                  minutes.getBoundingClientRect().width,
+                              ]
+                            : null,
                 };
             }),
         );
@@ -168,6 +221,42 @@ for (const [width, height] of [
         expect(nameLeft).toBeLessThanOrEqual(1);
         expect(chipRight).toBeLessThanOrEqual(1);
         for (const m of measures) expect(m.height).toBeGreaterThanOrEqual(56);
+
+        // The hours and the minutes: two boxes of one width.
+        const pairs = measures.flatMap((m) => (m.boxes ? [m.boxes] : []));
+        expect(pairs.length).toBeGreaterThan(0);
+        const boxSpread = Math.max(...pairs.map(([a = 0, b = 0]) => Math.abs(a - b)));
+        note(
+            `attendance ${width}x${height}: hours box ${pairs[0]?.[0]?.toFixed(2)} px, minutes box ${pairs[0]?.[1]?.toFixed(2)} px, widest difference ${boxSpread.toFixed(2)} px`,
+        );
+        expect(boxSpread).toBeLessThanOrEqual(1);
+
+        // The seeded welder's day under the name.
+        const welder = rows.filter({ hasText: FORECAST_ROW });
+        await expect(welder).toContainText('сьогодні зварено 6 шт');
+        const forecast = welder.locator('[data-forecast]');
+        await expect(forecast).toContainText('за темпом норма о');
+        note(
+            `attendance ${width}x${height}: forecast row «${(await forecast.innerText()).replace(/\s+/g, ' ')}»`,
+        );
+
+        // One tick raises the bar, inside the window and over the list.
+        await page
+            .getByRole('checkbox', { name: /^Вибрати: / })
+            .first()
+            .check({ force: true });
+        const bar = page.getByRole('region', { name: 'Вибрані люди' });
+        await expect(bar).toBeVisible();
+        await expect(bar).toContainText('1 вибрано · ще не збережено');
+        const barBox = await bar.evaluate((n) => {
+            const r = n.getBoundingClientRect();
+            return { top: r.top, bottom: r.bottom, inner: window.innerHeight };
+        });
+        note(
+            `attendance ${width}x${height}: selection bar ${barBox.top.toFixed(0)}–${barBox.bottom.toFixed(0)} px of ${barBox.inner}`,
+        );
+        expect(barBox.top).toBeGreaterThanOrEqual(0);
+        expect(barBox.bottom).toBeLessThanOrEqual(barBox.inner);
         await page.context().close();
     });
 }
@@ -202,7 +291,8 @@ test('the attendance screen fits a phone at 360×800', async ({ browser }) => {
 /**
  * The after pictures for the report, only when `E2E_SHOTS_DIR` names a
  * folder: the phone's first screen and the badge at 390×844, and «Явка» at
- * 1440×900 as a list, with two people ticked, and with the popup open.
+ * 1440×900 as a list, with two people ticked, and with the popup open —
+ * each taken once its transitions have ended.
  */
 test('the after pictures', async ({ browser }) => {
     const dir = process.env.E2E_SHOTS_DIR;
@@ -211,25 +301,49 @@ test('the after pictures', async ({ browser }) => {
     mkdirSync(dir, { recursive: true });
     const seed = readSeed();
 
-    const phonePage = await phoneAt(browser, seed.people.welder.cookie, 390, 844);
+    const phonePage = await phoneAt(browser, seed.people.forecast.cookie, 390, 844);
     await phonePage.goto('/cabinet');
+    await expect(phonePage.locator('[data-norm-line]')).toBeVisible();
     await expect(phonePage.locator('[data-card="pay"] [data-hero]')).toBeVisible();
-    await phonePage.screenshot({ path: `${dir}/S3b-phone-today.png`, fullPage: true });
+    await settled(phonePage);
+    // The screen as the phone shows it, the dock over the cards: a full-page
+    // capture paints the fixed dock mid-page.
+    await phonePage.screenshot({ path: `${dir}/S3b-phone-today.png` });
     await phonePage.getByRole('button', { name: 'Мій бейдж' }).click();
-    await expect(phonePage.getByTestId('badge-symbol')).toBeVisible();
+    await expect(phonePage.getByTestId('badge-symbol').locator('svg')).toBeVisible();
+    await settled(phonePage);
     await phonePage.screenshot({ path: `${dir}/S3c-phone-badge.png` });
     await phonePage.context().close();
 
     const deskPage = await deskAt(browser, seed.people.admin.cookie, 1440, 900);
     await deskPage.goto('/foreman-dashboard');
     await expect(deskPage.locator('[data-row]').first()).toBeVisible();
+    await expect(deskPage.locator('[data-forecast]').first()).toBeVisible();
+    await settled(deskPage);
     await deskPage.screenshot({ path: `${dir}/S4-attendance-list.png` });
     const boxes = deskPage.getByRole('checkbox', { name: /^Вибрати: / });
     await boxes.nth(0).check({ force: true });
     await boxes.nth(1).check({ force: true });
+    await expect(deskPage.getByRole('region', { name: 'Вибрані люди' })).toBeVisible();
+    // The pointer off the rows: a hovered checkbox is not what the screen shows.
+    await deskPage.mouse.move(0, 0);
+    await settled(deskPage);
     await deskPage.screenshot({ path: `${dir}/S4-attendance-select.png` });
     await deskPage.getByRole('button', { name: /^Змінити явку / }).click();
-    await expect(deskPage.getByRole('dialog')).toBeVisible();
+    const popup = deskPage.getByRole('dialog');
+    await expect(popup).toBeVisible();
+    await settled(deskPage);
+    // Nothing between the popup and the page is still fading.
+    const opacity = await popup.evaluate((n) => {
+        let el: Element | null = n;
+        let o = 1;
+        while (el) {
+            o *= parseFloat(getComputedStyle(el).opacity);
+            el = el.parentElement;
+        }
+        return o;
+    });
+    expect(opacity).toBe(1);
     await deskPage.screenshot({ path: `${dir}/S4-attendance-popup.png` });
     await deskPage.context().close();
 });

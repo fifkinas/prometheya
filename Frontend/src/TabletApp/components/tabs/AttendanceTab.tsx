@@ -2,10 +2,10 @@ import { Fragment, useState, useMemo } from 'react';
 import { Check, Lock, MessageSquare, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import type { OtherForemanComment, OtherForemanMark, WorkerInfo } from '@/types';
 import type { ShiftDayRow } from '@/api/foreman.api';
-import { getWorkerSpec, tradeGroupOf } from '@/lib/roles';
+import { getWorkerSpec, tradeGroupOf, type TradeGroup } from '@/lib/roles';
 import { trialCount } from '@/lib/trialProgress';
 import { useForemanStore } from '@/store/useForemanStore';
-import { Avatar, Badge, Button, EmptyState, Input, Modal, Select } from '@/components/ui';
+import { Avatar, Badge, Button, EmptyState, Input, Modal } from '@/components/ui';
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 
 import AdvancedFiltersModal from '@/TabletApp/components/modals/AdvancedFiltersModal';
@@ -39,6 +39,17 @@ import {
  * source text at build time and never sees a class assembled at runtime, so
  * even a correct expression would have emitted nothing.
  */
+/**
+ * The trade chips over the list («Р-27» pass 2, S4): the work, said short, in
+ * the order the picture draws them. The people's headings (`peopleLabel`)
+ * stay with the post groups in «Всі фільтри».
+ */
+const TRADE_CHIPS: { key: TradeGroup['key']; label: string }[] = [
+    { key: 'WELDERS', label: 'Зварка' },
+    { key: 'SOLDERERS', label: 'Пайка' },
+    { key: 'ASSEMBLERS', label: 'Збірка' },
+];
+
 const ABSENCE_CHIPS = [
     { id: 'sick', label: 'Лікарняний', chip: 'bg-info/15 text-info' },
     { id: 'vacation', label: 'Відпустка', chip: 'bg-success/15 text-success' },
@@ -190,6 +201,7 @@ export default function AttendanceTab({
     const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
     const [batchOpen, setBatchOpen] = useState(false);
     const [onlyUnmarked, setOnlyUnmarked] = useState(false);
+    const [trade, setTrade] = useState<TradeGroup['key'] | null>(null);
 
     const othersByWorker = useMemo(() => {
         const map: Record<number, OtherForemanComment[]> = {};
@@ -312,10 +324,18 @@ export default function AttendanceTab({
     const markedCount = filteredWorkers.filter((w) => attendance[w.id]).length;
     const pendingCount = filteredWorkers.filter(needsMark).length;
     const absentCount = filteredWorkers.filter((w) => attendance[w.id]?.isPresent === false).length;
-    const shownWorkers = onlyUnmarked ? filteredWorkers.filter(needsMark) : filteredWorkers;
-    const inGroup = (catKey: string) =>
-        filteredWorkers.filter((w) => categorySpecs[catKey]?.includes(w.specialization ?? ''))
-            .length;
+    // The trade a row counts under: the server's `trade_group` first («Л-2a»),
+    // management under none — a director on a trade post is management here.
+    const tradeOf = (w: WorkerInfo) =>
+        w.is_management ? null : (tradeGroupOf(w.specialization, w.trade_group)?.key ?? null);
+    const inTrade = (key: TradeGroup['key']) =>
+        filteredWorkers.filter((w) => tradeOf(w) === key).length;
+    const tradeChips = TRADE_CHIPS.filter((chip) => inTrade(chip.key) > 0);
+    const shownWorkers = filteredWorkers.filter(
+        (w) => (trade === null || tradeOf(w) === trade) && (!onlyUnmarked || needsMark(w)),
+    );
+    // «Показано N з M» only while something on this screen is narrowing it.
+    const screenNarrows = isNarrowed || onlyUnmarked || trade !== null;
 
     const toggleSelected = (workerId: number) =>
         setSelected((prev) => {
@@ -461,82 +481,43 @@ export default function AttendanceTab({
                                 імʼя, табельний №, стіл
                             </span>
                         </div>
-                        {/* The only way to the status switches and the post
-                            groups below `md`. The badge counts what is holding
-                            people back right now, because a filter nobody can
-                            see is how a person goes missing from the tablet
-                            with nothing on screen to say why. */}
-                        <Button
-                            variant="secondary"
-                            size="md"
-                            onClick={() => setShowAdvancedFilters(true)}
-                            aria-label={
-                                hiddenFilters > 0
-                                    ? `Всі фільтри, увімкнено: ${hiddenFilters}`
-                                    : undefined
-                            }
-                            className="min-h-11 shrink-0 md:hidden"
-                        >
-                            <SlidersHorizontal size={16} aria-hidden="true" />
-                            Всі фільтри
-                            {hiddenFilters > 0 && (
-                                <Badge tone="neutral" size="sm">
-                                    {hiddenFilters}
-                                </Badge>
-                            )}
-                        </Button>
                     </div>
                 </div>
 
-                {/* THE FILTER CHIPS, from `md` up («Р-27» pass 2). The two
-                    presence switches keep their role and their account
-                    («К-N11»), the counts riding in them as they did in the
-                    rail. Below `md` the same controls stay in the sheet. */}
-                <div
-                    role="group"
-                    aria-label="Фільтр"
-                    className="hidden flex-wrap items-center gap-2 md:flex"
-                >
-                    {(
-                        [
-                            ['Присутні', tabCounts.present, showPresent, setShowPresent],
-                            ['Відсутні', tabCounts.absent, showAbsent, setShowAbsent],
-                        ] as const
-                    ).map(([word, count, on, set]) => (
+                {/* THE FILTER CHIPS («Р-27» pass 2): everybody, each trade on
+                    the roster, the unmarked, and «Всі фільтри» — where the
+                    presence switches («К-N11», the account's) and the post
+                    groups live. Every count is what is on screen before these
+                    chips narrow it. */}
+                <div role="group" aria-label="Фільтр" className="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        aria-pressed={trade === null && !onlyUnmarked}
+                        onClick={() => {
+                            setTrade(null);
+                            setOnlyUnmarked(false);
+                        }}
+                        className={`${chipBase} gap-1.5 ${trade === null && !onlyUnmarked ? chipSelected : chipIdle}`}
+                    >
+                        Усі
+                        <b aria-hidden="true" className="tnum font-extrabold">
+                            {filteredWorkers.length}
+                        </b>
+                    </button>
+                    {tradeChips.map((chip) => (
                         <button
-                            key={word}
+                            key={chip.key}
                             type="button"
-                            role="switch"
-                            aria-checked={on}
-                            aria-label={`${word} ${count}`}
-                            onClick={() => set(!on)}
-                            className={`${chipBase} gap-1.5 ${on ? chipSelected : chipIdle}`}
+                            aria-pressed={trade === chip.key}
+                            onClick={() => setTrade((on) => (on === chip.key ? null : chip.key))}
+                            className={`${chipBase} gap-1.5 ${trade === chip.key ? chipSelected : chipIdle}`}
                         >
-                            {word}
-                            <b className="tnum font-extrabold">{count}</b>
+                            {chip.label}
+                            <b aria-hidden="true" className="tnum font-extrabold">
+                                {inTrade(chip.key)}
+                            </b>
                         </button>
                     ))}
-                    {MACRO_CATS.filter((cat) => (categorySpecs[cat.key]?.length ?? 0) > 0).map(
-                        (cat) => {
-                            const isActive = isCategoryActive(cat.key);
-                            return (
-                                <button
-                                    key={cat.key}
-                                    type="button"
-                                    aria-pressed={isActive}
-                                    onClick={() => toggleCategory(cat.key)}
-                                    className={`${chipBase} gap-1.5 ${isActive ? chipSelected : chipIdle}`}
-                                >
-                                    {cat.label}
-                                    {isActive && (
-                                        <b aria-hidden="true" className="tnum font-extrabold">
-                                            {inGroup(cat.key)}
-                                        </b>
-                                    )}
-                                </button>
-                            );
-                        },
-                    )}
                     <button
                         type="button"
                         aria-pressed={onlyUnmarked}
@@ -548,14 +529,26 @@ export default function AttendanceTab({
                             {pendingCount}
                         </b>
                     </button>
-                    {/* «Окремі посади»: the sheet's post-by-post list. */}
+                    {/* The badge counts what is holding people back right now:
+                        a filter nobody can see is how a person goes missing
+                        from the tablet with nothing on screen to say why. */}
                     <button
                         type="button"
                         onClick={() => setShowAdvancedFilters(true)}
+                        aria-label={
+                            hiddenFilters > 0
+                                ? `Всі фільтри, увімкнено: ${hiddenFilters}`
+                                : undefined
+                        }
                         className={`${chipBase} ${chipIdle} inline-flex items-center gap-1.5`}
                     >
                         <SlidersHorizontal size={14} aria-hidden="true" />
-                        Окремі посади
+                        Всі фільтри
+                        {hiddenFilters > 0 && (
+                            <Badge tone="neutral" size="sm">
+                                {hiddenFilters}
+                            </Badge>
+                        )}
                     </button>
                 </div>
 
@@ -569,14 +562,18 @@ export default function AttendanceTab({
                         <b className="text-ink">
                             {markedCount} з {filteredWorkers.length}
                         </b>{' '}
-                        відмічено · {pendingCount} без відмітки · {absentCount} відсутні
+                        відмічені · {pendingCount} без відмітки · {absentCount} відсутні
                         <span className="text-ink-subtle">
-                            {' · '}
-                            <span>
-                                Показано {shownWorkers.length} з {rosterInTab}
-                                {isNarrowed && ` · ${narrowing.join(' · ')}`}
-                                {onlyUnmarked && ' · лише без відмітки'}
-                            </span>
+                            {' · посада → прізвище'}
+                            {screenNarrows && (
+                                <span>
+                                    {' · '}Показано {shownWorkers.length} з {rosterInTab}
+                                    {isNarrowed && ` · ${narrowing.join(' · ')}`}
+                                    {trade !== null &&
+                                        ` · лише ${TRADE_CHIPS.find((c) => c.key === trade)?.label.toLowerCase() ?? ''}`}
+                                    {onlyUnmarked && ' · лише без відмітки'}
+                                </span>
+                            )}
                         </span>
                     </p>
                     {/* The ordinary morning in one tap («Р-6»). */}
@@ -950,9 +947,13 @@ export default function AttendanceTab({
                                                 />
                                             </span>
                                             год
-                                            <span className="w-[3.75rem]">
-                                                <Select
-                                                    selectSize="sm"
+                                            {/* The minutes are the second box,
+                                                drawn as the hours are: the set
+                                                stays four values, so a native
+                                                select, without the arrow the
+                                                primitive paints. */}
+                                            <span className="w-12">
+                                                <select
                                                     aria-label={`Хвилин: ${w.full_name}`}
                                                     disabled={isLocked}
                                                     value={att.minutes}
@@ -962,9 +963,14 @@ export default function AttendanceTab({
                                                             parseInt(e.target.value),
                                                         )
                                                     }
-                                                    options={MINUTE_OPTIONS}
-                                                    className="tnum h-11 pr-5 pl-1.5 text-center font-semibold"
-                                                />
+                                                    className="tnum h-11 w-full cursor-pointer appearance-none rounded-md border border-line bg-surface-raised px-1 text-center text-sm font-semibold text-ink [text-align-last:center] focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50"
+                                                >
+                                                    {MINUTE_OPTIONS.map((o) => (
+                                                        <option key={o.value} value={o.value}>
+                                                            {o.label}
+                                                        </option>
+                                                    ))}
+                                                </select>
                                             </span>
                                             хв
                                         </span>
