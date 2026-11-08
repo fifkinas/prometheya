@@ -481,7 +481,8 @@ export function changes(): ChangesList {
     return {
         version: '1.02.20',
         built_at: '2026-11-08T10:00:00+02:00',
-        seen_at: null,
+        // Read up to the newest: the steady state, with no strip of fresh lines above.
+        seen_at: '2026-11-07T18:40:00+02:00',
         kinds: [{ id: 'new', label: 'Нове' }],
         sections: [
             { id: 'shift', label: 'Зміна', panel: true },
