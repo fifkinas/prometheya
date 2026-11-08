@@ -29,6 +29,7 @@ from api.routers import (
     hik,
     instructions,
     orders,
+    people,
     personnel,
     print_agent,
     production,
@@ -1270,6 +1271,8 @@ app.include_router(door_events.breaks_router)
 app.include_router(accesses.router)
 # «Ж-8»: the battery colour groups under /api/v1/director/battery-colors.
 app.include_router(battery_colors.router)
+# «Р-27» pass 3: the person card — the drawer, the page and the phone's «Профіль».
+app.include_router(people.router)
 
 
 @app.get("/")
