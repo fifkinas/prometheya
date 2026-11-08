@@ -153,6 +153,8 @@ describe('PersonProfile draws what arrived and nothing else', () => {
         expect(within(rates).getByText('Зварювальник · Стандарт')).toBeInTheDocument();
         expect(within(rates).getByText(/150.*₴\/год/)).toBeInTheDocument();
         expect(within(rates).getByText(/7 200.*₴/)).toBeInTheDocument();
+        // The month starts its line with a capital and no year.
+        expect(within(rates).getByText('Листопад, 6 змін')).toBeInTheDocument();
         expect(screen.getByText('Записів у журналі ще немає.')).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Мій бейдж' }));
@@ -235,5 +237,20 @@ describe('PersonProfileDrawer lives in the address', () => {
             name: 'Картка людини: Тарас Мельничук',
         });
         expect(within(card).getByRole('button', { name: 'lent-act 17' })).toBeInTheDocument();
+    });
+
+    it('keeps the S8c pair together on the right and a lent act apart from it', async () => {
+        vi.mocked(peopleApi.profile).mockResolvedValue({ ...foremanView, page: true });
+        renderApp('/foreman-dashboard?person=17', true);
+
+        const card = await screen.findByRole('dialog', {
+            name: 'Картка людини: Тарас Мельничук',
+        });
+        const pair = card.querySelector<HTMLElement>('[data-footer-pair]')!;
+        const acts = Array.from(pair.querySelectorAll('a, button')).map((el) =>
+            el.textContent?.trim(),
+        );
+        expect(acts).toEqual(['Відкрити сторінку', 'Закрити']);
+        expect(within(pair).queryByRole('button', { name: 'lent-act 17' })).toBeNull();
     });
 });

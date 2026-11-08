@@ -97,6 +97,10 @@ describe('PersonPage', () => {
         expect(screen.getByRole('region', { name: 'Ставки' })).toBeInTheDocument();
         expect(screen.getByText('dossier-stub Тарас Мельничук page')).toBeInTheDocument();
         expect(peopleApi.profile).toHaveBeenCalledWith(17);
+        expect(screen.getByRole('link', { name: 'Панель керування' })).toHaveAttribute(
+            'href',
+            '/control-panel',
+        );
     });
 
     it('says in a sentence when the dossier’s row is not in the floor read', async () => {
@@ -106,6 +110,28 @@ describe('PersonPage', () => {
         expect(
             await screen.findByText('Досьє цієї людини немає у вашому списку панелі керування.'),
         ).toBeInTheDocument();
+    });
+
+    it('draws inside the panel when the panel hands it the person', async () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        const { container } = render(
+            <QueryClientProvider client={client}>
+                <MemoryRouter initialEntries={['/panel/people/17']}>
+                    <PersonPage workerId={17} inPanel />
+                </MemoryRouter>
+            </QueryClientProvider>,
+        );
+
+        expect(await screen.findByRole('heading', { name: 'Тарас Мельничук' })).toBeInTheDocument();
+        expect(peopleApi.profile).toHaveBeenCalledWith(17);
+        // The way back is the panel's «Люди», and the frame is the panel's.
+        expect(screen.getByRole('link', { name: 'Люди' })).toHaveAttribute(
+            'href',
+            '/panel/people/people',
+        );
+        expect(screen.queryByRole('link', { name: 'Панель керування' })).not.toBeInTheDocument();
+        const frame = container.firstElementChild as HTMLElement;
+        expect(frame.className).not.toMatch(/min-h-screen|bg-canvas|px-4/);
     });
 
     it('reads nothing for an address with no number in it', () => {

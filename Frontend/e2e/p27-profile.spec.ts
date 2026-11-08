@@ -79,7 +79,7 @@ function fullCard(): Record<string, unknown> {
             full_name: 'Мельничук Тарас',
             photo_version: null,
             tab_no: '0117',
-            posts: ['Зварювальник'],
+            posts: ['Зварник'],
             table: { label: 'Зварка 1_0', since: at('07:52') },
             foreman: { id: 3, full_name: 'Кравець Богдан' },
             is_self: false,
@@ -96,7 +96,7 @@ function fullCard(): Record<string, unknown> {
             forecast: { at_tempo: '16:10', with_evening: '16:40' },
         },
         rates: [
-            { post: 'Зварювальник', grade: 'Стандарт', hourly: 150 },
+            { post: 'Зварник', grade: 'Стандарт', hourly: 150 },
             { post: 'Паяльник', grade: 'Учень', hourly: 110 },
         ],
         month: null,
@@ -108,10 +108,16 @@ function fullCard(): Record<string, unknown> {
     };
 }
 
-/** The same card for a foreman: no money, no page. */
-function foremanCard(): Record<string, unknown> {
-    return { ...fullCard(), page: false, rates: null, month: null };
+/** The same card for a viewer without `export_salary`: the rates left out, nothing else. */
+function noRatesCard(): Record<string, unknown> {
+    return { ...fullCard(), rates: null };
 }
+
+/** The director's rights less `export_salary` — the one right the rates need. */
+const NO_PAY_SESSION = {
+    ...DIRECTOR_SESSION,
+    permissions: DIRECTOR_SESSION.permissions.filter((right) => right !== 'export_salary'),
+};
 
 /** The phone holder's own card. */
 function selfCard(): Record<string, unknown> {
@@ -205,6 +211,21 @@ async function answer(page: Page, mock: Mock): Promise<string[]> {
                     data: workers.map((w) => ({ ...w, today_total: 0, today_output: 0 })),
                 });
             }
+            // The dossier's own reads: the posts as `core/schemas.py` names
+            // them, and an empty attendance history.
+            if (p === '/api/v1/admin/specializations') {
+                return json({
+                    status: 'success',
+                    data: [
+                        { value: 'welder', label: 'Зварник' },
+                        { value: 'solderer', label: 'Паяльник' },
+                        { value: 'assembler', label: 'Комплектувальник' },
+                    ],
+                });
+            }
+            if (/^\/api\/v1\/director\/worker\/\d+\/attendance-history$/.test(p)) {
+                return json({ status: 'success', data: [] });
+            }
             if (p === '/api/v1/people/me/profile') return json(selfCard());
             if (/^\/api\/v1\/people\/\d+\/profile$/.test(p)) {
                 return json((mock.card ?? fullCard)());
@@ -291,7 +312,7 @@ test('drawer 1280×800 with a coarse pointer: the whole screen', async ({ browse
         { viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: true },
         'light',
     );
-    await answer(page, { session: FOREMAN_SESSION, card: foremanCard });
+    await answer(page, { session: DIRECTOR_SESSION });
     await page.goto('/foreman-dashboard');
     await page.getByText('Мельничук Тарас').first().click();
 
@@ -306,7 +327,7 @@ test('drawer 1280×800 with a coarse pointer: the whole screen', async ({ browse
     expect(coarse).toBe(true);
     expect(box.x).toBe(0);
     expect(box.width).toBe(1280);
-    await expect(card.getByRole('region', { name: 'Ставки' })).toHaveCount(0);
+    await expect(card.getByRole('region', { name: 'Ставки' })).toBeVisible();
     await page.screenshot({ path: path.join(OUT, 'profile-drawer-1280x800.png') });
 });
 
@@ -318,23 +339,33 @@ test('page 1440×900: the card over the dossier', async ({ browser }) => {
     await expect(page.getByRole('heading', { name: 'Мельничук Тарас', level: 2 })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Досьє' })).toBeVisible();
     await page.waitForLoadState('networkidle');
-    note(`profile-page-1440x900: sideways=${await sideways(page)} unanswered=${missed.length}`);
+    // `unanswered` counts the reads this mock leaves to a 404: the session's
+    // own notices and the floor's live shifts and analytics, which
+    // `useDirectorData` floors to empty. None feeds the card or the dossier —
+    // both are asserted above — so the count is a record, not a failure.
+    note(
+        `profile-page-1440x900: sideways=${await sideways(page)} unanswered=${missed.length} ` +
+            `(${[...new Set(missed)].join(', ')})`,
+    );
     expect(await sideways(page)).toBe(0);
     await page.screenshot({ path: path.join(OUT, 'profile-page-1440x900.png'), fullPage: true });
 });
 
-test('no rates 1440×900: a foreman reads no money and no page link', async ({ browser }) => {
+test('no rates 1440×900: without «Оплати» the rates are the one thing missing', async ({
+    browser,
+}) => {
     const page = await open(browser, DESK, 'light');
-    await answer(page, { session: FOREMAN_SESSION, card: foremanCard });
+    await answer(page, { session: NO_PAY_SESSION, card: noRatesCard });
     await page.goto('/foreman-dashboard?person=17');
 
     const card = page.getByRole('dialog', { name: 'Картка людини: Мельничук Тарас' });
     await expect(card).toBeVisible();
     await expect(card.getByRole('region', { name: 'Сьогодні' })).toBeVisible();
     await expect(card.getByRole('region', { name: 'Ставки' })).toHaveCount(0);
-    await expect(card.getByRole('link', { name: /Відкрити сторінку/ })).toHaveCount(0);
+    await expect(card.getByRole('region', { name: 'Журнал' })).toBeVisible();
+    await expect(card.getByRole('link', { name: /Відкрити сторінку/ })).toBeVisible();
     await expect(card.getByText(/₴/)).toHaveCount(0);
-    note('profile-no-rates-1440x900: rates section 0, «₴» 0, page link 0');
+    note('profile-no-rates-1440x900: rates section 0, «₴» 0, page link 1, journal 1');
     await page.screenshot({ path: path.join(OUT, 'profile-no-rates-1440x900.png') });
 });
 
@@ -345,14 +376,17 @@ for (const size of [
     test(`self ${size.width}×${size.height}: the phone's «Профіль»`, async ({ browser }) => {
         const page = await open(
             browser,
-            { viewport: size, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+            { viewport: size, hasTouch: true, isMobile: true, deviceScaleFactor: 1 },
             'light',
         );
         await answer(page, { session: { status: 'error' }, worker: true });
         await page.goto('/cabinet');
         await page.getByRole('tab', { name: 'Профіль' }).click();
 
+        await expect(page.getByRole('heading', { name: 'Мій профіль', level: 1 })).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Савчук Ярина' })).toBeVisible();
+        await expect(page.getByText('Листопад, 6 змін')).toBeVisible();
+        await expect(page.getByRole('button', { name: /Вийти/ })).toBeVisible();
         await expect(page.getByRole('region', { name: 'Мої ставки' })).toBeVisible();
         const badge = page.getByRole('button', { name: 'Мій бейдж' });
         await expect(badge).toBeVisible();
