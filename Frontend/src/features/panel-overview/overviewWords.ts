@@ -5,6 +5,8 @@ import type { Order } from '@/api/orders.api';
 import type { ProductionToday } from '@/api/public.api';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 
+import { listOf } from './listOf';
+
 /**
  * The words and number formats the cards of «Огляд» share — kept out of the
  * component files so each of those exports components only (fast refresh).
@@ -38,7 +40,7 @@ export const STAGES: readonly Stage[] = [
 
 /** The articles of an order, once each. */
 export const articlesOf = (order: Pick<Order, 'items'>): string =>
-    [...new Set(order.items.map((item) => item.article))].join(', ');
+    [...new Set(listOf(order.items).map((item) => item.article))].join(', ');
 
 /** The nearest due date first, the undated last; the number breaks a tie. */
 export function byDue(a: Order, b: Order): number {
@@ -52,8 +54,6 @@ export function byDue(a: Order, b: Order): number {
 
 /** Lines the phone shows before «ще N»: the approved picture's three. */
 export const PHONE_LINES = 3;
-/** Lines the desktop shows: what the card holds at 1280×800 without scrolling. */
-export const DESKTOP_LINES = 5;
 
 /** The first `limit` entries and how many are left behind them. */
 export function visibleChanges<T>(

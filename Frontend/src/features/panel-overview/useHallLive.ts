@@ -9,6 +9,7 @@ import { doorKeys, personnelKeys, productionKeys } from '@/api/queryKeys';
 import { todayKyivISO } from '@/lib/date';
 import { SUPERVISOR_RANK } from '@/lib/roles';
 
+import { listOf } from './listOf';
 import { computeHall, type HallLive } from './overviewMath';
 
 /** The tables and the plan move while people sit down; the board's own cadence. */
@@ -81,8 +82,8 @@ export function useHallLive(
     const live = useMemo(() => {
         if (!tables.data) return null;
         return computeHall(
-            hall.data?.items ?? [],
-            tables.data,
+            listOf(hall.data?.items),
+            listOf(tables.data),
             plan.data ?? null,
             door.data ?? null,
             workers,

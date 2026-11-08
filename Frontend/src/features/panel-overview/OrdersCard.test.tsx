@@ -63,3 +63,15 @@ describe('OrdersCard', () => {
         );
     });
 });
+
+describe('OrdersCard with a body that is not a list', () => {
+    it('says there are no orders instead of throwing', () => {
+        render(
+            <OrdersCard
+                orders={answered({ status: 'success' } as unknown as ReturnType<typeof fx.orders>)}
+                today="2026-11-06"
+            />,
+        );
+        expect(screen.getByRole('region', { name: 'Замовлення в роботі' })).toBeInTheDocument();
+    });
+});

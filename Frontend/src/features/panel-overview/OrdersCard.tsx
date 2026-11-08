@@ -4,6 +4,7 @@ import type { Order } from '@/api/orders.api';
 import { Badge, Skeleton } from '@/components/ui';
 import { isOverdue, orderTitle, pieces } from '@/features/control-panel/sections/orders/words';
 
+import { listOf } from './listOf';
 import { articlesOf, byDue, dayMonth, readFailure } from './overviewWords';
 import { CardLink, CardNote, OverviewCard, RetryButton } from './parts';
 
@@ -46,10 +47,10 @@ export default function OrdersCard({
                 <RetryButton onClick={() => void orders.refetch()} />
             </>
         );
-    } else if (orders.data.length === 0) {
+    } else if (listOf(orders.data).length === 0) {
         body = <CardNote>Замовлень у роботі немає.</CardNote>;
     } else {
-        const rows = [...orders.data].sort(byDue);
+        const rows = [...listOf(orders.data)].sort(byDue);
         body = (
             <>
                 {stale && <CardNote>{stale}</CardNote>}

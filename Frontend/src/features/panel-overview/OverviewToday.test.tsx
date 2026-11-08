@@ -141,3 +141,18 @@ describe('OverviewToday', () => {
         expect(handlers.onOpenHall).toHaveBeenCalledOnce();
     });
 });
+
+describe('OverviewToday with a door day missing its rows', () => {
+    it('keeps the panel up: the crash «Системний збій» came from this answer', async () => {
+        session(['view_production']);
+        vi.mocked(doorApi.getDay).mockResolvedValue({ status: 'success' } as unknown as ReturnType<
+            typeof fx.doorDay
+        >);
+        vi.mocked(ordersApi.list).mockResolvedValue({} as unknown as ReturnType<typeof fx.orders>);
+        renderOverview();
+        expect(await screen.findByText('214')).toBeInTheDocument();
+        await waitFor(() =>
+            expect(screen.getByTestId('hall-line')).toHaveTextContent('Зал: сидять 14'),
+        );
+    });
+});

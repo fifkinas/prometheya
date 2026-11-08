@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
+import type { HallItem } from '@/api/production.api';
+
+import { listOf } from './listOf';
 import * as fx from './overviewFixtures';
 import {
     computeHall,
     doorHasEvents,
+    entranceOf,
     foremanRows,
     peopleToday,
     seatEvents,
     seatName,
 } from './overviewMath';
+import { articlesOf } from './overviewWords';
 
 const DAY = '2026-11-06';
 
@@ -135,5 +140,107 @@ describe('seatName', () => {
     it('is the surname and an initial', () => {
         expect(seatName('Савчук Андрій Петрович')).toBe('Савчук А.');
         expect(seatName('Савчук')).toBe('Савчук');
+    });
+});
+
+describe('entranceOf', () => {
+    const door = (id: string, x: number, label?: string): HallItem => ({
+        id,
+        kind: 'door',
+        x,
+        y: 760,
+        w: 80,
+        h: 0,
+        z: 2,
+        payload: label ? { label } : {},
+    });
+
+    it('labels the only door of the hall as the way in', () => {
+        expect(entranceOf([door('d1', 60)])).toEqual({ x: 100, y: 760, text: 'вхід · прохідна' });
+    });
+
+    it('prefers the door the constructor named, with its own name', () => {
+        expect(entranceOf([door('d1', 60), door('d2', 400, 'Головний вхід')])).toEqual({
+            x: 440,
+            y: 760,
+            text: 'Головний вхід',
+        });
+    });
+
+    it('names nothing among several unnamed doors, or with no door at all', () => {
+        expect(entranceOf([door('d1', 60), door('d2', 400)])).toBeNull();
+        expect(entranceOf([])).toBeNull();
+    });
+});
+
+// `validate()` only warns on a contract mismatch, so each reader below is fed
+// a body without its list, as a drifted or mocked answer would arrive.
+const broken = (value: unknown): never => value as never;
+
+describe('a body missing its list', () => {
+    it('listOf reads anything but an array as an empty list', () => {
+        expect(listOf(broken(undefined))).toEqual([]);
+        expect(listOf(broken({ rows: [] }))).toEqual([]);
+        expect(listOf([1, 2])).toEqual([1, 2]);
+    });
+
+    it('doorHasEvents: a door day without rows or unknown', () => {
+        expect(doorHasEvents(broken({ status: 'success' }))).toBe(false);
+        expect(doorHasEvents(broken({ rows: undefined, unknown: [{}] }))).toBe(true);
+    });
+
+    it('computeHall: no tables, no drawing, a plan and a door day without lists', () => {
+        const live = computeHall(
+            broken(undefined),
+            broken({}),
+            broken({ items: undefined }),
+            broken({ rows: undefined }),
+            fx.staff(),
+        );
+        expect(live).toMatchObject({ seated: 0, free: 0, zones: [] });
+    });
+
+    it('computeHall: a planned table whose people are missing', () => {
+        const plan = fx.board(DAY);
+        const items = plan.items.map((item) => ({
+            ...item,
+            payload: { ...item.payload, people: broken(undefined) },
+        }));
+        const live = computeHall(
+            fx.hallItems(),
+            fx.workplaces(DAY),
+            { ...plan, items },
+            fx.doorDay(DAY),
+            fx.staff(),
+        );
+        expect(live.expected).toEqual([]);
+    });
+
+    it('seatEvents: no journal, no tables, a door day without rows', () => {
+        expect(seatEvents(broken(undefined), broken({}), broken({}), DAY)).toEqual([]);
+    });
+
+    it('peopleToday: an attendance answer that is not a list', () => {
+        const people = peopleToday(fx.staff(), broken({ status: 'success' }), DAY, null);
+        expect(people.present).toBe(0);
+        expect(people.listed).toBeGreaterThan(0);
+    });
+
+    it('foremanRows: no shifts, and attendance rows without marks', () => {
+        expect(foremanRows(broken(undefined), fx.liveAttendance(DAY), fx.staff())).toEqual([]);
+        const rows = foremanRows(
+            fx.liveShifts(),
+            fx.liveAttendance(DAY).map((row) => ({ ...row, marks: broken(undefined) })),
+            fx.staff(),
+        );
+        expect(rows).toHaveLength(fx.liveShifts().length);
+    });
+
+    it('entranceOf: a drawing that is not a list', () => {
+        expect(entranceOf(broken(undefined))).toBeNull();
+    });
+
+    it('articlesOf: an order without items', () => {
+        expect(articlesOf(broken({ items: undefined }))).toBe('');
     });
 });

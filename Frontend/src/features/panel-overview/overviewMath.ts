@@ -13,6 +13,8 @@ import { hasStarted } from '@/lib/date';
 import { plural } from '@/lib/plural';
 import { compareWorkers } from '@/lib/roles';
 
+import { listOf } from './listOf';
+
 /**
  * «Р-27», pass 3b: the arithmetic of «Огляд» and «Хто де сидить». No React,
  * so every rule the two screens apply is a function a test can call — and
@@ -49,8 +51,8 @@ export function peopleToday(
     day: string,
     viewerCode: string | null,
 ): PeopleToday {
-    const byId = new Map(attendance.map((row) => [row.worker_id, row]));
-    const roster = workers.filter(
+    const byId = new Map(listOf(attendance).map((row) => [row.worker_id, row]));
+    const roster = listOf(workers).filter(
         (w) =>
             !w.is_hidden &&
             !w.is_external &&
@@ -109,17 +111,17 @@ export function foremanRows(
     attendance: readonly LiveAttendanceRow[],
     workers: readonly StaffMember[],
 ): ForemanRow[] {
-    const byId = new Map(workers.map((w) => [w.id, w]));
+    const byId = new Map(listOf(workers).map((w) => [w.id, w]));
     const sortable = (shift: ShiftLiveStatus) => ({
         id: shift.foreman_id,
         full_name: shift.foreman_name,
         spec_order: byId.get(shift.foreman_id)?.spec_order,
     });
-    return [...shifts]
+    return [...listOf(shifts)]
         .sort((a, b) => compareWorkers(sortable(a), sortable(b)))
         .map((shift) => {
-            const marked = attendance.filter((row) =>
-                row.marks.some((m) => m.foreman === shift.foreman_name),
+            const marked = listOf(attendance).filter((row) =>
+                listOf(row.marks).some((m) => m.foreman === shift.foreman_name),
             ).length;
             const handed = shift.submitted_at && shift.submitted_at !== '-';
             const crew = marked > 0 ? ` · ${people(marked)}` : '';
@@ -222,7 +224,8 @@ export function zoneName(zone: HallItem): string {
 
 /** The door answered with something today; an unconfigured terminal answers nothing. */
 export const doorHasEvents = (door: DoorDay | null | undefined): boolean =>
-    !!door && (door.rows.some((row) => row.presence !== null) || door.unknown.length > 0);
+    !!door &&
+    (listOf(door.rows).some((row) => row.presence !== null) || listOf(door.unknown).length > 0);
 
 /**
  * Who sits where, from three reads: the drawing (zones), the tables with
@@ -237,10 +240,12 @@ export function computeHall(
     door: DoorDay | null,
     workers: readonly StaffMember[],
 ): HallLive {
-    const names = new Map(workers.map((w) => [w.id, w.full_name]));
+    items = listOf(items);
+    workplaces = listOf(workplaces);
+    const names = new Map(listOf(workers).map((w) => [w.id, w.full_name]));
     const seatedIds = new Set(workplaces.flatMap((w) => (w.binding ? [w.binding.worker_id] : [])));
     const doorAt = new Map(
-        (door?.rows ?? []).flatMap((row) =>
+        listOf(door?.rows).flatMap((row) =>
             row.presence ? [[row.worker_id, row.presence.first_in] as const] : [],
         ),
     );
@@ -250,10 +255,10 @@ export function computeHall(
     const expected: ExpectedPerson[] = [];
     const counted = new Set<number>();
     const tableLabel = new Map(workplaces.map((w) => [w.id, w.label_uk]));
-    for (const item of plan?.items ?? []) {
+    for (const item of listOf(plan?.items)) {
         const tableId = item.payload.workplace_id;
         if (item.kind !== 'workplace' || typeof tableId !== 'number') continue;
-        for (const person of item.payload.people ?? []) {
+        for (const person of listOf(item.payload.people)) {
             if (seatedIds.has(person) || counted.has(person)) continue;
             counted.add(person);
             expectedAt.set(tableId, [...(expectedAt.get(tableId) ?? []), person]);
@@ -407,7 +412,7 @@ export function seatEvents(
     limit = 5,
 ): SeatEvent[] {
     const today = (iso: string | null | undefined): iso is string => !!iso && iso.startsWith(day);
-    const journal: SeatEvent[] = logs
+    const journal: SeatEvent[] = listOf(logs)
         .filter((log) => today(log.at) && SEAT_LINES.some((word) => log.desc.startsWith(word)))
         .map((log) => ({
             at: log.at ?? '',
@@ -415,7 +420,7 @@ export function seatEvents(
             text: log.desc,
             source: 'journal',
         }));
-    const seats: SeatEvent[] = workplaces
+    const seats: SeatEvent[] = listOf(workplaces)
         .filter((w) => w.binding && today(w.binding.bound_at))
         .filter(
             (w) =>
@@ -432,7 +437,7 @@ export function seatEvents(
             text: `за столом «${w.label_uk}»`,
             source: 'seat',
         }));
-    const passes: SeatEvent[] = (door?.rows ?? [])
+    const passes: SeatEvent[] = listOf(door?.rows)
         .filter((row) => today(row.presence?.first_in))
         .map((row) => ({
             at: row.presence?.first_in ?? '',
@@ -444,4 +449,31 @@ export function seatEvents(
     return [...journal, ...seats, ...passes]
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
         .slice(0, limit);
+}
+
+/** Where the hall is entered, and the words that name it on the plan. */
+export interface Entrance {
+    /** The door's middle, in plan units. */
+    x: number;
+    y: number;
+    text: string;
+}
+
+/**
+ * The entrance S7 labels on the plan. A door the constructor named carries
+ * its own name; a hall with a single door is entered through it, so that door
+ * reads «вхід · прохідна» as the approved picture writes it. Several unnamed
+ * doors name no entrance: which one it is cannot be told from the drawing,
+ * and a guess on the plan would be a wrong fact.
+ */
+export function entranceOf(items: readonly HallItem[]): Entrance | null {
+    const doors = listOf(items).filter((item) => item.kind === 'door');
+    const named = doors.find((door) => door.payload.label?.trim());
+    const door = named ?? (doors.length === 1 ? doors[0] : undefined);
+    if (!door) return null;
+    return {
+        x: door.x + door.w / 2,
+        y: door.y + door.h / 2,
+        text: named?.payload.label?.trim() ?? 'вхід · прохідна',
+    };
 }
