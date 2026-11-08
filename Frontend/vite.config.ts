@@ -127,6 +127,9 @@ export default defineConfig({
         sentryVitePlugin({
             org: 'stas-6t',
             project: 'javascript-react',
+            // «СК-42»: the plugin reports its own usage to Sentry by default, on
+            // every build, token or not — a CI or e2e build must not phone home.
+            telemetry: false,
         }),
     ],
 
