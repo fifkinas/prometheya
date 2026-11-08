@@ -18,7 +18,7 @@ function More({
     if (n === 0) return null;
     const words = `ще ${String(n)}`;
     return (
-        <li className={`px-4 py-1.5 text-[13px] ${className}`}>
+        <p className={`m-0 shrink-0 border-t border-line px-4 py-1.5 text-[13px] ${className}`}>
             {onOpen ? (
                 <button
                     type="button"
@@ -30,7 +30,7 @@ function More({
             ) : (
                 <span className="text-ink-subtle">{words}</span>
             )}
-        </li>
+        </p>
     );
 }
 
@@ -98,17 +98,17 @@ export default function ChangesCard({
                 {stale && <CardNote>{stale}</CardNote>}
                 <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
                     {shown.map(line)}
-                    <More
-                        n={visibleChanges(changes.data.entries, PHONE_LINES).more}
-                        onOpen={onOpenAll}
-                        className="md:hidden"
-                    />
-                    <More
-                        n={Math.max(0, total - DESKTOP_LINES)}
-                        onOpen={onOpenAll}
-                        className="hidden md:block"
-                    />
                 </ul>
+                <More
+                    n={visibleChanges(changes.data.entries, PHONE_LINES).more}
+                    onOpen={onOpenAll}
+                    className="md:hidden"
+                />
+                <More
+                    n={Math.max(0, total - DESKTOP_LINES)}
+                    onOpen={onOpenAll}
+                    className="hidden md:block"
+                />
             </>
         );
     }

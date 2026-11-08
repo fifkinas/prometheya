@@ -20,9 +20,10 @@ describe('ChangesCard', () => {
         expect(
             entries.slice(PHONE_LINES).every((li) => li.className.includes('hidden md:grid')),
         ).toBe(true);
-        // The phone's «ще 4» is hidden from `md:`, the desktop's «ще 2» below it.
-        expect(screen.getByText('ще 4').closest('li')).toHaveClass('md:hidden');
-        expect(screen.getByText('ще 2').closest('li')).toHaveClass('hidden', 'md:block');
+        // Under the list, not in it, so a short card never clips them: the phone's
+        // «ще 4» is hidden from `md:`, the desktop's «ще 2» below it.
+        expect(screen.getByText('ще 4').closest('p')).toHaveClass('md:hidden');
+        expect(screen.getByText('ще 2').closest('p')).toHaveClass('hidden', 'md:block');
         expect(entries[0]).toHaveTextContent(
             '07.11Зміна: Явку можна змінити кільком людям одразу.',
         );
