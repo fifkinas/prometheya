@@ -48,6 +48,7 @@ from api.routers.print_agent import (
     AGENT_UNKNOWN_KEY_DETAIL,
 )
 from core.printer_registry import PrinterRecord
+from core.serials import serial_for_people
 from database.models import BatteryConfig, PrintAgent, Printer
 from services import print_agent_service as agents
 
@@ -876,7 +877,7 @@ async def test_a_run_that_stops_half_way_hands_back_the_serials_that_did_not_pri
     assert "Надруковано 2 із 5" in run.detail
     # The last label that did come out, so the person can find the place in the
     # stack where the run stopped.
-    assert unit_labels.CAUSE_STOPPED.format(serial=wanted[1]) in run.detail
+    assert unit_labels.CAUSE_STOPPED.format(number=serial_for_people(wanted[1])) in run.detail
     assert "Надрукувати решту" in run.detail
 
 

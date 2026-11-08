@@ -263,11 +263,11 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         expect(await numbersOf()).toEqual(second.map(serialForPeople));
         // The label named is the last one that DID come out, which is where the
         // person finds the place in the stack the run stopped at. The server's
-        // sentence names it by its ten digits.
+        // sentence names it as the label prints it, «№ N» («З-12»).
         const lastOut = second[0] ?? '';
         await expect(
             worker.getByText(
-                `Надруковано 1 із 2. Принтер перестав відповідати після етикетки ${lastOut}.`,
+                `Надруковано 1 із 2. Принтер перестав відповідати після етикетки ${serialForPeople(lastOut)}.`,
             ),
         ).toBeVisible();
 

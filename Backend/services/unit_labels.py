@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.logger import logger
 from core.printer_registry import UNIT_QR_KIND, PrinterRecord, printer_for_kind
+from core.serials import serial_for_people
 from database.models import BatteryConfig
 from services import printer_service
 from services.label_render import TitleSetting
@@ -74,7 +75,9 @@ RUN_BUDGET_SECONDS = 240.0
 PARTIAL_RUN = (
     "Надруковано {done} із {total}. {cause} Натисніть «Надрукувати решту», коли принтер відповість."
 )
-CAUSE_STOPPED = "Принтер перестав відповідати після етикетки {serial}."
+# «З-12»: the label is named the way it is printed on the roll, «№ 2808».
+CAUSE_STOPPED = "Принтер перестав відповідати після етикетки {number}."
+CAUSE_STOPPED_FIRST = "Принтер перестав відповідати до першої етикетки."
 CAUSE_STALLED = "Принтер не приймає дані: перевірте папір, кришку головки і паузу на принтері."
 CAUSE_TOO_LONG = "Друк тривав довше за чотири хвилини."
 
@@ -216,7 +219,9 @@ def _cause_of(exc: Exception, printed: list[str], timed_out: bool) -> str:
         return CAUSE_STALLED
     if timed_out:
         return CAUSE_TOO_LONG
-    return CAUSE_STOPPED.format(serial=printed[-1] if printed else "—")
+    if not printed:
+        return CAUSE_STOPPED_FIRST
+    return CAUSE_STOPPED.format(number=serial_for_people(printed[-1]))
 
 
 async def queue_unit_labels(
