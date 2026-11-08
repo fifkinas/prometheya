@@ -23,13 +23,13 @@ export function StageCell({
 }) {
     return (
         <div
-            className={`flex min-w-0 flex-col gap-1 px-4 py-3 md:px-[18px] md:py-3.5 [@media(max-height:820px)]:py-2.5 ${className}`}
+            className={`flex min-w-0 flex-col gap-1 px-4 py-3 md:px-[18px] md:py-3.5 [@media(max-height:820px)]:md:py-2 ${className}`}
         >
             <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted">
                 <Icon size={16} aria-hidden="true" />
                 {word}
             </span>
-            <span className="text-[30px] font-extrabold leading-none tracking-tight text-ink tabular-nums md:text-[38px] [@media(max-height:820px)]:md:text-[32px]">
+            <span className="text-[30px] font-extrabold leading-none tracking-tight text-ink tabular-nums md:text-[38px] [@media(max-height:820px)]:md:text-[28px]">
                 {figure}
             </span>
             {sub && (

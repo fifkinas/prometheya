@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -19,7 +19,7 @@ import {
     type HallSeat,
     type HallZone,
 } from './overviewMath';
-import { useFitHeight } from './useFitHeight';
+import { useBoxSize, useFitHeight } from './useFitHeight';
 import { useHallLive } from './useHallLive';
 
 export interface WhoSitsWhereProps {
@@ -36,17 +36,15 @@ export interface WhoSitsWhereProps {
     onOpenJournal?: (() => void) | undefined;
 }
 
-/** The app shell's bottom padding at `lg:`. */
-const SHELL_BOTTOM = 24;
 /** The plan is never a sliver: below this it takes its room and the page scrolls. */
-const PLAN_MIN = 220;
+const PLAN_MIN = 200;
 
 // ------------------------------------------------------------------ a seat
 
 function SeatFace({ seat, color }: { seat: HallSeat; color: HallZone['color'] }) {
     if (seat.state === 'seated' && seat.worker) {
         return (
-            <span className="relative grid h-[34px] w-[34px] place-items-center rounded-full text-[11px] font-bold text-on-zone [@media(min-width:1440px)]:h-[40px] [@media(min-width:1440px)]:w-[40px]">
+            <span className="relative grid h-[30px] w-[30px] place-items-center rounded-full text-[11px] font-bold text-on-zone [@media(min-width:1440px)]:h-[34px] [@media(min-width:1440px)]:w-[34px]">
                 <span
                     aria-hidden="true"
                     className="absolute inset-0 rounded-full"
@@ -61,16 +59,16 @@ function SeatFace({ seat, color }: { seat: HallSeat; color: HallZone['color'] })
     }
     if (seat.state === 'expected' && seat.worker) {
         return (
-            <span className="relative grid h-[34px] w-[34px] place-items-center rounded-full border-2 border-dashed border-warning text-[11px] font-bold text-warning [@media(min-width:1440px)]:h-[40px] [@media(min-width:1440px)]:w-[40px]">
+            <span className="relative grid h-[30px] w-[30px] place-items-center rounded-full border-2 border-dashed border-warning text-[11px] font-bold text-warning [@media(min-width:1440px)]:h-[34px] [@media(min-width:1440px)]:w-[34px]">
                 {initialsOf(seat.worker.name)}
-                <span className="absolute -bottom-[10px] left-1/2 -translate-x-1/2 whitespace-nowrap text-[10.5px] font-semibold text-warning">
+                <span className="absolute -bottom-[13px] left-1/2 -translate-x-1/2 whitespace-nowrap text-[10.5px] font-semibold text-warning">
                     чекаємо
                 </span>
             </span>
         );
     }
     return (
-        <span className="grid h-[34px] w-[34px] place-items-center rounded-full border-[1.5px] border-dashed border-line-strong text-[10px] text-ink-subtle [@media(min-width:1440px)]:h-[40px] [@media(min-width:1440px)]:w-[40px]">
+        <span className="grid h-[30px] w-[30px] place-items-center rounded-full border-[1.5px] border-dashed border-line-strong text-[10px] text-ink-subtle [@media(min-width:1440px)]:h-[34px] [@media(min-width:1440px)]:w-[34px]">
             {seat.state === 'off' ? 'вимк.' : 'вільно'}
         </span>
     );
@@ -86,7 +84,7 @@ function SeatTile({
     onPersonClick?: ((workerId: number) => void) | undefined;
 }) {
     const tile =
-        'flex min-w-0 flex-col items-center gap-[14px] rounded-md border border-line bg-surface px-1 pb-1.5 pt-2';
+        'flex min-w-0 flex-col items-center gap-[12px] rounded-md border border-line bg-surface px-1 pb-1 pt-1.5';
     const code = (
         <b className="max-w-full truncate text-[11.5px] font-semibold text-ink-muted">
             {seat.label}
@@ -149,7 +147,7 @@ function ZoneCard({
                     {zone.seated} з {zone.active}
                 </span>
             </h3>
-            <ul className="relative m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(78px,1fr))] gap-1.5 p-0">
+            <ul className="relative m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-1.5 p-0">
                 {zone.seats.map((seat) => (
                     <SeatTile
                         key={seat.tableId}
@@ -231,7 +229,7 @@ function ExpectedCard({
     return (
         <section
             aria-label="Очікуються, ще не сіли"
-            className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-line bg-surface"
+            className="flex max-h-[60%] min-h-0 shrink-0 flex-col overflow-hidden rounded-lg border border-line bg-surface"
         >
             <div className="flex items-center gap-3 px-4 pb-1 pt-3">
                 <h2 className="m-0 text-[15px] font-bold text-ink">Очікуються, ще не сіли</h2>
@@ -346,14 +344,21 @@ export default function WhoSitsWhere({
         [tables.data],
     );
 
+    // The left column is sized to the window; the zone cards take what they
+    // need up to what leaves the plan its minimum, and the plan takes the rest.
+    const columnRef = useRef<HTMLDivElement>(null);
+    const column = useFitHeight(columnRef, PLAN_MIN + 160, live !== null);
     const frameRef = useRef<HTMLDivElement>(null);
-    const planHeight = useFitHeight(frameRef, SHELL_BOTTOM, PLAN_MIN) ?? 320;
-    const [view, setView] = useState<HallView>({ x: 0, y: 0, scale: 1 });
-    // Framed whenever the drawing or the frame changes size; a pan in between is the reader's.
-    useEffect(() => {
-        const width = frameRef.current?.clientWidth ?? 0;
-        if (items.length > 0 && width > 0) setView(fitView(bounds(items), width, planHeight));
-    }, [items, planHeight]);
+    const frame = useBoxSize(frameRef, live !== null);
+    // Framed to the drawing whenever the drawing or the frame changes size; a
+    // pan or zoom in between is the reader's, until the next change.
+    const frameKey = `${String(frame.width)}x${String(frame.height)}@${String(hall.dataUpdatedAt)}`;
+    const fitted = useMemo(
+        () => fitView(bounds(items), frame.width, frame.height),
+        [items, frame.width, frame.height],
+    );
+    const [moved, setMoved] = useState<{ key: string; view: HallView } | null>(null);
+    const view = moved?.key === frameKey ? moved.view : fitted;
 
     const events = useMemo(
         () =>
@@ -409,6 +414,33 @@ export default function WhoSitsWhere({
                     )}
                 </p>
                 <div
+                    className="flex flex-wrap gap-x-3.5 gap-y-1 text-[12.5px] text-ink-muted"
+                    aria-hidden="true"
+                >
+                    <span className="inline-flex items-center gap-1.5">
+                        <i className="block h-3.5 w-3.5 rounded-full bg-ink-subtle" />
+                        за столом
+                    </span>
+                    {live.expected && (
+                        <span className="inline-flex items-center gap-1.5">
+                            <i className="block h-3.5 w-3.5 rounded-full border-2 border-dashed border-warning" />
+                            за планом, ще не сів
+                        </span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5">
+                        <i className="block h-3.5 w-3.5 rounded-full border-[1.5px] border-dashed border-line-strong" />
+                        вільно
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <i className="block h-2 w-[18px] rounded-[2px] bg-hall-brick" />
+                        цегла
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <i className="block h-2 w-[18px] rounded-[2px] border-2 border-hall-glass" />
+                        скло
+                    </span>
+                </div>
+                <div
                     data-testid="hall-figures"
                     aria-label="Зараз у залі"
                     className="ml-auto flex flex-nowrap items-baseline gap-x-[22px]"
@@ -428,42 +460,24 @@ export default function WhoSitsWhere({
                 </div>
             </div>
 
-            <div
-                className="flex flex-wrap gap-x-3.5 gap-y-1 text-[12.5px] text-ink-muted"
-                aria-hidden="true"
-            >
-                <span className="inline-flex items-center gap-1.5">
-                    <i className="block h-3.5 w-3.5 rounded-full bg-ink-subtle" />
-                    за столом
-                </span>
-                {live.expected && (
-                    <span className="inline-flex items-center gap-1.5">
-                        <i className="block h-3.5 w-3.5 rounded-full border-2 border-dashed border-warning" />
-                        за планом, ще не сів
-                    </span>
-                )}
-                <span className="inline-flex items-center gap-1.5">
-                    <i className="block h-3.5 w-3.5 rounded-full border-[1.5px] border-dashed border-line-strong" />
-                    вільно
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                    <i className="block h-2 w-[18px] rounded-[2px] bg-hall-brick" />
-                    цегла
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                    <i className="block h-2 w-[18px] rounded-[2px] border-2 border-hall-glass" />
-                    скло
-                </span>
-            </div>
-
             <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_268px] [@media(min-width:1361px)]:lg:grid-cols-[minmax(0,1fr)_320px]">
-                <div className="flex min-w-0 flex-col gap-3">
+                <div
+                    ref={columnRef}
+                    className="flex min-h-0 min-w-0 flex-col gap-3"
+                    style={column !== null ? { height: column } : undefined}
+                >
                     {live.zones.length === 0 ? (
                         <CardNote>
                             У залі ще немає столів — їх додають у конструкторі залу.
                         </CardNote>
                     ) : (
-                        <div data-testid="zone-cards" className="grid gap-2.5 sm:grid-cols-2">
+                        <div
+                            data-testid="zone-cards"
+                            className="grid shrink-0 gap-2.5 overflow-y-auto sm:grid-cols-2"
+                            style={
+                                column !== null ? { maxHeight: column - PLAN_MIN - 12 } : undefined
+                            }
+                        >
                             {live.zones.map((zone) => (
                                 <ZoneCard
                                     key={zone.key}
@@ -476,8 +490,7 @@ export default function WhoSitsWhere({
                     <div
                         ref={frameRef}
                         data-testid="hall-plan"
-                        className="relative overflow-hidden rounded-lg border border-line bg-surface"
-                        style={{ height: planHeight }}
+                        className={`relative overflow-hidden rounded-lg border border-line bg-surface ${column !== null ? 'min-h-0 flex-1' : 'h-[320px]'}`}
                     >
                         {hall.isPending ? (
                             <Skeleton className="h-full w-full" />
@@ -499,7 +512,7 @@ export default function WhoSitsWhere({
                                 selectedId={null}
                                 editable={false}
                                 view={view}
-                                onView={setView}
+                                onView={(next) => setMoved({ key: frameKey, view: next })}
                                 onSelect={(id) => {
                                     const item = items.find((it) => it.id === id);
                                     const tableId = item?.payload.workplace_id;
@@ -517,7 +530,10 @@ export default function WhoSitsWhere({
                     </div>
                 </div>
 
-                <aside className="flex min-w-0 flex-col gap-3.5">
+                <aside
+                    className="flex min-h-0 min-w-0 flex-col gap-3.5"
+                    style={column !== null ? { height: column } : undefined}
+                >
                     {live.expected ? (
                         <ExpectedCard
                             expected={live.expected}
@@ -553,7 +569,7 @@ export default function WhoSitsWhere({
                             {events.length === 0 ? (
                                 <CardNote>Сьогодні за столи ще ніхто не сідав.</CardNote>
                             ) : (
-                                <ul className="m-0 list-none p-0">
+                                <ul className="m-0 min-h-0 list-none overflow-y-auto p-0">
                                     {events.map((event) => (
                                         <li
                                             key={`${event.source}-${event.at}-${event.who}`}

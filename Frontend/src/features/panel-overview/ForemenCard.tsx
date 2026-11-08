@@ -36,7 +36,7 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
                     {rows.map((row) => (
                         <li
                             key={row.id}
-                            className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1.5"
+                            className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1"
                         >
                             <Avatar name={row.name} size="sm" />
                             <div className="flex min-w-0 flex-1 flex-col">

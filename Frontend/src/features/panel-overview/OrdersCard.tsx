@@ -62,7 +62,7 @@ export default function OrdersCard({
                         return (
                             <li
                                 key={order.id}
-                                className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1.5"
+                                className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1"
                             >
                                 <div className="flex min-w-0 flex-[1.4] flex-col">
                                     <b className="truncate text-[14px] font-semibold text-ink tabular-nums">
@@ -75,7 +75,7 @@ export default function OrdersCard({
                                 {share !== null && (
                                     <span
                                         aria-hidden="true"
-                                        className="hidden h-1.5 min-w-[40px] flex-1 overflow-hidden rounded-full bg-surface-hover sm:block"
+                                        className="hidden h-1.5 min-w-[40px] flex-1 overflow-hidden rounded-full bg-surface-hover xl:block"
                                     >
                                         <span
                                             className="block h-full origin-left rounded-full bg-accent"

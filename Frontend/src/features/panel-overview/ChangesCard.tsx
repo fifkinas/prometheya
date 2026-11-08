@@ -81,7 +81,7 @@ export default function ChangesCard({
                 <li
                     key={`${entry.at}-${String(index)}`}
                     data-phone-hidden={index >= PHONE_LINES ? 'true' : undefined}
-                    className={`grid grid-cols-[44px_minmax(0,1fr)] gap-2 border-t border-line px-4 py-[7px] text-[13.5px] leading-snug first:border-t-0 [@media(max-height:820px)]:py-[5px] ${index >= PHONE_LINES ? 'hidden md:grid' : ''}`}
+                    className={`grid grid-cols-[44px_minmax(0,1fr)] gap-2 border-t border-line px-4 py-[7px] text-[13.5px] leading-snug first:border-t-0 [@media(max-height:820px)]:py-[3px] ${index >= PHONE_LINES ? 'hidden md:grid' : ''}`}
                 >
                     <span className="text-ink-subtle tabular-nums">
                         {dayMonth(entry.at.slice(0, 10))}

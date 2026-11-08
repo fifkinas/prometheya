@@ -33,10 +33,8 @@ export interface OverviewTodayProps {
     onOpenOrders?: (() => void) | undefined;
 }
 
-/** The app shell's bottom padding at `lg:`: the screen ends where the page does. */
-const SHELL_BOTTOM = 24;
 /** Below this the rows would be slivers; the screen then scrolls rather than lies. */
-const MIN_HEIGHT = 520;
+const MIN_HEIGHT = 400;
 
 /**
  * «Огляд» on one screen («Р-27», S5): the floor by stage and the day's scrap,
@@ -66,9 +64,10 @@ export default function OverviewToday({
     const { floor, scrap, orders, changes, hall, people, foremen } = overview;
 
     const ref = useRef<HTMLDivElement>(null);
-    const height = useFitHeight(ref, SHELL_BOTTOM, MIN_HEIGHT);
+    const height = useFitHeight(ref, MIN_HEIGHT);
     const asOf =
         floor.dataUpdatedAt > 0 ? kyivClock(new Date(floor.dataUpdatedAt).toISOString()) : null;
+    const when = `сьогодні, ${dayMonth(today)}${asOf ? ` · станом на ${asOf}` : ''}`;
     const seated = canViewProduction && hall.live ? hall.live.seated : null;
     const row =
         'grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-[14px] [@media(max-height:820px)]:lg:gap-2.5';
@@ -80,10 +79,11 @@ export default function OverviewToday({
             style={height !== null ? { height } : undefined}
             className="flex min-h-0 flex-col gap-3 lg:gap-[14px] [@media(max-height:820px)]:lg:gap-2.5"
         >
-            <p className="m-0 shrink-0 text-[13px] text-ink-muted tabular-nums">
-                сьогодні, {dayMonth(today)}
-                {asOf && ` · станом на ${asOf}`}
-            </p>
+            {/* The day and the hour of the figures: on the hall line when there
+                is one, so the screen spends no row on it. */}
+            {!canViewProduction && (
+                <p className="m-0 shrink-0 text-[13px] text-ink-muted tabular-nums">{when}</p>
+            )}
 
             <section
                 data-card="stages"
@@ -95,7 +95,7 @@ export default function OverviewToday({
                     seatedByKind={canViewProduction ? (hall.live?.seatedByKind ?? null) : null}
                 />
                 <DefectCard scrap={scrap} />
-                {canViewProduction && <HallCard hall={hall} onOpen={onOpenHall} />}
+                {canViewProduction && <HallCard hall={hall} onOpen={onOpenHall} when={when} />}
             </section>
 
             <div className={row}>
