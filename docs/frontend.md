@@ -1403,11 +1403,11 @@ the rates meant scrolling past the whole plant and opening a drawer. It is a
 `Tabs` strip at the top of «Огляд» now, with the sections as `TabPanel`s
 (owner, 27.08.2026).
 
-The order is `today → export → output → specs → print`, and it is the owner's
-of 28.08.2026: today's picture, the paperwork with a deadline on it, what was
-built, the dictionary, and the print matrix last as the one nobody opens twice
-a month. Nothing pins the order but `MainTab.test.tsx`, which reads the strip
-and compares the five labels — `focusRoster` addresses `'today'` by id.
+The order is `today → hall → export → output → specs → print`: the owner's of
+28.08.2026 (today's picture, the paperwork with a deadline on it, what was
+built, the dictionary, the print matrix last) with «Хто де сидить» added second
+by «Р-27» pass 3b (08.11.2026). Nothing pins the order but `MainTab.test.tsx`,
+which reads the strip and compares the labels.
 
 **Two sections left the strip the same day, each to the screen that already
 answers its question.** Neither is a copy: a second rate editor would be two
@@ -1441,10 +1441,16 @@ controls writing one setting.
 - «Оголошення» → «Звук», where the schedule and the volume already are. See
   the card order in that tab below.
 
-What stays outside the strip, above it, is what is true of every section: the
-date the screen is showing, and «Моя явка сьогодні». `focusRoster` — the jump
-from the global search — sets the section back to `today` before scrolling, or
-it would scroll to a roster that is not rendered.
+**The «Огляд» and «Хто де сидить» tabs fit the window («Р-27», pass 3b).** From 1024 px
+`features/panel-overview` takes the window's height less what sits below it
+(`useFitHeight`); a long list scrolls inside its card, never the page (a phone:
+one column, «ще N»). The day's people are counters with a «Табель» link; the
+roster, «Дані за день» and the export moved to «Вивантаження й табель», and the
+date and «Моя явка сьогодні» draw only on sections that do not fit the window.
+`focusRoster` — the jump from the global search — sets the section to `export`
+before scrolling, or it would scroll to a roster that is not rendered. A card
+whose read the viewer may not make is absent (orders without `manage_orders`,
+the hall without `view_production`, «очікуються» below rank 5).
 
 «Показати чернетки» moved into the roster's own `CardHeader` action, beside
 «Показати всіх». It is a property of that list, and as a card of its own above
