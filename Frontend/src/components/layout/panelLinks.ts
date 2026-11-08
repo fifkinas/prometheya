@@ -1,21 +1,15 @@
-import {
-    CalendarDays,
-    ClipboardCheck,
-    Home,
-    SlidersHorizontal,
-    Warehouse,
-    type LucideIcon,
-} from 'lucide-react';
+import { ClipboardCheck, Home, SlidersHorizontal, Warehouse, type LucideIcon } from 'lucide-react';
 
 export interface PanelLink {
     /** Route the entry navigates to; doubles as the identity key. */
     to: string;
     label: string;
     /**
-     * Session permission that opens the target panel, or null when every
-     * signed-in person may go (the worker cabinet is everyone's own screen).
+     * Session permission that opens the target panel — any one of a list —
+     * or null when every signed-in person may go (the worker cabinet is
+     * everyone's own screen).
      */
-    permission: string | null;
+    permission: string | readonly string[] | null;
     icon: LucideIcon;
 }
 
@@ -30,17 +24,14 @@ export interface PanelLink {
  * each shell's footer separately.
  */
 const PANEL_LINKS: readonly PanelLink[] = [
+    // «Р-27» pass 3: the control panel and the HR page are one «Панель». Its
+    // door is any item opening, so the link is offered on the rights its two
+    // predecessors were; the panel itself says so if nothing opens after all.
     {
-        to: '/control-panel',
-        label: 'Панель керування',
-        permission: 'access_control_panel',
+        to: '/panel',
+        label: 'Панель',
+        permission: ['access_control_panel', 'view_all_logs'],
         icon: SlidersHorizontal,
-    },
-    {
-        to: '/hr-dashboard',
-        label: 'HR-календар',
-        permission: 'view_all_logs',
-        icon: CalendarDays,
     },
     { to: '/warehouse', label: 'Склад', permission: 'view_warehouse', icon: Warehouse },
     {
@@ -53,7 +44,9 @@ const PANEL_LINKS: readonly PanelLink[] = [
 ];
 
 /**
- * The links this session may follow, minus the screen it is standing on.
+ * The links this session may follow, minus the screen it is standing on —
+ * the link's own address or any address under it (`/panel/people/staff` is
+ * standing on «Панель»).
  *
  * `isExternal` («У-1», 02.10.2026): the order partner from Dnipro has no
  * cabinet — the cabinet is a worker's own day, and he is not on the plant's
@@ -64,11 +57,14 @@ export function panelLinksFor(
     currentPath: string,
     isExternal = false,
 ): PanelLink[] {
+    const opens = (permission: string | readonly string[]) =>
+        typeof permission === 'string'
+            ? permissions.includes(permission)
+            : permission.some((right) => permissions.includes(right));
     return PANEL_LINKS.filter(
         (link) =>
             link.to !== currentPath &&
-            (link.permission
-                ? permissions.includes(link.permission)
-                : !(isExternal && link.to === '/cabinet')),
+            !currentPath.startsWith(`${link.to}/`) &&
+            (link.permission ? opens(link.permission) : !(isExternal && link.to === '/cabinet')),
     );
 }

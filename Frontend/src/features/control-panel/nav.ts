@@ -22,19 +22,20 @@ import {
 import type { NavItem } from '@/components/layout/types';
 import { FULL_AUTHORITY_RANK, SUPERVISOR_RANK } from '@/lib/roles';
 
-// One nav config drives the sidebar (≥768) and the TopBar tab strip (<768).
-// The permission on each item only hides the section from the chrome — the
-// server still enforces on every request behind it.
+// The seventeen sections of the former control panel, each with the right
+// that opens it. Since «Р-27» pass 3 they are the items of the one panel
+// «Панель»: `features/panel/sections.ts` groups them under eight sections and
+// owns `sectionsFor` / `sectionLabel`. The list itself stays here, literal,
+// because `Backend/tests/test_panel_sections_edit.py` reads this file and
+// holds it equal to `PANEL_SECTIONS` — the ids a bundle's list names («Р-16»).
+// The permission on each item only hides it from the chrome — the server
+// still enforces on every request behind it.
 //
 // `as const satisfies` rather than a plain annotation: TabId is derived from
 // this list below, and the two used to be written out separately. They drifted
 // — «Принтери» was in the list and not in the type, so the type that
 // usePersistentState<TabId> is parameterised by named a set of sections that
 // did not match the sections that exist.
-//
-// Its own module because the global search needs the same list: a result has
-// to say which section holds it, and the palette is what ControlPanel renders,
-// so reading it back out of ControlPanel would be a cycle.
 export const NAV = [
     { id: 'main', label: 'Огляд', icon: LayoutDashboard, permission: 'view_all_logs' },
     // «КЯ-4» (25.10.2026): the floor on its own, for whoever reads it without
@@ -100,10 +101,6 @@ export const NAV = [
 /** Exactly the sections that exist, because it is read off the list of them. */
 export type TabId = (typeof NAV)[number]['id'];
 
-/** The Ukrainian name of a section, for saying where a search hit lives. */
-export const sectionLabel = (id: TabId): string =>
-    NAV.find((item) => item.id === id)?.label ?? 'Панель керування';
-
 /**
  * Does a section open for these rights, this bundle list and this rank?
  *
@@ -123,26 +120,3 @@ export const opensSection = (
     (!item.withoutPermission || !permissions.includes(item.withoutPermission)) &&
     (!allowed || allowed.includes(item.id)) &&
     (item.minRank === undefined || (rank !== undefined && rank >= item.minRank));
-
-/**
- * The sections a given set of rights opens, in nav order («Л-2d», fix 5).
- *
- * Two screens ask this and must not answer it differently: the panel itself,
- * which has to say something other than a blank page when the answer is empty,
- * and the dossier's rights matrix, where «Відкриває панель керування» has to
- * name what it would actually open for THIS person — a right that opens a door
- * onto nothing is the switch the owner reported as doing nothing.
- *
- * `allowed` is the bundle's own section list («Р-16»), null or absent for
- * «every one the rights open»: the panel draws the overlap of the two, so the
- * row must name the overlap too. `rank` is the person's step: without it a
- * section behind a rank is left out.
- */
-export const sectionsFor = (
-    permissions: readonly string[],
-    allowed?: readonly string[] | null,
-    rank?: number,
-): string[] =>
-    NAV.filter((item: NavItem) => opensSection(item, permissions, allowed, rank)).map(
-        (item) => item.label,
-    );

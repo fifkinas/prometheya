@@ -241,26 +241,25 @@ export default function MobileAuth({ cabinet = false }: MobileAuthProps) {
             // button; the landing waits for the same answer instead of
             // guessing from the role and flashing the wrong screen.
             if (!sessionChecked) return <FullScreenLoader label="Перевіряємо сесію" />;
-            if (landing === 'control_panel') {
-                return <Navigate to="/control-panel" replace />;
-            }
-            if (landing === 'hr') {
-                return <Navigate to="/hr-dashboard" replace />;
+            // «Р-27», pass 3: the control panel and the HR page are one
+            // «Панель»; it lands on the section this session opens.
+            if (landing === 'control_panel' || landing === 'hr') {
+                return <Navigate to="/panel" replace />;
             }
         }
 
         // The best door this session can open — drawn as a button in the
         // cabinet, so the way back out of «Кабінет працівника» is visible
         // rather than remembered. Null for an ordinary worker.
-        const panelAction = sessionPermissions.includes('access_control_panel')
-            ? { label: 'Панель керування', onClick: () => navigate('/control-panel') }
-            : sessionPermissions.includes('view_all_logs')
-              ? { label: 'HR-календар', onClick: () => navigate('/hr-dashboard') }
-              : sessionPermissions.includes('view_warehouse')
-                ? { label: 'Склад', onClick: () => navigate('/warehouse') }
-                : sessionPermissions.includes('submit_reports')
-                  ? { label: 'Панель бригадира', onClick: () => navigate('/foreman-dashboard') }
-                  : null;
+        const panelAction =
+            sessionPermissions.includes('access_control_panel') ||
+            sessionPermissions.includes('view_all_logs')
+                ? { label: 'Панель', onClick: () => navigate('/panel') }
+                : sessionPermissions.includes('view_warehouse')
+                  ? { label: 'Склад', onClick: () => navigate('/warehouse') }
+                  : sessionPermissions.includes('submit_reports')
+                    ? { label: 'Панель бригадира', onClick: () => navigate('/foreman-dashboard') }
+                    : null;
 
         return (
             <div className="min-h-screen w-full bg-canvas">

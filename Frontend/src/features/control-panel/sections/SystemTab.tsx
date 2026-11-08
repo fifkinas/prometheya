@@ -1,7 +1,5 @@
 import { CardBoundary } from '@/TabletApp/components/CardBoundary';
-import AccessesCard from '@/features/control-panel/sections/system/AccessesCard';
 import BackupPanel from '@/features/control-panel/sections/system/BackupPanel';
-import HikConnectPanel from '@/features/control-panel/sections/system/HikConnectPanel';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
 import KioskPasswordCard from '@/features/control-panel/sections/system/KioskPasswordCard';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
@@ -28,9 +26,6 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * subtracts, as dated rows. The section is `manage_system`, the right its
  * writes check, so the card is always drawn here.
  *
- * «Hik-Connect» («ХК-3», 18.10.2026) needs no door of its own: the section's
- * own MANAGE_SYSTEM is the right every route behind it checks (design §6).
- *
  * «И-1» (18.10.2026) added «Резервна копія», drawn for the «Програміст» card
  * alone (its routes are behind `RequireProgrammer`; nobody else is told it
  * exists, since there is nothing they could do with it), and moved
@@ -39,11 +34,9 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  * stand right after the server's load; the tablet password stays last, after
  * the breaks, as device administration was last on the printers tab too.
  *
- * «Доступи та офбординг» («И-5b», 23.10.2026) is drawn for `manage_accesses`
- * alone — «Директор» and «Програміст», not the shift lead whose
- * `manage_system` opens this tab — right after the copies, since both are
- * about what the plant would lose. Below the right one line names who keeps
- * the registry, as «Зберігання даних» does, instead of a card that answers 403.
+ * «Доступи та офбординг» («И-5b») and «Hik-Connect» («ХК-3») moved out on
+ * «Р-27» pass 3: their subject is access and keys, and «Панель» gives that a
+ * section of its own, «Безпека» (`SecurityTab`).
  *
  * «Початок зміни» («ТГ-1», 05.11.2026) stands above the breaks, its neighbour in
  * the plant's day: `manage_system`, the right its route checks.
@@ -54,19 +47,11 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 interface SystemTabProps {
     viewerRole: string;
     viewerRank: number | null | undefined;
-    /** `manage_accesses`, from the viewer's permissions (view-as reads the viewed person's). */
-    canManageAccesses?: boolean;
 }
 
 const RETENTION_DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
-const ACCESSES_DOOR_LINE =
-    'Реєстр спільних доступів і списки офбордингу веде директор і програміст';
 
-export default function SystemTab({
-    viewerRole,
-    viewerRank,
-    canManageAccesses = false,
-}: SystemTabProps) {
+export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
     const rank = rankOf(viewerRank, viewerRole);
     const mayKeep = rank >= SUPERVISOR_RANK;
     return (
@@ -79,15 +64,6 @@ export default function SystemTab({
                     <BackupPanel />
                 </CardBoundary>
             )}
-            {canManageAccesses ? (
-                <CardBoundary name="Доступи та офбординг">
-                    <AccessesCard />
-                </CardBoundary>
-            ) : (
-                <p className="rounded-lg border border-line px-4 py-3 text-sm text-ink-muted">
-                    {ACCESSES_DOOR_LINE}
-                </p>
-            )}
             {mayKeep ? (
                 <CardBoundary name="Зберігання даних">
                     <RetentionPanel />
@@ -97,9 +73,6 @@ export default function SystemTab({
                     {RETENTION_DOOR_LINE}
                 </p>
             )}
-            <CardBoundary name="Hik-Connect">
-                <HikConnectPanel />
-            </CardBoundary>
             <CardBoundary name="Правила злиття явки">
                 <MergeRulesPanel />
             </CardBoundary>

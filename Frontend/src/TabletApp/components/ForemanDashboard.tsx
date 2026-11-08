@@ -119,6 +119,7 @@ export default function ForemanDashboard({
     askedAboutTrials = false,
     onLogout,
     logoutLabel = 'Вийти',
+    embedded = false,
 }: {
     foremanCode: string;
     permissions: string[];
@@ -142,13 +143,23 @@ export default function ForemanDashboard({
      * the client knows only a permission list.
      */
     askedAboutTrials?: boolean;
-    onLogout: () => void;
+    /** The header's way out. The panel («Зміна», `embedded`) has its own. */
+    onLogout?: () => void;
     /**
      * What that button actually does on this screen. A director who opened the
      * foreman panel from the control panel is only stepping back into it — the
      * button said «Вийти» and signed nobody out of anything.
      */
     logoutLabel?: string;
+    /**
+     * Drawn inside «Панель» as «Зміна» («Р-27», pass 3), the way
+     * `PersonnelBoard` is drawn inside «Розподіл»: no header of its own (the
+     * panel's bar says who is signed in and carries «Вийти»), no page frame,
+     * and the save bar stands at the foot of the section from `md` up instead
+     * of across the whole window, where it would lie over the panel's rail.
+     * Its tab strip stays — it is the section's own row of sub-sections.
+     */
+    embedded?: boolean;
 }) {
     const navigate = useNavigate();
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
@@ -290,7 +301,11 @@ export default function ForemanDashboard({
         // the save bar is the column's sibling, and a custom property only
         // reaches what is inside the element that sets it.
         <div
-            className="flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]"
+            className={
+                embedded
+                    ? 'flex w-full min-w-0 flex-col [--dock-h:4.5rem]'
+                    : 'flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]'
+            }
             style={dockH ? ({ '--dock-h': `${dockH}px` } as CSSProperties) : undefined}
         >
             {/* 900 was a tablet-shaped cap applied to every screen. The attendance
@@ -301,7 +316,13 @@ export default function ForemanDashboard({
                 containing block of every `fixed` descendant — the docked strip
                 would have been positioned against this column and would have
                 scrolled away with it. */}
-            <div className="box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 pb-[calc(var(--dock-h)+6rem)] sm:px-6 sm:pt-6 md:pb-24">
+            <div
+                className={
+                    embedded
+                        ? 'box-border flex w-full min-w-0 flex-col gap-4 pb-[calc(var(--dock-h)+6rem)] md:pb-4'
+                        : 'box-border flex w-full max-w-[900px] lg:max-w-[1200px] flex-col gap-4 px-3 pt-4 pb-[calc(var(--dock-h)+6rem)] sm:px-6 sm:pt-6 md:pb-24'
+                }
+            >
                 <ConfirmModal
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
@@ -329,46 +350,50 @@ export default function ForemanDashboard({
                     />
                 )}
 
-                <PageHeader
-                    title="Панель бригадира"
-                    actions={
-                        <>
-                            {/* Non-elite foremen see no button at all — the panel
+                {!embedded && (
+                    <PageHeader
+                        title="Панель бригадира"
+                        actions={
+                            <>
+                                {/* Non-elite foremen see no button at all — the panel
                                 must not tease a 403. */}
-                            {permissions.includes('access_control_panel') && (
-                                <Button
-                                    variant="ghost"
-                                    size="md"
-                                    onClick={() => navigate('/control-panel')}
-                                >
-                                    <SlidersHorizontal size={16} aria-hidden="true" />
-                                    Панель керування
-                                </Button>
-                            )}
-                            {/* The wall tablet is the device most likely to
+                                {permissions.includes('access_control_panel') && (
+                                    <Button
+                                        variant="ghost"
+                                        size="md"
+                                        onClick={() => navigate('/panel')}
+                                    >
+                                        <SlidersHorizontal size={16} aria-hidden="true" />
+                                        Панель
+                                    </Button>
+                                )}
+                                {/* The wall tablet is the device most likely to
                                 be left signed in by whoever used it last, so
                                 the list of open sessions has to be reachable
                                 from it and not only from a desktop panel the
                                 foreman never opens. */}
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Мій профіль"
-                                onClick={() => setProfileOpen(true)}
-                            >
-                                <UserRound size={20} aria-hidden="true" />
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label={logoutLabel}
-                                onClick={onLogout}
-                            >
-                                <LogOut size={20} aria-hidden="true" />
-                            </Button>
-                        </>
-                    }
-                />
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="Мій профіль"
+                                    onClick={() => setProfileOpen(true)}
+                                >
+                                    <UserRound size={20} aria-hidden="true" />
+                                </Button>
+                                {onLogout && (
+                                    <Button
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={logoutLabel}
+                                        onClick={onLogout}
+                                    >
+                                        <LogOut size={20} aria-hidden="true" />
+                                    </Button>
+                                )}
+                            </>
+                        }
+                    />
+                )}
 
                 {/* Where the shift is, in words, at every width. The sticky
                     bar below carries the actions and nothing else now — its
@@ -501,7 +526,7 @@ export default function ForemanDashboard({
                 the floor from `md` up where the strip is an ordinary row. */}
             {canSubmit && (
                 <div
-                    className={`fixed inset-x-0 bottom-[calc(var(--dock-h)+env(safe-area-inset-bottom))] z-20 border-t border-line bg-surface md:bottom-0 md:pb-[env(safe-area-inset-bottom)] ${shiftChrome}`}
+                    className={`fixed inset-x-0 bottom-[calc(var(--dock-h)+env(safe-area-inset-bottom))] z-20 border-t border-line bg-surface md:bottom-0 md:pb-[env(safe-area-inset-bottom)] ${embedded ? 'md:sticky md:rounded-md md:border' : ''} ${shiftChrome}`}
                 >
                     {/* h-auto with a floor, not a fixed h-16: a closed shift puts three
                     items in this bar, and on a 360px phone they used to overflow it

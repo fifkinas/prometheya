@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 
 import { InstructionsPageUnavailable } from '@/features/instructions/ChunkUnavailable';
+import { ControlPanelRedirect } from '@/features/panel/PanelRedirects';
 import HallRedirect from '@/features/personnel/HallRedirect';
 
 import { PasswordChangeGate } from './PasswordChangeGate';
@@ -33,10 +34,11 @@ const ReadOnlyShift = lazy(() => import('@/TabletApp/components/ReadOnlyShift.ts
 const ForemanDashboardDirect = lazy(
     () => import('@/TabletApp/components/ForemanDashboardDirect.tsx'),
 );
-const ControlPanel = lazy(() => import('@/features/control-panel/ControlPanel.tsx'));
+// «Панель» («Р-27», pass 3): the control panel, the foreman's panel inside it
+// and the HR page, one application with sections by rights.
+const PanelApp = lazy(() => import('@/features/panel/PanelApp.tsx'));
 const WarehouseApp = lazy(() => import('@/TabletApp/components/WarehouseApp.tsx'));
 const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'));
-const HRDashboardDirect = lazy(() => import('@/TabletApp/components/HRDashboardDirect'));
 const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
 const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard.tsx'));
@@ -116,15 +118,18 @@ export default function App() {
                         <Route path="/foreman-confirm" element={<ForemanConfirm />} />
                         <Route path="/read-only-shift/:shiftId" element={<ReadOnlyShift />} />
                         <Route path="/foreman-dashboard" element={<ForemanDashboardDirect />} />
-                        <Route path="/control-panel" element={<ControlPanel />} />
-                        {/* Old bookmarks and muscle memory: the "/director" URL lives on as a redirect. */}
-                        <Route
-                            path="/director"
-                            element={<Navigate to="/control-panel" replace />}
-                        />
+                        <Route path="/panel/*" element={<PanelApp />} />
+                        {/* Old bookmarks and muscle memory: the control panel,
+                            "/director" before it and the HR page live on as
+                            redirects into «Панель». */}
+                        <Route path="/control-panel/*" element={<ControlPanelRedirect />} />
+                        <Route path="/director" element={<Navigate to="/panel" replace />} />
                         <Route path="/warehouse" element={<WarehouseApp />} />
                         <Route path="/tv" element={<ShopDashboard />} />
-                        <Route path="/hr-dashboard" element={<HRDashboardDirect />} />
+                        <Route
+                            path="/hr-dashboard"
+                            element={<Navigate to="/panel/people/staff" replace />}
+                        />
                         {/* A worker's phone at a table's QR (batch «З», «З-5»). */}
                         <Route path="/w/:code" element={<WorkplaceBindScreen />} />
                         {/* The wall PC at a table (batch «З», «З-6»). The

@@ -7,10 +7,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { foremanApi } from '@/api/foreman.api';
 import { staffApi } from '@/api/staff.api';
-import HRDashboardDirect from './HRDashboardDirect';
+import HRDashboardBody from './HRDashboardDirect';
 
 /**
- * The HR manager's own screen, which was one section and a calendar.
+ * The HR manager's own screen, which was one section and a calendar — since
+ * «Р-27» pass 3 the body of «Люди › Штат» in «Панель», the session the panel's.
  *
  * The owner, 20.08.2026: «доступ не только к HR-календарь, но и к штату».
  * Adding a person was already hers by right — the `hr` role carries
@@ -162,14 +163,21 @@ vi.mock('@/api/staff.api', async (importOriginal) => ({
 // opens on `view_all_logs`, and the dictionary is behind `register_workers`.
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));
 
-function renderDashboard() {
+function renderDashboard(withPayments = true) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <ConfirmProvider>
                     <MemoryRouter>
-                        <HRDashboardDirect />
+                        <HRDashboardBody
+                            workerCode="101"
+                            viewerRole="hr"
+                            rank={null}
+                            permissions={session.permissions}
+                            mayEndTrial={false}
+                            withPayments={withPayments}
+                        />
                     </MemoryRouter>
                 </ConfirmProvider>
             </ToastProvider>
@@ -177,7 +185,7 @@ function renderDashboard() {
     );
 }
 
-describe('HRDashboardDirect', () => {
+describe('HRDashboardBody', () => {
     beforeEach(() => {
         // The call history too: one test below asserts that the dictionary was
         // never asked for, and it cannot see its own requests apart from the
@@ -202,7 +210,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
         expect(screen.getByText('Пайщик Павло')).toBeInTheDocument();
@@ -213,7 +221,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.getByText('Питання про стажування: 3')).toBeInTheDocument();
         expect(screen.getByText('Стажування триває: 3')).toBeInTheDocument();
@@ -224,7 +232,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.queryByText(/Питання про стажування/)).not.toBeInTheDocument();
         expect(screen.queryByText(/Стажування триває/)).not.toBeInTheDocument();
@@ -241,7 +249,7 @@ describe('HRDashboardDirect', () => {
         });
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         // Two people are stored as `solderer`, which the stub above renames.
         expect(await screen.findAllByText('Мотальник')).toHaveLength(2);
@@ -263,7 +271,7 @@ describe('HRDashboardDirect', () => {
         });
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(await screen.findAllByText('Паяльник')).toHaveLength(2);
         expect(screen.queryByText('Мотальник')).not.toBeInTheDocument();
@@ -277,7 +285,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.queryByText(/250/)).not.toBeInTheDocument();
         expect(screen.queryByText(/120/)).not.toBeInTheDocument();
@@ -290,7 +298,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.getByText('Новенький Назар')).toBeInTheDocument();
         expect(screen.getByText('з 01.09')).toBeInTheDocument();
@@ -303,7 +311,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
 
         const card = within(await screen.findByRole('dialog'));
@@ -317,7 +325,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Посади' }));
+        await user.click(screen.getByRole('tab', { name: 'Посади' }));
 
         expect(screen.getByText('Довідник посад: false')).toBeInTheDocument();
     });
@@ -328,7 +336,7 @@ describe('HRDashboardDirect', () => {
         session.permissions = ['view_all_logs', 'register_workers'];
         renderDashboard();
 
-        expect(screen.queryByRole('button', { name: 'Посади' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'Посади' })).not.toBeInTheDocument();
     });
 
     it('gives «Оплати» to a holder of export_salary', async () => {
@@ -338,7 +346,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         const { unmount } = renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Оплати' }));
+        await user.click(screen.getByRole('tab', { name: 'Оплати' }));
 
         // canOverride is override_attendance, a separate right this bundle
         // does not carry: settling money and correcting a day are not the
@@ -349,9 +357,16 @@ describe('HRDashboardDirect', () => {
         session.permissions = ['view_all_logs', 'export_salary', 'override_attendance'];
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Оплати' }));
+        await user.click(screen.getByRole('tab', { name: 'Оплати' }));
 
         expect(screen.getByText('Таблиця оплат: true/true')).toBeInTheDocument();
+    });
+
+    it('draws no «Оплати» of its own when «Люди» has the item', () => {
+        session.permissions = ['view_all_logs', 'register_workers', 'export_salary'];
+        renderDashboard(false);
+
+        expect(screen.queryByRole('tab', { name: 'Оплати' })).not.toBeInTheDocument();
     });
 
     it('has no «Оплати» section without export_salary', () => {
@@ -360,7 +375,7 @@ describe('HRDashboardDirect', () => {
         session.permissions = ['view_all_logs', 'register_workers'];
         renderDashboard();
 
-        expect(screen.queryByRole('button', { name: 'Оплати' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('tab', { name: 'Оплати' })).not.toBeInTheDocument();
         expect(screen.queryByText(/Таблиця оплат/)).not.toBeInTheDocument();
     });
 
@@ -372,7 +387,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.getByText('Архів звільнених')).toBeInTheDocument();
     });
@@ -382,7 +397,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
         expect(screen.getByText('Форма реєстрації')).toBeInTheDocument();
         expect(screen.queryByText('Архів звільнених')).not.toBeInTheDocument();
@@ -393,7 +408,7 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         const { unmount } = renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
         expect(
             within(await screen.findByRole('dialog')).getByRole('button', { name: /Архівувати/ }),
@@ -403,7 +418,7 @@ describe('HRDashboardDirect', () => {
         session.permissions = ['view_all_logs', 'register_workers'];
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
         await user.click(screen.getByRole('button', { name: 'Картка працівника: Пайщик Павло' }));
         expect(
             within(await screen.findByRole('dialog')).queryByRole('button', { name: /Архівувати/ }),
@@ -417,10 +432,10 @@ describe('HRDashboardDirect', () => {
         const user = userEvent.setup();
         renderDashboard();
 
-        await user.click(screen.getByRole('button', { name: 'Штат' }));
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
 
-        // Twice on the screen: her own name in the top bar, and her card.
-        expect(screen.getAllByText('Кадровик Катерина')).toHaveLength(2);
+        // Once on the screen: her card. The bar with her name is the panel's.
+        expect(screen.getAllByText('Кадровик Катерина')).toHaveLength(1);
         expect(
             screen.queryByRole('button', { name: /Картка працівника: Кадровик Катерина/ }),
         ).not.toBeInTheDocument();

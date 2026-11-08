@@ -77,6 +77,15 @@ export interface TabsProps {
      * that do not ask to wrap still render on one line.
      */
     wrap?: boolean;
+    /**
+     * `line`: the tabs as words on a hairline, the selected one underlined in
+     * the accent — a section's own row of sub-sections under its heading
+     * («Р-27», pass 3; S8's «Люди і години · Виробіток · Брак»). The pill
+     * (`pill`, the default) stays for a strip that switches what one card
+     * shows. No thumb under `line`: the underline is the selected tab's own
+     * border, so nothing slides.
+     */
+    variant?: 'pill' | 'line';
 }
 
 /**
@@ -95,7 +104,9 @@ export function Tabs({
     fill = false,
     scrollHint = false,
     wrap = false,
+    variant = 'pill',
 }: TabsProps) {
+    const line = variant === 'line';
     // `wrap` means nothing without `fill`: a scroller gives every tab the
     // width its label asks for, so no label ever needs a second line.
     const wraps = fill && wrap;
@@ -264,11 +275,13 @@ export function Tabs({
                 // imperatively to reveal the active tab, and a smooth scroller
                 // would animate that too — the strip would drift after every
                 // mount. The chevrons ask for their own animation instead.
-                className={`relative flex gap-1 rounded-md border border-line bg-surface p-1 ${
-                    fill ? '' : 'overflow-x-auto scrollbar-hide'
-                } ${hint.start ? 'pl-11' : ''} ${hint.end ? 'pr-11' : ''}`}
+                className={`relative flex gap-1 ${
+                    line ? 'border-b border-line' : 'rounded-md border border-line bg-surface p-1'
+                } ${fill ? '' : 'overflow-x-auto scrollbar-hide'} ${hint.start ? 'pl-11' : ''} ${
+                    hint.end ? 'pr-11' : ''
+                }`}
             >
-                {thumb && (
+                {thumb && !line && (
                     <span
                         aria-hidden="true"
                         className="absolute top-1 bottom-1 left-0 rounded-sm bg-surface-raised shadow-1 transition-transform duration-200 ease-swift"
@@ -300,13 +313,27 @@ export function Tabs({
                             // of Inter and a sixth of a 360px dock is 52px, so
                             // 16px of padding is what made it overflow even on
                             // two lines (measured in Chromium, «В-27»).
-                            className={`relative z-[1] flex ${wraps ? 'items-start' : 'items-center'} gap-2 rounded-sm text-sm font-semibold whitespace-nowrap transition-colors duration-100 ${
+                            className={`relative z-[1] flex ${wraps ? 'items-start' : 'items-center'} gap-2 font-semibold whitespace-nowrap transition-colors duration-100 ${
+                                line
+                                    ? `-mb-px min-h-11 border-b-2 text-[15px] ${
+                                          selected ? 'border-accent' : 'border-transparent'
+                                      }`
+                                    : 'rounded-sm text-sm'
+                            } ${
                                 fill
                                     ? `min-w-0 basis-0 justify-center ${wraps ? 'px-0.5 md:px-2' : 'px-2'} ${
                                           tab.emphasis ? 'flex-[2]' : 'flex-1'
                                       }`
-                                    : 'shrink-0 px-4'
-                            } ${size === 'lg' ? 'min-h-11 py-2.5' : 'min-h-11 py-2.5 md:min-h-0'} ${
+                                    : line
+                                      ? 'shrink-0 px-3.5'
+                                      : 'shrink-0 px-4'
+                            } ${
+                                line
+                                    ? ''
+                                    : size === 'lg'
+                                      ? 'min-h-11 py-2.5'
+                                      : 'min-h-11 py-2.5 md:min-h-0'
+                            } ${
                                 tab.emphasis
                                     ? 'bg-accent text-on-accent hover:bg-accent-hover'
                                     : selected
@@ -370,7 +397,7 @@ export function TabPanel({
      * id of its own, so the page holds one `panel-{id}`, not two.
      */
     nested?: boolean;
-    /** Only for a nested panel: its box's own layout (the board's full height). */
+    /** The panel's box's own layout (the board's full height). */
     className?: string;
     children: ReactNode;
 }) {
@@ -382,7 +409,13 @@ export function TabPanel({
             </div>
         );
     return (
-        <div role="tabpanel" id={`panel-${id}`} aria-labelledby={`tab-${id}`} tabIndex={0}>
+        <div
+            role="tabpanel"
+            id={`panel-${id}`}
+            aria-labelledby={`tab-${id}`}
+            tabIndex={0}
+            className={className}
+        >
             {children}
         </div>
     );

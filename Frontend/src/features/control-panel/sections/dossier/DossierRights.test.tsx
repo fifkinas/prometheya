@@ -130,7 +130,7 @@ describe('DossierRights and the panel right', () => {
 
         expect(await screen.findByText(/Відкриє розділи:/)).toBeInTheDocument();
         // «Огляд», «Якість», «Батареї» and «Люди» all sit behind view_all_logs.
-        expect(screen.getByText(/Огляд, Якість, Батареї, Люди/)).toBeInTheDocument();
+        expect(screen.getByText(/Огляд, Люди, Виробництво › Батареї, Якість/)).toBeInTheDocument();
     });
 
     it('names only the sections the person’s bundle was narrowed to', async () => {
@@ -143,7 +143,9 @@ describe('DossierRights and the panel right', () => {
             panel_sections: ['main', 'printers', 'audit'],
         });
 
-        expect(await screen.findByText('Відкриє розділи: Огляд, Принтери.')).toBeInTheDocument();
+        expect(
+            await screen.findByText('Відкриє розділи: Огляд, Система › Принтери.'),
+        ).toBeInTheDocument();
     });
 
     it('says plainly that the panel would open empty, and what to add first', async () => {

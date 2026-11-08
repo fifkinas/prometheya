@@ -1,0 +1,596 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import PanelApp from './PanelApp';
+import { ControlPanelRedirect } from './PanelRedirects';
+import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
+import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
+import { useOpenTrialCount } from '@/features/control-panel/useOpenTrialCount';
+import { useChanges, useMarkChangesSeen } from '@/features/control-panel/changes/useChanges';
+import type { ChangeEntry, ChangesList } from '@/api/changes.api';
+
+vi.mock('@/features/auth/hooks/useManagementSession', () => ({
+    useManagementSession: vi.fn(),
+}));
+vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
+    useDirectorData: vi.fn(),
+}));
+vi.mock('@/features/auth/hooks/useLogout', () => ({ useLogout: () => vi.fn() }));
+// The count itself is the hook's own test; here it is only a number to draw.
+vi.mock('@/features/control-panel/useOpenTrialCount', () => ({
+    useOpenTrialCount: vi.fn(() => 0),
+}));
+vi.mock('@/features/control-panel/GlobalSearch', () => ({ default: () => null }));
+// «Нововведення» («Ю»): the read is a plain value here; the strip and the
+// marks are drawn from it for real.
+vi.mock('@/features/control-panel/changes/useChanges', () => ({
+    useChanges: vi.fn(() => ({ data: undefined })),
+    useMarkChangesSeen: vi.fn(),
+}));
+vi.mock('@/features/profile/MyProfileModal', () => ({ default: () => null }));
+
+// Every item is its own test file. What this file is about is what the shell
+// decides: which sections it draws, which item an address lands on, and what
+// it hands the item.
+vi.mock('@/features/control-panel/sections/ChangesTab', () => ({
+    default: () => <div>changes-tab-stub</div>,
+}));
+// «Схема залу» lives inside «Огляд»; the stub only says whether the panel
+// handed the tab the way to it.
+vi.mock('@/features/control-panel/sections/widgets/MainTab.tsx', () => ({
+    default: ({ openScheme }: { openScheme?: () => void }) => (
+        <>
+            <div>main-tab-stub</div>
+            {openScheme && (
+                <button type="button" onClick={openScheme}>
+                    open-scheme
+                </button>
+            )}
+        </>
+    ),
+}));
+vi.mock('@/features/control-panel/sections/WarehouseTab', () => ({
+    default: () => <div>warehouse-tab-stub</div>,
+}));
+vi.mock('@/features/control-panel/sections/BatteriesTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/QualityTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/PrintersTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/AudioTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({
+    default: ({ focusWorkerId }: { focusWorkerId: number | null }) => (
+        <p>people-tab:{String(focusWorkerId)}</p>
+    ),
+}));
+vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({ default: () => null }));
+// Not a stub: what «Друк» shows depends on the one prop the panel once left
+// out, so the mock prints it («Р-1»).
+vi.mock('@/features/staff/PrintPanel', () => ({
+    default: ({ printFor }: { printFor?: string }) => <div>printFor:{printFor ?? 'undefined'}</div>,
+}));
+vi.mock('@/features/control-panel/sections/widgets/AuditTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/InstructionsTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/SystemTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/SecurityTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/DevicesTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/door/DoorTab', () => ({ default: () => null }));
+vi.mock('@/features/control-panel/sections/OrdersTab', () => ({
+    default: () => <div>orders-tab-stub</div>,
+}));
+vi.mock('@/features/control-panel/sections/production/ProductionSection', () => ({
+    default: () => null,
+}));
+// «Зміна» and «Штат»: the two pages brought in, each says how it was mounted.
+vi.mock('@/TabletApp/components/ForemanDashboard', () => ({
+    default: ({ embedded }: { embedded?: boolean }) => (
+        <p>foreman-dashboard:{embedded ? 'embedded' : 'page'}</p>
+    ),
+}));
+vi.mock('@/TabletApp/components/HRDashboardDirect', () => ({
+    default: ({ withPayments }: { withPayments?: boolean }) => (
+        <p>hr-body:{withPayments ? 'with-payments' : 'without-payments'}</p>
+    ),
+}));
+// «Розподіл» («И-6e»): the board says how it was mounted and hands back the
+// one call the panel gives it.
+vi.mock('@/features/personnel/PersonnelBoard', () => ({
+    default: ({
+        embedded,
+        onOpenCard,
+        initialMode,
+    }: {
+        embedded?: boolean;
+        onOpenCard?: (workerId: number) => void;
+        initialMode?: string;
+    }) => (
+        <div>
+            <p>personnel-board:{embedded ? 'embedded' : 'page'}</p>
+            <p>board-mode:{initialMode ?? 'remembered'}</p>
+            <button type="button" onClick={() => onOpenCard?.(31)}>
+                open-card-31
+            </button>
+        </div>
+    ),
+}));
+
+/** What check-session answers for whoever opened the panel. */
+function withSession(
+    permissions: string[],
+    {
+        printFor = 'nobody',
+        sections = null,
+        askedAboutTrials = false,
+        isExternal = false,
+        rank = 4,
+    }: {
+        printFor?: 'plant' | 'trade' | 'nobody';
+        sections?: string[] | null;
+        askedAboutTrials?: boolean;
+        isExternal?: boolean;
+        rank?: number;
+    } = {},
+) {
+    vi.mocked(useManagementSession).mockReturnValue({
+        isLoading: false,
+        isReady: true,
+        workerId: '028',
+        fullName: isExternal ? 'Партнер Із Дніпра' : 'Груп Лідер',
+        isExternal,
+        role: 'post_12',
+        rank,
+        roleLabel: 'Груп лідер',
+        permissions,
+        printFor,
+        printRole: null,
+        guards: null,
+        sections,
+        mayEndTrial: askedAboutTrials,
+        askedAboutTrials,
+    } as unknown as ReturnType<typeof useManagementSession>);
+}
+
+const markSeen = vi.fn();
+
+/** What GET /changes answers: these entries (newest first), read up to `seenAt`. */
+function withChanges(entries: ChangeEntry[], seenAt: string | null = null, version = '1.02.03') {
+    vi.mocked(useChanges).mockReturnValue({
+        data: {
+            version,
+            built_at: null,
+            seen_at: seenAt,
+            kinds: [],
+            sections: [],
+            entries,
+        } satisfies ChangesList,
+    } as unknown as ReturnType<typeof useChanges>);
+}
+
+const entry = (at: string, section: string, text: string): ChangeEntry => ({
+    at,
+    kind: 'new',
+    section,
+    text,
+    by: 'Стас, програміст',
+});
+
+/** The panel's routes as App.tsx mounts them, opened at `path`. */
+function renderAt(path: string) {
+    window.history.replaceState(null, '', path);
+    return render(
+        <BrowserRouter>
+            <Routes>
+                <Route path="/panel/*" element={<PanelApp />} />
+                <Route path="/control-panel/*" element={<ControlPanelRedirect />} />
+                <Route path="/cabinet" element={<p>cabinet-page</p>} />
+            </Routes>
+        </BrowserRouter>,
+    );
+}
+
+/** The sidebar's section names, in order, with their badge or «нове» mark. */
+const sidebar = () =>
+    within(screen.getByRole('navigation', { name: 'Розділи панелі' }))
+        .getAllByRole('link')
+        .map((link) => link.textContent);
+
+/** The section's own row of items. */
+const itemTabs = () =>
+    screen
+        .queryAllByRole('tab')
+        .filter((tab) => !tab.id.startsWith('tab-sec-'))
+        .map((tab) => tab.textContent);
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useChanges).mockReturnValue({ data: undefined } as unknown as ReturnType<
+        typeof useChanges
+    >);
+    vi.mocked(useMarkChangesSeen).mockReturnValue({
+        mutate: markSeen,
+        isPending: false,
+    } as unknown as ReturnType<typeof useMarkChangesSeen>);
+    // clearAllMocks keeps a return value set by an earlier test.
+    vi.mocked(useOpenTrialCount).mockReturnValue(0);
+    window.localStorage.clear();
+    vi.mocked(useDirectorData).mockReturnValue({
+        data: { workers: [], materials: [] },
+        isLoading: false,
+        isError: false,
+        isLive: true,
+        dataUpdatedAt: 0,
+        refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useDirectorData>);
+});
+
+afterEach(() => {
+    window.history.replaceState(null, '', '/');
+});
+
+/**
+ * The door: when no section opens, the panel says so in words and offers the
+ * way to the cabinet («Л-2d», fix 5 — a blank screen read as a broken build).
+ */
+describe('The panel with nothing open', () => {
+    it('says the panel opened and that each section needs its own right', () => {
+        withSession(['access_control_panel']);
+        renderAt('/panel');
+
+        expect(
+            screen.getByText('Панель відкрито, але жоден розділ вам не доступний'),
+        ).toBeInTheDocument();
+        expect(screen.getByText(/Огляд, Виробництво, Якість, Склад/)).toBeInTheDocument();
+        expect(screen.getByText(/Попросіть директора/)).toBeInTheDocument();
+        expect(screen.queryByText('main-tab-stub')).not.toBeInTheDocument();
+    });
+
+    it('offers «До кабінету», which leads there', async () => {
+        const user = userEvent.setup();
+        withSession(['access_control_panel']);
+        renderAt('/panel');
+
+        await user.click(screen.getByRole('button', { name: 'До кабінету' }));
+        expect(screen.getByText('cabinet-page')).toBeInTheDocument();
+    });
+
+    it('opens on the first section this person actually holds', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderAt('/panel');
+
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+        expect(window.location.pathname).toBe('/panel/overview/main');
+    });
+});
+
+describe('The panel and the address', () => {
+    it('lands a desktop on «Огляд» and draws the section’s items as a row of tabs', () => {
+        withSession(['access_control_panel', 'view_all_logs', 'view_action_logs']);
+        renderAt('/panel');
+
+        // The section's heading; the phone strip's title says the same below 768.
+        expect(screen.getAllByRole('heading', { level: 1, name: 'Огляд' })).toHaveLength(2);
+        expect(itemTabs()).toEqual(['Огляд', 'Журнал']);
+    });
+
+    it('opens the item the address names, and switches item by address', async () => {
+        const user = userEvent.setup();
+        withSession(['access_control_panel', 'view_all_logs', 'register_workers']);
+        renderAt('/panel/people/people');
+
+        expect(screen.getByText('people-tab:null')).toBeInTheDocument();
+        await user.click(screen.getByRole('tab', { name: 'Штат' }));
+        expect(window.location.pathname).toBe('/panel/people/staff');
+        expect(screen.getByText('hr-body:with-payments')).toBeInTheDocument();
+    });
+
+    it('sends an item this session does not open to the landing', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderAt('/panel/system/devices');
+
+        expect(window.location.pathname).toBe('/panel/overview/main');
+    });
+
+    it('forgets the control panel’s remembered section and never reads it', () => {
+        window.localStorage.setItem('director_active_tab', JSON.stringify('people'));
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderAt('/panel');
+
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+        expect(window.localStorage.getItem('director_active_tab')).toBeNull();
+    });
+
+    it('takes an old `/control-panel/<item>` address to the same item', () => {
+        withSession(['access_control_panel', 'manage_orders'], { sections: ['orders'] });
+        renderAt('/control-panel/orders');
+
+        expect(window.location.pathname).toBe('/panel/production/orders');
+        expect(screen.getByText('orders-tab-stub')).toBeInTheDocument();
+    });
+});
+
+/** A foreman without the panel right: «Зміна» and «Штат», nothing else. */
+describe('The panel for a foreman', () => {
+    const FOREMAN = ['submit_reports', 'print_labels', 'register_workers', 'view_all_logs'];
+
+    it('draws «Зміна» and «Люди», and the foreman’s panel inside, embedded', () => {
+        withSession(FOREMAN, { rank: 3 });
+        renderAt('/panel');
+
+        expect(sidebar()).toEqual(['Зміна', 'Люди']);
+        expect(screen.getByText('foreman-dashboard:embedded')).toBeInTheDocument();
+        // Not behind the door: the director's dashboard is not read for him.
+        expect(useDirectorData).toHaveBeenCalledWith(null, expect.any(String), FOREMAN, false);
+    });
+});
+
+/**
+ * The order partner from Dnipro («У-1»): the panel hands its reads his rights,
+ * names him from the session, and offers him no worker's cabinet.
+ */
+describe('The panel for an outside partner', () => {
+    const rights = ['access_control_panel', 'manage_orders'];
+
+    it("hands the panel's reads the session's own rights", () => {
+        withSession(rights, { sections: ['orders'], isExternal: true });
+        renderAt('/panel');
+
+        expect(useDirectorData).toHaveBeenCalledWith('028', expect.any(String), rights, false);
+        expect(sidebar()).toEqual(['Виробництво']);
+        expect(itemTabs()).toEqual([]);
+    });
+
+    it('names him from the session', () => {
+        withSession(rights, { sections: ['orders'], isExternal: true });
+        renderAt('/panel');
+
+        expect(screen.getAllByText('Партнер Із Дніпра').length).toBeGreaterThan(0);
+    });
+});
+
+/** «Р-1»: the print tab gets the server's own reach. */
+describe('The panel and the print tab', () => {
+    it("hands the print tab the server's own reach", () => {
+        withSession(['access_control_panel', 'print_labels', 'print_for_others'], {
+            printFor: 'plant',
+        });
+        renderAt('/panel/production/print');
+
+        expect(screen.getByText('printFor:plant')).toBeInTheDocument();
+    });
+
+    it('passes «nobody» through unchanged for a post with no trade', () => {
+        withSession(['access_control_panel', 'print_labels']);
+        renderAt('/panel/production/print');
+
+        expect(screen.getByText('printFor:nobody')).toBeInTheDocument();
+    });
+});
+
+/** «Р-16»: a bundle narrowed to a list of sections. */
+describe('The panel narrowed to a list of sections', () => {
+    const LEADER = [
+        'access_control_panel',
+        'view_all_logs',
+        'manage_printers',
+        'view_action_logs',
+        'print_labels',
+    ];
+
+    it('draws only the items on the list', () => {
+        withSession(LEADER, { sections: ['main', 'printers', 'audit'] });
+        renderAt('/panel');
+
+        expect(sidebar()).toEqual(['Огляд', 'Система']);
+        expect(itemTabs()).toEqual(['Огляд', 'Журнал']);
+    });
+
+    it('falls back to every item the rights allow when the list is absent', () => {
+        withSession(LEADER);
+        renderAt('/panel');
+
+        expect(sidebar()).toEqual(['Огляд', 'Люди', 'Виробництво', 'Якість', 'Система']);
+    });
+});
+
+/** «Р-17»: the open trial questions as a count on «Люди». */
+describe('The panel and the open trial questions', () => {
+    const LEAD = ['access_control_panel', 'view_all_logs', 'register_workers'];
+
+    it('counts the open questions on «Люди» for the ranks they are put to', () => {
+        vi.mocked(useOpenTrialCount).mockReturnValue(2);
+        withSession(LEAD, { askedAboutTrials: true });
+        renderAt('/panel');
+
+        expect(sidebar()).toContain('Люди2');
+        expect(useOpenTrialCount).toHaveBeenLastCalledWith(true);
+    });
+
+    it('asks nothing for somebody the question is not put to', () => {
+        withSession(LEAD);
+        renderAt('/panel');
+
+        expect(useOpenTrialCount).toHaveBeenLastCalledWith(false);
+    });
+
+    it('asks nothing without the right that opens the list in «Люди»', () => {
+        withSession(['access_control_panel', 'view_all_logs'], { askedAboutTrials: true });
+        renderAt('/panel');
+
+        expect(useOpenTrialCount).toHaveBeenLastCalledWith(false);
+    });
+});
+
+/** «Відкрити картку» on the board («И-6») lands as `?worker=<id>`. */
+describe('The panel opened for one person', () => {
+    it('opens «Люди» on the person named in the address, once', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderAt('/control-panel?worker=57');
+
+        expect(screen.getByText('people-tab:57')).toBeInTheDocument();
+        expect(window.location.pathname).toBe('/panel/people/people');
+        expect(window.location.search).toBe('');
+    });
+
+    it('goes to «Люди» from the bare panel address too', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderAt('/panel?worker=57');
+
+        expect(screen.getByText('people-tab:57')).toBeInTheDocument();
+    });
+
+    it('ignores a parameter that is not a worker id', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        renderAt('/panel?worker=abc');
+
+        expect(screen.queryByText(/people-tab:/)).not.toBeInTheDocument();
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+    });
+});
+
+/** «Розподіл» («И-6e»): by rank, rank 5 and up. */
+describe('The panel and «Розподіл»', () => {
+    const rights = ['access_control_panel', 'view_all_logs'];
+
+    it('offers the item right of «Люди» from rank 5 and draws the board inside', async () => {
+        withSession(rights, { rank: 5 });
+        renderAt('/panel/people/personnel');
+
+        expect(itemTabs()).toEqual(['Люди', 'Розподіл', 'Штат']);
+        expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
+    });
+
+    it('opens «Люди» on the person when the board asks for his card', async () => {
+        const user = userEvent.setup();
+        withSession(rights, { rank: 5 });
+        renderAt('/panel/people/personnel');
+
+        await user.click(await screen.findByRole('button', { name: 'open-card-31' }));
+
+        expect(screen.getByText('people-tab:31')).toBeInTheDocument();
+        expect(screen.queryByText('personnel-board:embedded')).not.toBeInTheDocument();
+    });
+
+    it('is absent at rank 4, and its address falls back to the landing', () => {
+        withSession(rights, { rank: 4 });
+        renderAt('/panel/people/personnel');
+
+        expect(screen.queryByText(/personnel-board/)).not.toBeInTheDocument();
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+    });
+});
+
+/** «Схема залу» («Я-2») lands as `?mode=scheme`. */
+describe('The panel opened for the hall scheme', () => {
+    const rights = ['access_control_panel', 'view_all_logs'];
+
+    it('opens «Розподіл» in «Схема» from the address, once', async () => {
+        withSession(rights, { rank: 5 });
+        renderAt('/control-panel?mode=scheme');
+
+        expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
+        expect(screen.getByText('board-mode:scheme')).toBeInTheDocument();
+        expect(window.location.search).toBe('');
+    });
+
+    it('opens no board from `?mode=scheme` below rank 5', async () => {
+        withSession(rights, { rank: 4 });
+        renderAt('/panel?mode=scheme');
+
+        await waitFor(() => expect(screen.queryByText(/Завантажуємо панель/)).toBeNull());
+        expect(screen.queryByText('personnel-board:embedded')).not.toBeInTheDocument();
+    });
+
+    it('switches to «Розподіл» in «Схема» from «Схема залу», without a page load', async () => {
+        withSession(rights, { rank: 5 });
+        renderAt('/panel');
+
+        fireEvent.click(await screen.findByRole('button', { name: 'open-scheme' }));
+
+        expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
+        expect(screen.getByText('board-mode:scheme')).toBeInTheDocument();
+    });
+
+    it('hands «Огляд» no «Схема залу» below rank 5', () => {
+        withSession(rights, { rank: 4 });
+        renderAt('/panel');
+
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'open-scheme' })).not.toBeInTheDocument();
+    });
+
+    it('leaves the board to its remembered mode without the parameter', async () => {
+        withSession(rights, { rank: 5 });
+        renderAt('/panel/people/personnel');
+
+        expect(await screen.findByText('board-mode:remembered')).toBeInTheDocument();
+    });
+});
+
+/** «Нововведення» («Ю»): «нове» on the section, one line inside the item. */
+describe('The panel and «Нововведення»', () => {
+    const recent = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
+
+    it('marks the section a recent change is about, and no other', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([entry(recent(1), 'people', 'Люди: нова кнопка.')]);
+        renderAt('/panel');
+
+        const nav = screen.getByRole('navigation', { name: 'Розділи панелі' });
+        expect(within(nav).getByRole('link', { name: /Люди/ })).toHaveTextContent('нове');
+        expect(within(nav).getByRole('link', { name: /Огляд/ })).not.toHaveTextContent('нове');
+    });
+
+    it('marks nothing older than seven days, nor anything already read', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges(
+            [
+                entry(recent(2), 'main', 'Огляд: прочитане.'),
+                entry(recent(8 * 24), 'people', 'Люди: давнє.'),
+            ],
+            recent(1.5),
+        );
+        renderAt('/panel');
+
+        expect(sidebar().some((label) => label?.includes('нове'))).toBe(false);
+        expect(screen.queryByText(/Нове у цьому розділі/)).not.toBeInTheDocument();
+    });
+
+    it('says the newest line inside the item and reads the whole list on «Прочитано»', () => {
+        const newestOfAll = recent(0.5);
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([
+            entry(newestOfAll, 'people', 'Люди: зовсім нове.'),
+            entry(recent(1), 'main', 'Огляд: новий рядок.'),
+            entry(recent(3), 'main', 'Огляд: старіший рядок.'),
+        ]);
+        renderAt('/panel');
+
+        expect(screen.getByText('Огляд: новий рядок.')).toBeInTheDocument();
+        expect(screen.queryByText('Огляд: старіший рядок.')).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'ще 1' }));
+        expect(screen.getByText('Огляд: старіший рядок.')).toBeInTheDocument();
+        expect(screen.queryByText('Люди: зовсім нове.')).not.toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Прочитано' }));
+        expect(markSeen).toHaveBeenCalledWith(newestOfAll);
+    });
+
+    it('shows the version at the bottom for everybody behind the door', () => {
+        withSession(['access_control_panel', 'view_all_logs']);
+        withChanges([], null, '1.02.07');
+        renderAt('/panel');
+
+        expect(screen.getByText('Версія 1.02.07')).toBeInTheDocument();
+    });
+
+    it('opens «Нововведення» at rank 6 and not at rank 5', () => {
+        withSession(['access_control_panel', 'view_all_logs'], { rank: 5 });
+        const { unmount } = renderAt('/panel');
+        expect(itemTabs()).not.toContain('Нововведення');
+        unmount();
+
+        withSession(['access_control_panel', 'view_all_logs'], { rank: 6 });
+        renderAt('/panel/overview/changes');
+        expect(screen.getByText('changes-tab-stub')).toBeInTheDocument();
+    });
+});
