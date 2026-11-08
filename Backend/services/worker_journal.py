@@ -108,7 +108,12 @@ def record(
 
 
 async def worker_journal(
-    db: AsyncSession, worker_id: int, *, include_sensitive: bool, include_accesses: bool
+    db: AsyncSession,
+    worker_id: int,
+    *,
+    include_sensitive: bool,
+    include_accesses: bool,
+    limit: int = JOURNAL_READ_LIMIT,
 ) -> list[dict[str, Any]]:
     """One person's journal, merged with their attendance history, newest first.
 
@@ -128,6 +133,9 @@ async def worker_journal(
 
     `include_accesses` is the same answer for MANAGE_ACCESSES and the
     `ACCESS_ACTION_TYPES` rows («И-5b»), and has no default for the same reason.
+
+    `limit` is how many of the newest lines the reader wants: the dossier's
+    screen, or the person card's last three («Р-27» pass 3).
     """
     entries_query = select(WorkerJournalEntry).where(WorkerJournalEntry.worker_id == worker_id)
     if not include_sensitive:
@@ -141,9 +149,7 @@ async def worker_journal(
     entries = (
         (
             await db.execute(
-                entries_query.order_by(WorkerJournalEntry.created_at.desc()).limit(
-                    JOURNAL_READ_LIMIT
-                )
+                entries_query.order_by(WorkerJournalEntry.created_at.desc()).limit(limit)
             )
         )
         .scalars()
@@ -155,7 +161,7 @@ async def worker_journal(
                 select(AttendanceHistory)
                 .where(AttendanceHistory.worker_id == worker_id)
                 .order_by(AttendanceHistory.created_at.desc())
-                .limit(JOURNAL_READ_LIMIT)
+                .limit(limit)
             )
         )
         .scalars()
@@ -194,4 +200,4 @@ async def worker_journal(
         for m in marks
     ]
     stamped.sort(key=lambda pair: pair[0], reverse=True)
-    return [row for _, row in stamped[:JOURNAL_READ_LIMIT]]
+    return [row for _, row in stamped[:limit]]

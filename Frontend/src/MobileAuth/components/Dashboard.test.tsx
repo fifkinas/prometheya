@@ -68,6 +68,34 @@ vi.mock('@/MobileAuth/components/MyBadge', () => ({
     ),
 }));
 
+// «Профіль» is the person card since «Р-27» pass 3; its read is stubbed with
+// the holder's own card, as `/people/me/profile` answers it.
+vi.mock('@/api/people.api', () => ({
+    peopleApi: {
+        profile: vi.fn(),
+        myProfile: vi.fn(() =>
+            Promise.resolve({
+                person: {
+                    id: 42,
+                    full_name: 'Олена Коваль',
+                    photo_version: null,
+                    tab_no: '042',
+                    posts: ['Зварювальник'],
+                    table: null,
+                    foreman: null,
+                    is_self: true,
+                },
+                badge: { available: false },
+                page: false,
+                today: null,
+                rates: [{ post: 'Зварювальник', grade: 'Стандарт', hourly: 150 }],
+                month: { month: '2026-11', shifts: 1, total: 1200 },
+                journal: [],
+            }),
+        ),
+    },
+}));
+
 vi.mock('@/features/profile/MyProfileModal', () => ({
     default: () => <div>profile-modal-stub</div>,
 }));
@@ -255,11 +283,14 @@ describe('Dashboard screens', () => {
         expect(screen.queryByText('Вийти з акаунта')).not.toBeInTheDocument();
 
         await user.click(screen.getByRole('tab', { name: 'Профіль' }));
-        expect(screen.getByText('Мій профіль')).toBeInTheDocument();
+        expect(screen.getByText('Налаштування акаунта')).toBeInTheDocument();
         expect(screen.getByText('Вийти з акаунта')).toBeInTheDocument();
-        expect(screen.getByText('Табельний № 042')).toBeInTheDocument();
+        // The person card, read from `/people/me/profile`: the post and the
+        // payroll number on one line, the rates under it.
+        expect(await screen.findByText('Зварювальник · табельний № 042')).toBeInTheDocument();
+        expect(screen.getByText('Мої ставки')).toBeInTheDocument();
 
-        await user.click(screen.getByText('Мій профіль'));
+        await user.click(screen.getByText('Налаштування акаунта'));
         expect(screen.getByText('profile-modal-stub')).toBeInTheDocument();
     });
 });

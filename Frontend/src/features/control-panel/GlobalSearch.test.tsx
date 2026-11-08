@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -125,6 +126,11 @@ const DEVICE_PAGE: DevicesPage = {
     tablets: [],
 };
 
+/** The address the search left the panel at («Р-27» pass 3: a person opens a page). */
+function WhereAmI() {
+    return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
 function renderSearch(
     over: { permissions?: string[]; isOpen?: boolean; workers?: StaffMember[] } = {},
 ) {
@@ -132,7 +138,10 @@ function renderSearch(
     const onClose = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        <MemoryRouter initialEntries={['/control-panel']}>
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+            <WhereAmI />
+        </MemoryRouter>
     );
     render(
         <GlobalSearch
@@ -238,7 +247,9 @@ describe('GlobalSearch', () => {
         expect(within(hit).getByText('Люди')).toBeInTheDocument();
 
         await user.click(hit);
-        expect(onGo).toHaveBeenCalledWith({ section: 'people', workerId: 8 });
+        // «Р-27» pass 3: a person opens their page, not the «Люди» section.
+        expect(screen.getByTestId('where')).toHaveTextContent('/panel/people/8');
+        expect(onGo).not.toHaveBeenCalled();
     });
 
     it('finds a person by payroll number — half the shop shares a surname', async () => {
@@ -376,7 +387,8 @@ describe('GlobalSearch', () => {
         // else, so «Іваненко» is first and one press down lands on «Петренко».
         await user.keyboard('{ArrowDown}{Enter}');
 
-        expect(onGo).toHaveBeenCalledWith({ section: 'people', workerId: 8 });
+        expect(screen.getByTestId('where')).toHaveTextContent('/panel/people/8');
+        expect(onGo).not.toHaveBeenCalled();
     });
 
     it('quotes the query back when it finds nothing', async () => {

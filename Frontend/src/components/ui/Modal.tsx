@@ -26,8 +26,13 @@ export interface ModalProps {
      *
      * fullscreen -- the whole screen, no gutter and no width cap («Т-7»): a badge
      * held up to a scanner is the only thing on the phone while it is open.
+     *
+     * side -- a drawer from the right edge («Р-27» pass 3, the person card): 480 px
+     * at 1024 and up with a fine pointer, the whole screen on a touch panel or
+     * anything narrower. The same portal, Escape, focus trap and `inert` page as
+     * every other dialog; the content draws its own frame (`chrome={false}`).
      */
-    placement?: 'center' | 'bottom' | 'fullscreen';
+    placement?: 'center' | 'bottom' | 'fullscreen' | 'side';
     /**
      * The dialog's name to a screen reader when no `title` is drawn, which is the
      * case for a `chrome={false}` dialog: `title` is what its header would show.
@@ -231,7 +236,9 @@ export const Modal: React.FC<ModalProps> = ({
                     ? 'items-end p-4 pb-8'
                     : placement === 'fullscreen'
                       ? 'items-stretch'
-                      : 'items-center p-3 sm:p-5',
+                      : placement === 'side'
+                        ? 'items-stretch justify-end'
+                        : 'items-center p-3 sm:p-5',
             ].join(' ')}
             onMouseDown={(e) => {
                 // mousedown specifically, and on the backdrop specifically: otherwise the dialog
@@ -249,9 +256,14 @@ export const Modal: React.FC<ModalProps> = ({
                 aria-describedby={description ? descId : undefined}
                 tabIndex={-1}
                 className={[
-                    'animate-fade-in-up w-full outline-none',
-                    placement === 'fullscreen' ? 'h-dvh overflow-y-auto' : sizes[size],
-                    chrome && placement !== 'fullscreen'
+                    placement === 'side' ? 'animate-drawer-in' : 'animate-fade-in-up',
+                    'w-full outline-none',
+                    placement === 'fullscreen'
+                        ? 'h-dvh overflow-y-auto'
+                        : placement === 'side'
+                          ? 'flex h-dvh flex-col bg-surface shadow-3 lg:pointer-fine:max-w-[480px] lg:pointer-fine:border-l lg:pointer-fine:border-line'
+                          : sizes[size],
+                    chrome && placement !== 'fullscreen' && placement !== 'side'
                         ? 'max-h-[90vh] overflow-y-auto rounded-lg border border-line bg-surface shadow-3'
                         : '',
                     chrome && placement === 'fullscreen' ? 'bg-surface' : '',

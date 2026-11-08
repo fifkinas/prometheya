@@ -1,18 +1,64 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+    act,
+    fireEvent,
+    render as renderBare,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { authApi } from '@/api/authService';
 import { foremanKeys } from '@/api/queryKeys';
 import type { OtherForemanMark, WorkerInfo } from '@/types';
+import type { ArchiveChoice } from '@/lib/workerStatus';
 import type { ShiftDayRow } from '@/api/foreman.api';
 import type { BatchChoice, BatchOutcome } from './AttendanceBatch';
 import AttendanceTab, { type AttendanceRecord } from './AttendanceTab';
 import { LINGER_MS, useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore } from '@/store/useForemanStore';
+import { ProfileDrawerProvider } from '@/features/people/ProfileDrawerProvider';
+
+/**
+ * Every render sits inside a router: a row opens the person card by writing
+ * `?person=` into the address («Р-27» pass 3), so the tab needs one even where
+ * a test never taps a name. `renderTab` draws the card's drawer beside the
+ * tab, inside the providers, as `App.tsx` mounts it.
+ */
+const render: typeof renderBare = ((ui: Parameters<typeof renderBare>[0], options?: object) =>
+    renderBare(ui, { wrapper: MemoryRouter, ...options })) as typeof renderBare;
+
+/** The card the server would send a foreman for the roster's people. */
+vi.mock('@/api/people.api', () => ({
+    peopleApi: {
+        myProfile: vi.fn(),
+        profile: vi.fn((id: number) =>
+            Promise.resolve({
+                person: {
+                    id,
+                    full_name: 'Іван Коментований',
+                    photo_version: 2,
+                    tab_no: 'W-5',
+                    posts: ['Паяльник'],
+                    table: null,
+                    foreman: null,
+                    is_self: false,
+                },
+                badge: { available: false },
+                page: false,
+                today: null,
+                rates: null,
+                month: null,
+                journal: null,
+            }),
+        ),
+    },
+}));
 
 /**
  * The crew for the tests that run the tab through the real dashboard hook:
@@ -180,8 +226,10 @@ function renderTab(overrides: {
     othersMarks?: OtherForemanMark[];
     /** «Повідомити про розбіжність» («Р-23»). */
     notifyConflict?: (workerId: number) => Promise<string>;
+    /** «Ш-3», now lent to the person card's footer («Р-27» pass 3). */
+    archiveWorker?: (workerId: number, reason: ArchiveChoice) => void;
 }) {
-    // WorkerInfoModal inside the tab pulls useConfirm, the two presence
+    // The archive lent to the card pulls useConfirm, the two presence
     // switches pull a query and a toast, so all three providers wrap it.
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -208,11 +256,12 @@ function renderTab(overrides: {
                         handleHoursChange={vi.fn()}
                         handleHoursBlur={vi.fn()}
                         handleMinutesChange={vi.fn()}
-                        archiveWorker={vi.fn()}
+                        archiveWorker={overrides.archiveWorker ?? vi.fn()}
                         onSaveComment={overrides.onSaveComment ?? vi.fn()}
                         dayByWorker={overrides.dayByWorker}
                         applyToMany={overrides.applyToMany}
                     />
+                    <ProfileDrawerProvider />
                 </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
@@ -833,12 +882,64 @@ describe('AttendanceTab shows who is who', () => {
 
         await userEvent.click(cardButton());
 
-        // The big photograph, not the row's thumbnail.
-        expect(await screen.findByText(/№ W-5/)).toBeInTheDocument();
-        expect(document.body.querySelectorAll('img')[1]).toHaveAttribute(
-            'src',
-            '/api/v1/workers/5/photo?size=full&v=2',
-        );
+        // The drawer («Р-27» pass 3), with the big photograph, not the row's
+        // thumbnail.
+        const card = await screen.findByRole('dialog', {
+            name: 'Картка людини: Іван Коментований',
+        });
+        expect(within(card).getByText(/табельний № W-5/)).toBeInTheDocument();
+        expect(
+            card.querySelector('img[src="/api/v1/workers/5/photo?size=full&v=2"]'),
+        ).not.toBeNull();
+    });
+});
+
+/**
+ * «Архівувати» moved with the card («Р-27» pass 3): the tablet's own card
+ * carried it, the drawer replaced that card, and «Явка» lends the act to the
+ * drawer's footer. «Ш-3»: an archive with a reason, never a hard delete.
+ */
+describe('AttendanceTab lends the archive to the person card', () => {
+    const openCard = async () => {
+        await userEvent.click(screen.getByText('Іван Коментований'));
+        return screen.findByRole('dialog', { name: 'Картка людини: Іван Коментований' });
+    };
+
+    it('offers the archive in the card and no hard delete', async () => {
+        renderTab({ workers: [worker] });
+
+        const card = await openCard();
+
+        expect(within(card).getByRole('button', { name: /Архівувати/ })).toBeInTheDocument();
+        expect(within(card).queryByRole('button', { name: /Видалити/ })).not.toBeInTheDocument();
+    });
+
+    it('archives a leaver, promising the payroll number stays, and closes the card', async () => {
+        const archive = vi.fn();
+        renderTab({ workers: [worker], archiveWorker: archive });
+
+        const card = await openCard();
+        await userEvent.click(within(card).getByRole('button', { name: /Архівувати/ }));
+        expect(await screen.findByText(/W-5 лишається закріпленим/)).toBeInTheDocument();
+        const dialog = screen.getByRole('dialog', { name: 'Архівувати Іван Коментований?' });
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Архівувати' }));
+
+        expect(archive).toHaveBeenCalledWith(5, 'dismissed');
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('does nothing at all when the dialog is dismissed', async () => {
+        const archive = vi.fn();
+        renderTab({ workers: [worker], archiveWorker: archive });
+
+        const card = await openCard();
+        await userEvent.click(within(card).getByRole('button', { name: /Архівувати/ }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Скасувати' }));
+
+        expect(archive).not.toHaveBeenCalled();
+        expect(
+            screen.getByRole('dialog', { name: 'Картка людини: Іван Коментований' }),
+        ).toBeInTheDocument();
     });
 });
 
@@ -856,7 +957,7 @@ describe('AttendanceTab row targets', () => {
         await userEvent.click(screen.getByText('Іван Коментований'));
 
         expect(
-            await screen.findByRole('heading', { name: 'Іван Коментований' }),
+            await screen.findByRole('dialog', { name: 'Картка людини: Іван Коментований' }),
         ).toBeInTheDocument();
     });
 
@@ -866,7 +967,7 @@ describe('AttendanceTab row targets', () => {
         await userEvent.click(screen.getByText('Паяльник'));
 
         expect(
-            await screen.findByRole('heading', { name: 'Іван Коментований' }),
+            await screen.findByRole('dialog', { name: 'Картка людини: Іван Коментований' }),
         ).toBeInTheDocument();
     });
 

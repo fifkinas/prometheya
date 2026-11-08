@@ -44,6 +44,7 @@ import { CabinetDock, type CabinetScreen } from './CabinetDock';
 import { SubScreen } from './SubScreen';
 import { TodayCard } from './TodayCard';
 import { TableCard } from './TableCard';
+import { SelfProfile } from '@/features/people/SelfProfile';
 import { PayCard } from './PayCard';
 
 /**
@@ -168,7 +169,8 @@ type SubPage = 'table' | 'take' | 'pay' | 'instructions' | null;
  * - **«Табель»** — the day picker, the shift as the foreman marked it, and the
  *   scanned day with its strip, its norm and its credit lines. Past days live
  *   here; «Сьогодні» is always today.
- * - **«Профіль»** — the account: «Мій профіль», the theme, «Вийти з акаунта».
+ * - **«Профіль»** — the person card in its `self` mode («Р-27» pass 3), then the
+ *   account: «Налаштування акаунта», the theme, «Вийти з акаунта».
  *
  * A person handed over from `/w/:code` («?from=table») lands on the table's
  * full page, as they landed on the table tab before.
@@ -471,11 +473,29 @@ export function Dashboard({
 
             <TabPanel id="profile" active={screen}>
                 <div className="flex flex-col gap-4">
-                    {person}
+                    <h1 className="m-0 text-[22px] leading-tight font-bold text-ink">
+                        Мій профіль
+                    </h1>
+                    {/* «Р-27» pass 3: the person card in its own mode — the
+                        same card a foreman opens, read from the same route. */}
+                    <SelfProfile
+                        fallback={
+                            <div className="flex min-w-0 items-center gap-3">
+                                <Avatar name={workerName} src={ownPhoto('thumb')} size="lg" />
+                                <div className="min-w-0 flex-1">
+                                    <p className="m-0 text-[17px] leading-tight font-bold break-words text-ink">
+                                        {workerName}
+                                    </p>
+                                    <p className="m-0 text-[13px] text-ink-muted tabular-nums">
+                                        {[post, `табельний № ${workerNumber}`]
+                                            .filter(Boolean)
+                                            .join(' · ')}
+                                    </p>
+                                </div>
+                            </div>
+                        }
+                    />
                     <Card padding="md" className="flex flex-col gap-3">
-                        <p className="m-0 text-sm text-ink-muted tabular-nums">
-                            {`Табельний № ${workerNumber}`}
-                        </p>
                         {/* Devices, phones, Telegram, settings: the account's
                             own page, as it was behind «Мій профіль». */}
                         <Button
@@ -485,7 +505,7 @@ export function Dashboard({
                             onClick={() => setProfileOpen(true)}
                         >
                             <UserRound size={16} aria-hidden="true" />
-                            Мій профіль
+                            Налаштування акаунта
                         </Button>
                         <div className="flex items-center justify-between gap-3">
                             <span className="text-sm font-semibold text-ink">Тема екрана</span>

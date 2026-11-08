@@ -54,6 +54,7 @@ from database.models import (
     WorkplaceBinding,
 )
 from services import norms_service
+from services.norms_service import NormDay
 
 # The hour the afternoon starts, Kyiv time.
 EVENING_FROM = time(14, 0)
@@ -283,29 +284,42 @@ async def _today_marks(
     return out
 
 
-async def roster_day(db: AsyncSession, worker_ids: list[int], now: datetime) -> dict[str, Any]:
-    """`GET /foreman/shift/current/day`: every roster person's line data for today."""
+async def day_rows(
+    db: AsyncSession, worker_ids: list[int], now: datetime
+) -> list[tuple[dict[str, Any], NormDay | None]]:
+    """Each person's roster row for today, beside the `NormDay` it was read from.
+
+    The roster keeps the rows; the person card («Р-27» pass 3) also reads the
+    clock and the credited tasks off the second half, so the two screens say
+    one day with one read rather than two.
+    """
     today = now.astimezone(KYIV_TZ).date()
     ids = list(dict.fromkeys(worker_ids))
     if not ids:
-        return {"date": today.isoformat(), "workers": []}
+        return []
     norms = await norms_service.day_norms(db, today, ids, now)
     ratios = await evening_ratios(db, ids, today)
     tables = await _open_tables(db, ids)
     marks = await _today_marks(db, ids, today)
-    rows = []
+    rows: list[tuple[dict[str, Any], NormDay | None]] = []
     for wid in ids:
         norm_day = norms.get(wid)
         clock = norm_day["clock"] if norm_day else None
         family = norms_service.FAMILY_OF_TASK.get(clock["task"]) if clock else None
         ratio = ratios.get(wid, {}).get(family or "", {"ratio": DEFAULT_RATIO, "days": 0})
-        rows.append(
-            {
-                "worker_id": wid,
-                "today_output": main_output(norm_day) if norm_day else None,
-                "forecast": forecast_of(clock, now, ratio),
-                "table": tables.get(wid),
-                "mark": marks.get(wid),
-            }
-        )
-    return {"date": today.isoformat(), "workers": rows}
+        row = {
+            "worker_id": wid,
+            "today_output": main_output(norm_day) if norm_day else None,
+            "forecast": forecast_of(clock, now, ratio),
+            "table": tables.get(wid),
+            "mark": marks.get(wid),
+        }
+        rows.append((row, norm_day))
+    return rows
+
+
+async def roster_day(db: AsyncSession, worker_ids: list[int], now: datetime) -> dict[str, Any]:
+    """`GET /foreman/shift/current/day`: every roster person's line data for today."""
+    today = now.astimezone(KYIV_TZ).date()
+    rows = await day_rows(db, worker_ids, now)
+    return {"date": today.isoformat(), "workers": [row for row, _ in rows]}

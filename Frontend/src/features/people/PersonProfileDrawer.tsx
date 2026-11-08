@@ -1,0 +1,118 @@
+import { useQuery } from '@tanstack/react-query';
+import { ExternalLink, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+
+import { peopleApi } from '@/api/people.api';
+import { peopleKeys } from '@/api/queryKeys';
+import { Button, Modal } from '@/components/ui';
+
+import { PersonProfile } from './PersonProfile';
+import { useFooterAction } from './profileFooter';
+
+interface PersonProfileDrawerProps {
+    workerId: number;
+    onClose: () => void;
+}
+
+/**
+ * The person card opened in place («Р-27» pass 3, S8c): a drawer from the
+ * right, 480 px on a desktop, the whole screen on a touch panel or anything
+ * under 1024 px.
+ *
+ * Built on `Modal` (`placement="side"`, `chrome={false}`) rather than beside
+ * it, so it inherits the portal, Escape, the focus trap and its return, the
+ * locked page and the `inert` root exactly as every dialog has them. Whether
+ * it is open lives in the address (`?person=<id>`, `ProfileDrawerProvider`),
+ * so a reload, the back button and a pasted link all keep it.
+ *
+ * The four states each say what they are: the card is being read, the server
+ * refused it (its own sentence — «Ця людина не у вашому списку»), the
+ * network failed, or the card. «Відкрити сторінку» is offered only to a
+ * viewer the server says may open the page.
+ */
+export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerProps) {
+    const profile = useQuery({
+        queryKey: peopleKeys.profile(workerId),
+        queryFn: () => peopleApi.profile(workerId),
+    });
+    const lent = useFooterAction();
+    const extra = profile.data ? lent?.(workerId) : null;
+
+    let body;
+    if (profile.data) {
+        body = <PersonProfile data={profile.data} mode="drawer" />;
+    } else if (profile.isError) {
+        body = (
+            <div className="flex flex-col items-start gap-3">
+                <p role="alert" className="m-0 text-[15px] font-semibold text-danger">
+                    {profile.error.message}
+                </p>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void profile.refetch()}
+                    isLoading={profile.isFetching}
+                >
+                    Спробувати ще раз
+                </Button>
+            </div>
+        );
+    } else {
+        body = <p className="m-0 text-[15px] text-ink-muted">Читаємо картку людини…</p>;
+    }
+
+    return (
+        <Modal
+            isOpen
+            onClose={onClose}
+            placement="side"
+            chrome={false}
+            ariaLabel={
+                profile.data ? `Картка людини: ${profile.data.person.full_name}` : 'Картка людини'
+            }
+        >
+            <div className="flex shrink-0 items-center gap-2.5 border-b border-line py-3 pr-4 pl-[22px]">
+                <span className="overline text-ink-subtle">Картка людини</span>
+                <Button variant="ghost" size="sm" className="ml-auto" onClick={onClose}>
+                    <X size={16} aria-hidden="true" />
+                    Закрити
+                </Button>
+            </div>
+            <div
+                data-drawer-body
+                className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-[22px] py-[18px]"
+            >
+                {body}
+            </div>
+            {/* S8c's pair, «Відкрити сторінку» · «Закрити», on the right; an
+                act the screen underneath lends («Архівувати» from «Явка») sits
+                apart at the left end, quiet until it is meant. */}
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-line px-[22px] pt-3 pb-[calc(14px+env(safe-area-inset-bottom))]">
+                {extra}
+                <div
+                    data-footer-pair
+                    className={`flex gap-2 ${extra ? 'ml-auto' : 'flex-1 justify-end'}`}
+                >
+                    {profile.data?.page && (
+                        <Link
+                            to={`/panel/people/${workerId}`}
+                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10 ${
+                                extra ? '' : 'flex-1'
+                            }`}
+                        >
+                            <ExternalLink size={16} aria-hidden="true" />
+                            Відкрити сторінку
+                        </Link>
+                    )}
+                    <Button
+                        variant="secondary"
+                        className={profile.data?.page || extra ? '' : 'flex-1'}
+                        onClick={onClose}
+                    >
+                        Закрити
+                    </Button>
+                </div>
+            </div>
+        </Modal>
+    );
+}

@@ -809,3 +809,11 @@ export const accessKeys = {
     checklists: () => ['accesses', 'offboardings'] as const,
     worker: (workerId: number) => ['accesses', 'offboardings', 'worker', workerId] as const,
 };
+
+/* «Р-27», pass 3c: the person card. `me` is the phone's own «Профіль»; a card
+   another screen opens is keyed by the person's id. */
+export const peopleKeys = {
+    all: ['people'] as const,
+    profile: (workerId: number) => ['people', 'profile', workerId] as const,
+    me: () => ['people', 'profile', 'me'] as const,
+};
