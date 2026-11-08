@@ -96,6 +96,9 @@
   --color-batch-slot: var(--p-batch-slot);
   --color-batch-chip: var(--p-batch-chip);
   --color-batch-chip-line: var(--p-batch-chip-line);
+  /* «Р-27»: the station's accent of the approved S2 — the print button and the norm bar. */
+  --color-st-accent: var(--p-st-accent);
+  --color-on-st-accent: var(--p-on-st-accent);
 
   /* Radius scale — the only three radii components may use (+ rounded-full).
      Overrides Tailwind's defaults for these names on purpose. */
@@ -230,6 +233,8 @@
   --p-batch-slot: #1a1a20;
   --p-batch-chip: #1a1a20;
   --p-batch-chip-line: #2e2e36;
+  --p-st-accent: #e9631c;
+  --p-on-st-accent: #ffffff;
 }
 
 /* -------------------------------------------------------------
@@ -319,6 +324,8 @@
   --p-batch-slot: #ecebe8;
   --p-batch-chip: #ffffff;
   --p-batch-chip-line: #e4e1dc;
+  --p-st-accent: #d2541a;
+  --p-on-st-accent: #ffffff;
 }
 
 /* «И-6f», «Я-6»: the personnel board on paper. Black on white whatever the

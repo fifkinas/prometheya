@@ -72,11 +72,11 @@ export default function BatchPanel({ batch }: { batch: StationBatch | null | und
         <section
             aria-label="Остання партія етикеток"
             data-testid="station-batch"
-            className="flex min-h-0 shrink-0 flex-col gap-[1vmin] rounded-md border border-line bg-surface-raised px-[1.4vmin] pt-[1.2vmin] pb-[1.4vmin]"
+            className="flex max-h-[26%] min-h-0 shrink-0 flex-col gap-[1vmin] rounded-md border border-line bg-surface-raised px-[1.4vmin] pt-[1.2vmin] pb-[1.4vmin]"
         >
             <p
                 data-testid="station-batch-heading"
-                className="flex min-w-0 items-baseline gap-x-[1.2vmin] overflow-hidden whitespace-nowrap text-st-body tnum"
+                className="flex min-w-0 shrink-0 items-baseline gap-x-[1.2vmin] overflow-hidden whitespace-nowrap text-st-body tnum"
             >
                 <b className="font-bold text-ink">{`Партія ${batch.printed}`}</b>
                 <span className="text-ink-muted">

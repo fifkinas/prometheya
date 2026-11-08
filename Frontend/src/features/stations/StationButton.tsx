@@ -16,7 +16,7 @@ import { useScanFlash } from './scanFlashCue';
  * the screen's short side), the same for every button in the row so a glove
  * meets one edge. `header` is the 44 px of the header line.
  */
-export type StationButtonTone = 'danger' | 'success' | 'outline';
+export type StationButtonTone = 'danger' | 'success' | 'outline' | 'primary';
 export type StationButtonSize = 'action' | 'header';
 
 interface StationButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -39,6 +39,8 @@ const SIZES: Record<StationButtonSize, string> = {
 const TONES: Record<StationButtonTone, string> = {
     danger: 'bg-danger-solid text-white',
     success: 'bg-success text-on-accent',
+    // «Р-27»: the print button once the card is ticked, S2's orange.
+    primary: 'border-2 border-st-accent bg-st-accent text-on-st-accent',
     outline:
         'border-2 border-line-strong bg-transparent text-ink hover:bg-surface-hover aria-pressed:border-accent aria-pressed:bg-accent/10',
 };

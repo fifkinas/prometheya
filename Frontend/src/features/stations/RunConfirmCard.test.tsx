@@ -127,6 +127,24 @@ describe('RunConfirmCard', () => {
         expect(screen.getByRole('button', { name: 'Більше на одну' })).toBeDisabled();
     });
 
+    it('draws the article band on the card colour, and fills the print button once ticked', async () => {
+        const user = userEvent.setup();
+        renderCard({ ...SUBJECT, color: { bg: '#1f5fa8', fg: '#ffffff' } });
+
+        // «Р-27»: S2's band — the article large, the revision beside it.
+        const band = screen.getByTestId('run-article-band');
+        expect(band).toHaveStyle({ backgroundColor: '#1f5fa8' });
+        expect(band).toHaveTextContent('PRO-13S4P-21700-EVE50Eрев. 01');
+        const print = screen.getByRole('button', { name: 'Друкувати 1 етикетку' });
+        expect(print).toBeDisabled();
+        expect(print).not.toHaveClass('bg-st-accent');
+        for (const row of checkRows(SUBJECT)) {
+            await user.click(screen.getByRole('checkbox', { name: row }));
+        }
+        expect(print).toBeEnabled();
+        expect(print).toHaveClass('bg-st-accent');
+    });
+
     it('opens on what the order still needs, capped at one run', () => {
         renderCard({ ...SUBJECT, order: { id: 41, remaining: 1500 } });
 

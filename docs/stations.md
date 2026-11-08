@@ -820,6 +820,9 @@ Built 07.11.2026 from the owner's approved pictures (S2 and the batch-fill clip 
 - **The flashes.** The accepted flash is half as opaque (`opacity-50`). The refusal shows solid 250 ms, rests 1.75 s at 30 %, then stays faint (8 %) with its card until the next scan or a press of «Брак» (`raiseFlash(null)`).
 - **«Брак»** (`DefectButton`) is outlined at rest with «спершу натисніть, потім скануйте» under the word, and red while armed.
 - **The pick pane** shows the list until a run is picked, then the confirmation card alone; «Ні, інший виріб» brings the list back.
+- **The run card** opens with S2's article band — the article at `text-st-battery` on the card's colour, «рев. NN» beside it — and «Замовлення № … · залишилось …» under it. The ticks scroll in their own box; the quantity row and «Ні, інший виріб» are pinned under them, and the batch panel is capped at 26 % of the work column with its tiles scrolling, so at 1280×800 with 100 labels the print controls never give way. The print button is S2's orange (`bg-st-accent`) once the card is ticked, grey before; the norm bar takes the same token.
+- **One refusal on the glass.** The red strip above the scan tile is gone: the sentence stays there for the screen reader only (`sr-only`), and the centred card of `ScanFlash` is the one the eye reads. A scan kept on the device keeps its yellow strip.
+- **The scanner and a focused tick.** A tapped tick keeps the keyboard focus; the wedge listens on the document in the capture phase and prevents the Enter, so the scan lands and the tick is not toggled (`useWedgeScanner.test.ts`, «reads a scan while a check mark of the run card holds the focus»).
 
 ## The hall plan («О-5», `/hall`)
 

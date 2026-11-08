@@ -1,5 +1,6 @@
 import type {
     BatteryCard,
+    BatteryColor,
     CurrentBattery,
     StationBattery,
     StationOrder,
@@ -25,6 +26,8 @@ export interface RunSubject {
     parallel: number | null;
     media: BatteryCard['media'] | null;
     order: { id: number; remaining: number } | null;
+    /** The article's colour for the band («Ж-8»); absent on an old card. */
+    color?: BatteryColor | null;
 }
 
 /** The route's own ceiling (`quantity: 1..200`); one roll of labels is less. */
@@ -41,6 +44,7 @@ export function subjectOfBattery(battery: StationBattery): RunSubject {
         parallel: battery.cells_parallel ?? null,
         media: battery.media ?? null,
         order: null,
+        color: battery.color ?? null,
     };
 }
 
@@ -60,6 +64,7 @@ export function subjectOfCurrent(current: CurrentBattery): RunSubject {
         parallel: null,
         media: null,
         order: null,
+        color: current.color ?? null,
     };
 }
 
@@ -75,6 +80,7 @@ export function subjectOfOrderItem(order: StationOrder, item: StationOrderItem):
         parallel: card?.cells_parallel ?? null,
         media: card?.media ?? null,
         order: { id: order.id, remaining: item.remaining },
+        color: card?.color ?? null,
     };
 }
 

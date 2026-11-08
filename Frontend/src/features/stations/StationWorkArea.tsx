@@ -21,7 +21,7 @@ export default function StationWorkArea({
     if (!view.binding) return <div className={STATION_WORK_MAIN}>{children}</div>;
     return (
         <div
-            className={`${STATION_WORK_MAIN} grid grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-[2vmin] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,1fr)_auto]`}
+            className={`${STATION_WORK_MAIN} grid grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] gap-[2vmin] min-[1600px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] portrait:grid-cols-1 portrait:grid-rows-[minmax(0,1fr)_auto]`}
         >
             <div className="flex min-h-0 min-w-0 flex-col gap-[1.5vmin]">{children}</div>
             <StationPerson view={view} />

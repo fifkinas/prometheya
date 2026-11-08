@@ -89,7 +89,7 @@ function NormBar({ day }: { day: StationDay }) {
                 className="relative h-[clamp(8px,1.4vmin,16px)] overflow-hidden rounded-full bg-surface-raised"
             >
                 <span
-                    className="absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-300 ease-swift"
+                    className="absolute inset-y-0 left-0 rounded-full bg-st-accent transition-[width] duration-300 ease-swift"
                     style={{ width: `${fill * 100}%` }}
                 />
             </div>
@@ -126,7 +126,7 @@ function Runs({ day }: { day: StationDay }) {
                         <li
                             key={`${run.from}-${String(index)}`}
                             aria-current={now ? 'true' : undefined}
-                            className={`col-span-full grid grid-cols-subgrid items-baseline gap-x-[1.4vmin] rounded-sm px-[1vmin] py-[0.35vmin] ${
+                            className={`col-span-full grid grid-cols-subgrid items-baseline gap-x-[1vmin] rounded-sm px-[1vmin] py-[0.35vmin] ${
                                 now
                                     ? 'bg-surface-raised font-semibold shadow-[inset_3px_0_0_var(--p-accent)]'
                                     : ''
