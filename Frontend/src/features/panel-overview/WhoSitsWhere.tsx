@@ -44,7 +44,7 @@ const PLAN_MIN = 200;
 function SeatFace({ seat, color }: { seat: HallSeat; color: HallZone['color'] }) {
     if (seat.state === 'seated' && seat.worker) {
         return (
-            <span className="relative grid h-[30px] w-[30px] place-items-center rounded-full text-[11px] font-bold text-on-zone [@media(min-width:1440px)]:h-[34px] [@media(min-width:1440px)]:w-[34px]">
+            <span className="relative grid size-[30px] place-items-center rounded-full text-[11px] font-bold text-on-zone [@media(min-width:1440px)]:size-[34px]">
                 <span
                     aria-hidden="true"
                     className="absolute inset-0 rounded-full"
@@ -59,7 +59,7 @@ function SeatFace({ seat, color }: { seat: HallSeat; color: HallZone['color'] })
     }
     if (seat.state === 'expected' && seat.worker) {
         return (
-            <span className="relative grid h-[30px] w-[30px] place-items-center rounded-full border-2 border-dashed border-warning text-[11px] font-bold text-warning [@media(min-width:1440px)]:h-[34px] [@media(min-width:1440px)]:w-[34px]">
+            <span className="relative grid size-[30px] place-items-center rounded-full border-2 border-dashed border-warning text-[11px] font-bold text-warning [@media(min-width:1440px)]:size-[34px]">
                 {initialsOf(seat.worker.name)}
                 <span className="absolute -bottom-[13px] left-1/2 -translate-x-1/2 whitespace-nowrap text-[10.5px] font-semibold text-warning">
                     чекаємо
@@ -68,7 +68,7 @@ function SeatFace({ seat, color }: { seat: HallSeat; color: HallZone['color'] })
         );
     }
     return (
-        <span className="grid h-[30px] w-[30px] place-items-center rounded-full border-[1.5px] border-dashed border-line-strong text-[10px] text-ink-subtle [@media(min-width:1440px)]:h-[34px] [@media(min-width:1440px)]:w-[34px]">
+        <span className="grid size-[30px] place-items-center rounded-full border-[1.5px] border-dashed border-line-strong text-[10px] text-ink-subtle [@media(min-width:1440px)]:size-[34px]">
             {seat.state === 'off' ? 'вимк.' : 'вільно'}
         </span>
     );
@@ -432,11 +432,11 @@ export default function WhoSitsWhere({
                         вільно
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                        <i className="block h-2 w-[18px] rounded-[2px] bg-hall-brick" />
+                        <i className="block h-2 w-4.5 rounded-[2px] bg-hall-brick" />
                         цегла
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                        <i className="block h-2 w-[18px] rounded-[2px] border-2 border-hall-glass" />
+                        <i className="block h-2 w-4.5 rounded-[2px] border-2 border-hall-glass" />
                         скло
                     </span>
                 </div>
