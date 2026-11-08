@@ -56,6 +56,26 @@ afterEach(() => {
 });
 
 describe('useWedgeScanner', () => {
+    it('reads a scan while a check mark of the run card holds the focus, and does not tick it', () => {
+        // «Р-27»: the card's ticks are buttons with role="checkbox"; a tapped
+        // one keeps the keyboard focus (the ring on the screen).
+        const onScan = vi.fn();
+        const onTick = vi.fn();
+        renderHook(() => useWedgeScanner({ enabled: true, onScan }));
+        const box = document.createElement('button');
+        box.setAttribute('role', 'checkbox');
+        box.addEventListener('click', onTick);
+        document.body.appendChild(box);
+        box.focus();
+
+        const enterWentThrough = burst('0000000017', box);
+
+        expect(onScan).toHaveBeenCalledWith('0000000017', { slow: false });
+        expect(enterWentThrough).toBe(false);
+        expect(onTick).not.toHaveBeenCalled();
+        box.remove();
+    });
+
     it('reads a burst ending in Enter as one scan, and stops listening on unmount', () => {
         const onScan = vi.fn();
         const { unmount } = renderHook(() => useWedgeScanner({ enabled: true, onScan }));

@@ -412,13 +412,18 @@ export default function LastScanFeedback({
                     className="flex min-h-0 flex-1 flex-col gap-[1.2vmin]"
                 >
                     <span className="overline">Останнє сканування</span>
+                    {/* «Р-27»: a refusal is drawn once, as the centred card of
+                        `ScanFlash` (aria-hidden there); here it stays only
+                        for the screen reader. A scan kept on the device is
+                        not a refusal and keeps its own yellow strip. */}
                     {refusal && (
                         <div
-                            className={`shrink-0 rounded-md px-[2vmin] py-[1.2vmin] ${
+                            data-testid="refusal-text"
+                            className={
                                 refusal.queued
-                                    ? 'border-2 border-warning bg-warning/10 text-warning'
-                                    : 'bg-danger-solid text-white'
-                            }`}
+                                    ? 'shrink-0 rounded-md border-2 border-warning bg-warning/10 px-[2vmin] py-[1.2vmin] text-warning'
+                                    : 'sr-only'
+                            }
                         >
                             <p className="text-st-header font-semibold">{refusal.text}</p>
                             {refusal.read && (

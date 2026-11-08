@@ -120,6 +120,12 @@ export default function StationApp() {
     const [flashEvent, setFlashEvent] = useState<ScanFlashEvent | null>(null);
     const flashSeq = useRef(0);
     const raiseFlash = useCallback<RaiseScanFlash>((cue) => {
+        // «Р-27»: a refusal stays on the glass until the next scan or «Брак»,
+        // and «Брак» takes it down with a null.
+        if (cue === null) {
+            setFlashEvent(null);
+            return;
+        }
         flashSeq.current += 1;
         setFlashEvent({ ...cue, id: flashSeq.current });
     }, []);
@@ -217,7 +223,10 @@ export default function StationApp() {
                 view={station.data}
                 isError={station.isError}
                 updatedAt={station.dataUpdatedAt}
-                homing={<HomingNotice homing={homing} />}
+                // Only while there is something to say: an element that
+                // renders nothing still won the strip's priority and kept
+                // every line below it off the screen («Р-27»).
+                homing={homing.pending || homing.notice ? <HomingNotice homing={homing} /> : null}
             />
         );
     } else if (error) {

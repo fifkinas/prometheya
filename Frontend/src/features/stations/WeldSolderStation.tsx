@@ -10,10 +10,11 @@ import { deliver } from './scanOutbox';
 import { useArticleWatch } from './scanWatch';
 import { stationErrorText } from './stationErrors';
 import { isStationGesture } from './scans';
-import { StationButton } from './StationButton';
+import { DefectButton } from './StationButton';
 import { useFreeTableTile } from './stationLogin';
 import { LoginQrTile } from './StationLoginQrCard';
-import { STATION_ACTIONS, STATION_WORK_MAIN } from './stationStyles';
+import { STATION_ACTIONS } from './stationStyles';
+import StationWorkArea from './StationWorkArea';
 import { useFloorDefect } from './useFloorDefect';
 import { queuedFeedback, useOutboxAnswers } from './useOutbox';
 import { useWedgeScanner } from './useWedgeScanner';
@@ -143,21 +144,29 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
 
     return (
         <>
-            <div className={STATION_WORK_MAIN}>
+            <StationWorkArea view={view}>
                 {/* This table's own stage count only. The plant-wide labels
                     figure that stood beside it said nothing a welder acts on
-                    (owner, 29.10.2026). */}
+                    (owner, 29.10.2026). With somebody at the table it is the
+                    person column's «Стіл сьогодні» («Р-27»). */}
                 <LastScanFeedback
                     feedback={feedback}
                     lastScan={view.last_scan}
                     notice={notice}
-                    counters={[
-                        { label: `${stageWord} на цьому столі сьогодні`, value: view.today[stage] },
-                    ]}
+                    counters={
+                        view.binding
+                            ? []
+                            : [
+                                  {
+                                      label: `${stageWord} на цьому столі сьогодні`,
+                                      value: view.today[stage],
+                                  },
+                              ]
+                    }
                     idle={freeTile ? <LoginQrTile /> : undefined}
                     foundAt={kind}
                 />
-            </div>
+            </StationWorkArea>
 
             <div className={STATION_ACTIONS}>
                 {/* «КЯ-1»: a bad pack picked up here is put aside here, with
@@ -165,9 +174,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                     serial field that stood beside it is gone (owner,
                     29.10.2026): nobody types ten digits at a bench, so a
                     label that will not scan is not recorded here. */}
-                <StationButton tone="danger" className="min-w-[22vmin]" onClick={defect.open}>
-                    Брак
-                </StationButton>
+                <DefectButton armed={defect.isOpen} onClick={defect.open} />
                 {defect.dialog}
             </div>
         </>

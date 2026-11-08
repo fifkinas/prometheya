@@ -106,6 +106,7 @@ from services import (
     quality_alerts,
     scan_replay,
     scan_write_off,
+    station_day,
     station_tablets,
     unit_labels,
     warehouse_ledger,
@@ -4497,21 +4498,6 @@ async def _close_bindings(
 # =============================================================================
 
 
-async def _seat_clock(db: AsyncSession, binding: WorkplaceBinding | None) -> dict[str, Any] | None:
-    """«До норми» for whoever sits at the table («У-5», 02.10.2026), or None.
-
-    The seat header draws it on every scanning table — assembly and testing
-    joined welding and soldering with «У-5a». Read without the premium.
-    """
-    if binding is None or binding.worker_id is None:
-        return None
-    norm_day = await norms_service.worker_norms(db, binding.worker_id, today_kyiv(), now_kyiv())
-    clock = norm_day["clock"]
-    if clock is None:
-        return None
-    return norms_service.clock_without_money(clock)
-
-
 # How far back «Останній на цьому столі» looks («СК-19»). Bounded, so the read
 # walks `ix_stage_events_stage_scanned` backwards over a month at most even
 # for a table that never assembled anything.
@@ -4614,6 +4600,22 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
     # table that would accept the very next scan.
     occupant = await _credited_worker(db, workplace.id)
     effective = await _effective_kind(db, workplace, occupant)
+    table_last = await _table_last_battery(db, workplace)
+    # «Р-27», pass 1: the four blocks the redesigned screen draws (`station_day`).
+    # One read of the seated person's day feeds both the clock and the day block.
+    now = now_kyiv()
+    norm_day = (
+        await norms_service.worker_norms(db, binding.worker_id, today_kyiv(), now)
+        if binding is not None and binding.worker_id is not None
+        else None
+    )
+    day = station_day.day_block(norm_day) if norm_day is not None else None
+    in_hand = await station_day.article_in_hand(
+        db,
+        workplace,
+        day,
+        table_last["id"] if table_last else (battery.id if battery else None),
+    )
     return {
         "workplace": workplace_dict(workplace),
         "effective_kind": effective,
@@ -4627,10 +4629,14 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         "allowed_posts_labels": [post_label(post) for post in (workplace.allowed_posts or [])],
         # No viewer: a hidden occupant reads «приховано» on the wall («И-6j»).
         "binding": await _bound_worker(db, binding, None),
-        "norm_clock": await _seat_clock(db, binding),
+        "norm_clock": (
+            norms_service.clock_without_money(norm_day["clock"])
+            if norm_day is not None and norm_day["clock"] is not None
+            else None
+        ),
         "current_battery": battery_dict(battery) if battery else None,
         # «СК-19»: an offer on the assembly station, never its pick.
-        "table_last_battery": await _table_last_battery(db, workplace),
+        "table_last_battery": table_last,
         "printer": await printer_state(db, workplace),
         "today": {
             "printed": int(printed),
@@ -4647,6 +4653,14 @@ async def station_view(db: AsyncSession, code: str) -> dict[str, Any]:
         "tablet_command_waiting": station_tablets.command_waiting(workplace.code),
         # «И-6d»: who today's plan puts here, or null for a table anyone may take.
         "plan": await day_plan.plan_block(db, workplace.id, today_kyiv()),
+        # The seated person's day: the percent, the runs, the remainder.
+        "day": day,
+        # The assembly table's last label run today, label by label.
+        "batch": await station_day.last_batch(db, workplace),
+        # The first break today whose end is still ahead.
+        "next_break": await station_day.next_break(db, now),
+        # Who made the cells of the article in hand («Комірки від»).
+        "cells_from": await station_day.cells_from(db, in_hand),
     }
 
 

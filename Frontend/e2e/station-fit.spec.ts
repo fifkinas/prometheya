@@ -266,6 +266,11 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 const frame = JSON.parse(message) as { action?: unknown; topic?: unknown };
                 if (frame.action === 'get_qr') {
                     ws.send(JSON.stringify({ type: 'new_qr', session_id: 'fit-session-0001' }));
+                } else if (frame.action === 'get_table_qr') {
+                    // «СК-23»: the table's one code, asked by the station page.
+                    ws.send(
+                        JSON.stringify({ type: 'new_table_qr', session_id: 'fit-session-0001' }),
+                    );
                 } else if (frame.action === 'subscribe' && typeof frame.topic === 'string') {
                     ws.send(JSON.stringify({ type: 'subscribed', topic: frame.topic }));
                 }
@@ -352,9 +357,15 @@ async function wedgeScan(page: Page, serial: string): Promise<void> {
     await page.keyboard.press('Enter');
 }
 
-/** The whole-screen flash («СК-14») is over, so the screenshot shows the screen under it. */
+/**
+ * The whole-screen flash («СК-14») is over, so the screenshot shows the screen
+ * under it. A refusal never goes by itself since «Р-27»: it settles faint
+ * with its card until the next scan, and that settled step is its end.
+ */
 async function flashGone(page: Page): Promise<void> {
-    await expect(page.getByTestId('scan-flash')).toHaveCount(0, { timeout: 15_000 });
+    await expect(
+        page.locator('[data-testid="scan-flash"]:not([data-tone="refused"][data-step="settled"])'),
+    ).toHaveCount(0, { timeout: 15_000 });
 }
 
 interface Measure {
@@ -480,7 +491,7 @@ const vtkView = (bound: boolean): StationView =>
 /** The packer's header and the bench's standing sentence: the screen before any scan. */
 async function vtkReady(page: Page): Promise<void> {
     await page.goto(`/station/${VTK_CODE}`);
-    await expect(page.locator('header')).toContainText(PACKER.full_name);
+    await expect(page.getByTestId('station-person')).toContainText(PACKER.full_name);
     await expect(page.getByText('Скан записує «Готово».', { exact: false })).toBeVisible();
 }
 
@@ -514,9 +525,9 @@ for (const viewport of VIEWPORTS) {
                 });
                 await page.goto('/station/weld_1');
                 await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-                await expect(page.getByRole('region', { name: 'Вхід з телефону' })).toBeVisible();
+                await expect(page.getByRole('region', { name: 'Код стола' }).first()).toBeVisible();
                 await expect(
-                    page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                    page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
                 ).toBeVisible();
                 await proveOneScreen(page, name('station-idle'), 'station-root', unanswered);
             });
@@ -526,7 +537,7 @@ for (const viewport of VIEWPORTS) {
                     station: ok(weldBound()),
                 });
                 await page.goto('/station/weld_1');
-                await expect(page.locator('header')).toContainText('Коваленко Олег');
+                await expect(page.getByTestId('station-person')).toContainText('Коваленко Олег');
                 await expect(
                     page.getByText("Відскануйте етикетку виробу. Номер з'явиться тут."),
                 ).toBeVisible();
@@ -539,7 +550,7 @@ for (const viewport of VIEWPORTS) {
                     scans: [ok(scanOk('0000000017'))],
                 });
                 await page.goto('/station/weld_1');
-                await expect(page.locator('header')).toContainText('Коваленко Олег');
+                await expect(page.getByTestId('station-person')).toContainText('Коваленко Олег');
                 await wedgeScan(page, '0000000017');
                 await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
@@ -558,7 +569,7 @@ for (const viewport of VIEWPORTS) {
                     ],
                 });
                 await page.goto('/station/weld_1');
-                await expect(page.locator('header')).toContainText('Коваленко Олег');
+                await expect(page.getByTestId('station-person')).toContainText('Коваленко Олег');
                 await wedgeScan(page, '0000000017');
                 await expect(page.getByTestId('scan-tile')).toContainText('№ 17');
                 await flashGone(page);
@@ -614,7 +625,7 @@ for (const viewport of VIEWPORTS) {
                 });
                 await page.goto(`/station/${VTK_CODE}`);
                 await expect(
-                    page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                    page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
                 ).toBeVisible();
                 await proveOneScreen(page, name('vtk-idle'), 'station-root', unanswered);
             });
@@ -921,7 +932,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     scans: [ok(scanOk('0000000017')), refused(409, REFUSAL)],
                 });
                 await page.goto('/station/weld_1');
-                await expect(page.locator('header')).toContainText('Коваленко Олег');
+                await expect(page.getByTestId('station-person')).toContainText('Коваленко Олег');
                 await expect(page.getByText('Наживо')).toBeAttached();
 
                 await scanAndShootPeak(
@@ -1025,7 +1036,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     });
                     await page.goto('/station/weld_1');
                     await expect(
-                        page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                        page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
                     ).toBeVisible();
                     await hold(1500);
 
@@ -1042,7 +1053,9 @@ for (const viewport of EYE_VIEWPORTS) {
                         }),
                     );
                     ws.send(JSON.stringify({ type: 'topic_update', topic: 'station:weld_1' }));
-                    await expect(page.locator('header')).toContainText('Коваленко Олег');
+                    await expect(page.getByTestId('station-person')).toContainText(
+                        'Коваленко Олег',
+                    );
                     await hold(1500);
 
                     await wedgeScan(page, '0000000017');
@@ -1093,7 +1106,7 @@ for (const viewport of EYE_VIEWPORTS) {
                     });
                     await page.goto(`/station/${VTK_CODE}`);
                     await expect(
-                        page.getByRole('img', { name: 'QR-код для входу з телефону' }),
+                        page.getByRole('img', { name: 'QR-код стола для входу з телефону' }),
                     ).toBeVisible();
                     await hold(1500);
 
@@ -1108,7 +1121,9 @@ for (const viewport of EYE_VIEWPORTS) {
                         }),
                     );
                     ws.send(JSON.stringify({ type: 'topic_update', topic: `station:${VTK_CODE}` }));
-                    await expect(page.locator('header')).toContainText(PACKER.full_name);
+                    await expect(page.getByTestId('station-person')).toContainText(
+                        PACKER.full_name,
+                    );
                     await hold(1500);
 
                     for (const serial of ['0000000017', '0000000018']) {

@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import type { StationView, TablePlan } from '@/api/production.api';
 import { Avatar, Modal } from '@/components/ui';
-import { clockLines } from '@/features/production/normClock';
 import { printerLine } from '@/features/production/printerLine';
 import { stationKindLabel } from '@/features/production/stageLabels';
 import { StationLoginModal } from '@/features/workplace/StationLoginModal';
@@ -10,6 +9,7 @@ import { StationOccupiedModal } from '@/features/workplace/StationOccupiedModal'
 import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
 import { StationButton } from './StationButton';
+import { breakText, lastPrintText } from './stationDayText';
 import { StationCabinet } from './StationCabinet';
 import { kioskIdText } from './kioskIdentity';
 import StationLoginQrCard from './StationLoginQrCard';
@@ -67,7 +67,23 @@ function hmOf(at: number): string {
 }
 
 const STRIP_ROW =
-    'flex h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden text-st-body';
+    'flex h-[clamp(44px,6vmin,64px)] min-w-0 items-center gap-[2vmin] overflow-hidden whitespace-nowrap text-st-body';
+
+/** The wall clock in the header's corner, to the minute. */
+function useMinuteClock(): string {
+    const read = () =>
+        new Date().toLocaleTimeString('uk-UA', {
+            timeZone: 'Europe/Kyiv',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+    const [now, setNow] = useState(read);
+    useEffect(() => {
+        const timer = setInterval(() => setNow(read()), 15_000);
+        return () => clearInterval(timer);
+    }, []);
+    return now;
+}
 
 /**
  * The table, and whoever is standing at it, in one line («СК-17»).
@@ -128,6 +144,7 @@ export default function StationHeader({
     // «СК-20»: the scans this device still holds, and since when the server
     // has not answered — said beside the connection dot, never as a toast.
     const outbox = useOutbox();
+    const clock = useMinuteClock();
 
     const printer = view.printer;
     const printerOk = printer === null || printer.state === 'ok';
@@ -175,14 +192,11 @@ export default function StationHeader({
         strip = (
             <p className="min-w-0 truncate font-semibold text-warning">{printerLine(printer)}</p>
         );
-    } else if (bound && view.norm_clock) {
-        // «У-5»: the seated person's norm, counted down — read from the
-        // aisle, so one line, no money.
-        strip = (
-            <p className="min-w-0 truncate font-semibold tnum text-ink">
-                {clockLines(view.norm_clock, false).main}
-            </p>
-        );
+    } else if (view.batch) {
+        // «Р-27»: the last print job on an assembly table. The time estimate
+        // «До норми ≈ …» that stood here left the station with this pass
+        // (P-82 item 4): the remainder is the person column's, in pieces.
+        strip = <p className="min-w-0 truncate tnum text-ink-muted">{lastPrintText(view.batch)}</p>;
     } else if (!bound && view.plan) {
         // «И-6d»: whom today's plan puts here, before anybody sits — the
         // name a stranger reads before he scans.
@@ -220,19 +234,23 @@ export default function StationHeader({
                     </h1>
                 </div>
 
+                {/* «Р-27»: the person lives in the right column now; the
+                    header names the table and the cells on it — who made
+                    them, in place of the client (P-82 item 3). */}
                 <div className="flex min-w-[min(14rem,30vw)] flex-auto items-center gap-[1.5vmin]">
                     {bound ? (
-                        <>
-                            <Avatar name={bound.full_name} size="sm" />
-                            <p className="min-w-0 truncate">
-                                <span className="font-semibold text-ink">{bound.full_name}</span>
-                                {bound.post_label && (
-                                    <span className="text-st-body text-ink-muted">
-                                        {` · ${bound.post_label}`}
+                        <p className="min-w-0 truncate text-st-body text-ink-muted">
+                            {view.cells_from ? (
+                                <>
+                                    {'Комірки від: '}
+                                    <span className="font-semibold text-ink">
+                                        {view.cells_from}
                                     </span>
-                                )}
-                            </p>
-                        </>
+                                </>
+                            ) : (
+                                'Виробник не вказано'
+                            )}
+                        </p>
                     ) : (
                         <p className="min-w-0 truncate font-semibold text-warning">Стіл вільний</p>
                     )}
@@ -316,10 +334,28 @@ export default function StationHeader({
                         </>
                     )}
                 </span>
+                <span className="shrink-0 text-st-header font-semibold tnum text-ink">{clock}</span>
             </div>
 
-            <div className={STRIP_ROW}>
+            <div className={STRIP_ROW} aria-live="polite">
                 <div className="flex min-w-0 flex-1 items-center">{strip}</div>
+                {/* «Р-27»: the break, always in the strip and never wrapped. */}
+                <span
+                    data-testid="station-break"
+                    className="inline-flex shrink-0 items-center gap-[0.5em] rounded-sm border border-batch-chip-line bg-batch-chip px-[0.75em] py-[0.3em] font-semibold text-ink"
+                >
+                    <span
+                        aria-hidden="true"
+                        className={`size-[0.5em] shrink-0 rounded-full ${
+                            view.next_break?.now
+                                ? 'bg-batch-wait'
+                                : view.next_break
+                                  ? 'bg-batch-info'
+                                  : 'bg-line-strong'
+                        }`}
+                    />
+                    {breakText(view.next_break)}
+                </span>
                 {/* Who may take this table («О-4»), when a foreman has
                     narrowed it: a fact about the bench, legible to whoever
                     walks up to it. An open table says nothing — a notice on

@@ -42,13 +42,14 @@ describe('ScanFlash («СК-14»)', () => {
         expect(flash()).toBeNull();
     });
 
-    it('turns the screen solid green on an accepted scan, fades it and takes it away', () => {
+    it('turns the screen green at half strength on an accepted scan, fades it and takes it away', () => {
         render(<ScanFlash event={{ id: 1, tone: 'accepted', text: null }} />);
 
         const overlay = flash();
         expect(overlay).toHaveAttribute('data-tone', 'accepted');
         expect(overlay).toHaveClass('fixed', 'inset-0', 'pointer-events-none', 'bg-success');
-        expect(overlay).toHaveClass('opacity-100');
+        // Half strength: the owner's note on the round-2 clip (07.11.2026).
+        expect(overlay).toHaveClass('opacity-50');
         // It never takes a tap and never covers a dialog.
         expect(overlay).toHaveAttribute('aria-hidden', 'true');
         expect(overlay?.className).toContain('z-[999997]');
@@ -61,21 +62,36 @@ describe('ScanFlash («СК-14»)', () => {
         expect(flash()).toBeNull();
     });
 
-    it('turns the screen red on a refusal with the sentence on it, then dims and goes', () => {
+    it('turns the screen red on a refusal with the sentence on it, then dims and keeps the sentence up', () => {
         render(<ScanFlash event={{ id: 1, tone: 'refused', text: REFUSAL }} />);
 
         expect(flash()).toHaveAttribute('data-tone', 'refused');
         expect(flash()).toHaveTextContent(REFUSAL);
         const sentence = screen.getByText(REFUSAL);
-        expect(sentence).toHaveClass('text-white', 'text-4xl', 'bg-danger-solid');
+        expect(sentence).toHaveClass('text-white', 'text-st-title', 'bg-danger-solid');
 
         act(() => void vi.advanceTimersByTime(250));
         expect(flash()).toHaveAttribute('data-step', 'rest');
         // The sentence stays readable while the red under it dims.
         expect(screen.getByText(REFUSAL)).toBeInTheDocument();
-        expect(flash()?.querySelector('.opacity-35')).not.toBeNull();
+        expect(flash()?.querySelector('.opacity-30')).not.toBeNull();
 
-        act(() => void vi.advanceTimersByTime(1500));
+        // «Р-27»: the wash thins to a trace, the sentence stays until the next scan.
+        act(() => void vi.advanceTimersByTime(1750));
+        expect(flash()).toHaveAttribute('data-step', 'settled');
+        expect(flash()?.querySelector('div')?.className).toContain('opacity-[0.08]');
+        expect(screen.getByText(REFUSAL)).toBeInTheDocument();
+        act(() => void vi.advanceTimersByTime(60_000));
+        expect(flash()).toHaveAttribute('data-step', 'settled');
+    });
+
+    it('goes when the station takes the refusal down', () => {
+        const { rerender } = render(
+            <ScanFlash event={{ id: 1, tone: 'refused', text: REFUSAL }} />,
+        );
+        act(() => void vi.advanceTimersByTime(5_000));
+        expect(flash()).not.toBeNull();
+        rerender(<ScanFlash event={null} />);
         expect(flash()).toBeNull();
     });
 
@@ -85,23 +101,26 @@ describe('ScanFlash («СК-14»)', () => {
 
         act(() => void vi.advanceTimersByTime(700));
         expect(flash()).toHaveAttribute('data-step', 'solid');
-        expect(flash()).toHaveClass('opacity-100');
+        expect(flash()).toHaveClass('opacity-50');
         expect(flash()).not.toHaveClass('transition-opacity');
 
         act(() => void vi.advanceTimersByTime(50));
         expect(flash()).toBeNull();
     });
 
-    it('holds the red solid under reduced motion for the refusal’s whole time', () => {
+    it('steps the red without a fade under reduced motion', () => {
         reduceMotion(true);
         render(<ScanFlash event={{ id: 1, tone: 'refused', text: REFUSAL }} />);
 
-        act(() => void vi.advanceTimersByTime(1700));
-        expect(flash()).toHaveAttribute('data-step', 'solid');
-        expect(flash()?.querySelector('.opacity-35')).toBeNull();
+        act(() => void vi.advanceTimersByTime(250));
+        expect(flash()).toHaveAttribute('data-step', 'rest');
+        // The transition classes are motion-safe only: under reduced motion
+        // the browser applies none of them, and the wash changes in a step.
+        const wash = flash()?.querySelector('.opacity-30');
+        expect(wash?.className).not.toMatch(/(^|\s)transition-opacity/);
 
-        act(() => void vi.advanceTimersByTime(50));
-        expect(flash()).toBeNull();
+        act(() => void vi.advanceTimersByTime(1750));
+        expect(flash()).toHaveAttribute('data-step', 'settled');
     });
 
     it('starts over from solid when the next scan answers', () => {
@@ -115,18 +134,18 @@ describe('ScanFlash («СК-14»)', () => {
         expect(flash()).toHaveAttribute('data-step', 'solid');
 
         // The first event's timers are gone with it: the red keeps its own clock.
-        act(() => void vi.advanceTimersByTime(1749));
-        expect(flash()).not.toBeNull();
+        act(() => void vi.advanceTimersByTime(1999));
+        expect(flash()).toHaveAttribute('data-step', 'rest');
         act(() => void vi.advanceTimersByTime(1));
-        expect(flash()).toBeNull();
+        expect(flash()).toHaveAttribute('data-step', 'settled');
     });
 
     it('flashes again for the same refusal scanned twice', () => {
         const { rerender } = render(
             <ScanFlash event={{ id: 1, tone: 'refused', text: REFUSAL }} />,
         );
-        act(() => void vi.advanceTimersByTime(1750));
-        expect(flash()).toBeNull();
+        act(() => void vi.advanceTimersByTime(2000));
+        expect(flash()).toHaveAttribute('data-step', 'settled');
 
         rerender(<ScanFlash event={{ id: 2, tone: 'refused', text: REFUSAL }} />);
         expect(flash()).toHaveAttribute('data-step', 'solid');
