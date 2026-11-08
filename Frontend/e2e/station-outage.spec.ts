@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { serialForPeople, shortSerial } from '../src/lib/serial.ts';
 import {
     assembleUnits,
     literal,
@@ -37,9 +38,12 @@ test('five scans beeped while the backend is down are kept amber, then sent and 
     await welderPhone.goto(`/w/${weld.code}`);
     await welderPhone.getByRole('button', { name: 'Зайняти стіл' }).click();
     await expect(welderPhone.getByText('Ви за столом', { exact: true })).toBeVisible();
-    await expect(header.getByText(welder.full_name, { exact: true })).toBeVisible({
-        timeout: 40_000,
-    });
+    // Named in the person column since «Р-27» pass 1.
+    await expect(
+        page.getByRole('region', { name: 'Людина за столом' }).getByText(welder.full_name, {
+            exact: true,
+        }),
+    ).toBeVisible({ timeout: 40_000 });
 
     const serials = await mintUnits(page, seed, 5);
     expect(serials).toHaveLength(5);
@@ -51,7 +55,7 @@ test('five scans beeped while the backend is down are kept amber, then sent and 
     try {
         for (const serial of serials) {
             await wedgeScan(page, serial);
-            await expect(feedback).toContainText(serial);
+            await expect(feedback).toContainText(serialForPeople(serial));
             await expect(feedback).toContainText(QUEUED_TEXT);
             await expect(feedback).not.toContainText('Зараховано');
         }
@@ -59,7 +63,8 @@ test('five scans beeped while the backend is down are kept amber, then sent and 
         await expect(page.getByText('На цьому пристрої чекають 5 сканів:')).toBeVisible();
         for (const serial of serials) {
             await expect(
-                page.getByText(new RegExp(`^${serial} · \\d{2}:\\d{2} — очікує$`)),
+                // «№ 17», the sign's space a non-breaking one («З-12»).
+                page.getByText(new RegExp(`^№\\s${shortSerial(serial)} · \\d{2}:\\d{2} — очікує$`)),
             ).toBeVisible();
         }
         await expect(header).toContainText('Черга: 5');
@@ -92,6 +97,11 @@ test('five scans beeped while the backend is down are kept amber, then sent and 
             ),
         );
     }
+
+    // The welder lets go, as at the end of a shift: `station-scan.spec.ts`
+    // runs next on the same stack and starts from a free welding table.
+    const released = await welderPhone.request.post('/api/v1/production/release');
+    expect(released.status(), await released.text()).toBe(200);
 
     await welderPhone.context().close();
 });

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 
+import { serialForPeople } from '../src/lib/serial.ts';
 import { readSeed, unlockStation } from './fixtures.ts';
 
 const QUANTITY = 3;
@@ -47,12 +48,13 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     expect(new Set(serials).size).toBe(QUANTITY);
     for (const serial of serials) expect(serial).toMatch(/^\d{10}$/);
 
-    // Every serial minted is listed on the screen, each with its own reprint.
+    // Every serial minted is listed on the screen by its label number,
+    // «№ 17» («З-12»), each with its own reprint.
     await expect(page.getByText(`Надіслано на друк: ${batch.printer_label}`)).toBeVisible();
-    const reprintButtons = page.getByRole('button', { name: /^Передрукувати \d{10}$/ });
+    const reprintButtons = page.getByRole('button', { name: /^Передрукувати №\s\d+$/ });
     await expect(reprintButtons).toHaveCount(QUANTITY);
     for (const serial of serials) {
-        await expect(page.getByText(serial, { exact: true })).toBeVisible();
+        await expect(page.getByText(serialForPeople(serial), { exact: true })).toBeVisible();
     }
 
     // A creased label: the reprint repeats the serial and mints nothing.
@@ -60,7 +62,7 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     const reprinted = page.waitForResponse((r) =>
         r.url().endsWith(`/api/v1/production/units/${first}/reprint`),
     );
-    await page.getByRole('button', { name: `Передрукувати ${first}` }).click();
+    await page.getByRole('button', { name: `Передрукувати ${serialForPeople(first)}` }).click();
     const reprintResponse = await reprinted;
     expect(reprintResponse.status()).toBe(200);
     const again = ((await reprintResponse.json()) as { data: { serial: string } }).data;
@@ -71,5 +73,5 @@ test('assembly prints one label per unit on the MOCK printer, and a reprint keep
     const listed = await reprintButtons.evaluateAll((buttons) =>
         buttons.map((b) => (b.getAttribute('aria-label') ?? '').replace('Передрукувати ', '')),
     );
-    expect(listed.sort()).toEqual([...serials].sort());
+    expect(listed.sort()).toEqual(serials.map(serialForPeople).sort());
 });

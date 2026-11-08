@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { serialForPeople } from '../src/lib/serial.ts';
 import { assembleUnits, mintUnits, readSeed, unlockStation, wedgeScan } from './fixtures.ts';
 import type { SeedState } from './stack.ts';
 
@@ -84,7 +85,8 @@ test('the «ВТК» bench takes a slow scan with a warning and records «Гот
 
     // «СК-15»: the scan is the verdict — no tap after it.
     const feedback = lastScan(page);
-    await expect(feedback).toContainText(serial);
+    // The tile names the pack by its label number, «№ 17» («З-12»).
+    await expect(feedback).toContainText(serialForPeople(serial));
     await expect(feedback).toContainText(UNATTRIBUTED);
     await expect(feedback).toContainText(SLOW);
 

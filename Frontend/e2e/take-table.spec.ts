@@ -89,7 +89,10 @@ test('a table is taken from the cabinet by its code, and again on the hall plan'
     await expect(sheet.getByText('Вільний', { exact: true })).toBeVisible();
     await seeker.screenshot({ path: 'e2e/.output/take-table-plan.png' });
     await sheet.getByRole('button', { name: 'Зайняти стіл' }).click();
-    await expect(seeker.getByRole('button', { name: 'Звільнити стіл' })).toBeVisible();
+    // The doors' page turns into the table's; the «Стіл» card under it says
+    // the same since «Р-27» pass 2, so the button is looked for on the page.
+    await expect(doors.getByRole('button', { name: 'Звільнити стіл' })).toBeVisible();
+    await expect(doors.getByRole('heading', { name: table.label })).toBeVisible();
 
     await seeker.context().close();
 });

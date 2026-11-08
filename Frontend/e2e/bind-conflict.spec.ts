@@ -27,13 +27,14 @@ test('the phone names the person at the table before it offers to displace them'
     const { holder, taker } = seed.people;
 
     // Worker A takes the free table. The card names it for a moment, and then
-    // the bind carries the phone into the cabinet, where the table has a tab.
+    // the bind carries the phone into the cabinet, where the table's own page
+    // opens over «Сьогодні» («Р-27» pass 2; until then a «Стіл» tab).
     const holderPhone = await phone(browser, holder.cookie);
     await holderPhone.goto(`/w/${table.code}`);
     await holderPhone.getByRole('button', { name: 'Зайняти стіл' }).click();
     await expect(holderPhone.getByText('Ви за столом', { exact: true })).toBeVisible();
     await holderPhone.waitForURL(/\/cabinet/, { timeout: HANDOVER_MS + 15_000 });
-    await expect(holderPhone.getByRole('tab', { name: 'Стіл' })).toBeVisible();
+    await expect(holderPhone.getByRole('dialog', { name: `Стіл · ${table.label}` })).toBeVisible();
 
     // Worker B scans the same QR. A is named on the card, and nothing on the
     // screen offers to displace anybody yet.
@@ -60,21 +61,23 @@ test('the phone names the person at the table before it offers to displace them'
     expect(nameAt).toBeLessThan(reading.indexOf('Пересісти сюди'));
 
     // Displacing is a bind like any other, so B is handed over in turn — and
-    // the tab it lands on names the table B now holds.
+    // the page it lands on names the table B now holds.
     await displace.click();
     await expect(takerPhone.getByText('Ви за столом', { exact: true })).toBeVisible();
     await takerPhone.waitForURL(/\/cabinet/, { timeout: HANDOVER_MS + 15_000 });
-    await expect(takerPhone.getByRole('tab', { name: 'Стіл' })).toBeVisible();
-    await expect(takerPhone.getByRole('heading', { name: table.label })).toBeVisible();
+    const takerTable = takerPhone.getByRole('dialog', { name: `Стіл · ${table.label}` });
+    await expect(takerTable).toBeVisible();
+    await expect(takerTable.getByRole('heading', { name: table.label, exact: true })).toBeVisible();
 
-    // A's phone has been on «Стіл» since its own bind, and no channel pushes
-    // to it: the cabinet's poll brings the news, and the tab — in the strip
-    // for everybody since «П-10» — then says A is at no table and offers the
-    // way to another.
+    // A's phone has been on the table's page since its own bind, and no
+    // channel pushes to it: the cabinet's poll brings the news, and the page
+    // then says A is at no table and offers the way to another.
     await holderPhone.bringToFront();
-    await expect(holderPhone.getByRole('heading', { name: 'Ви зараз не за столом' })).toBeVisible({
-        timeout: DISPLACED_TIMEOUT_MS,
-    });
+    await expect(
+        holderPhone
+            .getByRole('dialog', { name: 'Стіл' })
+            .getByRole('heading', { name: 'Ви зараз не за столом' }),
+    ).toBeVisible({ timeout: DISPLACED_TIMEOUT_MS });
 
     // Scanning the sticker again is how a displaced worker comes back to the
     // table: it now reads as B's, with the button to take it back.
