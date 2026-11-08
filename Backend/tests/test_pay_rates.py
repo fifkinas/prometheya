@@ -902,6 +902,22 @@ class TestAVoidedReceiptPaidAgain:
         ]
 
 
+def _numbers(node) -> set[float]:
+    """Every number in a decoded JSON answer, at any depth."""
+    if isinstance(node, bool):
+        return set()
+    if isinstance(node, (int, float)):
+        return {node}
+    if isinstance(node, dict):
+        node = list(node.values())
+    if isinstance(node, list):
+        found: set[float] = set()
+        for item in node:
+            found |= _numbers(item)
+        return found
+    return set()
+
+
 class TestTheCabinet:
     async def test_the_worker_sees_his_own_rate_and_nothing_of_another(
         self, db, client, make_worker, auth_cookie, worked
@@ -931,7 +947,10 @@ class TestTheCabinet:
         assert [d["rate"] for d in data["unpaid"]] == [mine]
         assert [d["rate"] for d in data["days"]] == [mine]
         assert "Чужий Сусід" not in res.text
-        assert "777" not in res.text
+        # The other person's rate must not appear as a value anywhere in the
+        # answer. A substring test on the raw text failed once on a timestamp
+        # whose microseconds ended in "777" (run 415, 08.11.2026).
+        assert 777 not in _numbers(data)
 
 
 class TestTheStamp:
