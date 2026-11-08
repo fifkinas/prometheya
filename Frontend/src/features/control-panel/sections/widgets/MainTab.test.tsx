@@ -28,6 +28,15 @@ vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => 
     default: () => null,
 }));
 vi.mock('@/features/control-panel/sections/widgets/PhasesChart', () => ({ default: () => null }));
+// «Р-27», pass 3b: the two screens read their own data and have their own tests.
+vi.mock('@/features/panel-overview/OverviewToday', () => ({
+    default: ({ onOpenTimesheet }: { onOpenTimesheet: () => void }) => (
+        <button type="button" onClick={onOpenTimesheet}>
+            Табель
+        </button>
+    ),
+}));
+vi.mock('@/features/panel-overview/WhoSitsWhere', () => ({ default: () => null }));
 
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
@@ -161,6 +170,7 @@ describe('the sections of «Огляд»', () => {
 
         expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
             'Огляд',
+            'Хто де сидить',
             'Вивантаження й табель',
             'Виробництво',
             'Посади',
@@ -182,7 +192,25 @@ describe('the sections of «Огляд»', () => {
         renderMainTab(dataWith([]), { canManagePosts: false });
 
         expect(screen.queryByRole('tab', { name: 'Посади' })).not.toBeInTheDocument();
-        expect(screen.getAllByRole('tab')).toHaveLength(4);
+        expect(screen.getAllByRole('tab')).toHaveLength(5);
+    });
+
+    it('opens on the one-screen «Огляд», whose «Табель» leads to the roster', async () => {
+        renderMainTab(dataWith([FOREMAN]));
+
+        expect(screen.getByRole('tab', { name: 'Огляд' })).toHaveAttribute('aria-selected', 'true');
+        // The roster and the date left «Огляд» for «Вивантаження й табель».
+        expect(screen.queryByLabelText('Дані за день')).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Табель' }));
+
+        expect(screen.getByRole('tab', { name: 'Вивантаження й табель' })).toHaveAttribute(
+            'aria-selected',
+            'true',
+        );
+        expect(
+            screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
+        ).toBeInTheDocument();
+        expect(screen.getByLabelText('Дані за день')).toBeInTheDocument();
     });
 });
 
@@ -213,6 +241,7 @@ describe('MainTab dossier subject', () => {
         });
         const { update } = renderMainTab(dataWith([FOREMAN]));
 
+        await userEvent.click(screen.getByRole('tab', { name: 'Вивантаження й табель' }));
         await userEvent.click(
             screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
         );
@@ -248,6 +277,7 @@ describe('MainTab dossier subject', () => {
     it('closes itself when the worker leaves the roster', async () => {
         const { update } = renderMainTab(dataWith([FOREMAN]));
 
+        await userEvent.click(screen.getByRole('tab', { name: 'Вивантаження й табель' }));
         await userEvent.click(
             screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
         );

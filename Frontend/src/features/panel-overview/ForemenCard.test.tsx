@@ -1,0 +1,28 @@
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import ForemenCard from './ForemenCard';
+import * as fx from './overviewFixtures';
+import { foremanRows } from './overviewMath';
+
+const DAY = '2026-11-06';
+
+describe('ForemenCard', () => {
+    it('lists each foreman with the statement’s status and the export hour', () => {
+        const rows = foremanRows(fx.liveShifts(), fx.liveAttendance(DAY), fx.staff());
+        render(<ForemenCard rows={rows} />);
+        expect(screen.getByText('вивантаження о 17:40')).toBeInTheDocument();
+        expect(screen.getByText('Бондар Василь Іванович')).toBeInTheDocument();
+        expect(screen.getByText('Чернетка')).toBeInTheDocument();
+        expect(screen.getByText('Закрита')).toBeInTheDocument();
+        expect(screen.getByText('Вивантажена')).toBeInTheDocument();
+        expect(screen.getByText('збережено 12:31')).toBeInTheDocument();
+    });
+
+    it('says nobody has opened a statement on an empty board', () => {
+        render(<ForemenCard rows={[]} />);
+        expect(
+            screen.getByText('Сьогодні жоден бригадир ще не відкривав відомість.'),
+        ).toBeInTheDocument();
+    });
+});

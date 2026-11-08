@@ -25,7 +25,12 @@ const ORIGIN = `http://127.0.0.1:${String(PORT)}`;
 
 export default defineConfig({
     testDir: '.',
-    testMatch: ['station-fit.spec.ts', 'p27-panel.spec.ts', 'p27-overview.spec.ts', 'p27-profile.spec.ts'],
+    testMatch: [
+        'station-fit.spec.ts',
+        'p27-panel.spec.ts',
+        'p27-overview.spec.ts',
+        'p27-profile.spec.ts',
+    ],
     outputDir: '.output/fit-results',
     globalSetup: './fit-warmup.ts',
     // Everything is answered in the browser, so the cases share nothing and
