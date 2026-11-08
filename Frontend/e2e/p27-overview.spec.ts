@@ -171,7 +171,25 @@ async function openPanel(
 
 const name = (screen: string, w: number, h: number) => `${screen}-${String(w)}x${String(h)}`;
 
+/**
+ * Waits out the shell's entrance (`animate-rise`, `animate-fade-in`): while
+ * it runs every box sits 20–40 px low, and a measure taken then reads a fold
+ * the settled page does not have. Endless animations are not waited for.
+ */
+async function settle(page: Page) {
+    await page.waitForFunction(() =>
+        document
+            .getAnimations()
+            .every(
+                (a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity,
+            ),
+    );
+    // One more frame for the re-measure the end of the entrance asks for.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+}
+
 async function measure(page: Page) {
+    await settle(page);
     return page.evaluate(() => {
         // What stands under the screen's bottom edge: each ancestor's bottom
         // and bottom padding, so a fold that is crossed says by what.
@@ -182,7 +200,15 @@ async function measure(page: Page) {
         while (el && el !== document.body) {
             const r = el.getBoundingClientRect();
             const pb = getComputedStyle(el).paddingBottom;
-            chain.push(`${el.tagName.toLowerCase()}:${String(Math.round(r.bottom))}/${pb}`);
+            const below = [...(el.parentElement?.children ?? [])]
+                .filter((s) => s !== el && s.getBoundingClientRect().top >= r.bottom - 1)
+                .map(
+                    (s) =>
+                        `${s.tagName.toLowerCase()}.${(s.getAttribute('class') ?? '').split(' ').slice(0, 3).join('.')}=${String(Math.round(s.getBoundingClientRect().height))}`,
+                );
+            chain.push(
+                `${el.tagName.toLowerCase()}:${String(Math.round(r.bottom))}/${pb}${below.length ? ` [${below.join(', ')}]` : ''}`,
+            );
             el = el.parentElement;
         }
         return {
@@ -263,9 +289,23 @@ if (MODE === 'before') {
                     `  ${e.card ?? '?'}: ${String(e.left)}–${String(e.right)} × ${String(e.top)}–${String(e.bottom)}`,
                 );
             }
+            // A card's list may scroll inside it only where the brief allows it
+            // («Нововведення»); the foremen's rows read whole at every width.
+            const foremen = await page.evaluate(() => {
+                const list = document.querySelector('[data-card="foremen"] ul');
+                return list ? { scroll: list.scrollHeight, client: list.clientHeight } : null;
+            });
             note(`  unanswered: ${unanswered.join(', ') || 'none'}`);
             note(`  bottoms (box < parents, px/padding): ${m.chain}`);
+            note(
+                `  foremen rows ${String(foremen?.scroll)} px in ${String(foremen?.client)} px; changes: whole list, «ще N» hidden`,
+            );
             expect(m.doc, 'the overview scrolls').toBeLessThanOrEqual(m.view);
+            expect(foremen && foremen.scroll <= foremen.client + 1, 'foremen rows clipped').toBe(
+                true,
+            );
+            await expect(overview.locator('[data-card="changes"] li')).toHaveCount(7);
+            await expect(overview.getByText(/^ще \d+$/)).toBeHidden();
             expect(m.wide).toBeLessThanOrEqual(m.width);
             expect(lefts.size, 'cards share the left edge').toBe(1);
             expect(rights.size, 'cards share the right edge').toBe(1);
@@ -281,10 +321,19 @@ if (MODE === 'before') {
         await expect(overview).toBeVisible();
         await expect(overview.getByText('ще 4')).toBeVisible();
         const m = await measure(page);
+        // The hall line's three counts: one row, a column each.
+        const counts = await page.evaluate(() => {
+            const grid = document.querySelector('[data-testid="hall-line"] .grid');
+            return grid
+                ? [...grid.children].map((c) => Math.round(c.getBoundingClientRect().top))
+                : [];
+        });
         note(
-            `${name('overview', 390, 844)}: document ${String(m.doc)} px, sideways ${String(m.wide)}/${String(m.width)}`,
+            `${name('overview', 390, 844)}: document ${String(m.doc)} px, sideways ${String(m.wide)}/${String(m.width)}; hall counts at tops ${counts.join('/')}`,
         );
         expect(m.wide).toBeLessThanOrEqual(m.width);
+        expect(counts).toHaveLength(3);
+        expect(new Set(counts).size, 'the hall counts wrap').toBe(1);
         await page.screenshot({
             path: path.join(SHOTS, `${name('overview', 390, 844)}.png`),
             fullPage: true,
@@ -312,6 +361,7 @@ if (MODE === 'before') {
             await expect(hall.getByText('Савчук А.')).toBeVisible();
             const figures = hall.getByTestId('hall-figures');
             await expect(figures).toBeVisible();
+            await settle(page);
             const box = await page.evaluate(() => {
                 const rect = (sel: string) => {
                     const el = document.querySelector(sel);
@@ -323,6 +373,11 @@ if (MODE === 'before') {
                         height: Math.round(r.height),
                     };
                 };
+                const fits = (sel: string) => {
+                    const el = document.querySelector(sel);
+                    return el ? el.scrollHeight <= el.clientHeight + 1 : null;
+                };
+                const entrance = rect('[data-testid="hall-entrance"]');
                 const figs = document.querySelector('[data-testid="hall-figures"]');
                 const lines = figs
                     ? new Set(
@@ -332,17 +387,44 @@ if (MODE === 'before') {
                 return {
                     cards: rect('[data-testid="zone-cards"]'),
                     plan: rect('[data-testid="hall-plan"]'),
+                    entrance,
+                    cardsFit: fits('[data-testid="zone-cards"]'),
+                    expectedFit: fits('[aria-label="Очікуються, ще не сіли"] > div:last-child'),
+                    // The events show the newest rows that fit whole; a row that
+                    // does not is hidden, never cut in half.
+                    eventsFit: (() => {
+                        const list = document.querySelector('[aria-label="Останні події"] ul');
+                        if (!list) return null;
+                        const bottom = list.getBoundingClientRect().bottom + 1;
+                        const shown = [...list.children].filter(
+                            (row) => getComputedStyle(row).visibility !== 'hidden',
+                        );
+                        return (
+                            shown.length > 0 &&
+                            shown.every((row) => row.getBoundingClientRect().bottom <= bottom)
+                        );
+                    })(),
                     lines,
                     view: window.innerHeight,
                 };
             });
             note(
-                `${name('hall', size.width, size.height)}: zone cards ${JSON.stringify(box.cards)}, plan ${JSON.stringify(box.plan)}, window ${String(box.view)}; header figures on ${String(box.lines)} line(s); unanswered ${unanswered.join(', ') || 'none'}`,
+                `${name('hall', size.width, size.height)}: zone cards ${JSON.stringify(box.cards)}, plan ${JSON.stringify(box.plan)}, entrance ${JSON.stringify(box.entrance)}, window ${String(box.view)}; header figures on ${String(box.lines)} line(s); whole without scrolling: zones ${String(box.cardsFit)}, expected ${String(box.expectedFit)}, events ${String(box.eventsFit)}; unanswered ${unanswered.join(', ') || 'none'}`,
             );
             expect(box.lines).toBe(1);
-            expect(box.cards && box.cards.top < box.view).toBe(true);
-            // The plan shows at least 160 px of itself inside the window.
-            expect(box.plan && box.view - box.plan.top >= 160).toBe(true);
+            expect(box.cardsFit, 'zone cards clipped').toBe(true);
+            expect(box.expectedFit, '«Очікуються» clipped').toBe(true);
+            expect(box.eventsFit, '«Останні події» clipped').toBe(true);
+            // The plan is a plan, not a thumbnail: it ends inside the window and
+            // is at least 260 px tall, with the entrance named inside it.
+            expect(box.plan && box.plan.bottom <= box.view && box.plan.height >= 260).toBe(true);
+            await expect(hall.getByTestId('hall-entrance')).toHaveText('вхід · прохідна');
+            expect(
+                box.entrance &&
+                    box.plan &&
+                    box.entrance.top >= box.plan.top &&
+                    box.entrance.bottom <= box.plan.bottom,
+            ).toBe(true);
             await page.screenshot({
                 path: path.join(SHOTS, `${name('hall', size.width, size.height)}.png`),
             });

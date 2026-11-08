@@ -16,7 +16,9 @@ export const EXPORT_HOUR = '17:40';
  * «Зміни бригадирів»: each foreman's statement for today, from
  * `/shifts/live`. The read carries no trade and no «x з y» of marks, so the
  * row says the status, when it was handed in or last saved, and — for a
- * handed-in statement only — how many people it marks.
+ * handed-in statement only — how many people it marks. A name wraps rather
+ * than being cut; between 1024 and 1280 px the second line gives way, so the
+ * three rows fit the card whole.
  */
 export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
     return (
@@ -40,16 +42,18 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
                         >
                             <Avatar name={row.name} size="sm" />
                             <div className="flex min-w-0 flex-1 flex-col">
-                                <b className="truncate text-[14px] font-semibold text-ink">
+                                <b className="text-[14px] font-semibold leading-snug text-ink [overflow-wrap:anywhere]">
                                     {row.name}
                                 </b>
                                 {row.detail && (
-                                    <span className="truncate text-[12.5px] text-ink-muted tabular-nums">
+                                    <span className="truncate text-[12.5px] text-ink-muted tabular-nums lg:max-xl:hidden">
                                         {row.detail}
                                     </span>
                                 )}
                             </div>
-                            <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
+                            <span className="shrink-0">
+                                <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
+                            </span>
                         </li>
                     ))}
                 </ul>

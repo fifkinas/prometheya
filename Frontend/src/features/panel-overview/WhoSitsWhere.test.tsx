@@ -137,3 +137,20 @@ describe('WhoSitsWhere', () => {
         expect(doorApi.getDay).not.toHaveBeenCalled();
     });
 });
+
+describe('WhoSitsWhere with answers missing their lists', () => {
+    it('draws the tab, not a crash, when the tables and the door day come back without lists', async () => {
+        vi.mocked(productionApi.getWorkplaces).mockResolvedValue(
+            {} as unknown as ReturnType<typeof fx.workplaces>,
+        );
+        vi.mocked(doorApi.getDay).mockResolvedValue({ status: 'success' } as unknown as ReturnType<
+            typeof fx.doorDay
+        >);
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue(
+            {} as unknown as ReturnType<typeof fx.actionLogs>,
+        );
+        renderHall();
+        const figures = await screen.findByTestId('hall-figures');
+        expect(figures).toHaveTextContent('0сидять');
+    });
+});

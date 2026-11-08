@@ -3,7 +3,8 @@ import type { UseQueryResult } from '@tanstack/react-query';
 import type { ChangeEntry, ChangesList } from '@/api/changes.api';
 import { Skeleton } from '@/components/ui';
 
-import { DESKTOP_LINES, PHONE_LINES, dayMonth, readFailure, visibleChanges } from './overviewWords';
+import { listOf } from './listOf';
+import { PHONE_LINES, dayMonth, readFailure, visibleChanges } from './overviewWords';
 import { CardLink, CardNote, OverviewCard, RetryButton } from './parts';
 
 function More({
@@ -36,9 +37,10 @@ function More({
 
 /**
  * «Нововведення»: the newest lines of the panel's own list, the same read the
- * strip above the sections polls every five minutes. The desktop shows five
- * and the phone three; «ще N» counts what is left, and opens the section
- * when the panel gave a way there.
+ * strip above the sections polls every five minutes. The desktop shows the
+ * whole list, scrolling inside the card when it is longer than the card; the
+ * phone shows three and «ще N», which opens the section when the panel gave a
+ * way there. A line wraps rather than being cut, so every sentence reads whole.
  */
 export default function ChangesCard({
     changes,
@@ -69,12 +71,11 @@ export default function ChangesCard({
                 <RetryButton onClick={() => void changes.refetch()} />
             </>
         );
-    } else if (changes.data.entries.length === 0) {
+    } else if (listOf(changes.data.entries).length === 0) {
         body = <CardNote>Нововведень ще немає.</CardNote>;
     } else {
-        const sections = new Map(changes.data.sections.map((s) => [s.id, s.label]));
-        const { shown } = visibleChanges(changes.data.entries, DESKTOP_LINES);
-        const total = changes.data.entries.length;
+        const sections = new Map(listOf(changes.data.sections).map((s) => [s.id, s.label]));
+        const shown = listOf(changes.data.entries);
         const line = (entry: ChangeEntry, index: number) => {
             const section = sections.get(entry.section);
             return (
@@ -86,7 +87,7 @@ export default function ChangesCard({
                     <span className="text-ink-subtle tabular-nums">
                         {dayMonth(entry.at.slice(0, 10))}
                     </span>
-                    <span className="min-w-0 truncate text-ink">
+                    <span className="min-w-0 text-ink [overflow-wrap:anywhere]">
                         {section && <span className="font-semibold">{section}: </span>}
                         {entry.text}
                     </span>
@@ -100,14 +101,9 @@ export default function ChangesCard({
                     {shown.map(line)}
                 </ul>
                 <More
-                    n={visibleChanges(changes.data.entries, PHONE_LINES).more}
+                    n={visibleChanges(shown, PHONE_LINES).more}
                     onOpen={onOpenAll}
                     className="md:hidden"
-                />
-                <More
-                    n={Math.max(0, total - DESKTOP_LINES)}
-                    onOpen={onOpenAll}
-                    className="hidden md:block"
                 />
             </>
         );

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -9,17 +9,20 @@ import { kyivClock } from '@/features/control-panel/sections/production/kyivCloc
 import HallCanvas, { type HallTable } from '@/features/hall/HallCanvas';
 import { bounds, fitView, tintVar, type HallView } from '@/features/hall/hallCodes';
 
+import { listOf } from './listOf';
 import { count } from './overviewWords';
 import { CardLink, CardNote, RetryButton } from './parts';
 import {
+    entranceOf,
     initialsOf,
     seatEvents,
     seatName,
+    type Entrance,
     type ExpectedPerson,
     type HallSeat,
     type HallZone,
 } from './overviewMath';
-import { useBoxSize, useFitHeight } from './useFitHeight';
+import { useBoxSize, useFitHeight, useRowsThatFit } from './useFitHeight';
 import { useHallLive } from './useHallLive';
 
 export interface WhoSitsWhereProps {
@@ -41,37 +44,68 @@ const PLAN_MIN = 200;
 
 // ------------------------------------------------------------------ a seat
 
+const FACE =
+    'relative grid size-[30px] shrink-0 place-items-center rounded-full font-bold [@media(min-width:1440px)]:size-[34px]';
+
 function SeatFace({ seat, color }: { seat: HallSeat; color: HallZone['color'] }) {
     if (seat.state === 'seated' && seat.worker) {
         return (
-            <span className="relative grid size-[30px] place-items-center rounded-full text-[11px] font-bold text-on-zone [@media(min-width:1440px)]:size-[34px]">
+            <span className={`${FACE} text-[11px] text-on-zone`}>
                 <span
                     aria-hidden="true"
                     className="absolute inset-0 rounded-full"
                     style={{ background: tintVar(color) }}
                 />
                 <span className="relative">{initialsOf(seat.worker.name)}</span>
-                <span className="absolute -bottom-[9px] left-1/2 max-w-[86px] -translate-x-1/2 truncate whitespace-nowrap rounded-sm bg-ink/80 px-1.5 py-px text-[10.5px] font-semibold text-canvas">
-                    {seatName(seat.worker.name)}
-                </span>
             </span>
         );
     }
     if (seat.state === 'expected' && seat.worker) {
         return (
-            <span className="relative grid size-[30px] place-items-center rounded-full border-2 border-dashed border-warning text-[11px] font-bold text-warning [@media(min-width:1440px)]:size-[34px]">
+            <span
+                className={`${FACE} border-2 border-dashed border-warning text-[11px] text-warning`}
+            >
                 {initialsOf(seat.worker.name)}
-                <span className="absolute -bottom-[13px] left-1/2 -translate-x-1/2 whitespace-nowrap text-[10.5px] font-semibold text-warning">
-                    чекаємо
-                </span>
             </span>
         );
     }
     return (
-        <span className="grid size-[30px] place-items-center rounded-full border-[1.5px] border-dashed border-line-strong text-[10px] text-ink-subtle [@media(min-width:1440px)]:size-[34px]">
+        <span
+            className={`${FACE} border-[1.5px] border-dashed border-line-strong text-[10px] font-normal text-ink-subtle`}
+        >
             {seat.state === 'off' ? 'вимк.' : 'вільно'}
         </span>
     );
+}
+
+/**
+ * The line under a face: the sitter's short name on a dark tab that overlaps
+ * the circle, «чекаємо» under a planned-but-empty table, and an empty line of
+ * the same height under a free one so every tile in a row is one height. It
+ * lives in the tile's flow, not hung off the circle, so a narrow tile cuts a
+ * long name inside itself instead of drawing it over its neighbour.
+ */
+function SeatCaption({ seat }: { seat: HallSeat }) {
+    const box = 'relative -mt-[7px] h-[15px] max-w-full';
+    if (seat.state === 'seated' && seat.worker) {
+        return (
+            <span
+                className={`${box} truncate whitespace-nowrap rounded-sm bg-ink/80 px-1 text-[10.5px] font-semibold leading-[15px] text-canvas`}
+            >
+                {seatName(seat.worker.name)}
+            </span>
+        );
+    }
+    if (seat.state === 'expected' && seat.worker) {
+        return (
+            <span
+                className={`${box} truncate whitespace-nowrap text-[10.5px] font-semibold leading-[15px] text-warning`}
+            >
+                чекаємо
+            </span>
+        );
+    }
+    return <span aria-hidden="true" className={box} />;
 }
 
 function SeatTile({
@@ -84,11 +118,15 @@ function SeatTile({
     onPersonClick?: ((workerId: number) => void) | undefined;
 }) {
     const tile =
-        'flex min-w-0 flex-col items-center gap-[12px] rounded-md border border-line bg-surface px-1 pb-1 pt-1.5';
-    const code = (
-        <b className="max-w-full truncate text-[11.5px] font-semibold text-ink-muted">
-            {seat.label}
-        </b>
+        'flex min-w-0 flex-col items-center rounded-md border border-line bg-surface px-0.5 pb-1 pt-1.5';
+    const face = (
+        <>
+            <SeatFace seat={seat} color={color} />
+            <SeatCaption seat={seat} />
+            <b className="mt-0.5 max-w-full truncate text-[11px] font-semibold text-ink-muted">
+                {seat.label}
+            </b>
+        </>
     );
     const who = seat.worker;
     if (who && onPersonClick) {
@@ -104,18 +142,19 @@ function SeatTile({
                     onClick={() => onPersonClick(who.id)}
                     className={`${tile} w-full hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-accent`}
                 >
-                    <SeatFace seat={seat} color={color} />
-                    {code}
+                    {face}
                 </button>
             </li>
         );
     }
-    return (
-        <li className={tile}>
-            <SeatFace seat={seat} color={color} />
-            {code}
-        </li>
-    );
+    return <li className={tile}>{face}</li>;
+}
+
+/** The zones two by two: the last one alone when their count is odd. */
+function pairs<T>(zones: readonly T[]): T[][] {
+    const rows: T[][] = [];
+    for (let i = 0; i < zones.length; i += 2) rows.push(zones.slice(i, i + 2));
+    return rows;
 }
 
 function ZoneCard({
@@ -125,10 +164,14 @@ function ZoneCard({
     zone: HallZone;
     onPersonClick?: ((workerId: number) => void) | undefined;
 }) {
+    // Beside its pair a zone takes width by its tables, so a row of four and a
+    // row of eight both stay one row of tiles where the window allows it.
+    const grow = { '--grow': String(Math.max(zone.seats.length, 1)) } as CSSProperties;
     return (
         <section
             aria-label={`${zone.name}: сидять ${String(zone.seated)} з ${String(zone.active)}`}
-            className="relative flex min-w-0 flex-col gap-2 overflow-hidden rounded-lg border border-line px-3 pb-3 pt-2.5"
+            style={grow}
+            className="relative flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-line px-2 pb-2 pt-2 sm:[flex:var(--grow)_1_0%]"
         >
             {/* The zone's own tint, at the strength the hall plan washes it with. */}
             <span
@@ -147,7 +190,7 @@ function ZoneCard({
                     {zone.seated} з {zone.active}
                 </span>
             </h3>
-            <ul className="relative m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-1.5 p-0">
+            <ul className="relative m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(50px,1fr))] gap-1 p-0">
                 {zone.seats.map((seat) => (
                     <SeatTile
                         key={seat.tableId}
@@ -188,7 +231,7 @@ function PersonRow({
         <b className="truncate text-[14px] font-semibold text-ink">{person.name}</b>
     );
     return (
-        <li className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0">
+        <li className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1">
             <div className="flex min-w-0 flex-1 flex-col">
                 {name}
                 {person.table && (
@@ -301,6 +344,37 @@ function ExpectedCard({
     );
 }
 
+// --------------------------------------------------------------- the door
+
+/**
+ * «вхід · прохідна» at the entrance, laid over the plan the way S7 writes it.
+ * It follows the camera — the plan point to the canvas pixel is
+ * `(p − view) × scale` — and sits on the inside of the wall: above a door in
+ * the lower half of the hall, below one in the upper half.
+ */
+function EntranceLabel({
+    entrance,
+    view,
+    box,
+}: {
+    entrance: Entrance;
+    view: HallView;
+    box: ReturnType<typeof bounds>;
+}) {
+    const left = (entrance.x - view.x) * view.scale;
+    const top = (entrance.y - view.y) * view.scale;
+    const lower = box ? entrance.y > box.y + box.h / 2 : true;
+    return (
+        <span
+            data-testid="hall-entrance"
+            className={`pointer-events-none absolute z-10 -translate-x-1/2 whitespace-nowrap rounded-sm bg-surface/90 px-1 text-[11px] font-semibold text-ink-muted ${lower ? '-translate-y-[calc(100%+6px)]' : 'translate-y-1.5'}`}
+            style={{ left, top }}
+        >
+            {entrance.text}
+        </span>
+    );
+}
+
 // ---------------------------------------------------------------- the tab
 
 /**
@@ -326,11 +400,11 @@ export default function WhoSitsWhere({
         retry: false,
     });
 
-    const items = useMemo(() => hall.data?.items ?? [], [hall.data]);
+    const items = useMemo(() => listOf(hall.data?.items), [hall.data]);
     const canvasTables = useMemo(
         () =>
             new Map<number, HallTable>(
-                (tables.data ?? []).map((t) => [
+                listOf(tables.data).map((t) => [
                     t.id,
                     {
                         code: t.code,
@@ -359,13 +433,22 @@ export default function WhoSitsWhere({
     );
     const [moved, setMoved] = useState<{ key: string; view: HallView } | null>(null);
     const view = moved?.key === frameKey ? moved.view : fitted;
+    const entrance = useMemo(() => entranceOf(items), [items]);
+    const box = useMemo(() => bounds(items), [items]);
 
     const events = useMemo(
         () =>
             canViewActionLogs
-                ? seatEvents(tables.data ?? [], logs.data ?? [], door.data ?? null, today)
+                ? seatEvents(listOf(tables.data), listOf(logs.data), door.data ?? null, today)
                 : [],
         [canViewActionLogs, tables.data, logs.data, door.data, today],
+    );
+    // Beside a window-sized column the events show the newest that fit whole;
+    // the rest are one click away in «Журнал».
+    const eventsRef = useRef<HTMLUListElement>(null);
+    const eventsFit = useRowsThatFit(
+        eventsRef,
+        `${String(column)}:${events.map((e) => e.source + e.at).join(',')}`,
     );
 
     if (!canViewProduction) {
@@ -473,17 +556,25 @@ export default function WhoSitsWhere({
                     ) : (
                         <div
                             data-testid="zone-cards"
-                            className="grid shrink-0 gap-2.5 overflow-y-auto sm:grid-cols-2"
+                            className="flex shrink-0 flex-col gap-2.5 overflow-y-auto"
                             style={
                                 column !== null ? { maxHeight: column - PLAN_MIN - 12 } : undefined
                             }
                         >
-                            {live.zones.map((zone) => (
-                                <ZoneCard
-                                    key={zone.key}
-                                    zone={zone}
-                                    onPersonClick={onPersonClick}
-                                />
+                            {/* Two to a row, in the hall's order, as the rooms stand. */}
+                            {pairs(live.zones).map((pair) => (
+                                <div
+                                    key={pair.map((zone) => zone.key).join('+')}
+                                    className="flex flex-col gap-2.5 sm:flex-row"
+                                >
+                                    {pair.map((zone) => (
+                                        <ZoneCard
+                                            key={zone.key}
+                                            zone={zone}
+                                            onPersonClick={onPersonClick}
+                                        />
+                                    ))}
+                                </div>
                             ))}
                         </div>
                     )}
@@ -518,7 +609,8 @@ export default function WhoSitsWhere({
                                     const tableId = item?.payload.workplace_id;
                                     const sitter =
                                         typeof tableId === 'number'
-                                            ? tables.data?.find((t) => t.id === tableId)?.binding
+                                            ? listOf(tables.data).find((t) => t.id === tableId)
+                                                  ?.binding
                                             : null;
                                     if (sitter && onPersonClick) onPersonClick(sitter.worker_id);
                                 }}
@@ -526,6 +618,9 @@ export default function WhoSitsWhere({
                                 label="План залу: хто за яким столом зараз."
                                 idPrefix="who-sits"
                             />
+                        )}
+                        {entrance && items.length > 0 && !hall.isPending && (
+                            <EntranceLabel entrance={entrance} view={view} box={box} />
                         )}
                     </div>
                 </div>
@@ -569,23 +664,33 @@ export default function WhoSitsWhere({
                             {events.length === 0 ? (
                                 <CardNote>Сьогодні за столи ще ніхто не сідав.</CardNote>
                             ) : (
-                                <ul className="m-0 min-h-0 list-none overflow-y-auto p-0">
-                                    {events.map((event) => (
-                                        <li
-                                            key={`${event.source}-${event.at}-${event.who}`}
-                                            className="flex gap-3 border-t border-line px-4 py-2 text-[13.5px] leading-snug first:border-t-0"
-                                        >
-                                            <span className="w-10 shrink-0 text-ink-subtle tabular-nums">
-                                                {kyivClock(event.at)}
-                                            </span>
-                                            <span className="min-w-0">
-                                                <b className="font-semibold text-ink">
-                                                    {event.who}
-                                                </b>{' '}
-                                                {event.text}
-                                            </span>
-                                        </li>
-                                    ))}
+                                <ul
+                                    ref={eventsRef}
+                                    className={`m-0 min-h-0 list-none p-0 ${column !== null ? 'overflow-hidden' : 'overflow-y-auto'}`}
+                                >
+                                    {events.map((event, index) => {
+                                        const past =
+                                            column !== null &&
+                                            eventsFit !== null &&
+                                            index >= eventsFit;
+                                        return (
+                                            <li
+                                                key={`${event.source}-${event.at}-${event.who}`}
+                                                aria-hidden={past ? true : undefined}
+                                                className={`${past ? 'invisible ' : ''}flex gap-3 border-t border-line px-4 py-2 text-[13.5px] leading-snug first:border-t-0 [@media(max-height:820px)]:gap-2 [@media(max-height:820px)]:px-3 [@media(max-height:820px)]:py-1 [@media(max-height:820px)]:text-[12.5px]`}
+                                            >
+                                                <span className="w-10 shrink-0 text-ink-subtle tabular-nums">
+                                                    {kyivClock(event.at)}
+                                                </span>
+                                                <span className="min-w-0">
+                                                    <b className="font-semibold text-ink">
+                                                        {event.who}
+                                                    </b>{' '}
+                                                    {event.text}
+                                                </span>
+                                            </li>
+                                        );
+                                    })}
                                 </ul>
                             )}
                         </section>

@@ -44,30 +44,35 @@ export default function HallCard({
     } else if (live.seated + live.free === 0 && live.zones.length === 0) {
         body = <span>Зал: столів ще немає — їх додають у конструкторі залу</span>;
     } else {
+        // A phone gives the three counts a column each, figure over word, so
+        // they never wrap into a ragged second line; from `md:` they run in
+        // the line as «Зал: сидять 14 · вільних 5 · очікуються 3».
+        const cell = 'flex flex-col items-start md:flex-row md:items-baseline md:gap-1';
+        const big = 'order-first text-[20px] font-bold md:order-none md:text-[15px]';
         body = (
-            <>
-                <span>
-                    Зал: сидять{' '}
-                    <b className="text-[15px] font-bold text-ink">{count(live.seated)}</b>
+            <div className="grid w-full grid-cols-3 gap-2 md:flex md:w-auto md:gap-x-5">
+                <span className={cell}>
+                    <span>
+                        <span className="hidden md:inline">Зал: </span>сидять{' '}
+                    </span>
+                    <b className={`${big} text-ink`}>{count(live.seated)}</b>
                 </span>
-                <span>
-                    вільних <b className="text-[15px] font-bold text-ink">{count(live.free)}</b>
+                <span className={cell}>
+                    вільних <b className={`${big} text-ink`}>{count(live.free)}</b>
                 </span>
                 {live.expected && (
-                    <span>
+                    <span className={cell}>
                         очікуються{' '}
-                        <b className="text-[15px] font-bold text-warning">
-                            {count(live.expected.length)}
-                        </b>
+                        <b className={`${big} text-warning`}>{count(live.expected.length)}</b>
                     </span>
                 )}
-            </>
+            </div>
         );
     }
 
     return (
         <div className={line} data-testid="hall-line">
-            <Armchair size={18} aria-hidden="true" className="shrink-0" />
+            <Armchair size={18} aria-hidden="true" className="hidden shrink-0 md:block" />
             {body}
             {when && (
                 <span className="ml-auto hidden text-[12.5px] text-ink-subtle xl:inline">

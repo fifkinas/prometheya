@@ -8,25 +8,25 @@ import { PHONE_LINES, visibleChanges } from './overviewWords';
 import { answered, failed } from './testQuery';
 
 describe('ChangesCard', () => {
-    it('shows five lines on the desktop and three on the phone, each with «ще N»', () => {
+    it('shows the whole list on the desktop and three plus «ще N» on the phone', () => {
         render(<ChangesCard changes={answered(fx.changes())} />);
-        const lines = screen.getAllByRole('listitem').filter((li) => li.querySelector('span'));
-        // Seven entries: five drawn, the fourth and fifth hidden below `md:`.
-        const entries = lines.filter((li) => !/^ще \d+$/.test(li.textContent ?? ''));
-        expect(entries).toHaveLength(5);
+        const entries = screen.getAllByRole('listitem');
+        // Seven entries, all drawn; from the fourth on they are hidden below `md:`.
+        expect(entries).toHaveLength(7);
         expect(entries.slice(0, PHONE_LINES).every((li) => !li.className.includes('hidden'))).toBe(
             true,
         );
         expect(
             entries.slice(PHONE_LINES).every((li) => li.className.includes('hidden md:grid')),
         ).toBe(true);
-        // Under the list, not in it, so a short card never clips them: the phone's
-        // «ще 4» is hidden from `md:`, the desktop's «ще 2» below it.
+        // «ще N» is the phone's alone, under the list: the desktop has nothing left over.
         expect(screen.getByText('ще 4').closest('p')).toHaveClass('md:hidden');
-        expect(screen.getByText('ще 2').closest('p')).toHaveClass('hidden', 'md:block');
+        expect(screen.queryByText(/^ще [0-35-9]/)).not.toBeInTheDocument();
         expect(entries[0]).toHaveTextContent(
             '07.11Зміна: Явку можна змінити кільком людям одразу.',
         );
+        // A long sentence wraps; nothing in the card is cut with an ellipsis.
+        expect(entries.every((li) => !li.innerHTML.includes('truncate'))).toBe(true);
     });
 
     it('turns «ще N» and «Усі» into the way to the section when there is one', async () => {
@@ -61,5 +61,19 @@ describe('visibleChanges', () => {
             more: 4,
         });
         expect(visibleChanges([1, 2], PHONE_LINES)).toEqual({ shown: [1, 2], more: 0 });
+    });
+});
+
+describe('ChangesCard with a body missing its lists', () => {
+    it('says there are no changes instead of throwing', () => {
+        render(
+            <ChangesCard
+                changes={answered({
+                    entries: undefined,
+                    sections: undefined,
+                } as unknown as ReturnType<typeof fx.changes>)}
+            />,
+        );
+        expect(screen.getByText('Нововведень ще немає.')).toBeInTheDocument();
     });
 });
