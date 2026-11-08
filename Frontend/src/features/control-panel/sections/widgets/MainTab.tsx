@@ -19,9 +19,11 @@ import LiveShiftsPanel from '@/features/control-panel/sections/widgets/LiveShift
 import PrintMatrixPanel from '@/features/control-panel/sections/widgets/PrintMatrixPanel';
 import RosterPanel from '@/features/control-panel/sections/widgets/RosterPanel';
 import SpecializationsPanel from '@/features/control-panel/sections/widgets/SpecializationsPanel';
-import ChangeFeed from '@/features/control-panel/sections/widgets/ChangeFeed';
 import MyAttendanceCard from '@/features/control-panel/sections/widgets/MyAttendanceCard';
 import { useUiSettings } from '@/features/auth/hooks/useUiSettings';
+import OverviewToday from '@/features/panel-overview/OverviewToday';
+import WhoSitsWhere from '@/features/panel-overview/WhoSitsWhere';
+import { rankOf } from '@/lib/roles';
 
 interface MainTabProps {
     data: DashboardData;
@@ -76,6 +78,13 @@ interface MainTabProps {
      * search jumps between them through a callback.
      */
     goToJournal?: (() => void) | undefined;
+    /**
+     * «Р-27», pass 3b: the «Усі» of «Нововведення» and the «Усі замовлення» of
+     * the orders card on «Огляд». Absent, the links are not drawn — the panel
+     * that mounts this decides where they lead.
+     */
+    goToChanges?: (() => void) | undefined;
+    goToOrders?: (() => void) | undefined;
     /** «Схема залу» on «Виробництво»: «Розподіл» in «Схема»; absent below rank 5. */
     openScheme?: (() => void) | undefined;
     /** The viewer's own system role — the dossier offers only roles below it. */
@@ -113,9 +122,15 @@ interface MainTabProps {
  * Two tabs left this strip the same day, each to the screen that already
  * answers its question. «Ставки» is in «Оплати», beside the money it decides;
  * «Оголошення» is in «Звук», beside the schedule and the volume.
+ *
+ * «Р-27», pass 3b (S5, S7): «Огляд» is the day on one screen, and
+ * «Хто де сидить» follows it. The counters, the foremen's live list and the
+ * roster the first tab used to stack moved to «Вивантаження й табель», where
+ * the card «Люди сьогодні» sends the reader with its «Табель».
  */
 const OVERVIEW_TABS = [
     { id: 'today', label: 'Огляд' },
+    { id: 'hall', label: 'Хто де сидить' },
     { id: 'export', label: 'Вивантаження й табель' },
     // Named for what it holds since «З-8»: the phase chart and the stations'
     // panel under it (owner's brief K6).
@@ -140,6 +155,8 @@ export default function MainTab({
     canEraseLabels,
     canArchive,
     goToJournal,
+    goToChanges,
+    goToOrders,
     openScheme,
     viewerRole,
     viewerRank = null,
@@ -193,10 +210,10 @@ export default function MainTab({
     const rosterRef = useRef<HTMLDivElement>(null);
 
     const focusRoster = useCallback((filter: RosterStatusFilter) => {
-        // The counters live on «Огляд» and so does the roster, but a jump from
-        // a global search can arrive with another section open — scrolling to
-        // a card that is not rendered lands nowhere at all.
-        setSection('today');
+        // The counters and the roster share «Вивантаження й табель» since
+        // «Р-27» pass 3b, but a jump can arrive with another section open —
+        // scrolling to a card that is not rendered lands nowhere at all.
+        setSection('export');
         setStatusFilter(filter);
         rosterRef.current?.scrollIntoView({
             // docs/frontend.md: an animated jump is exactly what this setting
@@ -214,8 +231,16 @@ export default function MainTab({
     // payload would re-hide someone the moment the two queries disagreed.
     const visibleLiveShifts = liveShifts;
 
+    // «Огляд» and «Хто де сидить» are sized to the window («Р-27», S5/S7):
+    // the date card, the viewer's own mark and the page's bottom margin would
+    // push them below the fold, and neither screen reads a chosen day.
+    const fitsWindow = section === 'today' || section === 'hall';
+    const rank = rankOf(viewerRank, viewerRole);
+
     return (
-        <div className="flex flex-col gap-8 animate-fade-in pb-12">
+        <div
+            className={`flex flex-col animate-fade-in ${fitsWindow ? 'gap-3 lg:gap-[14px]' : 'gap-8 pb-12'}`}
+        >
             {selectedWorker && (
                 <WorkerDossierModal
                     worker={selectedWorker}
@@ -238,73 +263,57 @@ export default function MainTab({
                 />
             )}
 
-            {/* The date governs the counters, the roster and the HR calendar
-                alike, so it sits above all of them and outside the section
-                strip: switching to «Виробництво» does not change which day is on
-                screen, and a control that disappeared when it did would say
-                otherwise. «Показати чернетки» moved into the roster's own
-                header, next to the list it narrows. */}
-            <Card padding="md">
-                <label className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[280px]">
-                    <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                        <CalendarDays size={16} aria-hidden="true" />
-                        Дані за день
-                    </span>
-                    <input
-                        type="date"
-                        value={attDate}
-                        onChange={(e) => setAttDate(e.target.value)}
-                        className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
-                    />
-                </label>
-            </Card>
-
-            <MyAttendanceCard />
-
             <Tabs tabs={tabs} active={section} onChange={setSection} label="Розділи огляду" />
 
+            {/* The date governs the counters, the roster, the HR calendar and
+                the stations' panel alike, so it sits above every section that
+                reads a day. «Огляд» and «Хто де сидить» are today by
+                construction and leave it out. «Показати чернетки» lives in the
+                roster's own header, next to the list it narrows. */}
+            {!fitsWindow && (
+                <>
+                    <Card padding="md">
+                        <label className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[280px]">
+                            <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                                <CalendarDays size={16} aria-hidden="true" />
+                                Дані за день
+                            </span>
+                            <input
+                                type="date"
+                                value={attDate}
+                                onChange={(e) => setAttDate(e.target.value)}
+                                className="min-w-0 max-w-full rounded-lg border border-line-strong bg-surface-raised/50 px-4 py-3 text-sm font-semibold text-ink shadow-sm outline-none transition-colors focus:border-accent"
+                            />
+                        </label>
+                    </Card>
+
+                    <MyAttendanceCard />
+                </>
+            )}
+
             <TabPanel id="today" active={section}>
-                <div className="flex flex-col gap-8">
-                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
+                <OverviewToday
+                    data={data}
+                    viewerCode={viewerCode}
+                    canViewProduction={canViewProduction}
+                    rank={rank}
+                    onOpenTimesheet={() => setSection('export')}
+                    onOpenHall={() => setSection('hall')}
+                    onOpenChanges={goToChanges}
+                    onOpenOrders={goToOrders}
+                />
+            </TabPanel>
 
-                    {/* The two things that answer «що зараз на заводі»: who is
-                        on shift, and who is on the floor. */}
-                    <LiveShiftsPanel
-                        visibleLiveShifts={visibleLiveShifts}
-                        canSubmitForForeman={canOverrideAttendance}
-                        attDate={attDate}
-                    />
-
-                    {/* Directly under the live picture, because it answers the
-                        other half of the same question. That panel says what is
-                        happening now; this one says what happened while the
-                        reader was away (C-14).
-
-                        Behind manage_system, as the final merge is. The
-                        journal moved to that right on 26.08.2026 (audit L-1): it
-                        carries temporary passwords, stealth reasons and edited
-                        phone numbers in plain text, and a foreman granted the
-                        panel is exactly who ACCESS_CONTROL_PANEL says may
-                        see the panel and not the log. */}
-                    {canViewActionLogs && <ChangeFeed goToJournal={goToJournal} />}
-
-                    {/* scroll-mt: the app's header is sticky, so a bare
-                        scrollIntoView parks the card's title underneath it. */}
-                    <div ref={rosterRef} className="scroll-mt-[80px]">
-                        <RosterPanel
-                            workers={workers}
-                            liveAttendance={liveAttendance}
-                            onSelectWorker={selectWorker}
-                            attDate={attDate}
-                            statusFilter={statusFilter}
-                            setStatusFilter={setStatusFilter}
-                            viewerCode={viewerCode}
-                            showDrafts={showDrafts}
-                            setShowDrafts={setShowDrafts}
-                            showTint={showTint}
-                        />
-                    </div>
-                </div>
+            <TabPanel id="hall" active={section}>
+                <WhoSitsWhere
+                    workers={workers}
+                    canViewProduction={canViewProduction}
+                    rank={rank}
+                    canViewActionLogs={canViewActionLogs}
+                    // The dossier this tab already opens off a roster card.
+                    onPersonClick={setSelectedWorkerId}
+                    onOpenJournal={goToJournal}
+                />
             </TabPanel>
 
             <TabPanel id="output" active={section}>
@@ -374,7 +383,35 @@ export default function MainTab({
             {/* manage_system is the same permission that gates the final
                 merge on the backend. */}
             <TabPanel id="export" active={section}>
-                <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
+                <div className="flex flex-col gap-8">
+                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
+
+                    {/* The two things that answer «що зараз на заводі»: who is
+                        on shift, and who is on the floor. */}
+                    <LiveShiftsPanel
+                        visibleLiveShifts={visibleLiveShifts}
+                        canSubmitForForeman={canOverrideAttendance}
+                        attDate={attDate}
+                    />
+
+                    {/* scroll-mt: the app's header is sticky, so a bare
+                        scrollIntoView parks the card's title underneath it. */}
+                    <div ref={rosterRef} className="scroll-mt-[80px]">
+                        <RosterPanel
+                            workers={workers}
+                            liveAttendance={liveAttendance}
+                            onSelectWorker={selectWorker}
+                            attDate={attDate}
+                            statusFilter={statusFilter}
+                            setStatusFilter={setStatusFilter}
+                            viewerCode={viewerCode}
+                            showDrafts={showDrafts}
+                            setShowDrafts={setShowDrafts}
+                            showTint={showTint}
+                        />
+                    </div>
+                    <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
+                </div>
             </TabPanel>
 
             {canManagePosts && (

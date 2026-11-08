@@ -1,0 +1,59 @@
+import { Avatar, Badge, type BadgeTone } from '@/components/ui';
+
+import type { ForemanRow, Tone } from './overviewMath';
+import { CardNote, OverviewCard } from './parts';
+
+const TONES: Record<Tone, BadgeTone> = { ok: 'success', warn: 'warning', muted: 'neutral' };
+
+/**
+ * The hour the statements leave for the accountant. The scheduler's time is
+ * not exposed by any read, so this is the literal the panel has always shown
+ * («Вивантаження й табель», the export job in `start_scheduler()`).
+ */
+export const EXPORT_HOUR = '17:40';
+
+/**
+ * «Зміни бригадирів»: each foreman's statement for today, from
+ * `/shifts/live`. The read carries no trade and no «x з y» of marks, so the
+ * row says the status, when it was handed in or last saved, and — for a
+ * handed-in statement only — how many people it marks.
+ */
+export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
+    return (
+        <OverviewCard
+            id="foremen"
+            title="Зміни бригадирів"
+            aside={
+                <span className="text-[13px] text-ink-subtle tabular-nums">
+                    вивантаження о {EXPORT_HOUR}
+                </span>
+            }
+        >
+            {rows.length === 0 ? (
+                <CardNote>Сьогодні жоден бригадир ще не відкривав відомість.</CardNote>
+            ) : (
+                <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
+                    {rows.map((row) => (
+                        <li
+                            key={row.id}
+                            className="flex min-w-0 items-center gap-3 border-t border-line px-4 py-2 first:border-t-0 [@media(max-height:820px)]:py-1.5"
+                        >
+                            <Avatar name={row.name} size="sm" />
+                            <div className="flex min-w-0 flex-1 flex-col">
+                                <b className="truncate text-[14px] font-semibold text-ink">
+                                    {row.name}
+                                </b>
+                                {row.detail && (
+                                    <span className="truncate text-[12.5px] text-ink-muted tabular-nums">
+                                        {row.detail}
+                                    </span>
+                                )}
+                            </div>
+                            <Badge tone={TONES[row.tone]}>{row.chip}</Badge>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </OverviewCard>
+    );
+}
