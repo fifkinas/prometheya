@@ -38,6 +38,7 @@ function currentShift() {
 vi.mock('@/features/foreman/api/foremanQueries', () => ({
     useWorkersQuery: () => ({ data: [{ id: 5, full_name: 'Петренко Іван' }] }),
     useCurrentShiftQuery: () => ({ data: currentShift(), isError: false }),
+    useShiftDayQuery: () => ({ data: undefined }),
 }));
 
 vi.mock('@/features/foreman/api/foremanMutations', () => ({

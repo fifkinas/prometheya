@@ -67,6 +67,7 @@ describe('MyBadge', () => {
         expect(screen.getByText('Зварник')).toBeInTheDocument();
         expect(screen.getByText('Покажіть сканеру на столі')).toBeInTheDocument();
         expect(screen.getByText(/додайте яскравості екрана/)).toBeInTheDocument();
+        expect(screen.getByText('Код живе 90 секунд і оновлюється сам.')).toBeInTheDocument();
         expect(baseElement.querySelector('img')).toHaveAttribute('src', '/photo.jpg');
         expect(screen.getByRole('timer')).toHaveAccessibleName('Код оновиться за 90 с');
     });
@@ -81,7 +82,7 @@ describe('MyBadge', () => {
         expect(screen.getByText('ША')).toBeInTheDocument();
     });
 
-    it('sits the symbol on a white token with its quiet zone, wider than 70 % of the phone', async () => {
+    it('sits the symbol on a white token with its quiet zone, the full width less the gutters', async () => {
         vi.mocked(authApi.getMyBadge).mockResolvedValue(answer(FIRST));
         draw();
 
@@ -89,7 +90,7 @@ describe('MyBadge', () => {
 
         const block = screen.getByTestId('badge-symbol');
         expect(block.className).toContain('bg-scan-ground');
-        expect(block.className).toContain('w-[min(78vw,60dvh)]');
+        expect(block.className).toContain('w-[min(calc(100vw-32px),60dvh)]');
         expect(screen.getByTestId('qr')).toHaveAttribute('data-margin', '4');
     });
 

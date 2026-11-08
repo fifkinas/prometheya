@@ -82,11 +82,20 @@ export interface SeedState {
         | 'badge'
         | 'testing'
         | 'vtk_weld'
-        | 'vtk_solder',
+        | 'vtk_solder'
+        | 'forecast',
         Place
     >;
     people: Record<
-        'admin' | 'welder' | 'holder' | 'taker' | 'reader' | 'assembler' | 'seeker' | 'badged',
+        | 'admin'
+        | 'welder'
+        | 'holder'
+        | 'taker'
+        | 'reader'
+        | 'assembler'
+        | 'seeker'
+        | 'badged'
+        | 'forecast',
         Person
     >;
     /** The 25 digits each badge carries, as the sticker would («СК-6»). */

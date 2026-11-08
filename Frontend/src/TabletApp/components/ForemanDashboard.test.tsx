@@ -25,7 +25,12 @@ vi.mock('@/TabletApp/components/useForemanDashboard', () => ({
     useForemanDashboard: () => ({
         state: { shiftStatus, submittedAt, attendance, currentShiftId: 1 },
         actions: {},
-        computed: { me, filteredWorkers: [], availableSpecs: [] },
+        computed: {
+            me,
+            filteredWorkers: [],
+            availableSpecs: [],
+            tabCounts: { present: 0, absent: 0 },
+        },
     }),
 }));
 vi.mock('@/TabletApp/components/tabs/AttendanceTab', () => ({ default: () => null }));
@@ -155,7 +160,7 @@ describe('ForemanDashboard', () => {
         renderDashboard(['submit_reports']);
 
         expect(screen.getByRole('button', { name: /Відкликати звіт/ })).toBeInTheDocument();
-        expect(screen.getByText('Зміна: вивантажена')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Зміна: вивантажена');
     });
 
     it('does not offer to re-close an exported shift', () => {

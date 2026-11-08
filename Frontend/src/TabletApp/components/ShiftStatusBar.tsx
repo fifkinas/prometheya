@@ -2,6 +2,7 @@ import { CheckCircle2, CloudUpload, PencilLine, RotateCcw, UserCheck, Users } fr
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui';
+import { peopleCount, shiftDayWords } from '@/TabletApp/components/tabs/attendanceDay';
 
 /**
  * Where the shift is, and what happens next — said in words.
@@ -39,6 +40,11 @@ import { Button } from '@/components/ui';
  * nothing, and without this look the strip would read «здана» with no time and
  * send the holder to recall a report nobody wrote. It says what the shift
  * holds and offers the one way a crew gets into it.
+ *
+ * **The card («Р-27» pass 2, S4).** A surface card rather than a tinted
+ * strip: «Зміна» as its heading, the state as a chip beside it, and the day
+ * and the crew size on the line after — «пт 06.11 · 11 людей». The tint now
+ * lives on the chip alone, which is what carries the state.
  */
 
 export type ShiftStatus = 'draft' | 'closed' | 'exported';
@@ -50,7 +56,7 @@ interface Look {
     next: string;
     icon: ReactNode;
     /* Semantic tokens only (invariant 17) — no colour-named classes here. */
-    frame: string;
+    chip: string;
     accent: string;
 }
 
@@ -59,28 +65,28 @@ const LOOKS: Record<LookKey, Look> = {
         title: 'чернетка',
         next: 'Зміну ще не здано. Заповніть явку та виробіток і натисніть «Зберегти зміну».',
         icon: <PencilLine size={18} aria-hidden="true" />,
-        frame: 'border-accent/30 bg-accent/10',
-        accent: 'text-accent-text',
+        chip: 'bg-warning/15 text-warning',
+        accent: 'text-warning',
     },
     closed: {
         title: 'здана',
         next: 'Звіт піде у зведення о 17:40. Щось виправити — спершу «Відкликати звіти».',
         icon: <CheckCircle2 size={18} aria-hidden="true" />,
-        frame: 'border-success/30 bg-success/10',
+        chip: 'bg-success/15 text-success',
         accent: 'text-success',
     },
     selfMarked: {
         title: 'відмічено лише вас',
         next: 'Ви відмітили свою явку з панелі керування; бригаду в цій зміні не відмічено. Звіт із вашою відміткою піде у зведення о 17:40.',
         icon: <UserCheck size={18} aria-hidden="true" />,
-        frame: 'border-success/30 bg-success/10',
+        chip: 'bg-success/15 text-success',
         accent: 'text-success',
     },
     exported: {
         title: 'вивантажена',
         next: 'Табель уже на Google Drive. Правки — тільки через «Відкликати звіт», і тоді знадобиться нова корекція.',
         icon: <CloudUpload size={18} aria-hidden="true" />,
-        frame: 'border-info/30 bg-info/10',
+        chip: 'bg-info/15 text-info',
         accent: 'text-info',
     },
 };
@@ -96,6 +102,10 @@ interface ShiftStatusBarProps {
     /** Omitted where there is nothing to recall — the read-only report view. */
     onRecall?: () => void;
     recallPending?: boolean;
+    /** The shift's date, ISO; with `people`, the line under the heading. */
+    day?: string | undefined;
+    /** How many people the crew holds today. */
+    people?: number | undefined;
 }
 
 /** «07:16», in the tablet's own timezone. Anything unparseable simply vanishes. */
@@ -112,6 +122,8 @@ export function ShiftStatusBar({
     submittedAt,
     onRecall,
     recallPending,
+    day,
+    people,
 }: ShiftStatusBarProps) {
     // Anything unrecognised reads as a draft: the panel opens on `draft` when
     // there is no shift row yet, and inventing a fourth state on the screen
@@ -123,20 +135,35 @@ export function ShiftStatusBar({
     const look = LOOKS[key];
     const submitted = key === 'closed' || key === 'exported';
 
+    const crumb = [day && shiftDayWords(day), people != null && peopleCount(people)]
+        .filter(Boolean)
+        .join(' · ');
+
     return (
         <div
-            className={`flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3 ${look.frame}`}
+            data-shift-card
+            className="flex flex-wrap items-start gap-3 rounded-lg border border-line bg-surface px-4 py-3"
             role="status"
         >
-            <span className={`mt-0.5 shrink-0 ${look.accent}`}>{look.icon}</span>
             <div className="min-w-0 flex-1">
-                <p className={`text-sm font-semibold ${look.accent}`}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <h2 className="m-0 text-lg leading-tight font-bold text-ink">
+                        Зміна<span className="sr-only">: </span>
+                    </h2>
                     {/* The time is the proof. «здана» alone was a word the
                         foreman had already stopped believing. */}
-                    Зміна: {look.title}
-                    {submitted && atTime(submittedAt)}
-                </p>
-                <p className="mt-0.5 text-sm text-ink-muted">{look.next}</p>
+                    <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-sm font-semibold ${look.chip}`}
+                    >
+                        <span className={`shrink-0 ${look.accent}`}>{look.icon}</span>
+                        <span className="inline-block first-letter:uppercase">
+                            {look.title}
+                            {submitted && atTime(submittedAt)}
+                        </span>
+                    </span>
+                    {crumb && <span className="text-sm text-ink-muted tabular-nums">{crumb}</span>}
+                </div>
+                <p className="mt-1 text-sm text-ink-muted">{look.next}</p>
             </div>
             {submitted && onRecall && (
                 <Button

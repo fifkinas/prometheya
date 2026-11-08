@@ -154,6 +154,12 @@ export const foremanKeys = {
     warehouseMaterials: () => ['foreman', 'warehouse', 'materials'] as const,
     warehouses: () => ['foreman', 'warehouse', 'warehouses'] as const,
     myMoves: () => ['foreman', 'warehouse', 'my-moves'] as const,
+    /**
+     * «Явка»'s line under each name («Р-27» pass 2): output, forecast, table,
+     * mark. Under `currentShift` on purpose: every attendance write that
+     * refreshes the shift refreshes this with it.
+     */
+    shiftDay: () => ['foreman', 'shift', 'current', 'day'] as const,
 };
 
 export const staffKeys = {

@@ -18,7 +18,7 @@ describe('ShiftStatusBar', () => {
     it('says a draft has not been handed in yet, and what to press', () => {
         render(<ShiftStatusBar status="draft" />);
 
-        expect(screen.getByText('Зміна: чернетка')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Зміна: чернетка');
         expect(screen.getByText(/Зберегти зміну/)).toBeInTheDocument();
     });
 
@@ -27,7 +27,7 @@ describe('ShiftStatusBar', () => {
         // has at 16:00, which is whether there is still time to fix something.
         render(<ShiftStatusBar status="closed" />);
 
-        expect(screen.getByText('Зміна: здана')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Зміна: здана');
         expect(screen.getByText(/17:40/)).toBeInTheDocument();
         expect(screen.getByText(/Відкликати звіти/)).toBeInTheDocument();
     });
@@ -38,7 +38,7 @@ describe('ShiftStatusBar', () => {
         // successful submit from a silent one.
         render(<ShiftStatusBar status="closed" submittedAt="2026-08-26T07:16:07+03:00" />);
 
-        expect(screen.getByText(/Зміна: здана о \d{2}:\d{2}/)).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent(/Зміна: здана о \d{2}:\d{2}/);
     });
 
     it('carries the recall itself, away from the sticky bar the thumb just used', async () => {
@@ -63,7 +63,7 @@ describe('ShiftStatusBar', () => {
     it('says an exported shift is already on Drive and what a recall costs', () => {
         render(<ShiftStatusBar status="exported" />);
 
-        expect(screen.getByText('Зміна: вивантажена')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Зміна: вивантажена');
         expect(screen.getByText(/нова корекція/)).toBeInTheDocument();
     });
 
@@ -73,7 +73,7 @@ describe('ShiftStatusBar', () => {
         // way to be wrong about a value the server should never send.
         render(<ShiftStatusBar status="something-new" />);
 
-        expect(screen.getByText('Зміна: чернетка')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Зміна: чернетка');
     });
 
     // «ДФ-1» (owner, 02.10.2026): a shift closed by «Моя явка сьогодні» and
@@ -83,7 +83,7 @@ describe('ShiftStatusBar', () => {
         const onRecall = vi.fn();
         render(<ShiftStatusBar status="closed" submittedAt={null} onRecall={onRecall} />);
 
-        expect(screen.getByText('Зміна: відмічено лише вас')).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent('Зміна: відмічено лише вас');
         expect(screen.getByText(/бригаду в цій зміні не відмічено/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Відкликати/ })).not.toBeInTheDocument();
 
@@ -94,7 +94,7 @@ describe('ShiftStatusBar', () => {
     it('still reads a handed-in shift as handed in, with its time', () => {
         render(<ShiftStatusBar status="closed" submittedAt="2026-10-02T16:10:00+03:00" />);
 
-        expect(screen.getByText(/Зміна: здана о \d{2}:\d{2}/)).toBeInTheDocument();
+        expect(screen.getByRole('status')).toHaveTextContent(/Зміна: здана о \d{2}:\d{2}/);
         expect(screen.queryByText(/відмічено лише вас/)).not.toBeInTheDocument();
     });
 
@@ -102,5 +102,12 @@ describe('ShiftStatusBar', () => {
         render(<ShiftStatusBar status="closed" />);
 
         expect(screen.getByRole('status')).toHaveTextContent('Зміна: здана');
+    });
+
+    it('names the day and the crew under the heading («Р-27» pass 2)', () => {
+        render(<ShiftStatusBar status="draft" day="2026-11-06" people={11} />);
+
+        expect(screen.getByText('пт 06.11 · 11 людей')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Зміна:' })).toBeInTheDocument();
     });
 });

@@ -220,8 +220,8 @@ test('an assembler prints from their own phone, and finishes a run the printer d
         // not drag somebody back onto a table they left.
         await expect(worker).toHaveURL(/\/cabinet$/);
 
-        const tableTab = worker.getByRole('tab', { name: 'Стіл' });
-        await expect(tableTab).toHaveAttribute('aria-selected', 'true');
+        // «Р-27» pass 2: the hand-off opens the table's page over «Сьогодні».
+        await expect(worker.getByRole('dialog', { name: `Стіл · ${table.label}` })).toBeVisible();
         await expect(worker.getByText(`Код ${table.code}`)).toBeVisible();
         // Named before anything is pressed: this is the machine an arm's length
         // away, and the flow has just enrolled its agent.

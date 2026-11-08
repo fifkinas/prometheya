@@ -32,14 +32,18 @@ from core.badges import badge_hash, new_badge_code
 from core.passwords import hash_secret, password_too_short
 from core.security import create_session_token, session_expire_minutes
 from core.sessions import open_session
+from core.timeutils import now_kyiv
 from database.config import DATABASE_URL, AsyncSessionLocal
 from database.models import (
     BatteryConfig,
+    BatteryUnit,
     Printer,
     ProductionSettings,
+    StageEvent,
     Worker,
     WorkerBadge,
     Workplace,
+    WorkplaceBinding,
 )
 from services.kiosk_service import change_kiosk_password
 
@@ -67,6 +71,11 @@ PEOPLE = {
     # «СК-6»: seated by a badge on the station's scanner, never by a phone. A
     # table of their own, so the seat ends nobody else's.
     "badged": ("e2e_917", "e2e_Паяльник Бейджовий", "worker", "solderer", None),
+    # «Р-27» pass 2: a welder halfway through the day -- seated, six welds
+    # minutes apart -- so the phone's hero, «До норми» and the table card, and
+    # the foreman's output and forecast lines, have something to draw. A
+    # person and a table of their own: no other flow reads either.
+    "forecast": ("e2e_918", "e2e_Зварник Прогнозний", "worker", "welder", None),
 }
 
 # Who carries a badge. The code is minted here and handed to Playwright in the
@@ -93,7 +102,17 @@ WORKPLACES = {
     "testing": ("e2e_test", "testing", "e2e_ВТК"),
     "vtk_weld": ("e2e_weld4", "welding", "e2e_Зварка 4"),
     "vtk_solder": ("e2e_solder3", "soldering", "e2e_Паяння 3"),
+    "forecast": ("e2e_weld5", "welding", "e2e_Зварка 5"),
 }
+
+# The «forecast» welder's morning: this many welds, this far apart, the last
+# this long ago. Seven minutes is past `BATCH_GAP_SECONDS`, so each weld is a
+# batch of its own and the median between them is a tempo the clock can use.
+FORECAST_WELDS = 6
+FORECAST_GAP = timedelta(minutes=7)
+FORECAST_LAST_AGO = timedelta(minutes=12)
+# Serials of their own, far above anything the assembly route mints in a run.
+FORECAST_SERIAL_BASE = 9_180_000_000
 
 BATTERY_NAME = "e2e_battery"
 
@@ -153,6 +172,39 @@ async def seed(kiosk_password: str, admin_password: str) -> dict:
         battery = BatteryConfig(name=BATTERY_NAME, norm=10, norm_weld=10)
         db.add(battery)
         await db.flush()
+
+        # The «forecast» welder's morning, written as the welding station would
+        # have written it: a seat, then one welded event per pack, each pack
+        # already past assembly. Times are Kyiv's, before now.
+        welder = people["forecast"]
+        table = places["forecast"]
+        last = now_kyiv() - FORECAST_LAST_AGO
+        first = last - FORECAST_GAP * (FORECAST_WELDS - 1)
+        db.add(
+            WorkplaceBinding(
+                workplace_id=table.id, worker_id=welder.id, bound_at=first - timedelta(minutes=4)
+            )
+        )
+        for index in range(FORECAST_WELDS):
+            unit = BatteryUnit(
+                serial=str(FORECAST_SERIAL_BASE + index),
+                battery_id=battery.id,
+                current_stage="welded",
+                created_by_id=welder.id,
+            )
+            db.add(unit)
+            await db.flush()
+            db.add(
+                StageEvent(
+                    unit_id=unit.id,
+                    stage="welded",
+                    worker_id=welder.id,
+                    specialization_code=welder.specialization,
+                    workplace_id=table.id,
+                    scanned_at=first + FORECAST_GAP * index,
+                    source="station",
+                )
+            )
 
         # The open badge, written the way `issue_badge` writes it, minus the
         # print: the sticker is the one place the code lives.

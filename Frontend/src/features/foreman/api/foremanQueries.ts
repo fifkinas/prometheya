@@ -115,3 +115,18 @@ export const useMyMovesQuery = () => {
         refetchInterval: 60_000,
     });
 };
+
+/**
+ * The roster's day under each name on «Явка» («Р-27» pass 2): today's output,
+ * the forecast, the open table and who made the mark. A minute, like the
+ * station's own norm clock — the forecast moves with every scan, but nobody
+ * reads it to the second. Gated like the shift itself: `submit_reports`.
+ */
+export const useShiftDayQuery = (enabled: boolean) => {
+    return useQuery({
+        queryKey: foremanKeys.shiftDay(),
+        queryFn: () => foremanApi.getShiftDay(),
+        enabled,
+        refetchInterval: 60_000,
+    });
+};

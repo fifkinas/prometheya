@@ -45,6 +45,7 @@ from core.security import (
     view_as_target,
 )
 from core.sessions import open_session, session_still_open
+from core.timeutils import now_kyiv
 from database.config import get_db
 from database.models import (
     BatteryCell,
@@ -58,6 +59,7 @@ from services import (
     changes,
     conflict_watch,
     defect_service,
+    forecast,
     foreman_service,
     trainee_promotions,
     trainee_stage,
@@ -664,6 +666,22 @@ async def get_current_shift(
     current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
 ):
     return await foreman_service.get_or_create_shift(payroll_number(current_user), db)
+
+
+@router.get("/shift/current/day")
+async def get_current_shift_day(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.SUBMIT_REPORTS)),
+):
+    """The roster's day under each name on «Явка»: output, the forecast, the table, the mark.
+
+    A sibling of `/shift/current` rather than two more fields on `/workers`:
+    the roster is cached for five minutes and read by the print picker too,
+    while this is today's data, refetched every minute and on every
+    attendance push. Keyed by worker id, the roster's own ids.
+    """
+    workers = await foreman_service.get_allowed_workers(db, current_user)
+    return await forecast.roster_day(db, [w.id for w in workers], now_kyiv())
 
 
 @router.put("/shift/{shift_id}/attendance/{worker_id}")

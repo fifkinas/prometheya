@@ -14,10 +14,12 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api/client';
 import { foremanKeys } from '@/api/queryKeys';
 import { useForemanDashboard } from './useForemanDashboard';
 
 const updateAttendance = vi.fn();
+const updateAttendanceAsync = vi.fn().mockResolvedValue({ status: 'success' });
 const reopenShift = vi.fn().mockResolvedValue({ status: 'success' });
 let shiftStatus = 'draft';
 let confirmAnswer = true;
@@ -36,10 +38,14 @@ function currentShift() {
 vi.mock('@/features/foreman/api/foremanQueries', () => ({
     useWorkersQuery: () => ({ data: [{ id: 5, full_name: 'Петренко Іван' }] }),
     useCurrentShiftQuery: () => ({ data: currentShift(), isError: false }),
+    useShiftDayQuery: () => ({ data: undefined }),
 }));
 
 vi.mock('@/features/foreman/api/foremanMutations', () => ({
-    useUpdateAttendanceMutation: () => ({ mutate: updateAttendance }),
+    useUpdateAttendanceMutation: () => ({
+        mutate: updateAttendance,
+        mutateAsync: updateAttendanceAsync,
+    }),
     useClearAttendanceMutation: () => ({ mutate: vi.fn() }),
     useMarkEverybodyPresentMutation: () => ({ mutate: vi.fn() }),
     useSyncShiftMutation: () => ({ mutateAsync: vi.fn() }),
@@ -69,6 +75,7 @@ function renderDashboardHook() {
 beforeEach(() => {
     vi.clearAllMocks();
     reopenShift.mockResolvedValue({ status: 'success' });
+    updateAttendanceAsync.mockResolvedValue({ status: 'success' });
     shiftStatus = 'draft';
     confirmAnswer = true;
 });
@@ -123,5 +130,84 @@ describe('marking attendance after the report went in', () => {
 
         await waitFor(() => expect(reopenShift).toHaveBeenCalled());
         expect(updateAttendance).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * «Застосувати до N людей» («Р-27» pass 2): one state for everybody ticked,
+ * and the popup is told the truth about each write (invariant 29).
+ */
+describe('one state for everybody ticked', () => {
+    it('writes each person by the single-mark route and reports nothing refused', async () => {
+        const { result } = renderDashboardHook();
+
+        let outcome: { refused: string | null } | undefined;
+        await act(async () => {
+            outcome = await result.current.actions.applyToMany([5], {
+                kind: 'absent',
+                reason: 'sick',
+            });
+        });
+
+        expect(updateAttendanceAsync).toHaveBeenCalledWith(
+            expect.objectContaining({
+                shiftId: 42,
+                workerId: 5,
+                isPresent: false,
+                hours: 0,
+                absenceReason: 'sick',
+            }),
+        );
+        expect(outcome).toEqual({ refused: null });
+    });
+
+    it('hands back the server\u2019s own words when a write is refused', async () => {
+        updateAttendanceAsync.mockRejectedValue(
+            new ApiError(409, { detail: 'Зміну закрито керівництвом' }),
+        );
+        const { result } = renderDashboardHook();
+
+        let outcome: { refused: string | null } | undefined;
+        await act(async () => {
+            outcome = await result.current.actions.applyToMany([5], {
+                kind: 'present',
+                hours: 8,
+                minutes: 30,
+            });
+        });
+
+        expect(outcome?.refused).toBe('Зміну закрито керівництвом');
+    });
+
+    it('keeps a write that never reached the server, as a single mark does offline', async () => {
+        updateAttendanceAsync.mockRejectedValue(new TypeError('Failed to fetch'));
+        const { result } = renderDashboardHook();
+
+        let outcome: { refused: string | null } | undefined;
+        await act(async () => {
+            outcome = await result.current.actions.applyToMany([5], {
+                kind: 'present',
+                hours: 8,
+                minutes: 30,
+            });
+        });
+
+        // Not a refusal: the optimistic mark stays in the cache and rides out
+        // with the shift close, so the popup may close.
+        expect(updateAttendanceAsync).toHaveBeenCalledTimes(1);
+        expect(outcome).toEqual({ refused: null });
+    });
+
+    it('writes nothing to a handed-in shift and says why', async () => {
+        shiftStatus = 'closed';
+        const { result } = renderDashboardHook();
+
+        let outcome: { refused: string | null } | undefined;
+        await act(async () => {
+            outcome = await result.current.actions.applyToMany([5], { kind: 'clear' });
+        });
+
+        expect(outcome?.refused).toBe('Зміну вже здано — спершу відкличте звіт');
+        expect(updateAttendanceAsync).not.toHaveBeenCalled();
     });
 });

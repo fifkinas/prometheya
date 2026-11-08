@@ -52,6 +52,11 @@ const cameraPossible = () =>
 interface TakeTableTabProps {
     /** The card's own id: a binding naming it is this person's own («И-6h»). */
     workerId: number | null;
+    /**
+     * The table the person is moving off, when «Пересісти» opened these doors
+     * («Р-27» pass 2): the heading names it instead of saying they hold none.
+     */
+    movingFrom?: string | undefined;
 }
 
 /**
@@ -68,7 +73,7 @@ interface TakeTableTabProps {
  * that protects somebody else's credit — name them before offering to take
  * their table — is the sticker page's rule word for word.
  */
-export function TakeTableTab({ workerId }: TakeTableTabProps) {
+export function TakeTableTab({ workerId, movingFrom }: TakeTableTabProps) {
     const tables = useQuery({
         queryKey: authKeys.myTables(),
         queryFn: () => authApi.getMyTables(),
@@ -192,7 +197,7 @@ export function TakeTableTab({ workerId }: TakeTableTabProps) {
             )}
             <Card padding="lg">
                 <h2 className="text-xl font-semibold tracking-tight text-ink">
-                    Ви зараз не за столом
+                    {movingFrom ? `Пересісти зі столу ${movingFrom}` : 'Ви зараз не за столом'}
                 </h2>
                 <p className="mt-1 text-sm text-ink-muted">
                     Відскануйте камерою код з екрана стола або його наклейку, введіть код стола або

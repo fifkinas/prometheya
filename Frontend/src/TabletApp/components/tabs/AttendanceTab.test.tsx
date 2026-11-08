@@ -8,6 +8,8 @@ import { ConfirmProvider, ToastProvider } from '@/components/ui';
 import { authApi } from '@/api/authService';
 import { foremanKeys } from '@/api/queryKeys';
 import type { OtherForemanMark, WorkerInfo } from '@/types';
+import type { ShiftDayRow } from '@/api/foreman.api';
+import type { BatchChoice, BatchOutcome } from './AttendanceBatch';
 import AttendanceTab, { type AttendanceRecord } from './AttendanceTab';
 import { LINGER_MS, useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
 import { useForemanStore } from '@/store/useForemanStore';
@@ -91,6 +93,15 @@ vi.mock('@/api/authService', async (importOriginal) => {
     return { ...actual, authApi: { ...actual.authApi, updateUiSettings: vi.fn() } };
 });
 
+/**
+ * «Р-27» pass 2: the presence switches and the post groups live in the
+ * «Всі фільтри» sheet; the chip row over the list carries the trades.
+ */
+const openFilters = () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Всі фільтри/ }));
+    return screen.getByRole('dialog');
+};
+
 const worker: WorkerInfo = {
     id: 5,
     unique_code: 'W-5',
@@ -148,6 +159,10 @@ function withProviders(children: ReactNode) {
 
 function renderTab(overrides: {
     attendance?: Record<number, AttendanceRecord>;
+    /** The day under each name («Р-27» pass 2). */
+    dayByWorker?: ReadonlyMap<number, ShiftDayRow>;
+    /** «Застосувати до N людей»; absent means no checkboxes. */
+    applyToMany?: (ids: number[], choice: BatchChoice) => Promise<BatchOutcome>;
     othersComments?: { worker_id: number; foreman_name: string; comment: string }[];
     onSaveComment?: (workerId: number, text: string) => void;
     /** What the presence tab holds before the post filter and the search. */
@@ -195,6 +210,8 @@ function renderTab(overrides: {
                         handleMinutesChange={vi.fn()}
                         archiveWorker={vi.fn()}
                         onSaveComment={overrides.onSaveComment ?? vi.fn()}
+                        dayByWorker={overrides.dayByWorker}
+                        applyToMany={overrides.applyToMany}
                     />
                 </ConfirmProvider>
             </ToastProvider>
@@ -290,7 +307,8 @@ describe('AttendanceTab says how much of the roster it is showing', () => {
         useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
         renderTab({ rosterInTab: 1 });
 
-        expect(screen.getByText(/Показано 1 з 1/)).toBeInTheDocument();
+        // «Показано» is said only while something narrows the list.
+        expect(screen.queryByText(/Показано/)).not.toBeInTheDocument();
         await userEvent.click(await screen.findByRole('button', { name: /Всі фільтри/ }));
         expect(screen.queryByRole('button', { name: 'Скинути фільтри' })).not.toBeInTheDocument();
     });
@@ -320,14 +338,17 @@ describe('AttendanceTab and management', () => {
     it('says a manager needs no mark instead of warning about one', () => {
         renderTab({ workers: [director], rosterInTab: 1 });
 
-        expect(screen.getByText('Не потребує відмітки')).toBeInTheDocument();
-        expect(screen.queryByText('Не відмічено')).not.toBeInTheDocument();
+        // The state chip is the presence switch since «Р-27» pass 2.
+        const chip = screen.getByRole('switch', { name: 'Присутність: Петро Керівник' });
+        expect(chip).toHaveTextContent('Не потребує відмітки');
+        expect(chip).not.toHaveTextContent('Без відмітки');
     });
 
     it('still warns about an ordinary worker nobody has decided about', () => {
         renderTab({ workers: [worker], rosterInTab: 1 });
 
-        expect(screen.getByText('Не відмічено')).toBeInTheDocument();
+        const chip = screen.getByRole('switch', { name: 'Присутність: Іван Коментований' });
+        expect(chip).toHaveTextContent('Без відмітки');
         expect(screen.queryByText('Не потребує відмітки')).not.toBeInTheDocument();
     });
 
@@ -422,8 +443,9 @@ describe('AttendanceTab confirms the row that was just marked', () => {
     it('each presence switch carries its own count', () => {
         renderTab({ workers: [worker], rosterInTab: 1, tabCounts: { present: 12, absent: 3 } });
 
-        expect(screen.getByRole('switch', { name: 'Присутні 12' })).toBeChecked();
-        expect(screen.getByRole('switch', { name: 'Відсутні 3' })).toBeChecked();
+        const sheet = openFilters();
+        expect(within(sheet).getByRole('switch', { name: 'Присутні 12' })).toBeChecked();
+        expect(within(sheet).getByRole('switch', { name: 'Відсутні 3' })).toBeChecked();
     });
 });
 
@@ -463,7 +485,7 @@ describe('AttendanceTab post-group chips', () => {
         tradeOfSpec?: ReadonlyMap<string, string>,
     ) => {
         useForemanStore.setState({ activeFilters: {}, searchQuery: '' });
-        return render(
+        const view = render(
             withProviders(
                 <AttendanceTab
                     me={null}
@@ -485,6 +507,9 @@ describe('AttendanceTab post-group chips', () => {
                 />,
             ),
         );
+        // The groups are in the sheet since «Р-27» pass 2.
+        openFilters();
+        return view;
     };
 
     it('draws no chip for a group nobody on the roster belongs to', () => {
@@ -695,8 +720,9 @@ describe('AttendanceTab presence switches', () => {
     it('lists everybody with both switches on, which is where it starts', () => {
         renderThroughDashboard();
 
-        expect(screen.getByRole('switch', { name: 'Присутні 1' })).toBeChecked();
-        expect(screen.getByRole('switch', { name: 'Відсутні 1' })).toBeChecked();
+        const sheet = openFilters();
+        expect(within(sheet).getByRole('switch', { name: 'Присутні 1' })).toBeChecked();
+        expect(within(sheet).getByRole('switch', { name: 'Відсутні 1' })).toBeChecked();
         expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
         expect(screen.getByText('Відсутній Іван')).toBeInTheDocument();
     });
@@ -704,7 +730,7 @@ describe('AttendanceTab presence switches', () => {
     it('turning one list off takes only its people away', () => {
         renderThroughDashboard();
 
-        fireEvent.click(screen.getByRole('switch', { name: 'Відсутні 1' }));
+        fireEvent.click(within(openFilters()).getByRole('switch', { name: 'Відсутні 1' }));
 
         expect(screen.queryByText('Відсутній Іван')).not.toBeInTheDocument();
         expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
@@ -713,8 +739,9 @@ describe('AttendanceTab presence switches', () => {
     it('with both off, lists nobody and says how to get people back', () => {
         renderThroughDashboard();
 
-        fireEvent.click(screen.getByRole('switch', { name: 'Присутні 1' }));
-        fireEvent.click(screen.getByRole('switch', { name: 'Відсутні 1' }));
+        const sheet = openFilters();
+        fireEvent.click(within(sheet).getByRole('switch', { name: 'Присутні 1' }));
+        fireEvent.click(within(sheet).getByRole('switch', { name: 'Відсутні 1' }));
 
         expect(screen.queryByText('Присутній Петро')).not.toBeInTheDocument();
         expect(screen.getByText('Обидва списки вимкнено')).toBeInTheDocument();
@@ -744,7 +771,7 @@ describe('AttendanceTab presence switches', () => {
         // Marked — and still listed, because «Відсутні» is on as well.
         expect(petrosSwitch()).not.toBeChecked();
         expect(screen.getByText('Присутній Петро')).toBeInTheDocument();
-        expect(screen.getByRole('switch', { name: 'Відсутні 2' })).toBeChecked();
+        expect(within(openFilters()).getByRole('switch', { name: 'Відсутні 2' })).toBeChecked();
     });
 
     it('takes a row just marked absent away once the linger ends, with «Відсутні» off', () => {
@@ -854,14 +881,13 @@ describe('AttendanceTab row targets', () => {
         expect(await screen.findByLabelText('Текст коментаря')).toBeInTheDocument();
     });
 
-    it('gives the switch a target bigger than its own track', () => {
+    it('gives the state chip a whole glove-sized target', () => {
         renderTab({ workers: [worker] });
 
-        const track = screen.getByRole('switch', { name: /Присутність: Іван Коментований/ });
-        // The padding grows what a glove can hit; the equal negative margin
-        // means the row itself does not move.
-        expect(track.closest('label')!.className).toContain('p-2');
-        expect(track.closest('label')!.className).toContain('-m-2');
+        // The chip is the switch since «Р-27» pass 2, and it is 44 tall like
+        // every other control in the row.
+        const chip = screen.getByRole('switch', { name: /Присутність: Іван Коментований/ });
+        expect(chip.className).toContain('min-h-11');
     });
 });
 
@@ -889,7 +915,7 @@ describe('AttendanceTab presence switches follow the account', () => {
         renderTab({});
 
         await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(false));
-        expect(screen.getByRole('switch', { name: /Відсутні/ })).not.toBeChecked();
+        expect(within(openFilters()).getByRole('switch', { name: /Відсутні/ })).not.toBeChecked();
     });
 
     it('saves a switch to the account the moment it is tapped', async () => {
@@ -901,7 +927,7 @@ describe('AttendanceTab presence switches follow the account', () => {
         });
         renderTab({});
 
-        await user.click(await screen.findByRole('switch', { name: /Відсутні/ }));
+        await user.click(within(openFilters()).getByRole('switch', { name: /Відсутні/ }));
 
         // Only the switch that moved: the tab draws two and «не чіпати» is what
         // an absent key means to the server.
@@ -916,7 +942,7 @@ describe('AttendanceTab presence switches follow the account', () => {
         vi.mocked(authApi.updateUiSettings).mockRejectedValue(new Error('Сервер не відповідає'));
         renderTab({});
 
-        await user.click(await screen.findByRole('switch', { name: /Відсутні/ }));
+        await user.click(within(openFilters()).getByRole('switch', { name: /Відсутні/ }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Сервер не відповідає');
         await waitFor(() => expect(useForemanStore.getState().showAbsent).toBe(true));
@@ -955,28 +981,29 @@ describe('AttendanceTab moves its filters to the thumb', () => {
         return screen.getByRole('dialog');
     };
 
-    it('keeps the rail for the wall tablet and hides it below it', () => {
+    it('draws one chip row at every width, «Всі фільтри» last', () => {
         renderTab({});
 
-        // The count is part of the name, and it is what tells this switch from
-        // the one every row carries — «Присутність: {ПІБ}» starts the same way.
-        const rail = screen.getByRole('switch', { name: /^Присутні \d+$/ }).closest('div.hidden');
-        expect(rail).not.toBeNull();
-        expect(rail!.className).toContain('md:flex');
+        const row = screen.getByRole('group', { name: 'Фільтр' });
+        expect(row.className).not.toContain('hidden');
+        const chips = within(row).getAllByRole('button');
+        expect(chips.at(-1)).toHaveAccessibleName('Всі фільтри');
+        // One way into the sheet, not a second one beside the search box.
+        expect(screen.getAllByRole('button', { name: /Всі фільтри/ })).toHaveLength(1);
     });
 
-    it('draws the rail\u2019s own controls inside the sheet, and only below `md`', async () => {
+    it('draws the presence switches and the post groups inside the sheet, at every width', async () => {
         renderTab({});
 
         const sheet = await openSheet();
-        // Both sections are there...
         expect(within(sheet).getByRole('switch', { name: /^Присутні \d+$/ })).toBeInTheDocument();
         expect(within(sheet).getByRole('switch', { name: /^Відсутні \d+$/ })).toBeInTheDocument();
         expect(within(sheet).getByRole('button', { name: 'Паяльники' })).toBeInTheDocument();
-        // ...and they stop at `md`, where the rail takes over. Two copies on
-        // one screen would be two «Присутні» switches to a screen reader.
-        expect(within(sheet).getByText('Статус').parentElement!.className).toContain('md:hidden');
-        expect(within(sheet).getByText('Групи посад').parentElement!.className).toContain(
+        // The chip row no longer carries them, so the sheet hides them nowhere.
+        expect(within(sheet).getByText('Статус').parentElement!.className).not.toContain(
+            'md:hidden',
+        );
+        expect(within(sheet).getByText('Групи посад').parentElement!.className).not.toContain(
             'md:hidden',
         );
     });
@@ -1236,6 +1263,165 @@ describe('AttendanceTab shows where a trial stands', () => {
     it('draws nothing for somebody off a trainee post', () => {
         renderTab({ workers: [{ ...worker, trial_days: null, trial_required: null }] });
 
-        expect(screen.queryByText(/^\d+ з \d+$/)).not.toBeInTheDocument();
+        // Scoped to the card: the summary above the list says «0 з 1» too.
+        expect(cardButtonOf('Іван Коментований')).not.toHaveTextContent(/\d+ з \d+/);
+    });
+});
+
+/**
+ * «Р-27» pass 2, S4: the day under each name, the groups by post, and one
+ * state for everybody ticked.
+ */
+describe('AttendanceTab after «Р-27» pass 2', () => {
+    const welder: WorkerInfo = {
+        id: 8,
+        unique_code: 'W-8',
+        full_name: 'Бондаренко Ігор',
+        system_role: 'worker',
+        specialization: 'welder',
+    };
+    const DAY = new Map<number, ShiftDayRow>([
+        [
+            8,
+            {
+                worker_id: 8,
+                today_output: { task: 'welding', count: 38 },
+                forecast: { at_tempo: '15:10', with_evening: '15:40', ratio_days: 10 },
+                table: { label: 'Зварка 1_0', since: '2026-11-06T05:40:00Z' },
+                mark: { at: '2026-11-06T05:52:00Z', self: true },
+            },
+        ],
+    ]);
+
+    it('says today\u2019s output and the forecast under the name, from the day', () => {
+        renderTab({
+            workers: [welder],
+            attendance: { 8: markedRecord },
+            dayByWorker: DAY,
+        });
+
+        const card = cardButtonOf('Бондаренко Ігор');
+        expect(card).toHaveTextContent('Зварка 1_0 · самовідмітка 07:52');
+        expect(card).toHaveTextContent('сьогодні зварено 38 шт');
+        expect(card).toHaveTextContent('за темпом норма о 15:10 · з поправкою на вечір ≈ 15:40');
+    });
+
+    it('draws no output line for somebody with nothing scanned', () => {
+        renderTab({ workers: [worker], dayByWorker: new Map() });
+
+        expect(cardButtonOf('Іван Коментований')).not.toHaveTextContent(/сьогодні/);
+        expect(cardButtonOf('Іван Коментований')).not.toHaveTextContent(/за темпом/);
+    });
+
+    it('heads each run of one post once, with how many it holds', () => {
+        renderTab({ workers: [welder, worker], rosterInTab: 2 });
+
+        expect(screen.getByText('Зварник · 1')).toBeInTheDocument();
+        expect(screen.getByText('Паяльник · 1')).toBeInTheDocument();
+    });
+
+    it('sums the day above the list', () => {
+        renderTab({ workers: [welder, worker], attendance: { 8: markedRecord }, rosterInTab: 2 });
+
+        expect(screen.getByText('1 з 2')).toBeInTheDocument();
+        expect(screen.getByText(/відмічені · 1 без відмітки · 0 відсутні/)).toBeInTheDocument();
+        expect(screen.getByText(/· посада → прізвище/)).toBeInTheDocument();
+        expect(screen.queryByText(/Показано/)).not.toBeInTheDocument();
+    });
+
+    it('counts each trade on its chip and narrows the list to it', () => {
+        renderTab({ workers: [welder, worker], rosterInTab: 2 });
+
+        const row = screen.getByRole('group', { name: 'Фільтр' });
+        // The count is drawn, and left out of the name as on every chip here.
+        const all = within(row).getByRole('button', { name: 'Усі' });
+        expect(all).toHaveAttribute('aria-pressed', 'true');
+        expect(all).toHaveTextContent('Усі2');
+        const welding = within(row).getByRole('button', { name: 'Зварка' });
+        expect(welding).toHaveTextContent('Зварка1');
+        expect(within(row).getByRole('button', { name: 'Пайка' })).toHaveTextContent('Пайка1');
+        // No assembler on this roster, so no «Збірка» chip to tap into nothing.
+        expect(within(row).queryByRole('button', { name: /^Збірка/ })).not.toBeInTheDocument();
+
+        fireEvent.click(welding);
+
+        expect(welding).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText('Бондаренко Ігор')).toBeInTheDocument();
+        expect(screen.queryByText('Іван Коментований')).not.toBeInTheDocument();
+        expect(screen.getByText(/Показано 1 з 2 · лише зварка/)).toBeInTheDocument();
+    });
+
+    it('draws the minutes as a second box, with no arrow', () => {
+        renderTab({ workers: [welder], attendance: { 8: markedRecord }, rosterInTab: 1 });
+
+        const minutes = screen.getByLabelText('Хвилин: Бондаренко Ігор');
+        expect(minutes.tagName).toBe('SELECT');
+        expect(minutes.parentElement?.textContent).not.toContain('▾');
+    });
+
+    it('draws no checkbox where the screen cannot write several at once', () => {
+        renderTab({ workers: [worker] });
+
+        expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    });
+
+    it('applies one state to everybody ticked and lets them go once it is done', async () => {
+        const user = userEvent.setup();
+        const applyToMany = vi.fn().mockResolvedValue({ refused: null });
+        renderTab({ workers: [welder, worker], rosterInTab: 2, applyToMany });
+
+        await user.click(screen.getByRole('checkbox', { name: 'Вибрати: Бондаренко Ігор' }));
+        await user.click(screen.getByRole('checkbox', { name: 'Вибрати: Іван Коментований' }));
+        const bar = screen.getByRole('region', { name: 'Вибрані люди' });
+        expect(bar).toHaveTextContent('2 вибрано · ще не збережено');
+        // On `body`, out of the tab's transformed box: a `fixed` bar inside it
+        // was pinned to the foot of the whole list.
+        expect(bar.parentElement).toBe(document.body);
+        await user.click(within(bar).getByRole('button', { name: 'Змінити явку 2 людей' }));
+
+        const popup = screen.getByRole('dialog', { name: 'Явка для 2 людей' });
+        expect(popup).toHaveTextContent('Явку, яку закріпило керівництво, це не змінить.');
+        await user.click(within(popup).getByRole('radio', { name: 'Лікарняний' }));
+        // Hours are asked only for «Присутні».
+        expect(within(popup).queryByLabelText('Годин кожному')).not.toBeInTheDocument();
+        await user.click(within(popup).getByRole('button', { name: 'Застосувати до 2 людей' }));
+
+        expect(applyToMany).toHaveBeenCalledWith([8, 5], { kind: 'absent', reason: 'sick' });
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(screen.queryByRole('region', { name: 'Вибрані люди' })).not.toBeInTheDocument();
+    });
+
+    it('sends the hours with «Присутні»', async () => {
+        const user = userEvent.setup();
+        const applyToMany = vi.fn().mockResolvedValue({ refused: null });
+        renderTab({ workers: [worker], applyToMany });
+
+        await user.click(screen.getByRole('checkbox', { name: 'Вибрати: Іван Коментований' }));
+        await user.click(screen.getByRole('button', { name: 'Змінити явку 1 людини' }));
+        const popup = screen.getByRole('dialog', { name: 'Явка для 1 людини' });
+        await user.clear(within(popup).getByLabelText('Годин кожному'));
+        await user.type(within(popup).getByLabelText('Годин кожному'), '8');
+        await user.selectOptions(within(popup).getByLabelText('Хвилин кожному'), '30');
+        await user.click(within(popup).getByRole('button', { name: 'Застосувати до 1 людини' }));
+
+        expect(applyToMany).toHaveBeenCalledWith([5], { kind: 'present', hours: 8, minutes: 30 });
+    });
+
+    it('says a refusal in the popup and keeps it open (invariant 29)', async () => {
+        const user = userEvent.setup();
+        const applyToMany = vi
+            .fn()
+            .mockResolvedValue({ refused: 'Зміну вже здано — спершу відкличте звіт' });
+        renderTab({ workers: [worker], applyToMany });
+
+        await user.click(screen.getByRole('checkbox', { name: 'Вибрати: Іван Коментований' }));
+        await user.click(screen.getByRole('button', { name: 'Змінити явку 1 людини' }));
+        const popup = screen.getByRole('dialog', { name: 'Явка для 1 людини' });
+        await user.click(within(popup).getByRole('button', { name: 'Застосувати до 1 людини' }));
+
+        expect(await within(popup).findByRole('alert')).toHaveTextContent(
+            'Зміну вже здано — спершу відкличте звіт',
+        );
+        expect(screen.getByRole('dialog', { name: 'Явка для 1 людини' })).toBeInTheDocument();
     });
 });

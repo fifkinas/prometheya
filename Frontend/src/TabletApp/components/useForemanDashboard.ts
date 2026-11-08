@@ -6,7 +6,13 @@ import { get, set as setIDB } from 'idb-keyval';
 import { todayLocalISO } from '@/lib/date';
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
-import { useWorkersQuery, useCurrentShiftQuery } from '@/features/foreman/api/foremanQueries';
+import {
+    useWorkersQuery,
+    useCurrentShiftQuery,
+    useShiftDayQuery,
+} from '@/features/foreman/api/foremanQueries';
+import type { ShiftDayRow } from '@/api/foreman.api';
+import type { BatchChoice, BatchOutcome } from '@/TabletApp/components/tabs/AttendanceBatch';
 import {
     useClearAttendanceMutation,
     useMarkEverybodyPresentMutation,
@@ -62,6 +68,12 @@ export function useForemanDashboard({
     // STRICT READS FROM THE CACHE
     const { data: workersList = [] } = useWorkersQuery(foremanCode, enabled);
     const { data: shiftData, isError: isShiftError } = useCurrentShiftQuery(foremanCode, enabled);
+    // «Р-27» pass 2: the day under each name — output, forecast, table, mark.
+    const { data: shiftDay } = useShiftDayQuery(enabled);
+    const dayByWorker = useMemo(
+        () => new Map<number, ShiftDayRow>((shiftDay?.workers ?? []).map((r) => [r.worker_id, r])),
+        [shiftDay],
+    );
 
     const updateAttMut = useUpdateAttendanceMutation();
     const clearAttMut = useClearAttendanceMutation();
@@ -463,6 +475,91 @@ export function useForemanDashboard({
         };
     }, []);
 
+    /**
+     * «Застосувати до N людей» («Р-27» pass 2): one state for everybody ticked.
+     *
+     * Each person is written by the same route a single tap uses, drawn
+     * optimistically first. The promise resolves once every write has an
+     * answer: a refusal comes back in the server's words (invariant 29) and
+     * the popup stays open; a network failure stays in the cache and rides
+     * out with the shift close, as a single mark does offline. A mark the
+     * director settled is skipped, and the popup says so before the tap.
+     */
+    const applyToMany = useCallback(
+        async (ids: number[], choice: BatchChoice): Promise<BatchOutcome> => {
+            if (!currentShiftId) return { refused: 'Зміну ще не відкрито — оновіть сторінку' };
+            if (shiftStatus === 'closed' || shiftStatus === 'exported') {
+                return { refused: 'Зміну вже здано — спершу відкличте звіт' };
+            }
+            const open = ids.filter((id) => !attendance[id]?.lockedAt);
+            const writes: Promise<unknown>[] = [];
+            if (choice.kind === 'clear') {
+                const marked = open.filter((id) => attendance[id]);
+                queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (oldData) =>
+                    oldData
+                        ? {
+                              ...oldData,
+                              attendances: (oldData.attendances || []).filter(
+                                  (a) => !marked.includes(a.worker_id),
+                              ),
+                          }
+                        : oldData,
+                );
+                for (const workerId of marked) {
+                    writes.push(clearAttMut.mutateAsync({ shiftId: currentShiftId, workerId }));
+                }
+            } else {
+                for (const workerId of open) {
+                    linger(workerId, attendance[workerId]?.isPresent ?? true);
+                    let newData: AttendanceRecord | undefined;
+                    updateCacheOptimistically(workerId, (current) => {
+                        newData =
+                            choice.kind === 'present'
+                                ? {
+                                      ...current,
+                                      isPresent: true,
+                                      hours: choice.hours,
+                                      minutes: choice.minutes,
+                                      absence_reason: null,
+                                  }
+                                : {
+                                      ...current,
+                                      isPresent: false,
+                                      hours: 0,
+                                      minutes: 0,
+                                      absence_reason: choice.reason,
+                                  };
+                        return newData;
+                    });
+                    if (newData) {
+                        writes.push(
+                            updateAttMut.mutateAsync(
+                                toMarkPayload(currentShiftId, workerId, newData),
+                            ),
+                        );
+                    }
+                }
+            }
+            const answers = await Promise.allSettled(writes);
+            const refusal = answers.find(
+                (a): a is PromiseRejectedResult =>
+                    a.status === 'rejected' && a.reason instanceof ApiError,
+            );
+            return { refused: refusal ? (refusal.reason as ApiError).message : null };
+        },
+        [
+            attendance,
+            clearAttMut,
+            currentShiftId,
+            linger,
+            queryClient,
+            shiftStatus,
+            toMarkPayload,
+            updateAttMut,
+            updateCacheOptimistically,
+        ],
+    );
+
     const toggleAttendance = useCallback(
         (workerId: number) => {
             // Management gets no auto-created row anymore, so a roster entry can
@@ -823,8 +920,15 @@ export function useForemanDashboard({
         });
 
         const res = inTab.filter((w: WorkerInfo) => {
-            if (searchQuery && !w.full_name?.toLowerCase().includes(searchQuery.toLowerCase()))
-                return false;
+            // «імʼя, табельний №, стіл» («Р-27» pass 2): the number and the
+            // table the person sits at find them as the name always did.
+            if (searchQuery) {
+                const q = searchQuery.toLowerCase();
+                const hay = [w.full_name, w.unique_code, dayByWorker.get(w.id)?.table?.label]
+                    .filter(Boolean)
+                    .map((part) => String(part).toLowerCase());
+                if (!hay.some((part) => part.includes(q))) return false;
+            }
             return isPostVisible(activeFilters, w.specialization);
         });
 
@@ -835,7 +939,16 @@ export function useForemanDashboard({
         const visible = res.sort(compareWorkers);
 
         return { visible, inTab: inTab.length };
-    }, [crew, searchQuery, activeFilters, attendance, showPresent, showAbsent, lingering]);
+    }, [
+        crew,
+        searchQuery,
+        activeFilters,
+        attendance,
+        showPresent,
+        showAbsent,
+        lingering,
+        dayByWorker,
+    ]);
 
     /**
      * How many people each tab holds — counted from the attendance itself, so
@@ -897,8 +1010,11 @@ export function useForemanDashboard({
             archiveWorker,
             saveComment,
             notifyConflict,
+            applyToMany,
         },
         computed: {
+            dayByWorker,
+            shiftDate: shiftDay?.date,
             me,
             filteredWorkers: roster.visible,
             rosterInTab: roster.inTab,
