@@ -92,7 +92,6 @@ from services import (
     worker_requests,
 )
 from services.auth_service import (
-    get_today_prints,
     identify_contact,
     issue_login_ticket,
     issue_telegram_ticket,
@@ -101,7 +100,6 @@ from services.auth_service import (
     spend_login_code,
     tell_the_keepers_of_a_password,
 )
-from services.post_roles import print_role_of
 from services.ws_manager import QrSession, manager
 
 # A child of "prometheya": a bare name propagates to the handler-less root
@@ -109,17 +107,18 @@ from services.ws_manager import QrSession, manager
 logger = logging.getLogger("prometheya.auth_router")
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
-# The only way for a worker to get a session is by scanning the QR on the tablet.
-# /login used to hand a token to anyone who knew someone else's phone number:
-# session_id was accepted but never checked anywhere.
+# The only way for a worker to get a session is by scanning the QR code on a
+# table's screen in the hall. /login used to hand a token to anyone who knew
+# someone else's phone number: session_id was accepted but never checked
+# anywhere.
 #
 # Two strings, because the two cases call for two different actions. A phone
 # opened from its home-screen icon or from browser history carries no session
 # id at all: that person never scanned anything, and telling them their code
 # «застарів» sent them looking for a code they never had — round in circles,
 # unable to log in or register (owner report, 19.08.2026).
-QR_MISSING_DETAIL = "Щоб увійти, відскануйте QR-код на планшеті в цеху."
-QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте код на планшеті ще раз."
+QR_MISSING_DETAIL = "Щоб увійти, відскануйте QR-код з екрана будь-якого стола в цеху."
+QR_REQUIRED_DETAIL = "QR-код недійсний або застарів. Відскануйте новий код з екрана стола."
 
 
 async def require_qr_session(session_id: str | None) -> None:
@@ -148,10 +147,11 @@ async def body_session_subject(request: Request) -> str:
     minutes is an ordinary shift change, and the person who trips it is never
     the person who filled it (audit 26.08.2026, finding M-5).
 
-    A session is the right unit here rather than a consolation prize. The
-    tablet mints a fresh `session_id` for every scan, so at shift change fifty
-    workers are fifty counters of one or two — while somebody standing at a
-    tablet guessing phone numbers stays on the single counter they arrived on.
+    A session is the right unit here rather than a consolation prize. A
+    table's screen draws a fresh `session_id` after every scan, so at shift
+    change fifty workers are fifty counters of one or two — while somebody
+    standing at a screen guessing phone numbers stays on the single counter
+    they arrived on.
 
     Reading the body in a dependency is safe and not a trick: Starlette caches
     it on the Request, and the endpoint's own pydantic parsing reads that same
@@ -172,7 +172,7 @@ async def body_session_subject(request: Request) -> str:
 
 # The flags come from core.security (driven by COOKIE_SECURE), so secure can be
 # turned on with a single switch once the plant is on HTTPS. max_age is set
-# per login via session_expire_minutes(): a foreman scanning the tablet QR
+# per login via session_expire_minutes(): a foreman scanning a screen's QR code
 # must not get a shorter session than the same foreman on a password login.
 
 
@@ -270,7 +270,7 @@ async def _finish_login(
     # until the seat lands («СК-23»), so `seat_at_code` spends it below.
     await spend_login_code(worker, db, session_id, spend=not table_code)
 
-    # A promoted person let in by the tablet without a password («Х-4»; since
+    # A promoted person let in by a screen's code without a password («Х-4»; since
     # «Х-4b» only behind a bound chat or a keeper's stamp) gets a worker's
     # twelve hours, not the post's month: the cookie is a pending one until the
     # promotion screen re-mints it behind the new password.
@@ -416,7 +416,7 @@ class IdentifyRequest(BaseModel):
     contact: str = Field(min_length=3, max_length=120)
     # The scanned QR code, when the browser has one. It is not a credential
     # here — /auth/login still checks it properly — it is what tells this route
-    # the person is standing at a tablet in the plant, the one place a promoted
+    # the person is standing at a screen in the hall, the one place a promoted
     # plant account may hear «вас підвищено». See below.
     session_id: str | None = None
 
@@ -426,7 +426,7 @@ class IdentifyRequest(BaseModel):
     dependencies=[
         # `session_id` is optional on this route, so a browser with no scanned
         # code falls back to the address — which is the shape worth limiting
-        # there anyway: probing contacts from off the tablet is the abuse case.
+        # there anyway: probing contacts with no code in hand is the abuse case.
         Depends(RateLimit("auth_identify", limit=20, window=600, key_by=body_session_subject)),
         Depends(RateLimit("auth_identify_ip", limit=400, window=600)),
     ],
@@ -450,19 +450,19 @@ async def identify(data: IdentifyRequest, request: Request, db: AsyncSession = D
     in the cabinet, on a session proved today (`POST /auth/profile/telegram-link`).
 
     A plant account on a password post with no password yet is told
-    «вас підвищено» only here, at the tablet, and only when its tablet door is
-    open («Х-4b», 09.10.2026): a bound chat or a keeper's fifteen minutes. Without
-    either it is a worker at the tablet too, and the worker door refuses it with
-    the sentence that names the phone and the keeper.
+    «вас підвищено» only here, with a screen's code, and only when the door is
+    open for it («Х-4b», 09.10.2026): a bound chat or a keeper's fifteen minutes.
+    Without either it is a worker at the screen too, and the worker door refuses
+    it with the sentence that names the phone and the keeper.
     """
     # A live code — minted only to a kiosk on the plant network («СК-24»). It is
     # what lets a promoted plant account with no password hear «вас підвищено»
-    # («Х-4»): at the tablet, and nowhere else — and since «Х-4b» only with a
+    # («Х-4»): at a screen, and nowhere else — and since «Х-4b» only with a
     # bound chat or a keeper's stamp.
-    at_tablet = bool(data.session_id and await manager.get_valid_session(data.session_id))
-    outcome, worker = await identify_contact(data.contact, db, at_tablet=at_tablet)
+    at_screen = bool(data.session_id and await manager.get_valid_session(data.session_id))
+    outcome, worker = await identify_contact(data.contact, db, at_screen=at_screen)
 
-    if worker is not None and outcome == "promoted_at_tablet":
+    if worker is not None and outcome == "promoted_at_screen":
         # No ticket of either kind: the person goes through the worker door
         # with the scanned code (/auth/login), and the pending cookie that door
         # mints is what asks them for the password.
@@ -563,7 +563,7 @@ async def set_first_password_route(
 class KioskUnlockRequest(BaseModel):
     password: str
     # «СК-28»: the station's table, when the lock card stands at one. The
-    # cookie is then bound to it; the wall tablet sends none.
+    # cookie is then bound to it; a station page with no table yet sends none.
     code: str | None = Field(default=None, max_length=64)
 
 
@@ -985,7 +985,7 @@ async def check_session(
     db: AsyncSession = Depends(get_db),
 ):
     # The phone opened the page from the QR link. Push the expiry out on every
-    # poll, not just the first: walking from the tablet to a quiet corner, being
+    # poll, not just the first: walking from the screen to a quiet corner, being
     # stopped on the way, or simply reading the screen slowly all used to run out
     # a window that started counting down the moment the code was scanned.
     #
@@ -1030,7 +1030,7 @@ async def check_session(
     # And the same for a device that was signed out from the «Пристрої» list.
     # This route does not go through get_current_user, so the per-device check
     # has to be repeated here — it answers name, payroll number, role and the
-    # whole permission list, and with a session_id it unlocks the tablet.
+    # whole permission list, and with a session_id it signs in at a screen.
     if worker and not await session_still_open(db, decoded.session_id, worker.id):
         worker = None
 
@@ -1040,7 +1040,8 @@ async def check_session(
     # person's own name and rights from anywhere for the cookie's 12 h, like
     # every cabinet read. What it can DO with a scanned code is held by the
     # code itself: a table's code is taken by this device at a live screen
-    # before anything is seated, and the wall kiosk's is spent at one.
+    # before anything is seated, and a plain code (drawn before «СК-9b», or
+    # by a test) is spent at one.
     pending = promotion_step(worker) if worker else None
     device_sid = decoded.session_id if worker else None
     geo = geo_signal.from_header(x_geo) or geo_signal.from_query(
@@ -1093,10 +1094,10 @@ async def check_session(
         )
         if seen is not None:
             target, view_claims = seen
-            # Deliberately NOT unlocking a tablet on the way out, even with a
-            # scanned code in hand: `send_auth_success` hands the kiosk a
-            # print token under the name it is given, and a read-only mode
-            # must not be a way to open a wall tablet as somebody else.
+            # Deliberately NOT signing in at a screen on the way out, even with
+            # a scanned code in hand: `send_auth_success` tells the screen a
+            # name and spends the code, and a read-only mode must not be a way
+            # to sign in at a screen as somebody else.
             return {
                 "status": "success",
                 "worker_name": target.full_name,
@@ -1123,22 +1124,19 @@ async def check_session(
             # the table is free; `occupied` keeps the code this device's for
             # «Пересісти сюди» (`POST /production/bind` with `session_id`).
             seat = await table_login.seat_at_code(db, worker, table)
-        # Not while a promotion is pending: the tablet would open a print
-        # screen for somebody whose phone is about to ask for a password.
+        # Not while a promotion is pending: the screen would greet somebody
+        # whose phone is about to ask for a password.
         elif session_id and pending is None and seat is None:
             try:
-                today_prints = await get_today_prints(db, worker.id)
                 unlocked = await manager.send_auth_success(
                     session_id,
                     payroll_number(worker),
                     worker.full_name,
-                    today_prints,
-                    await print_role_of(db, worker.specialization),
                     is_hidden=worker.is_hidden,
                 )
                 if unlocked:
-                    # «СК-24»: the wall kiosk's code, spent at a live screen,
-                    # proves this device at the plant too.
+                    # «СК-24»: a plain code, spent at a live screen, proves
+                    # this device at the plant too.
                     await prove_device(db, device_sid, None, geo)
                     await db.commit()
             except Exception as e:
@@ -1154,7 +1152,7 @@ async def check_session(
             "permissions": [p.value for p in permissions_for(worker)],
             "qr_valid": qr_valid,
             # «СК-23»: what a table's code did with this scan -- None when the
-            # code was the wall kiosk's or there was none.
+            # code was a plain one or there was none.
             "seated": bool(seat and seat["result"] == table_login.BOUND),
             "seat": seat,
         }
@@ -1496,7 +1494,7 @@ async def set_promotion_password(
     The chat goes («СК-32», F4): a binding made under the worker credential is
     never a management second factor, so the person binds again at the bot's door,
     payroll number + the new password, once. But that chat is also what opened
-    the tablet door on the number alone («Х-4b»), so it keeps its say: it hears
+    the QR door on the number alone («Х-4b»), so it keeps its say: it hears
     about the password with a «Це не я» that takes it off and binds the chat back,
     and for a week a different chat binds only with its «Так» (`telegram_binding`).
     If Telegram does not take that message, nothing is saved.

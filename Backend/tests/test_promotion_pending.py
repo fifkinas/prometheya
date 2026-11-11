@@ -32,7 +32,7 @@ from services import foreman_service, telegram_service
 from services.admin_roles import NOTHING_TO_RESET, TABLET_DOOR_WINDOW
 from services.auth_service import (
     PROMOTED_NEEDS_A_KEEPER,
-    PROMOTED_NEEDS_THE_TABLET,
+    PROMOTED_NEEDS_A_SCREEN,
     RESET_NEEDS_A_KEEPER,
     process_login,
 )
@@ -285,7 +285,7 @@ def _unlock_recorder(monkeypatch) -> list[str]:
         return True
 
     monkeypatch.setattr(manager, "send_auth_success", unlock)
-    monkeypatch.setitem(manager.tablet_to_ws, "tablet-1", object())
+    monkeypatch.setitem(manager.screen_to_ws, "tablet-1", object())
     return unlocked
 
 
@@ -299,7 +299,7 @@ def _chat() -> str:
     return str(1_100_000 + uuid.uuid4().int % 800_000)
 
 
-async def _at_tablet(client, phone: str, session_id: str):
+async def _at_screen(client, phone: str, session_id: str):
     return await client.post(
         "/api/v1/auth/identify", json={"contact": phone, "session_id": session_id}
     )
@@ -328,7 +328,7 @@ async def test_the_tablet_lets_a_chat_bound_person_in_and_spends_the_code(
     assert reset.status_code == 200, reset.text
     session_id = await _tablet_code()
 
-    seen = await _at_tablet(client, phone, session_id)
+    seen = await _at_screen(client, phone, session_id)
     assert seen.status_code == 200, seen.text
     assert seen.json()["outcome"] == "promoted"
     assert seen.json()["login_ticket"] is None
@@ -360,7 +360,7 @@ async def test_the_tablet_is_a_workers_door_for_a_promoted_person_with_no_chat(
     await _promote(client, auth_cookie, make_worker, welder)
     session_id = await _tablet_code()
 
-    seen = await _at_tablet(client, phone, session_id)
+    seen = await _at_screen(client, phone, session_id)
     assert seen.status_code == 200, seen.text
     assert seen.json()["outcome"] == "telegram"
     assert seen.json()["login_ticket"] is None
@@ -396,7 +396,9 @@ async def test_a_keeper_opens_the_tablet_for_fifteen_minutes_and_once(
         (
             await db.execute(
                 select(AdminActionLog.description).where(
-                    AdminActionLog.description.like(f"Відчинив планшет для '{welder.full_name}'%")
+                    AdminActionLog.description.like(
+                        f"Відчинив вхід без пароля для '{welder.full_name}'%"
+                    )
                 )
             )
         )
@@ -412,7 +414,7 @@ async def test_a_keeper_opens_the_tablet_for_fifteen_minutes_and_once(
     assert bare.json() == stranger.json()
 
     session_id = await _tablet_code()
-    seen = await _at_tablet(client, phone, session_id)
+    seen = await _at_screen(client, phone, session_id)
     assert seen.json()["outcome"] == "promoted"
     assert seen.json()["login_ticket"] is None
 
@@ -528,7 +530,7 @@ async def test_without_a_session_the_login_names_the_tablet_or_the_keeper(
     )
     with pytest.raises(HTTPException) as refused:
         await process_login(with_chat, db)
-    assert refused.value.detail == PROMOTED_NEEDS_THE_TABLET
+    assert refused.value.detail == PROMOTED_NEEDS_A_SCREEN
 
     reset = _phone()
     await make_worker(

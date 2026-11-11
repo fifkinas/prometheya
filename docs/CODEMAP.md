@@ -112,7 +112,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/stats.py` — one worker's own counters — `get_worker_stats`
 - `Backend/api/routers/view_as.py` — entering and leaving the read-only «очима іншого» mode — `enter_view_as`, `leave_view_as`
 - `Backend/api/routers/warehouse.py` — materials and the battery bill of materials — `get_materials`, `create_material`, `get_specs`; a new material read from a shop's page and its photo stored from a link («Ж-4d») — `fetch_material_info`, `material_photo_from_url`
-- `Backend/api/routers/websocket.py` — `/ws`: the QR pairing socket, the dashboard topics and print dispatch — `websocket_endpoint`
+- `Backend/api/routers/websocket.py` — `/ws`: the table's QR code and the topic subscriptions (since «СК-9b» no code without a table and no socket print) — `websocket_endpoint`
 - `Backend/api/routers/workers.py` — a worker's photograph — `get_worker_photo`
 
 ## Backend — services (`Backend/services/`)
@@ -129,7 +129,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/admin_service.py` — the facade that re-exports the split admin modules
 - `Backend/services/announce_service.py` — scheduling, synthesising and playing the plant's announcements — `announce_due_slots`, `effective_tempo`
 - `Backend/services/audio_pipeline.py` — ElevenLabs synthesis and the two-pass loudness normalisation — `synthesize`, `normalize_loudness`
-- `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `resolve_login_worker`, `spend_login_code`, `set_first_password`
+- `Backend/services/auth_service.py` — identifying a person, issuing the login ticket, the first password — `process_login`, `resolve_login_worker`, `spend_login_code`, `set_first_password`, `screen_opens_for`, `SCREEN_GONE`
 - `Backend/services/backup_job.py` — the nightly encrypted dump and the restore that verifies it; the run's record and lock in Redis and the sealed copy the panel downloads («И-1») — `auto_backup_database`, `claim_backup_lock`, `release_backup_lock`, `read_backup_state`, `seal_manual_copy`, `take_sealed_copy`, `sweep_sealed_copies_job`
 - `scripts/release_version.sh` — «Ю»: the release number `1.MM.NN` for a deploy run, from `VERSION.json` and the run number (`docs/ci.md`)
 - `scripts/check_changes_entry.py` — «Ю»: one warning line when a `main` push touches the product without a `changes.json` entry; never a failure — `is_product`, `missing_entry`
@@ -253,7 +253,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/stats_service.py` — a worker's own summary for a day
 - `Backend/services/stealth_expiry.py` — the nightly pass that expires a hide-until date
 - `Backend/services/stock_prediction.py` — the 08:45 stock forecast (a transfer leg is not consumption; a return nets against the issues); the list of what runs short, shared with the digest («АВ-3») — `weekly_consumption`, `stock_alerts`, `alert_line`, `StockAlert`, `analyze_stock_and_predict`
-- `Backend/services/table_login.py` — «СК-23»: the table's one code shared by `/auth/check`, `/auth/login` and `/production/bind` — taken by one device at a live screen, the position noted, «present today», then the seat; only a seat that landed spends the code — `take_table_code`, `note_place`, `seat_at_code`, `CODE_USED`, `SCREEN_GONE`, `WRONG_TABLE`
+- `Backend/services/table_login.py` — «СК-23»: the table's one code shared by `/auth/check`, `/auth/login` and `/production/bind` — taken by one device at a live screen, the position noted, «present today», then the seat; only a seat that landed spends the code — `take_table_code`, `note_place`, `seat_at_code`, `CODE_USED`, `WRONG_TABLE`
 - `Backend/services/telegram_binding.py` — «СК-32»: who may move a Telegram binding, in Redis: the old chat's «Так», the week a cleared chat keeps its say, «Це не я» — `open_rebind_request`, `spend_rebind_request`, `previous_chat`, `open_undo`, `undo_keyboard`
 - `Backend/services/telegram_service.py` — every message the plant sends over Telegram — `send_message`, `management_chat_ids`
 - `Backend/services/trainee_promotions.py` — finished trial periods, and how a promotion is resolved — `resolve_promotion` (promote, fail, extend), `may_end_a_trial`, `may_extend_on_tablet`, `end_stage_now`
@@ -275,7 +275,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/services/post_requests.py` — «Запросити видалення»: a post retired by request below rank 5, and the answer — `open_request`, `decide_request`, `list_requests`
 - `Backend/services/worker_requests.py` — the worker's own requests: pay me, raise me, this day is wrong
 - `Backend/services/workplace_qr.py` — the sheet and the single card of table QR codes — `render_qr_sheet`, `render_qr_card`
-- `Backend/services/ws_manager.py` — the socket manager: QR sessions (since «СК-23» also the table's 60-second code, taken by one device, «qr_claimed» to its screen; since «СК-31» every code dies at issue + TTL + the claim window), print grants, topic pushes — `ConnectionManager`, `QrSessionStore.take`, `TABLE_QR_TTL`
+- `Backend/services/ws_manager.py` — the socket manager: QR sessions (since «СК-23» also the table's 60-second code, taken by one device, «qr_claimed» to its screen; since «СК-31» every code dies at issue + TTL + the claim window), the five-key «auth_success» frame to the screen that drew the code, topic pushes; the print grants went with «СК-9b» — `ConnectionManager`, `QrSessionStore.take`, `TABLE_QR_TTL`
 
 ## Backend — core (`Backend/core/`)
 

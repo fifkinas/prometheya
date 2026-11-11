@@ -4,39 +4,39 @@ A signed cookie is the **only** way to identify a user. The `admin-code` header 
 
 ## QR pairing over WebSocket — the central mechanism
 
-The tablet has no keyboard login. `useTabletCore.ts` opens `/ws`, sends `{action:'get_qr'}`, receives a `session_id`, and renders it as a QR code. The worker scans it with a phone, which opens `/`.
+There is no keyboard login on the floor. Since «СК-9b» (11.11.2026) the only screen that draws a login code is a station: the station page `/station/<code>` holds a `/ws` under its kiosk cookie, sends `{action:'get_table_qr'}`, and renders the answer as a QR code bound to its table («The table's one code» below). The worker scans it with a phone, which opens `/`.
 
 From there, one of two things happens, and the first is the common one:
 
-- **The phone already holds a live cookie** — `GET /auth/check?session_id=…` recognises it and unlocks the tablet on the spot. That is the autologin the plant runs on: «Сканують QR-код — і автовхід», owner's decision, 19.08.2026.
+- **The phone already holds a live cookie** — `GET /auth/check?session_id=…` recognises it, signs the person in and seats them at that table on the spot. That is the autologin the plant runs on: «Сканують QR-код — і автовхід», owner's decision, 19.08.2026.
 - **It does not** — the phone shows one field, the person types their phone number or email, `POST /api/v1/auth/identify` says which door that opens, and for a worker with a code in hand `POST /api/v1/auth/login` does the same thing.
 
-Either way the backend looks up **the tablet** in `ConnectionManager.tablet_to_ws` (`services/ws_manager.py`) and pushes `auth_success` with the worker's name and `today_prints`, advancing the tablet's UI. The tablet uses `today_prints[role]` to pre-fill the label counter's starting number.
+Either way the backend looks up **the screen** that drew the code in `ConnectionManager.screen_to_ws` (`services/ws_manager.py`) and pushes `auth_success` to it. The frame carries exactly five keys — `{type: "auth_success", worker_id, worker_full_name, seated, workplace_code}` — and nothing about labels: `today_prints` and `print_role` went with the wall kiosk that pre-filled its label counter from them. The socket has no `get_qr` and no `print` any more; both fall where any unknown action falls, without an answer (`tests/test_websocket_endpoint.py`: `test_no_socket_action_draws_a_code_without_a_table`, `test_the_socket_prints_nothing`). Every label is printed over HTTP (`docs/printing.md`).
 
 **There is no `/auth/register`.** A phone cannot create an account; see «No self-registration from a phone» below.
 
 ### The table's one code — signed in AND seated («СК-23», P-10, decided on Fable 30.10.2026)
 
-A station draws **one** rotating code, bound to its table: `{action:'get_table_qr'}` on its `/ws` (the LAN gate and the kiosk-cookie gate of `get_qr`, unchanged) answers `{type:'new_table_qr', session_id, workplace_code, ttl: 60, refresh_ms: 30000}`. The table is the server's word, never the page's: the kiosk cookie's `tbl` («СК-28»), else the one `station:<code>` topic the socket subscribed to through the STATION gate; a `workplace_code` in the frame is only compared against it (`table_qr_error` «Ця станція прив'язана до іншого стола — оновіть сторінку», or «Станція не знає свого стола…» when neither names a table). The URL is the kiosk's: `/?session=<sid>`.
+A station draws **one** rotating code, bound to its table: `{action:'get_table_qr'}` on its `/ws` (behind the LAN gate and the kiosk-cookie gate) answers `{type:'new_table_qr', session_id, workplace_code, ttl: 60, refresh_ms: 30000}`. The table is the server's word, never the page's: the kiosk cookie's `tbl` («СК-28»), else the one `station:<code>` topic the socket subscribed to through the STATION gate; a `workplace_code` in the frame is only compared against it (`table_qr_error` «Ця станція прив'язана до іншого стола — оновіть сторінку», or «Станція не знає свого стола…» when neither names a table). The URL is the kiosk's: `/?session=<sid>`.
 
-- **Its life.** `TABLE_QR_TTL` 60 s unscanned, redrawn every `TABLE_QR_REFRESH_MS` 30 s (invariant 25: the redraw stays below the TTL); the 60 s is checked against `issued_at` as well as the Redis TTL. Once a phone has it open, the claim window `QR_CLAIM_TTL` (600 s) takes over as for any code, up to the code's absolute life of 11 min («A code has an absolute life» below), and a claimed table code moves from its tablet's index to the claimed one, so the 30-second redraw cannot evict it (cap 5 of its own).
+- **Its life.** `TABLE_QR_TTL` 60 s unscanned, redrawn every `TABLE_QR_REFRESH_MS` 30 s (invariant 25: the redraw stays below the TTL); the 60 s is checked against `issued_at` as well as the Redis TTL. Once a phone has it open, the claim window `QR_CLAIM_TTL` (600 s) takes over as for any code, up to the code's absolute life of 11 min («A code has an absolute life» below), and a claimed table code moves from its screen's index to the claimed one, so the 30-second redraw cannot evict it (cap 5 of its own).
 - **The first claim redraws the screen.** The first `/auth/check` that claims it sends `{type:'qr_claimed', session_id}` to the station, which draws the next code at once — the person behind in the queue is never shown a code a phone already has open.
 - **One device owns it.** `QrSessionStore.take(sid, owner)` — `SET NX` on `qr:o:{sid}`: the device (`worker_sessions.jti`) that takes it first owns it; any other device hears 409 «Код уже використано — відскануйте новий код з екрана». A screen not on its socket now, or a dead code, is 409 «Екран стола не відповідає або код застарів — відскануйте новий код з екрана».
 - **With a live cookie** `GET /auth/check?session_id=` takes the code, proves the device (below) and seats the person through `bind_worker` in the same call when the table is free; the answer carries `seated` and `seat`. An occupied table answers `seat.result: "occupied"` with the occupant, and the code stays this device's: «Пересісти сюди» re-sends `POST /production/bind {workplace_code, session_id, displace: true, expected_occupant_id}` within the claim window. A code drawn at another table is 409 «Код з екрана належить іншому столу — відскануйте код цього стола».
 - **Without one** `POST /auth/login {session_id, contact_info}` sets the cookie AND seats in one transaction (`bind_worker` commits both); a seat it cannot make (occupied, «present today», a table's own rule) leaves the login whole and says why in `seat`.
-- **Only a seat that landed spends the code** — `send_auth_success(…, seated_at=<table>)`, whose frame says `seated: true, workplace_code`; the station shows «Вхід виконано — {ім'я} за столом». The wall kiosk's `get_qr` is unchanged.
+- **Only a seat that landed spends the code** — `send_auth_success(…, seated_at=<table>)`, whose frame says `seated: true, workplace_code`; the station shows «Вхід виконано — {ім'я} за столом». A plain code — bound to no table, drawn only by the wall kiosk's `get_qr` until «СК-9b» — is still spent while one lives (15 min at most), and its frame says `seated: false, workplace_code: null`.
 - **The second key, «present today»** (`services/presence.present_today`, D3) stands in front of every seat by phone: a door event in the last 16 h that is not an exit, or the station day's hand mark (`is_present`), or a feed that is down (Hik keys unset — the plant today — or no door event from anybody in two hours) → open, with `presence: "door" | "mark" | "feed_down"` on the answer. Otherwise `seat.result: "refused"`, «Вас сьогодні не відмічено на заводі — пройдіть через прохідну або попросіть бригадира відмітити явку». It is what stops a photo of the screen sent home within its minute; the station learns nothing of a refused phone. `docs/stations.md` has the station's side; `services/table_login.py` is the shared path.
 
-Label printing itself also goes over the same socket (`{action:'print'}`), not over HTTP.
+Label printing does not ride the socket. It did until «СК-9b» — `{action:'print'}`, under a print grant the unlock issued — and every label is HTTP now.
 
 ### The station page is a kiosk too («СК-9a», 24.10.2026)
 
-Every phone login spends a live QR session (`require_qr_session`), and until «СК-9a» the wall kiosk `/tablet` was the only screen that asked for one — retiring it would have ended phone logins. The station page `/station/<code>` now draws the same code: a «Вхід з телефону» card on every station screen (`features/stations/StationLoginQrCard.tsx`), the kiosk's exact string `${location.protocol}//${location.host}/?session=<sid>`, so the phone side (`UnifiedLogin`, `/auth/check`, `/auth/login`) did not change at all.
+Every phone login spends a live QR session (`require_qr_session`), and until «СК-9a» the wall kiosk `/tablet` was the only screen that asked for one — retiring it would have ended phone logins. «СК-9a» gave the station page `/station/<code>` a code over the same socket, «СК-23» (30.10.2026) made it the table's one code, and «СК-9b» (11.11.2026) retired the wall kiosk with its two socket actions. The phone side (`UnifiedLogin`, `/auth/check`, `/auth/login`) did not change at any step.
 
-- **No new endpoint, no new Redis shape.** The station already holds a `/ws` under its kiosk cookie (opened in `StationApp`'s unlocked screen, subscribed to `station:<code>`), and the server issues a code on any socket with a valid kiosk cookie on the factory LAN. `useStationLoginQr` rides that socket as a passenger of `useStationChannel` (the channel's optional fourth argument: `onOpen(send)`, `onMessage`, `onClose` — the channel keeps its own four frame types and hands the rest on). It sends `get_qr` on every open (a reconnect included), every `QR_REFRESH_MS` (90 s, one constant shared with the kiosk; invariant 25 against `QR_SESSION_TTL` 300 s), and at once after `auth_success`, because that code was spent.
-- **The limits are the kiosk's.** One station = one kiosk `tid` = at most `MAX_SESSIONS_PER_TABLET` (5) live codes; the LAN gate and the kiosk-cookie gate on `get_qr` stay. A refused kiosk answers `kiosk_locked`; the card hides and the page refetches its station, whose 401 puts the lock card on screen.
-- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then says only «Вхід виконано — тепер відскануйте код стола». The rule holds for the kiosk too: one rule is simpler than a rule that asks which screen it is.
-- **The log names the screen.** `send_auth_success` writes `[WS] QR login: worker <payroll> on station:<code>` — or `on tablet` — read from the socket's own topics (`ConnectionManager.screen_kind`). It is the proof «СК-9b» waits for: one real station login in the plant's log before `/tablet` may go. A log line, not a journal row: container logs do not survive a redeploy, so it is read before the next main push.
+- **No new endpoint, no new Redis shape.** The station holds a `/ws` under its kiosk cookie (opened in `StationApp`'s unlocked screen, subscribed to `station:<code>`) and asks for its table's code on that socket, on every open, every `refresh_ms`, and at once after `qr_claimed` or `auth_success`. The station's side is `docs/stations.md`.
+- **The limits are a screen's.** One station = one kiosk `tid` = at most `MAX_SESSIONS_PER_TABLET` (5) live codes; the LAN gate and the kiosk-cookie gate stand in front of `get_table_qr`. A refused kiosk answers `kiosk_locked`; the card hides and the page refetches its station, whose 401 puts the lock card on screen.
+- **A hidden worker's name is never sent.** `send_auth_success(…, is_hidden=…)` answers `worker_full_name: ""` for an `is_hidden` worker — a station is a hall screen anybody walking past reads; the card then names nobody. One rule for every screen, simpler than a rule that asks which screen it is.
+- **The log names the screen.** `send_auth_success` writes `[WS] QR login: worker <payroll> on station:<code>` — or `on screen` for a socket with no station topic — read from the socket's own topics (`ConnectionManager.screen_kind`). It was once to be the proof «СК-9b» waited for; plan P-102 replaced that with the browser spec `Frontend/e2e/table-login.spec.ts` («СК-44») and the first real login read from `worker_sessions.proved_station_code` / `proved_at`, which survive a redeploy where a container log does not.
 
 ## One door: `/auth/identify`
 
@@ -80,17 +80,17 @@ The answer becomes `t.me/{BOT}?start=lnk_{t}` (Redis `tg:link:{t}`, 10 min, **si
 
 **The management session slides.** `session_renewal()` re-mints the cookie on any authenticated request that finds it past halfway, so a week is only the limit for a session nobody uses; the number that actually changed on 22.08.2026 is how long a login *forgotten* on a tablet keeps working. It runs at the end of `get_current_user`, after every check — a revoked or off-LAN cookie is refused, never re-issued on the way out — and it is deliberately not applied to plain workers: their tablet is shared, so their twelve hours are fixed and then they scan again. A cookie carrying MORE life than the current setting (one minted in the 30-day era) is trimmed rather than honoured, which is what carried the fleet over the change. `tests/test_session_renewal.py`. `token_version` still revokes management cookies instantly on a role change. Workers have no password.
 
-`POST /login` **requires a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in Redis (`QrSessionStore`, `services/ws_manager.py`), keyed by the **tablet**, never by the socket:
+`POST /login` **requires a live QR session** — `require_qr_session()` rejects with 401 otherwise. QR sessions live in Redis (`QrSessionStore`, `services/ws_manager.py`), keyed by the **screen** that drew them, never by the socket:
 
-- created by `{action:'get_qr'}` with `secrets.token_urlsafe(12)`, TTL `QR_SESSION_TTL` (300 s) — or by `{action:'get_table_qr'}`, bound to the table, TTL `TABLE_QR_TTL` (60 s; «The table's one code» above); every one stamped with `issued_at`;
-- **claimed** on *every* `GET /auth/check?session_id=…`, which pushes the deadline out to `QR_CLAIM_TTL` (600 s) — a sliding window, so being interrupted on the shop floor does not cost a walk back to the tablet — but never past the code's absolute life («A code has an absolute life» below);
+- created by `{action:'get_table_qr'}` with `secrets.token_urlsafe(12)`, bound to the table, TTL `TABLE_QR_TTL` (60 s; «The table's one code» above) — the plain code of the wall kiosk's `get_qr`, TTL `QR_SESSION_TTL` (300 s), is drawn by no socket since «СК-9b»; every one stamped with `issued_at`;
+- **claimed** on *every* `GET /auth/check?session_id=…`, which pushes the deadline out to `QR_CLAIM_TTL` (600 s) — a sliding window, so being interrupted on the shop floor does not cost a walk back to the screen — but never past the code's absolute life («A code has an absolute life» below);
 - a table code is also **taken** by exactly one device (`take`, `SET NX` on `qr:o:{sid}`);
 - **consumed** by `send_auth_success` — one login per QR, no replay; a table code only once its seat landed;
-- capped at `MAX_SESSIONS_PER_TABLET` (5) per tablet, and **not** destroyed when the socket drops.
+- capped at `MAX_SESSIONS_PER_TABLET` (5) per screen, and **not** destroyed when the socket drops.
 
 **The code is the presence proof («СК-24»).** A code is minted only to a kiosk on the LAN with a kiosk cookie, and it is spent (or, for a table code, taken) at a screen that is on its socket now — so it is the proof that the phone saw a screen in the hall. It is written on the device: `worker_sessions.proved_at` + `proved_station_code` (migration `f6a2c9e4b718`), stamped by `/auth/login` (`open_session(proved=True)`), by `/auth/check` with a code (`prove_device`), by the bind with a code, and at birth for a PIN or badge session at a kiosk (`station_pin.open_station_session`). The routes that ACT on the floor ask for it (`require_floor_proof`, «The factory-LAN policy» below).
 
-The tablet therefore **must** keep reissuing its QR; `useTabletCore.ts` does this every `QR_REFRESH_MS` (90 s) while on the QR screen. If you lengthen the refresh interval past the TTL, workers will scan dead codes (invariant 25).
+A station therefore **must** keep redrawing its code: it asks every `TABLE_QR_REFRESH_MS` (30 s, handed to it as `refresh_ms`) against `TABLE_QR_TTL` 60 s. If you lengthen the refresh interval past the TTL, workers will scan dead codes (invariant 25, `tests/test_qr_code_life.py::test_invariant_25_the_redraw_stays_under_the_ttl`).
 
 ### A worker signs in from a known phone («СК-30», P-58, M2-21 F1)
 
@@ -168,22 +168,22 @@ This is the shape the plant reported as «QR-код недійсний» on 19.0
 - `QR_SESSION_TTL` was 120 s against a 90 s redraw: a code could be 30 s from death the moment somebody scanned it.
 - `claim_session` extended the window only while `not session.claimed`, so the 600 s started at the scan and never moved.
 
-The fix has two halves that must stay separate. **State** is in Redis under `qr:s:{session_id}` (`{"t": tablet_id, "c": claimed, "at": issued_at}`) with a per-tablet index at `qr:t:{tablet_id}`, so it survives a socket, a restart and a deploy. **The live socket** is in process memory as `tablet_to_ws` / `ws_to_tablet`, resolved at the moment of delivery — so a tablet that dropped and came back three seconds later still receives the unlock for a code it drew ten minutes ago. `disconnect()` now removes only the socket entry, and only if that socket is still the current one (a reconnect that overtakes the old handler's `finally` must not erase its own fresh registration).
+The fix has two halves that must stay separate. **State** is in Redis under `qr:s:{session_id}` (`{"t": screen_id, "c": claimed, "at": issued_at}` — the key is still `t`) with a per-screen index at `qr:t:{screen_id}`, so it survives a socket, a restart and a deploy. **The live socket** is in process memory as `screen_to_ws` / `ws_to_screen`, resolved at the moment of delivery — so a screen that dropped and came back three seconds later still receives the unlock for a code it drew ten minutes ago. `disconnect()` now removes only the socket entry, and only if that socket is still the current one (a reconnect that overtakes the old handler's `finally` must not erase its own fresh registration).
 
-**The tablet id comes from the kiosk cookie and is minted by the server** (`tid` in `create_kiosk_token`, read back by `kiosk_device_id`). It is never accepted from the client, because it is the *delivery address* for `auth_success`: an id a device could name for itself would let any phone on the LAN claim a wall tablet's name and take delivery of the unlock meant for it. Cookies minted before `tid` existed fall back to a hash of the cookie itself, so shipping this did not send anyone round the plant re-entering passwords. Since «СК-27» (31.10.2026) the cookie's `tid` is the device's identity for the bench time too: a station's queued scan is stored at its bench time only when the kiosk cookie it arrives with is the one that declared it and that the table saw before the silence (`docs/stations.md` «Declared from the same device the server knows»), and a stack with no kiosk password trusts no bench time at all. Since «СК-28» the cookie also carries `tbl`, the table it is bound to, read back by `core.security.kiosk_table` (signature, expiry and `typ` checked; None for an unbound or legacy cookie): the station's lock card sends its code with the password and the cookie is minted bound to that table (an unknown table is a 404 and no cookie), the wall tablet sends none and stays unbound, and the seated beat that delivers a move from «Пристрої» (or «Закріпити за столом») re-mints the cookie for the move's table with `create_kiosk_token(tid=kiosk_device_id(old), table=move_to)` — the identity string is kept, a legacy cookie's `legacy-<hash>` becoming its `tid` claim, so the QR sessions keyed by it survive. A bench time is believed only from a cookie bound to the scan's table (`docs/stations.md` «Declared from a device whose cookie the password-holder bound to this table»). Since «СК-29» every PC page beat also writes `kiosk_device_id` onto the page's line in Redis (`pc:<device_id>`, `kid`), and a move or «Закріпити» from «Пристрої» is addressed to that identity and taken only by a beat under it (`docs/stations.md` «The addressee»). The one case a cookie is re-minted with the identity it already had is a move from «Пристрої», bound to the new table: a PC page's beat since «СК-28», a table tablet's beat since «СК-38» (`docs/stations.md`).
+**The screen id comes from the kiosk cookie and is minted by the server** (`tid` in `create_kiosk_token`, read back by `kiosk_device_id`). It is never accepted from the client, because it is the *delivery address* for `auth_success`: an id a device could name for itself would let any phone on the LAN claim a station's name and take delivery of the unlock meant for it. Cookies minted before `tid` existed fall back to a hash of the cookie itself, so shipping this did not send anyone round the plant re-entering passwords. Since «СК-27» (31.10.2026) the cookie's `tid` is the device's identity for the bench time too: a station's queued scan is stored at its bench time only when the kiosk cookie it arrives with is the one that declared it and that the table saw before the silence (`docs/stations.md` «Declared from the same device the server knows»), and a stack with no kiosk password trusts no bench time at all. Since «СК-28» the cookie also carries `tbl`, the table it is bound to, read back by `core.security.kiosk_table` (signature, expiry and `typ` checked; None for an unbound or legacy cookie): the station's lock card sends its code with the password and the cookie is minted bound to that table (an unknown table is a 404 and no cookie), a page that sends none (a station with no table yet; the wall tablet, until «СК-9b» retired it) stays unbound, and the seated beat that delivers a move from «Пристрої» (or «Закріпити за столом») re-mints the cookie for the move's table with `create_kiosk_token(tid=kiosk_device_id(old), table=move_to)` — the identity string is kept, a legacy cookie's `legacy-<hash>` becoming its `tid` claim, so the QR sessions keyed by it survive. A bench time is believed only from a cookie bound to the scan's table (`docs/stations.md` «Declared from a device whose cookie the password-holder bound to this table»). Since «СК-29» every PC page beat also writes `kiosk_device_id` onto the page's line in Redis (`pc:<device_id>`, `kid`), and a move or «Закріпити» from «Пристрої» is addressed to that identity and taken only by a beat under it (`docs/stations.md` «The addressee»). The one case a cookie is re-minted with the identity it already had is a move from «Пристрої», bound to the new table: a PC page's beat since «СК-28», a table tablet's beat since «СК-38» (`docs/stations.md`).
 
-**Redis going down degrades, it does not stop the plant.** Every store method falls back to an in-process dictionary — the old behaviour exactly, a restart forgets everything — and logs CRITICAL once when it first does. `test_the_plant_keeps_working_when_redis_is_down` pins that leg, including the per-tablet cap: an open `/ws` during an outage must not be unbounded memory growth in the one process still standing.
+**Redis going down degrades, it does not stop the plant.** Every store method falls back to an in-process dictionary — the old behaviour exactly, a restart forgets everything — and logs CRITICAL once when it first does. `test_the_plant_keeps_working_when_redis_is_down` pins that leg, including the per-screen cap: an open `/ws` during an outage must not be unbounded memory growth in the one process still standing.
 
 ### A code has an absolute life («СК-31», M2-21 F3, plan P-58, 02.11.2026)
 
-`GET /auth/check` needs no cookie and, since «СК-24», no plant LAN, and every call reset the code's expiry. So one code opened within its minute could be polled from home for days and then spent on a colleague's phone number at `/auth/login`, or counted as `at_tablet` at `/auth/identify`. Nothing capped its total life: `issued_at` was read only while the code was unclaimed, and the wall kiosk's code carried 0.0.
+`GET /auth/check` needs no cookie and, since «СК-24», no plant LAN, and every call reset the code's expiry. So one code opened within its minute could be polled from home for days and then spent on a colleague's phone number at `/auth/login`, or counted as `at_tablet` (now `at_screen`) at `/auth/identify`. Nothing capped its total life: `issued_at` was read only while the code was unclaimed, and the wall kiosk's code carried 0.0.
 
-- **Every code dies at `issued_at` + its TTL + `QR_CLAIM_TTL`, whatever was polled:** a table code at 60 + 600 s = 11 min, a kiosk code at 300 + 600 s = 15 min. `get`, `claim`, `take` and `consume` all refuse past it (`QrSessionStore._stale`), so `/auth/check` answers `qr_valid: false`, `/auth/login` 401 «QR-код недійсний або застарів…», and `at_tablet` is false. The in-process fallback holds the same cap.
+- **Every code dies at `issued_at` + its TTL + `QR_CLAIM_TTL`, whatever was polled:** a table code at 60 + 600 s = 11 min, a plain code at 300 + 600 s = 15 min. `get`, `claim`, `take` and `consume` all refuse past it (`QrSessionStore._stale`), so `/auth/check` answers `qr_valid: false`, `/auth/login` 401 «QR-код недійсний або застарів…», and `at_screen` is false. The in-process fallback holds the same cap.
 - **The sliding window stays, inside the cap.** A first claim always comes within the TTL, so the person who scanned still has the whole 600 s to act: the 19.08 reason holds. Only the poll that would go past the cap is cut: the Redis expiry is `min(600, what is left)` (`_seconds_left`), so the key dies at the cap and not only the checks in front of it.
 - **The owner key `qr:o:{sid}` expires with the code**, on the first take and on the owner's later touches; on the fallback leg the owner is forgotten with the code.
-- **A superseded claimed table code is deleted.** A claimed table code leaves `qr:t:` so the redraw cannot evict it, which also took it out of the cap on how many codes one screen may hold alive. It now enters `qr:c:{tablet_id}`, scored by `issued_at`: when `MAX_SESSIONS_PER_TABLET` newer codes have been claimed on that screen, the oldest is deleted with its owner key. A redraw alone supersedes nothing: only other phones' claims count, so the person typing a phone number keeps their code. An entry past its life is pruned first, so the dead claims of the day cannot evict somebody busy now.
+- **A superseded claimed table code is deleted.** A claimed table code leaves `qr:t:` so the redraw cannot evict it, which also took it out of the cap on how many codes one screen may hold alive. It now enters `qr:c:{screen_id}`, scored by `issued_at`: when `MAX_SESSIONS_PER_TABLET` newer codes have been claimed on that screen, the oldest is deleted with its owner key. A redraw alone supersedes nothing: only other phones' claims count, so the person typing a phone number keeps their code. An entry past its life is pruned first, so the dead claims of the day cannot evict somebody busy now.
 - **A code with no `issued_at` is refused.** It is a kiosk code drawn before this deploy. Refused rather than capped from now: the deploy's socket drop makes every wall tablet draw a new one on reconnect (`useKioskSocket`), so the only person who notices is somebody mid-login at that moment, who scans again.
-- **What it does not change.** The 240-per-code limit on `/auth/check` stays. A wall kiosk's claimed code stays in `qr:t:`, so a tablet that keeps redrawing evicts it after five newer codes (≈ 7,5 min), as it always did; 15 min is its ceiling, not a promise. Invariant 25 is untouched: the cap only ever adds to the TTL.
+- **What it does not change.** The 240-per-code limit on `/auth/check` stays. A claimed plain code stays in `qr:t:`, so a screen that keeps redrawing evicts it after five newer codes, as it always did; 15 min is its ceiling, not a promise, and no socket draws a plain code since «СК-9b». Invariant 25 is untouched: the cap only ever adds to the TTL.
 
 `tests/test_qr_code_life.py`.
 
@@ -277,7 +277,7 @@ This replaced a URL button, and the reason is worth keeping: Telegram **validate
 
 **Four kinds of payroll number, one dialog (04.09.2026 audit, M2-19-2).** `process_id_step` used to answer an unknown number, a plain worker's, and a management account still awaiting its first password with one shared sentence, and send a real manager to the `pin` stage instead. The sentence was shared; the *shape* of the exchange was not — and payroll numbers run 001, 002, 003, so walking them answered «which of these are management» one message at a time. All four kinds now get the same prompt, and a `real` flag written into `user_states` at the door carries the verdict to `process_pin_step`, which is the one place a wrong secret costs anything. Three things keep the paths indistinguishable there: `burn_verification_time` (`core/passwords.py`) spends on the empty path what bcrypt spends on a real one, because identical wording arriving in two milliseconds is the same bit read off a stopwatch instead of a screen; a row that vanished mid-dialog now earns the ordinary wrong-secret answer rather than the «Помилка синхронізації з БД» that was a fourth distinguishable reply; and `_refuse_the_secret` is one function with two callers, so the two answers cannot drift apart. The guarantee that nothing is ever charged to an account which has never had a password did not move — only the place it is kept.
 
-The cost, stated plainly: a plain worker who tries the bot now meets a prompt they can never satisfy instead of being told so. The bot is management's second factor; a worker signs in by scanning a tablet, and this door was never their way in.
+The cost, stated plainly: a plain worker who tries the bot now meets a prompt they can never satisfy instead of being told so. The bot is management's second factor; a worker signs in by scanning a table's screen, and this door was never their way in.
 
 **Two brute-force budgets, and a wrong password is charged to both.** Every wrong secret typed in a chat is charged to that chat (`fails:chat:{id}` / `lockout:chat:{id}`) and, whichever chat it was, to the **account** (the bot's own `fails:{id}` / `lockout:{id}` pair). Until M2-21 (02.11.2026) `services/foreman_service.py` shared that pair, so two typos in the bot plus one in the browser added up to three; the browser now has its per-address budget above and does not read this pair, because a chat is not an address and a stranger's chat must not close the web door. Until «СК-32» (02.11.2026, F2) the account paid only when the chat already belonged to it, and that was the hole: every fresh Telegram account bought three more guesses at a password whose prize was the second factor.
 
@@ -311,7 +311,7 @@ This paragraph used to end «the window is short by construction: it opens at th
 
 **Reopening it.** `POST /admin/worker/{id}/reopen-first-password` stamps another hour, behind **`ASSIGN_ROLES`** — not the rank 6 its neighbours below demand. The two look alike and are not: a reset takes a credential off an account and ends every session on it, while this opens an hour on an account that has none, and it refuses 409 on any account that does. The ordinary way to meet a shut window is not an attack, it is a fitter who was at a workbench when the director clicked. Requiring rank 6 would mean a director could appoint an HR manager and then not be able to let her in — the exact wall the 19.08.2026 owner report was about. It shares the reset's `worker_password` rate-limit bucket, because a loop against it is a machine handing out first-password windows on every management account whose number it knows.
 
-**Since «Х-4» (08.10.2026) only an external account gets the hour.** Since «Х-4b» (09.10.2026) the same route serves a plant account too, and what it opens there is **the tablet alone**: `first_password_open_until = now + TABLET_DOOR_WINDOW` (15 minutes, `admin_roles.py`), read on a plant account only by `auth_service.tablet_door_open` — the plant network, a live code, the tablet's socket, one scan, and the login that uses it clears the stamp. Never the hour from anywhere: `/auth/identify` never answers a plant account «promoted» with a login ticket, and `/auth/set-first-password` refuses a plant account by its bundle with the keeper sentence — the background review of 09.10.2026 found that a ticket minted while the account still had its password lives ten minutes and survives a reset, so with the keeper's stamp after it the route set the password from anywhere; the route stays the partner's. It is for the person promoted from the floor whose phone has signed out and who has no chat; the keeper presses «Відчинити планшет на 15 хвилин» on the «Права» tab with the person in front of them, the journal writes «Відчинив планшет для '{ПІБ}' (№{code}) на 15 хв» (also on the person's own journal), the keepers hear of it through `power_watch.announce`, and the answer is `{open_until, tablet: true}`, with no code: the keeper has the person in front of them. A plant account whose chat is bound is refused 409 `TABLET_OPEN_BY_TELEGRAM` — «Планшет для цієї людини і так відчинений: Telegram прив'язано»; the dossier prints that sentence in place of the button. The shift lead holds `ASSIGN_ROLES` since «Х-1», so whoever changes a post may also reopen a partner's hour. **Since «Х-4c» (10.10.2026, the owner's pick) the tablet's keeper is rank 5 and up:** the plant branch of `reopen_first_password_window` refuses anybody below `has_supervisor_authority` with 403 `TABLET_DOOR_KEEPER_REFUSAL` — «Планшет відчиняє керівник зміни або директор» — because «HR-менеджер» (rank 4) holds `ASSIGN_ROLES` and could otherwise open the tablet for anybody below her and set that person's first password there herself. The partner's hour stays on `ASSIGN_ROLES` and the ladder, and the dossier draws «Відчинити планшет на 15 хвилин» from rank 5 only (`canOpenTablet`), printing who opens the tablet to anybody else.
+**Since «Х-4» (08.10.2026) only an external account gets the hour.** Since «Х-4b» (09.10.2026) the same route serves a plant account too, and what it opens there is **the passwordless entry at a screen alone** («вхід без пароля»): `first_password_open_until = now + TABLET_DOOR_WINDOW` (15 minutes, `admin_roles.py`), read on a plant account only by `auth_service.keeper_window_open` — the plant network, a live code, the screen's socket, one scan, and the login that uses it clears the stamp. Never the hour from anywhere: `/auth/identify` never answers a plant account «promoted» with a login ticket, and `/auth/set-first-password` refuses a plant account by its bundle with the keeper sentence — the background review of 09.10.2026 found that a ticket minted while the account still had its password lives ten minutes and survives a reset, so with the keeper's stamp after it the route set the password from anywhere; the route stays the partner's. It is for the person promoted from the floor whose phone has signed out and who has no chat; the keeper presses «Відчинити планшет на 15 хвилин» on the «Права» tab with the person in front of them, the journal writes «Відчинив вхід без пароля для '{ПІБ}' (№{code}) на 15 хв» (rows before «СК-9b», 11.11.2026, read «Відчинив планшет для…»; also on the person's own journal), the keepers hear of it through `power_watch.announce`, and the answer is `{open_until, tablet: true}`, with no code: the keeper has the person in front of them. A plant account whose chat is bound is refused 409 `TABLET_OPEN_BY_TELEGRAM` — «Вхід без пароля для цієї людини і так відчинений: Telegram прив'язано»; the dossier prints that sentence in place of the button. The shift lead holds `ASSIGN_ROLES` since «Х-1», so whoever changes a post may also reopen a partner's hour. **Since «Х-4c» (10.10.2026, the owner's pick) the keeper of that entry is rank 5 and up:** the plant branch of `reopen_first_password_window` refuses anybody below `has_supervisor_authority` with 403 `TABLET_DOOR_KEEPER_REFUSAL` — «Вхід без пароля відчиняє керівник зміни або директор» — because «HR-менеджер» (rank 4) holds `ASSIGN_ROLES` and could otherwise open that entry for anybody below her and set that person's first password there herself. The partner's hour stays on `ASSIGN_ROLES` and the ladder, and the dossier draws «Відчинити планшет на 15 хвилин» from rank 5 only (`canOpenTablet`), printing who opens the tablet to anybody else.
 
 **The binding link no longer comes back from `set_first_password`.** It used to: the answer carried a `telegram_ticket` and the screen spent it, so the person went password → Telegram → in. But the only thing that route knows about its caller is that they held a ticket minted for a phone number, and if that was not its owner then handing back the binding link gives the same stranger the second factor in the same breath as the first. The screen now sends them to the bot's front door, which asks for a payroll number — something the account's owner knows and a stranger does not — and the copy on `TELEGRAM_BIND` says so, so the question is not a surprise that reads as a broken link.
 
@@ -390,7 +390,7 @@ could set the password before its owner. Both are gone for a plant account.
     touched that chat is told, with a «Це не я» (`telegram_binding.open_undo`, a week); a message Telegram
     refuses answers 502 and saves nothing, so the person tries again. For the same week the cleared chat
     keeps its say (`tg:prev_chat:{id}`): the same chat binds with the password alone, a different one
-    waits for that chat's «Так», since whoever stood at the tablet may not have been the owner.
+    waits for that chat's «Так», since whoever stood at the screen may not have been the owner.
     **«Це не я» takes that password off** (`foreman_service.undo_promotion_password`, `tgundo_` in the
     bot): `password_hash` and `pin_code` emptied, `password_reset_required` set, the chat bound back, every
     session ended, «Паролі»: «Відхилив у Telegram пароль, придуманий на екрані підвищення», and the keepers
@@ -403,34 +403,35 @@ could set the password before its owner. Both are gone for a plant account.
 - **Step 2 — the bot.** The screen shows the bot link and polls `GET /auth/profile/promotion` every
   five seconds until `step` is null, then lands where check-session says.
 - **No cookie at all** — a new phone, an expired worker cookie, a reset that ended every session.
-  The wall tablet is the door, and since «Х-4b» (09.10.2026) it opens a plant password post with no
-  password only with one of two keys (`auth_service.tablet_opens_for`): **a bound chat** — read before
+  A table's screen is the door (the wall tablet was, until «СК-9b»), and since «Х-4b» (09.10.2026) it
+  opens a plant password post with no password only with one of two keys (`auth_service.screen_opens_for`): **a bound chat** — read before
   the password is set, and then cleared by it as above —
-  or **a keeper's fifteen minutes** («Відчинити планшет», above). With a key and a live tablet session
-  `/auth/identify` answers `promoted_at_tablet` (sent as `promoted` with no ticket), and `process_login`
+  or **a keeper's fifteen minutes** (the passwordless entry, above). With a key and a live code
+  `/auth/identify` answers `promoted_at_screen` (sent as `promoted` with no ticket), and `process_login`
   spends the code as a worker's login does — `manager.spend_without_unlock`: the code consumed, the
-  tablet's socket found, no print grant, no unlock — clears the keeper's stamp and returns the person;
+  screen's socket found, no unlock — clears the keeper's stamp and returns the person;
   the route mints a worker's twelve-hour cookie, a pending one, refused everywhere but the promotion
-  screen. One scan opens one account once. Without a key the tablet is a worker's door: `identify`
+  screen. One scan opens one account once. Without a key the screen is a worker's door: `identify`
   answers `worker`, and
   `process_login` refuses 403 `PROMOTED_NEEDS_A_KEEPER` — «Вас підвищено: придумайте пароль на телефоні,
-  де ви вже увійшли. Якщо того телефону немає під рукою — підійдіть до керівника зміни або директора, він
-  відчинить вам вхід через планшет.» — or, after a reset, `RESET_NEEDS_A_KEEPER`. A key held without a
-  session reads `PROMOTED_NEEDS_THE_TABLET`. Away from the tablet every one of them is a `worker`, field
+  де ви вже увійшли. Якщо того телефону немає під рукою — підійдіть до керівника зміни або директора: він
+  відчинить вам вхід без пароля, і ви відскануєте QR-код з екрана стола.» — or, after a reset,
+  `RESET_NEEDS_A_KEEPER`. A key held without a live code reads `PROMOTED_NEEDS_A_SCREEN`. Away from a
+  screen every one of them is a `worker`, field
   for field, so the number alone opens nothing.
 - **The screen** is `App/PromotionGate.tsx`, mounted once in `App.tsx` over every page but the
   stations: «Вас підвищено до «{post}»» (or «Пароль скинуто»), «Крок 1 з 2 — пароль», then «Крок 2
   з 2 — Telegram-бот», and «Вийти» on every step. `client.ts` hands it the 403
   (`announcePromotionPending`), `useManagementSession` hands it the check-session answer.
 - **The residual risk, stated plainly** (rewritten 09.10.2026 for «Х-4b»). The security review of
-  08.10.2026 found the tablet as first built («Х-4») open to a takeover: anybody on the plant network
+  08.10.2026 found the wall tablet's door as first built («Х-4») open to a takeover: anybody on the plant network
   with a live code who knew the number of a colleague just promoted, with no password and no chat yet,
   could set the password and bind their own Telegram, and one code served any number of accounts. What
-  is left: a stranger at the tablet who knows the number of a **chat-bound** pending person can set a
+  is left: a stranger at a screen who knows the number of a **chat-bound** pending person can set a
   password that person does not know — the owner's «Це не я» takes it off again, every keeper hears
   «Придумано пароль…» and «Пароль відхилено», and the next scan is the owner's. That stranger cannot
   bind their own chat, which waits for the owner's «Так». A nuisance, not a takeover. A week of silence
-  from the old chat ends its say, and a keeper's clear ends it at once. For a person **without a chat** the tablet opens only for the fifteen minutes a keeper
+  from the old chat ends its say, and a keeper's clear ends it at once. For a person **without a chat** the entry opens only for the fifteen minutes a keeper
   named them, once. The device that was signed in as the worker is trusted to become the post, as
   designed.
 
@@ -467,11 +468,11 @@ could set the password before its owner. Both are gone for a plant account.
 | `WS_MAX_CONNECTIONS` | 500 | open sockets in the process |
 | `WS_MAX_CONNECTIONS_PER_IP` | 40 | open sockets from one address |
 
-Both connection caps are refused **before** `accept()` and with code 1013, not the LAN gate's 1008: that refusal is temporary and the client should come back, which is exactly what a tablet does by itself. A global cap alone would protect the process and not the plant — one machine on the LAN could spend the whole budget and leave sixteen wall tablets unable to connect — so the per-address cap is the one that matters and the global one is the backstop.
+Both connection caps are refused **before** `accept()` and with code 1013, not the LAN gate's 1008: that refusal is temporary and the client should come back, which is exactly what a station does by itself. A global cap alone would protect the process and not the plant — one machine on the LAN could spend the whole budget and leave the station screens unable to connect — so the per-address cap is the one that matters and the global one is the backstop.
 
-**In-process integers, deliberately, where `core/ratelimit.py` uses Redis.** That limiter fails open when Redis is unreachable, which is right for an HTTP route and wrong here: a Redis outage must not be the moment these ceilings evaporate, and a fail-*closed* Redis limiter would be worse still — it would lock the plant's tablets out of the socket that carries their QR codes. A plain integer answers correctly whatever Redis is doing. The frame counter is a per-connection local, so there is no shared dictionary to leak; a fixed window rather than a rolling one, since the worst it allows is two budgets across one boundary.
+**In-process integers, deliberately, where `core/ratelimit.py` uses Redis.** That limiter fails open when Redis is unreachable, which is right for an HTTP route and wrong here: a Redis outage must not be the moment these ceilings evaporate, and a fail-*closed* Redis limiter would be worse still — it would lock the plant's stations out of the socket that carries their QR codes. A plain integer answers correctly whatever Redis is doing. The frame counter is a per-connection local, so there is no shared dictionary to leak; a fixed window rather than a rolling one, since the worst it allows is two budgets across one boundary.
 
-Every number is roughly twenty-five times a measured peak — a ceiling on absurdity, not a throttle anybody legitimate can feel. From `useKioskSocket.ts`: one `get_qr` per 90 s and one `pong` per 20 s server ping, so four frames a minute, maybe fifteen through a whole login-and-print; the largest legitimate frame is the print payload, a few hundred bytes; and there is one socket per wall tablet, sixteen in the plant today, plus whatever dashboards are open. The frame count is charged **before** the JSON parse, so a stream of malformed frames — the cheapest thing there is to send — costs what a real one costs.
+Every number is roughly twenty-five times a measured peak — a ceiling on absurdity, not a throttle anybody legitimate can feel. The peak was measured on the wall kiosk (`useKioskSocket.ts`, 04.09.2026): one `get_qr` per 90 s and one `pong` per 20 s server ping, so four frames a minute, maybe fifteen through a whole login-and-print; its largest frame was the print payload, a few hundred bytes; one socket per wall tablet, sixteen then, plus whatever dashboards were open. A station since «СК-9b» sends one `get_table_qr` per 30 s, its pongs and a few subscriptions, and its largest frame is a few dozen bytes — further below every ceiling, not nearer. The frame count is charged **before** the JSON parse, so a stream of malformed frames — the cheapest thing there is to send — costs what a real one costs.
 
 uvicorn is started with `--ws-max-size 262144` in both `Backend/Dockerfile` and `docker-compose.yml`. It is set higher than `WS_MAX_MESSAGE_BYTES` on purpose: anything between the two is refused by the endpoint, where the reason reaches the log, rather than dropped inside the protocol layer. The application cap is what actually holds — it survives the process being started some other way, by a local `uvicorn --reload`, by the tests, or by a future gunicorn worker.
 
@@ -513,7 +514,7 @@ worker's proof:
 
 - **the kiosk side stays LAN-only, exactly as it was** — `station_gate`,
   `/auth/station-login`, `/auth/station-badge`, `/auth/kiosk-unlock`, the
-  `/ws` kiosk actions (`get_qr`, `get_table_qr`, `print`, `subscribe`), the
+  `/ws` kiosk actions (`get_table_qr`, `subscribe`), the
   print agent and `instructions.py`'s kiosk read; the kiosks are wired to the
   LAN, and a code minted there is what proves a phone stood at one;
 - **a worker's cookie reads its own cabinet from anywhere** for its 12 h:
@@ -679,10 +680,12 @@ including the CSP string word for word.
 
 The LAN policy answers "is this device inside the plant". It cannot answer "is
 this device one of OURS", and inside the plant that is the question that
-matters: any phone on the factory wifi could open `/tablet`, be handed a
-genuine QR code, and print labels under the payroll number of whoever scanned
-it. The print grant does not help — it proves a worker scanned *something*,
-not that they scanned the wall tablet.
+matters: any phone on the factory wifi could open a kiosk page (the wall
+kiosk `/tablet` then, a station page today), be handed a genuine QR code,
+and — until «СК-9b» took the socket print away — print labels under the
+payroll number of whoever scanned it. The print grant, retired with that
+print, never helped: it proved a worker scanned *something*, not that they
+scanned one of our screens.
 
 The kiosk password closes it. It lives in the `kiosk_settings` row and is
 changed from the panel («Система» → «Пароль планшетів», on «Принтери та
@@ -693,13 +696,13 @@ migration that seeded the row (`f2c7a91e4d63`, deployed 29.08.2026):
 
 - `POST /api/v1/auth/kiosk-unlock` takes the password, compares it with
   `secrets.compare_digest`, and sets `kiosk_token` — a signed cookie carrying
-  `typ: "kiosk"`, good for a year so a wall tablet never asks a shift for a
+  `typ: "kiosk"`, good for a year so a station never asks a shift for a
   password. LAN-only and rate-limited (10 per 10 minutes per address).
-- `/ws` reads that cookie from the handshake and gates `get_qr` and `print` on
-  it, answering `{"type": "kiosk_locked"}` instead. The handshake itself still
-  succeeds — that is how the tablet learns to show its password screen. The
-  frontend still reconnects after unlocking (`useKioskSocket.reconnect`),
-  because the cookie is only sent with a handshake.
+- `/ws` reads that cookie from the handshake and gates `get_table_qr` on it,
+  answering `{"type": "kiosk_locked"}` instead. The handshake itself still
+  succeeds — that is how a station learns to show its password screen. The
+  page reconnects after unlocking, because the cookie is only sent with a
+  handshake.
 - **The answer is re-asked per action** (M2-19-4, 04.09.2026), and this is
   about revocation, not about the cookie: `websocket.cookies` is parsed from
   the handshake and cannot change mid-connection, but the *password* it is
@@ -745,14 +748,14 @@ the plant's row.
 The endpoint itself never opened with the gate: an empty configured password
 matches nothing, so `""` cannot unlock anything.
 
-**A revoked cookie no longer names a tablet either.** The kiosk cookie carries
+**A revoked cookie no longer names a screen either.** The kiosk cookie carries
 two separable things: whether this device may act (`kiosk_ver` against the
 current password) and *which* wall it is (`kiosk_device_id`, which checks the
 signature and the `typ` claim and nothing else — a device's name must survive a
-password rotation, or every tablet would lose its identity along with its
+password rotation, or every screen would lose its identity along with its
 unlock). The endpoint read the name unconditionally, so a cookie minted against
-a password since changed still registered under a real tablet id: it could do
-nothing on its own socket, but it took that tablet's place in `tablet_to_ws`
+a password since changed still registered under a real screen id: it could do
+nothing on its own socket, but it took that screen's place in `screen_to_ws`
 and with it the delivery of the `auth_success` a worker on the real wall had
 just earned. The name is now read only while the cookie still authorises;
 otherwise the socket is an anonymous one like any phone's.

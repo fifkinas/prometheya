@@ -771,7 +771,7 @@ async def undo_promotion_password(db: AsyncSession, worker_id: int, chat: str) -
         tasks,
         heading="Пароль відхилено",
         how="Людина натиснула «Це не я» у Telegram — пароль знято, Telegram прив'язано "
-        "назад, вхід через планшет знову відчинений лише їй.",
+        "назад, вхід без пароля знову відчинений лише їй.",
     )
     await db.commit()
     await forget_previous_chat(worker.id)

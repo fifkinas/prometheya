@@ -100,7 +100,7 @@ def quiet_topics(monkeypatch):
 @pytest.fixture
 def screen(monkeypatch) -> Screen:
     live = Screen()
-    monkeypatch.setitem(manager.tablet_to_ws, SCREEN, live)
+    monkeypatch.setitem(manager.screen_to_ws, SCREEN, live)
     return live
 
 
@@ -214,11 +214,11 @@ async def test_a_polled_code_cannot_log_in_past_its_cap(client, db, make_worker,
 
 
 async def test_identify_stops_counting_a_dead_code_as_at_the_tablet(client, db, clock, monkeypatch):
-    """`at_tablet` reads the same `get()`, however long the code was polled."""
+    """`at_screen` reads the same `get()`, however long the code was polled."""
     seen: list[bool] = []
 
-    async def spy(contact, db, *, at_tablet=False):
-        seen.append(at_tablet)
+    async def spy(contact, db, *, at_screen=False):
+        seen.append(at_screen)
         return "unknown", None
 
     monkeypatch.setattr(auth_router, "identify_contact", spy)

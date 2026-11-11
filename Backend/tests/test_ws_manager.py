@@ -74,9 +74,9 @@ def a_wall() -> str:
     return f"wall-{uuid.uuid4().hex[:8]}"
 
 
-async def register(manager, *sockets, tablet_id: str | None = None):
+async def register(manager, *sockets, screen_id: str | None = None):
     for ws in sockets:
-        await manager.connect(ws, tablet_id)
+        await manager.connect(ws, screen_id)
 
 
 # --------------------------------------------------------------------------
@@ -94,7 +94,7 @@ async def register(manager, *sockets, tablet_id: str | None = None):
 async def test_a_code_outlives_the_socket_it_was_drawn_on(manager):
     wall = a_wall()
     first = FakeWS()
-    await register(manager, first, tablet_id=wall)
+    await register(manager, first, screen_id=wall)
     session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", first)
 
     manager.disconnect(first)
@@ -106,11 +106,11 @@ async def test_the_unlock_finds_the_tablet_on_whatever_socket_it_is_on_now(manag
     """The socket is looked up at delivery time, not remembered from the scan."""
     wall = a_wall()
     before, after = FakeWS(), FakeWS()
-    await register(manager, before, tablet_id=wall)
+    await register(manager, before, screen_id=wall)
     session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", before)
 
     manager.disconnect(before)
-    await register(manager, after, tablet_id=wall)
+    await register(manager, after, screen_id=wall)
 
     assert await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
     assert [m["type"] for m in after.sent] == ["auth_success"]
@@ -120,20 +120,20 @@ async def test_the_unlock_finds_the_tablet_on_whatever_socket_it_is_on_now(manag
 async def test_a_station_socket_is_named_by_its_station_topic(manager):
     """«СК-9a»: the login is logged with the kind of screen that showed the code."""
     station, kiosk = FakeWS(), FakeWS()
-    await register(manager, station, tablet_id=a_wall())
-    await register(manager, kiosk, tablet_id=a_wall())
+    await register(manager, station, screen_id=a_wall())
+    await register(manager, kiosk, screen_id=a_wall())
     manager.subscribe_topic(station, "production")
     manager.subscribe_topic(station, "station:weld_1")
 
     assert manager.screen_kind(station) == "station:weld_1"
-    assert manager.screen_kind(kiosk) == "tablet"
+    assert manager.screen_kind(kiosk) == "screen"
 
 
 async def test_a_hidden_workers_unlock_carries_no_name(manager):
     """The station page is a hall screen; a hidden worker's name stays off it."""
     wall = a_wall()
     ws = FakeWS()
-    await register(manager, ws, tablet_id=wall)
+    await register(manager, ws, screen_id=wall)
     hidden = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
     seen = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
 
@@ -145,10 +145,68 @@ async def test_a_hidden_workers_unlock_carries_no_name(manager):
     assert [m["worker_full_name"] for m in ws.sent] == ["", "Робітник Тест"]
 
 
+AUTH_SUCCESS_KEYS = {"type", "worker_id", "worker_full_name", "seated", "workplace_code"}
+
+
+async def test_the_unlock_frame_carries_five_keys_and_no_more(manager):
+    """
+    «СК-9b»: the frame lost `today_prints` and `print_role` with the wall kiosk
+    that printed from them. Pinned for a seated and a hidden login alike — the
+    hall screen is shown to everybody, so nothing past these five may ride it.
+    """
+    wall = a_wall()
+    ws = FakeWS()
+    await register(manager, ws, screen_id=wall)
+    seated = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws, workplace_code="w1_0")
+    hidden = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
+
+    assert await manager.send_auth_success(
+        seated.session_id, "007", "Робітник Тест", seated_at="w1_0"
+    )
+    assert await manager.send_auth_success(
+        hidden.session_id, "008", "Прихований Тест", is_hidden=True
+    )
+
+    assert [set(frame) for frame in ws.sent] == [AUTH_SUCCESS_KEYS, AUTH_SUCCESS_KEYS]
+    assert ws.sent[0] == {
+        "type": "auth_success",
+        "worker_id": "007",
+        "worker_full_name": "Робітник Тест",
+        "seated": True,
+        "workplace_code": "w1_0",
+    }
+    assert ws.sent[1] == {
+        "type": "auth_success",
+        "worker_id": "008",
+        "worker_full_name": "",
+        "seated": False,
+        "workplace_code": None,
+    }
+
+
+def test_the_manager_holds_no_print_grants():
+    """
+    «СК-9b»: a print grant was the wall kiosk's licence to print over the
+    socket. The socket prints nothing now, so a grant would be a key to no
+    door — and one somebody might wire back in. None of its parts may return.
+    """
+    gone = (
+        "print_grants",
+        "issue_print_grant",
+        "use_print_grant",
+        "_prune_grants",
+    )
+    for name in gone:
+        assert not hasattr(wm.ConnectionManager, name), name
+        assert not hasattr(wm.manager, name), name
+    for name in ("PrintGrant", "PRINT_GRANT_TTL", "PRINT_GRANT_MAX_USES"):
+        assert not hasattr(wm, name), name
+
+
 async def test_a_code_unlocks_once_and_once_only(manager):
     wall = a_wall()
     ws = FakeWS()
-    await register(manager, ws, tablet_id=wall)
+    await register(manager, ws, screen_id=wall)
     session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
 
     assert await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
@@ -159,8 +217,8 @@ async def test_a_code_unlocks_once_and_once_only(manager):
 async def test_a_code_belongs_to_its_own_wall(manager):
     """Two tablets, two codes: neither may unlock the other."""
     left, right = FakeWS(), FakeWS()
-    await register(manager, left, tablet_id=a_wall())
-    await register(manager, right, tablet_id=a_wall())
+    await register(manager, left, screen_id=a_wall())
+    await register(manager, right, screen_id=a_wall())
     left_code = await manager.assign_session(f"qr-{uuid.uuid4().hex}", left)
 
     await manager.send_auth_success(left_code.session_id, "007", "Робітник Тест")
@@ -169,16 +227,16 @@ async def test_a_code_belongs_to_its_own_wall(manager):
     assert right.sent == []
 
 
-async def test_a_tablet_keeps_only_its_last_few_codes(manager):
+async def test_a_screen_keeps_only_its_last_few_codes(manager):
     """
-    Every get_qr used to create a record without clearing the previous one, and
-    /ws was open to anyone on the LAN — a loop of requests was remote memory
-    exhaustion. The tablet redraws every 90 s all day, so the cap is what makes
-    that harmless; the previous code has left the screen anyway.
+    Every drawn code used to create a record without clearing the previous one,
+    and /ws was open to anyone on the LAN — a loop of requests was remote memory
+    exhaustion. A station redraws its table's code all day, so the cap is what
+    makes that harmless; the previous code has left the screen anyway.
     """
     wall = a_wall()
     ws = FakeWS()
-    await register(manager, ws, tablet_id=wall)
+    await register(manager, ws, screen_id=wall)
 
     ids = [f"qr-{uuid.uuid4().hex}" for _ in range(wm.MAX_SESSIONS_PER_TABLET + 5)]
     for session_id in ids:
@@ -199,7 +257,7 @@ async def test_claiming_keeps_the_code_alive_without_spending_it(manager):
     """
     wall = a_wall()
     ws = FakeWS()
-    await register(manager, ws, tablet_id=wall)
+    await register(manager, ws, screen_id=wall)
     session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
 
     assert await manager.claim_session(session.session_id)
@@ -221,7 +279,7 @@ async def test_the_plant_keeps_working_when_redis_is_down(manager, monkeypatch):
     """
     monkeypatch.setattr(wm, "redis_client", BrokenRedis())
     ws = FakeWS()
-    await register(manager, ws, tablet_id=a_wall())
+    await register(manager, ws, screen_id=a_wall())
 
     ids = [f"qr-{uuid.uuid4().hex}" for _ in range(wm.MAX_SESSIONS_PER_TABLET + 5)]
     for session_id in ids:
@@ -235,14 +293,6 @@ async def test_the_plant_keeps_working_when_redis_is_down(manager, monkeypatch):
     assert await manager.get_valid_session(ids[-1]) is None, "spent is spent on this leg too"
 
 
-async def test_the_refresh_interval_stays_under_the_session_ttl():
-    """
-    Invariant 25. QR_REFRESH_MS in the tablet is 90 s; a code that expires
-    sooner than the screen redraws it is a code workers scan and cannot use.
-    """
-    assert wm.QR_SESSION_TTL > 90
-
-
 # --------------------------------------------------------------------------
 # Socket bookkeeping
 # --------------------------------------------------------------------------
@@ -251,50 +301,41 @@ async def test_the_refresh_interval_stays_under_the_session_ttl():
 async def test_a_full_kiosk_day_leaves_no_references_after_disconnect(manager):
     """
     The practical memory-leak check for the always-on channel: after a whole
-    working day — the QR cycling every 90 s, a dashboard subscription, a print
-    grant issued and fully spent — disconnecting every socket must leave the
+    working day — the QR cycling all day and a dashboard subscription —
+    disconnecting every socket must leave the
     manager's in-process maps exactly as they started. Anything surviving here
     grows forever, because the kiosks reconnect around the clock.
 
     QR sessions are the deliberate exception and do not live here any more: they
-    are in Redis under their own TTL, capped per tablet, and outliving the
+    are in Redis under their own TTL, capped per screen, and outliving the
     socket is the whole point of them.
-
-    A half-spent grant deliberately survives a disconnect (the tablet reconnects
-    on every network hiccup mid-print); it dies by TTL or by exhaustion, so the
-    grant here is spent to the end.
     """
     kiosk, dashboard = FakeWS(), FakeWS()
-    await register(manager, kiosk, tablet_id=a_wall())
-    await register(manager, dashboard, tablet_id=a_wall())
+    await register(manager, kiosk, screen_id=a_wall())
+    await register(manager, dashboard, screen_id=a_wall())
 
     for _ in range(50):
         await manager.assign_session(f"qr-{uuid.uuid4().hex}", kiosk)
     manager.subscribe_dashboard(dashboard)
-    token = manager.issue_print_grant("001")
-    for _ in range(wm.PRINT_GRANT_MAX_USES):
-        assert manager.use_print_grant(token, "001")
-    assert not manager.use_print_grant(token, "001"), "an exhausted grant must be refused"
 
     manager.disconnect(kiosk)
     manager.disconnect(dashboard)
 
     assert manager.active_connections == set()
     assert manager.dashboard_subscribers == set()
-    assert manager.tablet_to_ws == {}
-    assert manager.ws_to_tablet == {}
-    assert manager.print_grants == {}
+    assert manager.screen_to_ws == {}
+    assert manager.ws_to_screen == {}
 
 
 async def test_disconnect_does_not_touch_other_sockets(manager):
     a, b = FakeWS(), FakeWS()
-    await register(manager, a, tablet_id=a_wall())
-    await register(manager, b, tablet_id=a_wall())
+    await register(manager, a, screen_id=a_wall())
+    await register(manager, b, screen_id=a_wall())
 
     manager.disconnect(a)
 
     assert b in manager.active_connections
-    assert b in manager.ws_to_tablet
+    assert b in manager.ws_to_screen
 
 
 async def test_a_closed_socket_gives_its_slot_back(manager):
@@ -331,23 +372,23 @@ async def test_a_reconnect_that_overtakes_the_old_handler_stays_reachable(manage
     """
     wall = a_wall()
     old, new = FakeWS(), FakeWS()
-    await register(manager, old, tablet_id=wall)
-    await register(manager, new, tablet_id=wall)
+    await register(manager, old, screen_id=wall)
+    await register(manager, new, screen_id=wall)
 
     manager.disconnect(old)
 
-    assert manager.tablet_to_ws[wall] is new
+    assert manager.screen_to_ws[wall] is new
 
 
-async def test_an_unlock_to_a_tablet_that_is_away_is_reported_as_a_failure(manager):
+async def test_an_unlock_to_a_screen_that_is_away_is_reported_as_a_failure(manager):
     wall = a_wall()
     ws = FakeWS()
-    await register(manager, ws, tablet_id=wall)
+    await register(manager, ws, screen_id=wall)
     session = await manager.assign_session(f"qr-{uuid.uuid4().hex}", ws)
     manager.disconnect(ws)
 
     # The code is spent either way — it reached a phone that used it — but the
-    # caller is told, so /auth/login answers «Планшет не відповідає» instead of
+    # caller is told, so /auth/login answers «Екран стола не відповідає» instead of
     # reporting a success nobody saw.
     assert not await manager.send_auth_success(session.session_id, "007", "Робітник Тест")
 

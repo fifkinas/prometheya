@@ -204,7 +204,7 @@ def set_device_cookie(response: Response, token: str) -> None:
 
 def place_of(workplace_code: str | None, geo: Geo | None) -> str:
     """Where a phone stood, as the people asked to vouch for it read it."""
-    where = f"стіл {workplace_code}" if workplace_code else "настінний планшет"
+    where = f"стіл {workplace_code}" if workplace_code else "екран у цеху"
     line = place_line(geo.state, geo.lat, geo.lon, geo.accuracy_m) if geo is not None else None
     return f"{where}, {line}"[:200] if line else where[:200]
 

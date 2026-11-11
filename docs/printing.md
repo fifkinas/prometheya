@@ -47,6 +47,8 @@ Three failures, three different people, which is why they are three messages and
 
 Every caller still puts onto `print_queue`; `print_worker` is now a dispatcher that resolves the label kind to a machine and fans the job into a per-printer queue, creating that printer's drain task on first use and cancelling it on shutdown. Sequential within a printer — two runs interleaved on one head produce two half-labels — and parallel between them, because a hundred box labels used to sit in front of six worker stickers in the single queue.
 
+**Every job arrives over HTTP since «СК-9b» (11.11.2026).** The wall kiosk queued its runs straight from its socket — `{action:'print'}` under a print grant its unlock issued, with the socket inside the job so the drain task could answer on it. That path and the grants are gone, and the socket prints nothing (`tests/test_websocket_endpoint.py::test_the_socket_prints_nothing`). What is left of it is `_notify` and the job's optional `websocket` key, the **observer socket**: no caller hands a job one any more — each HTTP route answers through its response or a `result` future — so in production `_notify` returns at once. It stays because `tests/test_printer_service.py` reads a job's outcome through it.
+
 **No retries, ever.** The printer may already have produced some of the labels, and a retry would print duplicates carrying the same numbers. A failure is surfaced to the person who pressed the button, who decides whether to print again.
 
 ## Finding a printer
@@ -306,7 +308,7 @@ The station half is below («Since «С»»).
 
 `GET /admin/printers` runs one probe per machine through `asyncio.to_thread` (invariant 21) and returns it as `probe` on each card. The edit routes do not probe: they answer with the row they just wrote.
 
-**`POST /admin/printers/{code}/test` prints one label and waits for the outcome.** Every other caller in the module reports over the tablet's websocket, which is right for a worker at a wall tablet and useless for a director asking «is this machine alive» — so the test job carries an `asyncio.Future` the drain task resolves, and the route awaits it (30 s). It goes **through the queue**, not straight to the device: the per-printer worker exists because two runs interleaved on one head produce two half-labels, and a diagnostic that can ruin a roll is not one. The job is addressed by `printer_code` rather than by label kind (`printer_for_job`) — routing a printer test by label kind would test whichever machine that kind points at today, which is the wrong one and silently so.
+**`POST /admin/printers/{code}/test` prints one label and waits for the outcome.** Most jobs are answered the moment they are queued (until «СК-9b» the wall kiosk's were answered over its socket), which is right for a run of stickers and useless for a director asking «is this machine alive» — so the test job carries an `asyncio.Future` the drain task resolves, and the route awaits it (30 s). It goes **through the queue**, not straight to the device: the per-printer worker exists because two runs interleaved on one head produce two half-labels, and a diagnostic that can ruin a roll is not one. The job is addressed by `printer_code` rather than by label kind (`printer_for_job`) — routing a printer test by label kind would test whichever machine that kind points at today, which is the wrong one and silently so.
 
 **The failure message no longer blames the cable for a missing device node.** `_attempt_print` splits `FileNotFoundError` from the rest: a device that does not exist is a server-side udev rule and says so («Це не кабель — потрібне правило udev»), while an `OSError` on a node that does exist really is the cable, the power switch or a jammed head. The old single message sent everyone on the same wasted trip to the machine.
 
@@ -368,18 +370,13 @@ reader has no way to repair. A trainee post inherits the trade its `trainee_next
 when that is unambiguous; a trainee of two trades, and every post that does neither trade,
 answer nothing, and the picker says so rather than starting on a guess.
 
-The wall kiosk reads the same answer, and it is the one screen where the suggestion decides
-what is drawn rather than what is preselected («Р-13», owner 20.09.2026). `send_auth_success`
-carries `print_role` on the unlock frame — resolved by `services/post_roles.print_role_of`,
-which reads the post's group in one `specializations` select (a trainee post with next posts
-costs a second) — and `useTabletCore` takes it only when it is
-`welder` or `solderer`: a badge scan then opens on the run length with the series already set,
-and `RoleSelectScreen` is what a post that answers nothing still gets. Two things ride on that
-branch and are easy to lose. The series is still editable, through «Змінити роль» on the print
-screen, and the picker it returns to says which of the two cases the person is in rather than
-telling a welder his post is silent. And the smart numbering lives in the picker's own handler,
-so the prefill repeats it: the kiosk opens on `today_prints[series] + 1`, never on 1, or the
-day's fourth label would carry the first label's number.
+The wall kiosk read the same answer until «СК-9b» (11.11.2026) retired it, and it was the one
+screen where the suggestion decided what was drawn rather than what was preselected («Р-13»,
+owner 20.09.2026): `send_auth_success` carried `print_role` on the unlock frame, and the kiosk
+opened on the run length with the series set and its counter on `today_prints[series] + 1`.
+The unlock frame carries neither since «СК-9b» (`docs/auth.md`, «QR pairing over WebSocket»);
+`services/post_roles.print_role_of`, which reads the post's group in one `specializations`
+select (a trainee post with next posts costs a second), still answers the foreman's roster.
 
 **The trade is the group on the post's card** («Л-2a», 07.10.2026). A post in a trade group
 leads every post of that group whose base bundle stands lower (`core/post_groups.trade_of`),
@@ -569,7 +566,7 @@ agent is the invariant — the agent never sees two.
 **A printer switched off in the panel mid-run** used to resolve a pending job's future with a bare
 `True`: the serial was committed as printed and no print was attempted. It now resolves with a
 `PrintError` naming the switch, so that serial lands among the owed ones where a person can see
-it. The websocket path is unchanged.
+it.
 
 ### Presence is a row, not a device node
 

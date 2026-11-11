@@ -97,8 +97,8 @@ def quiet_topics(monkeypatch):
 @pytest.fixture
 def screen(monkeypatch) -> Screen:
     live = Screen()
-    monkeypatch.setitem(manager.tablet_to_ws, SCREEN, live)
-    monkeypatch.setitem(manager.tablet_to_ws, WALL, live)
+    monkeypatch.setitem(manager.screen_to_ws, SCREEN, live)
+    monkeypatch.setitem(manager.screen_to_ws, WALL, live)
     return live
 
 
@@ -439,8 +439,7 @@ async def test_a_new_phone_gets_no_session_and_spends_no_code(
     [(sent_to, text, markup)] = telegram
     assert sent_to == chat
     assert text == (
-        "Хтось входить у ваш кабінет з нового телефону "
-        "(Chrome на Android, настінний планшет). Це ви?"
+        "Хтось входить у ваш кабінет з нового телефону (Chrome на Android, екран у цеху). Це ви?"
     )
     words = [b["text"] for row in markup["inline_keyboard"] for b in row]
     assert words == ["Так, це я", "Ні"]
@@ -828,7 +827,7 @@ async def test_the_old_phone_sees_the_request_and_adds(client, db, make_worker, 
     [asked] = body["requests"]
     assert asked["request_id"] == request_id
     assert asked["label"] == "Chrome на Android"
-    assert asked["place"] == "настінний планшет"
+    assert asked["place"] == "екран у цеху"
 
     done = await client.post(
         f"{DEVICES}/requests/{request_id}", json={"answer": "add"}, headers=old.headers()
@@ -1585,7 +1584,7 @@ def test_every_named_constraint_has_its_sentence():
 
 def test_the_place_is_read_in_words():
     assert worker_devices.place_of("w1_0", None) == "стіл w1_0"
-    assert worker_devices.place_of(None, None) == "настінний планшет"
+    assert worker_devices.place_of(None, None) == "екран у цеху"
     denied = worker_devices.Geo("denied")
     assert worker_devices.place_of("w1_0", denied) == "стіл w1_0, геопозиція: відмовлено"
     assert worker_devices.where_of("Chrome на Android", None) == "Chrome на Android"
@@ -2068,8 +2067,7 @@ async def test_the_person_hears_when_a_chief_trusts_a_phone(
 
     [told] = [text for to, text, _ in telegram if to == chat and "підтвердив" in text]
     assert told.startswith(
-        "Керівник Директор Заводу підтвердив ваш новий телефон: "
-        "Chrome на Android, настінний планшет."
+        "Керівник Директор Заводу підтвердив ваш новий телефон: Chrome на Android, екран у цеху."
     )
     assert "«Забути пристрій»" in told
     assert "відв'язано" not in told

@@ -11,14 +11,14 @@ from starlette.websockets import WebSocket
 from core.logger import logger
 from core.redis_client import redis_client
 
-# How long a freshly displayed QR code lives while nobody has scanned it.
-# The tablet refreshes the code more often than this (see useTabletCore), so the
-# screen always shows a valid QR.
-#
-# 300 rather than the old 120: the tablet redraws every 90 s, so a code on
-# screen could already be 90 s old when somebody scanned it, leaving 30 s to act
-# — enough for the one-field login, nothing else. Invariant 25 (refresh below
-# TTL) now holds with three times the margin.
+# How long a plain code -- one bound to no table -- lives while nobody has
+# scanned it. The wall kiosk drew those every 90 s, and 300 rather than the old
+# 120 gave a code on its screen three times the redraw. «СК-9b» retired the
+# kiosk and its `get_qr`: no socket action mints a plain code any more. The
+# kind stays in the store so that a code drawn before that deploy and spent
+# after it still parses, and so that the login tests can draw one through
+# `ConnectionManager.assign_session`. Invariant 25 lives on the table code's
+# pair below.
 QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 300))
 
 # How long there is to act AFTER scanning. Extended on EVERY touch from the
@@ -27,7 +27,7 @@ QR_SESSION_TTL = int(os.getenv("QR_SESSION_TTL", 300))
 # how live their page still was.
 #
 # «СК-31» (M2-21 F3): it slides only inside the code's absolute life, its own
-# TTL + this window from the moment it was drawn -- a table code 11 min, a kiosk
+# TTL + this window from the moment it was drawn -- a table code 11 min, a plain
 # code 15 -- whatever was polled. `/auth/check` needs no cookie, so a window
 # with no ceiling let one code opened on the floor be kept alive from home for
 # days. A first claim always comes within the TTL, so it still gets the whole
@@ -39,43 +39,35 @@ QR_CLAIM_TTL = int(os.getenv("QR_CLAIM_TTL", 600))
 # 60 s unscanned and the station redraws it every 30 s, so the oldest code on
 # screen still has half its life when the camera reads it — a real scan takes
 # 5–15 s from the camera to the opened link. Once a phone has it open, the
-# claim window below takes over, exactly as for the kiosk's code. Invariant 25
-# again: the redraw must stay below the TTL.
+# claim window below takes over. Invariant 25: the redraw must stay below the
+# TTL.
 TABLE_QR_TTL = int(os.getenv("TABLE_QR_TTL", 60))
 TABLE_QR_REFRESH_MS = 30_000
 
-# A cap on how many QR sessions one tablet may hold at once. Every `get_qr` used
-# to create a new record without clearing the previous one -- an open /ws let
-# anyone exhaust the server's memory with a simple loop of requests.
+# A cap on how many QR sessions one screen may hold at once. Every code drawn
+# used to create a new record without clearing the previous one -- an open /ws
+# let anyone exhaust the server's memory with a simple loop of requests. The
+# name keeps the environment key it has always been read from.
 MAX_SESSIONS_PER_TABLET = int(os.getenv("MAX_SESSIONS_PER_TABLET", 5))
-
-# How long the tablet may keep printing after a successful QR scan, and how
-# many jobs that one scan is worth. Without this the /ws print action took any
-# payroll number from anyone on the shop network: a single frame could send
-# 1000 labels through the physical printer under someone else's name.
-#
-# The grant is a token rather than the socket itself on purpose — the tablet
-# reconnects on every network hiccup, and binding to the socket would have
-# thrown the worker back to the QR screen mid-print.
-PRINT_GRANT_TTL = int(os.getenv("PRINT_GRANT_TTL", 900))
-PRINT_GRANT_MAX_USES = int(os.getenv("PRINT_GRANT_MAX_USES", 5))
 
 # The socket's denial-of-service ceilings, and they are in-process rather than
 # in Redis like core/ratelimit.py deliberately. That limiter fails OPEN when
 # Redis is unreachable, which is the right call for an HTTP route and the wrong
 # one here: a Redis outage must not be the moment these caps evaporate. Nor may
-# it be the moment the plant's tablets are locked out of the socket that
+# it be the moment the plant's station screens are locked out of the socket that
 # carries their QR codes, which is what a fail-CLOSED Redis limiter would do.
 # A plain integer in this process answers correctly whatever Redis is doing.
 #
 # Every number is roughly twenty-five times a measured peak: a ceiling on
-# absurdity, not a throttle anybody legitimate can feel. The measurements, from
-# Frontend/src/TabletApp/useKioskSocket.ts — a tablet sends one `get_qr` every
-# 90 s and one `pong` per 20 s server ping, so four frames a minute, maybe
-# fifteen through a login-and-print. The largest legitimate frame is the print
-# payload: a payroll number, a role, two integers and a 32-character token, a
-# few hundred bytes. And there is one socket per wall tablet — sixteen slots in
-# the plant today — plus whatever management dashboards are open.
+# absurdity, not a throttle anybody legitimate can feel. The measurements were
+# taken on the wall kiosk, the busiest client this socket ever had: one code
+# request every 90 s and one `pong` per 20 s server ping, four frames a minute,
+# maybe fifteen through a login-and-print, and a print payload of a few hundred
+# bytes as the largest frame. Since «СК-9b» the busiest client is a station
+# screen -- one `get_table_qr` every 30 s (`TABLE_QR_REFRESH_MS`) and the same
+# pongs, five frames a minute, each a few dozen bytes -- so every ceiling has
+# only grown roomier. There is one socket per station screen plus whatever
+# management dashboards are open.
 WS_MAX_MESSAGE_BYTES = int(os.getenv("WS_MAX_MESSAGE_BYTES", 65536))
 WS_MAX_MESSAGES_PER_MINUTE = int(os.getenv("WS_MAX_MESSAGES_PER_MINUTE", 240))
 WS_MAX_CONNECTIONS = int(os.getenv("WS_MAX_CONNECTIONS", 500))
@@ -109,22 +101,27 @@ def _text(value: object) -> str | None:
 @dataclass(slots=True)
 class QrSession:
     """
-    The tablet's single-use QR code.
+    A screen's single-use QR code.
 
-    It names the tablet, not the socket. Binding a code to the socket object it
+    It names the screen, not the socket. Binding a code to the socket object it
     was born on is what made scanning unreliable: `get_valid_session` refused any
     session whose socket had left `active_connections`, and `disconnect` deleted
     every session the socket owned — so one Wi-Fi hiccup, one kiosk unlock, or
-    one deploy invalidated every code on every wall in the plant, while the codes
-    themselves stayed on screen looking perfectly good. The tablet is back three
-    seconds later and it is the same tablet; the code should still work.
+    one deploy invalidated every code on every screen in the plant, while the
+    codes themselves stayed on screen looking perfectly good. The screen is back
+    three seconds later and it is the same screen; the code should still work.
+
+    `screen_id` is stored under the JSON key "t" -- the letter it had when the
+    screen was a wall tablet -- so a code drawn before «СК-9b» still parses.
     """
 
     session_id: str
-    tablet_id: str
+    screen_id: str
     claimed: bool = False
     # «СК-23»: the table whose screen drew the code, from the station's kiosk
-    # cookie — never from the client. None for the wall kiosk's `get_qr`.
+    # cookie — never from the client. None for a plain code: one the retired
+    # wall kiosk drew before «СК-9b», or one a test draws through
+    # `ConnectionManager.assign_session`. No socket action mints it any more.
     workplace_code: str | None = None
     # When it was drawn (wall-clock seconds), on every code since «СК-31»: its
     # absolute life counts from here. 0.0 is a code from before that deploy.
@@ -147,11 +144,11 @@ class QrSession:
 
 class QrSessionStore:
     """
-    Where QR codes live between the tablet drawing one and a phone using it.
+    Where QR codes live between a screen drawing one and a phone using it.
 
     Redis, so the state outlives the socket AND the process: `prestart.sh` runs
-    migrations and uvicorn restarts on every deploy, and a wall tablet mid-shift
-    keeps showing whatever code it drew last.
+    migrations and uvicorn restarts on every deploy, and a station screen
+    mid-shift keeps showing whatever code it drew last.
 
     Redis being down must not stop people getting into the plant's system, so
     every method falls back to an in-process dictionary on any Redis error. That
@@ -160,7 +157,9 @@ class QrSessionStore:
     """
 
     _SESSION_KEY = "qr:s:{sid}"
-    _TABLET_KEY = "qr:t:{tid}"
+    # The codes one screen has drawn and no phone has opened yet. The key
+    # keeps its "t" from the wall-tablet days; only the Python names changed.
+    _SCREEN_KEY = "qr:t:{tid}"
     # «СК-23»: which signed-in device took a table code. SET NX, so of two
     # phones on one code exactly one is its owner — the first claim wins.
     _OWNER_KEY = "qr:o:{sid}"
@@ -180,7 +179,7 @@ class QrSessionStore:
     @staticmethod
     def _encode(session: QrSession) -> str:
         data: dict[str, object] = {
-            "t": session.tablet_id,
+            "t": session.screen_id,
             "c": session.claimed,
             "at": session.issued_at,
         }
@@ -194,7 +193,7 @@ class QrSessionStore:
         workplace = data.get("w")
         return QrSession(
             session_id=session_id,
-            tablet_id=data["t"],
+            screen_id=data["t"],
             claimed=bool(data.get("c")),
             workplace_code=workplace if isinstance(workplace, str) else None,
             issued_at=float(data.get("at") or 0.0),
@@ -248,38 +247,38 @@ class QrSessionStore:
     # --- the real thing ---
 
     async def assign(
-        self, session_id: str, tablet_id: str, workplace_code: str | None = None
+        self, session_id: str, screen_id: str, workplace_code: str | None = None
     ) -> QrSession:
         session = QrSession(
             session_id=session_id,
-            tablet_id=tablet_id,
+            screen_id=screen_id,
             workplace_code=workplace_code,
             issued_at=self._wall_clock(),
         )
         ttl = session.ttl
         try:
-            tablet_key = self._TABLET_KEY.format(tid=tablet_id)
+            screen_key = self._SCREEN_KEY.format(tid=screen_id)
             await redis_client.set(
                 self._SESSION_KEY.format(sid=session_id), self._encode(session), ex=ttl
             )
-            # The oldest codes of the SAME tablet are evicted on purpose: the
+            # The oldest codes of the SAME screen are evicted on purpose: the
             # previous QR has left the screen, so keeping it alive serves nobody
             # and an open /ws would otherwise be unbounded key growth.
             pipe = redis_client.pipeline()
-            pipe.zadd(tablet_key, {session_id: time.time()})
-            pipe.expire(tablet_key, QR_CLAIM_TTL)
-            pipe.zrange(tablet_key, 0, -(MAX_SESSIONS_PER_TABLET + 1))
+            pipe.zadd(screen_key, {session_id: time.time()})
+            pipe.expire(screen_key, QR_CLAIM_TTL)
+            pipe.zrange(screen_key, 0, -(MAX_SESSIONS_PER_TABLET + 1))
             _, _, stale = await pipe.execute()
             if stale:
                 drop = redis_client.pipeline()
-                drop.zrem(tablet_key, *stale)
+                drop.zrem(screen_key, *stale)
                 for sid in stale:
                     drop.delete(self._SESSION_KEY.format(sid=sid))
                 await drop.execute()
         except Exception as e:
             self._fall_back(e)
             self._memory_prune()
-            owned = [sid for sid, (s, _) in self._memory.items() if s.tablet_id == tablet_id]
+            owned = [sid for sid, (s, _) in self._memory.items() if s.screen_id == screen_id]
             for sid in sorted(owned, key=lambda s: self._memory[s][1])[
                 : max(0, len(owned) - MAX_SESSIONS_PER_TABLET + 1)
             ]:
@@ -304,7 +303,7 @@ class QrSessionStore:
     async def claim(self, session_id: str) -> QrSession | None:
         """The phone has the page open. Push the expiry out; do not spend the code.
 
-        A table code leaves its tablet's index here («СК-23»): the station
+        A table code leaves its screen's index here («СК-23»): the station
         redraws every 30 s against a cap of five, so a code a phone is busy
         with would otherwise be evicted two and a half minutes into somebody
         typing a phone number. It still dies by its own life («СК-31»): the
@@ -337,9 +336,9 @@ class QrSessionStore:
         person busy with a code keeps it. An entry past its life is pruned first,
         or the day's dead claims would evict somebody typing now.
         """
-        key = self._CLAIMED_KEY.format(tid=session.tablet_id)
+        key = self._CLAIMED_KEY.format(tid=session.screen_id)
         pipe = redis_client.pipeline()
-        pipe.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session.session_id)
+        pipe.zrem(self._SCREEN_KEY.format(tid=session.screen_id), session.session_id)
         pipe.zadd(key, {session.session_id: session.issued_at})
         pipe.expire(key, TABLE_QR_TTL + QR_CLAIM_TTL)
         pipe.zremrangebyscore(key, "-inf", self._wall_clock() - (TABLE_QR_TTL + QR_CLAIM_TTL))
@@ -360,7 +359,7 @@ class QrSessionStore:
         the same device — `first` True only the first time, so the caller knows
         when to tell the screen to redraw; `(session, "used", False)` when
         another device took it first; `(None, "gone", False)` when the code is
-        dead. A wall-kiosk code has no owner to take and answers "ok" — its
+        dead. A plain code has no owner to take and answers "ok" — its
         single use is `consume`, as before.
         """
         session = await self.claim(session_id)
@@ -396,7 +395,7 @@ class QrSessionStore:
             return self._memory_owners.get(session_id)
 
     async def consume(self, session_id: str) -> QrSession | None:
-        """Spend the code. The same QR must never unlock a tablet twice."""
+        """Spend the code. The same QR must never sign anybody in twice."""
         try:
             raw = await redis_client.getdel(self._SESSION_KEY.format(sid=session_id))
         except Exception as e:
@@ -409,8 +408,8 @@ class QrSessionStore:
             return None
         session = self._decode(session_id, raw)
         try:
-            await redis_client.zrem(self._TABLET_KEY.format(tid=session.tablet_id), session_id)
-            await redis_client.zrem(self._CLAIMED_KEY.format(tid=session.tablet_id), session_id)
+            await redis_client.zrem(self._SCREEN_KEY.format(tid=session.screen_id), session_id)
+            await redis_client.zrem(self._CLAIMED_KEY.format(tid=session.screen_id), session_id)
             await redis_client.delete(self._OWNER_KEY.format(sid=session_id))
         except Exception as e:
             # The code is already spent; a leftover index entry expires by TTL.
@@ -418,24 +417,9 @@ class QrSessionStore:
         return None if self._stale(session) else session
 
 
-class PrintGrant:
-    """The print grant issued after a successful QR scan."""
-
-    __slots__ = ("expires_at", "uses_left", "worker_code")
-
-    def __init__(self, worker_code: str):
-        self.worker_code = worker_code
-        self.expires_at = time.monotonic() + PRINT_GRANT_TTL
-        self.uses_left = PRINT_GRANT_MAX_USES
-
-    @property
-    def is_expired(self) -> bool:
-        return time.monotonic() > self.expires_at
-
-
 class ConnectionManager:
     def __init__(self):
-        # Active tablet sockets (for broadcast).
+        # Every open socket: station screens and management dashboards (for broadcast).
         self.active_connections: set[WebSocket] = set()
 
         # Management screens subscribed to dashboard updates.
@@ -472,13 +456,10 @@ class ConnectionManager:
         # Where the QR codes themselves live (Redis, see QrSessionStore).
         self.sessions = QrSessionStore()
 
-        # Which socket is a given wall tablet reachable on RIGHT NOW. The whole
-        # point of the indirection: a tablet is a durable thing, a socket is not.
-        self.tablet_to_ws: dict[str, WebSocket] = {}
-        self.ws_to_tablet: dict[WebSocket, str] = {}
-
-        # print_token -> PrintGrant
-        self.print_grants: dict[str, PrintGrant] = {}
+        # Which socket is a given screen reachable on RIGHT NOW. The whole point
+        # of the indirection: a screen is a durable thing, a socket is not.
+        self.screen_to_ws: dict[str, WebSocket] = {}
+        self.ws_to_screen: dict[WebSocket, str] = {}
 
         # How many sockets each address is holding open, for the caps above.
         # Two dictionaries because the count has to be undone on disconnect and
@@ -495,25 +476,25 @@ class ConnectionManager:
         already cost what it costs. Two ceilings rather than one: the global
         number protects the process, and the per-address number stops one
         machine on the LAN from spending the whole global budget and starving
-        the wall tablets — which is the shape a denial of service here takes.
+        the station screens — which is the shape a denial of service here takes.
         """
         if len(self.active_connections) >= WS_MAX_CONNECTIONS:
             return False
         return self.connections_per_ip.get(client_ip, 0) < WS_MAX_CONNECTIONS_PER_IP
 
     async def connect(
-        self, websocket: WebSocket, tablet_id: str | None = None, *, client_ip: str | None = None
+        self, websocket: WebSocket, screen_id: str | None = None, *, client_ip: str | None = None
     ):
         """
-        `tablet_id` comes from the kiosk cookie (`core.security.kiosk_device_id`)
+        `screen_id` comes from the kiosk cookie (`core.security.kiosk_device_id`)
         and never from the client: it is the address `send_auth_success` writes
         to, so a device that could name its own id could take delivery of a
-        neighbouring tablet's unlock. It is passed only while that cookie
+        neighbouring screen's unlock. It is passed only while that cookie
         CURRENTLY authorises — `kiosk_device_id` checks the signature and the
         `typ` claim but not `kiosk_ver`, so a cookie minted against a password
         that has since been changed still yields a real id. Sockets without one
         — a manager's dashboard, a plant that has not set the kiosk password, a
-        tablet whose cookie has gone stale — get a per-connection id and behave
+        station whose cookie has gone stale — get a per-connection id and behave
         exactly as they did before.
 
         `client_ip` is bookkeeping for `has_room_for`, and optional because the
@@ -526,20 +507,20 @@ class ConnectionManager:
             self.ws_to_ip[websocket] = client_ip
             self.connections_per_ip[client_ip] = self.connections_per_ip.get(client_ip, 0) + 1
 
-        resolved = tablet_id or f"anon-{secrets.token_hex(6)}"
-        displaced = self.tablet_to_ws.get(resolved)
-        self.ws_to_tablet[websocket] = resolved
-        self.tablet_to_ws[resolved] = websocket
+        resolved = screen_id or f"anon-{secrets.token_hex(6)}"
+        displaced = self.screen_to_ws.get(resolved)
+        self.ws_to_screen[websocket] = resolved
+        self.screen_to_ws[resolved] = websocket
 
         if (
             displaced is not None
             and displaced is not websocket
             and displaced in self.active_connections
         ):
-            # Two live sockets answering to one tablet name, and the newcomer
+            # Two live sockets answering to one screen name, and the newcomer
             # takes delivery from here on — which is right for the ordinary
             # cause: a reconnect that overtook the old handler's `finally`,
-            # because the shop-floor Wi-Fi blinked and the tablet was back
+            # because the shop-floor Wi-Fi blinked and the screen was back
             # before the 60 s read timeout noticed it had gone. That is why
             # this is a line in the log rather than a refusal, and why it is
             # INFO: on this network it happens by itself.
@@ -547,9 +528,9 @@ class ConnectionManager:
             # The cause worth being able to grep for is the other one — two
             # devices holding the SAME kiosk cookie, one of which then stops
             # receiving its own unlocks with nothing on screen to say so.
-            logger.info("[WS] Планшет %s перехоплено іншим з'єднанням", resolved)
+            logger.info("[WS] Screen %s taken over by another connection", resolved)
 
-        logger.info("[WS] Планшет підключено. Всього: %s", len(self.active_connections))
+        logger.info("[WS] Socket connected. Total: %s", len(self.active_connections))
 
     def disconnect(self, websocket: WebSocket):
         self.active_connections.discard(websocket)
@@ -571,23 +552,29 @@ class ConnectionManager:
             else:
                 self.connections_per_ip.pop(client_ip, None)
 
-        tablet_id = self.ws_to_tablet.pop(websocket, None)
-        # Only if this socket is still the current one. A tablet that reconnected
+        screen_id = self.ws_to_screen.pop(websocket, None)
+        # Only if this socket is still the current one. A screen that reconnected
         # before the old handler's `finally` ran would otherwise erase its own
         # fresh registration and become unreachable.
-        if tablet_id and self.tablet_to_ws.get(tablet_id) is websocket:
-            self.tablet_to_ws.pop(tablet_id, None)
+        if screen_id and self.screen_to_ws.get(screen_id) is websocket:
+            self.screen_to_ws.pop(screen_id, None)
 
         # QR sessions deliberately survive: see QrSession.
-        logger.info("[WS] Планшет відключено. Всього: %s", len(self.active_connections))
+        logger.info("[WS] Socket disconnected. Total: %s", len(self.active_connections))
 
     # --- QR sessions ---
 
     async def assign_session(
         self, session_id: str, websocket: WebSocket, workplace_code: str | None = None
     ) -> QrSession:
-        tablet_id = self.ws_to_tablet.get(websocket) or f"anon-{secrets.token_hex(6)}"
-        return await self.sessions.assign(session_id, tablet_id, workplace_code)
+        """Store a code drawn on this socket's screen.
+
+        With a `workplace_code` it is a table code (`get_table_qr`). Without one
+        it is a plain code, which no socket action asks for since «СК-9b»; the
+        login tests still draw it here.
+        """
+        screen_id = self.ws_to_screen.get(websocket) or f"anon-{secrets.token_hex(6)}"
+        return await self.sessions.assign(session_id, screen_id, workplace_code)
 
     async def take_session(self, session_id: str, owner: str) -> tuple[QrSession | None, str]:
         """Take a table code for one device («СК-23»): "ok", "used" or "gone".
@@ -600,26 +587,26 @@ class ConnectionManager:
 
     def screen_is_live(self, session: QrSession) -> bool:
         """Whether the screen that drew this code is on its socket right now."""
-        return self.tablet_to_ws.get(session.tablet_id) is not None
+        return self.screen_to_ws.get(session.screen_id) is not None
 
     async def tell_screen(self, session: QrSession, message: dict) -> bool:
         """One frame to the screen that drew a code, if it is on its socket."""
-        websocket = self.tablet_to_ws.get(session.tablet_id)
+        websocket = self.screen_to_ws.get(session.screen_id)
         if websocket is None:
             return False
         try:
             await websocket.send_json(message)
             return True
         except Exception as e:
-            logger.error("[WS] Помилка відправки на екран %s: %s", session.tablet_id, e)
+            logger.error("[WS] Could not send to screen %s: %s", session.screen_id, e)
             self.disconnect(websocket)
             return False
 
     async def get_valid_session(self, session_id: str | None) -> QrSession | None:
         """A valid session is one that exists and has not expired. That is all.
 
-        It deliberately no longer asks whether the tablet is connected: it is the
-        tablet's job to be there when the unlock arrives, and it reconnects in
+        It deliberately no longer asks whether the screen is connected: it is the
+        screen's job to be there when the unlock arrives, and it reconnects in
         three seconds. Asking here meant a code died the moment the Wi-Fi blinked.
         """
         return await self.sessions.get(session_id)
@@ -644,130 +631,90 @@ class ConnectionManager:
         """Takes the session away for good -- the same QR cannot be used to log in twice."""
         return await self.sessions.consume(session_id)
 
-    # --- Print grants ---
-
-    def _prune_grants(self):
-        for token in [t for t, g in self.print_grants.items() if g.is_expired]:
-            self.print_grants.pop(token, None)
-
-    def issue_print_grant(self, worker_code: str) -> str:
-        """Grants the tablet the right to print under this specific payroll number."""
-        self._prune_grants()
-        token = secrets.token_urlsafe(24)
-        self.print_grants[token] = PrintGrant(worker_code)
-        return token
-
-    def use_print_grant(self, token: str | None, worker_code: str | None) -> bool:
-        """
-        Consumes one use of the grant.
-
-        Returns False if the token is missing, expired, exhausted or was issued for a
-        different worker -- which is exactly what used to allow printing labels under
-        somebody else's name.
-        """
-        if not token or not worker_code:
-            return False
-
-        grant = self.print_grants.get(token)
-        if not grant:
-            return False
-
-        if grant.is_expired or grant.worker_code != worker_code:
-            self.print_grants.pop(token, None)
-            return False
-
-        grant.uses_left -= 1
-        if grant.uses_left <= 0:
-            self.print_grants.pop(token, None)
-        return True
-
     # --- Messaging ---
 
-    async def _spend_at_a_live_tablet(self, session_id: str) -> tuple[QrSession, WebSocket] | None:
-        """Burn the code and find the tablet that drew it — what «at the tablet» means.
+    async def _spend_at_a_live_screen(self, session_id: str) -> tuple[QrSession, WebSocket] | None:
+        """Burn the code and find the screen that drew it — what «at the screen» means.
 
         Both doors through a QR prove presence the same way: the code is spent
-        here, once, and the tablet that showed it has to be on its socket now.
+        here, once, and the screen that showed it has to be on its socket now.
         None when either half fails; the code is gone either way, which is the
         point — a second try needs the next code on the screen.
         """
         session = await self.consume_session(session_id)
         if not session:
-            logger.warning("[WS] Сесію %s не знайдено або вона вже використана.", session_id)
+            logger.warning("[WS] Session %s not found or already spent.", session_id)
             return None
 
-        websocket = self.tablet_to_ws.get(session.tablet_id)
+        websocket = self.screen_to_ws.get(session.screen_id)
         if websocket is None:
-            logger.warning("[WS] Планшет %s зараз не на зв'язку.", session.tablet_id)
+            logger.warning("[WS] Screen %s is not on its socket right now.", session.screen_id)
             return None
         return session, websocket
 
     def screen_kind(self, websocket: WebSocket) -> str:
-        """`station:<code>` for a socket a station page holds, `tablet` otherwise.
+        """`station:<code>` for a socket a station page holds, `screen` otherwise.
 
         The station's own topic is the tell, and reading it costs a dictionary
         lookup: a station page subscribes to `station:<code>` on the very
-        socket that draws its login code, and the wall kiosk subscribes to
-        nothing. Sorted only so that a socket holding two (no screen of ours
-        does) names the same one every time.
+        socket that draws its login code. Since «СК-9b» `screen` is only a
+        socket that drew no table's code -- a test's, or one left over from the
+        retired wall kiosk. Sorted only so that a socket holding two (no screen
+        of ours does) names the same one every time.
         """
         held = self.topics_by_socket.get(websocket, set())
         stations = sorted(topic for topic in held if topic.startswith("station:"))
-        return stations[0] if stations else "tablet"
+        return stations[0] if stations else "screen"
 
     async def spend_without_unlock(self, session_id: str) -> bool:
-        """Spend a code at a live tablet and leave the tablet locked («Х-4b», 09.10.2026).
+        """Spend a code at a live screen and tell the screen nothing («Х-4b», 09.10.2026).
 
-        For the promoted person with no password whom the tablet lets in: one
-        code opens one account once, exactly as for a worker, but the tablet is
-        not unlocked for printing — the person's phone is about to ask for a
-        password, not hand them a print screen. The tablet redraws its code
-        within 90 seconds.
+        For the promoted person with no password whom the screen lets in: one
+        code opens one account once, exactly as for a worker, but the screen
+        hears no `auth_success` — the person's phone is about to ask for a
+        password, and the station draws its next code on its own redraw.
         """
-        return await self._spend_at_a_live_tablet(session_id) is not None
+        return await self._spend_at_a_live_screen(session_id) is not None
 
     async def send_auth_success(
         self,
         session_id: str,
         worker_id: str,
         worker_full_name: str,
-        today_prints: dict | None = None,
-        print_role: str | None = None,
         *,
         is_hidden: bool | None = False,
         seated_at: str | None = None,
     ) -> bool:
         """
-        Unlocks the tablet and burns the QR session.
+        Tells the screen who signed in, and burns the QR session.
 
         Returns False if the session is already gone (expired or used) or the
-        tablet is not reachable right now -- the caller decides whether that is
-        an error. The socket is looked up at THIS moment through the tablet id,
-        not remembered from when the code was drawn, so a tablet that dropped and
-        came back still receives its unlock.
+        screen is not reachable right now -- the caller decides whether that is
+        an error. The socket is looked up at THIS moment through the screen id,
+        not remembered from when the code was drawn, so a screen that dropped and
+        came back still receives the frame.
 
-        «СК-9a» (24.10.2026): the code is drawn on the station page as well as
-        on the wall kiosk, and a station is a hall screen anybody walking past
-        reads. A hidden worker's name is therefore never sent, to either: the
-        screen says «Вхід виконано» without it. One rule for both screens is
-        simpler than a rule that has to ask which screen it is.
+        The frame is exactly five keys: `type`, `worker_id`, `worker_full_name`,
+        `seated`, `workplace_code`. «СК-9b» took away what the wall kiosk read
+        from it -- the day's print counts and a print grant -- with the socket's
+        print action; labels are printed over HTTP only.
+
+        «СК-9a» (24.10.2026): a station is a hall screen anybody walking past
+        reads, so a hidden worker's name is never sent: the screen says
+        «Вхід виконано» without it.
 
         «СК-23»: `seated_at` names the table a table code just seated the
         person at; the frame then says `seated: true` and the table, so the
         station shows «Вхід виконано — {ім'я} за столом» and redraws.
         """
-        found = await self._spend_at_a_live_tablet(session_id)
+        found = await self._spend_at_a_live_screen(session_id)
         if found is None:
             return False
         _, websocket = found
 
-        # Which kind of screen showed the code — the proof «СК-9b» waits for:
-        # one real login from a station before the wall kiosk may go.
+        # Which kind of screen showed the code: `station:<code>` for every real
+        # login since the wall kiosk went («СК-9b»).
         logger.info("[WS] QR login: worker %s on %s", worker_id, self.screen_kind(websocket))
-
-        # The print grant is issued together with the unlock: the QR session itself is
-        # burnt at that moment, so binding the print to it would not be possible.
-        print_token = self.issue_print_grant(worker_id)
 
         try:
             await websocket.send_json(
@@ -775,23 +722,13 @@ class ConnectionManager:
                     "type": "auth_success",
                     "worker_id": worker_id,
                     "worker_full_name": "" if is_hidden else worker_full_name,
-                    "today_prints": today_prints or {},
-                    "print_token": print_token,
-                    # Which sticker series this person's post suggests, so the
-                    # tablet can open on the run length rather than put the
-                    # day's series question to somebody whose post already
-                    # answers it («Р-13»). Null keeps the question: the screen is
-                    # the only thing that can settle it for a packer or an
-                    # undecided trainee, and a guessed series is a wasted
-                    # sticker.
-                    "print_role": print_role,
                     "seated": seated_at is not None,
                     "workplace_code": seated_at,
                 }
             )
             return True
         except Exception as e:
-            logger.error("[WS] Помилка відправки auth_success: %s. Відключаю сокет.", e)
+            logger.error("[WS] Could not send auth_success: %s. Dropping the socket.", e)
             self.disconnect(websocket)
             return False
 

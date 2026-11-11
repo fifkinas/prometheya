@@ -306,8 +306,8 @@ def clean_manager():
     manager.topic_last_sent.clear()
     manager.topic_pending.clear()
     manager.topic_trailing.clear()
-    manager.tablet_to_ws.clear()
-    manager.ws_to_tablet.clear()
+    manager.screen_to_ws.clear()
+    manager.ws_to_screen.clear()
     manager.connections_per_ip.clear()
     manager.ws_to_ip.clear()
 
