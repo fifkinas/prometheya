@@ -755,6 +755,13 @@ export const catalogKeys = {
     all: ['catalog'] as const,
     pending: (ownerKind: string, ownerId: number) =>
         ['catalog', 'pending', ownerKind, ownerId] as const,
+    /**
+     * «Налаштування моделі» («Р-25g-b»): one battery's tree, drafts and
+     * versions, per subject. `tuningAll` is what a write invalidates — a
+     * confirm turns the pending subject into the live one.
+     */
+    tuningAll: (ownerId: number) => ['catalog', 'tuning', ownerId] as const,
+    tuning: (ownerId: number, subject: string) => ['catalog', 'tuning', ownerId, subject] as const,
 };
 
 /**

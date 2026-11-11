@@ -12,28 +12,13 @@ import {
 import { ApiError } from '../../api/client';
 import { catalogKeys } from '../../api/queryKeys';
 import { Button, useConfirm, useToast } from '../../components/ui';
-import { kyivClock, kyivDate, kyivDayClock } from '../control-panel/sections/production/kyivClock';
+import { kyivClock, kyivDate } from '../control-panel/sections/production/kyivClock';
 
-import { errorMessage, type ModelQueue } from './useModelQueue';
+import { errorMessage, minutesWords, sinceWords, type ModelQueue } from './useModelQueue';
 
 const ModelViewer = lazy(() => import('./ModelViewer'));
 
 const grouped = (value: number): string => value.toLocaleString('uk-UA');
-
-/** «14:20» for today, «03.10 о 14:20» for a job that has waited since another day. */
-function sinceWords(iso: string | null): string {
-    if (!iso) return '—';
-    return kyivDate(iso) === kyivDate(new Date().toISOString())
-        ? kyivClock(iso)
-        : kyivDayClock(iso);
-}
-
-/** Whole minutes since a moment, in words: the worker reports steps, not seconds. */
-function minutesWords(iso: string | null): string {
-    if (!iso) return '';
-    const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
-    return minutes < 1 ? 'менше хвилини' : `${minutes} хв`;
-}
 
 /** «Надсилання: 45,2 з 145,8 МБ» with a bar — the one thing a 500 MB upload owes the person. */
 function UploadBar({
@@ -110,6 +95,13 @@ export interface ModelQueueBlockProps {
     queue: ModelQueue;
     /** Refetch the card row so the confirmed model's `?v=` reaches every screen. */
     onChanged: () => void;
+    /**
+     * A battery's ready job is tuned and confirmed on «Налаштування моделі»
+     * («Р-25g-b»): with this, the preview and «Підтвердити» give way to one
+     * sentence and the button that opens the screen. Cells and materials
+     * pass nothing and keep the block as it was.
+     */
+    onOpenTuning?: (() => void) | undefined;
 }
 
 /**
@@ -120,7 +112,13 @@ export interface ModelQueueBlockProps {
  * `onSnapshot`, so a picture of the pending model can never become the live
  * model's card picture.
  */
-export function ModelQueueBlock({ ownerKind, ownerId, queue, onChanged }: ModelQueueBlockProps) {
+export function ModelQueueBlock({
+    ownerKind,
+    ownerId,
+    queue,
+    onChanged,
+    onOpenTuning,
+}: ModelQueueBlockProps) {
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -214,6 +212,7 @@ export function ModelQueueBlock({ ownerKind, ownerId, queue, onChanged }: ModelQ
                     })
                 }
                 onDeleteFailed={() => void remove(null)}
+                onOpenTuning={onOpenTuning}
             />
         );
     }
@@ -246,6 +245,7 @@ interface JobLinesProps {
     onConfirm: () => void;
     onDeleteReady: () => void;
     onDeleteFailed: () => void;
+    onOpenTuning?: (() => void) | undefined;
 }
 
 function JobLines({
@@ -258,6 +258,7 @@ function JobLines({
     onConfirm,
     onDeleteReady,
     onDeleteFailed,
+    onOpenTuning,
 }: JobLinesProps) {
     const busy = acting !== null;
 
@@ -299,6 +300,27 @@ function JobLines({
                 <div>
                     <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
                         Скасувати стиснення
+                    </Button>
+                </div>
+            </div>
+        );
+    }
+
+    if (job.status === 'ready' && onOpenTuning) {
+        return (
+            <div className="flex flex-col gap-2">
+                <p className="text-sm text-ink">
+                    Модель оброблено. Перевірте деталі й підтвердьте на екрані налаштування
+                </p>
+                <p className="text-sm text-ink-muted">
+                    {job.original_name} · завантажив {job.uploaded_by_name}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                    <Button size="sm" disabled={busy} onClick={onOpenTuning}>
+                        Відкрити налаштування моделі
+                    </Button>
+                    <Button variant="ghost" size="sm" disabled={busy} onClick={onDeleteReady}>
+                        Видалити
                     </Button>
                 </div>
             </div>

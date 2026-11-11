@@ -284,3 +284,53 @@ describe('the big door («Р-25»)', () => {
         );
     });
 });
+
+describe('the tuning routes («Р-25g-b»)', () => {
+    it('confirms a processed model with its drafts and the version it was tuned on', async () => {
+        vi.mocked(api.post).mockResolvedValueOnce({
+            status: 'ok',
+            data: { v: 'new', published: 3 },
+        });
+
+        await expect(catalogApi.confirmPendingWithDrafts(12, 'v1')).resolves.toEqual({
+            v: 'new',
+            published: 3,
+        });
+        expect(api.post).toHaveBeenCalledWith(
+            '/api/v1/catalog/battery/12/model3d/pending/confirm',
+            { with_drafts: true, base_v: 'v1' },
+        );
+    });
+
+    it('reads the state of the subject asked for, off the envelope', async () => {
+        vi.mocked(api.get).mockResolvedValueOnce({ status: 'ok', data: { subject: 'pending' } });
+
+        // The shape is reported, not refused: a drifted field must not blank the screen.
+        await expect(catalogApi.getTuning(12, 'pending')).resolves.toMatchObject({
+            subject: 'pending',
+        });
+        expect(api.get).toHaveBeenCalledWith(
+            '/api/v1/catalog/battery/12/model3d/tuning?subject=pending',
+        );
+    });
+
+    it('publishes the drafts against the version on the tables, and retires one by id', async () => {
+        vi.mocked(api.post).mockResolvedValueOnce({
+            status: 'ok',
+            data: { v: 'v2', changed: true, published: 2, thumb_reset: true },
+        });
+
+        await expect(catalogApi.publishTuning(12, 'v1')).resolves.toMatchObject({
+            thumb_reset: true,
+        });
+        expect(api.post).toHaveBeenCalledWith('/api/v1/catalog/battery/12/model3d/tuning/publish', {
+            base_v: 'v1',
+        });
+
+        vi.mocked(api.post).mockResolvedValueOnce({ status: 'ok', data: { id: 7 } });
+        await catalogApi.retireTuningRule(12, 7);
+        expect(api.post).toHaveBeenLastCalledWith(
+            '/api/v1/catalog/battery/12/model3d/tuning/rules/7/retire',
+        );
+    });
+});

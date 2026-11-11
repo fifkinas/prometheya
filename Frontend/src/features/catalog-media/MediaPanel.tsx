@@ -39,6 +39,13 @@ export interface MediaPanelProps {
     canManage: boolean;
     /** Refetch the row so the new `?v=` reaches every screen showing this card. */
     onChanged: () => void;
+    /**
+     * Open «Налаштування моделі» for this card («Р-25g-b»). Battery cards
+     * only: a cell or a material has no such screen, and the prop is ignored
+     * for them. With it, an accepted model opens the screen instead of the
+     * viewer here, and the queue's ready job points there.
+     */
+    onOpenTuning?: (() => void) | undefined;
 }
 
 /** How the numbers in the report are spelled on a Ukrainian screen. */
@@ -103,7 +110,9 @@ export function MediaPanel({
     media,
     canManage,
     onChanged,
+    onOpenTuning,
 }: MediaPanelProps) {
+    const tune = ownerKind === 'battery' && canManage ? onOpenTuning : undefined;
     const toast = useToast();
     const confirm = useConfirm();
     const photoInput = useRef<HTMLInputElement>(null);
@@ -155,6 +164,15 @@ export function MediaPanel({
                 kind === 'photo'
                     ? await catalogApi.uploadPhoto(ownerKind, ownerId, file)
                     : await catalogApi.uploadModel(ownerKind, ownerId, file);
+            if (kind === 'model3d' && tune) {
+                // The model is on the tables already; its names and layers are
+                // looked at on the screen made for it, which also takes the
+                // card picture on its first render.
+                toast.success('Модель збережено');
+                onChanged();
+                tune();
+                return;
+            }
             if (kind === 'model3d') {
                 setReport(answer.data.report);
                 setLayers(answer.data.layers ?? null);
@@ -175,7 +193,7 @@ export function MediaPanel({
                 error instanceof ApiError &&
                 error.code === HEAVY_MODEL_CODE
             ) {
-                queue.start(file);
+                queue.start(file, tune);
                 return;
             }
             const message =
@@ -195,7 +213,7 @@ export function MediaPanel({
      */
     const pickModel = (file: File) => {
         if (file.size <= MAX_MODEL_BYTES) void send('model3d', file);
-        else queue.start(file);
+        else queue.start(file, tune);
     };
 
     const remove = async (kind: 'photo' | 'model3d') => {
@@ -272,6 +290,11 @@ export function MediaPanel({
                                 {viewing ? 'Згорнути перегляд' : 'Переглянути в 3D'}
                             </Button>
                         )}
+                        {media?.model3d && tune && (
+                            <Button variant="secondary" size="sm" onClick={tune}>
+                                Налаштувати модель
+                            </Button>
+                        )}
                         {canManage && (
                             <>
                                 <Button
@@ -344,6 +367,7 @@ export function MediaPanel({
                         ownerId={ownerId}
                         queue={queue}
                         onChanged={onChanged}
+                        onOpenTuning={tune}
                     />
                 )}
 

@@ -115,6 +115,8 @@ interface BatteryCardModalProps {
     onChanged: () => void;
     /** Refetch the cell directory after «Інший елемент…» wrote a row. */
     onCellsChanged: () => void;
+    /** «Налаштування моделі» for this card («Р-25g-b»): the screen replaces the list. */
+    onOpenTuning?: (cardId: number) => void;
 }
 
 /** The five identity columns of a stored card, or null when it has none. */
@@ -187,6 +189,7 @@ export default function BatteryCardModal({
     onNewRevision,
     onChanged,
     onCellsChanged,
+    onOpenTuning,
 }: BatteryCardModalProps) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -731,6 +734,9 @@ export default function BatteryCardModal({
                                 media={card.media ?? null}
                                 canManage={canManage}
                                 onChanged={onChanged}
+                                onOpenTuning={
+                                    onOpenTuning ? () => onOpenTuning(card.id) : undefined
+                                }
                             />
                         )}
                         {card !== null && <ColorField card={card} canManage={canManage} />}

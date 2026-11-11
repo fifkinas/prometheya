@@ -1,15 +1,35 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import ModelsPanel from './ModelsPanel';
 import type { BatteryCell, BatteryConfig } from '@/api/director.api';
 
 // The editor is a screen of its own with its own test file; what this file is
-// about is the list in front of it.
+// about is the list in front of it — and the address that swaps the list for
+// «Налаштування моделі».
 vi.mock('@/features/control-panel/sections/batteries/BatteryCardModal', () => ({
-    default: () => <div>card-modal-stub</div>,
+    default: (props: { card: { id: number } | null; onOpenTuning?: (cardId: number) => void }) => (
+        <div>
+            card-modal-stub {props.card?.id}
+            <button type="button" onClick={() => props.onOpenTuning?.(props.card?.id ?? 0)}>
+                tune-from-card
+            </button>
+        </div>
+    ),
+}));
+
+vi.mock('@/features/catalog-media/ModelTuningScreen', () => ({
+    default: (props: { batteryId: number; name: string; onBack: () => void }) => (
+        <div>
+            tuning-stub {props.batteryId} {props.name}
+            <button type="button" onClick={props.onBack}>
+                back-from-tuning
+            </button>
+        </div>
+    ),
 }));
 
 function battery(id: number, name: string, over: Partial<BatteryConfig> = {}): BatteryConfig {
@@ -74,18 +94,20 @@ const CATALOGUE = [
     battery(14, 'PRO-6S3P-21700-EVE50E-02', { cell_code: 'EVE50E' }),
 ];
 
-function draw(batteries = CATALOGUE) {
+function draw(batteries = CATALOGUE, entry = '/panel/production/batteries') {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
-            <ModelsPanel
-                batteries={batteries}
-                isLoading={false}
-                cells={CELLS}
-                canManage
-                canViewWarehouse={false}
-                canManageWarehouse={false}
-            />
+            <MemoryRouter initialEntries={[entry]}>
+                <ModelsPanel
+                    batteries={batteries}
+                    isLoading={false}
+                    cells={CELLS}
+                    canManage
+                    canViewWarehouse={false}
+                    canManageWarehouse={false}
+                />
+            </MemoryRouter>
         </QueryClientProvider>,
     );
 }
@@ -191,5 +213,42 @@ describe('ModelsPanel colours («Ж-8»)', () => {
         expect(dots.find((dot) => dot.getAttribute('style') !== null)).toHaveStyle({
             backgroundColor: '#226e36',
         });
+    });
+});
+
+describe('ModelsPanel and «Налаштування моделі» («Р-25g-b»)', () => {
+    it('opens the screen cold from the address, and its back opens the card', async () => {
+        draw(CATALOGUE, '/panel/production/batteries?model=11');
+
+        expect(await screen.findByText(/tuning-stub 11 PRO-6S3P-21700-50S-01/)).toBeInTheDocument();
+        expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'back-from-tuning' }));
+
+        expect(screen.queryByText(/tuning-stub/)).not.toBeInTheDocument();
+        expect(screen.getByText(/card-modal-stub 11/)).toBeInTheDocument();
+    });
+
+    it('says the card is not found for an unknown id, with a way back to the list', async () => {
+        draw(CATALOGUE, '/panel/production/batteries?model=999');
+
+        expect(screen.getByText('Виріб не знайдено')).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'До списку батарей' }));
+
+        expect(screen.getByRole('searchbox')).toBeInTheDocument();
+    });
+
+    it('returns from a screen opened on the card to the same card', async () => {
+        draw();
+
+        await userEvent.click(screen.getByRole('button', { name: /PRO-6S3P-21700-50S-01/ }));
+        await userEvent.click(screen.getByRole('button', { name: 'tune-from-card' }));
+
+        expect(await screen.findByText(/tuning-stub 11/)).toBeInTheDocument();
+        expect(screen.queryByText(/card-modal-stub/)).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'back-from-tuning' }));
+
+        expect(await screen.findByText(/card-modal-stub 11/)).toBeInTheDocument();
     });
 });

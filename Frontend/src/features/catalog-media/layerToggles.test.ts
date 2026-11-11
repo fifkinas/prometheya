@@ -5,6 +5,8 @@ import {
     applyVisibility,
     buildLayerModel,
     paintMuted,
+    partIdOf,
+    scenePartsOf,
     shownParts,
     unknownPartsOf,
 } from './layerToggles';
@@ -165,5 +167,105 @@ describe('«Інше», the layer for parts no rule named («Ж-2c»)', () => {
         expect(unnamed.material).toBe(muted);
         expect(named.material).toBe(shared);
         expect(replaced).toEqual([shared]);
+    });
+});
+
+/**
+ * A binary glTF of four nodes, built here because the repo carries no model
+ * fixture: an unnamed root, a one-primitive part and a two-primitive part
+ * that carry the server's stamp `extras.pid`, and a part with only
+ * `extras.layer` — the shape of the plant's model processed before the stamps
+ * existed (30.10.2026). One triangle serves every primitive, and the first
+ * mesh is shared by two nodes, as the CAD's instances are.
+ */
+function aGlb(): ArrayBuffer {
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const json = {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [
+            { children: [1, 2, 3] },
+            { mesh: 0, extras: { layer: 'cells', pid: 1 } },
+            { mesh: 1, extras: { layer: 'holder', pid: 2 } },
+            { mesh: 0, extras: { layer: 'other' } },
+        ],
+        meshes: [
+            { primitives: [{ attributes: { POSITION: 0 } }] },
+            { primitives: [{ attributes: { POSITION: 0 } }, { attributes: { POSITION: 0 } }] },
+        ],
+        accessors: [
+            {
+                bufferView: 0,
+                componentType: 5126,
+                count: 3,
+                type: 'VEC3',
+                min: [0, 0, 0],
+                max: [1, 1, 0],
+            },
+        ],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }],
+        buffers: [{ byteLength: positions.byteLength }],
+    };
+    let text = JSON.stringify(json);
+    while (text.length % 4 !== 0) text += ' ';
+    const jsonBytes = new TextEncoder().encode(text);
+    const binBytes = new Uint8Array(positions.buffer);
+    const total = 12 + 8 + jsonBytes.length + 8 + binBytes.length;
+    const out = new ArrayBuffer(total);
+    const view = new DataView(out);
+    view.setUint32(0, 0x46546c67, true);
+    view.setUint32(4, 2, true);
+    view.setUint32(8, total, true);
+    view.setUint32(12, jsonBytes.length, true);
+    view.setUint32(16, 0x4e4f534a, true);
+    new Uint8Array(out, 20, jsonBytes.length).set(jsonBytes);
+    const binAt = 20 + jsonBytes.length;
+    view.setUint32(binAt, binBytes.length, true);
+    view.setUint32(binAt + 4, 0x004e4942, true);
+    new Uint8Array(out, binAt + 8, binBytes.length).set(binBytes);
+    return out;
+}
+
+describe('the node index of a part («Р-25g-b»)', () => {
+    it('is one number from the stamp and from the loader, and the loader answers for an unstamped part', async () => {
+        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const gltf = await new GLTFLoader().parseAsync(aGlb(), '');
+        const model = buildLayerModel(gltf.scene, null);
+        const carriers = model.groups.flatMap((group) => group.objects);
+        expect(carriers).toHaveLength(3);
+
+        const associations = gltf.parser.associations;
+        let compared = 0;
+        for (const carrier of carriers) {
+            const stamped = (carrier.userData as { pid?: number }).pid;
+            if (stamped === undefined) continue;
+            expect(associations.get(carrier)?.nodes).toBe(stamped);
+            compared += 1;
+        }
+        expect(compared).toBe(2);
+
+        const parts = scenePartsOf(model.groups, associations);
+        expect(parts.map((part) => [part.pid, part.layer])).toEqual([
+            [1, 'cells'],
+            [2, 'holder'],
+            [3, 'other'],
+        ]);
+    });
+
+    it('prefers the stamp, falls back to the association, and gives up without either', () => {
+        const stamped = new Mesh();
+        stamped.userData.pid = 7;
+        const plain = new Mesh();
+        const lost = new Mesh();
+        const associations = new Map<unknown, { nodes?: number }>([
+            [stamped, { nodes: 99 }],
+            [plain, { nodes: 4 }],
+        ]);
+
+        expect(partIdOf(stamped, associations)).toBe(7);
+        expect(partIdOf(plain, associations)).toBe(4);
+        expect(partIdOf(lost, associations)).toBeNull();
+        expect(partIdOf(plain, null)).toBeNull();
     });
 });

@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { BatteryCharging, Plus } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import type { BatteryCell, BatteryConfig } from '@/api/director.api';
 import { Badge, Button, Card, EmptyState, Input, Skeleton } from '@/components/ui';
@@ -10,6 +11,12 @@ import { groupByMaker, matchesQuery } from '@/lib/batteryMakers';
 import BatteryCardModal, {
     type BatteryCardPrefill,
 } from '@/features/control-panel/sections/batteries/BatteryCardModal';
+
+// Its own chunk: the list and the card load without the screen's code.
+const ModelTuningScreen = lazy(() => import('@/features/catalog-media/ModelTuningScreen'));
+
+/** The address parameter of «Налаштування моделі»: `?model=<battery id>`. */
+const MODEL_PARAM = 'model';
 
 interface ModelsPanelProps {
     /** The catalogue, fetched by the host so the section strip can count it. */
@@ -104,6 +111,74 @@ export default function ModelsPanel({
     // very modal) leaves nothing to draw — the delete closes it, and this is the
     // floor under that.
     const modalReady = editor !== null && (editor.cardId === null || editing != null);
+
+    // «Налаштування моделі» («Р-25g-b») is drawn in place of the list while
+    // `?model=` is on the address, so a reload or the Telegram link opens it
+    // cold. The editor state above is kept untouched underneath: going back
+    // shows the same card again.
+    const [params, setParams] = useSearchParams();
+    const navigate = useNavigate();
+    const rawModel = params.get(MODEL_PARAM);
+    const tuningId = rawModel !== null && /^\d+$/.test(rawModel) ? Number(rawModel) : null;
+    // True when this panel pushed the address itself, so «Назад до картки»
+    // is the browser's own Back; a cold load has no entry of ours to go back to.
+    const pushedHere = useRef(false);
+
+    const openTuning = (cardId: number) => {
+        pushedHere.current = true;
+        setParams((prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(MODEL_PARAM, String(cardId));
+            return next;
+        });
+    };
+
+    const leaveTuning = (reopenCard: boolean) => {
+        if (pushedHere.current) {
+            pushedHere.current = false;
+            void navigate(-1);
+            return;
+        }
+        setParams(
+            (prev) => {
+                const next = new URLSearchParams(prev);
+                next.delete(MODEL_PARAM);
+                return next;
+            },
+            { replace: true },
+        );
+        if (reopenCard && tuningId !== null) open(tuningId);
+    };
+
+    if (rawModel !== null) {
+        if (isLoading) return <Skeleton lines={3} className="h-[110px]" />;
+        const card = tuningId === null ? undefined : batteries.find((b) => b.id === tuningId);
+        if (!card) {
+            return (
+                <EmptyState
+                    icon={<BatteryCharging size={20} aria-hidden="true" />}
+                    title="Виріб не знайдено"
+                    description="Картки з таким номером немає в базі батарей — можливо, її видалили."
+                    action={
+                        <Button variant="secondary" size="sm" onClick={() => leaveTuning(false)}>
+                            До списку батарей
+                        </Button>
+                    }
+                />
+            );
+        }
+        return (
+            <Suspense fallback={<Skeleton lines={3} className="h-[110px]" />}>
+                <ModelTuningScreen
+                    key={card.id}
+                    batteryId={card.id}
+                    name={card.name}
+                    media={card.media}
+                    onBack={() => leaveTuning(true)}
+                />
+            </Suspense>
+        );
+    }
 
     return (
         <div className="animate-fade-in">
@@ -266,6 +341,7 @@ export default function ModelsPanel({
                     onNewRevision={(prefill) => open(null, prefill)}
                     onChanged={invalidateBatteries}
                     onCellsChanged={invalidateCells}
+                    onOpenTuning={openTuning}
                 />
             )}
         </div>

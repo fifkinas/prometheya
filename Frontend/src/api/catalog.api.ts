@@ -17,6 +17,7 @@ import { z } from 'zod';
 
 import { api, ApiError, MAX_UPLOAD_BYTES } from './client';
 import { MODEL_UPLOAD_DEADLINE_MS, type UploadProgress, xhrUpload } from './upload';
+import { validate } from './validate';
 
 /** Which catalogue the card belongs to. Matches the route's own path segment. */
 export type CatalogOwnerKind = 'battery' | 'cell' | 'material';
@@ -296,6 +297,150 @@ export function catalogThumbUrl(
     );
 }
 
+/**
+ * «Налаштування моделі» («Р-25g-b»): which model the screen tunes.
+ *
+ * `live` is the model on the tables, `pending` the processed one that waits
+ * for «Підтвердити». The contract is shared word for word with the server's
+ * brief; the browser holds no rule logic and paints what `groups` says.
+ */
+export type TuningSubject = 'live' | 'pending';
+
+/** A group's mark: what is wrong with it, or null when nothing is. */
+export const TuningMarkSchema = z.enum(['unnamed', 'unrecognised', 'guessed']).nullable();
+
+export type TuningMark = z.infer<typeof TuningMarkSchema>;
+
+const TuningSideSchema = z.object({
+    layer: z.string(),
+    layer_label: z.string(),
+    name_uk: z.string(),
+});
+
+export type TuningSide = z.infer<typeof TuningSideSchema>;
+
+/** One part whose values differ from its group's row. */
+export const TuningMemberSchema = TuningSideSchema.extend({
+    pid: z.number(),
+    draft: z.boolean(),
+});
+
+export type TuningMember = z.infer<typeof TuningMemberSchema>;
+
+/**
+ * One row of the tree: the parts sharing one key, AS THEY WILL BE once the
+ * drafts are live, in display order. `pids` are glTF node indices.
+ */
+export const TuningGroupSchema = z.object({
+    part: z.string(),
+    cad_name: z.string(),
+    count: z.number(),
+    pids: z.array(z.number()),
+    layer: z.string(),
+    layer_label: z.string(),
+    name_uk: z.string(),
+    mark: TuningMarkSchema,
+    guessed_word: z.string().nullable(),
+    match_kind: z.enum(['name', 'appearance']),
+    match_key: z.string(),
+    draft: z.boolean(),
+    was: TuningSideSchema.nullable(),
+    members: z.array(TuningMemberSchema),
+});
+
+export type TuningGroup = z.infer<typeof TuningGroupSchema>;
+
+export const TuningDraftSchema = z.object({
+    id: z.number(),
+    scope: z.string(),
+    battery_id: z.number().nullable(),
+    match_kind: z.string(),
+    match_key: z.string(),
+    media_sha: z.string().nullable(),
+    layer_code: z.string().nullable(),
+    name_uk: z.string().nullable(),
+    state: z.string(),
+    created_by_name: z.string(),
+    created_at: z.string().nullable(),
+    retired_at: z.string().nullable(),
+    retired_by_name: z.string().nullable(),
+    diff: z
+        .object({
+            part: z.string(),
+            cad_name: z.string(),
+            count: z.number(),
+            pids: z.array(z.number()),
+            before: TuningSideSchema,
+            after: TuningSideSchema,
+        })
+        .nullable(),
+});
+
+export type TuningDraft = z.infer<typeof TuningDraftSchema>;
+
+export const TuningStateSchema = z.object({
+    subject: z.enum(['live', 'pending']),
+    live: z
+        .object({
+            sha: z.string(),
+            v: z.string(),
+            confirmed_at: z.string().nullable(),
+            confirmed_by_name: z.string().nullable(),
+            updated_at: z.string().nullable(),
+        })
+        .nullable(),
+    pending: z
+        .object({
+            job_id: z.number(),
+            v: z.string(),
+            original_name: z.string(),
+            size_out: z.number().nullable(),
+            finished_at: z.string().nullable(),
+            uploaded_by_name: z.string(),
+        })
+        .nullable(),
+    base_v: z.string(),
+    geometry_sha: z.string(),
+    stale: z.boolean(),
+    groups: z.array(TuningGroupSchema),
+    drafts: z.array(TuningDraftSchema),
+    draft_count: z.number(),
+    layers: z.array(z.object({ code: z.string(), label_uk: z.string() })),
+});
+
+export type TuningState = z.infer<typeof TuningStateSchema>;
+
+/** The body of one rule: a whole group by name or look, or one part by its node. */
+export interface TuningRuleBody {
+    subject: TuningSubject;
+    match_kind: 'name' | 'appearance' | 'node';
+    match_key: string;
+    media_sha?: string;
+    layer_code?: string;
+    name_uk?: string;
+    card_only?: boolean;
+}
+
+export const TuningPublishSchema = z.object({
+    v: z.string(),
+    changed: z.boolean(),
+    published: z.number(),
+    thumb_reset: z.boolean(),
+});
+
+export type TuningPublish = z.infer<typeof TuningPublishSchema>;
+
+/** The confirm with drafts answers the stored model, plus how many drafts went live. */
+export const ConfirmWithDraftsSchema = z.object({
+    v: z.string(),
+    published: z.number(),
+});
+
+export type ConfirmWithDrafts = z.infer<typeof ConfirmWithDraftsSchema>;
+
+const statusData = (data: unknown): unknown =>
+    data && typeof data === 'object' && 'data' in data ? data.data : data;
+
 const base = (ownerKind: CatalogOwnerKind, ownerId: number): string =>
     `/api/v1/catalog/${ownerKind}/${ownerId}`;
 
@@ -400,4 +545,48 @@ export const catalogApi = {
     /** Drop the job in any state, with its spool files. */
     deletePending: (ownerKind: CatalogOwnerKind, ownerId: number) =>
         api.delete<unknown>(`${base(ownerKind, ownerId)}/model3d/pending`),
+
+    /**
+     * «Підтвердити — показувати на столах» on the tuning screen: the ready
+     * job goes on the card with the card's drafts made live in the same
+     * stamp. `base_v` is the processed model the person tuned; another one
+     * processed meanwhile is a 409 with the server's sentence.
+     */
+    confirmPendingWithDrafts: (ownerId: number, baseV: string) =>
+        api
+            .post<unknown>(`${base('battery', ownerId)}/model3d/pending/confirm`, {
+                with_drafts: true,
+                base_v: baseV,
+            })
+            .then((data) =>
+                validate(ConfirmWithDraftsSchema, statusData(data), 'confirm with drafts'),
+            ),
+
+    /**
+     * The tuning screen's state («Р-25g-b»). Reported, not refused, when the
+     * shape drifts: the server half is built in parallel against the same
+     * contract, and a renamed field must not blank the screen.
+     */
+    getTuning: (ownerId: number, subject: TuningSubject) =>
+        api
+            .get<unknown>(`${base('battery', ownerId)}/model3d/tuning?subject=${subject}`)
+            .then((data) => validate(TuningStateSchema, statusData(data), 'model tuning')),
+
+    /** One draft rule — one request per save on the screen. */
+    putTuningRule: (ownerId: number, body: TuningRuleBody) =>
+        api.put<unknown>(`${base('battery', ownerId)}/model3d/tuning/rules`, body).then(statusData),
+
+    /** «Скасувати чернетку»: the rule is retired, never deleted. */
+    retireTuningRule: (ownerId: number, ruleId: number) =>
+        api
+            .post<unknown>(`${base('battery', ownerId)}/model3d/tuning/rules/${ruleId}/retire`)
+            .then(statusData),
+
+    /** «Показувати на столах: N змін» — the drafts go live, the file is restamped once. */
+    publishTuning: (ownerId: number, baseV: string) =>
+        api
+            .post<unknown>(`${base('battery', ownerId)}/model3d/tuning/publish`, {
+                base_v: baseV,
+            })
+            .then((data) => validate(TuningPublishSchema, statusData(data), 'tuning publish')),
 };
