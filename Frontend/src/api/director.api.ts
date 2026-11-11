@@ -1773,9 +1773,9 @@ export const directorApi = {
     // No adminCode in the parameters: the server identifies the user by the HttpOnly cookie.
 
     /**
-     * «Статуси бригадирів» for one day. No date means today — what the /tv
-     * screen keeps asking; the panel passes the picker's date so
-     * «хто здав і коли» follows it instead of the wall clock.
+     * «Статуси бригадирів» for one day. No date means today; the panel passes
+     * the picker's date so «хто здав і коли» follows it instead of the wall
+     * clock.
      */
     getLiveShifts: async (dateStr?: string): Promise<ShiftLiveStatus[]> => {
         const res = await api.get<{ status: string; data: unknown }>(

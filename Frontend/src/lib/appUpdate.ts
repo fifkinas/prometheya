@@ -30,7 +30,7 @@ import { log } from '@/lib/log';
 /** Idle time before an attended screen may reload under the person. */
 export const UPDATE_IDLE_MS = 60_000;
 /**
- * The same on a screen nobody stands at (kiosk, TV, station). Not zero: a
+ * The same on a screen nobody stands at (kiosk, station). Not zero: a
  * scanner types its keystrokes as input, so a station never reloads mid-scan.
  */
 export const UPDATE_IDLE_UNATTENDED_MS = 10_000;

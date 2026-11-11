@@ -1882,7 +1882,8 @@ because the ladder has no single one:
 **Where he is not.** `employment_dates.on_the_staff()` — the wearer's bundle is
 not an external one, a subquery on `roles`, so it holds whatever the registry
 snapshot says — sits beside `on_the_books()` on every list of the floor: the
-foreman's and the print roster (`on_the_floor_today`), the public `/tv` board,
+foreman's and the print roster (`on_the_floor_today`), the public leaderboard
+(the `/tv` board's read; the page was retired 11.11.2026, «Р-27b»),
 «До заповнення» and the «Працівники» sheet of the day export. HR «Люди» keeps
 him, because the programmer has to find the card: `/admin/leaderboard` ships
 `is_external`, and `PeopleList` puts him last under «Зовнішні партнери».

@@ -176,7 +176,7 @@ function InstructionsBrowser({ openId, onOpen, onBack }: BrowserProps) {
  * own, for a link sent in a message or a QR code taped to a machine.
  *
  * A lazy route whose chunk the precache leaves out (`vite.config.ts`): the
- * wall tablet and the TV install the precache and never come here. Nothing on
+ * wall tablet and the station PCs install the precache and never come here. Nothing on
  * the station may import this module — the station's own drawer imports
  * `InstructionRows` and `InstructionDetail`, which are precached with it.
  */

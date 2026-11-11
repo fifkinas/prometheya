@@ -596,8 +596,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
     # below is exactly that. It is also why the announcement is the one
     # notification kind a senior may not switch off — see FOREMAN_RANK above
     # and `core/notification_kinds.py`.
-    # They DO appear on «Статуси бригадирів» (and the /tv copy of it) since
-    # 03.09.2026: the board asks «who may submit a shift», which SUBMIT_REPORTS
+    # They DO appear on «Статуси бригадирів» since 03.09.2026 (and did on the
+    # /tv copy of it until that page was retired, 11.11.2026, «Р-27b»): the board asks «who may submit a shift», which SUBMIT_REPORTS
     # below answers yes to — the owner confirmed that is the point. The trainee
     # labels are here because the senior solderer is who a trainee is handed to
     # on day one.

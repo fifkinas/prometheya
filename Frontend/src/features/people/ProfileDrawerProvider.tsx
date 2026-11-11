@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 
 /**
  * The drawer comes with its own chunk: the provider sits at the router's root,
- * and the TV, the kiosk and the station load it without ever opening a card.
+ * and the kiosk and the station load it without ever opening a card.
  */
 const PersonProfileDrawer = lazy(() =>
     import('./PersonProfileDrawer').then((m) => ({ default: m.PersonProfileDrawer })),

@@ -6,8 +6,9 @@ import remarkGfm from 'remark-gfm';
  *
  * Its own file so that it is its own chunk: `InstructionBody` imports it
  * lazily, and `vite.config.ts` leaves `MarkdownRenderer-*.js` out of the
- * service worker's precache, the way it leaves three.js out — the kiosk and
- * the TV install the precache and never open an instruction.
+ * service worker's precache, the way it leaves three.js out — the kiosk
+ * installs the precache and never opens an instruction; a station opens one
+ * from its drawer now and then and fetches this chunk at that moment.
  *
  * No `rehype-raw`, deliberately (plan «З-11»). Without it react-markdown turns
  * any raw HTML in the text into plain text: a `<script>` or an `<img

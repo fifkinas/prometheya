@@ -33,7 +33,8 @@ from services.spec_order import UNKNOWN_ORDER, name_sort_key, spec_priority_map
 
 
 async def get_live_shifts_status(db: AsyncSession, target_date: date | None = None):
-    # None means today — what the /tv screen and the panel's default view ask.
+    # None means today — what the panel's default view asks (and the /tv
+    # screen did until it was retired, 11.11.2026, «Р-27b»).
     # The panel can now also ask about any past day (owner, 03.09.2026):
     # «хто здав зміну і коли» has to follow the date picker, not the wall clock.
     if target_date is None:

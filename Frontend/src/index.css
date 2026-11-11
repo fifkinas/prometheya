@@ -371,18 +371,6 @@
   }
 }
 
-/* The shop-floor TV: OLED true black, always dark regardless of the theme
-   toggle. Scoped by the route root's data attribute, not a theme. */
-[data-screen="tv"] {
-  --p-canvas: #000000;
-  --p-surface: #0a0a0c;
-  --p-surface-raised: #121216;
-  --p-line: #1f1f26;
-  /* The route sets no data-theme, so a browser that reports light would hand
-     this black the light theme's words, 2.96 on it. The dark amber is 9.78. */
-  --p-warning-text: #f59e0b;
-}
-
 /* =========================================
    БАЗА
    ========================================= */
