@@ -82,6 +82,12 @@ JOB_STATUSES = ("queued", "processing", "ready", "failed")
 NO_JOB = "Завдання на стиснення для цієї картки немає — завантажте файл ще раз"
 STILL_PROCESSING = "Модель ще обробляється"
 FAILED_JOB = "Модель не пройшла обробку — видаліть завдання й завантажте інший файл"
+# «Р-25g-b»: «Підтвердити» from the tuning screen carries the version it tuned;
+# another upload replaced the job meanwhile.
+PENDING_CHANGED = (
+    "Обробили іншу модель, поки ви налаштовували — оновіть сторінку. Ваші чернетки збережено"
+)
+NO_READY = "Обробленої моделі немає — завдання ще в черзі або його видалено"
 EMPTY_FILE = "Файл порожній"
 
 _JOB_OWNER_COLUMNS: dict[str, InstrumentedAttribute[int | None]] = {
@@ -465,13 +471,38 @@ async def pending_state(db: AsyncSession, *, owner_kind: str, owner_id: int) -> 
     }
 
 
-async def load_ready(db: AsyncSession, *, owner_kind: str, owner_id: int) -> CatalogMediaJob:
-    """The ready job with its bytes, for the preview. Anything else is a 404."""
+async def load_ready(
+    db: AsyncSession, *, owner_kind: str, owner_id: int, missing: str = NO_READY
+) -> CatalogMediaJob:
+    """The ready job with its bytes, for the preview. Anything else is a 404 saying `missing`."""
     await media._require_owner(db, owner_kind, owner_id)
     job = await _job_for(db, owner_kind, owner_id)
     if job is None or job.status != "ready" or job.content is None:
-        raise NotFoundError("Обробленої моделі немає — завдання ще в черзі або його видалено")
+        raise NotFoundError(missing)
     return job
+
+
+async def pending_file(db: AsyncSession, battery_id: int) -> catalog_tuning_service.PendingFile:
+    """The battery's ready job as the tuning screen's subject «pending» («Р-25g-b»).
+
+    `load_ready`'s semantics with the screen's own 404 — a job queued again,
+    failed, confirmed from another tab or deleted is «оновіть сторінку». The
+    bytes are handed to the tuning service, which never reads this table.
+    """
+    job = await load_ready(
+        db, owner_kind="battery", owner_id=battery_id, missing=catalog_tuning_service.NO_PENDING
+    )
+    if job.content is None or job.sha256 is None:  # the schema's CHECK; narrowed for the type
+        raise NotFoundError(catalog_tuning_service.NO_PENDING)
+    return catalog_tuning_service.PendingFile(
+        job_id=job.id,
+        content=job.content,
+        sha256=job.sha256,
+        original_name=job.original_name,
+        size_out=job.byte_size,
+        finished_at=job.finished_at,
+        uploaded_by_name=job.uploaded_by_name,
+    )
 
 
 async def confirm(
@@ -482,10 +513,35 @@ async def confirm(
     `uploaded_by_name` stays the uploader's and `confirmed_by_name` is whoever
     pressed the button: a director may confirm what the programmer uploaded.
     """
+    row, _published = await confirm_pending(
+        db, owner_kind=owner_kind, owner_id=owner_id, actor_name=actor_name
+    )
+    return row
+
+
+async def confirm_pending(
+    db: AsyncSession,
+    *,
+    owner_kind: str,
+    owner_id: int,
+    actor_name: str,
+    with_drafts: bool = False,
+    base_v: str | None = None,
+) -> tuple[CatalogMedia, int]:
+    """`confirm`, and from the tuning screen («Р-25g-b») with the drafts; (row, drafts made live).
+
+    `base_v` is the job version the screen tuned: another one is a 409, the
+    job and the drafts untouched. `with_drafts` (a battery only) makes the
+    card's relevant drafts live in the SAME transaction as the job's delete
+    and the store — the one flip `publish` runs — and the result is then
+    stamped with the rules live after it: one version, one press.
+    """
     owner_name = await media._require_owner(db, owner_kind, owner_id)
     job = await _job_for(db, owner_kind, owner_id, lock=True)
     if job is None:
         raise NotFoundError(NO_JOB)
+    if base_v is not None and (job.sha256 or "")[:16] != base_v.strip().lower():
+        raise ConflictError(PENDING_CHANGED)
     if job.status in ("queued", "processing"):
         raise ConflictError(STILL_PROCESSING)
     if job.status != "ready" or job.content is None or job.sha256 is None:
@@ -500,6 +556,15 @@ async def confirm(
         layers=(job.layers or {}).get("layers"),
         frame_box=job.frame_box,
     )
+    published = 0
+    if with_drafts and owner_kind == "battery":
+        published = await catalog_tuning_service.make_drafts_live(
+            db,
+            owner_id,
+            job.content,
+            catalog_tuning_service.PENDING_ENCODING,
+            actor_name=actor_name,
+        )
     # «Р-25g-a»: stamped once more with the names and layers live at the
     # moment of the press — a rule added while the job waited is on the card.
     # The same file and the same rules give the same bytes and the same sha.
@@ -531,9 +596,14 @@ async def confirm(
         confirmed_by_name=actor_name,
         owner_name=owner_name,
         journal=journal,
+        also_journal=(
+            (catalog_tuning_service.shown_on_the_tables(owner_name, published),)
+            if published
+            else ()
+        ),
     )
     await asyncio.to_thread(delete_files, job_id)
-    return row
+    return row, published
 
 
 async def discard(db: AsyncSession, *, owner_kind: str, owner_id: int, actor_name: str) -> None:

@@ -35,6 +35,7 @@ import gzip
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import ClientDisconnect
 
@@ -427,6 +428,13 @@ async def get_pending_model_file(
     )
 
 
+class ConfirmBody(BaseModel):
+    """«Підтвердити» from the tuning screen («Р-25g-b»); no body is the old press."""
+
+    with_drafts: bool = False
+    base_v: str | None = Field(default=None, max_length=64)
+
+
 @router.post(
     "/{owner_kind}/{owner_id}/model3d/pending/confirm",
     dependencies=[Depends(RateLimit("catalog_media", limit=60, window=600))],
@@ -434,6 +442,7 @@ async def get_pending_model_file(
 async def confirm_pending_model(
     owner_kind: OwnerKind,
     owner_id: int,
+    body: ConfirmBody | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
@@ -441,13 +450,24 @@ async def confirm_pending_model(
 
     Whoever holds the write right may confirm, not only the uploader: a
     director reviewing the programmer's upload should not have to ask him to
-    press the button.
+    press the button. With `with_drafts` (a battery) the card's drafts go
+    live in the same transaction and the stored file carries them; `base_v`
+    other than the job's version is a 409 that changes nothing.
     """
     _assert_may_write(current_user, owner_kind)
-    row = await model_jobs.confirm(
-        db, owner_kind=owner_kind, owner_id=owner_id, actor_name=current_user.full_name
+    asked = body or ConfirmBody()
+    row, published = await model_jobs.confirm_pending(
+        db,
+        owner_kind=owner_kind,
+        owner_id=owner_id,
+        actor_name=current_user.full_name,
+        with_drafts=asked.with_drafts,
+        base_v=asked.base_v,
     )
-    return {"status": "success", "data": catalog_media_service.stored_view(row)}
+    return {
+        "status": "success",
+        "data": {**catalog_media_service.stored_view(row), "published": published},
+    }
 
 
 @router.delete("/{owner_kind}/{owner_id}/model3d/pending", status_code=204)

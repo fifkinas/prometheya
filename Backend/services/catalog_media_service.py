@@ -1196,6 +1196,7 @@ async def store(
     confirmed_by_name: str | None = None,
     owner_name: str | None = None,
     journal: str | None = None,
+    also_journal: Sequence[str] = (),
 ) -> CatalogMedia:
     """Put a file on a card, replacing whatever was there. Returns the stored row.
 
@@ -1208,7 +1209,9 @@ async def store(
     the job's result with `actor_name` = who uploaded it and
     `confirmed_by_name` = who pressed «Підтвердити», under its own journal line
     and in the same transaction that deletes the job. `owner_name` spares a
-    second lookup when the caller has already read it.
+    second lookup when the caller has already read it. `also_journal` are
+    lines written after the store's own, by the same person, in the same
+    commit — «показано на столах: N змін» of a confirm with drafts.
     """
     if kind not in MEDIA_KINDS:
         raise ValueError(f"unknown media kind {kind!r}")
@@ -1270,6 +1273,14 @@ async def store(
             ),
         )
     )
+    for line in also_journal:
+        db.add(
+            AdminActionLog(
+                admin_name=confirmed_by_name or actor_name,
+                action_type="Каталог",
+                description=line,
+            )
+        )
     await db.commit()
     return row
 

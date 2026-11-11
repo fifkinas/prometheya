@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, func, or_, select, update
@@ -80,6 +81,11 @@ NO_RULE = "Правило не знайдено — оновіть сторін�
 ALREADY_RETIRED = "Правило вже знято"
 EMPTY_NAME = "Назва порожня — напишіть, що це за деталь"
 EMPTY_LABEL = "Підпис порожній — напишіть, як називати шар"
+# «Р-25g-b»: the tuning screen of a processed model whose job is gone or not
+# ready (queued again, failed, confirmed from another tab, deleted).
+NO_PENDING = "Обробленої моделі немає — оновіть сторінку"
+
+SUBJECTS = ("live", "pending")
 
 
 # --- the words -------------------------------------------------------------
@@ -210,16 +216,61 @@ async def stamp_inputs(
 # --- the live model ---------------------------------------------------------
 
 
-async def _live(db: AsyncSession, battery_id: int, *, lock: bool = False) -> CatalogMedia:
+async def _live_or_none(
+    db: AsyncSession, battery_id: int, *, lock: bool = False
+) -> CatalogMedia | None:
     stmt = select(CatalogMedia).where(
         CatalogMedia.battery_id == battery_id, CatalogMedia.kind == "model3d"
     )
     if lock:
         stmt = stmt.with_for_update()
-    row = (await db.execute(stmt)).scalar_one_or_none()
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _live(db: AsyncSession, battery_id: int, *, lock: bool = False) -> CatalogMedia:
+    row = await _live_or_none(db, battery_id, lock=lock)
     if row is None:
         raise NotFoundError(NO_MODEL)
     return row
+
+
+@dataclass(frozen=True)
+class PendingFile:
+    """A card's READY job, handed in by `model_jobs` («Р-25g-b»).
+
+    `model_jobs` imports this module, so the job is loaded there and passed
+    here as bytes and facts — this module never reads `catalog_media_jobs`.
+    The content is the worker's gzip; a model processed before «Р-25g-a» (the
+    plant's `6S3P_EVE50E.glb`) carries `extras.layer` and no `part` / `pid`,
+    and needs none: the classifier works from the CAD names in the file.
+    """
+
+    job_id: int
+    content: bytes
+    sha256: str
+    original_name: str
+    size_out: int | None
+    finished_at: datetime | None
+    uploaded_by_name: str
+
+    @property
+    def v(self) -> str:
+        # The value `model_jobs.job_view` gives the panel as `v`.
+        return self.sha256[:16]
+
+    def view(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "v": self.v,
+            "original_name": self.original_name,
+            "size_out": self.size_out,
+            "finished_at": _iso(self.finished_at),
+            "uploaded_by_name": self.uploaded_by_name,
+        }
+
+
+# The worker stores every result gzipped (`prepare_model`, `mtime=0`).
+PENDING_ENCODING = "gzip"
 
 
 def require_battery(owner_kind: str) -> None:
@@ -277,33 +328,90 @@ def _match_of(part: str) -> tuple[str, str]:
     return "appearance", part[len(battery_layers.PART_NAMELESS) :]
 
 
+def _value(
+    classification: battery_layers.Classification, pid: int, labels: Mapping[str, str]
+) -> tuple[str, str]:
+    """One part's (layer, name on the tables) under a classification."""
+    return classification.assignments[pid], _name(classification, pid, labels)
+
+
+def _row_value(
+    classification: battery_layers.Classification, pids: list[int], labels: Mapping[str, str]
+) -> tuple[tuple[str, str], int]:
+    """The value most of a group's parts share — a tie is the lowest pid's — and its first pid.
+
+    A group is uniform unless a rule names one node of it, so this is almost
+    always the first part's value; the majority keeps one renamed part of
+    eight from renaming the row.
+    """
+    counts: dict[tuple[str, str], int] = {}
+    first: dict[tuple[str, str], int] = {}
+    for pid in pids:
+        value = _value(classification, pid, labels)
+        counts[value] = counts.get(value, 0) + 1
+        first.setdefault(value, pid)
+    best = max(counts, key=lambda value: (counts[value], -first[value]))
+    return best, first[best]
+
+
+def _side_of(layer: str, name: str, labels: Mapping[str, str]) -> dict[str, Any]:
+    return {"layer": layer, "layer_label": media.label_of(layer, labels), "name_uk": name}
+
+
 def _groups(
-    classification: battery_layers.Classification, labels: Mapping[str, str]
+    live: battery_layers.Classification,
+    drafted: battery_layers.Classification,
+    labels: Mapping[str, str],
 ) -> list[dict[str, Any]]:
-    """The tree's rows: one per group key, in the viewer's layer order, then by CAD name."""
+    """The tree's rows as they will be once the drafts are live («Р-25g-b»).
+
+    One row per group key, in the viewer's layer order, then by CAD name. The
+    row carries the drafted reading — what the person is building, and what
+    the screen paints part by part, so the browser holds no rule logic. A row
+    that differs from what is live is `draft`, with the live values in `was`;
+    `members` lists only the parts whose own values differ from the row's (a
+    rule on one node), and is empty for almost every group. The group key does
+    not depend on the rules, so both readings group the parts alike.
+    """
     pids: dict[str, list[int]] = {}
-    for pid in sorted(classification.assignments):
-        pids.setdefault(classification.parts[pid], []).append(pid)
+    for pid in sorted(drafted.assignments):
+        pids.setdefault(drafted.parts[pid], []).append(pid)
     order = {code: position for position, code in enumerate(LAYER_CODES)}
     groups: list[dict[str, Any]] = []
     for part, members in pids.items():
-        first = members[0]
-        layer = classification.assignments[first]
+        (layer, name), shown_by = _row_value(drafted, members, labels)
+        live_value, _ = _row_value(live, members, labels)
+        draft = (layer, name) != live_value
         match_kind, match_key = _match_of(part)
-        mark = _mark(classification, first)
+        mark = _mark(drafted, shown_by)
+        odd: list[dict[str, Any]] = []
+        for pid in members:
+            value = _value(drafted, pid, labels)
+            if value == (layer, name):
+                continue
+            odd.append(
+                {
+                    "pid": pid,
+                    **_side_of(*value, labels),
+                    "draft": value != _value(live, pid, labels),
+                }
+            )
         groups.append(
             {
                 "part": part,
-                "cad_name": classification.part_names.get(part, ""),
+                "cad_name": drafted.part_names.get(part, ""),
                 "count": len(members),
                 "pids": members,
                 "layer": layer,
                 "layer_label": media.label_of(layer, labels),
-                "name_uk": _name(classification, first, labels),
+                "name_uk": name,
                 "mark": mark,
                 "guessed_word": _guess_word(match_key) if mark == MARK_GUESSED else None,
                 "match_kind": match_kind,
                 "match_key": match_key,
+                "draft": draft,
+                "was": _side_of(*live_value, labels) if draft else None,
+                "members": odd,
             }
         )
     groups.sort(key=lambda group: (order.get(group["layer"], 99), group["cad_name"].lower()))
@@ -377,24 +485,57 @@ def _side(
 # --- the tuning state -------------------------------------------------------
 
 
-async def tuning_state(db: AsyncSession, battery_id: int) -> dict[str, Any]:
-    """What the tuning screen draws: the live version, the groups, the drafts and their diffs."""
+def _subject_file(row: CatalogMedia | None, pending: PendingFile | None) -> tuple[bytes, str]:
+    """The bytes the screen tunes: the pending job's when given, else the confirmed file's."""
+    if pending is not None:
+        return pending.content, PENDING_ENCODING
+    if row is None:
+        raise NotFoundError(NO_MODEL)
+    return row.content, row.content_encoding
+
+
+def _live_view(row: CatalogMedia) -> dict[str, Any]:
+    return {
+        "sha": row.sha256,
+        "v": row.sha256[:16],
+        "confirmed_at": _iso(row.confirmed_at),
+        "confirmed_by_name": row.confirmed_by_name,
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+async def tuning_state(
+    db: AsyncSession, battery_id: int, *, pending: PendingFile | None = None
+) -> dict[str, Any]:
+    """What the tuning screen draws: the version, the drafted groups, the drafts and their diffs.
+
+    Two subjects («Р-25g-b»): the confirmed file (`pending=None`, the subject
+    «live»), or the card's ready job before «Підтвердити» (`pending` — the
+    route loads it through `model_jobs`). The same classification runs over
+    either file; for a pending one `live` is the confirmed model's block, or
+    None on a card that has none yet, and `stale` is always False — the
+    confirm stamps the job afresh anyway.
+    """
     await media._require_owner(db, "battery", battery_id)
-    row = await _live(db, battery_id)
+    row = await _live_or_none(db, battery_id)
+    content, encoding = _subject_file(row, pending)
     rules = await _rules(db, battery_id, with_drafts=True)
     labels = await load_labels(db)
     views = await load_views(db, battery_id)
     live_rows = [_row(rule) for rule in rules if rule.state == "live"]
     all_rows = [_row(rule) for rule in rules]
+    on_the_tables = row if pending is None else None
 
-    def compute() -> tuple[_Reading, str]:
-        reading = _read(row.content, row.content_encoding, live_rows, all_rows)
+    def compute() -> tuple[_Reading, str | None]:
+        reading = _read(content, encoding, live_rows, all_rows)
+        if on_the_tables is None:
+            return reading, None
         # Whether the file on the tables carries what is live now — an old file
         # without `part` / `pid`, a live rule retired, a label renamed.
         fresh = media.restamp(
-            row.content,
+            on_the_tables.content,
             inputs=media.StampInputs(rows=tuple(live_rows), labels=labels, views=views),
-            encoding=row.content_encoding,
+            encoding=on_the_tables.content_encoding,
             pack=False,
         )
         return reading, fresh.sha256
@@ -411,6 +552,7 @@ async def tuning_state(db: AsyncSession, battery_id: int) -> dict[str, Any]:
                 "part": part,
                 "cad_name": reading.live.part_names.get(part, ""),
                 "count": len(pids),
+                "pids": pids,
                 "before": _side(reading.live, pids, labels),
                 "after": _side(reading.drafted, pids, labels),
             }
@@ -418,20 +560,15 @@ async def tuning_state(db: AsyncSession, battery_id: int) -> dict[str, Any]:
             view["diff"] = None
         draft_views.append(view)
 
-    version = row.sha256[:16]
     return {
-        "live": {
-            "sha": row.sha256,
-            "v": version,
-            "confirmed_at": _iso(row.confirmed_at),
-            "confirmed_by_name": row.confirmed_by_name,
-            "updated_at": _iso(row.updated_at),
-        },
-        "base_v": version,
+        "subject": "pending" if pending is not None else "live",
+        "pending": pending.view() if pending is not None else None,
+        "live": _live_view(row) if row is not None else None,
+        "base_v": pending.v if pending is not None else (row.sha256[:16] if row else None),
         "geometry_sha": reading.geometry_sha,
         # True when a publish with no drafts would still write a new file.
-        "stale": live_sha != row.sha256,
-        "groups": _groups(reading.live, labels),
+        "stale": row is not None and live_sha is not None and live_sha != row.sha256,
+        "groups": _groups(reading.live, reading.drafted, labels),
         "drafts": draft_views,
         "draft_count": len(draft_views),
         "layers": [
@@ -470,9 +607,21 @@ def _what(owner_name: str, cad_name: str, count: int) -> str:
 
 
 async def put_rule(
-    db: AsyncSession, battery_id: int, payload: RuleInput, *, actor_name: str
+    db: AsyncSession,
+    battery_id: int,
+    payload: RuleInput,
+    *,
+    actor_name: str,
+    pending: PendingFile | None = None,
 ) -> dict[str, Any]:
-    """Create or replace one draft rule; the old draft for the same key is retired."""
+    """Create or replace one draft rule; the old draft for the same key is retired.
+
+    The part must exist in the file being tuned — the confirmed one, or the
+    ready job's (`pending`, «Р-25g-b») — and a node rule is pinned to that
+    file's geometry. The draft itself belongs to the card, not to a file: the
+    row written while tuning the pending model is the one a later publish of
+    the confirmed model picks up.
+    """
     owner_name = await media._require_owner(db, "battery", battery_id)
     if payload.match_kind not in battery_layers.RULE_MATCH_KINDS:
         raise ValidationError("Правило шукає деталь за назвою, за виглядом або за однією деталлю")
@@ -499,7 +648,9 @@ async def put_rule(
     if payload.match_kind != "node":
         media_sha = None
 
-    row = await _live(db, battery_id)
+    content, encoding = _subject_file(
+        await _live_or_none(db, battery_id) if pending is None else None, pending
+    )
     rules = await _rules(db, battery_id, with_drafts=True)
     labels = await load_labels(db)
     candidate = battery_layers.RuleRow(
@@ -512,9 +663,7 @@ async def put_rule(
     )
     before_rows = [_row(rule) for rule in rules]
     after_rows = [*before_rows, candidate]
-    reading = await asyncio.to_thread(
-        _read, row.content, row.content_encoding, before_rows, after_rows
-    )
+    reading = await asyncio.to_thread(_read, content, encoding, before_rows, after_rows)
     if payload.match_kind == "node" and media_sha != reading.geometry_sha:
         raise ConflictError(OTHER_FILE)
     pids = _targets(candidate, reading.drafted, reading.mesh_nodes)
@@ -659,20 +808,25 @@ def stale_sentence(row: CatalogMedia) -> str:
     )
 
 
-async def publish(
-    db: AsyncSession, battery_id: int, *, base_v: str, actor_name: str
-) -> dict[str, Any]:
-    """Make the drafts live and rewrite the saved file once — a new version only if it changed."""
-    owner_name = await media._require_owner(db, "battery", battery_id)
-    row = await _live(db, battery_id, lock=True)
-    if (base_v or "").strip().lower() != row.sha256[:16]:
-        raise ConflictError(stale_sentence(row))
+def shown_on_the_tables(owner_name: str, count: int) -> str:
+    """The journal line of drafts going live — the publish's and the confirm's."""
+    return f"{owner_name}: показано на столах: {changes_word(count)}"
 
+
+async def make_drafts_live(
+    db: AsyncSession, battery_id: int, content: bytes, encoding: str, *, actor_name: str
+) -> int:
+    """The card's relevant drafts go live against this file; how many — not committed.
+
+    The one flip both «Показувати на столах» and «Підтвердити» with drafts
+    («Р-25g-b») run: the card's own drafts, and a plant draft only when this
+    file has its part (`_relevant_drafts`). The live rule of the same identity
+    is retired and the draft's own row turns live — nothing is deleted. The
+    caller restamps with `stamp_inputs` afterwards, in the same transaction.
+    """
     rules = await _rules(db, battery_id, with_drafts=True)
     live_rows = [_row(rule) for rule in rules if rule.state == "live"]
-    reading = await asyncio.to_thread(
-        _read, row.content, row.content_encoding, live_rows, live_rows
-    )
+    reading = await asyncio.to_thread(_read, content, encoding, live_rows, live_rows)
     drafts = _relevant_drafts(rules, battery_id, reading)
     for draft in drafts:
         await db.execute(
@@ -696,6 +850,21 @@ async def publish(
             .values(state="live")
             .execution_options(synchronize_session=False)
         )
+    return len(drafts)
+
+
+async def publish(
+    db: AsyncSession, battery_id: int, *, base_v: str, actor_name: str
+) -> dict[str, Any]:
+    """Make the drafts live and rewrite the saved file once — a new version only if it changed."""
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    row = await _live(db, battery_id, lock=True)
+    if (base_v or "").strip().lower() != row.sha256[:16]:
+        raise ConflictError(stale_sentence(row))
+
+    published = await make_drafts_live(
+        db, battery_id, row.content, row.content_encoding, actor_name=actor_name
+    )
 
     inputs = await stamp_inputs(db, "battery", battery_id)
     if inputs is None:  # unreachable for a battery; the type says it may be
@@ -713,7 +882,7 @@ async def publish(
                 **(row.report or {}),
                 "published_by_name": actor_name,
                 "published_sha": restamped.sha256,
-                "published_changes": len(drafts),
+                "published_changes": published,
             },
         }
         if thumb_reset:
@@ -726,13 +895,13 @@ async def publish(
             .values(**values)
             .execution_options(synchronize_session=False)
         )
-    if changed or drafts:
-        _journal(db, actor_name, f"{owner_name}: показано на столах: {changes_word(len(drafts))}")
+    if changed or published:
+        _journal(db, actor_name, shown_on_the_tables(owner_name, published))
     await db.commit()
     return {
         "v": restamped.sha256[:16],
         "changed": changed,
-        "published": len(drafts),
+        "published": published,
         "thumb_reset": thumb_reset,
     }
 

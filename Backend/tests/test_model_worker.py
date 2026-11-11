@@ -662,6 +662,83 @@ async def test_nobody_is_told_without_a_chat(worker_db, spool, stub, told, a_cel
     assert told == []
 
 
+@pytest.fixture
+def delivered(monkeypatch):
+    """What reaches the stubbed `send_message` through the real `notify_chats`: (chat, text, keyboard)."""
+    sent: list[tuple[str, str, dict | None]] = []
+
+    async def record(chat_id, text, **kwargs):
+        sent.append((chat_id, text, kwargs.get("reply_markup")))
+        return True
+
+    monkeypatch.setattr(telegram_service, "send_message", record)
+    return sent
+
+
+TUNING_WORDS = (
+    "Назвіть деталі й підтвердьте: "
+    "Панель › Виробництво › Батареї → картка виробу → «Налаштувати модель»."
+)
+
+
+async def a_battery_job(db, uploader) -> CatalogMediaJob:
+    battery = BatteryConfig(name=f"PRO-6S3P-21700-50S-{uuid.uuid4().hex[:4].upper()}")
+    db.add(battery)
+    await db.flush()
+    return await a_job(db, battery=battery, uploader=uploader, raw=A_PACK)
+
+
+async def test_a_battery_is_sent_to_the_tuning_screen_by_a_button(
+    worker_db, spool, stub, uploader, delivered, monkeypatch
+):
+    """«Р-25g-b»: the message ends on the screen where the parts are named and confirmed."""
+    monkeypatch.setattr(telegram_service, "FRONTEND_URL", "https://erp.example.com")
+    job = await a_battery_job(worker_db, uploader)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    [(chat, text, keyboard)] = delivered
+    assert chat == "555000111"
+    assert text.endswith(TUNING_WORDS)
+    assert keyboard == {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "Налаштувати модель",
+                    "url": f"https://erp.example.com/panel/production/batteries?model={job.battery_id}",
+                }
+            ]
+        ]
+    }
+
+
+async def test_a_battery_on_a_private_address_gets_the_words_and_no_button(
+    worker_db, spool, stub, uploader, delivered, monkeypatch
+):
+    """A LAN address in a button makes Telegram refuse the whole message."""
+    monkeypatch.setattr(telegram_service, "FRONTEND_URL", "http://192.168.0.109:3000")
+    job = await a_battery_job(worker_db, uploader)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    [(_chat, text, keyboard)] = delivered
+    assert text.endswith(TUNING_WORDS)
+    assert keyboard is None
+
+
+async def test_a_cell_keeps_its_sentence_and_no_button(
+    worker_db, spool, stub, a_cell, uploader, delivered, monkeypatch
+):
+    monkeypatch.setattr(telegram_service, "FRONTEND_URL", "https://erp.example.com")
+    job = await a_job(worker_db, cell=a_cell, uploader=uploader)
+
+    assert await model_worker.process(await claimed(job)) == "ready"
+
+    [(_chat, text, keyboard)] = delivered
+    assert text.endswith("Перегляньте й підтвердьте: Батареї → комірка → Медіа.")
+    assert keyboard is None
+
+
 # --- a job that went away -------------------------------------------------------------------
 
 
