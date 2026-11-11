@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 
+import type { StationKind } from '@/api/production.api';
+
 import BatteryPreview from './BatteryPreview';
 import { articleTitle } from './scanTileParts';
 import {
@@ -47,6 +49,8 @@ interface RunConfirmCardProps {
      * absent, the card draws the button itself.
      */
     printSlot?: HTMLElement | null | undefined;
+    /** The table's stage: the article's model opens in its view («Р-25g-c»). */
+    stage?: StationKind | null | undefined;
 }
 
 /**
@@ -79,6 +83,7 @@ export default function RunConfirmCard({
     onDismiss,
     fieldKeyDown,
     printSlot = null,
+    stage = null,
 }: RunConfirmCardProps) {
     const rows = checkRows(subject);
     // Keyed by the row's own words, not its place: a poll that brings the
@@ -164,6 +169,7 @@ export default function RunConfirmCard({
                         media={subject.media}
                         sayWhenNone
                         fill
+                        stage={stage}
                     />
                 </div>
 

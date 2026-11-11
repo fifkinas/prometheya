@@ -18,7 +18,10 @@ import {
     catalogPendingUrl,
     megabytes,
     type CatalogMedia,
+    type LayerState,
     type PendingJob,
+    type StageView,
+    type StageViewsBlock,
     type TuningDraft,
     type TuningGroup,
     type TuningState,
@@ -30,6 +33,18 @@ import { Button, useConfirm } from '@/components/ui';
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
 
 import { resolvePartStates, shownCount, type PartState } from './partStates';
+import {
+    countsLine,
+    hasSavedDifferences,
+    isEditableStage,
+    ownFromView,
+    solderOnlyView,
+    stateCounts,
+    viewsDiffer,
+    waitingStages,
+    waitingWords,
+    type EditableStage,
+} from './stageViews';
 import type { SceneReport } from './TuningCanvas';
 import { TuningTree, type EditTarget } from './TuningTree';
 import {
@@ -418,6 +433,12 @@ function TuningView({
     const [acting, setActing] = useState<'confirm' | 'delete' | 'publish' | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [retireErrors, setRetireErrors] = useState<ReadonlyMap<number, string>>(new Map());
+    // «Р-25g-c»: the stage whose view is on, the solder-points look, or null
+    // for the whole product; and the view being edited under a stage.
+    const [stageMode, setStageMode] = useState<EditableStage | 'solder' | null>(null);
+    const [localView, setLocalView] = useState<StageView | null>(null);
+    const [viewActing, setViewActing] = useState<'save' | 'reset' | null>(null);
+    const [viewError, setViewError] = useState<string | null>(null);
     const rows = useRef(new Map<string, HTMLElement>());
 
     const tree = useMemo(
@@ -436,20 +457,29 @@ function TuningView({
     );
     const selection = useMemo(() => selectedGroup?.pids ?? null, [selectedGroup]);
 
-    const sceneParts = report?.parts;
-    const states = useMemo(
+    const views = state.stage_views;
+    const editableStage = stageMode !== null && stageMode !== 'solder' ? stageMode : null;
+    const layerCodes = useMemo(() => state.layers.map((layer) => layer.code), [state.layers]);
+    const activeView = useMemo(
         () =>
-            resolvePartStates({
-                parts: (sceneParts ?? []).map((part) => ({
-                    pid: part.pid,
-                    layer: layerOf.get(part.pid) ?? part.layer,
-                })),
-                hiddenLayers,
-                own,
-                selection: selection === null ? null : new Set(selection),
-            }),
-        [sceneParts, layerOf, hiddenLayers, own, selection],
+            stageMode === 'solder' ? solderOnlyView(layerCodes) : editableStage ? localView : null,
+        [stageMode, editableStage, localView, layerCodes],
     );
+
+    const sceneParts = report?.parts;
+    const states = useMemo(() => {
+        const parts = (sceneParts ?? []).map((part) => ({
+            pid: part.pid,
+            layer: layerOf.get(part.pid) ?? part.layer,
+        }));
+        return resolvePartStates({
+            parts,
+            // Under a stage the three-way control stands in for the layer eyes.
+            hiddenLayers: editableStage ? new Set<string>() : hiddenLayers,
+            own: activeView ? ownFromView(parts, activeView, own) : own,
+            selection: selection === null ? null : new Set(selection),
+        });
+    }, [sceneParts, layerOf, editableStage, hiddenLayers, activeView, own, selection]);
 
     const url =
         subject === 'pending'
@@ -532,6 +562,30 @@ function TuningView({
         },
         [batteryId, onThumbNeeded, queryClient],
     );
+
+    const chooseStage = (next: EditableStage | 'solder' | null) => {
+        setStageMode(next);
+        setViewError(null);
+        const effective = next !== null && next !== 'solder' ? views?.effective[next] : undefined;
+        setLocalView(effective ? { ...effective } : null);
+    };
+
+    const setLayerState = (code: string, value: LayerState) =>
+        setLocalView((current) => (current ? { ...current, [code]: value } : current));
+
+    const writeView = async (stage: EditableStage, layers: StageView, kind: 'save' | 'reset') => {
+        setViewActing(kind);
+        setViewError(null);
+        try {
+            await catalogApi.putStageView(batteryId, stage, layers);
+            setLocalView({ ...layers });
+            await queryClient.invalidateQueries({ queryKey: catalogKeys.tuningAll(batteryId) });
+        } catch (failure) {
+            setViewError(failureWords(failure));
+        } finally {
+            setViewActing(null);
+        }
+    };
 
     const openLayer = (code: string) => setOpenLayers((current) => new Set(current).add(code));
 
@@ -620,15 +674,31 @@ function TuningView({
 
     const ready = report?.status === 'ready';
     const total = report?.parts.length ?? 0;
-    const countLine = ready
-        ? `Показано ${shownCount(states)} із ${total} ${total % 10 === 1 && total % 100 !== 11 ? 'деталі' : 'деталей'}`
-        : null;
+    const countLine = !ready
+        ? null
+        : stageMode !== null
+          ? countsLine(stateCounts(states))
+          : `Показано ${shownCount(states)} із ${total} ${total % 10 === 1 && total % 100 !== 11 ? 'деталі' : 'деталей'}`;
     const selectionLine = selectedGroup
         ? `Виділено: ${selectedGroup.name_uk} ×${selectedGroup.count} — решта бліда`
         : null;
 
     const busy = acting !== null;
-    const button = publishButton(state.draft_count, state.stale);
+    // The views a confirm stamps anyway; only the live file can lag behind one.
+    const waiting = subject === 'live' && views ? waitingStages(views) : [];
+    const waitingLine = waitingWords(waiting.map((stage) => stage.label));
+    const button = publishButton(state.draft_count, state.stale, waiting.length);
+    const stageName =
+        editableStage === null
+            ? ''
+            : (views?.stages.find((stage) => stage.code === editableStage)?.label_uk ??
+              editableStage);
+    const canSave =
+        editableStage !== null &&
+        localView !== null &&
+        viewsDiffer(localView, views?.effective[editableStage] ?? {});
+    const canReset =
+        editableStage !== null && views !== null && hasSavedDifferences(views, editableStage);
     const activeDrafts = state.drafts.filter((draft) => draft.retired_at === null);
 
     const truth =
@@ -652,8 +722,9 @@ function TuningView({
                     На столах: версія від{' '}
                     {dayMonth(state.live?.confirmed_at ?? state.live?.updated_at)}
                     {state.draft_count > 0 && ` · чернетка: ${changesWord(state.draft_count)}`}
+                    {waitingLine && ` · ${waitingLine}`}
                 </p>
-                {state.stale && state.draft_count === 0 && (
+                {state.stale && state.draft_count === 0 && waiting.length === 0 && (
                     <p className="text-sm text-ink-muted">
                         Файл на столах ще без чинних назв і шарів — його треба оновити.
                     </p>
@@ -696,6 +767,10 @@ function TuningView({
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
                 <div className="flex min-w-0 flex-col gap-4">
+                    {views !== null && (
+                        <StageRow stages={views.stages} mode={stageMode} onChoose={chooseStage} />
+                    )}
+
                     <Suspense
                         fallback={
                             <div className="flex h-[clamp(320px,62vh,720px)] items-center justify-center rounded-lg border border-line bg-surface text-sm text-ink-muted">
@@ -733,7 +808,20 @@ function TuningView({
                 </div>
 
                 <aside className="flex min-w-0 flex-col rounded-lg border border-line bg-surface lg:max-h-[calc(100dvh-160px)]">
-                    <div className="flex flex-col gap-3 border-b border-line p-4">
+                    {editableStage !== null && (
+                        <div className="flex flex-col gap-1 border-b border-line p-4">
+                            <h3 className="text-base font-semibold text-ink">
+                                Вигляд «{stageName}» для {name}
+                            </h3>
+                            <p className="text-sm text-ink-muted">
+                                Так модель відкривається на столах «{stageName}». «Фоном» — видно,
+                                але блідо й не натискається.
+                            </p>
+                        </div>
+                    )}
+                    <div
+                        className={`flex flex-col gap-3 border-b border-line p-4 ${editableStage !== null ? 'hidden' : ''}`}
+                    >
                         <div className="flex items-baseline justify-between gap-2">
                             <h3 className="text-base font-semibold text-ink">Деталі</h3>
                             <span className="text-sm text-ink-muted tnum">
@@ -815,11 +903,89 @@ function TuningView({
                                 layers: state.layers,
                             }}
                             rowRef={rowRef}
+                            layerStates={editableStage !== null ? localView : null}
+                            onLayerState={setLayerState}
                         />
                     </div>
+                    {editableStage !== null && (
+                        <div className="flex flex-col gap-2 border-t border-line p-4">
+                            <Button
+                                disabled={!canSave || viewActing !== null}
+                                isLoading={viewActing === 'save'}
+                                onClick={() =>
+                                    localView && void writeView(editableStage, localView, 'save')
+                                }
+                            >
+                                Зберегти як вигляд «{stageName}» для цього виробу
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                disabled={!canReset || viewActing !== null}
+                                isLoading={viewActing === 'reset'}
+                                onClick={() => {
+                                    const defaults = views?.defaults[editableStage];
+                                    if (defaults) void writeView(editableStage, defaults, 'reset');
+                                }}
+                            >
+                                Повернути типовий вигляд
+                            </Button>
+                            {viewError && <p className="text-sm text-danger">{viewError}</p>}
+                        </div>
+                    )}
                 </aside>
             </div>
         </Shell>
+    );
+}
+
+interface StageRowProps {
+    stages: StageViewsBlock['stages'];
+    mode: EditableStage | 'solder' | null;
+    onChoose: (next: EditableStage | 'solder' | null) => void;
+}
+
+/**
+ * «Вигляд: Увесь виріб | Збірка | Зварювання | Паяння» and the solder-points
+ * look («Р-25g-c»). The stage names come from the server; «ВТК» sees the
+ * whole product and is not offered.
+ */
+function StageRow({ stages, mode, onChoose }: StageRowProps) {
+    return (
+        <div className="flex flex-wrap items-center gap-2">
+            <span className="overline">Вигляд</span>
+            <div className="flex flex-wrap gap-1" role="group" aria-label="Вигляд моделі">
+                <Button
+                    size="sm"
+                    variant={mode === null ? 'secondary' : 'ghost'}
+                    aria-pressed={mode === null}
+                    onClick={() => onChoose(null)}
+                >
+                    Увесь виріб
+                </Button>
+                {stages
+                    .filter((stage) => isEditableStage(stage.code))
+                    .map((stage) => (
+                        <Button
+                            key={stage.code}
+                            size="sm"
+                            variant={mode === stage.code ? 'secondary' : 'ghost'}
+                            aria-pressed={mode === stage.code}
+                            onClick={() => isEditableStage(stage.code) && onChoose(stage.code)}
+                        >
+                            {stage.label_uk}
+                        </Button>
+                    ))}
+            </div>
+            <Button
+                size="sm"
+                variant={mode === 'solder' ? 'secondary' : 'ghost'}
+                aria-pressed={mode === 'solder'}
+                className="sm:ml-auto"
+                onClick={() => onChoose(mode === 'solder' ? null : 'solder')}
+            >
+                Показати лише точки пайки
+            </Button>
+        </div>
     );
 }
 

@@ -12,7 +12,11 @@ vi.mock('./scanSound', () => ({ playScanSound: vi.fn() }));
 
 // three.js has no WebGL in jsdom; the viewer's own tests are its business.
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
-    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+    default: ({ url, stage }: { url: string; stage?: string | null }) => (
+        <div data-testid="model-viewer" data-stage={stage ?? ''}>
+            {url}
+        </div>
+    ),
 }));
 
 const CARD: BatteryCard = {
@@ -55,6 +59,20 @@ describe('LastScanFeedback — the scan card («У-4»)', () => {
         expect(await screen.findByTestId('model-viewer')).toHaveTextContent(
             '/api/v1/catalog/battery/7/model3d?v=abc',
         );
+    });
+
+    it('hands the table stage to the model, and none without one («Р-25g-c»)', async () => {
+        const feedback = accepted('welded', {
+            ...CARD,
+            media: { photo: null, model3d: 'abc', model3d_thumb: null },
+        });
+        const { rerender } = render(
+            <LastScanFeedback feedback={feedback} lastScan={null} stage="welding" />,
+        );
+        expect(await screen.findByTestId('model-viewer')).toHaveAttribute('data-stage', 'welding');
+
+        rerender(<LastScanFeedback feedback={feedback} lastScan={null} />);
+        expect(screen.getByTestId('model-viewer')).toHaveAttribute('data-stage', '');
     });
 
     it('gives the model the full card width, the serial and the phrase under it («У-4c»)', async () => {

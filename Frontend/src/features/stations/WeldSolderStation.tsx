@@ -165,6 +165,7 @@ export default function WeldSolderStation({ code, view, kind }: WeldSolderStatio
                     }
                     idle={freeTile ? <LoginQrTile /> : undefined}
                     foundAt={kind}
+                    stage={view.effective_kind ?? view.workplace.station_kind}
                 />
             </StationWorkArea>
 

@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { authApi } from '@/api/authService';
+import type { StationKind } from '@/api/production.api';
 import { authKeys } from '@/api/queryKeys';
 import { Card } from '@/components/ui';
 import { eventStageLabel } from '@/features/production/stageLabels';
@@ -22,7 +23,15 @@ import { serialForPeople } from '@/lib/serial';
  * The band under it is the station's: a pack of another article than the one
  * scanned before it is named, never refused.
  */
-export default function LatestScanCard() {
+interface LatestScanCardProps {
+    /**
+     * The stage of the table the person is bound to: the model opens in its
+     * view, as on the station («Р-25g-c»). Null away from a table.
+     */
+    stage?: StationKind | null | undefined;
+}
+
+export default function LatestScanCard({ stage = null }: LatestScanCardProps) {
     const day = todayKyivISO();
     const production = useQuery({
         queryKey: authKeys.myProduction(day),
@@ -59,6 +68,7 @@ export default function LatestScanCard() {
                 batteryId={latest.battery.id}
                 name={latest.battery.name}
                 media={latest.battery.media}
+                stage={stage}
             />
             <p className="text-base font-semibold text-ink">Перевірте: той самий виріб?</p>
             {changedFrom && (

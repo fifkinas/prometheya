@@ -237,7 +237,7 @@ export function TableTab({ table, onReleased, atStation = false, seatedWorkerId 
                 )}
             </Card>
 
-            <LatestScanCard />
+            <LatestScanCard stage={workplace.station_kind} />
 
             {isAssembly ? (
                 <>

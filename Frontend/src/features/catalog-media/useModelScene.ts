@@ -48,7 +48,7 @@ import type { GLTF, GLTFParser } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 import { z } from 'zod';
 
-import { CatalogLayerSchema } from '@/api/catalog.api';
+import { CatalogLayerSchema, StageViewSchema, type StageView } from '@/api/catalog.api';
 
 import {
     applyVisibility,
@@ -101,6 +101,14 @@ interface GltfImage {
  * canvas with nothing in the console.
  */
 const FrameBoxSchema = z.object({ min: z.array(z.number()), max: z.array(z.number()) });
+
+/**
+ * The stage views the stamp wrote into the root extras («Р-25g-c»): stage to
+ * layer code to state. Parsed like the camera box; a file stamped before the
+ * views existed has none, and a malformed one counts as none, so the station
+ * then shows the whole product, as it always did.
+ */
+const StageViewsSchema = z.record(z.string(), StageViewSchema);
 
 export type ModelStatus = 'loading' | 'ready' | 'failed' | 'lost';
 
@@ -181,7 +189,9 @@ export interface ModelScene {
      * stamp `extras.pid`, else the loader's own record) and the layer the
      * FILE puts it in. Empty until the model is ready.
      */
-    parts: readonly { pid: number; layer: string }[];
+    parts: readonly { pid: number; layer: string; name: string | null }[];
+    /** The file's stage views («Р-25g-c»), or null when the file carries none. */
+    stageViews: Readonly<Record<string, StageView>> | null;
     /**
      * Paint each part as `shown`, `ghost` or `hidden` («Р-25g-b»). A part
      * the map does not name is shown. Takes over from the layer switches
@@ -507,6 +517,7 @@ export function useModelScene({
     const [unknownParts, setUnknownParts] = useState(0);
     const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
     const [parts, setParts] = useState<ScenePart[]>([]);
+    const [stageViews, setStageViews] = useState<Record<string, StageView> | null>(null);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -517,6 +528,7 @@ export function useModelScene({
         setWarning(null);
         setGroups([]);
         setParts([]);
+        setStageViews(null);
         setUnplaced(0);
         setUnknownParts(0);
         setHidden(new Set());
@@ -795,7 +807,11 @@ export function useModelScene({
                 // `gltf.userData`, which is why the upload step writes the
                 // manifest and the camera box there: the viewer has both the
                 // moment parsing ends and never makes a second request.
-                const root = gltf.userData as { layers?: unknown; frame_box?: unknown };
+                const root = gltf.userData as {
+                    layers?: unknown;
+                    frame_box?: unknown;
+                    stage_views?: unknown;
+                };
                 const box = FrameBoxSchema.safeParse(root.frame_box);
                 stage.frameBox = box.success ? box.data : null;
                 scene.add(gltf.scene);
@@ -824,6 +840,8 @@ export function useModelScene({
                 }
                 setGroups(layers.groups);
                 setParts(stage.parts);
+                const views = StageViewsSchema.safeParse(root.stage_views);
+                setStageViews(views.success ? views.data : null);
                 setUnplaced(layers.unplaced);
                 setUnknownParts(unknownPartsOf(manifest.data));
 
@@ -962,6 +980,7 @@ export function useModelScene({
         hideAll,
         goHome,
         parts,
+        stageViews,
         setPartStates,
         setSelection,
         setLayerOverrides,

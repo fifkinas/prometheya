@@ -35,7 +35,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core import battery_layers
+from core import battery_layers, stage_views
 from core.errors import ConflictError, NotFoundError, ValidationError
 from core.glb import mesh_node_indices
 from core.plural import plural
@@ -286,12 +286,18 @@ class _Reading:
     live: battery_layers.Classification
     drafted: battery_layers.Classification
     mesh_nodes: frozenset[int]
+    #: The stage views the file carries in its root extras («Р-25g-c»), None without.
+    views_on_file: dict[str, dict[str, str]] | None = None
 
 
 def _read(content: bytes, encoding: str, live: list[Any], drafted: list[Any]) -> _Reading:
     glb = media.read_stored(content, encoding)
     geometry = media.geometry_sha(glb)
+    root = glb.gltf.get("extras")
     return _Reading(
+        views_on_file=stage_views.clean_on_file(
+            root.get("stage_views") if isinstance(root, dict) else None
+        ),
         geometry_sha=geometry,
         live=battery_layers.classify(
             glb.gltf, battery_layers.PartRules.from_rows(live, geometry_sha=geometry)
@@ -574,6 +580,106 @@ async def tuning_state(
         "layers": [
             {"code": code, "label_uk": media.label_of(code, labels)} for code in LAYER_CODES
         ],
+        "stage_views": stage_views_block(views, reading.views_on_file),
+    }
+
+
+# --- the stage views («Р-25g-c») ----------------------------------------------
+
+
+def stage_views_block(
+    saved: Mapping[str, Mapping[str, str]], on_file: dict[str, dict[str, str]] | None
+) -> dict[str, Any]:
+    """What the screen's stage row needs: the defaults, the card's differences, the result.
+
+    `on_file` is what the tuned file carries — None for a file stamped before
+    «Р-25g-c», which the station shows as the whole product. A saved view
+    reaches the tables with the next publish or confirm, like every draft.
+    """
+    return {
+        "stages": [
+            {"code": stage, "label_uk": stage_views.STAGE_LABELS[stage]}
+            for stage in stage_views.STAGES
+        ],
+        "states": list(stage_views.STATES),
+        "defaults": {stage: dict(view) for stage, view in stage_views.DEFAULTS.items()},
+        "saved": {stage: dict(saved.get(stage) or {}) for stage in stage_views.STAGES},
+        "effective": stage_views.effective(saved),
+        "on_file": on_file,
+    }
+
+
+def _stage_label(stage: str) -> str:
+    return stage_views.STAGE_LABELS[stage]
+
+
+def _full_view(layers: Mapping[str, Any], labels: Mapping[str, str]) -> dict[str, str]:
+    """A view as sent: all nine codes, each one of the three states — or the sentence that refuses it."""
+    for code in layers:
+        if code not in LAYER_CODES:
+            raise ValidationError(f"Такого шару немає: «{code}» — оберіть один із дев'яти")
+    missing = [media.label_of(code, labels) for code in LAYER_CODES if code not in layers]
+    if missing:
+        names = ", ".join(f"«{name}»" for name in missing)
+        raise ValidationError(f"Вигляд має назвати всі дев'ять шарів — бракує: {names}")
+    view: dict[str, str] = {}
+    for code in LAYER_CODES:
+        state = layers[code]
+        if state not in stage_views.STATES:
+            raise ValidationError(
+                f"Шар «{media.label_of(code, labels)}» може бути лише показано, фоном або сховано"
+            )
+        view[code] = state
+    return view
+
+
+async def put_stage_view(
+    db: AsyncSession,
+    battery_id: int,
+    stage: str,
+    layers: Mapping[str, Any],
+    *,
+    actor_name: str,
+) -> dict[str, Any]:
+    """Save one stage's view of this card's model — only its difference from the default.
+
+    Saving the default view stores `{}`; there is no delete. Nothing changed
+    (the effective view is the one already in force) writes no row and no
+    journal line. Otherwise one «Каталог» line names each layer that moved,
+    «було → стало». The file is not touched here: the view reaches the
+    tables with the next «Показувати на столах» or confirm.
+    """
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    if stage not in stage_views.STAGES:
+        known = ", ".join(stage_views.STAGE_LABELS[code] for code in stage_views.STAGES)
+        raise ValidationError(f"Такого етапу немає: «{stage}» — вигляд буває для етапів {known}")
+    labels = await load_labels(db)
+    view = _full_view(layers, labels)
+    saved = await load_views(db, battery_id)
+    before = stage_views.effective_view(stage, saved.get(stage))
+    sparse = stage_views.difference(stage, view)
+    changed = stage_views.changed_layers(before, view)
+    if changed:
+        await db.execute(
+            pg_insert(CatalogStageView)
+            .values(battery_id=battery_id, stage=stage, layers=sparse, updated_by_name=actor_name)
+            .on_conflict_do_update(
+                index_elements=["battery_id", "stage"],
+                set_={"layers": sparse, "updated_by_name": actor_name, "updated_at": func.now()},
+            )
+        )
+        words = "; ".join(
+            f"{media.label_of(code, labels)} {stage_views.STATE_WORDS[was]} → "
+            f"{stage_views.STATE_WORDS[now]}"
+            for code, was, now in changed
+        )
+        _journal(db, actor_name, f"{owner_name}: вигляд «{_stage_label(stage)}»: {words}")
+        await db.commit()
+    return {
+        "stage": stage,
+        "changed": bool(changed),
+        "saved": sparse if changed else dict(saved.get(stage) or {}),
+        "effective": view,
     }
 
 

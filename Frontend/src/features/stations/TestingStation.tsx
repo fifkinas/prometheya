@@ -198,6 +198,7 @@ export default function TestingStation({ code, view }: TestingStationProps) {
                               ]
                     }
                     idle={freeTile ? <LoginQrTile /> : undefined}
+                    stage={view.effective_kind ?? view.workplace.station_kind}
                 />
             </StationWorkArea>
 

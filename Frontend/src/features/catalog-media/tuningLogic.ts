@@ -257,10 +257,12 @@ export interface PublishButton {
  * without part stamps, a renamed layer) — it offers to rewrite the file.
  * With neither there is nothing to send, and it says so by being disabled.
  */
-export function publishButton(draftCount: number, stale: boolean): PublishButton {
+export function publishButton(draftCount: number, stale: boolean, waitingViews = 0): PublishButton {
     if (draftCount > 0) {
         return { label: `Показувати на столах: ${changesWord(draftCount)}`, enabled: true };
     }
+    // «Р-25g-c»: a saved stage view reaches the tables the way a draft does.
+    if (waitingViews > 0) return { label: 'Показувати на столах', enabled: true };
     if (stale) return { label: 'Оновити модель на столах', enabled: true };
     return { label: 'Показувати на столах', enabled: false };
 }

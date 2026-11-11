@@ -270,7 +270,7 @@ A rule carries a layer, a name, or both; a rule with only a name names the part 
 
 **Who decides the scope (the owner's answer «a» to q1).** A name rule for a part the CAD named is the plant's — every card with that name gets it — unless the rule is marked `card_only`. An appearance rule and a node rule are always the card's.
 
-**The stamp.** Every mesh node's `extras` carries `layer`, `part` (`n:<key>` for a named part, `a:<appearance>` for a nameless body — two nameless bodies of the same materials share a part), `pid` (the node index) and `name_uk` (the rule's name, else the layer's label). The root `extras.layers` manifest takes its labels from `layer_labels`, keys and types unchanged; the root `extras.stage_views` is written only when the card has rows in `catalog_stage_views` (the table exists; its screen is a later batch).
+**The stamp.** Every mesh node's `extras` carries `layer`, `part` (`n:<key>` for a named part, `a:<appearance>` for a nameless body — two nameless bodies of the same materials share a part), `pid` (the node index) and `name_uk` (the rule's name, else the layer's label). The root `extras.layers` manifest takes its labels from `layer_labels`, keys and types unchanged; the root `extras.stage_views` carries the effective views of all four stages on every battery stamp since «Р-25g-c» (see «Stage views» below).
 
 **The restamp is idempotent.** `restamp(content, inputs=…)` re-reads the stored gzip, re-classifies, rewrites the JSON chunk only — the BIN chunk, the meshes, accessors, materials and images byte-identical — and packs it with `gzip mtime=0`. The same file and the same rules give the same bytes and the same sha, so a publish that changed nothing writes nothing and keeps the `?v=` every station has cached. A rule moving a node into another layer does not re-split its material: the look stays what the upload made, only the switches move.
 
@@ -524,6 +524,75 @@ search and the filter are React state and go with the page. Only the editor
 field when the server says no), «Скасувати чернетку» and the two header buttons
 write. The browser holds no rule logic: it paints `groups` as the server sent
 them, the tree «as it will be» once the drafts are live.
+
+## Stage views (Р-25g-c)
+
+Each station kind sees a battery's model its own way: each of the nine layers
+is `shown`, a `ghost` (25 % opacity, no depth write, never answers a touch) or
+`hidden`. Built 11.11.2026.
+
+**The defaults live in code** — `Backend/core/stage_views.py`, pure data, one
+view per station kind, every view naming all nine layers:
+
+| Stage | Shown | Ghost | Hidden |
+|---|---|---|---|
+| Збірка (`assembly`) | cells, holder, insulation | shell, other | weld_strip, balancer, power, solder |
+| Зварювання (`welding`) | weld_strip, cells | holder, insulation, shell, other | balancer, power, solder |
+| Паяння (`soldering`) | solder, balancer, power, weld_strip | cells, holder, shell, other | insulation |
+| ВТК (`testing`) | all nine | — | — |
+
+The order of a view's keys is part of the data: the station's legend lists the
+shown layers in it, so «Паяння» reads «Точки пайки · Балансир · Силовий провід
+· Нікелева стрічка» — what the stage works on first. The stage names come from
+`TaskType` and `core.defects.QC_STAGE`, not from a second dictionary.
+
+**A card's overrides are sparse.** `catalog_stage_views` holds one row per
+(battery, stage) with only the layers that differ from the default; a view put
+back to the default stores `{}`. No migration: the table came with
+«Р-25g-a». `PUT /api/v1/catalog/battery/{id}/model3d/stage-views/{stage}`
+(the card's write right and the tuning writes' rate limit) takes all nine
+layers — an unknown or missing layer, an unknown state or an unknown stage is a
+422 with a Ukrainian sentence naming it — compares the effective view before
+and after, and writes nothing and no journal line when nothing changed. One
+journal line per save names only the layers that moved: «<виріб>: вигляд
+«Паяння»: Комірки 21700 фоном → показано; Ізоляційні кільця сховано → фоном».
+
+**Saved is not published.** Every stamp of a battery (the upload, the worker,
+«Підтвердити», «Показувати на столах», «Оновити модель на столах») writes the
+effective views of all four stages into the root `extras.stage_views`, beside
+`layers` and `frame_box`; a cell or a material carries none, and a restamp
+with the same views gives the same bytes and sha. The tuning state answers
+`stage_views` — the stages with their labels, the states, the defaults, the
+saved differences, the effective views and `on_file` (what the file being
+tuned carries, `null` for a file stamped before the views). A saved view
+makes `stale` true until the next publish.
+
+**On the tuning screen** a row above the scene reads «Вигляд: Увесь виріб |
+Збірка | Зварювання | Паяння», with «Показати лише точки пайки» beside it.
+Choosing a stage applies its effective view through `resolvePartStates` (the
+layer's state becomes each part's `own` state; a part's own eye still hides
+it), the layer rows carry a three-way control «Показано · Фоном · Сховано»
+instead of the eye, the counts read «Показано N · фоном N · сховано N»,
+«Зберегти як вигляд «Паяння» для цього виробу» is enabled when the edited view
+differs from the effective one, and «Повернути типовий вигляд» when the card
+has differences saved. «Показати лише точки пайки» is the solder shown and
+everything else a ghost — a look, never saved. ВТК is not offered. The
+header's truth line names a view that waits («… · вигляд «Паяння» ще не на
+столах»), and «Показувати на столах» is enabled for it.
+
+**At the station** `BatteryPreview` hands the table's stage
+(`view.effective_kind ?? view.workplace.station_kind`, the phone's
+`workplace.station_kind`) to `ModelViewer`, which reads `stage_views` off the
+file at load. With a view the model opens in it, the line under the model
+names the shown layers of this model («Вигляд «Зварювання»: Нікелева стрічка ·
+Комірки 21700») and one button toggles «Увесь виріб» ↔ «Вигляд зварювання»
+(«Вигляд збірки», «Вигляд пайки»). A touch on a shown part names it for 6 s
+(`aria-live="polite"`): the file's `extras.name_uk` and the layer's label, or
+the label alone when the stamp gave the part its layer's label as its name. A
+file without views, the stage `testing` or a viewer without a stage (the
+panel) draws the whole product with no legend and asks for no picks — exactly
+the picture before. The 12-second turn and its stop on the first touch are
+unchanged.
 
 ## What we have not measured
 

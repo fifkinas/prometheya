@@ -191,7 +191,19 @@ export function partIdOf(carrier: Object3D, associations: NodeAssociations | nul
 export interface ScenePart {
     pid: number;
     layer: string;
+    /**
+     * The name on the tables the stamp wrote (`extras.name_uk`), or null in a
+     * file stamped before names existed; a station's touch label then names
+     * the layer alone.
+     */
+    name: string | null;
     object: Object3D;
+}
+
+/** The stamp's `extras.name_uk` on a part's carrier, trimmed; null when absent or empty. */
+export function partNameOf(carrier: Object3D): string | null {
+    const name = (carrier.userData as Record<string, unknown> | undefined)?.name_uk;
+    return typeof name === 'string' && name.trim() ? name.trim() : null;
 }
 
 /**
@@ -209,7 +221,9 @@ export function scenePartsOf(
     for (const group of groups) {
         for (const object of group.objects) {
             const pid = partIdOf(object, associations);
-            if (pid !== null) parts.push({ pid, layer: group.code, object });
+            if (pid !== null) {
+                parts.push({ pid, layer: group.code, name: partNameOf(object), object });
+            }
         }
     }
     return parts.sort((a, b) => a.pid - b.pid);
