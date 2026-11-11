@@ -14,6 +14,7 @@ rights, the 409, the journal, the snapshot reset.
 """
 
 import gzip
+import hashlib
 import json
 import re
 import struct
@@ -21,7 +22,7 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 
@@ -913,3 +914,487 @@ class TestTheConfirm:
         assert {
             node["extras"]["layer"] for node in stamped if node["extras"]["part"] == "n:bracket 4"
         } == {"holder"}
+
+
+# --- «Р-25g-b»: tuning a processed model before «Підтвердити» -----------------------
+#
+# The plant on 11.11.2026: no confirmed model, and one processed model waiting
+# since 30.10 whose bytes carry `extras.layer` and no `part` / `pid` — it was
+# processed before «Р-25g-a». `tuning_state` and `put_rule` read only the
+# confirmed row, so that model could not be tuned at all.
+
+
+def an_old_result(bodies=BODIES, binary: bytes = BINARY) -> tuple[bytes, int, str]:
+    """A worker's result from before «Р-25g-a»: `extras.layer` only — (gzip, size, sha)."""
+    from core.glb import write_glb
+
+    prepared = media.prepare_model(make_glb(an_assembly(bodies), binary), owner_kind="battery")
+    glb = read_glb(gzip.decompress(prepared.content))
+    for node in mesh_nodes(glb.gltf):
+        node["extras"] = {"layer": node["extras"]["layer"]}
+    raw = write_glb(glb)
+    return gzip.compress(raw, compresslevel=9, mtime=0), len(raw), hashlib.sha256(raw).hexdigest()
+
+
+async def a_bare_card(db) -> BatteryConfig:
+    battery = BatteryConfig(name=f"PRO-6S3P-21700-50S-{uuid.uuid4().hex[:4].upper()}")
+    db.add(battery)
+    await db.flush()
+    return battery
+
+
+async def a_job_of(
+    db, battery: BatteryConfig, status: str = "ready", result=None
+) -> CatalogMediaJob:
+    """A job in any state; a ready one carries `result` (default: an old result of BODIES)."""
+    now = datetime.now(UTC)
+    job = CatalogMediaJob(
+        battery_id=battery.id,
+        status=status,
+        size_in=1_000,
+        original_name="6S3P_EVE50E.glb",
+        uploaded_by_name="Тест Завантажувач",
+        attempts=0 if status == "queued" else 1,
+        report={"precheck": {"triangles": 4, "mesh_nodes": 1}},
+        started_at=None if status == "queued" else now,
+        finished_at=now if status in ("ready", "failed") else None,
+    )
+    if status == "ready":
+        content, size, sha = result or an_old_result()
+        job.content, job.byte_size, job.sha256 = content, size, sha
+    if status == "failed":
+        job.report = {"refusal": "Інструмент стиснення відмовив на кроці «WebP»: error"}
+    db.add(job)
+    await db.flush()
+    return job
+
+
+def confirm_url(battery_id: int) -> str:
+    return f"/api/v1/catalog/battery/{battery_id}/model3d/pending/confirm"
+
+
+async def pending_state(client, battery_id: int, headers) -> dict:
+    response = await client.get(f"{tuning_url(battery_id)}?subject=pending", headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+async def put_rule(client, battery_id: int, headers, **body):
+    return await client.put(f"{tuning_url(battery_id)}/rules", json=body, headers=headers)
+
+
+async def rules_of(db, battery: BatteryConfig) -> list[PartRule]:
+    """The card's rules and the plant's «bracket 4», not retired."""
+    rows = await db.scalars(
+        select(PartRule).where(
+            PartRule.retired_at.is_(None),
+            (PartRule.battery_id == battery.id) | (PartRule.match_key == "bracket 4"),
+        )
+    )
+    return list(rows.all())
+
+
+async def the_stored(db, battery: BatteryConfig) -> CatalogMedia:
+    return (
+        await db.scalars(select(CatalogMedia).where(CatalogMedia.battery_id == battery.id))
+    ).one()
+
+
+@pytest.mark.db
+class TestThePendingSubject:
+    async def test_a_file_without_part_or_pid_is_tuned_from_its_cad_names(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_bare_card(db)
+        job = await a_job_of(db, battery)
+        assert all("part" not in n["extras"] for n in mesh_nodes(gltf_of(job.content)))
+
+        state = await pending_state(client, battery.id, auth_cookie(boss))
+
+        assert state["subject"] == "pending"
+        assert state["live"] is None
+        assert state["stale"] is False
+        assert state["base_v"] == job.sha256[:16]
+        assert state["pending"] == {
+            "job_id": job.id,
+            "v": job.sha256[:16],
+            "original_name": "6S3P_EVE50E.glb",
+            "size_out": job.byte_size,
+            "finished_at": job.finished_at.isoformat(),
+            "uploaded_by_name": "Тест Завантажувач",
+        }
+        groups = {group["part"]: group for group in state["groups"]}
+        assert groups["a:[Color I05]"]["mark"] == "unnamed"
+        assert groups["a:[Color I05]"]["count"] == 2
+        assert groups["n:bracket 5"]["mark"] == "unrecognised"
+        assert groups["n:strip 3p"]["mark"] == "guessed"
+        assert groups["n:difference"]["layer"] == "holder"
+        for group in state["groups"]:
+            assert (group["draft"], group["was"], group["members"]) == (False, None, [])
+
+    async def test_beside_a_confirmed_model_the_live_block_is_the_tables(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        job = await a_job_of(db, battery)
+        state = await pending_state(client, battery.id, auth_cookie(boss))
+        assert state["live"] is not None
+        assert state["base_v"] == job.sha256[:16] != state["live"]["v"]
+
+        live = (await client.get(tuning_url(battery.id), headers=auth_cookie(boss))).json()
+        assert live["data"]["subject"] == "live" and live["data"]["pending"] is None
+        assert live["data"]["base_v"] == live["data"]["live"]["v"]
+
+    @pytest.mark.parametrize("status", ["queued", "processing", "failed", None])
+    async def test_no_ready_job_is_a_404_that_says_reload(
+        self, client, db, boss, auth_cookie, status
+    ):
+        battery = await a_card_with_a_model(db)
+        if status is not None:
+            await a_job_of(db, battery, status=status)
+        response = await client.get(
+            f"{tuning_url(battery.id)}?subject=pending", headers=auth_cookie(boss)
+        )
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Обробленої моделі немає — оновіть сторінку"
+        put = await put_rule(
+            client,
+            battery.id,
+            auth_cookie(boss),
+            match_kind="name",
+            match_key="Bracket 4",
+            name_uk="Кронштейн",
+            subject="pending",
+        )
+        assert put.status_code == 404
+        assert put.json()["detail"] == tuning.NO_PENDING
+
+
+@pytest.mark.db
+class TestARuleOnThePendingFile:
+    async def test_the_part_must_be_in_the_file_being_tuned(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)  # BODIES — has «Bracket 5»
+        await a_job_of(db, battery, result=an_old_result([("Bracket 7", None)]))
+        headers = auth_cookie(boss)
+
+        def body(key: str, subject: str) -> dict:
+            return {
+                "match_kind": "name",
+                "match_key": key,
+                "layer_code": "holder",
+                "card_only": True,
+                "subject": subject,
+            }
+
+        only_live = await put_rule(client, battery.id, headers, **body("Bracket 5", "pending"))
+        only_pending = await put_rule(client, battery.id, headers, **body("Bracket 7", "live"))
+        assert only_live.status_code == only_pending.status_code == 422
+        assert only_live.json()["detail"] == only_pending.json()["detail"] == tuning.NO_SUCH_PART
+
+        made = await put_rule(client, battery.id, headers, **body("Bracket 7", "pending"))
+        assert made.status_code == 200, made.text
+        # The draft is the card's, not the file's: the confirmed model's screen
+        # lists the same row (with no diff — that file has no such part).
+        live = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        assert [d["id"] for d in live["drafts"]] == [made.json()["data"]["id"]]
+        assert live["drafts"][0]["diff"] is None
+
+    async def test_a_node_rule_is_pinned_to_the_pending_geometry(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        await a_job_of(db, battery, result=an_old_result(binary=bytes(reversed(BINARY))))
+        headers = auth_cookie(boss)
+        pending = await pending_state(client, battery.id, headers)
+        live = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        assert pending["geometry_sha"] != live["geometry_sha"]
+        (pid,) = next(g["pids"] for g in pending["groups"] if g["part"] == "n:bracket 5")
+
+        def node(sha: str) -> dict:
+            return {
+                "match_kind": "node",
+                "match_key": str(pid),
+                "media_sha": sha,
+                "layer_code": "holder",
+                "subject": "pending",
+            }
+
+        wrong = await put_rule(client, battery.id, headers, **node(live["geometry_sha"]))
+        assert wrong.status_code == 409
+        assert wrong.json()["detail"] == tuning.OTHER_FILE
+        right = await put_rule(client, battery.id, headers, **node(pending["geometry_sha"]))
+        assert right.status_code == 200, right.text
+        assert right.json()["data"]["media_sha"] == pending["geometry_sha"]
+
+
+TODAYS_GROUP_KEYS = {
+    "part",
+    "cad_name",
+    "count",
+    "pids",
+    "layer",
+    "layer_label",
+    "name_uk",
+    "mark",
+    "guessed_word",
+    "match_kind",
+    "match_key",
+}
+
+
+@pytest.mark.db
+class TestTheDraftedGroups:
+    """`groups` is the tree as it will be once the drafts are live («Р-25g-b»)."""
+
+    async def test_without_drafts_the_groups_are_todays_plus_three_keys(
+        self, client, db, boss, auth_cookie
+    ):
+        """No node rule, no draft: every row is its parts' shared value, as before."""
+        battery = await a_card_with_a_model(db)
+        state = (await client.get(tuning_url(battery.id), headers=auth_cookie(boss))).json()
+        classified = battery_layers.classify(gltf_of((await the_stored(db, battery)).content))
+        for group in state["data"]["groups"]:
+            assert set(group) == TODAYS_GROUP_KEYS | {"draft", "was", "members"}
+            assert (group["draft"], group["was"], group["members"]) == (False, None, [])
+            assert group["pids"] == pids_of(classified, group["part"])
+            assert group["layer"] == classified.assignments[group["pids"][0]]
+
+    async def test_a_name_draft_clears_unnamed_and_a_layer_draft_moves_the_group(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        named = await put_rule(
+            client,
+            battery.id,
+            headers,
+            match_kind="appearance",
+            match_key="[Color I05]",
+            name_uk="Майданчик зварювання",
+        )
+        moved = await put_rule(
+            client,
+            battery.id,
+            headers,
+            match_kind="name",
+            match_key="Bracket 4",
+            layer_code="holder",
+            card_only=True,
+        )
+        assert named.status_code == moved.status_code == 200
+
+        state = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        groups = {group["part"]: group for group in state["groups"]}
+        faces = groups["a:[Color I05]"]
+        assert faces["name_uk"] == "Майданчик зварювання"
+        assert faces["mark"] != "unnamed"
+        assert faces["draft"] is True
+        assert faces["was"] == {"layer": "other", "layer_label": "Інше", "name_uk": "Інше"}
+        bracket = groups["n:bracket 4"]
+        assert (bracket["layer"], bracket["layer_label"]) == ("holder", "Холдер")
+        assert bracket["was"]["layer"] == "other" and bracket["draft"] is True
+        assert groups["n:bracket 5"]["draft"] is False and groups["n:bracket 5"]["was"] is None
+        diffs = {d["diff"]["part"]: d["diff"] for d in state["drafts"]}
+        assert diffs["n:bracket 4"]["pids"] == bracket["pids"]
+        assert diffs["a:[Color I05]"]["pids"] == faces["pids"]
+
+    async def test_a_rule_on_one_of_eight_parts_is_a_member_and_the_row_keeps_the_rest(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_bare_card(db)
+        await media.store(
+            db,
+            owner_kind="battery",
+            owner_id=battery.id,
+            kind="model3d",
+            prepared=media.prepare_model(
+                make_glb(an_assembly([(None, "[Color I05]")] * 8)), owner_kind="battery"
+            ),
+            actor_name="Тест Завантажувач",
+        )
+        headers = auth_cookie(boss)
+        state = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        faces = next(g for g in state["groups"] if g["part"] == "a:[Color I05]")
+        assert faces["count"] == 8
+        one = faces["pids"][3]
+        put = await put_rule(
+            client,
+            battery.id,
+            headers,
+            match_kind="node",
+            match_key=str(one),
+            media_sha=state["geometry_sha"],
+            name_uk="Майданчик",
+        )
+        assert put.status_code == 200, put.text
+
+        state = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        faces = next(g for g in state["groups"] if g["part"] == "a:[Color I05]")
+        assert (faces["layer"], faces["name_uk"], faces["mark"]) == ("other", "Інше", "unnamed")
+        assert faces["draft"] is False
+        assert faces["members"] == [
+            {
+                "pid": one,
+                "layer": "other",
+                "layer_label": "Інше",
+                "name_uk": "Майданчик",
+                "draft": True,
+            }
+        ]
+        assert state["drafts"][0]["diff"]["pids"] == [one]
+
+
+@pytest.mark.db
+class TestTheConfirmWithDrafts:
+    async def drafts_on_the_pending(self, client, battery, headers) -> None:
+        for body in (
+            {
+                "match_kind": "appearance",
+                "match_key": "[Color I05]",
+                "name_uk": "Майданчик зварювання",
+                "layer_code": "weld_strip",
+            },
+            {"match_kind": "name", "match_key": "Bracket 4", "name_uk": "Кронштейн"},
+        ):
+            response = await put_rule(client, battery.id, headers, subject="pending", **body)
+            assert response.status_code == 200, response.text
+
+    async def test_the_drafts_go_live_with_the_file_in_one_press(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_bare_card(db)
+        job_id = (await a_job_of(db, battery)).id
+        headers = auth_cookie(boss)
+        await self.drafts_on_the_pending(client, battery, headers)
+        # A plant draft for a part this file does not have is another card's.
+        elsewhere = PartRule(
+            scope="plant",
+            match_kind="name",
+            match_key="bracket 99",
+            name_uk="Чужий",
+            state="draft",
+            created_by_name="Тест",
+        )
+        db.add(elsewhere)
+        await db.flush()
+        base_v = (await pending_state(client, battery.id, headers))["base_v"]
+
+        response = await client.post(
+            confirm_url(battery.id), json={"with_drafts": True, "base_v": base_v}, headers=headers
+        )
+
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["published"] == 2
+        row = await the_stored(db, battery)
+        assert data["v"] == row.sha256[:16]
+        assert await db.get(CatalogMediaJob, job_id) is None
+        extras = {n["extras"]["part"]: n["extras"] for n in mesh_nodes(gltf_of(row.content))}
+        assert extras["a:[Color I05]"]["name_uk"] == "Майданчик зварювання"
+        assert extras["a:[Color I05]"]["layer"] == "weld_strip"
+        assert extras["n:bracket 4"]["name_uk"] == "Кронштейн"
+        rules = await rules_of(db, battery)
+        assert len(rules) == 2 and {rule.state for rule in rules} == {"live"}
+        await db.refresh(elsewhere)
+        assert elsewhere.state == "draft"
+        confirmed = f"Підтверджено 3D-модель «6S3P_EVE50E.glb» для батареї «{battery.name}»"
+        assert len(await journal(db, confirmed)) == 1
+        assert await journal(db, f"{battery.name}: показано на столах: 2 зміни")
+        # The same file and the same rules give the same bytes and the same sha.
+        inputs = await tuning.stamp_inputs(db, "battery", battery.id)
+        assert inputs is not None
+        again = media.restamp(row.content, inputs=inputs, encoding=row.content_encoding)
+        assert again.sha256 == row.sha256 and again.content == row.content
+
+    async def test_no_body_is_todays_press_and_the_drafts_stay_drafts(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_bare_card(db)
+        await a_job_of(db, battery)
+        headers = auth_cookie(boss)
+        await self.drafts_on_the_pending(client, battery, headers)
+
+        response = await client.post(confirm_url(battery.id), headers=headers)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["published"] == 0
+        rules = await rules_of(db, battery)
+        assert len(rules) == 2 and {rule.state for rule in rules} == {"draft"}
+        assert not await journal(db, f"{battery.name}: показано на столах")
+        stored = mesh_nodes(gltf_of((await the_stored(db, battery)).content))
+        names = {n["extras"]["part"]: n["extras"]["name_uk"] for n in stored}
+        assert names["a:[Color I05]"] == "Інше"
+
+    async def test_another_version_is_a_409_that_changes_nothing(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_bare_card(db)
+        job_id = (await a_job_of(db, battery)).id
+        headers = auth_cookie(boss)
+        await self.drafts_on_the_pending(client, battery, headers)
+
+        response = await client.post(
+            confirm_url(battery.id),
+            json={"with_drafts": True, "base_v": "0" * 16},
+            headers=headers,
+        )
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == (
+            "Обробили іншу модель, поки ви налаштовували — оновіть сторінку. "
+            "Ваші чернетки збережено"
+        )
+        assert await db.get(CatalogMediaJob, job_id) is not None
+        stored = await db.scalar(
+            select(func.count())
+            .select_from(CatalogMedia)
+            .where(CatalogMedia.battery_id == battery.id)
+        )
+        assert stored == 0
+        rules = await rules_of(db, battery)
+        assert len(rules) == 2 and {rule.state for rule in rules} == {"draft"}
+
+
+@pytest.mark.db
+class TestThePendingRights:
+    async def test_every_changed_route_needs_the_session_and_the_right(
+        self, client, db, make_worker, auth_cookie
+    ):
+        battery = await a_bare_card(db)
+        await a_job_of(db, battery)
+        worker = await make_worker("worker")
+        rule = {
+            "match_kind": "name",
+            "match_key": "Bracket 4",
+            "name_uk": "К",
+            "subject": "pending",
+        }
+        calls = [
+            ("GET", f"{tuning_url(battery.id)}?subject=pending", None),
+            ("PUT", f"{tuning_url(battery.id)}/rules", rule),
+            ("POST", confirm_url(battery.id), {"with_drafts": True}),
+        ]
+        for method, url, body in calls:
+            anonymous = await client.request(method, url, json=body)
+            assert anonymous.status_code == 401, (method, url)
+            refused = await client.request(method, url, json=body, headers=auth_cookie(worker))
+            assert refused.status_code == 403, (method, url)
+        jobs = await db.scalar(
+            select(func.count())
+            .select_from(CatalogMediaJob)
+            .where(CatalogMediaJob.battery_id == battery.id)
+        )
+        assert jobs == 1
+
+    async def test_a_cell_has_no_pending_tuning(self, client, db, boss, auth_cookie):
+        headers = auth_cookie(boss)
+        read = await client.get(
+            "/api/v1/catalog/cell/1/model3d/tuning?subject=pending", headers=headers
+        )
+        put = await client.put(
+            "/api/v1/catalog/cell/1/model3d/tuning/rules",
+            json={"match_kind": "name", "match_key": "x", "name_uk": "К", "subject": "pending"},
+            headers=headers,
+        )
+        assert read.status_code == put.status_code == 422
+        assert read.json()["detail"] == put.json()["detail"] == tuning.NOT_A_BATTERY

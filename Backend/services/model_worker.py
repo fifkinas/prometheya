@@ -104,12 +104,22 @@ TWICE_INTERRUPTED = "Обробка двічі перервалася — мод
 
 _OWNER_KINDS = ("battery", "cell", "material")
 
-# Where the uploader finds the card the job belongs to.
+# Where the uploader finds the card the job belongs to. A battery's result is
+# tuned before it is confirmed («Р-25g-b»), so its message ends on that screen
+# instead (`_the_way_to_confirm`); the battery row stays for nothing else.
 _WHERE_TO_CONFIRM = {
     "battery": "Батареї → картка → Медіа",
     "cell": "Батареї → комірка → Медіа",
     "material": "Склад → матеріал → Медіа",
 }
+
+# «Р-25g-b»: the tuning screen of the card, opened by the panel from `?model=`.
+# On `FRONTEND_URL`, the base every other panel link of the bot uses
+# (`telegram_service.public_button_url`) — not `PUBLIC_BASE_URL`, which is the
+# address printed on paper (`production_service.qr_base_url`).
+TUNING_PATH = "/panel/production/batteries?model={battery_id}"
+TUNING_BUTTON = "Налаштувати модель"
+TUNING_WORDS = "Панель › Виробництво › Батареї → картка виробу → «Налаштувати модель»"
 
 
 # --- the sentences ------------------------------------------------------------
@@ -501,15 +511,32 @@ async def process(job: Claimed) -> str:
         report["seconds"],
     )
     card = await _card_name(job)
+    way, button = _the_way_to_confirm(job.owner_kind, job.owner_id)
     await _tell_the_uploader(
         job.uploaded_by_id,
         f"Модель {_quoted(job.original_name)} для «{card}» оброблено: "
         f"{media._megabytes(job.size_in)} → {media._megabytes(prepared.byte_size)} МБ, "
         f"{prepared.report.get('mesh_nodes', 0)} деталей, "
-        f"{prepared.report.get('triangles', 0)} трикутників. "
-        f"Перегляньте й підтвердьте: {_WHERE_TO_CONFIRM[job.owner_kind]}.",
+        f"{prepared.report.get('triangles', 0)} трикутників. {way}",
+        reply_markup=button,
     )
     return "ready"
+
+
+def _the_way_to_confirm(owner_kind: str, owner_id: int) -> tuple[str, dict | None]:
+    """The last sentence of the «оброблено» message, and its button if Telegram takes it.
+
+    A battery's model is named and confirmed on the tuning screen («Р-25g-b»):
+    the words always say where it is, and the button opens it when
+    `public_button_url` accepts the address — a private host in a button
+    makes Telegram refuse the whole message. A cell and a material keep
+    their sentence.
+    """
+    if owner_kind != "battery":
+        return f"Перегляньте й підтвердьте: {_WHERE_TO_CONFIRM[owner_kind]}.", None
+    link = telegram_service.public_button_url(TUNING_PATH.format(battery_id=owner_id))
+    button = {"inline_keyboard": [[{"text": TUNING_BUTTON, "url": link}]]} if link else None
+    return f"Назвіть деталі й підтвердьте: {TUNING_WORDS}.", button
 
 
 async def _fail(job: Claimed, sentence: str, started: float) -> str:
@@ -546,7 +573,9 @@ async def _card_name(job: Claimed) -> str:
             return "картки, якої вже немає"
 
 
-async def _tell_the_uploader(uploaded_by_id: int | None, text: str) -> None:
+async def _tell_the_uploader(
+    uploaded_by_id: int | None, text: str, *, reply_markup: dict | None = None
+) -> None:
     """The outcome, to the person who uploaded — only if the bot knows them.
 
     Never filtered (`model_processed` is not mutable): it is the answer to one's
@@ -560,7 +589,13 @@ async def _tell_the_uploader(uploaded_by_id: int | None, text: str) -> None:
         ).scalar_one_or_none()
     if uploader is None or uploader.archived_at is not None or not uploader.tg_chat_id:
         return
-    await telegram_service.notify_chats({uploader.tg_chat_id}, html.escape(text, quote=False))
+    message = html.escape(text, quote=False)
+    if reply_markup is None:
+        await telegram_service.notify_chats({uploader.tg_chat_id}, message)
+    else:
+        await telegram_service.notify_chats(
+            {uploader.tg_chat_id}, message, reply_markup=reply_markup
+        )
 
 
 # --- the housekeeping -------------------------------------------------------------

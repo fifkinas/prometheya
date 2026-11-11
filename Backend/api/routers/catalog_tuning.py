@@ -14,7 +14,7 @@ nothing here; it gets the names inside the file, at the next `?v=`.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -26,10 +26,15 @@ from core.security import Permission, RequirePermission, get_current_user
 from database.config import get_db
 from database.models import Worker
 from services import catalog_tuning_service as tuning
+from services import model_jobs
 
 router = APIRouter(prefix="/api/v1/catalog", tags=["catalog"])
 
 _WRITES = [Depends(RateLimit("catalog_tuning", limit=300, window=600))]
+
+# «Р-25g-b»: which file the screen tunes — the confirmed one, or the card's
+# ready job before «Підтвердити».
+Subject = Literal["live", "pending"]
 
 
 class RuleBody(BaseModel):
@@ -41,6 +46,7 @@ class RuleBody(BaseModel):
     # not pydantic's English one.
     name_uk: str | None = Field(default=None, max_length=2000)
     card_only: bool = False
+    subject: Subject = "live"
 
 
 class PublishBody(BaseModel):
@@ -56,16 +62,28 @@ def _writer(user: Worker, owner_kind: str) -> None:
     tuning.require_battery(owner_kind)
 
 
+async def _pending(db: AsyncSession, owner_id: int, subject: Subject) -> tuning.PendingFile | None:
+    """The ready job for the subject «pending» — a 404 «оновіть сторінку» without one."""
+    if subject != "pending":
+        return None
+    return await model_jobs.pending_file(db, owner_id)
+
+
 @router.get("/{owner_kind}/{owner_id}/model3d/tuning")
 async def get_model_tuning(
     owner_kind: OwnerKind,
     owner_id: int,
+    subject: Subject = Query("live"),
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """The live version, the groups of parts, the drafts and their diffs."""
+    """The version, the drafted groups of parts, the drafts and their diffs.
+
+    `subject=pending` («Р-25g-b») tunes the ready job before «Підтвердити».
+    """
     _writer(current_user, owner_kind)
-    return {"status": "success", "data": await tuning.tuning_state(db, owner_id)}
+    pending = await _pending(db, owner_id, subject)
+    return {"status": "success", "data": await tuning.tuning_state(db, owner_id, pending=pending)}
 
 
 @router.put("/{owner_kind}/{owner_id}/model3d/tuning/rules", dependencies=_WRITES)
@@ -76,8 +94,13 @@ async def put_model_rule(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Create or replace one draft rule; journaled at once, «було → стало»."""
+    """Create or replace one draft rule; journaled at once, «було → стало».
+
+    The part is looked up in the file of `subject` — the confirmed model or the
+    ready job; the draft belongs to the card either way.
+    """
     _writer(current_user, owner_kind)
+    pending = await _pending(db, owner_id, body.subject)
     rule = await tuning.put_rule(
         db,
         owner_id,
@@ -90,6 +113,7 @@ async def put_model_rule(
             card_only=body.card_only,
         ),
         actor_name=current_user.full_name,
+        pending=pending,
     )
     return {"status": "success", "data": rule}
 
