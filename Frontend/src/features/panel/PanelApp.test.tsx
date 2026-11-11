@@ -1,3 +1,4 @@
+import { lazy, type ReactNode } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -175,12 +176,15 @@ const entry = (at: string, section: string, text: string): ChangeEntry => ({
 });
 
 /** The panel's routes as App.tsx mounts them, opened at `path`. */
-function renderAt(path: string) {
+function renderAt(path: string, renderPerson?: (workerId: number) => ReactNode) {
     window.history.replaceState(null, '', path);
     return render(
         <BrowserRouter>
             <Routes>
-                <Route path="/panel/*" element={<PanelApp />} />
+                <Route
+                    path="/panel/*"
+                    element={<PanelApp {...(renderPerson && { renderPerson })} />}
+                />
                 <Route path="/control-panel/*" element={<ControlPanelRedirect />} />
                 <Route path="/cabinet" element={<p>cabinet-page</p>} />
             </Routes>
@@ -297,6 +301,53 @@ describe('The panel and the address', () => {
 
         expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
         expect(window.localStorage.getItem('director_active_tab')).toBeNull();
+    });
+
+    // «Р-27e»: the bare `/panel/<section>` is only ever redirected, and the
+    // redirect once tore the shell down — so no sidebar link names it.
+    it('links every section by its first item’s whole address', () => {
+        withSession(['access_control_panel', 'view_all_logs', 'register_workers']);
+        renderAt('/panel');
+
+        const links = within(screen.getByRole('navigation', { name: 'Розділи панелі' }))
+            .getAllByRole('link')
+            .map((link) => link.getAttribute('href'));
+        expect(links).toContain('/panel/overview/main');
+        expect(links).toContain('/panel/people/people');
+        expect(links.every((href) => /^\/panel\/[^/]+\/[^/]+$/.test(href ?? ''))).toBe(true);
+    });
+
+    it('does nothing on a click at the section or the item already open', async () => {
+        const user = userEvent.setup();
+        withSession(['access_control_panel', 'view_all_logs', 'register_workers']);
+        renderAt('/panel/people/people');
+        const before = window.history.length;
+        const drawn = screen.getByText('people-tab:null');
+
+        const nav = screen.getByRole('navigation', { name: 'Розділи панелі' });
+        await user.click(within(nav).getByRole('link', { name: /^Люди/ }));
+        // The section's own item tab, not the phone strip's section tab.
+        const itemTab = screen
+            .getAllByRole('tab', { name: 'Люди' })
+            .find((tab) => !tab.id.startsWith('tab-sec-'));
+        expect(itemTab).toBeDefined();
+        if (itemTab) await user.click(itemTab);
+
+        expect(window.history.length).toBe(before);
+        expect(window.location.pathname).toBe('/panel/people/people');
+        // The same node: nothing was drawn anew.
+        expect(screen.getByText('people-tab:null')).toBe(drawn);
+    });
+
+    it('keeps the sidebar while the content area waits for a lazy screen', async () => {
+        withSession(['access_control_panel', 'view_all_logs', 'register_workers']);
+        // A screen whose chunk never arrives.
+        const Never = lazy(() => new Promise<{ default: () => null }>(() => undefined));
+        renderAt('/panel/people/31', () => <Never />);
+
+        expect(await screen.findByTestId('panel-content-loading')).toBeInTheDocument();
+        expect(screen.getByTestId('panel-nav')).toBeInTheDocument();
+        expect(screen.getByRole('navigation', { name: 'Розділи панелі' })).toBeInTheDocument();
     });
 
     it('takes an old `/control-panel/<item>` address to the same item', () => {
@@ -575,12 +626,15 @@ describe('The panel and «Нововведення»', () => {
         expect(markSeen).toHaveBeenCalledWith(newestOfAll);
     });
 
-    it('shows the version at the bottom for everybody behind the door', () => {
+    // «Р-27e»: the version lives in «Нововведення» («ChangesTab» tells it on
+    // top), not at the bottom of every item.
+    it('draws no version line at the bottom of an item', () => {
         withSession(['access_control_panel', 'view_all_logs']);
         withChanges([], null, '1.02.07');
         renderAt('/panel');
 
-        expect(screen.getByText('Версія 1.02.07')).toBeInTheDocument();
+        expect(screen.getByText('main-tab-stub')).toBeInTheDocument();
+        expect(screen.queryByText(/Версія 1\.02\.07/)).not.toBeInTheDocument();
     });
 
     it('opens «Нововведення» at rank 6 and not at rank 5', () => {
