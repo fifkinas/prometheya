@@ -5,7 +5,10 @@ import { usePersistentState } from './usePersistentState';
 
 type Step = 'QR_SCAN' | 'AMOUNT' | 'PRINTING' | 'RESULT';
 
-/** The kiosk's real sanitizer, mirrored from useTabletCore. */
+/**
+ * The sanitizer the wall kiosk's `useTabletCore` used, kept as the example of a
+ * restore filter after that page was retired («СК-9b», 11.11.2026).
+ */
 const dropInFlight = (saved: Step): Step =>
     saved === 'PRINTING' || saved === 'RESULT' ? 'QR_SCAN' : saved;
 

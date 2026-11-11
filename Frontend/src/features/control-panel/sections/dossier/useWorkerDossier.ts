@@ -507,12 +507,13 @@ export function useWorkerDossier({
             setRevealedCode(
                 answer.data.code ? { workerId: worker.id, code: answer.data.code } : null,
             );
-            // «Х-4b»: on a plant account the same button opens the tablet for
-            // fifteen minutes, and the toast must name that, not the hour.
+            // «Х-4b»: on a plant account the same button opens the login without
+            // a password for fifteen minutes (the response key is still
+            // `tablet`, a contract), and the toast must name that, not the hour.
             toast.success(
                 answer.data.tablet === true
-                    ? `${shortenName(worker.full_name)} може увійти через планшет біля входу ` +
-                          'протягом 15 хвилин: сканує QR, вводить свій номер і придумує пароль.'
+                    ? `${shortenName(worker.full_name)} може увійти без пароля протягом 15 хвилин: ` +
+                          'сканує QR-код з екрана будь-якого стола, вводить свій номер і придумує пароль.'
                     : `${shortenName(worker.full_name)} має годину: прочитайте людині код, вона ` +
                           'зайде на сайт за своїм номером телефону, введе його й придумає пароль.',
                 9000,
@@ -987,10 +988,10 @@ export function useWorkerDossier({
          */
         canReopenFirstPassword: !isSelf && canAssignRoles,
         /**
-         * Whether to offer «Відчинити планшет» on a plant account («Х-4c»,
+         * Whether to offer «Відчинити вхід без пароля» on a plant account («Х-4c»,
          * 10.10.2026): rank 5 and up on top of ASSIGN_ROLES, mirroring the
          * service. HR holds ASSIGN_ROLES and keeps the partner's hour; the
-         * tablet is the shift lead's and the director's to open.
+         * door is the shift lead's and the director's to open.
          */
         canOpenTablet: !isSelf && canAssignRoles && viewerRank >= SUPERVISOR_RANK,
         reopenFirstPassword: () => reopenFirstPasswordMutation.mutate(),

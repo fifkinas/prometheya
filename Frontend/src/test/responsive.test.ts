@@ -46,8 +46,9 @@ describe('responsive contract', () => {
         for (const file of sourceFiles(SRC)) {
             const lines = readFileSync(file, 'utf-8').split('\n');
             lines.forEach((line, index) => {
-                // A comment may name the class it is explaining -- kioskStyles.ts
-                // documents the `w-[180px]` it replaced.
+                // A comment may name the class it is explaining --
+                // features/stations/kioskStyles.ts documents the `w-[180px]` it
+                // replaced.
                 if (/^\s*(\/\/|\/?\*)/.test(line)) return;
                 if (HARD_WIDTH.test(line)) {
                     offenders.push(`${relative(SRC, file).split(sep).join('/')}:${index + 1}`);

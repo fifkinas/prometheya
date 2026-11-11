@@ -290,15 +290,17 @@ describe('useStationChannel', () => {
 
         socket.receive({ type: 'ping' });
         socket.receive({ type: 'subscribed', topic: STATION });
-        socket.receive({ type: 'new_qr', session_id: 'abc' });
-        send?.({ action: 'get_qr' });
+        socket.receive({ type: 'new_table_qr', session_id: 'abc' });
+        send?.({ action: 'get_table_qr' });
 
-        expect(seen).toEqual([{ type: 'new_qr', session_id: 'abc' }]);
-        expect(socket.frames().at(-1)).toEqual({ action: 'get_qr' });
+        expect(seen).toEqual([{ type: 'new_table_qr', session_id: 'abc' }]);
+        expect(socket.frames().at(-1)).toEqual({ action: 'get_table_qr' });
 
         socket.drop();
-        send?.({ action: 'get_qr' });
+        send?.({ action: 'get_table_qr' });
         expect(onClose).toHaveBeenCalledTimes(1);
-        expect(socket.frames().filter((f) => JSON.stringify(f).includes('get_qr'))).toHaveLength(1);
+        expect(
+            socket.frames().filter((f) => JSON.stringify(f).includes('get_table_qr')),
+        ).toHaveLength(1);
     });
 });

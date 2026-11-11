@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * The one-screen check of the station and the tablet («СК-17»):
+ * The one-screen check of the station («СК-17»):
  *
  *     npm run e2e:fit    (from Frontend/; once: npx playwright install chromium)
  *

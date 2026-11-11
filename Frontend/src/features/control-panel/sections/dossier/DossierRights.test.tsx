@@ -186,24 +186,26 @@ describe('DossierRights and the «змінено вручну» badge', () => {
 
 /**
  * «Х-4» (08.10.2026): the first-password hour is the order partner's door
- * alone. «Х-4b» (09.10.2026): a plant account with no password gets in at the
- * tablet by one of two keys — a bound chat opens it by itself, and without one
+ * alone. «Х-4b» (09.10.2026): a plant account with no password gets in from a
+ * table's code by one of two keys — a bound chat opens it by itself, and without one
  * the keeper opens it for fifteen minutes with the person in front of them.
  */
 describe('DossierRights and the first-password door', () => {
-    it('offers the keeper the tablet for a plant account with no chat', async () => {
+    it('offers the keeper the login without a password for a plant account with no chat', async () => {
         renderRights({ has_password: false, is_external: false, has_telegram: false }, false, true);
 
         expect(
-            await screen.findByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+            await screen.findByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
         ).toBeInTheDocument();
-        expect(screen.getByText(/Людина стоїть біля планшета/)).toBeInTheDocument();
+        expect(
+            screen.getByText(/Людина сканує QR-код з екрана будь-якого стола/),
+        ).toBeInTheDocument();
         expect(
             screen.queryByRole('button', { name: 'Відкрити вікно для пароля' }),
         ).not.toBeInTheDocument();
     });
 
-    it('says when the tablet is open', async () => {
+    it('says until when the login without a password is open', async () => {
         renderRights(
             {
                 has_password: false,
@@ -216,7 +218,7 @@ describe('DossierRights and the first-password door', () => {
             true,
         );
 
-        expect(await screen.findByText(/Планшет відчинено до/)).toBeInTheDocument();
+        expect(await screen.findByText(/Вхід відчинено до/)).toBeInTheDocument();
     });
 
     it('needs no keeper when the chat is bound', async () => {
@@ -224,7 +226,7 @@ describe('DossierRights and the first-password door', () => {
 
         expect(await screen.findByText(/Telegram прив'язано. Після/)).toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
         ).not.toBeInTheDocument();
     });
 
@@ -235,9 +237,11 @@ describe('DossierRights and the first-password door', () => {
             false,
         );
 
-        expect(await screen.findByText(/планшет їй відчиняє керівник зміни/)).toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+            await screen.findByText(/вхід без пароля їй відчиняє керівник зміни/),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
         ).not.toBeInTheDocument();
     });
 
@@ -254,9 +258,11 @@ describe('DossierRights and the first-password door', () => {
             false,
         );
 
-        expect(await screen.findByText(/планшет їй відчиняє керівник зміни/)).toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+            await screen.findByText(/вхід без пароля їй відчиняє керівник зміни/),
+        ).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
         ).not.toBeInTheDocument();
         plant.unmount();
 
@@ -274,7 +280,7 @@ describe('DossierRights and the first-password door', () => {
             await screen.findByRole('button', { name: 'Відкрити вікно для пароля' }),
         ).toBeInTheDocument();
         expect(
-            screen.queryByRole('button', { name: 'Відчинити планшет на 15 хвилин' }),
+            screen.queryByRole('button', { name: 'Відчинити вхід без пароля на 15 хвилин' }),
         ).not.toBeInTheDocument();
     });
 });

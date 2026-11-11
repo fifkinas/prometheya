@@ -188,7 +188,7 @@ describe('startAppUpdates', () => {
     });
 
     it('takes ten quiet seconds on an unattended screen', () => {
-        window.history.pushState({}, '', '/tablet');
+        window.history.pushState({}, '', '/station/weld_1');
         start();
         wb().emit('waiting');
 

@@ -91,12 +91,12 @@ describe('ViewAsBanner', () => {
 
     it('stays off the screens with nobody in front of them', async () => {
         vi.mocked(viewAsApi.current).mockResolvedValue(MODE);
-        renderBanner('/tablet');
+        renderBanner('/station/weld_1');
 
         await waitFor(() => {
             expect(screen.queryByRole('status')).not.toBeInTheDocument();
         });
-        // Not even asked for: a wall tablet holds no personal session at all.
+        // Not even asked for: a station screen holds no personal session at all.
         expect(viewAsApi.current).not.toHaveBeenCalled();
     });
 });

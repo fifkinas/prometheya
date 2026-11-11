@@ -5,9 +5,9 @@ import type { StationLoginQr } from '@/hooks/useStationLoginQr';
 
 import { signedInText, useStationLogin } from './stationLogin';
 
-// The kiosk's exact string (TabletApp/screens/QrScreen.tsx): the phone's
-// login page reads `?session=`, and since «СК-23» the code behind it is the
-// table's, so the same page signs the phone in and seats it.
+// The phone's login page reads `?session=` (the string the retired wall kiosk
+// drew, kept since «СК-23»): the code behind it is the table's, so the same
+// page signs the phone in and seats it.
 const FRONTEND_URL = `${location.protocol}//${location.host}`;
 
 /**

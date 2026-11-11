@@ -8,12 +8,13 @@ interface KioskUnlockScreenProps {
 }
 
 /**
- * The password that turns a browser into one of the plant's tablets.
+ * The password that turns a browser into one of the plant's station screens.
  *
  * The LAN gate on the socket keeps the internet out, but inside the plant it
- * admits everything on the wifi: any phone could open /tablet, show a genuine
- * QR code, and print under the payroll number of whoever scanned it. This
- * screen is what the server asks for before it issues a QR at all.
+ * admits everything on the wifi: any phone could open a station page, show a
+ * genuine table code, and seat whoever scanned it. This screen is what the
+ * server asks for before it draws a code at all. Born on the wall kiosk
+ * `/tablet`; moved here when that page was retired («СК-9b», 11.11.2026).
  *
  * Entered once per tablet, by the owner — a worker never sees it, so it is
  * deliberately quiet rather than kiosk-sized: nothing here should read as an
@@ -32,8 +33,8 @@ export default function KioskUnlockScreen({ onUnlock }: KioskUnlockScreenProps) 
         setErrorMsg('');
         try {
             await onUnlock(password);
-            // No success branch: the socket reconnects and the step machine
-            // moves the whole screen to the QR.
+            // No success branch: the station's refetch carries the new cookie
+            // and moves the whole screen on by itself.
         } catch (err) {
             setErrorMsg(
                 err instanceof Error ? err.message : 'Не вдалося перевірити пароль планшета',

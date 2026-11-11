@@ -9,10 +9,10 @@ import { productionApi, type StationView } from '@/api/production.api';
 import { productionKeys } from '@/api/queryKeys';
 import { useStationChannel } from '@/hooks/useStationChannel';
 import { useStationLoginQr } from '@/hooks/useStationLoginQr';
-import { applyKioskViewport } from '@/TabletApp/kioskViewport';
-import KioskUnlockScreen from '@/TabletApp/screens/KioskUnlockScreen';
 import AssemblyStation from './AssemblyStation';
 import { kioskIdText } from './kioskIdentity';
+import KioskUnlockScreen from './KioskUnlockScreen';
+import { applyKioskViewport } from './kioskViewport';
 import ScanFlash from './ScanFlash';
 import {
     ScanFlashContext,

@@ -127,9 +127,9 @@ describe('RoleChangeNotice', () => {
         expect(screen.queryByText('Вашу роль змінено')).not.toBeInTheDocument();
     });
 
-    it('says nothing on the wall tablet or the shop-floor display', async () => {
+    it('says nothing on a station screen', async () => {
         vi.mocked(authApi.getRoleNotice).mockResolvedValue(PROMOTION);
-        renderNotice('/tablet');
+        renderNotice('/station/weld_1');
 
         await waitFor(() => {
             expect(foremanApi.checkSession).not.toHaveBeenCalled();

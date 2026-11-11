@@ -56,7 +56,7 @@ describe('the page scrolls in one place', () => {
     });
 
     it('the kiosk screens are the one exception, and it lives on <html> («СК-17»)', () => {
-        // /station* and /tablet are laid out to exactly the viewport and must
+        // /station* is laid out to exactly the viewport and must
         // neither scroll nor pinch-zoom; kioskViewport.ts adds the class there
         // and only there. The exception still sits on <html>, so body and
         // #root stay plain boxes either way.

@@ -22,15 +22,13 @@ import { ViewAsBanner } from './ViewAsBanner';
  * management screen in the product in order to show a leaderboard, on a device
  * that never navigated anywhere else.
  *
- * It matters most on the screens that are not personal computers -- the wall
- * tablet, which reloads on every kiosk reset, and the station PCs, which run
- * unattended for a whole shift.
+ * It matters most on the screens that are not personal computers -- the
+ * station tablets and PCs, which run unattended for a whole shift.
  *
  * The service worker precaches the chunks, so the extra request happens once per
  * deploy rather than once per load.
  */
 const MobileAuth = lazy(() => import('@/MobileAuth/MobileAuth.tsx'));
-const TabletApp = lazy(() => import('@/TabletApp/TabletApp.tsx'));
 const ForemanConfirm = lazy(() => import('@/TabletApp/components/ForemanConfirm.tsx'));
 const ReadOnlyShift = lazy(() => import('@/TabletApp/components/ReadOnlyShift.tsx'));
 const ForemanDashboardDirect = lazy(
@@ -46,8 +44,8 @@ const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard.ts
 // «Р-27» pass 3: one person's card and dossier as a page.
 const PersonPage = lazy(() => import('@/features/people/PersonPage.tsx'));
 // The one route whose chunk the service worker does NOT precache
-// (vite.config.ts, «З-11»): the wall tablet and the station PCs install the
-// precache and never open an instruction. So it is also the one route whose import can
+// (vite.config.ts, «З-11»): the station screens install the precache and
+// never open an instruction. So it is also the one route whose import can
 // fail on a device that has the app: an offline phone opening a link to an
 // instruction gets a sentence and a reload, not the root error screen.
 const InstructionsViewer = lazy(() =>
@@ -82,8 +80,7 @@ export default function App() {
             {/* Outside <main> and outside <Routes>: each must survive every
                 navigation and cover whatever screen is on top. All three
                 render nothing until they have something to say, and none of
-                them appears on the wall tablet or a station PC — see
-                unattendedRoutes.ts.
+                them appears on a station screen — see unattendedRoutes.ts.
 
                 Order is the stacking order they were given: the password gate
                 sits above the modal layer, so a role notice underneath it
@@ -116,8 +113,14 @@ export default function App() {
                         {/* Redirect from the old link so existing QR codes keep working. */}
                         <Route path="/auth" element={<Navigate to="/" replace />} />
 
-                        {/* Tablet kiosk with the QR code */}
-                        <Route path="/tablet" element={<TabletApp />} />
+                        {/* Retired screens. The wall kiosk `/tablet` («СК-9b»)
+                            and the shop-floor display `/tv` («Р-27b») went on
+                            11.11.2026; an old bookmark lands on the login page
+                            rather than on a blank one. Two named paths and no
+                            catch-all: a `*` would dress a future routing
+                            mistake as the login page. */}
+                        <Route path="/tablet" element={<Navigate to="/" replace />} />
+                        <Route path="/tv" element={<Navigate to="/" replace />} />
 
                         {/* The remaining system screens */}
                         <Route path="/foreman-confirm" element={<ForemanConfirm />} />

@@ -21,12 +21,6 @@ import type { ChannelListener, ChannelSend } from './useStationChannel';
  */
 
 /**
- * The wall kiosk's redraw (`TabletApp/useKioskSocket.ts`). Invariant 25:
- * below the server's QR_SESSION_TTL (300 s, `services/ws_manager.py`).
- */
-export const QR_REFRESH_MS = 90_000;
-
-/**
  * The table code's redraw when the server names none («СК-23»): below
  * `TABLE_QR_TTL` (60 s), invariant 25 again — the code lives 60 s unscanned.
  */

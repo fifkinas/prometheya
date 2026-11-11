@@ -170,7 +170,7 @@ export function TableSeatScreen({ seat: first, sessionId, onOpenCabinet }: Table
         <Screen>
             <Card padding="lg">
                 <h1 className="text-3xl font-semibold tracking-tight text-ink">
-                    {label || 'Стіл не зайнято'}
+                    {label || 'Код не спрацював'}
                 </h1>
                 <p
                     role="alert"

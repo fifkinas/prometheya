@@ -10,8 +10,9 @@ import { makeScanResult, makeStationView } from '../src/features/stations/statio
 import { serialForPeople } from '../src/lib/serial.ts';
 
 /**
- * «СК-17»: the station and the tablet are one screen — at every size a table
- * or a wall may have, in both themes, in every state a person meets.
+ * «СК-17»: the station is one screen — at every size a table may have, in
+ * both themes, in every state a person meets. (The wall kiosk `/tablet` and
+ * its seven cases left with «СК-9b», 11.11.2026.)
  *
  * Run by `npm run e2e:fit` (e2e/fit.config.ts), never by `npm run e2e`: no
  * backend is involved. Every `/api/` request is answered here from the
@@ -278,9 +279,7 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
             ws.onMessage((message) => {
                 if (typeof message !== 'string') return;
                 const frame = JSON.parse(message) as { action?: unknown; topic?: unknown };
-                if (frame.action === 'get_qr') {
-                    ws.send(JSON.stringify({ type: 'new_qr', session_id: 'fit-session-0001' }));
-                } else if (frame.action === 'get_table_qr') {
+                if (frame.action === 'get_table_qr') {
                     // «СК-23»: the table's one code, asked by the station page.
                     ws.send(
                         JSON.stringify({ type: 'new_table_qr', session_id: 'fit-session-0001' }),
@@ -290,65 +289,6 @@ async function mockStation(page: Page, mock: StationCase): Promise<string[]> {
                 }
             });
             mock.onSocket?.(ws);
-        },
-    );
-    return unanswered;
-}
-
-interface TabletSocket {
-    open: 'qr' | 'locked' | 'closed';
-    auth?: { print_role: 'welder' | 'solderer' | null };
-    print?: 'processing' | 'success';
-}
-
-/** The tablet's socket, played to bring the kiosk to one of its screens. */
-async function mockTablet(page: Page, socket: TabletSocket): Promise<string[]> {
-    const unanswered: string[] = [];
-    await page.route(
-        (url) => url.pathname.startsWith('/api/'),
-        async (route) => {
-            const request = route.request();
-            unanswered.push(`${request.method()} ${new URL(request.url()).pathname}`);
-            await route.fulfill({ status: 404, json: { detail: 'Немає в макеті.' } });
-        },
-    );
-    await page.routeWebSocket(
-        (url) => url.pathname === '/ws',
-        (ws: WebSocketRoute) => {
-            if (socket.open === 'closed') {
-                void ws.close();
-                return;
-            }
-            let signedIn = false;
-            ws.onMessage((message) => {
-                if (typeof message !== 'string') return;
-                const frame = JSON.parse(message) as { action?: unknown };
-                if (frame.action === 'get_qr') {
-                    if (socket.open === 'locked') {
-                        ws.send(JSON.stringify({ type: 'kiosk_locked' }));
-                        return;
-                    }
-                    ws.send(JSON.stringify({ type: 'new_qr', session_id: 'fit-session-0002' }));
-                    if (socket.auth && !signedIn) {
-                        signedIn = true;
-                        ws.send(
-                            JSON.stringify({
-                                type: 'auth_success',
-                                worker_id: '51',
-                                worker_full_name: 'Коваленко Олег Петрович',
-                                print_token: 'fit-token',
-                                today_prints: { welder: 3 },
-                                print_role: socket.auth.print_role,
-                            }),
-                        );
-                    }
-                } else if (frame.action === 'print' && socket.print) {
-                    ws.send(JSON.stringify({ type: 'print_processing', message: 'Друк…' }));
-                    if (socket.print === 'success') {
-                        ws.send(JSON.stringify({ type: 'print_success', message: 'Готово' }));
-                    }
-                }
-            });
         },
     );
     return unanswered;
@@ -741,71 +681,6 @@ for (const viewport of VIEWPORTS) {
                 await expect(page.getByText(NOT_SOLDERED).first()).toBeVisible();
                 await flashGone(page);
                 await proveOneScreen(page, name('vtk-refused'), 'station-root', unanswered);
-            });
-
-            test('tablet: the password screen', async ({ page }) => {
-                const unanswered = await mockTablet(page, { open: 'locked' });
-                await page.goto('/tablet');
-                await expect(page.getByLabel('Пароль планшета')).toBeVisible();
-                await proveOneScreen(page, name('tablet-locked'), 'kiosk-root', unanswered);
-            });
-
-            test('tablet: the login code', async ({ page }) => {
-                const unanswered = await mockTablet(page, { open: 'qr' });
-                await page.goto('/tablet');
-                await expect(page.getByRole('img', { name: 'QR-код для входу' })).toBeVisible();
-                await proveOneScreen(page, name('tablet-qr'), 'kiosk-root', unanswered);
-            });
-
-            test('tablet: waiting for the server', async ({ page }) => {
-                const unanswered = await mockTablet(page, { open: 'closed' });
-                await page.goto('/tablet');
-                await expect(page.getByText('Очікування сервера…')).toBeVisible();
-                await proveOneScreen(page, name('tablet-offline'), 'kiosk-root', unanswered);
-            });
-
-            test('tablet: the role choice', async ({ page }) => {
-                const unanswered = await mockTablet(page, {
-                    open: 'qr',
-                    auth: { print_role: null },
-                });
-                await page.goto('/tablet');
-                await expect(page.getByRole('button', { name: 'Паяльник' })).toBeVisible();
-                await proveOneScreen(page, name('tablet-role'), 'kiosk-root', unanswered);
-            });
-
-            test('tablet: the run length', async ({ page }) => {
-                const unanswered = await mockTablet(page, {
-                    open: 'qr',
-                    auth: { print_role: 'welder' },
-                });
-                await page.goto('/tablet');
-                await expect(page.getByLabel('Кількість наліпок')).toBeVisible();
-                await proveOneScreen(page, name('tablet-amount'), 'kiosk-root', unanswered);
-            });
-
-            test('tablet: printing', async ({ page }) => {
-                const unanswered = await mockTablet(page, {
-                    open: 'qr',
-                    auth: { print_role: 'welder' },
-                    print: 'processing',
-                });
-                await page.goto('/tablet');
-                await page.getByRole('button', { name: 'Роздрукувати' }).click();
-                await expect(page.getByText('Друк…')).toBeVisible();
-                await proveOneScreen(page, name('tablet-printing'), 'kiosk-root', unanswered);
-            });
-
-            test('tablet: the result', async ({ page }) => {
-                const unanswered = await mockTablet(page, {
-                    open: 'qr',
-                    auth: { print_role: 'welder' },
-                    print: 'success',
-                });
-                await page.goto('/tablet');
-                await page.getByRole('button', { name: 'Роздрукувати' }).click();
-                await expect(page.getByText('Готово!')).toBeVisible();
-                await proveOneScreen(page, name('tablet-result'), 'kiosk-root', unanswered);
             });
         });
     }

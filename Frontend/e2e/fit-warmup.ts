@@ -1,7 +1,7 @@
 import { chromium, type FullConfig } from '@playwright/test';
 
 /**
- * Open the two kiosk pages once before the cases start, so the dev server has
+ * Open the station pages once before the cases start, so the dev server has
  * compiled them and pre-bundled every dependency they import. Without it the
  * first cases wait on a cold compile, and a dependency found mid-run makes
  * Vite reload the page under a case that is measuring it.
@@ -24,7 +24,7 @@ export default async function warmUp(config: FullConfig): Promise<void> {
             (url) => url.pathname === '/ws',
             () => undefined,
         );
-        for (const target of ['/station/weld_1', '/station/asm_1', '/tablet']) {
+        for (const target of ['/station/weld_1', '/station/asm_1']) {
             await page.goto(target, { waitUntil: 'networkidle', timeout: 170_000 });
         }
     } finally {
