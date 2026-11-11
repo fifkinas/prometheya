@@ -178,6 +178,16 @@ export const draftFromCard = (card: BatteryConfig): CardDraft => ({
     label_lines: card.label_lines.map((line) => ({ ...line })),
 });
 
+/**
+ * Whether the form holds anything the stored card does not («b2-fix-1»).
+ *
+ * Compared as the form holds the card, so a value typed and typed back reads
+ * as unchanged. «Налаштування моделі» replaces the card, and stays shut while
+ * this is true.
+ */
+export const draftChanged = (draft: CardDraft, card: BatteryConfig): boolean =>
+    JSON.stringify(draft) !== JSON.stringify(draftFromCard(card));
+
 /** A blank card: norm 1, weighed in kilograms, shown to foremen. */
 export const emptyCardDraft = (): CardDraft => ({
     norm: '1',

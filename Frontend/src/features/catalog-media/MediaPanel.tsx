@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 import {
     catalogApi,
@@ -46,6 +46,14 @@ export interface MediaPanelProps {
      * viewer here, and the queue's ready job points there.
      */
     onOpenTuning?: (() => void) | undefined;
+    /**
+     * Why «Налаштування моделі» may not open right now, or null when it may
+     * («b2-fix-1»). The battery card passes a sentence while its form holds
+     * unsaved fields: the screen replaces the card, and leaving would drop
+     * them without a word. Both buttons are disabled with this sentence beside
+     * them, and the automatic opening after an upload waits too.
+     */
+    tuningBlockedReason?: string | null | undefined;
 }
 
 /** How the numbers in the report are spelled on a Ukrainian screen. */
@@ -111,8 +119,21 @@ export function MediaPanel({
     canManage,
     onChanged,
     onOpenTuning,
+    tuningBlockedReason = null,
 }: MediaPanelProps) {
     const tune = ownerKind === 'battery' && canManage ? onOpenTuning : undefined;
+    // An upload resolves after the person may have typed into the card, so
+    // the automatic opening reads the reason as it is then, not as it was
+    // when the file was picked.
+    const blockedRef = useRef(tuningBlockedReason);
+    useEffect(() => {
+        blockedRef.current = tuningBlockedReason;
+    }, [tuningBlockedReason]);
+    const autoTune = tune
+        ? () => {
+              if (!blockedRef.current) tune();
+          }
+        : undefined;
     const toast = useToast();
     const confirm = useConfirm();
     const photoInput = useRef<HTMLInputElement>(null);
@@ -170,7 +191,7 @@ export function MediaPanel({
                 // card picture on its first render.
                 toast.success('Модель збережено');
                 onChanged();
-                tune();
+                autoTune?.();
                 return;
             }
             if (kind === 'model3d') {
@@ -193,7 +214,7 @@ export function MediaPanel({
                 error instanceof ApiError &&
                 error.code === HEAVY_MODEL_CODE
             ) {
-                queue.start(file, tune);
+                queue.start(file, autoTune);
                 return;
             }
             const message =
@@ -213,7 +234,7 @@ export function MediaPanel({
      */
     const pickModel = (file: File) => {
         if (file.size <= MAX_MODEL_BYTES) void send('model3d', file);
-        else queue.start(file, tune);
+        else queue.start(file, autoTune);
     };
 
     const remove = async (kind: 'photo' | 'model3d') => {
@@ -291,9 +312,19 @@ export function MediaPanel({
                             </Button>
                         )}
                         {media?.model3d && tune && (
-                            <Button variant="secondary" size="sm" onClick={tune}>
-                                Налаштувати модель
-                            </Button>
+                            <>
+                                <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={tuningBlockedReason !== null}
+                                    onClick={tune}
+                                >
+                                    Налаштувати модель
+                                </Button>
+                                {tuningBlockedReason !== null && (
+                                    <p className="text-xs text-ink-muted">{tuningBlockedReason}</p>
+                                )}
+                            </>
                         )}
                         {canManage && (
                             <>
@@ -368,6 +399,7 @@ export function MediaPanel({
                         queue={queue}
                         onChanged={onChanged}
                         onOpenTuning={tune}
+                        tuningBlockedReason={tuningBlockedReason}
                     />
                 )}
 

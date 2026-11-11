@@ -102,6 +102,8 @@ export interface ModelQueueBlockProps {
      * pass nothing and keep the block as it was.
      */
     onOpenTuning?: (() => void) | undefined;
+    /** Why the screen may not open now («b2-fix-1»), or null; see `MediaPanel`. */
+    tuningBlockedReason?: string | null | undefined;
 }
 
 /**
@@ -118,6 +120,7 @@ export function ModelQueueBlock({
     queue,
     onChanged,
     onOpenTuning,
+    tuningBlockedReason = null,
 }: ModelQueueBlockProps) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -213,6 +216,7 @@ export function ModelQueueBlock({
                 }
                 onDeleteFailed={() => void remove(null)}
                 onOpenTuning={onOpenTuning}
+                tuningBlockedReason={tuningBlockedReason}
             />
         );
     }
@@ -246,6 +250,7 @@ interface JobLinesProps {
     onDeleteReady: () => void;
     onDeleteFailed: () => void;
     onOpenTuning?: (() => void) | undefined;
+    tuningBlockedReason: string | null;
 }
 
 function JobLines({
@@ -259,6 +264,7 @@ function JobLines({
     onDeleteReady,
     onDeleteFailed,
     onOpenTuning,
+    tuningBlockedReason,
 }: JobLinesProps) {
     const busy = acting !== null;
 
@@ -316,13 +322,20 @@ function JobLines({
                     {job.original_name} · завантажив {job.uploaded_by_name}
                 </p>
                 <div className="flex flex-wrap gap-2">
-                    <Button size="sm" disabled={busy} onClick={onOpenTuning}>
+                    <Button
+                        size="sm"
+                        disabled={busy || tuningBlockedReason !== null}
+                        onClick={onOpenTuning}
+                    >
                         Відкрити налаштування моделі
                     </Button>
                     <Button variant="ghost" size="sm" disabled={busy} onClick={onDeleteReady}>
                         Видалити
                     </Button>
                 </div>
+                {tuningBlockedReason !== null && (
+                    <p className="text-xs text-ink-muted">{tuningBlockedReason}</p>
+                )}
             </div>
         );
     }

@@ -46,6 +46,7 @@ import {
 } from '@/features/control-panel/sections/batteries/articleDraft';
 import {
     buildPayload,
+    draftChanged,
     draftFromCard,
     emptyCardDraft,
     parseCount,
@@ -317,6 +318,11 @@ export default function BatteryCardModal({
     const componentInputs = toComponentInputs(componentRows);
     const componentsChanged =
         componentDraft !== null && !sameComponents(componentInputs, serverComponents);
+
+    // «b2-fix-1»: «Налаштування моделі» replaces this card, so it stays shut
+    // while the form holds anything the server has not taken — an unsaved
+    // field would otherwise vanish without a word.
+    const cardDirty = card !== null && (componentsChanged || draftChanged(draft, card));
 
     const editing = card !== null || savedId !== null;
     // The name rule («Ж-1e»): one line, at most 48. Not a label count — how
@@ -736,6 +742,11 @@ export default function BatteryCardModal({
                                 onChanged={onChanged}
                                 onOpenTuning={
                                     onOpenTuning ? () => onOpenTuning(card.id) : undefined
+                                }
+                                tuningBlockedReason={
+                                    cardDirty
+                                        ? 'Спершу збережіть зміни картки — інакше вони загубляться'
+                                        : null
                                 }
                             />
                         )}

@@ -674,6 +674,53 @@ describe('MediaPanel — «Налаштування моделі» («Р-25g-b»
         expect(onOpenTuning).toHaveBeenCalledTimes(1);
     });
 
+    // «b2-fix-1»: the screen replaces the battery card, so it stays shut while
+    // the card holds unsaved fields.
+    const UNSAVED = 'Спершу збережіть зміни картки — інакше вони загубляться';
+
+    it('disables «Налаштувати модель» with the reason while the card is unsaved', () => {
+        const onOpenTuning = vi.fn();
+        show({ media: WITH_MODEL, onOpenTuning, tuningBlockedReason: UNSAVED });
+
+        expect(screen.getByRole('button', { name: 'Налаштувати модель' })).toBeDisabled();
+        expect(screen.getByText(UNSAVED)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Переглянути в 3D' })).toBeEnabled();
+    });
+
+    it('disables «Відкрити налаштування моделі» on a ready job while the card is unsaved', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(PROCESSED));
+        show({ onOpenTuning: vi.fn(), tuningBlockedReason: UNSAVED });
+
+        expect(
+            await screen.findByRole('button', { name: 'Відкрити налаштування моделі' }),
+        ).toBeDisabled();
+        expect(screen.getByText(UNSAVED)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Видалити' })).toBeEnabled();
+    });
+
+    it('does not open the screen by itself after an upload while the card is unsaved', async () => {
+        vi.mocked(catalogApi.uploadModel).mockResolvedValueOnce(ACCEPTED);
+        const onOpenTuning = vi.fn();
+        const { onChanged } = show({ onOpenTuning, tuningBlockedReason: UNSAVED });
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aModel());
+
+        await waitFor(() => expect(onChanged).toHaveBeenCalled());
+        expect(onOpenTuning).not.toHaveBeenCalled();
+    });
+
+    it('does not open the screen by itself after the queue accepts while the card is unsaved', async () => {
+        vi.mocked(catalogApi.uploadPending).mockResolvedValue(waiting(aJob({})));
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(aJob({})));
+        const onOpenTuning = vi.fn();
+        show({ onOpenTuning, tuningBlockedReason: UNSAVED });
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aBigModel());
+
+        expect(await screen.findByText(/У черзі з .+: export\.glb/)).toBeInTheDocument();
+        expect(onOpenTuning).not.toHaveBeenCalled();
+    });
+
     it('keeps the old ready block for a cell: preview and «Підтвердити» stay', async () => {
         vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(PROCESSED));
         show({ ownerKind: 'cell', onOpenTuning: vi.fn() });

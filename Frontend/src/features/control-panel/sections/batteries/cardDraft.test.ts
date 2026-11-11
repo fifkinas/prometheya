@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { BatteryNormsSchema } from '@/api/director.api';
+import { BatteryNormsSchema, type BatteryConfig } from '@/api/director.api';
 import {
     buildPayload,
+    draftChanged,
+    draftFromCard,
     emptyCardDraft,
     cmToMm,
     mmToCm,
@@ -345,5 +347,59 @@ describe('BatteryNormsSchema', () => {
                 history: [],
             }),
         ).toThrow();
+    });
+});
+
+// «b2-fix-1»: «Налаштування моделі» replaces the battery card, so it stays shut
+// while the form holds an unsaved field.
+describe('draftChanged', () => {
+    const CARD = {
+        id: 7,
+        name: 'PRO-6S3P',
+        norm: 10,
+        norm_weld: null,
+        norm_assemble: null,
+        norm_test: null,
+        weight: '1,32',
+        weight_gross: null,
+        weight_box: null,
+        weight_unit: 'кг',
+        is_active: true,
+        units_per_box: 9,
+        cells_series: null,
+        cells_parallel: null,
+        form_factor: null,
+        cell_code: null,
+        revision: null,
+        display_name: null,
+        modification: null,
+        options: null,
+        geometry: null,
+        cell_layout: null,
+        video_url: null,
+        wire_length_mm: null,
+        balancer_length_mm: null,
+        weld_strip: null,
+        preferred_label_kind: 'battery_spec',
+        label_lines: [{ label: 'Ємність', value: '15 Ah' }],
+    } as BatteryConfig;
+
+    it('reads a card just opened as unchanged', () => {
+        expect(draftChanged(draftFromCard(CARD), CARD)).toBe(false);
+    });
+
+    it('reads a typed field as changed', () => {
+        expect(draftChanged({ ...draftFromCard(CARD), weight: '1,4' }, CARD)).toBe(true);
+    });
+
+    it('reads a sticker line edited as changed', () => {
+        const draft = draftFromCard(CARD);
+        draft.label_lines = [{ label: 'Ємність', value: '16 Ah' }];
+        expect(draftChanged(draft, CARD)).toBe(true);
+    });
+
+    it('reads a value typed and typed back as unchanged', () => {
+        const draft = { ...draftFromCard(CARD), norm: '12' };
+        expect(draftChanged({ ...draft, norm: '10' }, CARD)).toBe(false);
     });
 });

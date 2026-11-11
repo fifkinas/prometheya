@@ -478,6 +478,15 @@ battery the queue block's ready job no longer previews and confirms in the card:
 it says «Модель оброблено. Перевірте деталі й підтвердьте на екрані
 налаштування» and opens the screen. Cells and materials are unchanged.
 
+**The card's unsaved fields are never dropped («b2-fix-1»).** «Which card is
+open» stays underneath, but `BatteryCardModal` unmounts while the screen is up
+and reseeds its fields from the row on the way back. So while the form holds
+anything the server has not taken (`draftChanged` in `cardDraft.ts`, or a
+changed bill of material), both «Налаштувати модель» and «Відкрити
+налаштування моделі» are disabled with «Спершу збережіть зміни картки —
+інакше вони загубляться» beside them, and the automatic opening after an
+upload does not happen — the model still lands, the button waits.
+
 **Which model it tunes** is read from the card's queue state by
 `screenStateOf` (`tuningLogic.ts`), never chosen by the person: a queued or
 compressing job → the processing state; a `ready` job → subject `pending`
