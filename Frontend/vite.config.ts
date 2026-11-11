@@ -58,9 +58,10 @@ export default defineConfig({
                 // station code on every route (measured 11.09.2026).
                 //
                 // The instructions knowledge base («З-11») is left out the same
-                // way, and for the same reason: the wall tablet and the station
-                // PCs install this precache and never open an instruction (the
-                // shop-floor TV did too until it was retired, 11.11.2026).
+                // way, and for the same reason: the wall tablet installs this
+                // precache and never opens an instruction (the shop-floor TV
+                // did too until it was retired, 11.11.2026); a station opens
+                // one from its drawer rarely and fetches the chunk then.
                 // `MarkdownRenderer-*.js` is react-markdown + remark-gfm and
                 // their parser, the one module that imports them, loaded
                 // lazily by `InstructionBody`; `InstructionsViewer-*.js` is the
