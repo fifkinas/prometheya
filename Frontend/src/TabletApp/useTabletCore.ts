@@ -4,7 +4,6 @@ import { usePersistentState } from '@/hooks/usePersistentState';
 import type { AppStep, Role } from '../types';
 import { applyKioskViewport } from './kioskViewport';
 import { useKioskSocket } from './useKioskSocket';
-import { useOfflineShiftSync } from './useOfflineShiftSync';
 
 // GAMIFICATION: vibration for haptic feedback on the tablet
 export const vibrate = (pattern: number | number[] = 50) => {
@@ -92,8 +91,6 @@ export function useTabletCore() {
     // fixed screen sized to its content, so zoom is locked here and only here
     // -- kioskViewport.ts says why.
     useEffect(applyKioskViewport, []);
-
-    useOfflineShiftSync();
 
     const { isConnected, wsSessionId, send, reconnect } = useKioskSocket(currentStep, {
         onAuthSuccess: (data) => {
