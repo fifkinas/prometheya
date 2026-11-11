@@ -7,8 +7,11 @@ import type { NavItem } from '@/components/layout/types';
 import PanelMark from './PanelMark';
 
 interface PanelNavProps {
-    /** The open sections, as nav entries: id, label, icon, count, «нове». */
-    sections: readonly (NavItem & { path: string })[];
+    /**
+     * The open sections, as nav entries: id, label, icon, count, «нове», and
+     * `to` — the whole address of the section's first open item.
+     */
+    sections: readonly (NavItem & { to: string })[];
     active: string;
     /** Open the search (Ctrl+K). Absent — no row is drawn. */
     onSearch?: (() => void) | undefined;
@@ -29,6 +32,13 @@ interface PanelNavProps {
  *
  * Each entry is a link: the address is the panel's state, so a section can be
  * opened in a new tab and the browser's «назад» goes back a section.
+ *
+ * Each link names the item it opens, `/panel/<section>/<item>`, never the bare
+ * `/panel/<section>` («Р-27e»): that address is one the panel only redirects,
+ * and the redirect once tore the whole shell down for a commit — the black
+ * flash the owner saw on every click. The section already open ignores a plain
+ * click: no navigation, no history entry, nothing drawn again. A click with a
+ * modifier (a new tab, a new window) is the browser's and passes through.
  *
  * Pinned to the viewport (`sticky top-0 h-dvh`), its own scroll box: a long
  * section never pushes the list off the screen.
@@ -66,13 +76,25 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                 aria-label="Розділи панелі"
                 className="flex min-h-0 flex-col gap-0.5 overflow-y-auto rail:gap-1.5"
             >
-                {sections.map(({ id, path, label, icon: Icon, badge, dot }) => {
+                {sections.map(({ id, to, label, icon: Icon, badge, dot }) => {
                     const selected = id === active;
                     const fresh = !badge && Boolean(dot);
                     return (
                         <Link
                             key={id}
-                            to={`/panel/${path}`}
+                            to={to}
+                            onClick={(event) => {
+                                if (!selected || event.button !== 0) return;
+                                if (
+                                    event.metaKey ||
+                                    event.ctrlKey ||
+                                    event.shiftKey ||
+                                    event.altKey
+                                ) {
+                                    return;
+                                }
+                                event.preventDefault();
+                            }}
                             aria-current={selected ? 'page' : undefined}
                             aria-label={
                                 badge ? `${label}: ${badge}` : fresh ? `${label}: нове` : label

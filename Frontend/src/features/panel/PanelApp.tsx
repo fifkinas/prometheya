@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, Home, Search } from 'lucide-react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 
@@ -8,6 +8,7 @@ import {
     ConnectionBadge,
     EmptyState,
     FullScreenLoader,
+    Skeleton,
     TabPanel,
     Tabs,
 } from '@/components/ui';
@@ -17,7 +18,6 @@ import type { NavItem } from '@/components/layout/types';
 import { useLogout } from '@/features/auth/hooks/useLogout';
 import GlobalSearch, { type SearchTarget } from '@/features/control-panel/GlobalSearch';
 import ChangesStrip from '@/features/control-panel/changes/ChangesStrip';
-import VersionLine from '@/features/control-panel/changes/VersionLine';
 import { freshBySection } from '@/features/control-panel/changes/changesCodes';
 import { useChanges } from '@/features/control-panel/changes/useChanges';
 import { NAV } from '@/features/control-panel/nav';
@@ -33,7 +33,7 @@ import { bundleLabel, rankOf } from '@/lib/roles';
 import PanelHeader from './PanelHeader';
 import PanelItemBody, { type PanelItemContext } from './PanelItemBody';
 import PanelNav from './PanelNav';
-import { resolvePanelPlace } from './panelLanding';
+import { resolvePanelPlace, type PanelPlace } from './panelLanding';
 import { itemPath, openSections, type PanelItemId } from './sections';
 import { useCoarsePointer, usePanelSession } from './usePanelSession';
 
@@ -132,9 +132,9 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         askedAboutTrials && openIds.has('people') && permissions.includes('register_workers'),
     );
 
-    // «Нововведення» («Ю»): one read for the «нове» marks, the line inside an
-    // item and the version at the bottom. Behind the panel's right, as its
-    // route is.
+    // «Нововведення» («Ю»): one read for the «нове» marks and the line inside
+    // an item; the site's version is told inside «Нововведення» itself
+    // («Р-27e»). Behind the panel's right, as its route is.
     const changes = useChanges(isReady && behindDoor);
     const serverVersion = changes.data?.version;
     useEffect(() => {
@@ -152,8 +152,35 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // palette opens, so asking for the same person twice still reads as a change.
     const [focusWorkerId, setFocusWorkerId] = useState<number | null>(null);
 
+    const segments = (params['*'] ?? '').split('/');
+    const asked = resolvePanelPlace(open, segments, coarse, Boolean(renderPerson));
+    // «Р-27e»: a redirect is drawn as the place it leads to, with the shell
+    // around it, and the address is put right beside it (`<Navigate>` below).
+    // Returning `<Navigate>` instead of the shell unmounted the sidebar, the
+    // bar and the item for a commit and mounted them again after — the black
+    // flash on every section click, when the sidebar still linked the bare
+    // `/panel/<section>`.
+    const target =
+        asked.kind === 'redirect'
+            ? resolvePanelPlace(
+                  open,
+                  asked.to.replace(/^\/panel\/?/, '').split('/'),
+                  coarse,
+                  Boolean(renderPerson),
+              )
+            : asked;
+    // Every redirect names a whole address this session opens (the landing
+    // or a section's first item), so a second redirect cannot happen; the
+    // door is only what the type asks for.
+    const place: Exclude<PanelPlace, { kind: 'redirect' }> =
+        target.kind === 'redirect' ? { kind: 'door' } : target;
+    const activeItem = place.kind === 'item' ? place.item.id : null;
+
+    // The item already open is not opened again: no navigation, no history
+    // entry, nothing drawn anew. A person asked for on it is still handed over.
     const goTo = (id: PanelItemId, worker?: number) => {
         setFocusWorkerId(worker ?? null);
+        if (id === activeItem) return;
         void navigate(itemPath(id));
     };
 
@@ -189,10 +216,6 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    const segments = (params['*'] ?? '').split('/');
-    const place = resolvePanelPlace(open, segments, coarse, Boolean(renderPerson));
-    const activeItem = place.kind === 'item' ? place.item.id : null;
-
     // The item the arrival asked for: `?worker=` is a person in «Люди»,
     // `?mode=scheme` is «Розподіл». The panel goes there once, whatever the
     // address said, when this session opens it.
@@ -219,9 +242,6 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     if (arrivalPending && arrivalItem !== activeItem) {
         return <Navigate to={itemPath(arrivalItem)} replace />;
     }
-    if (place.kind === 'redirect') {
-        return <Navigate to={place.to} replace />;
-    }
 
     const goToHit = (target: SearchTarget) => goTo(target.section, target.workerId);
     const canOpenBoard = openIds.has('personnel');
@@ -236,12 +256,15 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         (link) => !(link.to === '/foreman-dashboard' && openIds.has('shift')),
     );
 
-    const sectionNav: (NavItem & { path: string })[] = open.map((section) => {
+    // Each section links its first open item by the whole address: the bare
+    // `/panel/<section>` is only ever redirected («Р-27e»).
+    const sectionNav: (NavItem & { to: string })[] = open.map((section) => {
         const trials = section.items.some((item) => item.id === 'people') ? openTrials : 0;
         const dot = section.items.some((item) => fresh.has(item.id));
+        const first = section.items[0];
         return {
             id: section.id,
-            path: section.path,
+            to: first ? itemPath(first.id) : `/panel/${section.path}`,
             label: section.label,
             icon: section.icon,
             ...(trials > 0 ? { badge: trials } : {}),
@@ -448,8 +471,9 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                     nav={sectionNav}
                     active={activeSection?.id ?? ''}
                     onSelect={(id) => {
-                        const target = open.find((section) => section.id === id);
-                        if (target) void navigate(`/panel/${target.path}`);
+                        if (id === activeSection?.id) return;
+                        const target = sectionNav.find((section) => section.id === id);
+                        if (target) void navigate(target.to);
                     }}
                     permissions={permissions}
                     isExternal={isExternal}
@@ -469,15 +493,32 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         fill ? 'lg:min-h-0' : ''
                     }`}
                 >
-                    {body}
-                    {/* On a phone «Зміна» ends in its own save bar and dock, both
-                        fixed: its column carries the room under them, and a line
-                        after it would sit beneath the bar. */}
-                    {behindDoor && (
-                        <div className={activeItem === 'shift' ? 'hidden md:block' : undefined}>
-                            <VersionLine version={changes.data?.version} />
-                        </div>
-                    )}
+                    {asked.kind === 'redirect' && <Navigate to={asked.to} replace />}
+                    {/* «Р-27e»: the content area's own boundary. An item that
+                        suspends — a lazy screen (the person page, «Розподіл»),
+                        a chart's chunk without a nearer boundary — shows this
+                        skeleton here, and the sidebar and the bar stay; without
+                        it the suspension reached App.tsx's route fallback and
+                        blanked the whole page. Keyed by what is drawn, so a new
+                        item gets a fresh boundary: the router runs navigations
+                        inside `startTransition`, which would otherwise keep the
+                        previous item on screen with no sign that a click took. */}
+                    <Suspense
+                        key={
+                            place.kind === 'item'
+                                ? place.item.id
+                                : place.kind === 'person'
+                                  ? `person-${place.workerId}`
+                                  : place.kind
+                        }
+                        fallback={
+                            <div data-testid="panel-content-loading">
+                                <Skeleton lines={8} />
+                            </div>
+                        }
+                    >
+                        {body}
+                    </Suspense>
                 </div>
             </div>
         </div>

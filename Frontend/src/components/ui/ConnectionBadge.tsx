@@ -5,7 +5,11 @@ interface ConnectionBadgeProps {
 }
 
 /**
- * Surfaces what useDashboardChannel/useDirectorData already know.
+ * Surfaces what useDashboardChannel/useDirectorData already know — and only
+ * when something is wrong («Р-27e», the owner 11.11.2026). Live data is the
+ * normal state and says nothing: the badge renders nothing then. It speaks
+ * when the link is lost («Немає зв'язку») or the data is stale
+ * («Оновлено HH:MM»).
  *
  * `h-9` is not decoration: this sits in a row of `size="sm"` buttons, and a
  * bare text run between two bordered boxes gave the header three different
@@ -29,14 +33,7 @@ export function ConnectionBadge({ isLive, isError, updatedAt }: ConnectionBadgeP
             </span>
         );
     }
-    if (isLive) {
-        return (
-            <span className={`${BADGE} text-success`} role="status">
-                <span aria-hidden="true" className={`${DOT} bg-success`} />
-                <span className={WORDS}>Наживо</span>
-            </span>
-        );
-    }
+    if (isLive) return null;
     const time = updatedAt
         ? new Date(updatedAt).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })
         : '—';

@@ -64,9 +64,13 @@ const InstructionsViewer = lazy(() =>
  * bg-canvas` matches the root element of every route, which makes the swap
  * invisible. The chunk comes from the service worker or the same LAN, so there
  * is nothing worth announcing in between.
+ *
+ * The test id is for `e2e/panel-nav.spec.ts` («Р-27e»): a switch inside
+ * «Панель» must never reach this fallback — the panel's content area has its
+ * own boundary.
  */
 function RouteFallback() {
-    return <div className="min-h-screen bg-canvas" />;
+    return <div data-testid="route-fallback" className="min-h-screen bg-canvas" />;
 }
 
 export default function App() {
