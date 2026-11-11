@@ -57,6 +57,8 @@ export interface Person {
     full_name: string;
     /** The `worker_code` session cookie, minted by scripts/e2e_seed.py. */
     cookie: string;
+    /** The login screen's one field, for the person who signs in without a cookie («СК-44»). */
+    phone: string | null;
 }
 
 export interface Place {
@@ -83,7 +85,8 @@ export interface SeedState {
         | 'testing'
         | 'vtk_weld'
         | 'vtk_solder'
-        | 'forecast',
+        | 'forecast'
+        | 'door',
         Place
     >;
     people: Record<
@@ -95,7 +98,11 @@ export interface SeedState {
         | 'assembler'
         | 'seeker'
         | 'badged'
-        | 'forecast',
+        | 'forecast'
+        | 'door_seated'
+        | 'door_new'
+        | 'door_holder'
+        | 'door_late',
         Person
     >;
     /** The 25 digits each badge carries, as the sticker would («СК-6»). */

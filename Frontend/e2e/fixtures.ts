@@ -24,8 +24,14 @@ export async function signIn(context: BrowserContext, cookie: string): Promise<v
 
 /** A worker's phone, signed in as that worker. */
 export async function phone(browser: Browser, cookie: string): Promise<Page> {
+    const page = await barePhone(browser);
+    await signIn(page.context(), cookie);
+    return page;
+}
+
+/** A phone nobody has signed in on: no session cookie, no device cookie («СК-44»). */
+export async function barePhone(browser: Browser): Promise<Page> {
     const context = await browser.newContext({ ...devices['Pixel 7'], ...CONTEXT_DEFAULTS });
-    await signIn(context, cookie);
     return context.newPage();
 }
 

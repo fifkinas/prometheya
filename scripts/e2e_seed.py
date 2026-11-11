@@ -76,7 +76,19 @@ PEOPLE = {
     # the foreman's output and forecast lines, have something to draw. A
     # person and a table of their own: no other flow reads either.
     "forecast": ("e2e_918", "e2e_Зварник Прогнозний", "worker", "welder", None),
+    # «СК-44»: the table's one code on the real socket. Four people and a table
+    # of their own (`door`), so no other flow's seat is touched: one signs in
+    # from a live cookie, one from no cookie by the phone number below, and two
+    # play the second phone on one code.
+    "door_seated": ("e2e_921", "e2e_Зварник Вхідний", "worker", "welder", None),
+    "door_new": ("e2e_922", "e2e_Зварник Новий", "worker", "welder", None),
+    "door_holder": ("e2e_923", "e2e_Зварник Тримач", "worker", "welder", None),
+    "door_late": ("e2e_924", "e2e_Зварник Запізнілий", "worker", "welder", None),
 }
+
+# key -> phone, the login screen's one field. Only the cookie-less door needs
+# one; the number is outside every real operator's range.
+PHONES = {"door_new": "+380990000922"}
 
 # Who carries a badge. The code is minted here and handed to Playwright in the
 # seed JSON, the way it would exist only on the printed sticker.
@@ -103,6 +115,8 @@ WORKPLACES = {
     "vtk_weld": ("e2e_weld4", "welding", "e2e_Зварка 4"),
     "vtk_solder": ("e2e_solder3", "soldering", "e2e_Паяння 3"),
     "forecast": ("e2e_weld5", "welding", "e2e_Зварка 5"),
+    # «СК-44»: the table whose code the phones scan; nobody else binds it.
+    "door": ("e2e_weld6", "welding", "e2e_Зварка 6"),
 }
 
 # The «forecast» welder's morning: this many welds, this far apart, the last
@@ -144,6 +158,7 @@ async def seed(kiosk_password: str, admin_password: str) -> dict:
                 system_role=role,
                 specialization=spec,
                 tg_chat_id=chat_id,
+                phone=PHONES.get(key),
             )
             db.add(person)
             people[key] = person
@@ -262,6 +277,7 @@ async def seed(kiosk_password: str, admin_password: str) -> dict:
                     "unique_code": person.unique_code,
                     "full_name": person.full_name,
                     "cookie": cookies[key],
+                    "phone": person.phone,
                 }
                 for key, person in people.items()
             },
