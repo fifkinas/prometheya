@@ -1,5 +1,6 @@
 import { BatteryCharging, Cpu, FileSpreadsheet, Palette } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 
 import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
@@ -119,18 +120,33 @@ export default function BatteriesTab({
     );
     // A remembered value from an older build names a section that no longer
     // exists; fall back rather than paint an empty panel.
-    const section: BatterySectionId = sections.some((s) => s.id === storedSection)
+    const remembered: BatterySectionId = sections.some((s) => s.id === storedSection)
         ? storedSection
         : 'models';
+    // «Налаштування моделі» («Р-25g-b») lives under «Моделі» at `?model=<id>`:
+    // a link from Telegram or a reload must land on it whatever section was
+    // remembered, and leaving for another section leaves the screen too.
+    const [params, setParams] = useSearchParams();
+    const tuning = params.has('model');
+    const section: BatterySectionId = tuning ? 'models' : remembered;
+
+    const changeSection = (id: string) => {
+        setSection(id as BatterySectionId);
+        if (tuning && id !== 'models') {
+            setParams(
+                (prev) => {
+                    const next = new URLSearchParams(prev);
+                    next.delete('model');
+                    return next;
+                },
+                { replace: true },
+            );
+        }
+    };
 
     return (
         <div className="flex flex-col gap-4">
-            <Tabs
-                label="Розділи"
-                tabs={sections}
-                active={section}
-                onChange={(id) => setSection(id as BatterySectionId)}
-            />
+            <Tabs label="Розділи" tabs={sections} active={section} onChange={changeSection} />
 
             <TabPanel id="models" active={section}>
                 <ModelsPanel

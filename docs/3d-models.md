@@ -444,6 +444,66 @@ seven groups with the reference counts, `URL.createObjectURL` called zero times
 during a full load with textures, a 12,616-byte WebP snapshot, one switch hiding
 its six holder parts and «Сховати всі» reaching 0 із 245, and no console error.
 
+## The tuning screen (Р-25g-b)
+
+«Налаштування моделі» is one battery's model as a tree of parts beside the
+scene, where a director names a part in place, moves it to another layer and
+sends the result to the tables. Built 11.11.2026 against the routes of
+«Names and layers as data» above.
+
+**Where it lives.** Inside the panel, at
+`/panel/production/batteries?model=<battery_id>`: `ModelsPanel` reads the
+parameter and draws `ModelTuningScreen` (its own lazy chunk) in place of the
+list; `BatteriesTab` forces «Моделі» while the parameter is there. The card's
+editor state stays underneath, so «Назад до картки» and the browser's Back land
+on the same card; a cold load (a reload, the Telegram link) gets «Назад до
+картки» as «remove the parameter and open that card». An unknown id says
+«Виріб не знайдено» with a way back. The screen opens by itself after a battery
+model is accepted (≤ 6 MB: on the tables at once, edits are drafts; bigger: the
+processing state, which becomes the tuning state when the 5-second queue poll
+sees `ready`), and from «Налаштувати модель» beside «Переглянути в 3D». For a
+battery the queue block's ready job no longer previews and confirms in the card:
+it says «Модель оброблено. Перевірте деталі й підтвердьте на екрані
+налаштування» and opens the screen. Cells and materials are unchanged.
+
+**Which model it tunes** is read from the card's queue state by
+`screenStateOf` (`tuningLogic.ts`), never chosen by the person: a queued or
+compressing job → the processing state; a `ready` job → subject `pending`
+(«Ще не на столах»; «Підтвердити — показувати на столах» sends
+`{with_drafts: true, base_v}`); a failed job → its refusal, then «Налаштувати
+модель, що на столах» if there is one; no job → subject `live` («На столах:
+версія від DD.MM · чернетка: N змін», one button «Показувати на столах: N змін»,
+or «Оновити модель на столах» for a stale file with no drafts); neither → «У
+цього виробу ще немає 3D-моделі». A 409 on either button is shown as the
+server's sentence and the state is read again — the drafts are on the server.
+A confirm, or a publish answering `thumb_reset`, makes the next first render of
+the live model take the card picture through the old `PUT …/model3d/thumb`.
+
+**The scene's part states.** `partStates.ts` turns the screen's React state
+into one state per part: `hidden` (its layer switched off, or its own eye),
+`ghost` (another group is selected), `shown`. `useModelScene` paints them on
+demand — the ghost and the accent are cached clones per source material, so a
+material that meshes share is never mutated, and the originals are restored
+from scratch on each paint. A selected group glows in `--color-accent`; a ghost
+part cannot be picked. The drafted layers reach the scene too
+(`setLayerOverrides`), so a part moved out of «Інше» wears its own materials
+before anything is published.
+
+**The pid** joins a part of the scene to a row of the server's tree. It is the
+glTF node index: the stamp `extras.pid` when the file carries it, else the
+loader's own record (`parser.associations`, `partIdOf` in `layerToggles.ts`) —
+the plant's only model has no stamps, and the two agree on a GLB built in
+`layerToggles.test.ts`. A rule on one opened part is `match_kind: "node"` with
+`media_sha` = the tree's `geometry_sha`, and the editor says it must be given
+again after a new upload.
+
+**What is not saved.** The eyes, the selection, the open layers and groups, the
+search and the filter are React state and go with the page. Only the editor
+(one `PUT …/tuning/rules` per save, the text kept and the refusal under the
+field when the server says no), «Скасувати чернетку» and the two header buttons
+write. The browser holds no rule logic: it paints `groups` as the server sent
+them, the tree «as it will be» once the drafts are live.
+
 ## What we have not measured
 
 This section is here so that the numbers above are not read as more than they are.

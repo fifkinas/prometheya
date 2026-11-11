@@ -596,3 +596,91 @@ describe('MediaPanel — the server queue («Р-25»)', () => {
         expect(await screen.findByText(sentence)).toBeInTheDocument();
     });
 });
+
+describe('MediaPanel — «Налаштування моделі» («Р-25g-b»)', () => {
+    const PROCESSED = aJob({
+        status: 'ready',
+        finished_at: '2026-10-03T09:04:00Z',
+        size_out: 4_605_292,
+        sha256: 'b'.repeat(64),
+        v: 'bbbbbbbbbbbbbbbb',
+    });
+    const WITH_MODEL = { photo: null, model3d: 'aaa', model3d_thumb: 'ccc' };
+
+    it('opens the screen after a small battery model is accepted, not the viewer here', async () => {
+        vi.mocked(catalogApi.uploadModel).mockResolvedValueOnce(ACCEPTED);
+        const onOpenTuning = vi.fn();
+        const { onChanged } = show({ onOpenTuning });
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aModel());
+
+        await waitFor(() => expect(onOpenTuning).toHaveBeenCalledTimes(1));
+        expect(onChanged).toHaveBeenCalled();
+        expect(screen.queryByTestId('viewer')).toBeNull();
+    });
+
+    it('opens the screen once the queue has accepted a big battery model', async () => {
+        vi.mocked(catalogApi.uploadPending).mockResolvedValue(waiting(aJob({})));
+        const onOpenTuning = vi.fn();
+        show({ onOpenTuning });
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aBigModel());
+
+        await waitFor(() => expect(onOpenTuning).toHaveBeenCalledTimes(1));
+    });
+
+    it('never opens it for a cell, which has no such screen', async () => {
+        vi.mocked(catalogApi.uploadModel).mockResolvedValueOnce(ACCEPTED);
+        const onOpenTuning = vi.fn();
+        show({ ownerKind: 'cell', onOpenTuning });
+
+        await userEvent.upload(screen.getByLabelText('3D-модель картки каталогу'), aModel());
+
+        await waitFor(() => expect(screen.getByText('Трикутників')).toBeInTheDocument());
+        expect(onOpenTuning).not.toHaveBeenCalled();
+    });
+
+    it('offers «Налаштувати модель» beside «Переглянути в 3D» for a stored battery model', async () => {
+        const onOpenTuning = vi.fn();
+        show({ media: WITH_MODEL, onOpenTuning });
+
+        await userEvent.click(screen.getByRole('button', { name: 'Налаштувати модель' }));
+
+        expect(onOpenTuning).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole('button', { name: 'Переглянути в 3D' })).toBeInTheDocument();
+    });
+
+    it('offers no «Налаштувати модель» to somebody who may only look', () => {
+        show({ media: WITH_MODEL, canManage: false, onOpenTuning: vi.fn() });
+
+        expect(screen.queryByRole('button', { name: 'Налаштувати модель' })).toBeNull();
+    });
+
+    it('points a ready battery job at the screen instead of previewing and confirming here', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(PROCESSED));
+        const onOpenTuning = vi.fn();
+        show({ onOpenTuning });
+
+        expect(
+            await screen.findByText(
+                'Модель оброблено. Перевірте деталі й підтвердьте на екрані налаштування',
+            ),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Підтвердити/ })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Переглянути оброблену модель' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Видалити' })).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Відкрити налаштування моделі' }));
+        expect(onOpenTuning).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the old ready block for a cell: preview and «Підтвердити» stay', async () => {
+        vi.mocked(catalogApi.getPending).mockResolvedValue(waiting(PROCESSED));
+        show({ ownerKind: 'cell', onOpenTuning: vi.fn() });
+
+        expect(
+            await screen.findByRole('button', { name: 'Підтвердити — показувати на столах' }),
+        ).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Відкрити налаштування моделі' })).toBeNull();
+    });
+});

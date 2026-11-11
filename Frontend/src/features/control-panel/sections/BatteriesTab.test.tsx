@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
@@ -181,7 +182,9 @@ function renderTab() {
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
+                <ConfirmProvider>
+                    <MemoryRouter>{children}</MemoryRouter>
+                </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>
     );
@@ -198,7 +201,9 @@ function renderTabReadOnly() {
     const wrapper = ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
-                <ConfirmProvider>{children}</ConfirmProvider>
+                <ConfirmProvider>
+                    <MemoryRouter>{children}</MemoryRouter>
+                </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>
     );
