@@ -1473,7 +1473,10 @@ async def foreman_lines(db: AsyncSession, worker_id: int, day: date) -> list[dic
 
 
 async def production_today(db: AsyncSession) -> dict[str, int]:
-    """Today's four floor counts for the TV — aggregates only, no names, no ids.
+    """Today's four floor counts for «Огляд» — aggregates only, no names, no ids.
+
+    Read through `GET /director/production-today` behind `view_all_logs`; it was
+    the sessionless TV's until «M2-31».
 
     `assembled`, `welded`, `soldered` and `ready` are today's assembled,
     welded, soldered and tested_ok events, every pass (a rework weld is a weld

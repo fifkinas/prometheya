@@ -41,7 +41,6 @@ STEALTH_FLAGS = (
     "is_hidden",
     "is_hidden_from_status",
     "show_in_status_when_hidden",
-    "is_hidden_from_rating",
 )
 
 

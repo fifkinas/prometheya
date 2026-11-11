@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 
-import type { ProductionToday } from '@/api/public.api';
+import type { ProductionToday } from '@/api/overview.api';
 import { Skeleton } from '@/components/ui';
 
 import { STAGES, count, readFailure } from './overviewWords';
@@ -42,8 +42,8 @@ export function StageCell({
 }
 
 /**
- * «Зібрано · Зварено · Спаяно · Готово»: today's scans by stage, the wall
- * display's own read. «за столами» is how many tables of that kind have a
+ * «Зібрано · Зварено · Спаяно · Готово»: today's scans by stage, from
+ * `GET /director/production-today`. «за столами» is how many tables of that kind have a
  * sitter now — said only when the hall was read. No «брак» per stage: no
  * read gives the day's scrap by stage, so the line is left out rather than
  * guessed.

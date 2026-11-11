@@ -34,8 +34,8 @@ import {
     BoundWorkerSchema,
     CurrentBatterySchema,
 } from './production.api';
-import { ProductionTodaySchema, publicApi } from './public.api';
-import { productionKeys, publicKeys } from './queryKeys';
+import { overviewApi, ProductionTodaySchema } from './overview.api';
+import { overviewKeys, productionKeys } from './queryKeys';
 
 vi.mock('@/api/client', () => ({
     api: {
@@ -729,12 +729,12 @@ describe('the calls hit the contract routes with the contract bodies', () => {
         expect(post).toHaveBeenLastCalledWith('/api/v1/production/units/0000000018/scrap');
     });
 
-    it('reads today for the wall display from the public route', async () => {
+    it('reads today for «Огляд» from the director route', async () => {
         const today = { welded: 12, soldered: 9, ready: 9 };
         get.mockResolvedValueOnce(envelope(today));
 
-        await expect(publicApi.getProductionToday()).resolves.toEqual(today);
-        expect(get).toHaveBeenCalledWith('/api/v1/public/production-today');
+        await expect(overviewApi.getProductionToday()).resolves.toEqual(today);
+        expect(get).toHaveBeenCalledWith('/api/v1/director/production-today');
     });
 });
 
@@ -860,10 +860,10 @@ describe('productionKeys', () => {
         );
     });
 
-    it('today’s counts are read under the public prefix, not the production one', () => {
-        // Built for the sessionless TV (retired 11.11.2026, «Р-27b»): a
-        // production-prefix key would be swept by the foreman's invalidations
-        // and refetched together with the production reads.
-        expect(publicKeys.productionToday()[0]).not.toBe(productionKeys.all[0]);
+    it('today’s counts are read under the overview prefix, not the production one', () => {
+        // «Огляд» refreshes them on its own beat: a production-prefix key
+        // would be swept by the foreman's invalidations and refetched
+        // together with the production reads.
+        expect(overviewKeys.productionToday()[0]).not.toBe(productionKeys.all[0]);
     });
 });

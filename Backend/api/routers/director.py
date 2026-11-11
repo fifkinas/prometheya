@@ -61,6 +61,7 @@ from services import (
     period_daybook,
     premium,
     printer_service,
+    production_reads,
     production_service,
     quality_alerts,
     retention_windows,
@@ -782,6 +783,36 @@ async def get_worker_output(
     """
     data = await director_service.get_worker_output(db, target_date or today_kyiv())
     return {"status": "success", "data": data}
+
+
+@router.get("/production-today")
+async def get_production_today(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+) -> dict[str, object]:
+    """Today's scanned floor for «Огляд» -- four counts, no names, no ids.
+
+    Assembled, welded, soldered and ready today. Its one reader is «Огляд» inside
+    the panel, so it carries that page's right. Until «M2-31» it was the
+    sessionless `/public/production-today` of the retired shop-floor TV.
+    """
+    data = await production_reads.production_today(db)
+    return {"status": "success", "data": data}
+
+
+@router.get("/quality-today")
+async def get_quality_today(
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(RequirePermission(Permission.VIEW_ALL_LOGS)),
+) -> dict[str, object]:
+    """Today's scrap share for «Огляд» -- three numbers, no names.
+
+    Its one reader is «Огляд» inside the panel, so it carries that page's right.
+    Until «M2-31» it was the sessionless `/public/quality/today` of the retired
+    shop-floor TV.
+    """
+    totals = await defect_service.today_quality_totals(db)
+    return {"status": "success", "data": totals}
 
 
 @router.get("/analytics/quality")

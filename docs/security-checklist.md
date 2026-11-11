@@ -53,7 +53,7 @@ cookie alone reads its owner's cabinet for ≤ 12 h and acts nowhere.
 | # | Item | Closed by | Gap | Severity → row |
 |---|---|---|---|---|
 | 1 | Password guessing — limits and MFA | A rate limit on every sign-in door (`core/ratelimit.py`): login 30 / 10 min per subject + 600 per address, kiosk unlock 10, station sign-in and PIN their own buckets (`api/routers/auth.py`); 3 failed confirmations → 15-min lockout; bcrypt 12 rounds (`core/passwords.py:29`); every password bundle needs a bound Telegram for its second factor (`core/security.py`); own and foreign contacts answer alike (`test_unified_login.py`) | ~~Minimum password length is 4 everywhere (`auth.py:299`, `admin.py:1090`, `admin.py:1242`, `passwordRules.ts`) — meant for the station PIN, applied to management passwords too~~ eight for a password a person sets or changes (M2-20k, on dev 03.10.2026); the station PIN and the kiosk password keep 4 | LOW → closed by M2-20k |
-| 2 | DDoS — filtering and a CDN | Application limits in Redis; the four public routes at 120 / min (`api/routers/public.py`); everything else sits behind a cookie | ~~No `limit_req` in nginx~~ a per-address guard on `/api/` (M2-20j, on dev 03.10.2026, dry run until the busiest minute is read); no CDN | LOW → arm the guard; CDN not now |
+| 2 | DDoS — filtering and a CDN | Application limits in Redis on every sign-in door and the few public routes below; the sessionless `/api/v1/public/*` router is closed since «M2-31» (11.11.2026); everything else sits behind a cookie | ~~No `limit_req` in nginx~~ a per-address guard on `/api/` (M2-20j, on dev 03.10.2026, dry run until the busiest minute is read); no CDN | LOW → arm the guard; CDN not now |
 | 3 | File uploads — type, size, separate storage | Photos: size cap, pixel-count bomb guard, re-encoded to webp (`services/photo_service.py`); models: 6 MB and the glb validator (`services/catalog_media_service.py`, `core/glb.py`); instruction media: the type is derived from the bytes (webp, glb, `ftyp` + ffprobe for video, `services/instruction_service.py`); xlsx import: zip and `xl/workbook.xml` checked, `read_only`, `data_only`, ≤ 2000 rows (`services/battery_import.py`); no SVG accepted; everything stored as bytea, nothing written to disk under a client name; no `FileResponse` / `StaticFiles` built from request input | — | — |
 | 4 | Dependencies — pins and audits | `==` pins, the npm lockfile, `pip-audit` and `npm audit` blocking on dev and advisory on main; Dependabot security PRs on, version PRs off (owner, 15.08.2026) | Actions on tags | LOW → M2-20m |
 | 5 | Supply chain — a swapped package, the lockfile | The lockfile fixes the tree; the image is scanned at deploy (`deploy.yml`); unfamiliar names verified on the index | The station agent updates only by a `bootstrap.sh` re-run — self-update deferred on purpose (С-4) | — |
@@ -71,11 +71,15 @@ cookie alone reads its owner's cabinet for ≤ 12 h and acts nowhere.
 | 17 | The order: isolate, revoke, restore, notify | Each tool exists alone: isolate = power off the primary (И-2's first step, so the bot never runs twice); revoke = sessions by `jti`, agent keys, the kiosk password, GitHub Secrets → redeploy; restore = the dump restores (`check_backup_restore.py`) | ~~The order and the list of credential holders are not written in one place~~ written in `docs/incident-runbook.md` (M2-20g, on dev 03.10.2026); the holders moved onto the site — «Система» → «Доступи та офбординг» («И-5b», on dev 23.10.2026), where a row without a named person responsible is refused by the schema; the registry is empty until the owner fills it | LOW → owner |
 | 18 | White hats — only with permission | The full `claude-security` scan runs by the owner's word only; any check on the plant server is read-only, in one SSH session | No external penetration test ordered | — |
 
-## The routes without a gate dependency (02.10.2026, 18 of 298)
+## The routes without a gate dependency (02.10.2026, 18 of 298; four fewer since «M2-31», 11.11.2026)
 
 Public by design. A route not in this list must carry a gate; `tests/test_route_gates.py`
 («M2-20a», 03.10.2026) holds this list as `PUBLIC` and fails in both directions — a new
 route without a gate, and a listed route that gained one without the list being told.
+The four `/api/v1/public/*` rows of the shop-floor TV left the list with «M2-31»
+(11.11.2026): the leaderboard and the shift list are gone, the two counts of «Огляд» moved
+under `/api/v1/director/` behind `view_all_logs`, and no sessionless route returns a
+person's name.
 FastAPI's schema pages (`/openapi.json`, `/docs`, `/redoc`) are outside it: they exist on a
 developer's machine only, and production turns them off (M2-20l, `main.schema_pages`).
 
@@ -94,10 +98,6 @@ developer's machine only, and production turns them off (M2-20l, `main.schema_pa
 | GET | `/api/v1/foreman/check-session` | Reads the caller's own cookie |
 | POST | `/api/v1/foreman/confirm-auth/{confirm_token}` | The Telegram confirmation, behind its token |
 | POST | `/api/v1/foreman/deny-auth/{confirm_token}` | The Telegram refusal, behind its token |
-| GET | `/api/v1/public/leaderboard` | The shop-floor TV, 120 / min |
-| GET | `/api/v1/public/shifts/live` | The shop-floor TV, 120 / min |
-| GET | `/api/v1/public/quality/today` | The shop-floor TV, 120 / min |
-| GET | `/api/v1/public/production-today` | The shop-floor TV, 120 / min |
 | GET, POST | `/api/v1/hik/events/webhook` | The portal's event push («ХК-6»): no cookie can come from the cloud, so the door is the HMAC-SHA256 of `timestamp.body` under `HIK_WEBHOOK_SECRET` in constant time, the timestamp within ±5 min; the GET handshake signs under the derived key `HMAC(secret, "verify")` and only a digit timestamp with a plain batch id — 503 unset or `QUARANTINE=1`, 401 wrong or stale, 413 past 64 KB, 600 / min per address; writes `door_events` only (`docs/hik-connect.md`) |
 | GET | `/` | Liveness |
 | GET | `/health` | Database, Redis and scheduler state for the deploy gate |

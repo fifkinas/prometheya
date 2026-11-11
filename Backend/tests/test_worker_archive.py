@@ -40,7 +40,6 @@ from services.admin_service import (
     archived_worker_card,
     create_worker_manually,
     get_leaderboard_data,
-    get_public_leaderboard,
     list_archived_workers,
     remove_worker,
     restore_worker,
@@ -85,7 +84,6 @@ class SpecUpdate:
         self.is_hidden = None
         self.is_hidden_from_status = None
         self.show_in_status_when_hidden = None
-        self.is_hidden_from_rating = None
         self.stealth_until = None
         self.stealth_reason = None
         # Read unconditionally by the save, so a stub without it turns any test
@@ -217,9 +215,6 @@ async def test_an_archived_person_is_off_every_roster(db, make_worker):
 
     roster = await get_leaderboard_data(db)
     assert "Пішов Петро" not in [r["full_name"] for r in roster]
-
-    board = await get_public_leaderboard(db)
-    assert "Пішов Петро" not in [r["full_name"] for r in board]
 
 
 async def test_the_shifts_they_worked_are_untouched(db, make_worker, make_shift):

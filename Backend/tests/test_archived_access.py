@@ -66,7 +66,6 @@ class SpecUpdate:
         self.is_hidden = None
         self.is_hidden_from_status = None
         self.show_in_status_when_hidden = None
-        self.is_hidden_from_rating = None
         self.stealth_until = None
         self.stealth_reason = None
         self.can_mark_self = None

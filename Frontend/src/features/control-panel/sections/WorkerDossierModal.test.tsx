@@ -1046,17 +1046,18 @@ describe('WorkerDossierModal rights tab gate', () => {
  *
  * The switch decides whether somebody appears in the attendance list THEY are
  * looking at. A line worker never looks at one, so on their card it is a
- * control with nothing behind it. Since «Ч-2» (16.10.2026) it and
- * «Поза рейтингом» are drawn in «Права», in the group «Явка і кабінет».
+ * control with nothing behind it. Since «Ч-2» (16.10.2026) it is drawn in
+ * «Права», in the group «Явка і кабінет»; «Поза рейтингом» stood beside it
+ * until «M2-31».
  */
 describe('WorkerDossierModal self-marking switch', () => {
     const selfMark = () => screen.queryByRole('switch', { name: /Може відмічати себе/ });
 
-    it('is not on a line worker card, next to «Поза рейтингом» that is', async () => {
+    it('is not on a line worker card, among the rights that are', async () => {
         renderDossier({ canManageSystem: true });
         await showTab('Права');
 
-        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(await screen.findByRole('switch', { name: /Друкує етикетки/ })).toBeInTheDocument();
         expect(selfMark()).not.toBeInTheDocument();
     });
 
@@ -1089,7 +1090,7 @@ describe('WorkerDossierModal self-marking switch', () => {
         });
         await showTab('Права');
 
-        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(await screen.findByRole('switch', { name: /Друкує етикетки/ })).toBeInTheDocument();
         expect(selfMark()).not.toBeInTheDocument();
     });
 
@@ -1110,7 +1111,7 @@ describe('WorkerDossierModal self-marking switch', () => {
         });
         await showTab('Права');
 
-        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(await screen.findByRole('switch', { name: /Друкує етикетки/ })).toBeInTheDocument();
         expect(selfMark()).not.toBeInTheDocument();
     });
 
@@ -1122,11 +1123,10 @@ describe('WorkerDossierModal self-marking switch', () => {
 
         expect(await screen.findByDisplayValue('Видимий усім')).toBeInTheDocument();
         expect(screen.getByText('Видимість')).toBeInTheDocument();
-        expect(screen.queryByRole('switch', { name: /Поза рейтингом/ })).toBeNull();
         expect(selfMark()).toBeNull();
     });
 
-    it('keeps both switches for a card keeper who may not change rights', async () => {
+    it('keeps the switch for a card keeper who may not change rights', async () => {
         renderDossier({
             worker: { ...worker, id: 21, system_role: 'sub_admin' },
             canManageSystem: true,
@@ -1135,15 +1135,16 @@ describe('WorkerDossierModal self-marking switch', () => {
         await showTab('Права');
 
         expect(await screen.findByText('Права цієї людини змінює не ви')).toBeInTheDocument();
-        expect(screen.getByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
         expect(selfMark()).toBeInTheDocument();
+        // «M2-31»: the rating switch went with the shop-floor TV board.
+        expect(screen.queryByRole('switch', { name: /Поза рейтингом/ })).toBeNull();
         expect(adminApi.getWorkerRights).not.toHaveBeenCalled();
     });
 });
 
 /**
- * Batch 10 gave stealth a reason, a deadline and an author, and added the
- * rating axis beside it. The reason is the only trace a hidden worker leaves
+ * Batch 10 gave stealth a reason, a deadline and an author. The reason is
+ * the only trace a hidden worker leaves
  * behind, so the field has to appear the moment a level is picked — before any
  * save — and travel with the save that follows.
  */
@@ -1188,10 +1189,13 @@ describe('WorkerDossierModal stealth paperwork', () => {
 
     it('leaves the paperwork out entirely when nobody is hidden', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
-        renderDossier({ canManageSystem: true });
+        renderDossier({
+            worker: { ...worker, id: 21, system_role: 'sub_admin' },
+            canManageSystem: true,
+        });
         await showTab('Права');
 
-        await userEvent.click(await screen.findByRole('switch', { name: /Поза рейтингом/ }));
+        await userEvent.click(await screen.findByRole('switch', { name: /Може відмічати себе/ }));
         // The switch is the card's field, so «Права» offers the card's save.
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
@@ -1199,7 +1203,7 @@ describe('WorkerDossierModal stealth paperwork', () => {
             expect(adminApi.updateWorkerProfile).toHaveBeenCalled();
         });
         const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1];
-        expect(payload).toMatchObject({ is_hidden_from_rating: true });
+        expect(payload).toMatchObject({ can_mark_self: true });
         // Omitted, not null: the server clears them itself once nothing hides
         // the person, and sending them back would re-assert a stale reason.
         expect(payload).not.toHaveProperty('stealth_reason');
@@ -1235,6 +1239,7 @@ describe('WorkerDossierModal stealth paperwork', () => {
                 can_mark_self: true,
             });
         });
+        // «M2-31»: the dossier no longer sends the retired rating flag at all.
         expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[1]?.[1]).not.toHaveProperty(
             'is_hidden_from_rating',
         );
@@ -1242,16 +1247,19 @@ describe('WorkerDossierModal stealth paperwork', () => {
 
     it('carries a switch flipped on «Права» with the save pressed on «Дані»', async () => {
         vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
-        renderDossier({ canManageSystem: true });
+        renderDossier({
+            worker: { ...worker, id: 21, system_role: 'sub_admin' },
+            canManageSystem: true,
+        });
         await showTab('Права');
 
-        await userEvent.click(await screen.findByRole('switch', { name: /Поза рейтингом/ }));
+        await userEvent.click(await screen.findByRole('switch', { name: /Може відмічати себе/ }));
         await showTab('Дані');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => {
             expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
-                is_hidden_from_rating: true,
+                can_mark_self: true,
             });
         });
     });

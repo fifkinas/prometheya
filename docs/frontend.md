@@ -714,7 +714,8 @@ them was the dialog's own content.
   `DossierVisibility`, `DossierRights`, `DossierPanelAccess` and the
   `DossierPasswordStep` screen. Since «Ч-2» (16.10.2026) `DossierVisibility`
   («Видимість» on «Дані») holds the stealth level and its paperwork and nothing
-  else: «Може відмічати себе» and «Поза рейтингом» moved to «Права» (below).
+  else: «Може відмічати себе» moved to «Права» (below); «Поза рейтингом»,
+  which moved with it, went with the shop-floor TV board («M2-31», 11.11.2026).
   Under «Може відмічати себе» the tab says where the switch starts on the
   person's post — «За посадою: увімкнено» or «За посадою: вимкнено», from
   `self_mark_default` on the staff row («Ч-1») — so a hand-set deviation reads
@@ -1569,16 +1570,18 @@ Built as «Ч-2» and «Ч-3» on 16.10.2026.
   their payloads (`api/permissions.schema.ts`); `PanelSectionsField` uses the
   same component flat. The search box filters inside the groups and keeps the
   heading of every group that still has a match.
-- **The two card switches live in «Права».** «Може відмічати себе» (with its
-  «За посадою» line and the sentence where it acts) and «Поза рейтингом» are
-  drawn first, in «Явка і кабінет», for the same `manage_system` reader «Дані»
-  drew them for. They are still the card's fields: `useWorkerDossier().flags`
-  writes them into the edit buffer, and the card's own save sends them — the
-  diff that sends a flag only when it moved, the same route, the same server
-  gates. While one is unsaved the tab shows «… ще не збережено» with
-  «Зберегти»; «Зберегти» on «Дані» carries them too. A card keeper without
-  `assign_roles` gets the two switches under the refusal (`DossierFlagsBlock`),
-  since the rights payload is not theirs to read.
+- **The card switch lives in «Права».** «Може відмічати себе» (with its
+  «За посадою» line and the sentence where it acts) is drawn first, in
+  «Явка і кабінет», for the same `manage_system` reader «Дані» drew it for. It
+  is still the card's field: `useWorkerDossier().flags` writes it into the edit
+  buffer, and the card's own save sends it — the diff that sends a flag only
+  when it moved, the same route, the same server gates. While it is unsaved the
+  tab shows «… ще не збережено» with «Зберегти»; «Зберегти» on «Дані» carries
+  it too. A card keeper without `assign_roles` gets the switch under the
+  refusal (`DossierFlagsBlock`, nothing where the switch means nothing on the
+  card), since the rights payload is not theirs to read. «Поза рейтингом» stood
+  beside it until «M2-31» (11.11.2026): it hid a person from the shop-floor TV
+  board only, and went with the board — the column stays, nothing reads it.
 - **Greyed with the server's reason.** The rank-5 keys (`view_as_other`,
   `erase_labels`) below rank 5 and the programmer's pair on anybody but a
   programmer are grey before the click: on a card from the payload's `blocked`

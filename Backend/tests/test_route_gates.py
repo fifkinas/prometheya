@@ -57,10 +57,6 @@ PUBLIC = {
     ("GET", "/api/v1/foreman/check-session"),
     ("POST", "/api/v1/foreman/confirm-auth/{confirm_token}"),
     ("POST", "/api/v1/foreman/deny-auth/{confirm_token}"),
-    ("GET", "/api/v1/public/leaderboard"),
-    ("GET", "/api/v1/public/shifts/live"),
-    ("GET", "/api/v1/public/quality/today"),
-    ("GET", "/api/v1/public/production-today"),
     # «ХК-6»: the portal cannot carry a cookie -- the HMAC of the body is the door.
     ("GET", "/api/v1/hik/events/webhook"),
     ("POST", "/api/v1/hik/events/webhook"),
@@ -131,6 +127,22 @@ def test_every_route_but_the_public_list_carries_a_gate():
     assert PUBLIC - ungated == set(), (
         "on the public list but gated now (or gone): take it off the checklist and PUBLIC"
     )
+
+
+def test_no_route_is_registered_under_the_closed_public_prefix():
+    """«M2-31»: the sessionless `/api/v1/public/*` router is gone for good.
+
+    It served the shop-floor TV, retired with «Р-27b»; two of its reads returned
+    staff names to anyone who reached the site. The two count reads «Огляд»
+    still needs live under `/api/v1/director/` behind `view_all_logs`, so
+    nothing may come back under this prefix -- gated or not.
+    """
+    found = {path for _method, path, _gated in _routes(app.routes)}
+
+    assert len(found) > 200
+    assert {path for path in found if path.startswith("/api/v1/public")} == set()
+    assert "/api/v1/director/production-today" in found
+    assert "/api/v1/director/quality-today" in found
 
 
 def test_a_gate_is_found_through_a_permission_class_and_through_a_wrapper():

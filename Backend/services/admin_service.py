@@ -27,7 +27,7 @@ from services.admin_archive import (
     remove_worker,
     restore_worker,
 )
-from services.admin_leaderboard import get_leaderboard_data, get_public_leaderboard
+from services.admin_leaderboard import get_leaderboard_data
 from services.admin_people import (
     code_conflict_detail,
     contact_conflict_detail,
@@ -80,7 +80,6 @@ __all__ = [
     "get_leaderboard_data",
     "get_logs_dataframe",
     "get_output_rows",
-    "get_public_leaderboard",
     "get_specializations",
     "get_stats_dataframe",
     "get_worker_contacts",

@@ -538,9 +538,6 @@ async def update_worker_profile(
         "is_hidden": "рівень 3, повний",
         "is_hidden_from_status": "рівень 1, статуси бригадирів",
         "show_in_status_when_hidden": "рівень 2, видимий лише у статусах",
-        # Not a level at all -- a separate axis, judged by the same authority
-        # and written in the same breath. See get_public_leaderboard.
-        "is_hidden_from_rating": "поза рейтингом",
     }
     requested_stealth = {
         field: value for field in stealth_labels if (value := getattr(data, field)) is not None

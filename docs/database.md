@@ -87,7 +87,7 @@ About fifteen minutes; the database is down ≈ 13 s at step 6. The owner types 
 
 A stealth **level** is a name for a combination of flags and is never stored. Since batch 10 the numbers climb with how much they hide: 1 = `is_hidden_from_status` (off the «Статуси бригадирів» board only), 2 = `is_hidden` + `show_in_status_when_hidden` (hidden everywhere except that board), 3 = `is_hidden` (hidden everywhere, unmarkable). Renumbering them changed labels and test names, no SQL.
 
-`is_hidden_from_rating` (migration `c4e8b7d3f2a6`) is **not** a fourth level but a separate axis: its one reader is `get_public_leaderboard`, so the person keeps their place in every roster, timesheet and export and merely leaves the shop-floor TV board.
+`is_hidden_from_rating` (migration `c4e8b7d3f2a6`) was **not** a fourth level but a separate axis: it kept a person off the shop-floor TV board and nowhere else. Since «M2-31» (11.11.2026) nothing reads or writes it — the board, its sessionless route and the dossier switch «Поза рейтингом» went with the TV — and the column stays so that nothing anybody set is deleted (0 people were flagged on the plant).
 
 The same migration adds the paperwork — `stealth_reason`, `stealth_set_by_id` (self-FK, SET NULL), `stealth_set_at`, `stealth_until`. `stealth_until` has exactly one writer, the 03:05 `expire_stealth` job — every reader stays the plain flag read it always was.
 

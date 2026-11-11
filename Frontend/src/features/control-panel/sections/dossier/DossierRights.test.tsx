@@ -322,11 +322,10 @@ describe('DossierRights Telegram binding', () => {
     });
 });
 
-/** The two card switches as the frame hands them over («Ч-2»). */
+/** The card switch as the frame hands it over («Ч-2»). */
 function cardFlags(over: Partial<DossierFlags> = {}): DossierFlags {
     return {
         canMarkSelf: true,
-        hiddenFromRating: false,
         offersSelfMark: true,
         selfMarkDefault: true,
         onChange: vi.fn(),
@@ -366,7 +365,6 @@ const grouped: Partial<WorkerRights> = {
                     label: 'Може відмічати себе',
                     condition_uk: 'Діє в панелі бригадира; HR-менеджер себе не відмічає.',
                 },
-                { code: 'is_hidden_from_rating', label: 'Поза рейтингом', condition_uk: '…' },
             ],
         },
         { code: 'foreman_panel', label: 'Панель бригадира', description: 'Панель бригадира.' },
@@ -419,9 +417,9 @@ function renderWithFlags(over: Partial<WorkerRights>, flags: DossierFlags) {
 
 /**
  * «Ч-2»: every switch of a person in one tab, sorted by what it opens. The
- * two card switches moved here from «Дані» and are drawn first, in
- * «Явка і кабінет»; they still write the card's edit buffer and the card's
- * save.
+ * card switch moved here from «Дані» and is drawn first, in «Явка і кабінет»;
+ * it still writes the card's edit buffer and the card's save.
+ * «Поза рейтингом» stood beside it until «M2-31».
  */
 describe('DossierRights grouped, with the card switches', () => {
     it('draws the groups in the server’s order, the card switches in the first', async () => {
@@ -436,7 +434,8 @@ describe('DossierRights grouped, with the card switches', () => {
         ]);
         const first = screen.getByRole('region', { name: 'Явка і кабінет' });
         expect(within(first).getByRole('switch', { name: /Може відмічати себе/ })).toBeChecked();
-        expect(within(first).getByRole('switch', { name: /Поза рейтингом/ })).not.toBeChecked();
+        // «M2-31»: the switch went with the shop-floor TV board it hid people from.
+        expect(within(first).queryByRole('switch', { name: /Поза рейтингом/ })).toBeNull();
         expect(
             within(first).getByRole('switch', { name: /Друкує етикетки за інших/ }),
         ).toBeInTheDocument();
@@ -469,10 +468,8 @@ describe('DossierRights grouped, with the card switches', () => {
         renderWithFlags(grouped, flags);
 
         await userEvent.click(await screen.findByRole('switch', { name: /Може відмічати себе/ }));
-        await userEvent.click(screen.getByRole('switch', { name: /Поза рейтингом/ }));
 
         expect(flags.onChange).toHaveBeenCalledWith({ can_mark_self: false });
-        expect(flags.onChange).toHaveBeenCalledWith({ is_hidden_from_rating: true });
         expect(adminApi.setWorkerPermission).not.toHaveBeenCalled();
     });
 
@@ -485,14 +482,16 @@ describe('DossierRights grouped, with the card switches', () => {
         unmount();
 
         renderWithFlags(grouped, cardFlags({ dirty: false }));
-        await screen.findByRole('switch', { name: /Поза рейтингом/ });
+        await screen.findByRole('switch', { name: /Може відмічати себе/ });
         expect(screen.queryByRole('button', { name: 'Зберегти' })).toBeNull();
     });
 
     it('leaves the self-mark switch off a card it means nothing on', async () => {
         renderWithFlags(grouped, cardFlags({ offersSelfMark: false }));
 
-        expect(await screen.findByRole('switch', { name: /Поза рейтингом/ })).toBeInTheDocument();
+        expect(
+            await screen.findByRole('switch', { name: /Друкує етикетки за інших/ }),
+        ).toBeInTheDocument();
         expect(screen.queryByRole('switch', { name: /Може відмічати себе/ })).toBeNull();
         expect(screen.queryByText(/За посадою/)).toBeNull();
     });

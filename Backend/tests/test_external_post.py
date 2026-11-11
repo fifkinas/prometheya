@@ -28,7 +28,7 @@ from services.admin_authority import (
     role_grant_refusal,
 )
 from services.admin_incomplete import list_incomplete_workers
-from services.admin_leaderboard import get_leaderboard_data, get_public_leaderboard
+from services.admin_leaderboard import get_leaderboard_data
 from services.admin_posts import assert_registrable_bundle
 from services.admin_reports import get_workers_dataframe
 from services.foreman_service import get_allowed_workers
@@ -151,7 +151,7 @@ async def test_the_bundle_cannot_be_re_ticked_without_the_key(db, make_worker, b
 # ---------------------------------------------------------------------------
 
 
-async def test_he_is_on_no_roster_and_no_board(db, make_worker, partner):
+async def test_he_is_on_no_roster_and_no_sheet(db, make_worker, partner):
     foreman = await make_worker("sub_admin")
     programmer = await make_worker("programmer")
     welder = await make_worker("worker", full_name="Зварник На Місці")
@@ -159,10 +159,6 @@ async def test_he_is_on_no_roster_and_no_board(db, make_worker, partner):
     roster = {w.id for w in await get_allowed_workers(db, foreman)}
     assert partner.id not in roster
     assert welder.id in roster
-
-    board = {row["full_name"] for row in await get_public_leaderboard(db)}
-    assert "Партнер Із Дніпра" not in board
-    assert "Зварник На Місці" in board
 
     blanks = {row["id"] for row in await list_incomplete_workers(db, programmer, office=False)}
     assert partner.id not in blanks

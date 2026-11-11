@@ -223,10 +223,13 @@ class Worker(Base):
         Boolean, default=False, server_default="false", nullable=False
     )
 
-    # «Поза рейтингом» — an independent axis, NOT a fourth stealth level. A
-    # person can stay visible in every roster, timesheet and export and still be
-    # kept off the shop-floor TV board, which is the one thing the whole plant
-    # reads. Exactly one reader: get_public_leaderboard.
+    # «Поза рейтингом» — once an independent axis, never a stealth level: it
+    # kept a person off the shop-floor TV board and nothing else. The board and
+    # its route went with the TV («M2-31», 11.11.2026), and with them the switch
+    # in the dossier and the field in the API: no code reads or writes this
+    # column any more. It stays so that nothing anybody set is deleted, and so
+    # that a future rating — which would read through a device session, never a
+    # sessionless route — has the marks waiting for it.
     is_hidden_from_rating: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default="false", nullable=False
     )

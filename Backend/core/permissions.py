@@ -371,8 +371,8 @@ class PermissionGroup(NamedTuple):
     panel, what they may do to other people, the programmer's pair — and the
     members inside a group follow the screen they open.
 
-    `flags` are the two worker-row switches the tab draws in the first group
-    («Може відмічати себе», «Поза рейтингом»). They are columns on `workers`,
+    `flags` are the worker-row switches the tab draws in the first group —
+    one since «M2-31», «Може відмічати себе». They are columns on `workers`,
     not permissions — saved through the card's own form, gated by the card's
     own route — and they sit here only so one structure says where each switch
     is drawn. `notes` are information rows: a door the tab explains but no
@@ -387,18 +387,15 @@ class PermissionGroup(NamedTuple):
     notes: tuple[tuple[str, str], ...] = ()
 
 
-# The two worker-row switches the first group draws, with where each one acts:
-# (label, the sentence under the switch).
+# The worker-row switch the first group draws, with where it acts:
+# (label, the sentence under the switch). «Поза рейтингом» left with the
+# shop-floor TV board it hid people from («M2-31»).
 CARD_FLAGS: dict[str, tuple[str, str]] = {
     "can_mark_self": (
         "Може відмічати себе",
         "Діє в панелі бригадира («Здає звіти змін») або в «Огляді» панелі керування "
         "(«Відкриває панель керування» + «Бачить явку і виробіток усіх»); HR-менеджер "
         "себе не відмічає.",
-    ),
-    "is_hidden_from_rating": (
-        "Поза рейтингом",
-        "Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається.",
     ),
 }
 
@@ -410,7 +407,7 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
             "Власна явка людини і її кабінет на телефоні: чи бачить вона себе у списку явки, "
             "за кого друкує і кого веде."
         ),
-        flags=("can_mark_self", "is_hidden_from_rating"),
+        flags=("can_mark_self",),
         members=(
             Permission.PRINT_FOR_OTHERS,
             Permission.ASSIGN_TRADE_POSTS,

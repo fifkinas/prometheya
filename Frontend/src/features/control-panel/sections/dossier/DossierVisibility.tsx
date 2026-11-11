@@ -27,10 +27,11 @@ interface DossierVisibilityProps {
  * these flags from super_admin and director alone, and an elite foreman saving
  * the dossier must not trip a 403.
  *
- * «Поза рейтингом» and «Може відмічати себе» lived here until «Ч-2»
- * (16.10.2026): the owner asked for every switch of a person in «Права»,
- * sorted by what it opens, and they are drawn there now — same buffer, same
- * «Зберегти». The stealth level stays: it is not a right, and he did not name it.
+ * «Може відмічати себе» lived here until «Ч-2» (16.10.2026): the owner asked
+ * for every switch of a person in «Права», sorted by what it opens, and it is
+ * drawn there now — same buffer, same «Зберегти». The stealth level stays: it
+ * is not a right, and he did not name it. («Поза рейтингом» moved with it and
+ * went with the shop-floor TV board, «M2-31».)
  */
 export default function DossierVisibility({
     form,
@@ -41,9 +42,6 @@ export default function DossierVisibility({
     const stealthRefusal = guard?.refusal ?? null;
     // Read from the FORM, not from the saved worker: the reason and the
     // deadline have to appear the moment a level is picked, before any save.
-    // «Поза рейтингом» is not part of it — it is a separate axis, and the
-    // server draws the same line: it keeps a name off one board, it does not
-    // hide a person from the plant.
     const isStealthed = Boolean(form.is_hidden || form.is_hidden_from_status);
 
     return (

@@ -1,5 +1,5 @@
 """
-The paperwork around stealth, and the axis that is not stealth at all.
+The paperwork around stealth.
 
 Batch 10 gave hiding a person three things it never had: a reason, an author
 and an end date. A hidden worker vanishes from every roster, timesheet, export
@@ -8,9 +8,9 @@ The reason was mandatory until batch 13 and is now optional (a4e7c2b9f513) --
 the author and the moment are still stamped on every stealth change, which is
 what actually answers «хто цю людину сховав».
 
-«Поза рейтингом» arrived alongside them and is deliberately not a fourth
-level: it keeps a name off the shop-floor TV board and leaves the person
-visible everywhere that pays them.
+«Поза рейтингом» arrived alongside them as a separate axis that kept a name
+off the shop-floor TV board; it went with the board («M2-31», 11.11.2026), and
+the column stays only so that nothing is deleted.
 """
 
 from datetime import timedelta
@@ -21,7 +21,6 @@ from sqlalchemy import select
 from core.timeutils import today_kyiv
 from database.models import AdminActionLog, Worker
 from services import stealth_expiry
-from services.admin_service import get_public_leaderboard
 
 pytestmark = pytest.mark.asyncio
 
@@ -57,44 +56,39 @@ def _stealth_payload(**extra) -> dict:
     return {"specialization": "solderer", **extra}
 
 
-# --- «Поза рейтингом» -------------------------------------------------------
+# --- «Поза рейтингом», retired ------------------------------------------------
 
 
-async def test_out_of_the_rating_is_not_out_of_the_plant(db, client, make_worker, auth_cookie):
-    """The TV board is the one list the whole shop reads from the floor. Being
-    kept off it must not cost the person their place in the rosters that decide
-    their pay."""
+async def test_a_left_over_rating_mark_hides_nobody_and_the_api_ignores_it(
+    db, client, make_worker, auth_cookie
+):
+    """«M2-31»: the switch went with the shop-floor TV board, its one reader.
+
+    The column stays so that nothing anybody set is deleted -- and a mark left
+    in it must not hide the person from a roster, nor may the card's form write
+    it or the roster carry it any more.
+    """
+    director = await make_worker("super_admin")
     foreman = await make_worker("sub_admin")
-    quiet = await make_worker("worker", full_name="Поза Рейтингом", is_hidden_from_rating=True)
-    await make_worker("worker", full_name="У Рейтингу")
-
-    board = await get_public_leaderboard(db)
-    names = [row["full_name"] for row in board]
-    assert "У Рейтингу" in names
-    assert "Поза Рейтингом" not in names, "«поза рейтингом» still reached the shop-floor TV"
+    marked = await make_worker("worker", is_hidden_from_rating=True)
+    plain = await make_worker("worker")
 
     response = await client.get("/api/v1/foreman/workers", headers=auth_cookie(foreman))
     assert response.status_code == 200, response.text
-    assert quiet.id in {w["id"] for w in response.json()}, (
-        "«поза рейтингом» is not stealth — the foreman must still be able to mark them"
-    )
-
-
-async def test_the_rating_flag_needs_no_reason(db, client, make_worker, auth_cookie):
-    """It is not stealth, so it does not carry stealth's paperwork."""
-    director = await make_worker("super_admin")
-    worker = await make_worker("worker")
+    assert marked.id in {w["id"] for w in response.json()}
 
     response = await client.put(
-        f"/api/v1/admin/worker/{worker.id}/specialization",
+        f"/api/v1/admin/worker/{plain.id}/specialization",
         headers=auth_cookie(director),
         json=_stealth_payload(is_hidden_from_rating=True),
     )
-
     assert response.status_code == 200, response.text
-    await db.refresh(worker)
-    assert worker.is_hidden_from_rating is True
-    assert worker.is_hidden is False
+    await db.refresh(plain)
+    assert plain.is_hidden_from_rating is False
+
+    response = await client.get("/api/v1/admin/leaderboard", headers=auth_cookie(director))
+    assert response.status_code == 200, response.text
+    assert all("is_hidden_from_rating" not in row for row in response.json()["data"])
 
 
 # --- The reason -------------------------------------------------------------

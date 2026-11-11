@@ -125,7 +125,6 @@ module = [
     "api.routers.director",
     "api.routers.foreman",
     "api.routers.print",
-    "api.routers.public",
     "api.routers.stats",
     "api.routers.warehouse",
     "api.routers.websocket",

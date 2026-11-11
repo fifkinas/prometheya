@@ -63,10 +63,9 @@ export const StaffMemberSchema = z.object({
     is_hidden_from_status: z.boolean().optional(),
     // Stealth level 2 = is_hidden plus this: visible ONLY on that board.
     show_in_status_when_hidden: z.boolean().optional(),
-    // Not a stealth level at all: an independent axis that keeps the name off
-    // the public leaderboard and nowhere else (its reader, the shop-floor TV,
-    // was retired 11.11.2026, «Р-27b»).
-    is_hidden_from_rating: z.boolean().optional(),
+    // «Поза рейтингом» (`is_hidden_from_rating`) is no longer sent: its one
+    // reader, the shop-floor TV board, went with the TV («M2-31»). The column
+    // stays on the server so nothing anybody set is deleted.
     // An outside partner, not staff («У-1»): the order manager from Dnipro.
     // On no floor list; HR «Люди» names him last, under his own heading.
     is_external: z.boolean().optional(),
@@ -242,7 +241,6 @@ export interface WorkerProfileUpdate {
     is_hidden?: boolean;
     is_hidden_from_status?: boolean;
     show_in_status_when_hidden?: boolean;
-    is_hidden_from_rating?: boolean;
     /** Follows the flags' rule: an absent key means «не чіпати». */
     can_mark_self?: boolean;
     // These two break the "omitted means unchanged" rule the flags follow,

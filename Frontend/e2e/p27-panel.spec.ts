@@ -285,9 +285,9 @@ function answer(pathname: string, persona: Persona): { status: number; body: unk
             return ok(envelope(fx.board(DAY)));
         case '/api/v1/hik/events/day':
             return ok(envelope(fx.doorDay(DAY)));
-        case '/api/v1/public/production-today':
+        case '/api/v1/director/production-today':
             return ok(envelope(fx.productionToday()));
-        case '/api/v1/public/quality/today':
+        case '/api/v1/director/quality-today':
             return ok(envelope(fx.qualityToday()));
         case '/api/v1/orders':
             return ok(envelope(fx.orders()));

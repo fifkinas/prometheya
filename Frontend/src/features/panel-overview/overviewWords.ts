@@ -2,7 +2,7 @@ import { Boxes, Flame, PackageCheck, Zap, type LucideIcon } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { Order } from '@/api/orders.api';
-import type { ProductionToday } from '@/api/public.api';
+import type { ProductionToday } from '@/api/overview.api';
 import { kyivClock } from '@/features/control-panel/sections/production/kyivClock';
 
 import { listOf } from './listOf';
@@ -30,7 +30,7 @@ export interface Stage {
     kind: string | null;
 }
 
-/** The floor's order, the words the wall display and the mock-up use. */
+/** The floor's order, the words the retired wall display and the mock-up used. */
 export const STAGES: readonly Stage[] = [
     { key: 'assembled', word: 'Зібрано', icon: Boxes, kind: 'assembly' },
     { key: 'welded', word: 'Зварено', icon: Zap, kind: 'welding' },
