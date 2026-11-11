@@ -17,13 +17,14 @@ import { ViewAsBanner } from './ViewAsBanner';
  *
  * These were static imports, so a single chunk held the kiosk, the phone
  * cabinet, the foreman panel, the director dashboard, HR and the warehouse.
- * Lighthouse measured 157 KiB of that 187 KiB chunk as unused on /tv: the
- * shop-floor TV downloaded and parsed every management screen in the product in
- * order to show a leaderboard, on a device that never navigates anywhere else.
+ * Lighthouse measured 157 KiB of that 187 KiB chunk as unused on the shop-floor
+ * TV page (`/tv`, retired 11.11.2026, «Р-27b»): it downloaded and parsed every
+ * management screen in the product in order to show a leaderboard, on a device
+ * that never navigated anywhere else.
  *
- * It matters most on the two screens that are not personal computers -- the TV,
- * which runs unattended for a whole shift, and the wall tablet, which reloads on
- * every kiosk reset.
+ * It matters most on the screens that are not personal computers -- the wall
+ * tablet, which reloads on every kiosk reset, and the station PCs, which run
+ * unattended for a whole shift.
  *
  * The service worker precaches the chunks, so the extra request happens once per
  * deploy rather than once per load.
@@ -39,15 +40,14 @@ const ForemanDashboardDirect = lazy(
 // and the HR page, one application with sections by rights.
 const PanelApp = lazy(() => import('@/features/panel/PanelApp.tsx'));
 const WarehouseApp = lazy(() => import('@/TabletApp/components/WarehouseApp.tsx'));
-const ShopDashboard = lazy(() => import('@/TabletApp/components/ShopDashboard'));
 const WorkplaceBindScreen = lazy(() => import('@/features/workplace/WorkplaceBindScreen.tsx'));
 const StationApp = lazy(() => import('@/features/stations/StationApp.tsx'));
 const PersonnelBoard = lazy(() => import('@/features/personnel/PersonnelBoard.tsx'));
 // «Р-27» pass 3: one person's card and dossier as a page.
 const PersonPage = lazy(() => import('@/features/people/PersonPage.tsx'));
 // The one route whose chunk the service worker does NOT precache
-// (vite.config.ts, «З-11»): the wall tablet and the TV install the precache
-// and never open an instruction. So it is also the one route whose import can
+// (vite.config.ts, «З-11»): the wall tablet and the station PCs install the
+// precache and never open an instruction. So it is also the one route whose import can
 // fail on a device that has the app: an offline phone opening a link to an
 // instruction gets a sentence and a reload, not the root error screen.
 const InstructionsViewer = lazy(() =>
@@ -82,8 +82,8 @@ export default function App() {
             {/* Outside <main> and outside <Routes>: each must survive every
                 navigation and cover whatever screen is on top. All three
                 render nothing until they have something to say, and none of
-                them appears on the wall tablet or the shop-floor display —
-                see unattendedRoutes.ts.
+                them appears on the wall tablet or a station PC — see
+                unattendedRoutes.ts.
 
                 Order is the stacking order they were given: the password gate
                 sits above the modal layer, so a role notice underneath it
@@ -141,7 +141,6 @@ export default function App() {
                         <Route path="/control-panel/*" element={<ControlPanelRedirect />} />
                         <Route path="/director" element={<Navigate to="/panel" replace />} />
                         <Route path="/warehouse" element={<WarehouseApp />} />
-                        <Route path="/tv" element={<ShopDashboard />} />
                         <Route
                             path="/hr-dashboard"
                             element={<Navigate to="/panel/people/staff" replace />}

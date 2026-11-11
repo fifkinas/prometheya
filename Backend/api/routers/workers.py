@@ -7,8 +7,9 @@ on every route it holds, and an image behind that prefix would be an image the
 foreman cannot load.
 
 Everyone signed in may read any photograph (owner decision, 25.08.2026). The
-line is drawn at signed in: the shop-floor board at `/tv` has no session, and
-`public.py` is where routes without one live — this is not one of them.
+line is drawn at signed in: `public.py` is where routes without a session live
+(built for the shop-floor board at `/tv`, retired 11.11.2026, «Р-27b») — this
+is not one of them.
 """
 
 from typing import Literal

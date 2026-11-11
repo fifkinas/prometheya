@@ -72,7 +72,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Frontend/src/api/payments.schema.ts` — the pay day and the worker request, shared by office and phone — `PayDaySchema`, `WorkerRequestSchema`
 - `Frontend/src/api/productivity.api.ts` — productivity over a range, a person × a stage, and one person's card («У-3») — `productivityApi`, `ProductivityPersonSchema`, `PersonProductivitySchema`
 - `Frontend/src/api/production.api.ts` — the QR production contract: stations, bindings, scans, reconciliation; the day's net count per person («КЯ-3») and the corrections of «КЯ-4»; «Змінити виріб» («КЯ-14») — `productionApi`, `UnitStageSchema`, `StationKindSchema`, `DayCreditSchema`, `EventCorrectionSchema`, `CreditablePersonSchema`, `ArticleChangeSchema`, `ChangeBatteryResultSchema`
-- `Frontend/src/api/public.api.ts` — the shop-floor TV, the one surface with no cookie — `publicApi`, `PublicLeaderboardRowSchema`, `ProductionTodaySchema`
+- `Frontend/src/api/public.api.ts` — the sessionless counts built for the shop-floor TV (retired 11.11.2026), read now by «Огляд» — `publicApi`, `PublicQualitySchema`, `ProductionTodaySchema`
 - `Frontend/src/api/queryKeys.ts` — every react-query cache key in one place, so invalidation cannot drift — `authKeys`, `foremanKeys`, `productionKeys`
 - `Frontend/src/api/queryRetry.ts` — the default query client's retry: three on a network failure or a 5xx, none on a 4xx, because a refusal does not change in 7 s — `retryUnlessRefused`;
 - `Frontend/src/api/staff.api.ts` — registering people and printing labels for them — `staffApi`, `SpecializationSchema`, `ManagedSpecializationSchema`
@@ -106,7 +106,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 - `Backend/api/routers/print_agent.py` — the three routes a station's print agent speaks, and nothing else — `enroll`, `poll`, `ack_job`
 - `Backend/api/routers/production.py` — the floor's writes: minting units, scanning, taking a table; the book's corrections behind CORRECT_PRODUCTION («КЯ-4»); the programmer's delete of a test pack — `create_units`, `scan`, `bind`, `recredit_event`, a run of nobody's scans («КЯ-13») `get_unattributed` and `recredit_unattributed`, `delete_test_unit`
 - `Backend/api/routers/production_reads.py` — the floor's reads: the board, the reconciliation, one person's day, a rack, one pack; the norm balance and «Графіки» («КЯ-5», «КЯ-6») — `get_dashboard`, `get_reconcile`, `get_worker_day`, `get_rack`, `get_unit_timeline`, `get_person_norm_balance`, `get_board_norm_balance`, `get_charts`, `get_refusals`, `export_refusals`, `get_worker_scan_days`
-- `Backend/api/routers/public.py` — the shop-floor TV, the only routes with no cookie — `public_leaderboard`, `public_shifts_live`, `public_production_today`
+- `Backend/api/routers/public.py` — the only routes with no cookie, built for the shop-floor TV (retired 11.11.2026; the leaderboard and the shift list have no reader since) — `public_leaderboard`, `public_shifts_live`, `public_production_today`
 - `Backend/api/routers/stats.py` — one worker's own counters — `get_worker_stats`
 - `Backend/api/routers/view_as.py` — entering and leaving the read-only «очима іншого» mode — `enter_view_as`, `leave_view_as`
 - `Backend/api/routers/warehouse.py` — materials and the battery bill of materials — `get_materials`, `create_material`, `get_specs`; a new material read from a shop's page and its photo stored from a link («Ж-4d») — `fetch_material_info`, `material_photo_from_url`

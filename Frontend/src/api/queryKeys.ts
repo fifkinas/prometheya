@@ -537,12 +537,10 @@ export const audioKeys = {
 };
 
 export const publicKeys = {
-    leaderboard: () => ['tv', 'leaderboard'] as const,
-    liveShifts: () => ['tv', 'live_shifts'] as const,
-    /** Today's scrap share — the quality tile on the wall display. */
-    qualityToday: () => ['tv', 'quality_today'] as const,
+    /** Today's scrap share — the defect card of «Огляд». */
+    qualityToday: () => ['public', 'quality_today'] as const,
     /** Today's scanned counts, no names (GET /public/production-today). */
-    productionToday: () => ['tv', 'production_today'] as const,
+    productionToday: () => ['public', 'production_today'] as const,
 };
 
 /**

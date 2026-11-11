@@ -64,7 +64,8 @@ export const StaffMemberSchema = z.object({
     // Stealth level 2 = is_hidden plus this: visible ONLY on that board.
     show_in_status_when_hidden: z.boolean().optional(),
     // Not a stealth level at all: an independent axis that keeps the name off
-    // the shop-floor TV board and nowhere else.
+    // the public leaderboard and nowhere else (its reader, the shop-floor TV,
+    // was retired 11.11.2026, «Р-27b»).
     is_hidden_from_rating: z.boolean().optional(),
     // An outside partner, not staff («У-1»): the order manager from Dnipro.
     // On no floor list; HR «Люди» names him last, under his own heading.

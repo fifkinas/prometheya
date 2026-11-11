@@ -24,6 +24,11 @@ comparable to the factory server — this is a baseline to regress against, not 
 promise about the shop floor. Performance varies ±5 between runs on the same
 build; accessibility and CLS do not.
 
+**`/tv` is retired** (11.11.2026, «Р-27b»: the shop-floor TV is not used, and
+the page went with its route and `ShopDashboard`). Its rows and paragraphs
+below are kept as history and marked; `scripts/audit-lighthouse.mjs` no longer
+audits it, so the next run has eight routes.
+
 ## Current
 
 | Route | Perf | A11y | LCP | CLS | TBT |
@@ -35,7 +40,7 @@ build; accessibility and CLS do not.
 | `/foreman-dashboard` | 92 | **100** | 3.0 s | 0 | 90 ms |
 | `/director` | 94 | **100** | 2.7 s | 0 | 10 ms |
 | `/warehouse` | 95 | **100** | 2.5 s | 0 | 10 ms |
-| `/tv` | 91 | **100** | 3.1 s | 0 | 120 ms |
+| `/tv` (retired 11.11.2026) | 91 | **100** | 3.1 s | 0 | 120 ms |
 | `/hr-dashboard` | 96 | **100** | 2.5 s | 0 | 20 ms |
 
 Accessibility 100 and CLS 0 on all nine routes, no failing audits.
@@ -51,7 +56,7 @@ Accessibility 100 and CLS 0 on all nine routes, no failing audits.
 | `/foreman-dashboard` | 89 | 100 | 0 |
 | `/director` | 90 | 100 | 0 |
 | `/warehouse` | 90 | 100 | 0 |
-| `/tv` | **75** | 100 | **0.248** |
+| `/tv` (retired 11.11.2026) | **75** | 100 | **0.248** |
 | `/hr-dashboard` | 90 | 100 | 0 |
 
 ## What the audits found
@@ -92,9 +97,9 @@ recharts is split out of the director dashboard behind a fixed-height box.
 |---|---|---|
 | entry | 187 KiB | 39 KiB |
 | director dashboard | 406 KiB | 57 KiB (+ 350 KiB recharts, deferred) |
-| unused JS on `/tv` | 206 KiB | 45 KiB |
+| unused JS on `/tv` (retired) | 206 KiB | 45 KiB |
 
-**`/tv` had CLS 0.248**, almost all of it one element: the status banner. `ЗМІНУ
+**`/tv` had CLS 0.248** (retired 11.11.2026 — history), almost all of it one element: the status banner. `ЗМІНУ
 ЗАКРИТО` became `ВИРОБНИЦТВО АКТИВНЕ` when the first poll landed, a ~200 px
 horizontal jump of a 96 px-tall banner. It now renders every candidate label in
 one grid cell and shows one, so the box is as wide as the longest and cannot
@@ -104,14 +109,14 @@ its digits change.
 
 ## Two defects the screenshots found that Lighthouse did not
 
-**The `/tv` status banner was invisible.** The pill was `bg-success` and its
+**The `/tv` status banner was invisible** (retired 11.11.2026 — history). The pill was `bg-success` and its
 heading took the same token with `bg-` replaced by `text-` through string
 surgery — green text on a green pill. The largest element on the wall display,
 the one that says whether the shop is running, was a blank coloured bar in
 production. axe's contrast rule passed it. Fixed by giving each state an explicit
 foreground.
 
-**The `/tv` layout overflowed the screen.** `min-h-screen` let the content grow
+**The `/tv` layout overflowed the screen** (retired 11.11.2026 — history). `min-h-screen` let the content grow
 past the viewport, and flex items default to `min-height: auto` so they refuse to
 shrink below their content: the page scrolled, and the "Кінець зміни через" panel
 sat permanently half off the bottom of a screen nobody can scroll. Now

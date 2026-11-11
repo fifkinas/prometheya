@@ -29,7 +29,6 @@ const ROUTES = [
     ['/foreman-dashboard', 'foreman-dashboard'],
     ['/director', 'director'],
     ['/warehouse', 'warehouse'],
-    ['/tv', 'tv-dashboard'],
     ['/hr-dashboard', 'hr-dashboard'],
 ];
 

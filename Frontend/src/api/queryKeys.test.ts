@@ -97,7 +97,7 @@ describe('namespaces do not overlap', () => {
             directorKeys.all[0],
             foremanKeys.all[0],
             staffKeys.roster()[0],
-            publicKeys.leaderboard()[0],
+            publicKeys.productionToday()[0],
             statsKeys.worker('001', '2026-09-03')[0],
             audioKeys.all[0],
         ];

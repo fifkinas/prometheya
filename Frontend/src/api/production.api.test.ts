@@ -860,9 +860,10 @@ describe('productionKeys', () => {
         );
     });
 
-    it('the wall display reads today under the public prefix, not the production one', () => {
-        // The TV has no session; a production-prefix key would be swept by the
-        // foreman's invalidations and refetched from a route it cannot open.
+    it('today’s counts are read under the public prefix, not the production one', () => {
+        // Built for the sessionless TV (retired 11.11.2026, «Р-27b»): a
+        // production-prefix key would be swept by the foreman's invalidations
+        // and refetched together with the production reads.
         expect(publicKeys.productionToday()[0]).not.toBe(productionKeys.all[0]);
     });
 });
