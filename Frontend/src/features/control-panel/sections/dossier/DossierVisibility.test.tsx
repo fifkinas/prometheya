@@ -6,9 +6,9 @@ import DossierVisibility from './DossierVisibility';
 
 /**
  * «Ч-2» (16.10.2026): the card's «Видимість» keeps the stealth level and its
- * paperwork, and nothing else. «Поза рейтингом» and «Може відмічати себе»
- * moved to «Права», where the owner asked for every switch of a person —
- * their «За посадою» line went with them (`DossierRights.test.tsx`).
+ * paperwork, and nothing else. «Може відмічати себе» moved to «Права», where
+ * the owner asked for every switch of a person — its «За посадою» line went
+ * with it (`DossierRights.test.tsx`).
  */
 const senior = (over: Partial<StaffMember> = {}): StaffMember => ({
     id: 5,
@@ -36,12 +36,11 @@ describe('DossierVisibility — the stealth level alone', () => {
         expect(screen.getByDisplayValue('Видимий усім')).toBeInTheDocument();
     });
 
-    it('draws neither card switch, whatever the card holds', () => {
-        renderCard(senior({ is_hidden_from_rating: true }));
+    it('draws no card switch, whatever the card holds', () => {
+        renderCard(senior({ can_mark_self: true, marks_own_hours: true }));
 
         expect(screen.queryByRole('switch')).toBeNull();
         expect(screen.queryByText(/Може відмічати себе/)).toBeNull();
-        expect(screen.queryByText(/Поза рейтингом/)).toBeNull();
         expect(screen.queryByText(/За посадою/)).toBeNull();
     });
 });

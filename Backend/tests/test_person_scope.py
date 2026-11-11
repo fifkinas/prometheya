@@ -1,7 +1,6 @@
 """A senior's production reads are his reach («КЯ-16», P-4 ★ b, 30.10.2026).
 
-What the TV leaderboard shows -- names and counts -- stays the floor's; the
-board's people, «За період», the balance column, the charts' named series,
+The board's people, «За період», the balance column, the charts' named series,
 the refusals and the names on a pack's timeline are narrowed to
 `production_reads.person_scope`: his trade and its trainees for a senior, the
 plant for a LEAD_EVERYONE holder. The plant-wide figures (the refusal total,
@@ -357,12 +356,6 @@ async def test_the_stealth_mask_stays_above_the_scope(client, db, auth_cookie, f
     assert floor["trainee"].id not in {r["worker_id"] for r in mine["rows"]}
     assert HIDDEN_NAME in {r["worker_name"] for r in mine["rows"]}
     assert "Стажер" not in str(mine)
-
-
-async def test_the_tv_leaderboard_is_unchanged(client, floor):
-    resp = await client.get("/api/v1/public/leaderboard")
-
-    assert resp.status_code == 200, resp.text
 
 
 # --------------------------------------------------------------------------

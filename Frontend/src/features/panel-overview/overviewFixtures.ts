@@ -15,7 +15,7 @@ import type {
     StationKind,
     WorkplaceWithBinding,
 } from '@/api/production.api';
-import type { ProductionToday, PublicQuality } from '@/api/public.api';
+import type { ProductionToday, QualityToday } from '@/api/overview.api';
 
 /**
  * «Р-27», pass 3b: one plant's day, for the overview's tests and the fit spec.
@@ -416,7 +416,7 @@ export const productionToday = (): ProductionToday => ({
     ready: 152,
 });
 
-export const qualityToday = (): PublicQuality => ({ good: 276, defect: 5, defect_rate: 1.8 });
+export const qualityToday = (): QualityToday => ({ good: 276, defect: 5, defect_rate: 1.8 });
 
 const order = (
     id: number,

@@ -291,9 +291,6 @@ export function useWorkerDossier({
     const currentIsManagement = MANAGEMENT_SPECIALIZATIONS.includes(editData.specialization);
     // Read from the FORM, not from the saved worker: the reason and the
     // deadline have to appear the moment a level is picked, before any save.
-    // «Поза рейтингом» is not part of it — it is a separate axis, and the
-    // server draws the same line: it keeps a name off one board, it does not
-    // hide a person from the plant.
     const isStealthed = Boolean(editData.is_hidden || editData.is_hidden_from_status);
 
     /**
@@ -594,10 +591,6 @@ export function useWorkerDossier({
                     Boolean(worker.show_in_status_when_hidden) && {
                     show_in_status_when_hidden: editData.show_in_status_when_hidden || false,
                 }),
-                ...(Boolean(editData.is_hidden_from_rating) !==
-                    Boolean(worker.is_hidden_from_rating) && {
-                    is_hidden_from_rating: editData.is_hidden_from_rating || false,
-                }),
                 ...(Boolean(editData.can_mark_self) !== Boolean(worker.can_mark_self) && {
                     can_mark_self: editData.can_mark_self || false,
                 }),
@@ -875,24 +868,22 @@ export function useWorkerDossier({
         /** Merge a section's change back into the edit buffer. */
         patchEdit: (patch: Partial<StaffMember>) => setEditData((prev) => ({ ...prev, ...patch })),
         /**
-         * «Може відмічати себе» and «Поза рейтингом» for the «Права» tab
-         * («Ч-2»): read from and written into the same edit buffer, and saved by
-         * the same «Зберегти» — its diff still sends a flag only when it moved.
+         * «Може відмічати себе» for the «Права» tab («Ч-2»): read from and
+         * written into the same edit buffer, and saved by the same «Зберегти» —
+         * its diff still sends the flag only when it moved. «Поза рейтингом»
+         * went with the shop-floor TV board («M2-31»).
          */
         flags: {
             canMarkSelf: Boolean(editData.can_mark_self),
-            hiddenFromRating: Boolean(editData.is_hidden_from_rating),
             // The server's `self_mark_is_offered`; the name test is the fallback
             // for an older backend, as «Дані» read it before the move.
             offersSelfMark:
                 editData.marks_own_hours ??
                 (editData.system_role !== 'worker' && editData.system_role !== 'hr'),
             selfMarkDefault: editData.self_mark_default,
-            onChange: (patch: { can_mark_self?: boolean; is_hidden_from_rating?: boolean }) =>
+            onChange: (patch: { can_mark_self?: boolean }) =>
                 setEditData((prev) => ({ ...prev, ...patch })),
-            dirty:
-                Boolean(editData.can_mark_self) !== Boolean(worker.can_mark_self) ||
-                Boolean(editData.is_hidden_from_rating) !== Boolean(worker.is_hidden_from_rating),
+            dirty: Boolean(editData.can_mark_self) !== Boolean(worker.can_mark_self),
             onSave: () => void handleSaveWorker(),
             isSaving: saveMutation.isPending,
         },

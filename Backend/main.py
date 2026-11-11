@@ -34,7 +34,6 @@ from api.routers import (
     print_agent,
     production,
     production_reads,
-    public,
     stats,
     view_as,
     warehouse,
@@ -1228,7 +1227,6 @@ app.include_router(foreman.router)
 app.include_router(foreman_warehouse.router)
 app.include_router(director.router)
 app.include_router(stats.router)
-app.include_router(public.router)
 app.include_router(workers.router)
 app.include_router(audio.router)
 app.include_router(warehouse.router, prefix="/api/v1/director")

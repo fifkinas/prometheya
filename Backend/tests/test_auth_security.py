@@ -40,6 +40,10 @@ PROTECTED_GET_ROUTES = [
     "/api/v1/foreman/shift/current",
     "/api/v1/director/action-logs",
     "/api/v1/admin/leaderboard",
+    # Sessionless for the shop-floor TV until «M2-31» (11.11.2026): the counts of
+    # the floor, read now only by «Огляд» behind `view_all_logs`.
+    "/api/v1/director/production-today",
+    "/api/v1/director/quality-today",
 ]
 
 
@@ -96,39 +100,14 @@ async def test_ordinary_worker_cannot_read_management_data(client, make_worker, 
     assert resp.status_code == 403
 
 
-async def test_public_leaderboard_leaks_nothing_but_a_name_and_two_counts(client, make_worker):
+async def test_quality_today_carries_figures_and_no_names(client, make_worker, auth_cookie):
     """
-    `/admin/leaderboard` once returned, anonymously, payroll numbers, every hourly
-    rate and the is_hidden flag for the entire staff. That is where the number for
-    the admin-code header came from. All that stays public is the leaderboard for
-    the shop-floor screen.
-
-    Two counts since 22.08.2026, not one: labels printed and work recorded, side
-    by side and each named. Neither says anything about a person that the shop
-    cannot already see, which is why the pair is still allowed out here — the
-    id used to look the second one up is dropped before the row leaves.
+    Three numbers about the process, nothing about a person. A scrap board with
+    names on it is not a quality system. Sessionless for the shop-floor TV until
+    «M2-31»; now «Огляд»'s read behind `view_all_logs`, under the same rule.
     """
-    await make_worker(role="worker", full_name="Публічний Тест", hourly_rate=999)
-
-    resp = await client.get("/api/v1/public/leaderboard")
-    assert resp.status_code == 200
-
-    rows = resp.json().get("data", [])
-    for row in rows:
-        assert set(row) <= {
-            "full_name",
-            "today_total",
-            "today_output",
-        }, f"публічний рейтинг віддав зайве: {row}"
-
-
-async def test_public_quality_carries_figures_and_no_names(client):
-    """
-    The quality tile hangs on the same wall as the leaderboard and answers to the
-    same rule: three numbers about the process, nothing about a person. A scrap
-    board with names on it is not a quality system.
-    """
-    resp = await client.get("/api/v1/public/quality/today")
+    director = await make_worker(role="super_admin")
+    resp = await client.get("/api/v1/director/quality-today", headers=auth_cookie(director))
     assert resp.status_code == 200
 
     data = resp.json().get("data", {})

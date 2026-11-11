@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { ordersApi } from '@/api/orders.api';
-import { publicApi } from '@/api/public.api';
-import { orderKeys, publicKeys } from '@/api/queryKeys';
+import { overviewApi } from '@/api/overview.api';
+import { orderKeys, overviewKeys } from '@/api/queryKeys';
 import { useChanges } from '@/features/control-panel/changes/useChanges';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
@@ -19,8 +19,8 @@ export interface OverviewRights {
 /**
  * Everything «Огляд» draws, from reads that already exist.
  *
- * The four counts of the floor and the day's scrap are the wall display's own
- * reads (`/public/production-today`, `/public/quality/today`); the orders are
+ * The four counts of the floor and the day's scrap are `/director/production-today`
+ * and `/director/quality-today`, behind `view_all_logs` («M2-31»); the orders are
  * «Замовлення»'s list; «Нововведення» is the panel's one five-minute read; the
  * hall is `useHallLive`. None of them polls here: they ride the dashboard's
  * refresh — its 120 s safety net and every push behind it — by being marked
@@ -36,13 +36,13 @@ export function useOverviewData(
     const queryClient = useQueryClient();
 
     const floor = useQuery({
-        queryKey: publicKeys.productionToday(),
-        queryFn: () => publicApi.getProductionToday(),
+        queryKey: overviewKeys.productionToday(),
+        queryFn: () => overviewApi.getProductionToday(),
         retry: false,
     });
     const scrap = useQuery({
-        queryKey: publicKeys.qualityToday(),
-        queryFn: () => publicApi.getQualityToday(),
+        queryKey: overviewKeys.qualityToday(),
+        queryFn: () => overviewApi.getQualityToday(),
         retry: false,
     });
     const orders = useQuery({
@@ -62,8 +62,8 @@ export function useOverviewData(
             first.current = false;
             return;
         }
-        void queryClient.invalidateQueries({ queryKey: publicKeys.productionToday() });
-        void queryClient.invalidateQueries({ queryKey: publicKeys.qualityToday() });
+        void queryClient.invalidateQueries({ queryKey: overviewKeys.productionToday() });
+        void queryClient.invalidateQueries({ queryKey: overviewKeys.qualityToday() });
         void queryClient.invalidateQueries({ queryKey: orderKeys.list('placed') });
     }, [data, queryClient]);
 

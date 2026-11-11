@@ -38,7 +38,7 @@ export const PermissionGroupSchema = z.object({
     label: z.string(),
     /** One sentence: what the rights under this heading open. */
     description: z.string(),
-    /** The worker-row switches drawn here («Може відмічати себе», «Поза рейтингом»). */
+    /** The worker-row switches drawn here — «Може відмічати себе» since «M2-31». */
     flags: z
         .array(z.object({ code: z.string(), label: z.string(), condition_uk: z.string() }))
         .optional(),

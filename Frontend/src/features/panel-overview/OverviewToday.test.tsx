@@ -9,15 +9,15 @@ import { foremanApi } from '@/api/foreman.api';
 import { ordersApi } from '@/api/orders.api';
 import { personnelApi } from '@/api/personnel.api';
 import { productionApi } from '@/api/production.api';
-import { publicApi } from '@/api/public.api';
+import { overviewApi } from '@/api/overview.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
 import OverviewToday from './OverviewToday';
 import * as fx from './overviewFixtures';
 
-vi.mock('@/api/public.api', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('@/api/public.api')>()),
-    publicApi: { getProductionToday: vi.fn(), getQualityToday: vi.fn() },
+vi.mock('@/api/overview.api', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/api/overview.api')>()),
+    overviewApi: { getProductionToday: vi.fn(), getQualityToday: vi.fn() },
 }));
 vi.mock('@/api/orders.api', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/api/orders.api')>()),
@@ -84,8 +84,8 @@ function renderOverview(props: Partial<React.ComponentProps<typeof OverviewToday
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-06T10:40:00Z'));
-    vi.mocked(publicApi.getProductionToday).mockResolvedValue(fx.productionToday());
-    vi.mocked(publicApi.getQualityToday).mockResolvedValue(fx.qualityToday());
+    vi.mocked(overviewApi.getProductionToday).mockResolvedValue(fx.productionToday());
+    vi.mocked(overviewApi.getQualityToday).mockResolvedValue(fx.qualityToday());
     vi.mocked(ordersApi.list).mockResolvedValue(fx.orders());
     vi.mocked(changesApi.list).mockResolvedValue(fx.changes());
     vi.mocked(productionApi.getHall).mockResolvedValue(fx.hall());

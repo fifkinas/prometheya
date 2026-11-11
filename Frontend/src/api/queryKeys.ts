@@ -536,11 +536,12 @@ export const audioKeys = {
     quota: () => ['audio', 'quota'] as const,
 };
 
-export const publicKeys = {
-    /** Today's scrap share — the defect card of «Огляд». */
-    qualityToday: () => ['public', 'quality_today'] as const,
-    /** Today's scanned counts, no names (GET /public/production-today). */
-    productionToday: () => ['public', 'production_today'] as const,
+/** «Огляд»'s two count reads, behind `view_all_logs` since «M2-31». */
+export const overviewKeys = {
+    /** Today's scrap share — the defect card (GET /director/quality-today). */
+    qualityToday: () => ['overview', 'quality_today'] as const,
+    /** Today's scanned counts, no names (GET /director/production-today). */
+    productionToday: () => ['overview', 'production_today'] as const,
 };
 
 /**

@@ -269,7 +269,7 @@ async def test_the_payload_ships_the_rights_grouped_with_their_prerequisites(db,
     assert {"code", "label", "group", "order", "requires", "condition_uk"} <= set(rows[0])
     groups = payload["permission_groups"]
     assert groups[0]["code"] == "attendance"
-    assert [f["code"] for f in groups[0]["flags"]] == ["can_mark_self", "is_hidden_from_rating"]
+    assert [f["code"] for f in groups[0]["flags"]] == ["can_mark_self"]
     panel = next(g for g in groups if g["code"] == "control_panel")
     assert panel["notes"][0]["label"] == "Розподіл"
     assert payload["rank"] == 0

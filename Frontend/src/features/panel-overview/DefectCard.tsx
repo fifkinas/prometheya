@@ -1,7 +1,7 @@
 import { ShieldAlert } from 'lucide-react';
 import type { UseQueryResult } from '@tanstack/react-query';
 
-import type { PublicQuality } from '@/api/public.api';
+import type { QualityToday } from '@/api/overview.api';
 import { Skeleton } from '@/components/ui';
 
 import { StageCell } from './OutputCards';
@@ -9,7 +9,7 @@ import { count, percent, readFailure } from './overviewWords';
 
 /**
  * «Брак сьогодні»: the day's scrap as the foremen's books record it — the
- * same totals the wall display's quality tile reads. «m» is every pack the
+ * totals of `GET /director/quality-today`. «m» is every pack the
  * books recorded today, good and defective, so the line says «записаних»:
  * the books count what was written down, not what passed a check.
  */
@@ -17,7 +17,7 @@ export default function DefectCard({
     scrap,
 }: {
     scrap: Pick<
-        UseQueryResult<PublicQuality>,
+        UseQueryResult<QualityToday>,
         'data' | 'isPending' | 'isError' | 'dataUpdatedAt' | 'refetch'
     >;
 }) {

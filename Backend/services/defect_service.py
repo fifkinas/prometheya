@@ -314,11 +314,12 @@ async def top_defect_reason(db: AsyncSession, date_from: date, date_to: date) ->
 
 
 async def today_quality_totals(db: AsyncSession) -> dict:
-    """Today's three figures for the shop-floor screen: good, scrap, share.
+    """Today's three figures for «Огляд»: good, scrap, share.
 
-    Names deliberately left behind. The screen hangs where the whole plant can
-    read it, and a scrap board with names on it stops being information about
-    the process and becomes an accusation about a person.
+    Read through `GET /director/quality-today` behind `view_all_logs`; it was
+    the sessionless shop-floor TV's until «M2-31». Names deliberately left
+    behind: a scrap board with names on it stops being information about the
+    process and becomes an accusation about a person.
     """
     today = today_kyiv()
     totals: dict = (await get_quality_analytics(db, today, today))["totals"]

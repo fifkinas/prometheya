@@ -100,8 +100,8 @@ async function mockPanel(page: Page, options: Options = {}): Promise<string[]> {
         '/api/v1/personnel/board': () => envelope(fx.board(DAY)),
         '/api/v1/hik/events/day': () =>
             envelope(options.door === 'empty' ? fx.doorDayEmpty(DAY) : fx.doorDay(DAY)),
-        '/api/v1/public/production-today': () => envelope(fx.productionToday()),
-        '/api/v1/public/quality/today': () => envelope(fx.qualityToday()),
+        '/api/v1/director/production-today': () => envelope(fx.productionToday()),
+        '/api/v1/director/quality-today': () => envelope(fx.qualityToday()),
         '/api/v1/orders': () => envelope(fx.orders()),
         '/api/v1/changes': () => ({ status: 'success', ...fx.changes() }),
         '/api/v1/director/action-logs': () => envelope(fx.actionLogs(DAY)),

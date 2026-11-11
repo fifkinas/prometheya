@@ -106,8 +106,6 @@ class SpecUpdate(BaseModel):
     is_hidden_from_status: bool | None = None
     # Stealth level 2: is_hidden plus this — visible ONLY on «Статуси бригадирів».
     show_in_status_when_hidden: bool | None = None
-    # Not a stealth level: keeps the person off the shop-floor TV board only.
-    is_hidden_from_rating: bool | None = None
     # Whether this person appears in their OWN attendance list. None means
     # «leave unchanged», like the flags around it.
     can_mark_self: bool | None = None

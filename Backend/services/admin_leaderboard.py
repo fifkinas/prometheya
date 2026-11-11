@@ -1,4 +1,4 @@
-"""The roster every management screen draws, and the board on the wall.
+"""The roster every management screen draws.
 
 Two counts of one person's day sit side by side here and they are not the same
 question: `today_total` is labels PRINTED, `today_output` is work RECORDED.
@@ -21,74 +21,13 @@ from database.models import (
 )
 from services import hik_card, self_attendance, trainee_stage
 from services.director_analytics import worker_output_totals
-from services.employment_dates import on_the_books, on_the_staff
+from services.employment_dates import on_the_books
 from services.photo_service import photo_versions
 from services.role_service import (
     is_management_worker,
     runs_a_brigade,
 )
 from services.spec_order import spec_priority_map, spec_rank, worker_sort_key
-
-
-async def get_public_leaderboard(db: AsyncSession) -> list[dict]:
-    """
-    A reduced leaderboard for the shop-floor screen (route /api/v1/public/leaderboard).
-
-    The TV hangs in a public place, so we return only the name and today's counter --
-    no payroll numbers and no hourly rates.
-
-    This is the only reader of is_hidden_from_rating, and that is the whole
-    point of the column: «поза рейтингом» is not a fourth stealth level but a
-    separate axis. The person stays in every roster, timesheet and export --
-    they are merely not on the board the entire shop can see from the floor.
-
-    Two counts of the same day leave here, and they are meant to disagree
-    (owner decision, 22.08.2026: «оба числа рядом»). `today_total` is labels
-    PRINTED — the live figure, because the label is printed before the work.
-    `today_output` is work RECORDED, which is what payroll is computed from and
-    what arrives only when a foreman writes the shift up. The board draws both
-    with their names on them; one number that quietly meant the first while
-    everybody read it as the second is what this replaces.
-
-    The order is still the printed figure. The shop watches this all day, and
-    for most of the day the recorded column is honestly empty — ranking by it
-    would leave the board looking broken until the evening.
-    """
-    today_start = start_of_day_kyiv()
-
-    res = await db.execute(
-        select(
-            Worker.id,
-            Worker.full_name,
-            func.coalesce(func.sum(PrintLog.amount), 0).label("today_total"),
-        )
-        .outerjoin(
-            PrintLog, (PrintLog.worker_id == Worker.id) & (PrintLog.timestamp >= today_start)
-        )
-        .where(
-            Worker.is_hidden.isnot(True),
-            Worker.is_hidden_from_rating.isnot(True),
-            # Somebody who no longer works here cannot be on today's board.
-            Worker.archived_at.is_(None),
-            # Nor somebody who never did: the order partner («У-1»).
-            on_the_staff(),
-        )
-        .group_by(Worker.id, Worker.full_name)
-    )
-    # The id is used to look the output up and then dropped: the row that leaves
-    # this function carries a name and two counts and nothing else, which is the
-    # rule for the one payload a screen in a public place can read.
-    made = await worker_output_totals(db, today_kyiv())
-    rows = [
-        {
-            "full_name": name,
-            "today_total": int(total or 0),
-            "today_output": made.get(wid, {}).get("good", 0),
-        }
-        for wid, name, total in res.all()
-    ]
-    rows.sort(key=lambda x: (-x["today_total"], x["full_name"]))
-    return rows
 
 
 async def get_leaderboard_data(
@@ -220,7 +159,6 @@ async def get_leaderboard_data(
                 "is_hidden": getattr(w, "is_hidden", False),
                 "is_hidden_from_status": getattr(w, "is_hidden_from_status", False),
                 "show_in_status_when_hidden": getattr(w, "show_in_status_when_hidden", False),
-                "is_hidden_from_rating": getattr(w, "is_hidden_from_rating", False),
                 # HR «Люди» groups him last as «Зовнішні партнери» («У-1»): the
                 # programmer has to find the card, and nobody else should
                 # mistake it for staff.

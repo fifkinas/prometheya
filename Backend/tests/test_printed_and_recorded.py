@@ -1,12 +1,13 @@
 """
 Two counts of one person's day, side by side, each named.
 
-The shop board and every roster in the panel showed `today_total` — the sum of
+Every roster in the panel showed `today_total` — the sum of
 `print_logs.amount`, which is LABELS PRINTED. Payroll is computed from
 `work_logs`, which is WORK RECORDED. They are two different questions and they
 disagree all day by design: the label is printed before the battery is built,
 the work is written up after it. One number quietly meaning the first while the
-whole plant read it as the second is what these tests close.
+whole plant read it as the second is what these tests close. (The shop-floor
+TV board carried the pair too; it went with the TV, «M2-31», 11.11.2026.)
 
 Owner decision, 22.08.2026: «оба числа рядом». Not a replacement — the printed
 figure is the live one and the only thing worth watching while a batch runs.
@@ -58,24 +59,6 @@ async def test_the_roster_carries_both_counts(db, make_worker, make_shift):
     assert row["today_output"] == 25, "work recorded"
 
 
-async def test_the_shop_board_carries_both_counts(db, make_worker, make_shift):
-    foreman = await make_worker("sub_admin")
-    worker = await make_worker("worker", full_name="Петренко Петро")
-    shift = await make_shift(foreman, status="draft")
-
-    await _printed(db, worker, 12)
-    await _recorded(db, shift, worker, 9)
-
-    row = next(
-        r
-        for r in await admin_service.get_public_leaderboard(db)
-        if r["full_name"] == "Петренко Петро"
-    )
-
-    assert row["today_total"] == 12
-    assert row["today_output"] == 9
-
-
 async def test_a_day_with_no_paperwork_yet_reads_zero_and_not_the_printed_figure(db, make_worker):
     """
     The ordinary state for most of the shift: labels are out on the line and
@@ -87,8 +70,8 @@ async def test_a_day_with_no_paperwork_yet_reads_zero_and_not_the_printed_figure
 
     row = next(
         r
-        for r in await admin_service.get_public_leaderboard(db)
-        if r["full_name"] == "Яременко Юрій"
+        for r in await admin_service.get_leaderboard_data(db)
+        if r["unique_code"] == worker.unique_code
     )
 
     assert row["today_total"] == 30
@@ -143,25 +126,6 @@ async def test_the_roster_and_the_report_cannot_disagree(db, make_worker, make_s
     )
 
     assert row["today_output"] == report["good"] == 25
-
-
-async def test_the_board_is_still_ranked_by_what_was_printed(db, make_worker, make_shift):
-    """
-    The shop watches this all day, and for most of the day the recorded column
-    is honestly empty. Ranking by it would leave the wall looking broken until
-    the evening, so the order stays on the live figure.
-    """
-    foreman = await make_worker("sub_admin")
-    shift = await make_shift(foreman, status="draft")
-    behind = await make_worker("worker", full_name="Ааа Друкує Мало")
-    ahead = await make_worker("worker", full_name="Яяя Друкує Багато")
-
-    await _printed(db, ahead, 100)
-    await _recorded(db, shift, behind, 90)
-
-    board = [r["full_name"] for r in await admin_service.get_public_leaderboard(db)]
-
-    assert board.index("Яяя Друкує Багато") < board.index("Ааа Друкує Мало")
 
 
 async def test_the_totals_the_roster_reads_are_the_same_ones_the_export_writes(

@@ -50,29 +50,30 @@ function panelHint(
 }
 
 /**
- * The two worker-row switches «Права» draws in its first group («Ч-2»).
+ * The worker-row switch «Права» draws in its first group («Ч-2»).
  *
- * They used to sit in «Дані» beside the stealth level, and the owner asked for
- * every switch of a person in one tab, sorted by what it opens. They are still
- * the card's own fields: written into the dossier's edit buffer and saved by
+ * It used to sit in «Дані» beside the stealth level, and the owner asked for
+ * every switch of a person in one tab, sorted by what it opens. It is still
+ * the card's own field: written into the dossier's edit buffer and saved by
  * the card's save — the same diff that sends a flag only when it changed, the
- * same route and the same gates — so nothing about who may change them moved.
+ * same route and the same gates — so nothing about who may change it moved.
+ * «Поза рейтингом» stood beside it until «M2-31»: it hid a person from the
+ * shop-floor TV board only, and went with the board.
  */
 export interface DossierFlags {
     canMarkSelf: boolean;
-    hiddenFromRating: boolean;
     /** Whether «Може відмічати себе» means anything on this card (`marks_own_hours`). */
     offersSelfMark: boolean;
     /** Where the switch starts on this person's post («Ч-1»); absent on an older server. */
     selfMarkDefault?: boolean | undefined;
-    onChange: (patch: { can_mark_self?: boolean; is_hidden_from_rating?: boolean }) => void;
-    /** Whether either switch differs from the saved card. */
+    onChange: (patch: { can_mark_self?: boolean }) => void;
+    /** Whether the switch differs from the saved card. */
     dirty: boolean;
     onSave: () => void;
     isSaving: boolean;
 }
 
-/** The group the two switches belong to, as the server names it. */
+/** The group the switch belongs to, as the server names it. */
 const FLAGS_GROUP = 'attendance';
 
 /** What each switch does, under its label — the card's own words. */
@@ -83,18 +84,13 @@ const FLAG_TEXT = {
             'Показувати людину в її власному списку явки. Зазвичай не потрібно: відмітка ставиться ' +
             'сама, коли вона здає звіт',
     },
-    is_hidden_from_rating: {
-        label: 'Поза рейтингом',
-        description:
-            'Не показувати на цеховому ТВ-табло. У табелях, зарплаті та явці людина лишається',
-    },
 } as const;
 
 type FlagCode = keyof typeof FLAG_TEXT;
 const isFlag = (code: string): code is FlagCode => code in FLAG_TEXT;
 
 /**
- * The two switches as matrix rows, in the server's words where it sent them.
+ * The switch as a matrix row, in the server's words where it sent them.
  *
  * «Може відмічати себе» is drawn only where `self_mark_is_offered` says it
  * means anything — a line worker never looks at an attendance list, and HR
@@ -128,18 +124,10 @@ function flagRows(
             condition: server('can_mark_self')?.condition_uk ?? null,
         });
     }
-    rows.push({
-        code: 'is_hidden_from_rating',
-        label: server('is_hidden_from_rating')?.label ?? FLAG_TEXT.is_hidden_from_rating.label,
-        checked: flags.hiddenFromRating,
-        disabled: flags.isSaving,
-        group: FLAGS_GROUP,
-        description: FLAG_TEXT.is_hidden_from_rating.description,
-    });
     return rows;
 }
 
-/** The two switches are saved with the card, so an unsaved flip says so. */
+/** The switch is saved with the card, so an unsaved flip says so. */
 function FlagsSaveBar({ flags }: { flags: DossierFlags }) {
     if (!flags.dirty) return null;
     return (
@@ -148,8 +136,7 @@ function FlagsSaveBar({ flags }: { flags: DossierFlags }) {
             className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-warning px-3 py-2"
         >
             <p className="text-sm text-ink">
-                «Може відмічати себе» і «Поза рейтингом» зберігаються разом із карткою — ще не
-                збережено.
+                «Може відмічати себе» зберігається разом із карткою — ще не збережено.
             </p>
             <Button
                 type="button"
@@ -165,21 +152,23 @@ function FlagsSaveBar({ flags }: { flags: DossierFlags }) {
 }
 
 const toggleFlag = (flags: DossierFlags, code: FlagCode, next: boolean) =>
-    flags.onChange(
-        code === 'can_mark_self' ? { can_mark_self: next } : { is_hidden_from_rating: next },
-    );
+    flags.onChange({ [code]: next });
 
 /**
- * The two switches alone, for a reader who keeps the card but may not change
+ * The switch alone, for a reader who keeps the card but may not change
  * rights (`manage_system` without `assign_roles`): the rights payload is not
- * theirs to read, and the switches were theirs before «Ч-2» moved them here.
+ * theirs to read, and the switch was theirs before «Ч-2» moved it here.
+ * Nothing at all where the switch means nothing on this card — a matrix with
+ * no rows would be an empty frame under the refusal.
  */
 export function DossierFlagsBlock({ flags }: { flags: DossierFlags }) {
+    const rows = flagRows(flags, []);
+    if (rows.length === 0) return null;
     return (
         <div className="mt-4">
             <FlagsSaveBar flags={flags} />
             <PermissionMatrix
-                rows={flagRows(flags, [])}
+                rows={rows}
                 onToggle={(code, next) => {
                     if (isFlag(code)) toggleFlag(flags, code, next);
                 }}
