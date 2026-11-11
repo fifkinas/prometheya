@@ -1,38 +1,20 @@
 /**
- * The kiosk's core: the QR pairing machine on the WebSocket, and the offline
- * shift queue.
+ * The kiosk's core: the QR pairing machine on the WebSocket.
  *
  * The pairing flow is the plant's front door — a worker scans the code on the
  * wall tablet, the server pushes auth_success back over the same socket, and
- * printing rides that socket too. The offline queue is what feeds payroll
- * when the network drops mid-shift. Neither had a test.
+ * printing rides that socket too. The offline shift queue's replay left this
+ * page with «СК-43»; its cases live in `features/foreman/useOfflineShiftReplay.test.tsx`.
  */
 
 import { act } from 'react';
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import * as idb from 'idb-keyval';
 
 import { authApi } from '@/api/authService';
 import { ApiError } from '@/api/client';
-import { foremanApi } from '@/api/foreman.api';
-import type { SyncShiftPayload } from '@/types';
 
 import { useTabletCore } from './useTabletCore';
-
-vi.mock('idb-keyval', () => {
-    const store = new Map<string, unknown>();
-    return {
-        get: vi.fn((key: string) => Promise.resolve(store.get(key))),
-        set: vi.fn((key: string, value: unknown) => {
-            store.set(key, value);
-            return Promise.resolve();
-        }),
-        _store: store,
-    };
-});
-
-const idbStore = (idb as unknown as { _store: Map<string, unknown> })._store;
 
 /** A minimal WebSocket the test can drive; readyState matters because the
  *  hook refuses to send into a socket that is not OPEN. */
@@ -81,9 +63,6 @@ beforeEach(() => {
     FakeSocket.instances = [];
     vi.stubGlobal('WebSocket', FakeSocket);
     window.localStorage.clear();
-    idbStore.clear();
-    vi.mocked(idb.get).mockClear();
-    vi.mocked(idb.set).mockClear();
 });
 
 describe('QR pairing over the WebSocket', () => {
@@ -352,83 +331,5 @@ describe('kiosk password', () => {
 
         expect(result.current.state.currentStep).toBe('KIOSK_LOCKED');
         expect(FakeSocket.instances).toHaveLength(1);
-    });
-});
-
-describe('offline shift queue', () => {
-    const report = (date: string): SyncShiftPayload => ({
-        shift_date: date,
-        foreman_code: 'F-1',
-        attendances: [],
-        work_logs: [],
-    });
-
-    it('delivers queued reports on mount and empties the queue', async () => {
-        idbStore.set('pending_shifts', [report('2026-08-10')]);
-        const sync = vi.spyOn(foremanApi, 'syncShift').mockResolvedValue({ status: 'success' });
-
-        renderHook(() => useTabletCore());
-
-        await vi.waitFor(() => {
-            expect(sync).toHaveBeenCalledTimes(1);
-            expect(idbStore.get('pending_shifts')).toEqual([]);
-        });
-    });
-
-    it('keeps a refused report in the queue instead of discarding it', async () => {
-        // The queue is attendance and output — what payroll is built from. A
-        // 409 that will fail forever still must not silently vanish.
-        idbStore.set('pending_shifts', [report('2026-08-10')]);
-        const sync = vi
-            .spyOn(foremanApi, 'syncShift')
-            .mockRejectedValue(new ApiError(409, { detail: 'Зміну вже експортовано' }));
-
-        renderHook(() => useTabletCore());
-
-        await vi.waitFor(() => {
-            expect(sync).toHaveBeenCalledTimes(1);
-            expect(vi.mocked(idb.set)).toHaveBeenCalledWith('pending_shifts', [
-                report('2026-08-10'),
-            ]);
-        });
-    });
-
-    it('overlapping sync triggers do not double-submit a report', async () => {
-        // Mount, the 30 s interval and the `online` listener share one queue;
-        // without the in-flight guard a slow request meant the same shift
-        // report was posted twice and the queue rewrite raced itself.
-        idbStore.set('pending_shifts', [report('2026-08-10')]);
-        let release!: () => void;
-        const gate = new Promise<void>((resolve) => (release = resolve));
-        const sync = vi.spyOn(foremanApi, 'syncShift').mockImplementation(async () => {
-            await gate;
-            return { status: 'success' };
-        });
-
-        renderHook(() => useTabletCore());
-        await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
-
-        act(() => {
-            window.dispatchEvent(new Event('online'));
-        });
-        release();
-
-        await vi.waitFor(() => expect(idbStore.get('pending_shifts')).toEqual([]));
-        expect(sync).toHaveBeenCalledTimes(1);
-    });
-
-    it('one refused report does not block the ones behind it', async () => {
-        idbStore.set('pending_shifts', [report('2026-08-09'), report('2026-08-10')]);
-        const sync = vi
-            .spyOn(foremanApi, 'syncShift')
-            .mockRejectedValueOnce(new ApiError(403, { detail: 'Чужа зміна' }))
-            .mockResolvedValueOnce({ status: 'success' });
-
-        renderHook(() => useTabletCore());
-
-        await vi.waitFor(() => {
-            expect(sync).toHaveBeenCalledTimes(2);
-            expect(idbStore.get('pending_shifts')).toEqual([report('2026-08-09')]);
-        });
     });
 });

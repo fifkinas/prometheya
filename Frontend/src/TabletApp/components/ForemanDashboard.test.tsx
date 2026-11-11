@@ -8,6 +8,7 @@ import { useForemanStore, type ShiftModalConfig } from '@/store/useForemanStore'
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
 import type { WorkerInfo } from '@/types';
 import type { TraineePromotion } from '@/api/foreman.api';
+import type { OfflineReportRow } from '@/features/foreman/useOfflineShiftReplay';
 import ForemanDashboard from './ForemanDashboard';
 
 // The dashboard's data plumbing is not under test — only the header's
@@ -32,6 +33,16 @@ vi.mock('@/TabletApp/components/useForemanDashboard', () => ({
             tabCounts: { present: 0, absent: 0 },
         },
     }),
+}));
+// «СК-43»: the offline replay has its own file; here only who it is mounted
+// for, and whether its rows reach the top of the book.
+const replayAskedWith = vi.fn();
+let offlineRows: OfflineReportRow[] = [];
+vi.mock('@/features/foreman/useOfflineShiftReplay', () => ({
+    useOfflineShiftReplay: (args: { foremanCode: string; enabled: boolean }) => {
+        replayAskedWith(args);
+        return { rows: offlineRows, retry: vi.fn(), remove: vi.fn() };
+    },
 }));
 vi.mock('@/TabletApp/components/tabs/AttendanceTab', () => ({ default: () => null }));
 vi.mock('@/TabletApp/components/tabs/WorkLogsTab', () => ({ default: () => null }));
@@ -109,6 +120,8 @@ beforeEach(() => {
     lastModal = null;
     trialQuestions = [];
     askedForTrials.mockClear();
+    replayAskedWith.mockClear();
+    offlineRows = [];
     // The hour a closed question stays away is kept for the browser session.
     window.sessionStorage.clear();
     // The modal's state lives in a persisted zustand store, so it outlives the
@@ -362,5 +375,38 @@ describe('ForemanDashboard and the trial question', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Пізніше, через годину' }));
 
         expect(screen.queryByText('Стажування закінчилось')).not.toBeInTheDocument();
+    });
+});
+
+describe('the offline reports this device holds («СК-43»)', () => {
+    it('mounts the replay for this foreman, behind the right to submit', () => {
+        renderDashboard(['submit_reports']);
+        expect(replayAskedWith).toHaveBeenLastCalledWith({ foremanCode: 'F1', enabled: true });
+    });
+
+    it('mounts it switched off for a visitor who only prints', () => {
+        renderDashboard(['print_labels']);
+        expect(replayAskedWith).toHaveBeenLastCalledWith({ foremanCode: 'F1', enabled: false });
+    });
+
+    it('says a waiting report at the top of the book', () => {
+        offlineRows = [
+            {
+                key: '0:x',
+                payload: {
+                    shift_date: '2026-11-11',
+                    foreman_code: 'F1',
+                    attendances: [],
+                    work_logs: [],
+                },
+                owner: 'own',
+                state: 'waiting',
+                message: null,
+            },
+        ];
+        renderDashboard(['submit_reports']);
+        expect(
+            screen.getByText(/Звіт за 11\.11 збережено на цьому пристрої й ще не надіслано/),
+        ).toBeInTheDocument();
     });
 });

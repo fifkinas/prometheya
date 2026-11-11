@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
 import { foremanKeys } from '@/api/queryKeys';
-import { get as idbGet, set as idbSet } from 'idb-keyval';
+import * as idb from 'idb-keyval';
 import { useForemanDashboard } from './useForemanDashboard';
 
 const syncShift = vi.fn();
@@ -53,7 +53,11 @@ vi.mock('@/features/foreman/api/foremanMutations', () => ({
 vi.mock('@/components/ui', () => ({ useConfirm: () => () => Promise.resolve(true) }));
 
 // The queue itself: whether anything was written to it is the whole question.
-vi.mock('idb-keyval', () => ({ get: vi.fn(), set: vi.fn() }));
+// In memory, because the close writes through `offlineShiftQueue`'s `update()`
+// and what landed under the key is what is checked («СК-43»).
+vi.mock('idb-keyval', async () => (await import('@/test/idbKeyvalMock')).memoryIdb());
+const idbStore = (idb as unknown as { _store: Map<string, unknown> })._store;
+const queued = () => idbStore.get('pending_shifts');
 
 function renderDashboardHook() {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -72,7 +76,7 @@ const cachedStatus = (queryClient: QueryClient) =>
 
 beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(idbGet).mockResolvedValue(undefined);
+    idbStore.clear();
     syncShift.mockResolvedValue({ status: 'success' });
 });
 
@@ -87,7 +91,7 @@ describe('a report the server refused is not reported as submitted', () => {
             text: 'Зміну вже здано',
             type: 'error',
         });
-        expect(idbSet).not.toHaveBeenCalled();
+        expect(queued()).toBeUndefined();
         expect(cachedStatus(queryClient)).toBe('draft');
     });
 
@@ -104,7 +108,7 @@ describe('a report the server refused is not reported as submitted', () => {
             text: 'Сервер не відповів. Спробуйте здати звіт ще раз.',
             type: 'error',
         });
-        expect(idbSet).not.toHaveBeenCalled();
+        expect(queued()).toBeUndefined();
         expect(cachedStatus(queryClient)).toBe('draft');
     });
 });
@@ -118,29 +122,31 @@ describe('a report that never reached the server is kept', () => {
 
         await act(() => result.current.actions.executeCloseShift());
 
-        await waitFor(() => expect(idbSet).toHaveBeenCalledTimes(1));
-        expect(idbSet).toHaveBeenCalledWith('pending_shifts', [
-            expect.objectContaining({ foreman_code: 'F1' }),
-        ]);
+        await waitFor(() =>
+            expect(queued()).toEqual([expect.objectContaining({ foreman_code: 'F1' })]),
+        );
+        expect(vi.mocked(idb.update)).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(idb.set)).not.toHaveBeenCalled();
         expect(result.current.state.statusMsg).toEqual({
-            text: 'Збережено локально!',
+            text: 'Немає мережі: звіт збережено на цьому пристрої',
             type: 'warning',
         });
         expect(cachedStatus(queryClient)).toBe('closed');
     });
 
     it('keeps what is already waiting there', async () => {
-        vi.mocked(idbGet).mockResolvedValue([{ foreman_code: 'F0' }]);
+        idbStore.set('pending_shifts', [{ foreman_code: 'F0' }]);
         syncShift.mockRejectedValue(new TypeError('Failed to fetch'));
         const { result } = renderDashboardHook();
 
         await act(() => result.current.actions.executeCloseShift());
 
-        await waitFor(() => expect(idbSet).toHaveBeenCalledTimes(1));
-        expect(idbSet).toHaveBeenCalledWith('pending_shifts', [
-            { foreman_code: 'F0' },
-            expect.objectContaining({ foreman_code: 'F1' }),
-        ]);
+        await waitFor(() =>
+            expect(queued()).toEqual([
+                { foreman_code: 'F0' },
+                expect.objectContaining({ foreman_code: 'F1' }),
+            ]),
+        );
     });
 });
 
@@ -155,6 +161,6 @@ describe('a report the server took', () => {
             text: 'Успішно збережено!',
             type: 'success',
         });
-        expect(idbSet).not.toHaveBeenCalled();
+        expect(queued()).toBeUndefined();
     });
 });

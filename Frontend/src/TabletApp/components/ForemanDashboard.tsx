@@ -18,6 +18,8 @@ import { Button, TabPanel, Tabs, useConfirm, useToast } from '@/components/ui';
 import PageHeader from '@/components/layout/PageHeader';
 import MyProfileModal from '@/features/profile/MyProfileModal';
 import { useForemanDashboard } from '@/TabletApp/components/useForemanDashboard';
+import OfflineShiftNotice from '@/features/foreman/OfflineShiftNotice';
+import { useOfflineShiftReplay } from '@/features/foreman/useOfflineShiftReplay';
 import { useReopenShiftMutation } from '@/features/foreman/api/foremanMutations';
 import { useTraineePromotionsQuery } from '@/features/foreman/api/foremanQueries';
 import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
@@ -209,6 +211,9 @@ export default function ForemanDashboard({
         activeTab === 'ATTENDANCE' || activeTab === 'WORK_LOGS' ? '' : 'hidden md:block';
 
     const { state, actions, computed } = useForemanDashboard({ foremanCode, enabled: canSubmit });
+    // «СК-43»: the reports a close with no network kept on this device are
+    // sent from here, wherever the book is open — and said at the top of it.
+    const offlineReports = useOfflineShiftReplay({ foremanCode, enabled: canSubmit });
     const confirm = useConfirm();
     const toast = useToast();
     const reopenShiftMut = useReopenShiftMutation();
@@ -394,6 +399,15 @@ export default function ForemanDashboard({
                         }
                     />
                 )}
+
+                {/* Above the shift's own strip: a report this device still
+                    holds is the first thing the strip's «здана» may be wrong
+                    about. Nothing is drawn while the queue is empty. */}
+                <OfflineShiftNotice
+                    rows={offlineReports.rows}
+                    onRetry={offlineReports.retry}
+                    onRemove={offlineReports.remove}
+                />
 
                 {/* Where the shift is, in words, at every width. The sticky
                     bar below carries the actions and nothing else now — its

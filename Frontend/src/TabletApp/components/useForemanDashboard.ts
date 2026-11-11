@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CurrentShift, ServerAttendance, SyncShiftPayload, WorkerInfo } from '@/types';
 import { foremanKeys } from '@/api/queryKeys';
-import { get, set as setIDB } from 'idb-keyval';
 import { todayLocalISO } from '@/lib/date';
 import { ApiError } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
@@ -25,6 +24,7 @@ import { useConfirm } from '@/components/ui';
 import type { ArchiveChoice } from '@/lib/workerStatus';
 import { UNORDERED_SPEC, compareWorkers, normalizeRoleKey } from '@/lib/roles';
 import { useForemanStore } from '@/store/useForemanStore';
+import { enqueue } from '@/features/foreman/offlineShiftQueue';
 import type { AttendanceRecord } from '@/TabletApp/components/tabs/AttendanceTab';
 
 /**
@@ -791,9 +791,9 @@ export function useForemanDashboard({
                 return;
             }
             try {
-                const queue: SyncShiftPayload[] = (await get('pending_shifts')) || [];
-                queue.push(payload);
-                await setIDB('pending_shifts', queue);
+                // Through the queue's module, so a replay running on this same
+                // page cannot write back a list that misses this report.
+                await enqueue(payload);
                 queryClient.setQueryData<CurrentShift>(foremanKeys.currentShift(), (old) =>
                     old
                         ? {
@@ -804,7 +804,9 @@ export function useForemanDashboard({
                         : old,
                 );
                 useForemanStore.getState().setSearchQuery('');
-                showStatus('Збережено локально!', 'warning');
+                // The notice at the top of the book takes it from here: it
+                // says the report is still on this device until it is sent.
+                showStatus('Немає мережі: звіт збережено на цьому пристрої', 'warning');
             } catch {
                 showStatus('Критична помилка', 'error');
             }
