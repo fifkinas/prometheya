@@ -30,9 +30,11 @@ import {
     NeutralToneMapping,
     PerspectiveCamera,
     PMREMGenerator,
+    Raycaster,
     Scene,
     Sphere,
     Texture,
+    Vector2,
     Vector3,
     WebGLRenderer,
     type Material,
@@ -53,10 +55,13 @@ import {
     buildLayerModel,
     OTHER_LAYER,
     paintMuted,
+    scenePartsOf,
     shownParts,
     unknownPartsOf,
     type LayerGroup,
+    type ScenePart,
 } from './layerToggles';
+import type { PartState } from './partStates';
 
 /** What the owner signed off on, on his own screen, on 07.09.2026. */
 const LIGHT = {
@@ -127,7 +132,23 @@ export interface ModelSceneOptions {
      * never starts when the person asked the system for less motion.
      */
     autoRotate?: boolean | undefined;
+    /**
+     * A part was clicked or tapped in the scene («Р-25g-b»): its node index,
+     * or null for a click on empty space. A press that moved 6 px or more, or
+     * lasted longer than 300 ms, is an orbit drag and picks nothing. Pale and
+     * hidden parts are never picked.
+     */
+    onPick?: ((pid: number | null) => void) | undefined;
 }
+
+/** A click is a press that moved less than this far, in CSS pixels… */
+const PICK_SLOP_PX = 6;
+/** …and was let go within this long; anything else turned the camera. */
+const PICK_WINDOW_MS = 300;
+/** A pale part's opacity, relative to its own («Р-25g-b»). */
+const GHOST_OPACITY = 0.25;
+/** How strongly the selected group glows in the accent colour. */
+const ACCENT_INTENSITY = 0.55;
 
 /** How long a station card turns its model before it settles. */
 export const AUTO_ROTATE_MS = 12_000;
@@ -155,7 +176,37 @@ export interface ModelScene {
     showAll: () => void;
     hideAll: () => void;
     goHome: () => void;
+    /**
+     * Every part the scene can paint one by one: its glTF node index (the
+     * stamp `extras.pid`, else the loader's own record) and the layer the
+     * FILE puts it in. Empty until the model is ready.
+     */
+    parts: readonly { pid: number; layer: string }[];
+    /**
+     * Paint each part as `shown`, `ghost` or `hidden` («Р-25g-b»). A part
+     * the map does not name is shown. Takes over from the layer switches
+     * above for every part once called; nothing here is saved anywhere.
+     */
+    setPartStates: (states: ReadonlyMap<number, PartState>) => void;
+    /** The selected group's parts glow in the accent colour; null clears. */
+    setSelection: (pids: readonly number[] | null) => void;
+    /**
+     * The layer each part is in once the drafts are live. Decides which parts
+     * wear the muted «Інше» material: moved out of «Інше», a part gets its own
+     * materials back; moved in, it turns grey.
+     */
+    setLayerOverrides: (layers: ReadonlyMap<number, string>) => void;
 }
+
+/** What the tuning screen has told the scene, kept until the next model loads. */
+interface Tuning {
+    states: ReadonlyMap<number, PartState> | null;
+    selection: ReadonlySet<number> | null;
+    overrides: ReadonlyMap<number, string> | null;
+}
+
+const isTuned = (tuning: Tuning): boolean =>
+    tuning.states !== null || tuning.selection !== null || tuning.overrides !== null;
 
 /** Everything the effect owns, in one object so the cleanup can reach all of it. */
 interface Stage {
@@ -174,6 +225,114 @@ interface Stage {
      * No longer reachable from the scene, so `disposeTree` cannot find them.
      */
     retired: Material[];
+    /** The box the canvas is in; the theme tokens are read off it at paint time. */
+    container: HTMLElement;
+    /** The parts and their carriers' node indices, once the model is in. */
+    parts: ScenePart[];
+    carriers: Map<Object3D, number>;
+    /** Each mesh's material as the file loaded it, before «Інше» was muted. */
+    originals: Map<Mesh, Material | Material[]>;
+    /** The muted «Інше» material, made at load or on the first part moved into «Інше». */
+    muted: Material | null;
+    /** Pale and accent clones, one per source material, never one per mesh. */
+    ghostLooks: Map<Material, Material>;
+    accentLooks: Map<Material, Material>;
+    /** The states last painted — what a pick may hit. */
+    states: ReadonlyMap<number, PartState> | null;
+}
+
+/**
+ * The page's accent token, read at paint time like the muted ink, so the
+ * selected group follows the palette in `index.css`; a plain orange when the
+ * token cannot be read.
+ */
+function accentColour(element: Element): Color {
+    const token = getComputedStyle(element).getPropertyValue('--color-accent').trim();
+    const colour = new Color('orange');
+    if (token) colour.setStyle(token);
+    return colour;
+}
+
+/**
+ * The pale look of a material: a clone, never the material itself — the CAD
+ * shares one material across many meshes, and turning the shared one
+ * transparent would fade parts nobody asked about. Cached per source.
+ */
+function ghostLook(stage: Stage, source: Material): Material {
+    const cached = stage.ghostLooks.get(source);
+    if (cached) return cached;
+    const look = source.clone();
+    look.transparent = true;
+    look.opacity = source.opacity * GHOST_OPACITY;
+    look.depthWrite = false;
+    stage.ghostLooks.set(source, look);
+    return look;
+}
+
+/** The selected look: an emissive accent on a clone of the source. */
+function accentLook(stage: Stage, source: Material, accent: Color): Material {
+    let look = stage.accentLooks.get(source);
+    if (!look) {
+        look = source.clone();
+        stage.accentLooks.set(source, look);
+    }
+    const lit = look as Material & {
+        emissive?: Color;
+        emissiveIntensity?: number;
+        emissiveMap?: unknown;
+        color?: Color;
+    };
+    if (lit.emissive instanceof Color) {
+        lit.emissive.copy(accent);
+        lit.emissiveIntensity = ACCENT_INTENSITY;
+        // A shared texture reference, dropped from the clone only: an
+        // emissive map would mask the accent down to its own pattern.
+        lit.emissiveMap = null;
+    } else if (lit.color instanceof Color) {
+        lit.color.copy(accent);
+    }
+    look.needsUpdate = true;
+    return look;
+}
+
+/**
+ * Paint every part from the tuning state, from scratch each time, so that
+ * clearing a selection restores exactly what the file and the drafts say.
+ */
+function applyLooks(stage: Stage, tuning: Tuning): void {
+    const selected = tuning.selection;
+    const accent = selected && selected.size > 0 ? accentColour(stage.container) : null;
+    for (const part of stage.parts) {
+        const state = tuning.states?.get(part.pid) ?? 'shown';
+        const layer = tuning.overrides?.get(part.pid) ?? part.layer;
+        part.object.visible = state !== 'hidden';
+        const glowing = accent !== null && selected?.has(part.pid) === true;
+        const look = (source: Material): Material => {
+            if (glowing && accent) return accentLook(stage, source, accent);
+            if (state === 'ghost') return ghostLook(stage, source);
+            return source;
+        };
+        part.object.traverse((child) => {
+            const mesh = child as Mesh;
+            if (!mesh.isMesh) return;
+            const original = stage.originals.get(mesh);
+            if (!original) return;
+            const base = layer === OTHER_LAYER ? mutedOf(stage) : original;
+            mesh.material = Array.isArray(base) ? base.map(look) : look(base);
+        });
+    }
+    stage.states = tuning.states;
+}
+
+function mutedOf(stage: Stage): Material {
+    if (!stage.muted) {
+        stage.muted = new MeshStandardMaterial({
+            color: mutedColour(stage.container),
+            metalness: 0,
+            roughness: 0.9,
+        });
+    }
+    return stage.muted;
 }
 
 /**
@@ -319,9 +478,17 @@ export function useModelScene({
     url,
     onSnapshot,
     autoRotate,
+    onPick,
 }: ModelSceneOptions): ModelScene {
     const stageRef = useRef<Stage | null>(null);
     const snapshotRef = useRef(onSnapshot);
+    const pickRef = useRef(onPick);
+    // The tuning state is the caller's and outlives a model: a new `?v=`
+    // repaints with what the screen last said.
+    const tuningRef = useRef<Tuning>({ states: null, selection: null, overrides: null });
+    useEffect(() => {
+        pickRef.current = onPick;
+    }, [onPick]);
     // Read once when the scene is built, like the snapshot callback: the
     // effect below rebuilds on the URL and nothing else.
     const autoRotateRef = useRef(autoRotate);
@@ -339,6 +506,7 @@ export function useModelScene({
     const [unplaced, setUnplaced] = useState(0);
     const [unknownParts, setUnknownParts] = useState(0);
     const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+    const [parts, setParts] = useState<ScenePart[]>([]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -348,6 +516,7 @@ export function useModelScene({
         setError(null);
         setWarning(null);
         setGroups([]);
+        setParts([]);
         setUnplaced(0);
         setUnknownParts(0);
         setHidden(new Set());
@@ -405,6 +574,14 @@ export function useModelScene({
             pending: 0,
             disposed: false,
             retired: [],
+            container,
+            parts: [],
+            carriers: new Map(),
+            originals: new Map(),
+            muted: null,
+            ghostLooks: new Map(),
+            accentLooks: new Map(),
+            states: null,
         };
         stageRef.current = stage;
 
@@ -508,6 +685,53 @@ export function useModelScene({
         };
         renderer.domElement.addEventListener('pointerdown', markTouched, { once: true });
 
+        /**
+         * A pick: a press let go within 300 ms and 6 px of where it started —
+         * mouse or finger alike — so an orbit drag never selects anything.
+         * Only shown parts are candidates: three.js raycasts invisible objects
+         * too, so the list is filtered here rather than trusted.
+         */
+        const raycaster = new Raycaster();
+        const pointer = new Vector2();
+        let pressed: { x: number; y: number; at: number } | null = null;
+        const onPointerDown = (event: PointerEvent) => {
+            pressed = { x: event.clientX, y: event.clientY, at: performance.now() };
+        };
+        const onPointerUp = (event: PointerEvent) => {
+            const start = pressed;
+            pressed = null;
+            const send = pickRef.current;
+            if (!start || !send || !stage.model || !stage.parts.length) return;
+            const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+            if (moved >= PICK_SLOP_PX || performance.now() - start.at > PICK_WINDOW_MS) return;
+
+            const rect = renderer.domElement.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            pointer.set(
+                ((event.clientX - rect.left) / rect.width) * 2 - 1,
+                -((event.clientY - rect.top) / rect.height) * 2 + 1,
+            );
+            raycaster.setFromCamera(pointer, camera);
+            const targets = stage.parts
+                .filter(
+                    (part) =>
+                        part.object.visible && (stage.states?.get(part.pid) ?? 'shown') === 'shown',
+                )
+                .map((part) => part.object);
+            for (const hit of raycaster.intersectObjects(targets, true)) {
+                let current: Object3D | null = hit.object;
+                while (current && !stage.carriers.has(current)) current = current.parent;
+                const pid = current ? stage.carriers.get(current) : undefined;
+                if (pid !== undefined) {
+                    send(pid);
+                    return;
+                }
+            }
+            send(null);
+        };
+        renderer.domElement.addEventListener('pointerdown', onPointerDown);
+        renderer.domElement.addEventListener('pointerup', onPointerUp);
+
         const onContextLost = (event: Event) => {
             // Prevented so the browser is free to restore the context later;
             // meanwhile the person is told what happened instead of being left
@@ -576,8 +800,17 @@ export function useModelScene({
                 stage.frameBox = box.success ? box.data : null;
                 scene.add(gltf.scene);
 
+                // Recorded before «Інше» is muted, so a part a draft moves
+                // out of «Інше» can get its own materials back exactly.
+                gltf.scene.traverse((object) => {
+                    const mesh = object as Mesh;
+                    if (mesh.isMesh) stage.originals.set(mesh, mesh.material);
+                });
+
                 const manifest = CatalogLayerSchema.array().safeParse(root.layers);
                 const layers = buildLayerModel(gltf.scene, manifest.data);
+                stage.parts = scenePartsOf(layers.groups, gltf.parser.associations);
+                stage.carriers = new Map(stage.parts.map((part) => [part.object, part.pid]));
                 if (layers.groups.some((group) => group.code === OTHER_LAYER)) {
                     // Matte and in the page's muted ink, read once here: the
                     // parts are «not sorted yet», not a component to admire.
@@ -586,9 +819,11 @@ export function useModelScene({
                         metalness: 0,
                         roughness: 0.9,
                     });
+                    stage.muted = muted;
                     stage.retired.push(muted, ...paintMuted(layers.groups, muted));
                 }
                 setGroups(layers.groups);
+                setParts(stage.parts);
                 setUnplaced(layers.unplaced);
                 setUnknownParts(unknownPartsOf(manifest.data));
 
@@ -615,10 +850,25 @@ export function useModelScene({
             observer.disconnect();
             controls.removeEventListener('change', requestRender);
             renderer.domElement.removeEventListener('pointerdown', markTouched);
+            renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+            renderer.domElement.removeEventListener('pointerup', onPointerUp);
             renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
             controls.dispose();
             if (stage.model) disposeTree(stage.model);
-            disposeMaterials(new Set(stage.retired));
+            // Everything a mesh may no longer wear: the originals a muted or
+            // pale look replaced, the clones, the muted material. A texture
+            // shared by a clone and its source is freed twice, which three.js
+            // treats as once.
+            const loose = new Set<Material>(stage.retired);
+            for (const original of stage.originals.values()) {
+                for (const material of Array.isArray(original) ? original : [original]) {
+                    loose.add(material);
+                }
+            }
+            for (const look of stage.ghostLooks.values()) loose.add(look);
+            for (const look of stage.accentLooks.values()) loose.add(look);
+            if (stage.muted) loose.add(stage.muted);
+            disposeMaterials(loose);
             scene.environment?.dispose();
             renderer.dispose();
             // Without this the context lingers until the collector runs, and a
@@ -637,8 +887,41 @@ export function useModelScene({
         const stage = stageRef.current;
         if (!stage || !groups.length) return;
         applyVisibility(groups, hidden);
+        // Once the tuning screen has spoken, its part states govern; the
+        // layer switches above are the card viewer's and it never tunes.
+        if (isTuned(tuningRef.current)) applyLooks(stage, tuningRef.current);
         stage.renderer.render(stage.scene, stage.camera);
     }, [groups, hidden]);
+
+    /** Repaint from the tuning state and draw one frame — on demand, never a loop. */
+    const repaint = useCallback(() => {
+        const stage = stageRef.current;
+        if (!stage || stage.disposed || !stage.parts.length) return;
+        applyLooks(stage, tuningRef.current);
+        stage.renderer.render(stage.scene, stage.camera);
+    }, []);
+
+    const setPartStates = useCallback(
+        (states: ReadonlyMap<number, PartState>) => {
+            tuningRef.current = { ...tuningRef.current, states };
+            repaint();
+        },
+        [repaint],
+    );
+    const setSelection = useCallback(
+        (pids: readonly number[] | null) => {
+            tuningRef.current = { ...tuningRef.current, selection: pids ? new Set(pids) : null };
+            repaint();
+        },
+        [repaint],
+    );
+    const setLayerOverrides = useCallback(
+        (layers: ReadonlyMap<number, string>) => {
+            tuningRef.current = { ...tuningRef.current, overrides: layers };
+            repaint();
+        },
+        [repaint],
+    );
 
     const setLayerHidden = useCallback((code: string, isHidden: boolean) => {
         setHidden((previous) => {
@@ -678,5 +961,9 @@ export function useModelScene({
         showAll,
         hideAll,
         goHome,
+        parts,
+        setPartStates,
+        setSelection,
+        setLayerOverrides,
     };
 }

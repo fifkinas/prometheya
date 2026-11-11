@@ -45,6 +45,10 @@ function aScene(over: Partial<ModelScene> = {}): ModelScene {
         showAll,
         hideAll,
         goHome,
+        parts: [],
+        setPartStates: vi.fn(),
+        setSelection: vi.fn(),
+        setLayerOverrides: vi.fn(),
         ...over,
     };
 }

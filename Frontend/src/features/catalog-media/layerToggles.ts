@@ -161,6 +161,60 @@ export function buildLayerModel(
     };
 }
 
+/**
+ * The part of `GLTFParser.associations` this module reads: which glTF node an
+ * object was built from. Typed loosely on purpose — the map also holds
+ * materials and textures, and only `nodes` matters here.
+ */
+export type NodeAssociations = ReadonlyMap<unknown, { nodes?: number | undefined }>;
+
+/**
+ * The glTF node index of a part's carrier — the `pid` the server's tree is
+ * keyed by («Р-25g-b»).
+ *
+ * The stamp `extras.pid` wins when the file has it. A file processed before
+ * the stamps existed (the plant's one waiting model, 389 parts, 30.10.2026)
+ * carries only `extras.layer`, so the loader's own record of which node built
+ * the object answers instead: `GLTFLoader` sets `associations.get(node).nodes`
+ * to the node index for every node object, which is the carrier itself — the
+ * extras land on the same object. Both give the same number on a stamped
+ * file (`layerToggles.test.ts` proves it through the real loader).
+ */
+export function partIdOf(carrier: Object3D, associations: NodeAssociations | null): number | null {
+    const stamped = (carrier.userData as Record<string, unknown> | undefined)?.pid;
+    if (typeof stamped === 'number' && Number.isInteger(stamped) && stamped >= 0) return stamped;
+    const node = associations?.get(carrier)?.nodes;
+    return typeof node === 'number' && Number.isInteger(node) ? node : null;
+}
+
+/** One part of the scene as the tuning screen sees it: its node index and its file layer. */
+export interface ScenePart {
+    pid: number;
+    layer: string;
+    object: Object3D;
+}
+
+/**
+ * Every carrier of every group, with its node index.
+ *
+ * A carrier the loader cannot place (no stamp, no association) is left out:
+ * the server's tree has no row for it either, and a row the scene cannot
+ * paint would be a switch that does nothing.
+ */
+export function scenePartsOf(
+    groups: LayerGroup[],
+    associations: NodeAssociations | null,
+): ScenePart[] {
+    const parts: ScenePart[] = [];
+    for (const group of groups) {
+        for (const object of group.objects) {
+            const pid = partIdOf(object, associations);
+            if (pid !== null) parts.push({ pid, layer: group.code, object });
+        }
+    }
+    return parts.sort((a, b) => a.pid - b.pid);
+}
+
 /** How many parts are on screen, given the set of layers switched off. */
 export function shownParts(groups: LayerGroup[], hidden: ReadonlySet<string>): number {
     return groups.reduce(
