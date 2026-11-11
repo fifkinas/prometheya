@@ -67,7 +67,7 @@ def quiet_topics(monkeypatch):
 @pytest.fixture
 def screen(monkeypatch) -> Screen:
     live = Screen()
-    monkeypatch.setitem(manager.tablet_to_ws, SCREEN, live)
+    monkeypatch.setitem(manager.screen_to_ws, SCREEN, live)
     return live
 
 

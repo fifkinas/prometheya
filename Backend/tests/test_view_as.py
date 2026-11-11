@@ -490,9 +490,8 @@ def socket_db(db, monkeypatch):
     yield
     manager.active_connections.clear()
     manager.dashboard_subscribers.clear()
-    manager.tablet_to_ws.clear()
-    manager.ws_to_tablet.clear()
-    manager.print_grants.clear()
+    manager.screen_to_ws.clear()
+    manager.ws_to_screen.clear()
     manager.connections_per_ip.clear()
     manager.ws_to_ip.clear()
 

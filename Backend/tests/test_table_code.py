@@ -59,7 +59,7 @@ def quiet_topics(monkeypatch):
 @pytest.fixture
 def screen(monkeypatch) -> Screen:
     live = Screen()
-    monkeypatch.setitem(manager.tablet_to_ws, SCREEN, live)
+    monkeypatch.setitem(manager.screen_to_ws, SCREEN, live)
     return live
 
 
@@ -308,7 +308,7 @@ async def test_a_dead_screen_proves_nothing(client, db, make_worker, monkeypatch
     await make_worker("worker", specialization="welder", phone=phone)
     table = await make_table(db)
     code = await table_code(table)
-    monkeypatch.delitem(manager.tablet_to_ws, SCREEN, raising=False)
+    monkeypatch.delitem(manager.screen_to_ws, SCREEN, raising=False)
 
     resp = await client.post(LOGIN, json={"session_id": code, "contact_info": phone}, headers=WAN)
 

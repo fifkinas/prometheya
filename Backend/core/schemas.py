@@ -107,15 +107,9 @@ class WorkerRole(str, Enum):
     SOLDERER = "solderer"
 
 
-class PrintRequest(BaseModel):
-    worker_id: str
-    role: WorkerRole
-    amount: int = Field(default=1, gt=0, le=1000)
-    start_from: int = Field(default=1, gt=0)
-    # Issued by the tablet's QR unlock (ws_manager.issue_print_grant). Optional
-    # in the schema so a missing token fails as "session lost" rather than a
-    # generic validation error the kiosk cannot explain to the worker.
-    print_token: str | None = None
+# PrintRequest lived here: the wall kiosk's socket print frame, with the token
+# its QR unlock issued. Both went with «СК-9b»; the HTTP print routes carry
+# their own `PrintRequest` in api/routers/print.py.
 
 
 class AttendanceUpdate(BaseModel):

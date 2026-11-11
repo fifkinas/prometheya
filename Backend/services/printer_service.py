@@ -812,10 +812,14 @@ def remember_condition(code: str, condition: str | None) -> None:
 
 async def _notify(websocket, payload: dict) -> None:
     """
-    Tell the tablet how the print job is going.
+    Tell a job's optional observer socket how the print job is going.
 
-    A dropped socket is not an error here: the tablet may have rebooted, and the
-    print must carry on regardless. But we catch Exception specifically rather than
+    No caller hands a job a socket since «СК-9b» retired the wall kiosk's
+    socket print — every HTTP path answers through its response or a `result`
+    future — so in production `websocket` is None and this returns at once. It
+    stays because the print pipeline's tests read a job's outcome through it.
+
+    A dropped socket is not an error here: the print must carry on regardless. But we catch Exception specifically rather than
     everything: a bare `except` also swallowed CancelledError, breaking a clean
     server shutdown, and did so silently.
     """
@@ -824,7 +828,7 @@ async def _notify(websocket, payload: dict) -> None:
     try:
         await websocket.send_json(payload)
     except Exception as e:
-        logger.debug(f"[ДРУК] Планшет не отримав '{payload.get('type')}': {e}")
+        logger.debug(f"[PRINT] The observer socket did not take '{payload.get('type')}': {e}")
 
 
 async def _attempt_print(
@@ -968,8 +972,8 @@ async def _attempt_print(
 # ==========================================
 # QUEUING JOBS (THE HTTP PATH)
 # ==========================================
-# The tablet queues jobs directly over the WebSocket (api/routers/websocket.py);
-# the phone and the management panel go through these two functions.
+# Every label is queued over HTTP since «СК-9b» took the wall kiosk's socket
+# print away; the phone and the management panel go through these functions.
 
 ALLOWED_PRINT_ROLES = {"welder", "solderer"}
 
@@ -1362,8 +1366,8 @@ async def _drain_printer(printer_code: str, queue: asyncio.Queue) -> None:
         job = await queue.get()
         # Set by every caller that is holding an HTTP request open for the
         # answer: the diagnostic button, and since «М-1» each label of a unit
-        # run on a station printer. The tablet's jobs carry no future -- they
-        # are answered over its websocket -- so this stays None for them.
+        # run on a station printer. The other HTTP jobs carry no future -- their
+        # route has answered already -- so this stays None for them.
         result: asyncio.Future | None = job.get("result")
         try:
             await _run_one_job(job)
@@ -2431,10 +2435,10 @@ async def queue_test_print(
 ) -> dict:
     """One label, at one machine, with the answer in the HTTP response.
 
-    The button behind «Тестовий друк». Everything else in this module answers
-    over the tablet's websocket, which is right for a worker at a wall tablet
-    and useless for a director asking «is this printer alive» — so this job
-    carries a future the drain task resolves, and the caller waits on it.
+    The button behind «Тестовий друк». Most jobs are answered the moment they
+    are queued, which is right for a run of stickers and useless for a director
+    asking «is this printer alive» — so this job carries a future the drain task
+    resolves, and the caller waits on it.
 
     Goes through the queue rather than writing to the device directly: the
     per-printer worker exists because two runs interleaved on one head produce

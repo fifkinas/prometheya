@@ -43,13 +43,14 @@ from core.geo_signal import Geo, place_line
 from core.security import floor_proof_required, payroll_number, promotion_step
 from database.models import Worker
 from services import production_service, worker_journal
-from services.auth_service import get_today_prints
-from services.post_roles import print_role_of
+from services.auth_service import SCREEN_GONE as SCREEN_GONE
 from services.presence import NOT_PRESENT_REFUSAL, present_today
 from services.ws_manager import QrSession, manager
 
 CODE_USED = "Код уже використано — відскануйте новий код з екрана"
-SCREEN_GONE = "Екран стола не відповідає або код застарів — відскануйте новий код з екрана"
+# `SCREEN_GONE` lives in `auth_service` since «СК-9b» and is re-exported from
+# the import above: one sentence for a dead code or a screen off its socket,
+# whichever door the code went through.
 WRONG_TABLE = "Код з екрана належить іншому столу — відскануйте код цього стола"
 
 BOUND = "bound"
@@ -143,8 +144,8 @@ async def seat_at_code(
     """Seat `worker` at the table whose code this device holds; commits.
 
     None for a promoted person with no password yet: the code is spent and
-    the station stays locked, exactly as the wall kiosk's code does for them
-    («Х-4b») -- the phone is about to ask for a password, not take a table.
+    the station hears nothing («Х-4b») -- the phone is about to ask for a
+    password, not take a table.
     Otherwise the seat answer: `bound`, `occupied` (with the occupant shown,
     the code still this device's), or `refused` with the sentence -- «present
     today» failed, or a rule of the table's own (`bind_worker`'s refusals).
@@ -193,8 +194,6 @@ async def seat_at_code(
         session.session_id,
         payroll_number(worker),
         worker.full_name,
-        await get_today_prints(db, worker.id),
-        await print_role_of(db, worker.specialization),
         is_hidden=worker.is_hidden,
         seated_at=code,
     )

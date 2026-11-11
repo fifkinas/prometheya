@@ -510,7 +510,7 @@ class TestReopeningTheWindow:
         remaining = as_aware(manager.first_password_open_until) - now_kyiv()
         assert TABLET_DOOR_WINDOW - timedelta(minutes=1) < remaining <= TABLET_DOOR_WINDOW
         lines = await _log_lines(db)
-        assert any("Відчинив планшет для" in line for line in lines)
+        assert any("Відчинив вхід без пароля для" in line for line in lines)
 
     async def test_a_plant_account_with_a_chat_needs_no_keeper(self, db, make_worker):
         director = await make_worker("super_admin")

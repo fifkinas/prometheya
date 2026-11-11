@@ -1562,8 +1562,8 @@ class PrintLog(Base):
     # carries worker_id NULL and would otherwise read as «Видалений/Невідомий»
     # in the director's journal. printed_by_id still names who pressed print.
     trainee_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
-    # get_today_prints sums this to work out where the label counter should start,
-    # so a NULL or a negative here mis-numbers the next batch of labels.
+    # The leaderboard, the reports and the director's analytics sum this, so a
+    # NULL or a negative here mis-states a worker's output.
     amount: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
     timestamp: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -1571,8 +1571,8 @@ class PrintLog(Base):
 
     __table_args__ = (
         # The fastest-growing table: one row per printed label.
-        # (worker_id, timestamp) serves get_today_prints, which runs on EVERY QR
-        # login -- dozens of times a shift.
+        # (worker_id, timestamp) serves the per-worker reads over a period; it
+        # was built for the wall kiosk's day count, retired with «СК-9b».
         Index("ix_print_logs_worker_ts", "worker_id", "timestamp"),
         # Print analytics over a period, and the shop leaderboard.
         Index("ix_print_logs_timestamp", "timestamp"),

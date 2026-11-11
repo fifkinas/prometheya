@@ -55,14 +55,14 @@ from services.auth_service import FIRST_PASSWORD_WINDOW, issue_first_password_co
 
 # «Х-4b» (09.10.2026): what «Відчинити планшет» gives a plant account with no
 # password and no chat — the walk from the office to the entrance, not an
-# afternoon. The stamp shares the partner's column and opens the tablet alone
-# (`auth_service.tablet_door_open`): the plant network, a live code, the
-# tablet's socket, one scan.
+# afternoon. The stamp shares the partner's column and opens one QR login alone
+# (`auth_service.keeper_window_open`): the plant network, a live code, the
+# screen's socket, one scan.
 TABLET_DOOR_WINDOW = timedelta(minutes=15)
 
-# Why the same button refuses a plant account whose chat is bound: the tablet
-# lets it in already, and that chat can take back the password typed there.
-TABLET_OPEN_BY_TELEGRAM = "Планшет для цієї людини і так відчинений: Telegram прив'язано"
+# Why the same button refuses a plant account whose chat is bound: a screen's
+# code lets it in already, and that chat can take back the password typed there.
+TABLET_OPEN_BY_TELEGRAM = "Вхід без пароля для цієї людини і так відчинений: Telegram прив'язано"
 
 # «СК-32»: the dossier's clear of a lost phone.
 TELEGRAM_CLEAR_RANK_REFUSAL = "Очищати прив'язку Telegram можуть лише керівник зміни, директор і програміст — і лише людині нижчого рівня"
@@ -71,17 +71,17 @@ NOTHING_TO_CLEAR = "Telegram не прив'язано — очищати ніч�
 
 # «Х-4c» (10.10.2026, the owner's pick): who may press «Відчинити планшет» on a
 # plant account. ASSIGN_ROLES opens the route, and «HR-менеджер» holds it — so
-# without this she could open the tablet for anybody below her and set that
-# person's first password at the tablet herself. The texts for people name the
+# without this she could open the door for anybody below her and set that
+# person's first password after a scan herself. The texts for people name the
 # shift lead and the director, and so does the door now.
-TABLET_DOOR_KEEPER_REFUSAL = "Планшет відчиняє керівник зміни або директор"
+TABLET_DOOR_KEEPER_REFUSAL = "Вхід без пароля відчиняє керівник зміни або директор"
 
 # Why a reset refuses a plant account that has no password and no chat yet:
 # there is nothing to take, and the reset would end the one cookie such a
 # person may still hold — the phone that is about to ask for the password.
 NOTHING_TO_RESET = (
     "Пароля ще немає — скидати нічого. Людина придумує його на телефоні, де вже "
-    "увійшла; немає того телефону — відчиніть їй планшет."
+    "увійшла; немає того телефону — відчиніть їй вхід без пароля."
 )
 
 
@@ -117,7 +117,7 @@ class MoveFacts(NamedTuple):
 
     target_external: bool
     """The new bundle is a partner's («У-1») — the one case that still gets the
-    first-password hour, because the partner cannot stand at a plant tablet."""
+    first-password hour, because the partner cannot stand at a plant screen."""
 
 
 def _decoded(codes: Iterable[str] | None) -> set[Permission]:
@@ -197,7 +197,7 @@ def role_change_closing(facts: MoveFacts, worker: Worker) -> str:
     Four answers since «Х-4», because the four cases ask different things.
     Signed out — sign in again. A partner — the hour, said with its length, or
     it is a rule only the server knows. A plant password post with no password
-    yet — the phone they are already signed in on, or the tablet by the door;
+    yet — the phone they are already signed in on, or any table's QR code;
     the bot is linked already, or this message could not have reached them.
     Anything else took nothing away and asks nothing.
     """
@@ -212,8 +212,8 @@ def role_change_closing(facts: MoveFacts, worker: Worker) -> str:
     if facts.target_long_session and not worker.password_hash and not worker.pin_code:
         return (
             "Відкрийте сайт на телефоні, де ви вже увійшли, — система попросить "
-            "придумати пароль. Немає входу на телефоні — відскануйте QR на "
-            "планшеті біля входу."
+            "придумати пароль. Немає входу на телефоні — відскануйте QR-код з "
+            "екрана будь-якого стола в цеху."
         )
     return "Нові права вже діють — входити заново не треба."
 
@@ -256,7 +256,7 @@ async def update_worker_role(
     a precondition their director cannot satisfy. Since 28.08.2026 the password
     is on that same road: the promotion leaves the account without one, and
     since 08.10.2026 the person invents it on the phone they are signed in on
-    (`POST /auth/profile/promotion/password`) or at the plant's tablet; the
+    (`POST /auth/profile/promotion/password`) or after a scan of a table's code; the
     hour of `auth_service.set_first_password` is kept for a partner alone.
 
     Your OWN role is the one exception, and it is narrow: a full-authority
@@ -328,7 +328,7 @@ async def update_worker_role(
         await revoke_table_sessions(db, worker.id, "Змінено роль")
     # The hour in which a password may be invented without a session is the
     # partner's alone since «Х-4»: a plant worker sets it on the phone he is
-    # already signed in on, or at the tablet by the door when his chat or a
+    # already signed in on, or after a scan of a table's code when his chat or a
     # keeper's fifteen minutes open it («Х-4b»), and an hour in which whoever
     # knows his number could set it for him was the owner's complaint. Cleared
     # everywhere else, so no stamp a keeper did not press stands on a card.
@@ -572,13 +572,13 @@ async def reset_worker_password(
     Where the new password is set changed on 08.10.2026 («Х-4»). A plant
     worker's account gets no hour any more: whoever knew the phone number
     could use it, which was the owner's complaint about the promotion and is
-    the same door here. The person scans the QR on the tablet by the entrance,
-    types the number there, and the promotion screen asks for the new password
-    — and since «Х-4b» (09.10.2026) the tablet does that only behind a bound
-    chat, whose button then confirms the password, or after a keeper pressed
-    «Відчинити планшет» for the person (an account without a chat). A partner
-    (`is_external`, «У-1») cannot stand at that tablet, so his account keeps
-    the hour. A plant account with no password and no chat has nothing to
+    the same door here. The person scans the QR code on a table's screen in
+    the hall, types the number, and the promotion screen asks for the new
+    password — and since «Х-4b» (09.10.2026) the code does that only behind a
+    bound chat, whose button then confirms the password, or after a keeper
+    opened «вхід без пароля» for the person (an account without a chat). A
+    partner (`is_external`, «У-1») cannot stand at that screen, so his account
+    keeps the hour. A plant account with no password and no chat has nothing to
     reset, and is refused (`NOTHING_TO_RESET`).
     """
     res = await db.execute(select(Worker).where(Worker.id == worker_id))
@@ -615,7 +615,7 @@ async def reset_worker_password(
     worker.pin_code = None
     worker.password_reset_required = True
     # The partner's door alone (see the docstring): a plant worker sets the new
-    # password through the tablet, and an hour standing on his row would be a
+    # password after a scan of a table's code, and an hour standing on his row would be a
     # window for anybody who knows his number.
     if external:
         open_first_password_window(worker)
@@ -658,8 +658,8 @@ async def reset_worker_password(
             "придумати новий пароль і одноразовий код: його прочитає керівник, який "
             "відкриє вам вікно для пароля. Після цього Telegram доведеться підключити знову."
             if external
-            else "Відскануйте QR на планшеті біля входу і введіть свій номер "
-            "телефону — система попросить придумати новий пароль. Після цього "
+            else "Відскануйте QR-код з екрана будь-якого стола в цеху і введіть свій "
+            "номер телефону — система попросить придумати новий пароль. Після цього "
             "Telegram доведеться підключити знову: бот запитає табельний номер і пароль."
         )
         background_tasks.add_task(
@@ -706,19 +706,19 @@ async def reopen_first_password_window(
     A partner's hour alone since 08.10.2026 («Х-4»): an hour opened for a plant
     worker was an hour for anybody who knows his number. Since 09.10.2026
     («Х-4b», the owner's pick «Відчинити планшет на 15 хвилин») the same button
-    serves a plant account too, and what it opens there is the tablet alone:
-    fifteen minutes (`TABLET_DOOR_WINDOW`) in which the tablet by the entrance
-    lets this one person in — the plant network, a live code, the tablet's
+    serves a plant account too, and what it opens there is one QR login alone:
+    fifteen minutes (`TABLET_DOOR_WINDOW`) in which a table's screen in the hall
+    lets this one person in — the plant network, a live code, the screen's
     socket, one scan — and never the hour from anywhere. It is for the person
     promoted from the floor whose phone has signed out and who has no chat:
     the keeper presses it with the person in front of them. A plant account
-    whose chat is bound needs no keeper — its tablet is open, and the bot
+    whose chat is bound needs no keeper — its door is open, and the bot
     confirms the password — so the button refuses it.
 
     The keeper is rank 5 and up since 10.10.2026 («Х-4c»): the plant branch
     refuses anybody below `has_supervisor_authority` with
     `TABLET_DOOR_KEEPER_REFUSAL`, so HR's ASSIGN_ROLES no longer opens the
-    tablet. The partner's hour stays on ASSIGN_ROLES and the ladder — the
+    door. The partner's hour stays on ASSIGN_ROLES and the ladder — the
     argument above is about HR as the target of a promotion, not as the keeper
     of a plant account.
     """
@@ -868,11 +868,11 @@ async def clear_telegram_binding(
 
 
 async def _open_the_tablet(db: AsyncSession, worker: Worker, current_user: Worker) -> dict:
-    """«Відчинити планшет»: fifteen minutes of the tablet for one plant account («Х-4b»).
+    """«Відчинити планшет»: fifteen minutes of «вхід без пароля» for one plant account («Х-4b»).
 
     The caller has refused yourself, a peer, an account with a password and a
     QR-only worker. The stamp is the partner's column, read on a plant account
-    by `auth_service.tablet_door_open` alone, and cleared by the one login it
+    by `auth_service.keeper_window_open` alone, and cleared by the one login it
     lets through. No Telegram to the person — there is no chat to send to; the
     keepers hear of it the way they hear of a reset.
     """
@@ -882,7 +882,9 @@ async def _open_the_tablet(db: AsyncSession, worker: Worker, current_user: Worke
     open_until = now_kyiv() + TABLET_DOOR_WINDOW
     worker.first_password_open_until = open_until
     minutes = int(TABLET_DOOR_WINDOW.total_seconds() // 60)
-    opened = f"Відчинив планшет для '{worker.full_name}' (№{worker.unique_code}) на {minutes} хв"
+    opened = (
+        f"Відчинив вхід без пароля для '{worker.full_name}' (№{worker.unique_code}) на {minutes} хв"
+    )
     db.add(
         AdminActionLog(
             admin_name=current_user.full_name,
@@ -900,11 +902,15 @@ async def _open_the_tablet(db: AsyncSession, worker: Worker, current_user: Worke
     await db.commit()
     await db.refresh(worker)
 
-    logger.info("[ПАРОЛІ] %s відчинив планшет для %s", current_user.full_name, worker.unique_code)
+    logger.info(
+        "[PASSWORDS] %s opened the passwordless entry for %s",
+        current_user.full_name,
+        worker.unique_code,
+    )
     await power_watch.announce(
         db,
         current_user,
-        f"відчинив планшет для «{worker.full_name}» (№{worker.unique_code}) на {minutes} хв",
+        f"відчинив вхід без пароля для «{worker.full_name}» (№{worker.unique_code}) на {minutes} хв",
     )
     return {"open_until": open_until.isoformat(), "tablet": True}
 
