@@ -134,7 +134,7 @@ describe('the model on a catalogue card', () => {
         expect(screen.getByRole('switch', { name: /Інше/ })).toBeChecked();
         expect(
             screen.getByText(
-                '2 деталей без групи — назвіть їх у CAD або дочекайтесь перейменування у переглядачі',
+                '2 деталей без групи — назвіть їх у CAD або перейменуйте на екрані «Налаштування моделі»',
             ),
         ).toBeInTheDocument();
     });

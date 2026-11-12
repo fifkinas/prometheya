@@ -250,10 +250,11 @@ export default function ModelViewer({
                     {unknownParts > 0 && (
                         // «Ж-2c»: the model was accepted with parts no rule
                         // named; they are the «Інше» switch above. The repair
-                        // is the CAD name — or, later, a rename here (P-1).
+                        // is the CAD name or a rename on the tuning screen
+                        // («Р-25g-b»), which the sentence below names.
                         <p className="text-xs text-ink-muted">
-                            {unknownParts} деталей без групи — назвіть їх у CAD або дочекайтесь
-                            перейменування у переглядачі
+                            {unknownParts} деталей без групи — назвіть їх у CAD або перейменуйте на
+                            екрані «Налаштування моделі»
                         </p>
                     )}
 
