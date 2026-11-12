@@ -1,6 +1,7 @@
 import { Group, Mesh, MeshStandardMaterial, Object3D } from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { shownLabels } from './stageViews';
 import {
     applyVisibility,
     buildLayerModel,
@@ -178,7 +179,7 @@ describe('«Інше», the layer for parts no rule named («Ж-2c»)', () => {
  * existed (30.10.2026). One triangle serves every primitive, and the first
  * mesh is shared by two nodes, as the CAD's instances are.
  */
-function aGlb(): ArrayBuffer {
+function aGlb(rootExtras?: Record<string, unknown>): ArrayBuffer {
     const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     const json = {
         asset: { version: '2.0' },
@@ -206,6 +207,7 @@ function aGlb(): ArrayBuffer {
         ],
         bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }],
         buffers: [{ byteLength: positions.byteLength }],
+        ...(rootExtras ? { extras: rootExtras } : {}),
     };
     let text = JSON.stringify(json);
     while (text.length % 4 !== 0) text += ' ';
@@ -267,5 +269,40 @@ describe('the node index of a part («Р-25g-b»)', () => {
         expect(partIdOf(plain, associations)).toBe(4);
         expect(partIdOf(lost, associations)).toBeNull();
         expect(partIdOf(plain, null)).toBeNull();
+    });
+});
+
+describe('a layer renamed for the plant reaches the viewer («Р-25g-d»)', () => {
+    it('is the switch on the card and the word in the station legend after the refresh', async () => {
+        // What the refresh writes into the file's root extras after «Холдер»
+        // was renamed «Рамка» on «Система»: the manifest with the new label and
+        // the stage views. The viewer reads both off the file; there is no
+        // second source of labels.
+        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const gltf = await new GLTFLoader().parseAsync(
+            aGlb({
+                layers: [
+                    { code: 'cells', label_uk: 'Комірки 21700', node_count: 1 },
+                    { code: 'holder', label_uk: 'Рамка', node_count: 1 },
+                    { code: 'other', label_uk: 'Інше', node_count: 1 },
+                ],
+                stage_views: { assembly: { cells: 'shown', holder: 'shown', other: 'ghost' } },
+            }),
+            '',
+        );
+        const root = gltf.userData as {
+            layers: { code: string; label_uk: string; node_count: number }[];
+            stage_views: { assembly: Record<string, 'shown' | 'ghost' | 'hidden'> };
+        };
+        const model = buildLayerModel(gltf.scene, root.layers);
+        expect(model.groups.map((group) => group.label)).toEqual([
+            'Комірки 21700',
+            'Рамка',
+            'Інше',
+        ]);
+
+        // The station's legend is built from the same groups (ModelViewer's `labelOf`).
+        const labelOf = new Map(model.groups.map((group) => [group.code, group.label]));
+        expect(shownLabels(root.stage_views.assembly, labelOf)).toEqual(['Комірки 21700', 'Рамка']);
     });
 });

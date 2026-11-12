@@ -30,6 +30,9 @@ vi.mock('@/features/control-panel/sections/system/MergeRulesPanel', () => ({
 vi.mock('@/features/control-panel/sections/system/WorkBreaksCard', () => ({
     default: () => <p>картка перерв</p>,
 }));
+vi.mock('@/features/control-panel/sections/system/PartNamesCard', () => ({
+    default: () => <p>картка назв деталей</p>,
+}));
 vi.mock('@/features/control-panel/sections/system/BackupPanel', () => ({
     default: () => <p>картка копій</p>,
 }));
@@ -138,7 +141,7 @@ describe('the copies card («И-1»: the programmer alone)', () => {
         expect(screen.queryByText('картка копій')).not.toBeInTheDocument();
     });
 
-    it('stands after the server load and before the retention windows; the password is last, after the breaks', async () => {
+    it('stands after the server load and before the retention windows; the password is last, after the part names', async () => {
         renderTab('programmer', 6);
         await screen.findByRole('heading', { name: 'Пароль планшетів' });
 
@@ -148,6 +151,7 @@ describe('the copies card («И-1»: the programmer alone)', () => {
             'картка зберігання',
             'картка злиття',
             'картка перерв',
+            'картка назв деталей',
             'Пароль планшетів',
         ].map((text) => screen.getByText(text));
         order.slice(1).forEach((card, i) => {

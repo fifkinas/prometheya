@@ -60,7 +60,13 @@ class StageViewBody(BaseModel):
 
 
 class LabelBody(BaseModel):
-    label_uk: str | None = Field(default=None, max_length=2000)
+    # Required, and null on purpose: «Повернути типову назву» («Р-25g-d») sends
+    # `label_uk: null`, so an empty body must not mean the same thing.
+    label_uk: str | None = Field(max_length=2000)
+
+
+class RefreshBody(BaseModel):
+    base_v: str = Field(max_length=64)
 
 
 def _writer(user: Worker, owner_kind: str) -> None:
@@ -179,6 +185,40 @@ async def put_stage_view(
     return {"status": "success", "data": answer}
 
 
+@router.post("/{owner_kind}/{owner_id}/model3d/refresh", dependencies=_WRITES)
+async def refresh_model(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    body: RefreshBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """«Оновити» from «Назви деталей» («Р-25g-d»): restamp with the rules in force.
+
+    Drafts stay drafts. The same 409 as a publish when `base_v` is not the
+    version on the tables; a second call with nothing to change is
+    `changed: false` and no journal line.
+    """
+    _writer(current_user, owner_kind)
+    answer = await tuning.refresh(
+        db, owner_id, base_v=body.base_v, actor_name=current_user.full_name
+    )
+    return {"status": "success", "data": answer}
+
+
+@router.get("/models/lagging")
+async def list_lagging_models(
+    db: AsyncSession = Depends(get_db),
+    _user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
+) -> dict[str, Any]:
+    """The confirmed battery models whose file is behind the rules in force («Р-25g-d»).
+
+    Bounded to `LAGGING_EXAMINE_MAX` models per call (`cut` when more exist);
+    names and versions only, never bytes.
+    """
+    return {"status": "success", "data": await tuning.lagging_models(db)}
+
+
 @router.get("/part-rules")
 async def list_part_rules(
     limit: int = Query(tuning.LIST_LIMIT_DEFAULT, ge=1, le=tuning.LIST_LIMIT_MAX),
@@ -214,6 +254,6 @@ async def put_layer_label(
     db: AsyncSession = Depends(get_db),
     current_user: Worker = Depends(RequirePermission(Permission.MANAGE_SYSTEM)),
 ) -> dict[str, Any]:
-    """Rename one of the nine layers for the whole plant; journaled."""
+    """Rename one of the nine layers for the whole plant; journaled. Null is the default label."""
     label = await tuning.set_layer_label(db, code, body.label_uk, actor_name=current_user.full_name)
     return {"status": "success", "data": label}

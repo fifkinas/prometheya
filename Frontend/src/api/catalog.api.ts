@@ -473,6 +473,67 @@ export const ConfirmWithDraftsSchema = z.object({
 
 export type ConfirmWithDrafts = z.infer<typeof ConfirmWithDraftsSchema>;
 
+/**
+ * One of the nine layers as «Назви деталей» on «Система» lists it («Р-25g-d»):
+ * the label in force, the layer's own default, who changed it and when. The
+ * label is the plant's — one switch reads the same on every table.
+ */
+export const LayerLabelSchema = z.object({
+    code: z.string(),
+    label_uk: z.string(),
+    default_uk: z.string(),
+    updated_by_name: z.string().nullable(),
+    updated_at: z.string().nullable(),
+});
+
+export type LayerLabel = z.infer<typeof LayerLabelSchema>;
+
+/** A plant rule — a name given to a CAD-named part, for every card that has it. */
+export const PlantRuleSchema = z.object({
+    id: z.number(),
+    match_kind: z.string(),
+    match_key: z.string(),
+    layer_code: z.string().nullable(),
+    name_uk: z.string().nullable(),
+    state: z.string(),
+    created_by_name: z.string(),
+    created_at: z.string().nullable(),
+    retired_at: z.string().nullable(),
+    retired_by_name: z.string().nullable(),
+});
+
+export type PlantRule = z.infer<typeof PlantRuleSchema>;
+
+/** How many plant rules «Назви деталей» asks for; a full answer says «Показано останні 200». */
+export const PLANT_RULES_LIMIT = 200;
+
+/** A confirmed battery model whose file is behind the rules in force. */
+export const LaggingCardSchema = z.object({
+    battery_id: z.number(),
+    name: z.string(),
+    v: z.string(),
+    updated_at: z.string().nullable(),
+});
+
+export type LaggingCard = z.infer<typeof LaggingCardSchema>;
+
+export const LaggingModelsSchema = z.object({
+    count: z.number(),
+    examined: z.number(),
+    cut: z.boolean(),
+    cards: z.array(LaggingCardSchema),
+});
+
+export type LaggingModels = z.infer<typeof LaggingModelsSchema>;
+
+export const ModelRefreshSchema = z.object({
+    v: z.string(),
+    changed: z.boolean(),
+    thumb_reset: z.boolean(),
+});
+
+export type ModelRefresh = z.infer<typeof ModelRefreshSchema>;
+
 const statusData = (data: unknown): unknown =>
     data && typeof data === 'object' && 'data' in data ? data.data : data;
 
@@ -633,4 +694,42 @@ export const catalogApi = {
         api
             .put<unknown>(`${base('battery', ownerId)}/model3d/stage-views/${stage}`, { layers })
             .then((data) => validate(StageViewSavedSchema, statusData(data), 'stage view')),
+
+    /** «Підписи шарів» on «Система» («Р-25g-d»): the nine labels, in the viewer's order. */
+    getLayerLabels: () =>
+        api
+            .get<unknown>('/api/v1/catalog/layer-labels')
+            .then((data) => validate(z.array(LayerLabelSchema), statusData(data), 'layer labels')),
+
+    /** Rename one layer for the whole plant; `null` is «Повернути типову назву». */
+    putLayerLabel: (code: string, labelUk: string | null) =>
+        api
+            .put<unknown>(`/api/v1/catalog/layer-labels/${code}`, { label_uk: labelUk })
+            .then(statusData),
+
+    /** «Правила заводу»: live and withdrawn, newest first, at most `limit`. */
+    getPlantRules: (limit: number = PLANT_RULES_LIMIT) =>
+        api
+            .get<unknown>(`/api/v1/catalog/part-rules?limit=${limit}`)
+            .then((data) => validate(z.array(PlantRuleSchema), statusData(data), 'plant rules')),
+
+    /** «Зняти правило»: retired, never deleted — it moves into «Зняті правила». */
+    retirePlantRule: (ruleId: number) =>
+        api.post<unknown>(`/api/v1/catalog/part-rules/${ruleId}/retire`).then(statusData),
+
+    /** The confirmed models whose file is behind the rules in force — names, never bytes. */
+    getLaggingModels: () =>
+        api
+            .get<unknown>('/api/v1/catalog/models/lagging')
+            .then((data) => validate(LaggingModelsSchema, statusData(data), 'lagging models')),
+
+    /**
+     * «Оновити всі», one card: the file restamped with the rules in force.
+     * Drafts stay drafts; `base_v` other than the version on the tables is the
+     * publish's 409 with its sentence.
+     */
+    refreshModel: (batteryId: number, baseV: string) =>
+        api
+            .post<unknown>(`${base('battery', batteryId)}/model3d/refresh`, { base_v: baseV })
+            .then((data) => validate(ModelRefreshSchema, statusData(data), 'model refresh')),
 };

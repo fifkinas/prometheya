@@ -3,6 +3,7 @@ import BackupPanel from '@/features/control-panel/sections/system/BackupPanel';
 import HostLoadPanel from '@/features/control-panel/sections/system/HostLoadPanel';
 import KioskPasswordCard from '@/features/control-panel/sections/system/KioskPasswordCard';
 import MergeRulesPanel from '@/features/control-panel/sections/system/MergeRulesPanel';
+import PartNamesCard from '@/features/control-panel/sections/system/PartNamesCard';
 import RetentionPanel from '@/features/control-panel/sections/system/RetentionPanel';
 import ShiftScheduleCard from '@/features/control-panel/sections/system/ShiftScheduleCard';
 import WorkBreaksCard from '@/features/control-panel/sections/system/WorkBreaksCard';
@@ -40,6 +41,11 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
  *
  * «Початок зміни» («ТГ-1», 05.11.2026) stands above the breaks, its neighbour in
  * the plant's day: `manage_system`, the right its route checks.
+ *
+ * «Назви деталей» («Р-25g-d», 12.11.2026): the layer labels and the plant's
+ * part-name rules, plant-wide, and the models on the tables that lag behind
+ * them. `manage_system`, the right its routes check; it stands after the
+ * breaks, before the tablet password.
  *
  * Every card sits in its own `CardBoundary`: one card that throws says so and
  * the rest of the tab keeps working.
@@ -81,6 +87,9 @@ export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
             </CardBoundary>
             <CardBoundary name="Перерви на заводі">
                 <WorkBreaksCard />
+            </CardBoundary>
+            <CardBoundary name="Назви деталей">
+                <PartNamesCard />
             </CardBoundary>
             <CardBoundary name="Пароль планшетів">
                 <KioskPasswordCard canEmergencyReset={rank >= SUPERVISOR_RANK} />

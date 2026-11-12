@@ -1676,3 +1676,239 @@ class TestTheStageViewsInTheState:
         state = await pending_state(client, battery.id, auth_cookie(boss))
         assert state["stage_views"]["on_file"] is None
         assert state["stage_views"]["effective"] == stage_views.effective({})
+
+
+# --- «Р-25g-d»: «Назви деталей», the models that lag, the refresh ---------------------
+
+LAGGING_URL = "/api/v1/catalog/models/lagging"
+
+
+def refresh_url(battery_id: int, kind: str = "battery") -> str:
+    return f"/api/v1/catalog/{kind}/{battery_id}/model3d/refresh"
+
+
+async def lagging_ids(client, headers) -> list[int]:
+    response = await client.get(LAGGING_URL, headers=headers)
+    assert response.status_code == 200, response.text
+    return [card["battery_id"] for card in response.json()["data"]["cards"]]
+
+
+async def rename_label(client, headers, code: str, label: str | None) -> dict:
+    response = await client.put(
+        f"/api/v1/catalog/layer-labels/{code}", json={"label_uk": label}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+async def version_of(db, battery: BatteryConfig) -> str:
+    stored = await the_stored(db, battery)
+    await db.refresh(stored)
+    return stored.sha256[:16]
+
+
+@pytest.mark.db
+class TestTheLayerLabelReturn:
+    async def test_null_returns_the_default_and_says_so(self, client, db, boss, auth_cookie):
+        headers = auth_cookie(boss)
+        await rename_label(client, headers, "holder", "Рамка")
+        back = await rename_label(client, headers, "holder", None)
+        assert back == {"code": "holder", "label_uk": "Холдер"}
+        assert await journal(db, "Підпис шару «Рамка» → «Холдер» (типова назва)")
+        listed = (await client.get("/api/v1/catalog/layer-labels", headers=headers)).json()
+        holder = next(row for row in listed["data"] if row["code"] == "holder")
+        assert holder["label_uk"] == holder["default_uk"] == "Холдер"
+        assert holder["updated_by_name"] == "Тест Директор"
+
+    async def test_the_same_label_writes_nothing(self, client, db, boss, auth_cookie):
+        await rename_label(client, auth_cookie(boss), "holder", "Холдер")
+        assert not await journal(db, "Підпис шару «Холдер»")
+
+    async def test_an_empty_body_is_not_a_return(self, client, boss, auth_cookie):
+        response = await client.put(
+            "/api/v1/catalog/layer-labels/holder", json={}, headers=auth_cookie(boss)
+        )
+        assert response.status_code == 422
+
+
+@pytest.mark.db
+class TestTheLaggingModels:
+    async def test_a_fresh_model_does_not_lag(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        assert battery.id not in await lagging_ids(client, auth_cookie(boss))
+
+    async def test_a_renamed_label_makes_the_model_lag(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        await rename_label(client, headers, "weld_strip", "Нікель")
+        answer = (await client.get(LAGGING_URL, headers=headers)).json()["data"]
+        card = next(card for card in answer["cards"] if card["battery_id"] == battery.id)
+        assert card == {
+            "battery_id": battery.id,
+            "name": battery.name,
+            "v": await version_of(db, battery),
+            "updated_at": card["updated_at"],
+        }
+        assert card["updated_at"]
+        assert answer["count"] == len(answer["cards"]) >= 1
+        assert answer["examined"] >= 1 and answer["cut"] is False
+        assert set(answer) == {"count", "examined", "cut", "cards"}
+
+    async def test_a_withdrawn_plant_rule_makes_the_model_lag(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        made = await put_rule(
+            client, battery.id, headers, match_kind="name", match_key="Bracket 4", name_uk="Кут"
+        )
+        assert made.status_code == 200, made.text
+        published = await client.post(
+            f"{tuning_url(battery.id)}/publish",
+            json={"base_v": await version_of(db, battery)},
+            headers=headers,
+        )
+        assert published.status_code == 200, published.text
+        assert battery.id not in await lagging_ids(client, headers)
+
+        retired = await client.post(
+            f"/api/v1/catalog/part-rules/{made.json()['data']['id']}/retire", headers=headers
+        )
+        assert retired.status_code == 200, retired.text
+        assert battery.id in await lagging_ids(client, headers)
+
+    async def test_a_model_with_only_a_draft_does_not_lag(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        made = await put_rule(
+            client,
+            battery.id,
+            headers,
+            match_kind="name",
+            match_key="Bracket 5",
+            name_uk="Тримач",
+            card_only=True,
+        )
+        assert made.status_code == 200, made.text
+        assert battery.id not in await lagging_ids(client, headers)
+
+    async def test_the_read_is_bounded_and_says_it_was_cut(
+        self, client, db, boss, auth_cookie, monkeypatch
+    ):
+        await a_card_with_a_model(db)
+        await a_card_with_a_model(db)
+        monkeypatch.setattr(tuning, "LAGGING_EXAMINE_MAX", 1)
+        answer = (await client.get(LAGGING_URL, headers=auth_cookie(boss))).json()["data"]
+        assert answer["examined"] == 1
+        assert answer["cut"] is True
+
+    async def test_the_read_is_the_plants_dictionary_right(self, client, make_worker, auth_cookie):
+        assert (await client.get(LAGGING_URL)).status_code == 401
+        worker = await make_worker("worker")
+        assert (await client.get(LAGGING_URL, headers=auth_cookie(worker))).status_code == 403
+
+
+@pytest.mark.db
+class TestTheRefresh:
+    async def test_the_bytes_carry_the_new_label(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        stored = await the_stored(db, battery)
+        stored.thumb, stored.thumb_sha256 = b"webp", "c" * 64
+        await db.flush()
+        await rename_label(client, headers, "weld_strip", "Нікель")
+
+        response = await client.post(
+            refresh_url(battery.id), json={"base_v": stored.sha256[:16]}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        answer = response.json()["data"]
+        assert answer["changed"] is True and answer["thumb_reset"] is False
+        await db.refresh(stored)
+        assert answer["v"] == stored.sha256[:16]
+        assert stored.thumb == b"webp"
+
+        # The file the viewer and the station read: the switch, the legend's
+        # label, and the touch name of each strip part.
+        gltf = gltf_of(stored.content)
+        manifest = {entry["code"]: entry["label_uk"] for entry in gltf["extras"]["layers"]}
+        assert manifest["weld_strip"] == "Нікель"
+        names = {
+            n["extras"]["name_uk"] for n in mesh_nodes(gltf) if n["extras"]["layer"] == "weld_strip"
+        }
+        assert names == {"Нікель"}
+        # The database manifest follows the same stamp.
+        listed = {entry["code"]: entry["label_uk"] for entry in stored.layers["layers"]}
+        assert listed["weld_strip"] == "Нікель"
+        assert await journal(
+            db, f"{battery.name}: оновлено модель на столах (назви, підписи, вигляди)"
+        )
+        assert battery.id not in await lagging_ids(client, headers)
+
+    async def test_a_second_refresh_changes_nothing(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        await rename_label(client, headers, "holder", "Рамка")
+        first = await client.post(
+            refresh_url(battery.id), json={"base_v": await version_of(db, battery)}, headers=headers
+        )
+        assert first.status_code == 200, first.text
+        assert first.json()["data"]["changed"] is True
+        again = await client.post(
+            refresh_url(battery.id), json={"base_v": first.json()["data"]["v"]}, headers=headers
+        )
+        assert again.json()["data"] == {
+            "v": first.json()["data"]["v"],
+            "changed": False,
+            "thumb_reset": False,
+        }
+        assert len(await journal(db, f"{battery.name}: оновлено модель на столах")) == 1
+
+    async def test_drafts_stay_drafts(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        made = await put_rule(
+            client,
+            battery.id,
+            headers,
+            match_kind="name",
+            match_key="Difference",
+            name_uk="Пластини",
+            card_only=True,
+        )
+        assert made.status_code == 200, made.text
+        await rename_label(client, headers, "cells", "Банки")
+        response = await client.post(
+            refresh_url(battery.id), json={"base_v": await version_of(db, battery)}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+        rule = await db.get(PartRule, made.json()["data"]["id"])
+        await db.refresh(rule)
+        assert rule.state == "draft" and rule.retired_at is None
+        stored = await the_stored(db, battery)
+        await db.refresh(stored)
+        names = {n["extras"]["name_uk"] for n in mesh_nodes(gltf_of(stored.content))}
+        assert "Пластини" not in names
+        assert "Банки" in names
+        assert not await journal(db, f"{battery.name}: показано на столах")
+
+    async def test_a_changed_version_is_a_409(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        response = await client.post(
+            refresh_url(battery.id), json={"base_v": "0" * 16}, headers=auth_cookie(boss)
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"].startswith("Модель змінили, поки ви налаштовували")
+
+    async def test_a_cell_has_no_refresh(self, client, boss, auth_cookie):
+        response = await client.post(
+            refresh_url(1, kind="cell"), json={"base_v": "0" * 16}, headers=auth_cookie(boss)
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == tuning.NOT_A_BATTERY
+
+    async def test_the_refresh_is_the_cards_write_right(self, client, db, make_worker, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        worker = await make_worker("worker")
+        response = await client.post(
+            refresh_url(battery.id), json={"base_v": "0" * 16}, headers=auth_cookie(worker)
+        )
+        assert response.status_code == 403
