@@ -23,7 +23,6 @@ import { join } from 'node:path';
 
 const ROUTES = [
     ['/', 'home-mobile'],
-    ['/tablet', 'tablet-kiosk'],
     ['/foreman-confirm', 'foreman-confirm'],
     ['/read-only-shift/1', 'read-only-shift'],
     ['/foreman-dashboard', 'foreman-dashboard'],

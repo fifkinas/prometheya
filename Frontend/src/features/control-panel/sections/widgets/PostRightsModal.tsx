@@ -176,7 +176,7 @@ function PostRightsForm({
                 disabled={!editable}
                 onChange={setLongSession}
                 label="Вхід із паролем і Telegram"
-                description="Замість сканування QR на планшеті. Реєстрація на таку посаду вимагатиме телефон або пошту — інакше людина не увійде взагалі"
+                description="Замість сканування QR-коду з екрана стола. Реєстрація на таку посаду вимагатиме телефон або пошту — інакше людина не увійде взагалі"
                 className="rounded-lg border border-line px-3 py-2.5"
             />
 

@@ -1,7 +1,6 @@
 /**
  * Shared station classes (batch «З», 11.09.2026), in the manner of
- * TabletApp/screens/kioskStyles.ts: semantic tokens only, no hex outside
- * index.css.
+ * kioskStyles.ts: semantic tokens only, no hex outside index.css.
  *
  * A station is a wall PC at a work table, read at arm's length over a pack on
  * the bench and pressed with a work glove, so the sizing is the kiosk's rather
@@ -10,13 +9,10 @@
  * meant something different from every other screen's.
  */
 
-// The quantity stepper is the kiosk's, not a copy of it: the two screens are
-// pressed by the same gloves, and two definitions would drift apart the first
-// time one of them was tuned.
-export {
-    KIOSK_INPUT as QUANTITY_INPUT,
-    ROUND_BUTTON as STEPPER_BUTTON,
-} from '@/TabletApp/screens/kioskStyles';
+// The quantity stepper was the wall kiosk's and is kept in one place,
+// kioskStyles.ts, since that page was retired («СК-9b», 11.11.2026); the
+// station names it for what it does here.
+export { KIOSK_INPUT as QUANTITY_INPUT, ROUND_BUTTON as STEPPER_BUTTON } from './kioskStyles';
 
 /**
  * The page («СК-17», 29.10.2026): exactly the viewport and never more — the

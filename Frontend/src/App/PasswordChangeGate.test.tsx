@@ -107,12 +107,12 @@ describe('PasswordChangeGate', () => {
         expect(foremanApi.changePin).not.toHaveBeenCalled();
     });
 
-    it('never asks the wall tablet or a station PC anything', async () => {
+    it('never asks a station screen anything', async () => {
         vi.mocked(foremanApi.checkSession).mockResolvedValue(
             session({ must_change_password: true }),
         );
-        // Nobody stands in front of these two, so a form that waits for typing
-        // there is a stopped production line, not a security measure.
+        // Nobody stands in front of it, so a form that waits for typing there
+        // is a stopped production line, not a security measure.
         renderGate('/station');
 
         await waitFor(() => {

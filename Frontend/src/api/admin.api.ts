@@ -326,9 +326,9 @@ export const WorkerRightsSchema = z.object({
     is_external: z.boolean().optional(),
     /**
      * Whether a Telegram chat is bound («Х-4b», 09.10.2026). For a plant
-     * account with no password it decides which key opens the tablet: a bound
+     * account with no password it decides which key opens the login: a bound
      * chat opens it by itself, and without one the card offers the keeper's
-     * «Відчинити планшет на 15 хвилин». Optional: absent reads as no chat.
+     * «Відчинити вхід без пароля на 15 хвилин». Optional: absent reads as no chat.
      */
     has_telegram: z.boolean().optional(),
     /** When the hour to invent a first password runs out; null means shut. */

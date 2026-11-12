@@ -1,8 +1,9 @@
 /**
- * Kiosk viewport handling for the two fixed screens: the wall tablet
- * (`/tablet`) and the table's own monitor (`/station*`) — and only those.
+ * Kiosk viewport handling for the one fixed screen: the table's own tablet or
+ * monitor (`/station*`) — and only that. The wall tablet (`/tablet`) used it
+ * too until it was retired («СК-9b», 11.11.2026).
  *
- * These pages lock zoom, on purpose and in three layers («СК-17», the owner,
+ * The page locks zoom, on purpose and in three layers («СК-17», the owner,
  * 29.10.2026: one screen, scaled to the screen, impossible to scroll or
  * pinch). The page used to leave zoom open, citing WCAG 1.4.4; that argument
  * belongs to a page a person reads on their own device at their own distance.

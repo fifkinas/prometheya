@@ -248,7 +248,7 @@ export function Dashboard({
     const handleLogout = () =>
         void logout({
             title: 'Вийти з акаунта?',
-            message: 'Щоб зайти знову, знадобиться QR-код на планшеті.',
+            message: 'Щоб зайти знову, знадобиться QR-код з екрана стола в цеху.',
             confirmLabel: 'Вийти',
             danger: true,
         });

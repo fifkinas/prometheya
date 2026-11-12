@@ -1,38 +1,7 @@
-export type ServerMessage =
-    | { type: 'ping' }
-    | { type: 'new_qr'; session_id: string }
-    // print_token: the print grant issued by this QR scan. Without it the server
-    // refuses to print -- /ws used to accept any payroll number from anyone.
-    | {
-          type: 'auth_success';
-          worker_id: string;
-          worker_full_name: string;
-          today_prints?: Record<string, number>;
-          print_token?: string;
-          /**
-           * The sticker series this person's post suggests («Р-13»).
-           *
-           * Set, the tablet opens on the run length; null or absent, it asks
-           * «Хто ви сьогодні?» as it always did — a packer's post says nothing
-           * about a welding or a soldering label, and a guessed series is a
-           * wasted sticker. Optional so a tablet running yesterday's bundle
-           * against today's server keeps working, and the reverse.
-           */
-          print_role?: 'welder' | 'solderer' | null;
-      }
-    | { type: 'print_processing'; message: string }
-    | { type: 'print_success'; message: string }
-    | { type: 'print_error'; message: string }
-    // This device is on the factory LAN but is not one of the plant's tablets:
-    // it holds no kiosk cookie, so it gets no QR and prints nothing.
-    | { type: 'kiosk_locked' };
-
-// Application steps updated (AMOUNT_INPUT is used instead of AMOUNT_SELECT)
-export type AppStep =
-    'KIOSK_LOCKED' | 'QR_SCAN' | 'ROLE_SELECT' | 'AMOUNT_INPUT' | 'PRINTING' | 'RESULT';
-
-// Added 'assembler' ('Збірка') for full compatibility
-export type Role = 'solderer' | 'welder' | 'assembler' | null;
+// The wall kiosk's socket frames (`ServerMessage`), its step machine
+// (`AppStep`) and its sticker role (`Role`) left with `/tablet` («СК-9b»,
+// 11.11.2026). The station's socket reads its own frames in
+// `hooks/useStationLoginQr.ts` and `hooks/useStationChannel.ts`.
 
 // MODERN PATTERN: build an array of the real values (this survives into JS)
 export const TASK_TYPES = ['Паяння', 'Зварювання', 'Збірка'] as const;

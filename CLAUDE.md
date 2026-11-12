@@ -94,12 +94,12 @@ The deep rules live in `docs/`; each records defects that actually shipped. Read
 
 | Route | Device | Purpose |
 |---|---|---|
-| `/` | phone | worker login (scans the tablet's QR; a live cookie signs in automatically) |
-| `/tablet` | wall-mounted tablet | kiosk: shows QR, prints labels |
+| `/` | phone | worker login (scans the code on a table's screen; a live cookie signs in automatically) |
+| `/station/<code>` | table tablet or PC | station kiosk: scanner, the table's login code, labels |
 | `/foreman-dashboard`, `/foreman-confirm` | tablet | foreman shift entry |
 | `/director`, `/hr-dashboard`, `/warehouse` | desktop | management dashboards |
 
-- **QR pairing over WebSocket** is the central mechanism: the tablet renders a QR `session_id` from `/ws`; the phone sends it to `/api/v1/auth/check` (autologin from a live cookie) or `/api/v1/auth/login`; the backend pushes `auth_success` to whatever socket that **tablet** is on right now. Sessions live in Redis and outlive the socket. There is no `/auth/register` — a phone cannot create an account. Label printing rides the same socket (`{action:'print'}`), not HTTP. Details: `docs/auth.md`.
+- **QR pairing over WebSocket** is the central mechanism: a station screen draws its table's rotating code from `/ws` (`get_table_qr`); the phone sends it to `/api/v1/auth/check` (a live cookie signs in and takes the table) or `/api/v1/auth/login`; the backend pushes `auth_success` to whatever socket that **screen** is on right now. Codes live in Redis and outlive the socket. There is no `/auth/register` — a phone cannot create an account. Labels are printed over HTTP only. Details: `docs/auth.md`.
 - **Label printers**: three Godex printers, described by rows in `printers` (`core/printer_registry.py` holds the map that ships in the image as a floor), EZPL encoded **cp1251**. One queue in, one drain task per printer, and **no failover** — each machine carries its own roll. The two older stickers are EZPL text commands; the big labels on the third printer are drawn with Pillow and sent as a bitmap, so the browser preview is the label. Which sticker goes to which machine, and every roll size, is edited in the control panel («Принтери та формати», `MANAGE_SYSTEM`) — a roll change is not a deploy. `PRINTER_DEVICE=MOCK` (the default) emulates printing off-hardware; the real thing needs the `/dev` mount and the `device_cgroup_rules` in `docker-compose.yml` — never explicit `devices:`, and the comment there says why. Details: `docs/printing.md`.
 - **The shop floor's sound**: the 24/7 radio is **MPD on the host** (a system service with a watchdog cron), so the music survives a deploy; the ERP switches stations over the MPD protocol on 6600 and degrades to a yellow line on the «Звук» tab when the port is closed. Announcements are rows in `announcement_slots` — text plus the mp3 made from it — dispatched by an APScheduler job every minute; ElevenLabs synthesises, two-pass `ffmpeg loudnorm` makes them audible over the radio (level, not tone — an equaliser was the wrong instrument), and each PulseAudio sink-input is ducked to 10% and restored exactly. Ducking goes through PulseAudio, never MPD, so announcements are unaffected by the firewall. Details: `docs/audio-runbook.md`.
 - **Shifts**: status `draft` → `closed` → `exported`; several foremen own separate `Shift` rows per date, merged at the 17:40 export. The merge rule lives in `core/timesheet.py` and nowhere else. Details: `docs/shifts-and-exports.md`.
@@ -134,7 +134,7 @@ The "why" for each lives in the matching doc.
 22. New scheduler jobs re-raise after logging — a job that swallows its exception defeats `job_guard`.
 23. Sync-shift with empty `work_logs` means "leave the output alone", not "delete it".
 24. Keep `useDirectorData`'s 120 s refetch safety net — don't remove it, don't lower it.
-25. The tablet's QR refresh interval (`QR_REFRESH_MS`) must stay under the session TTL, or workers scan dead codes.
+25. The table code's redraw (`TABLE_QR_REFRESH_MS`, and the `refresh_ms` the server names) must stay under `TABLE_QR_TTL`, or workers scan dead codes.
 26. Tests must never reach api.telegram.org — the autouse stub guards the factory's **live** bot token; read `docs/testing.md` before touching notification code.
 27. Anything added under `Backend/` ships inside the image unless `.dockerignore` says otherwise — secrets are mounted, never baked in.
 28. People are ordered by «посада → прізвище → id» and nothing else — `compareWorkers` (frontend) / `worker_sort_key` (backend); attendance, conflicts and output may never enter a sort key, and Ukrainian names collate through `localeCompare(_, 'uk')` / `name_sort_key`, never code points. See «Порядок людей» in `docs/frontend.md`.

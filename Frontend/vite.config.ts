@@ -23,7 +23,7 @@ export default defineConfig({
             // reloads twice a few seconds after opening" the owner reported
             // (28.08.2026). The onNeedRefresh handler in main.tsx was dead
             // code in auto mode; now it is the only update path, and it still
-            // reloads unattended screens (kiosk, station) on its own.
+            // reloads unattended screens (the stations) on its own.
             //
             // «Ю-7» (23.10.2026): the app now applies a waiting build by
             // itself at the first safe moment — the tab hidden, or a minute
@@ -58,10 +58,10 @@ export default defineConfig({
                 // station code on every route (measured 11.09.2026).
                 //
                 // The instructions knowledge base («З-11») is left out the same
-                // way, and for the same reason: the wall tablet installs this
-                // precache and never opens an instruction (the shop-floor TV
-                // did too until it was retired, 11.11.2026); a station opens
-                // one from its drawer rarely and fetches the chunk then.
+                // way, and for the same reason: a station screen installs this
+                // precache and opens an instruction from its drawer rarely,
+                // fetching the chunk then (the wall tablet and the shop-floor
+                // TV, which never opened one, were retired on 11.11.2026).
                 // `MarkdownRenderer-*.js` is react-markdown + remark-gfm and
                 // their parser, the one module that imports them, loaded
                 // lazily by `InstructionBody`; `InstructionsViewer-*.js` is the
@@ -96,7 +96,7 @@ export default defineConfig({
                 navigateFallbackDenylist: [/^\/api\//, /^\/vault(?:\/|\?|$)/],
                 // NetworkOnly, and no cache name: /api used to be NetworkFirst
                 // with a 7-day cache, which kept payroll numbers and rosters
-                // readable in DevTools on the shared wall tablets long after
+                // readable in DevTools on the shared plant tablets long after
                 // logout — and served week-old answers on a flaky network.
                 // Offline the app shows its own error states; stale personnel
                 // data presented as live is worse than an honest failure.

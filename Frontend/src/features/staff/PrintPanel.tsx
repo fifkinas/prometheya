@@ -242,7 +242,7 @@ export default function PrintPanel({
                         <>
                             {canPrintForOthers ? (
                                 <p className="mb-5 text-sm text-ink-muted">
-                                    Друк за працівника — без сканування QR-коду на планшеті.
+                                    Друк за працівника: наклейки отримають його табельний номер.
                                 </p>
                             ) : (
                                 // Why nobody else is on the list, under the one

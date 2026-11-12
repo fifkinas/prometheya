@@ -27,14 +27,21 @@ build; accessibility and CLS do not.
 **`/tv` is retired** (11.11.2026, «Р-27b»: the shop-floor TV is not used, and
 the page went with its route and `ShopDashboard`). Its rows and paragraphs
 below are kept as history and marked; `scripts/audit-lighthouse.mjs` no longer
-audits it, so the next run has eight routes.
+audits it.
+
+**`/tablet` is retired** (11.11.2026, «СК-9b»: the wall kiosk had no load since
+the 09.11 deploy; the login code is on every table's screen). The route is now
+a redirect to `/`, its rows below are kept as history and marked, and
+`scripts/audit-lighthouse.mjs` no longer audits it (`tablet-kiosk` is gone from
+its list), so the next run has seven routes. No `.lighthouse/` report was ever
+committed, so there is no stored file to remove.
 
 ## Current
 
 | Route | Perf | A11y | LCP | CLS | TBT |
 |---|---|---|---|---|---|
 | `/` | 95 | **100** | 2.6 s | 0 | 30 ms |
-| `/tablet` | 95 | **100** | 2.6 s | 0 | 0 ms |
+| `/tablet` (retired 11.11.2026) | 95 | **100** | 2.6 s | 0 | 0 ms |
 | `/foreman-confirm` | 97 | **100** | 2.4 s | 0 | 20 ms |
 | `/read-only-shift/1` | 95 | **100** | 2.6 s | 0 | 0 ms |
 | `/foreman-dashboard` | 92 | **100** | 3.0 s | 0 | 90 ms |
@@ -50,7 +57,7 @@ Accessibility 100 and CLS 0 on all nine routes, no failing audits.
 | Route | Perf | A11y | CLS |
 |---|---|---|---|
 | `/` | 90 | 100 | 0 |
-| `/tablet` | 90 | **89** | 0 |
+| `/tablet` (retired 11.11.2026) | 90 | **89** | 0 |
 | `/foreman-confirm` | **0 (NO_FCP)** | — | — |
 | `/read-only-shift/1` | 90 | 100 | 0 |
 | `/foreman-dashboard` | 89 | 100 | 0 |
@@ -153,7 +160,8 @@ and a pinch there only pushed the action buttons off the glass. The lock is
 three layers — the viewport meta, `touch-action: none` on `html.kiosk`, and
 `overscroll-behavior: none` — and `kioskViewport.ts` restores `index.html`'s
 tag on leave, so `/`, `/w` and the office keep zoom. The Lighthouse number for
-`/tablet` drops back accordingly; that is the accepted cost. The best-effort
+`/tablet` dropped back accordingly; that was the accepted cost (the route is
+retired since 11.11.2026; the station keeps the lock). The best-effort
 zoom reset described above is gone with it. See `docs/stations.md` «One
 screen».
 

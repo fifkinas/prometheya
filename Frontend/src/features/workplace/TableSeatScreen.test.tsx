@@ -106,6 +106,20 @@ describe('TableSeatScreen', () => {
         expect(open).toHaveBeenCalledWith(false);
     });
 
+    it('heads a refusal with no table as a code that did not work, not as a free table', () => {
+        // «СК-44», 11.11.2026: «Стіл не зайнято» over a used code read as
+        // «the table is free».
+        renderSeat(seat({ result: 'used', detail: 'Код застарів', workplace: null }));
+
+        expect(screen.getByRole('heading', { name: 'Код не спрацював' })).toBeInTheDocument();
+        expect(screen.queryByText('Стіл не зайнято')).not.toBeInTheDocument();
+    });
+
+    it('heads a refusal that names its table with the table', () => {
+        renderSeat(seat({ result: 'refused', detail: 'Стіл вимкнено', workplace: TABLE }));
+        expect(screen.getByRole('heading', { name: 'Зварювання 3' })).toBeInTheDocument();
+    });
+
     it('names the occupant before offering to displace, and sends their id', async () => {
         vi.mocked(productionApi.bindWithCode).mockResolvedValue(seat({ binding: ME }));
         renderSeat(seat({ result: 'occupied', occupant: COLLEAGUE }));
