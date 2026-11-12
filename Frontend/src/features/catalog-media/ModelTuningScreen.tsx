@@ -487,7 +487,16 @@ function TuningView({
             : (catalogMediaUrl('battery', batteryId, 'model3d', state.live?.v ?? state.base_v) ??
               '');
 
-    const settle = async () => {
+    // After a confirm or a delete the processed job is gone: its subject is
+    // dropped from the cache, never refetched — a refetch would be a 404 and a
+    // console error. The queue read then turns the screen to the live model.
+    const settle = async (pendingGone = false) => {
+        if (pendingGone) {
+            queryClient.removeQueries({
+                queryKey: catalogKeys.tuning(batteryId, 'pending'),
+                exact: true,
+            });
+        }
         await Promise.all([
             queryClient.invalidateQueries({ queryKey: catalogKeys.tuningAll(batteryId) }),
             queryClient.invalidateQueries({ queryKey: catalogKeys.pending('battery', batteryId) }),
@@ -500,7 +509,7 @@ function TuningView({
         setActionError(null);
         try {
             await run();
-            await settle();
+            await settle(kind !== 'publish');
         } catch (failure) {
             setActionError(failureWords(failure));
             // A 409 means somebody else changed the model: read it again, the

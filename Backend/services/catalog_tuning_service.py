@@ -26,6 +26,7 @@ runs in a thread (invariant 21); every read of the rules is bounded.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,12 +43,15 @@ from core.plural import plural
 from core.timeutils import to_kyiv
 from database.models import (
     AdminActionLog,
+    BatteryConfig,
     CatalogMedia,
     CatalogStageView,
     LayerLabel,
     PartRule,
 )
 from services import catalog_media_service as media
+
+logger = logging.getLogger(__name__)
 
 # The longest name on a table (concept §4) and the longest layer label.
 NAME_MAX = 60
@@ -959,20 +963,21 @@ async def make_drafts_live(
     return len(drafts)
 
 
-async def publish(
-    db: AsyncSession, battery_id: int, *, base_v: str, actor_name: str
-) -> dict[str, Any]:
-    """Make the drafts live and rewrite the saved file once — a new version only if it changed."""
-    owner_name = await media._require_owner(db, "battery", battery_id)
-    row = await _live(db, battery_id, lock=True)
-    if (base_v or "").strip().lower() != row.sha256[:16]:
-        raise ConflictError(stale_sentence(row))
+async def _restamp_in_force(
+    db: AsyncSession, row: CatalogMedia, *, actor_name: str, published: int
+) -> tuple[media.Restamped, bool, bool]:
+    """Rewrite the confirmed file with the rules in force now — not committed.
 
-    published = await make_drafts_live(
-        db, battery_id, row.content, row.content_encoding, actor_name=actor_name
-    )
-
-    inputs = await stamp_inputs(db, "battery", battery_id)
+    The one restamp «Показувати на столах» and «Оновити» of «Назви деталей»
+    («Р-25g-d») both run, after any drafts were flipped: the live rules, the
+    plant's labels and the card's stage views, never a draft. A new version
+    only when the sha moved; the snapshot (`thumb`) is cleared only when the
+    membership of «Інше» changed, because that is the only change a snapshot
+    shows. Answers the restamp, whether it changed, whether the thumb reset.
+    """
+    if row.battery_id is None:  # a battery's row by the caller's lookup
+        raise ValidationError(NOT_A_BATTERY)
+    inputs = await stamp_inputs(db, "battery", row.battery_id)
     if inputs is None:  # unreachable for a battery; the type says it may be
         raise ValidationError(NOT_A_BATTERY)
     restamped = await media.restamp_async(row.content, inputs=inputs, encoding=row.content_encoding)
@@ -1001,6 +1006,30 @@ async def publish(
             .values(**values)
             .execution_options(synchronize_session=False)
         )
+    return restamped, changed, thumb_reset
+
+
+async def _locked_live(db: AsyncSession, battery_id: int, base_v: str) -> CatalogMedia:
+    """The confirmed row, locked — 409 with who and when if `base_v` is not its version."""
+    row = await _live(db, battery_id, lock=True)
+    if (base_v or "").strip().lower() != row.sha256[:16]:
+        raise ConflictError(stale_sentence(row))
+    return row
+
+
+async def publish(
+    db: AsyncSession, battery_id: int, *, base_v: str, actor_name: str
+) -> dict[str, Any]:
+    """Make the drafts live and rewrite the saved file once — a new version only if it changed."""
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    row = await _locked_live(db, battery_id, base_v)
+
+    published = await make_drafts_live(
+        db, battery_id, row.content, row.content_encoding, actor_name=actor_name
+    )
+    restamped, changed, thumb_reset = await _restamp_in_force(
+        db, row, actor_name=actor_name, published=published
+    )
     if changed or published:
         _journal(db, actor_name, shown_on_the_tables(owner_name, published))
     await db.commit()
@@ -1010,6 +1039,106 @@ async def publish(
         "published": published,
         "thumb_reset": thumb_reset,
     }
+
+
+# --- the models that lag behind the rules («Р-25g-d») --------------------------
+
+# How many confirmed models one read of `lagging_models` restamps at most. The
+# plant has a handful; the ceiling keeps a script that stored thousands from
+# turning one look at «Система» into minutes of CPU.
+LAGGING_EXAMINE_MAX = 200
+
+REFRESHED = "оновлено модель на столах (назви, підписи, вигляди)"
+
+
+def refreshed_line(owner_name: str) -> str:
+    """The journal line of «Оновити» from «Назви деталей»."""
+    return f"{owner_name}: {REFRESHED}"
+
+
+async def lagging_models(db: AsyncSession) -> dict[str, Any]:
+    """The confirmed battery models whose restamp with the rules in force gives other bytes.
+
+    A label renamed, a plant rule made live or withdrawn, a default stage view
+    changed in code — each leaves files on the tables that say what the rules
+    said before. This read finds them without writing: each model is restamped
+    in memory (`pack=False`, in a thread) and its digest compared with the one
+    stored. A draft never counts — it is not in force. Bounded: the oldest
+    `LAGGING_EXAMINE_MAX` models by `updated_at` (a refreshed one moves to the
+    back), `cut` when more exist. The answer carries no bytes.
+    """
+    ids = (
+        await db.execute(
+            select(CatalogMedia.id, CatalogMedia.battery_id, BatteryConfig.name)
+            .join(BatteryConfig, BatteryConfig.id == CatalogMedia.battery_id)
+            .where(CatalogMedia.kind == "model3d", CatalogMedia.battery_id.isnot(None))
+            .order_by(CatalogMedia.updated_at, CatalogMedia.id)
+            .limit(LAGGING_EXAMINE_MAX + 1)
+        )
+    ).all()
+    cut = len(ids) > LAGGING_EXAMINE_MAX
+    examined = ids[:LAGGING_EXAMINE_MAX]
+    cards: list[dict[str, Any]] = []
+    for media_id, battery_id, name in examined:
+        # Columns, never the entity: two hundred 16 MB blobs must not pile up
+        # in the session's identity map while the loop runs.
+        stored = (
+            await db.execute(
+                select(
+                    CatalogMedia.content,
+                    CatalogMedia.content_encoding,
+                    CatalogMedia.sha256,
+                    CatalogMedia.updated_at,
+                ).where(CatalogMedia.id == media_id)
+            )
+        ).one_or_none()
+        if stored is None:  # replaced or removed since the id list was read
+            continue
+        content, encoding, sha, updated_at = stored
+        inputs = await stamp_inputs(db, "battery", battery_id)
+        if inputs is None:  # unreachable for a battery
+            continue
+        try:
+            fresh = await asyncio.to_thread(
+                media.restamp, content, inputs=inputs, encoding=encoding, pack=False
+            )
+        except ValidationError:
+            # A stored file that no longer parses is not «behind the rules»;
+            # a refresh could not repair it either. Logged, never counted.
+            logger.warning("lagging: the model of battery %s does not parse", battery_id)
+            continue
+        if fresh.sha256 != sha:
+            cards.append(
+                {
+                    "battery_id": battery_id,
+                    "name": name,
+                    "v": sha[:16],
+                    "updated_at": _iso(updated_at),
+                }
+            )
+    cards.sort(key=lambda card: (str(card["name"]).casefold(), card["battery_id"]))
+    return {"count": len(cards), "examined": len(examined), "cut": cut, "cards": cards}
+
+
+async def refresh(
+    db: AsyncSession, battery_id: int, *, base_v: str, actor_name: str
+) -> dict[str, Any]:
+    """«Оновити» from «Назви деталей»: restamp the confirmed file with the rules in force.
+
+    Never makes a draft live — that stays the tuning screen's
+    «Показувати на столах». The 409 of a publish over a changed version, the
+    snapshot rule of a publish, the publish's own restamp (`_restamp_in_force`).
+    A second call with nothing to change writes nothing and journals nothing.
+    """
+    owner_name = await media._require_owner(db, "battery", battery_id)
+    row = await _locked_live(db, battery_id, base_v)
+    restamped, changed, thumb_reset = await _restamp_in_force(
+        db, row, actor_name=actor_name, published=0
+    )
+    if changed:
+        _journal(db, actor_name, refreshed_line(owner_name))
+    await db.commit()
+    return {"v": restamped.sha256[:16], "changed": changed, "thumb_reset": thumb_reset}
 
 
 # --- the plant's dictionary and the labels ------------------------------------
@@ -1066,9 +1195,13 @@ async def set_layer_label(
 ) -> dict[str, Any]:
     if code not in LAYER_CODES:
         raise NotFoundError("Такого шару немає — підписують лише дев'ять шарів")
-    label = clean_label(label_uk)
+    # «Повернути типову назву» («Р-25g-d») sends null: the label `LAYERS` carries.
+    label = media.label_of(code, {}) if label_uk is None else clean_label(label_uk)
     labels = await load_labels(db)
     before = media.label_of(code, labels)
+    if label == before:
+        # Nothing to rename: no row touched, no journal line, no model lags.
+        return {"code": code, "label_uk": label}
     await db.execute(
         pg_insert(LayerLabel)
         .values(code=code, label_uk=label, updated_by_name=actor_name)
@@ -1077,6 +1210,7 @@ async def set_layer_label(
             set_={"label_uk": label, "updated_by_name": actor_name, "updated_at": func.now()},
         )
     )
-    _journal(db, actor_name, f"Підпис шару «{before}» → «{label}»")
+    back = " (типова назва)" if label_uk is None else ""
+    _journal(db, actor_name, f"Підпис шару «{before}» → «{label}»{back}")
     await db.commit()
     return {"code": code, "label_uk": label}

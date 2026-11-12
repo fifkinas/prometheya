@@ -762,6 +762,14 @@ export const catalogKeys = {
      */
     tuningAll: (ownerId: number) => ['catalog', 'tuning', ownerId] as const,
     tuning: (ownerId: number, subject: string) => ['catalog', 'tuning', ownerId, subject] as const,
+    /** «Назви деталей» on «Система» («Р-25g-d»): the nine layer labels. */
+    layerLabels: () => ['catalog', 'layer-labels'] as const,
+    /** The plant's rules, live and withdrawn. */
+    plantRules: () => ['catalog', 'part-rules'] as const,
+    /** The confirmed models behind the rules — asked again after every write in the section. */
+    lagging: () => ['catalog', 'lagging'] as const,
+    /** Every tuning screen at once: a label or a plant rule changes what each of them shows. */
+    tuningEvery: () => ['catalog', 'tuning'] as const,
 };
 
 /**

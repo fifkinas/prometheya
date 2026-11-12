@@ -22,7 +22,7 @@ Custom Properties matters more than it looks: it is what carries `extras` throug
 
 Do not explode the assembly, do not flatten the hierarchy, and do not let the exporter merge parts into one mesh to save a draw call.
 
-The seven checkboxes in the panel are not built by guessing at geometry. `core/battery_layers.py` walks up from each mesh to the first ancestor whose name is not the exporter's own `Geom3D` wrapper, and looks that name up in a table of the CAD's part names. On the owner's export that resolved 286 of 286 mesh nodes on the source and all 245 on the optimised pack, and nothing else was needed. A flattened export has no such ancestor; since «Ж-2c» it is accepted, its bodies placed by material where the material names one and the rest shown in «Інше».
+The layer switches in the panel are not built by guessing at geometry. `core/battery_layers.py` walks up from each mesh to the first ancestor whose name is not the exporter's own `Geom3D` wrapper, and looks that name up in a table of the CAD's part names. On the owner's export that resolved 286 of 286 mesh nodes on the source and all 245 on the optimised pack, and nothing else was needed. A flattened export has no such ancestor; since «Ж-2c» it is accepted, its bodies placed by material where the material names one and the rest shown in «Інше».
 
 A name that is not in `PART_LAYERS` and does not start with `Kvadrat_` is no longer a refused upload («Ж-2c», 28.10.2026): it is placed by a family word in it (`Cell`, `Strip`, `tape`, `Shell`, …) or, failing that, shown in the layer «Інше» and listed in the upload warning. Naming the part well in CAD is still the repair — it moves the part out of «Інше» onto its real checkbox. See «Ж-2c» under «The layers».
 
@@ -93,7 +93,7 @@ The sentence in the first column is what the director reads, word for word. `…
 | «У файлі немає жодної деталі з геометрією — експортуйте модель із CAD ще раз» | Mesh nodes, at the door and on every model («Ж-2c»): a .glb with none loads and draws an empty box. | Re-export; the CAD exported the tree without its bodies. |
 | «Забагато деталей: … вузлів, дозволено 1 500» | The mesh node count. 1 500 is six times the 245 the reference pack carries; past that the file is not a battery, it is a scene. | Export the pack alone. Nothing in the pipeline reduces node count, and nothing should. |
 | «Сцена в … разів ширша за блок комірок — поруч експортовано розкладку. Експортуйте лише зібраний пакет» | The scene's longest edge over the cell block's, against 4. The owner's first export measured 13; a legitimate pack whose power leads run off to one side is about 2. | Delete the flat preparation layout and export the pack alone — the Blender path at the top of this document. |
-| Not a refusal — the upload answer's `warning`: «Модель прийнято; N деталей без групи показано в шарі «Інше»: a, b, c…» | Parts of a battery that neither the exact table, nor a family word, nor (for a nameless body) a material placed. N is the number of distinct names listed; a nameless body is listed as «без назви (its materials)». Up to eight are printed and the rest counted, as the old refusal did. The same sentence is on a ready job in the queue, before «Підтвердити». | Nothing is required — the model is on the card. To sort the parts, name them in CAD (or, later, rename them in the viewer, P-1). |
+| Not a refusal — the upload answer's `warning`: «Модель прийнято; N деталей без групи показано в шарі «Інше»: a, b, c…» | Parts of a battery that neither the exact table, nor a family word, nor (for a nameless body) a material placed. N is the number of distinct names listed; a nameless body is listed as «без назви (its materials)». Up to eight are printed and the rest counted, as the old refusal did. The same sentence is on a ready job in the queue, before «Підтвердити». | Nothing is required — the model is on the card. To sort the parts, name them in CAD or on the tuning screen («Names, layers and views as data» below). |
 
 `python scripts/check_model.py` prints exactly these sentences, and the warning under the accepted report, so a file can be argued with before a director ever sees it.
 
@@ -149,7 +149,7 @@ If a model is blank, check in this order:
 1. **Which host is it blank on?** Working on the tablet and blank on `svarog.net.ua` is the CSP split above and nothing else. Re-run the pipeline; the file is carrying a decoder.
 2. **Does `python scripts/check_model.py` accept the file that is actually stored?** Not the file on the engineer's disk — download it from the card and run the check on that. A replaced model is a new URL, so a stale one being served is visible as a digest that does not match.
 3. **Is the camera outside the model?** A model whose `frame_box` covers the whole scene rather than the pack draws the battery small, not blank, but a strongly asymmetric export can put it off screen. Re-export the pack alone.
-4. **Is every layer unticked?** Seven checkboxes off is an empty canvas and it looks exactly like a broken viewer.
+4. **Is every layer unticked?** Every switch off is an empty canvas and it looks exactly like a broken viewer.
 5. **Does the browser support WebGL2 at all?** An old Android on the floor is the remaining case, and it is the one this document cannot fix by re-exporting.
 
 ## When the model renders white
@@ -207,7 +207,7 @@ not.
 
 ## The layers
 
-| Code | Ukrainian label | Reference node count |
+| Code | Default label (`LAYERS`) | Reference node count |
 |---|---|---|
 | `cells` | Комірки 21700 | 162 |
 | `weld_strip` | Нікелева стрічка | 14 |
@@ -219,11 +219,11 @@ not.
 | `shell` | Корпус | — («Ж-2c»; neither reference pack has a case) |
 | `other` | Інше | — («Ж-2c»; the remainder, drawn muted in the viewer) |
 
-The counts are what the reference pack produced and what the test suite asserts. They are not a rule about other batteries: a layer no part of a given model has is dropped from the manifest rather than shown as a disabled checkbox, because a battery without a balancer is a real product and not a fault.
+The label column is the default only: since «Р-25g-a» the label on every screen and table is a row of `layer_labels`, renamed for the whole plant on «Система» («Назви деталей», below). The counts are what the reference pack produced and what the test suite asserts. They are not a rule about other batteries: a layer no part of a given model has is dropped from the manifest rather than shown as a disabled checkbox, because a battery without a balancer is a real product and not a fault.
 
 **The layer code is written into the file at upload and read back in the browser from `object.userData`. It is never matched by CAD name in the browser.** `GLTFLoader` sanitises every node name it loads — `JST XH2.54 7P` arrives as `JST_XH254_7P` — so a viewer matching on the CAD name would not throw, would not log, and would tick a checkbox and hide nothing. The classification happens once, on the server, in `core/battery_layers.py`, and the result goes into the glTF `extras` of each mesh node and into `catalog_media.layers` for the checkbox list.
 
-The corollary for whoever changes the CAD: the layer is decided by the ancestor's name — by the table, else by a family word in it, else «Інше» — and grouping by material instead is not an option — the material named `Nickel` spans eleven distinct parts, and the holder is painted with a material called `Connector cover1`.
+The corollary for whoever changes the CAD: after any rule a director made (below), the layer is decided by the ancestor's name — by the table, else by a family word in it, else «Інше» — and grouping by material instead is not an option — the material named `Nickel` spans eleven distinct parts, and the holder is painted with a material called `Connector cover1`.
 
 **«Р-25e» — the second CAD tree, the root assembly, nameless bodies.** The owner's second export, `3S4P_EVE50PL.glb` (24.10.2026, 604 mesh nodes), was refused over ten names. Four things changed, and nothing else:
 
@@ -256,7 +256,9 @@ The classifier is linear in what the file contains, because the file is whoever 
 
 A layer no part has is still dropped from the manifest, «Інше» included. The two reference exports classify exactly as before — `by_family` is 0 on both, and every count in the table above is unchanged; the report now carries `layers_resolved_by_family` and `layers_other` beside `layers_resolved_by_material`. On the owner's ten names: the two cells → `cells`, `Duct tape_2x9` → `insulation`, `OuterShell` → `shell`, the four strips → `weld_strip`, and the two the refusal did not print land in «Інше» unless a family word names them.
 
-## Names and layers as data (Р-25g-a)
+## Names, layers and views as data (Р-25g)
+
+Four rows, built 07.11–12.11.2026, in this order: «Р-25g-a» made a part's group and name rows and the publish one restamp; «Р-25g-b» built the tuning screen and let it tune a processed model before «Підтвердити»; «Р-25g-c» gave each station its own view of the model; «Р-25g-d» gave the plant-wide half — the layer labels and the plant's rules — a screen on «Система», and made the models that lag behind them visible and refreshable.
 
 Since 07.11.2026 a part's group and its Ukrainian name are rows, not code. Two CAD exports in seven weeks each needed a code change and a deploy to leave «Інше»; now a director names the part on the card and publishes, and the file on the tables is rewritten once. The routes are in `api/routers/catalog_tuning.py`, the logic in `services/catalog_tuning_service.py`, the classifier and the rule types in `core/battery_layers.py`, the stamp and the restamp in `services/catalog_media_service.py`.
 
@@ -282,7 +284,7 @@ A rule carries a layer, a name, or both; a rule with only a name names the part 
 
 **Every path that stores a model stamps with the rules live at that moment**: the direct upload (≤ 6 MB), the worker's result, and «Підтвердити», which restamps the ready job, so a rule added while the job waited is on the card.
 
-**The plant's dictionary** — `GET /api/v1/catalog/part-rules` and `POST /part-rules/{id}/retire`, `GET /layer-labels` and `PUT /layer-labels/{code}` (a label of 1–40 characters) — is MANAGE_SYSTEM. A station reads none of these routes; it gets the names inside the file at the next `?v=`.
+**The plant's dictionary** — `GET /api/v1/catalog/part-rules` and `POST /part-rules/{id}/retire`, `GET /layer-labels` and `PUT /layer-labels/{code}` (a label of 1–40 characters, or `null` for the default) — is MANAGE_SYSTEM, and since «Р-25g-d» it has a screen: «Назви деталей» below. A station reads none of these routes; it gets the names inside the file at the next `?v=`.
 
 ### Tuning a processed model before the confirm (Р-25g-b)
 
@@ -295,6 +297,225 @@ On 11.11.2026 the plant had no confirmed model and one processed model (`6S3P_EV
 **The confirm with drafts.** `POST …/model3d/pending/confirm` takes an optional body `{with_drafts, base_v}`; no body is the old press (the answer gains `published: 0`). `base_v` other than the job's `v` is 409 «Обробили іншу модель, поки ви налаштовували — оновіть сторінку. Ваші чернетки збережено», the job and the drafts untouched. `with_drafts: true` on a battery makes the card's relevant drafts live — `catalog_tuning_service.make_drafts_live`, the one flip `publish` also calls: the card's own drafts and the plant's whose part this file has, the live rule of the same identity retired — in the same transaction as the job's delete and the store; the result is stamped with the rules live after it, so one press is one version. The journal gets «Підтверджено 3D-модель …» and, when N > 0, «<виріб>: показано на столах: N змін»; the answer is `stored_view` plus `published`. A cell or a material ignores `with_drafts`.
 
 **The word to the uploader.** For a battery card the `model_processed` message now ends «Назвіть деталі й підтвердьте: Панель › Виробництво › Батареї → картка виробу → «Налаштувати модель»», with a button «Налаштувати модель» to `/panel/production/batteries?model=<id>` on `FRONTEND_URL` when `telegram_service.public_button_url` accepts the address (a LAN address in a button makes Telegram refuse the whole message, so then the words stand alone). A cell and a material keep «Перегляньте й підтвердьте: …».
+
+### The tuning screen (Р-25g-b)
+
+«Налаштування моделі» is one battery's model as a tree of parts beside the
+scene, where a director names a part in place, moves it to another layer and
+sends the result to the tables. Built 11.11.2026 against the routes above.
+
+**Where it lives.** Inside the panel, at
+`/panel/production/batteries?model=<battery_id>`: `ModelsPanel` reads the
+parameter and draws `ModelTuningScreen` (its own lazy chunk) in place of the
+list; `BatteriesTab` forces «Моделі» while the parameter is there. The card's
+editor state stays underneath, so «Назад до картки» and the browser's Back land
+on the same card; a cold load (a reload, the Telegram link) gets «Назад до
+картки» as «remove the parameter and open that card». An unknown id says
+«Виріб не знайдено» with a way back. The screen opens by itself after a battery
+model is accepted (≤ 6 MB: on the tables at once, edits are drafts; bigger: the
+processing state, which becomes the tuning state when the 5-second queue poll
+sees `ready`), and from «Налаштувати модель» beside «Переглянути в 3D». For a
+battery the queue block's ready job no longer previews and confirms in the card:
+it says «Модель оброблено. Перевірте деталі й підтвердьте на екрані
+налаштування» and opens the screen. Cells and materials are unchanged.
+
+**The card's unsaved fields are never dropped («b2-fix-1»).** «Which card is
+open» stays underneath, but `BatteryCardModal` unmounts while the screen is up
+and reseeds its fields from the row on the way back. So while the form holds
+anything the server has not taken (`draftChanged` in `cardDraft.ts`, or a
+changed bill of material), both «Налаштувати модель» and «Відкрити
+налаштування моделі» are disabled with «Спершу збережіть зміни картки —
+інакше вони загубляться» beside them, and the automatic opening after an
+upload does not happen — the model still lands, the button waits.
+
+**Which model it tunes** is read from the card's queue state by
+`screenStateOf` (`tuningLogic.ts`), never chosen by the person: a queued or
+compressing job → the processing state; a `ready` job → subject `pending`
+(«Ще не на столах»; «Підтвердити — показувати на столах» sends
+`{with_drafts: true, base_v}`); a failed job → its refusal, then «Налаштувати
+модель, що на столах» if there is one; no job → subject `live` («На столах:
+версія від DD.MM · чернетка: N змін», one button «Показувати на столах: N змін»,
+or «Оновити модель на столах» for a stale file with no drafts); neither → «У
+цього виробу ще немає 3D-моделі». A 409 on either button is shown as the
+server's sentence and the state is read again — the drafts are on the server.
+A confirm, or a publish answering `thumb_reset`, makes the next first render of
+the live model take the card picture through the old `PUT …/model3d/thumb`.
+
+**The scene's part states.** `partStates.ts` turns the screen's React state
+into one state per part: `hidden` (its layer switched off, or its own eye),
+`ghost` (another group is selected), `shown`. `useModelScene` paints them on
+demand — the ghost and the accent are cached clones per source material, so a
+material that meshes share is never mutated, and the originals are restored
+from scratch on each paint. A selected group glows in `--color-accent`; a ghost
+part cannot be picked. The drafted layers reach the scene too
+(`setLayerOverrides`), so a part moved out of «Інше» wears its own materials
+before anything is published.
+
+**The pid** joins a part of the scene to a row of the server's tree. It is the
+glTF node index: the stamp `extras.pid` when the file carries it, else the
+loader's own record (`parser.associations`, `partIdOf` in `layerToggles.ts`) —
+the plant's only model has no stamps, and the two agree on a GLB built in
+`layerToggles.test.ts`. A rule on one opened part is `match_kind: "node"` with
+`media_sha` = the tree's `geometry_sha`, and the editor says it must be given
+again after a new upload.
+
+**What is not saved.** The eyes, the selection, the open layers and groups, the
+search and the filter are React state and go with the page. Only the editor
+(one `PUT …/tuning/rules` per save, the text kept and the refusal under the
+field when the server says no), «Скасувати чернетку» and the two header buttons
+write. The browser holds no rule logic: it paints `groups` as the server sent
+them, the tree «as it will be» once the drafts are live.
+
+### Stage views (Р-25g-c)
+
+Each station kind sees a battery's model its own way: each of the nine layers
+is `shown`, a `ghost` (25 % opacity, no depth write, never answers a touch) or
+`hidden`. Built 11.11.2026.
+
+**The defaults live in code** — `Backend/core/stage_views.py`, pure data, one
+view per station kind, every view naming all nine layers:
+
+| Stage | Shown | Ghost | Hidden |
+|---|---|---|---|
+| Збірка (`assembly`) | cells, holder, insulation | shell, other | weld_strip, balancer, power, solder |
+| Зварювання (`welding`) | weld_strip, cells | holder, insulation, shell, other | balancer, power, solder |
+| Паяння (`soldering`) | solder, balancer, power, weld_strip | cells, holder, shell, other | insulation |
+| ВТК (`testing`) | all nine | — | — |
+
+The order of a view's keys is part of the data: the station's legend lists the
+shown layers in it, so «Паяння» reads «Точки пайки · Балансир · Силовий провід
+· Нікелева стрічка» — what the stage works on first. The stage names come from
+`TaskType` and `core.defects.QC_STAGE`, not from a second dictionary.
+
+**A card's overrides are sparse.** `catalog_stage_views` holds one row per
+(battery, stage) with only the layers that differ from the default; a view put
+back to the default stores `{}`. No migration: the table came with
+«Р-25g-a». `PUT /api/v1/catalog/battery/{id}/model3d/stage-views/{stage}`
+(the card's write right and the tuning writes' rate limit) takes all nine
+layers — an unknown or missing layer, an unknown state or an unknown stage is a
+422 with a Ukrainian sentence naming it — compares the effective view before
+and after, and writes nothing and no journal line when nothing changed. One
+journal line per save names only the layers that moved: «<виріб>: вигляд
+«Паяння»: Комірки 21700 фоном → показано; Ізоляційні кільця сховано → фоном».
+
+**Saved is not published.** Every stamp of a battery (the upload, the worker,
+«Підтвердити», «Показувати на столах», «Оновити модель на столах») writes the
+effective views of all four stages into the root `extras.stage_views`, beside
+`layers` and `frame_box`; a cell or a material carries none, and a restamp
+with the same views gives the same bytes and sha. The tuning state answers
+`stage_views` — the stages with their labels, the states, the defaults, the
+saved differences, the effective views and `on_file` (what the file being
+tuned carries, `null` for a file stamped before the views). A saved view
+makes `stale` true until the next publish.
+
+**On the tuning screen** a row above the scene reads «Вигляд: Увесь виріб |
+Збірка | Зварювання | Паяння», with «Показати лише точки пайки» beside it.
+Choosing a stage applies its effective view through `resolvePartStates` (the
+layer's state becomes each part's `own` state; a part's own eye still hides
+it), the layer rows carry a three-way control «Показано · Фоном · Сховано»
+instead of the eye, the counts read «Показано N · фоном N · сховано N»,
+«Зберегти як вигляд «Паяння» для цього виробу» is enabled when the edited view
+differs from the effective one, and «Повернути типовий вигляд» when the card
+has differences saved. «Показати лише точки пайки» is the solder shown and
+everything else a ghost — a look, never saved. ВТК is not offered. The
+header's truth line names a view that waits («… · вигляд «Паяння» ще не на
+столах»), and «Показувати на столах» is enabled for it.
+
+**At the station** `BatteryPreview` hands the table's stage
+(`view.effective_kind ?? view.workplace.station_kind`, the phone's
+`workplace.station_kind`) to `ModelViewer`, which reads `stage_views` off the
+file at load. With a view the model opens in it, the line under the model
+names the shown layers of this model («Вигляд «Зварювання»: Нікелева стрічка ·
+Комірки 21700») and one button toggles «Увесь виріб» ↔ «Вигляд зварювання»
+(«Вигляд збірки», «Вигляд пайки»). A touch on a shown part names it for 6 s
+(`aria-live="polite"`): the file's `extras.name_uk` and the layer's label, or
+the label alone when the stamp gave the part its layer's label as its name. A
+file without views, the stage `testing` or a viewer without a stage (the
+panel) draws the whole product with no legend and asks for no picks — exactly
+the picture before. The 12-second turn and its stop on the first touch are
+unchanged.
+
+### «Назви деталей» on «Система» and the models that lag (Р-25g-d)
+
+A name given to a CAD-named part is a rule for the whole plant, and a layer's
+label is the plant's: the same switch must not be called two things on two
+tables. Until 12.11.2026 both could be read and changed only through the API,
+and a change left confirmed models whose saved file still said the old words,
+with nobody told — the director renamed a layer and the tables kept the old
+word. Built 12.11.2026.
+
+**Where.** «Панель» › «Система» › «Назви деталей»
+(`Frontend/src/features/control-panel/sections/system/PartNamesCard.tsx`),
+`manage_system` like the section, in its own `CardBoundary`, after «Перерви
+на заводі». Three blocks, the lagging line first because it is the one that
+asks for an action.
+
+**«Підписи шарів».** Nine rows in the viewer's order: the label in force, the
+layer's own default when it differs («типова: Холдер»), who changed it and
+when. «Перейменувати» opens the field in place: Enter saves, Esc cancels and
+does nothing else (the event stops there); the server's refusal — «Підпис
+порожній…», a Russian letter, past 40 characters — stands under the field
+and the field keeps what was typed. «Повернути типову назву» sends
+`label_uk: null`: the server stores the `LAYERS` label as the row, with who
+and when, and journals «Підпис шару «Рамка» → «Холдер» (типова назва)». The
+body's `label_uk` is required, so an empty body is a 422 and never a silent
+return to the default. A label equal to the one in force writes nothing and
+journals nothing.
+
+**«Правила заводу».** `GET /catalog/part-rules?limit=200`. The rules not
+retired come first — the CAD name (the normalised key), the name on the
+tables, the layer, who, when; a plant draft not yet published is in that list
+marked «чернетка, ще не на столах» — each with «Зняти правило», which asks
+nothing: the rule can be made again, and the row moving into «Зняті правила»
+(folded, with who and when) is the durable change on screen. No rules at all:
+«Правил заводу ще немає. Вони з'являються, коли на екрані «Налаштування
+моделі» дають назву деталі, яка має ім'я з CAD.» A full answer of 200 says
+«Показано останні 200».
+
+**The lagging rule.** A label renamed, a plant rule made live or withdrawn, a
+default of a stage view changed in `core/stage_views.py` — each leaves
+confirmed models whose saved file differs from what the rules now give,
+because no file is rewritten until somebody restamps it. `GET
+/api/v1/catalog/models/lagging` (`manage_system`) answers `{count, examined,
+cut, cards: [{battery_id, name, v, updated_at}]}`: the confirmed battery
+models whose restamp with the rules IN FORCE (never a draft — a model with
+only a draft does not lag) would give other bytes. Each model is restamped in
+memory (`restamp(…, pack=False)`, one `asyncio.to_thread` each, the content
+read as columns so the blobs never pile up in the session) and its digest
+compared with the stored `sha256`. Bounded: at most `LAGGING_EXAMINE_MAX`
+(200) models per call, the oldest `updated_at` first — a refreshed model
+moves to the back — and `cut` says more exist. A stored file that no longer
+parses is logged and not counted: a refresh could not repair it either. No
+bytes are ever in the answer.
+
+**The refresh.** `POST /api/v1/catalog/battery/{id}/model3d/refresh {base_v}`
+— the card's write right and the tuning writes' rate limit, a 422 for a cell
+or a material. It restamps the confirmed file with the rules in force through
+`_restamp_in_force`, the one helper `publish` also runs — no second copy — and
+never makes a draft live (that stays the tuning screen's «Показувати на
+столах»). `base_v` other than the version on the tables is the publish's 409
+«Модель змінили, поки ви налаштовували (…). Оновіть сторінку — ваші
+чернетки збережено». The snapshot rule is the publish's: `thumb` is cleared
+only when the membership of «Інше» moved, so a renamed label keeps it. A new
+version only when the sha moved; then one «Каталог» line «<виріб>: оновлено
+модель на столах (назви, підписи, вигляди)». The answer is `{v, changed,
+thumb_reset}`; a second call is `changed: false` with no line.
+
+**On screen.** Something lags: «N моделей показують на столах старі назви,
+підписи або вигляди» with «Оновити всі». The browser refreshes card by card,
+says «Оновлено k із N», and names each card that refused with the server's
+sentence («PRO-…»: …); then the count is asked again. Nothing lags: the line
+is absent. After a rename or a withdrawal in this section the count is asked
+again, and every open tuning screen re-reads its state (`catalogKeys.lagging`,
+`catalogKeys.tuningEvery`).
+
+**What the viewer reads.** One source of labels: the stamp writes the
+manifest into the file's root `extras.layers` and into `catalog_media.layers`
+in the same pass, and each node's `extras.name_uk`. The card viewer's
+switches (`buildLayerModel`) and the station's legend (`shownLabels` over the
+same groups) read the file, so a renamed label reaches both with the refresh
+and the station's next `?v=` — `TestTheRefresh` pins the bytes and the row,
+`layerToggles.test.ts` the switch and the legend.
 
 ## What the metals look like, and how the viewer is lit
 
@@ -455,144 +676,6 @@ Verified in Chromium against the stored 6S3P on 08.09.2026: 245 of 245 parts in
 seven groups with the reference counts, `URL.createObjectURL` called zero times
 during a full load with textures, a 12,616-byte WebP snapshot, one switch hiding
 its six holder parts and «Сховати всі» reaching 0 із 245, and no console error.
-
-## The tuning screen (Р-25g-b)
-
-«Налаштування моделі» is one battery's model as a tree of parts beside the
-scene, where a director names a part in place, moves it to another layer and
-sends the result to the tables. Built 11.11.2026 against the routes of
-«Names and layers as data» above.
-
-**Where it lives.** Inside the panel, at
-`/panel/production/batteries?model=<battery_id>`: `ModelsPanel` reads the
-parameter and draws `ModelTuningScreen` (its own lazy chunk) in place of the
-list; `BatteriesTab` forces «Моделі» while the parameter is there. The card's
-editor state stays underneath, so «Назад до картки» and the browser's Back land
-on the same card; a cold load (a reload, the Telegram link) gets «Назад до
-картки» as «remove the parameter and open that card». An unknown id says
-«Виріб не знайдено» with a way back. The screen opens by itself after a battery
-model is accepted (≤ 6 MB: on the tables at once, edits are drafts; bigger: the
-processing state, which becomes the tuning state when the 5-second queue poll
-sees `ready`), and from «Налаштувати модель» beside «Переглянути в 3D». For a
-battery the queue block's ready job no longer previews and confirms in the card:
-it says «Модель оброблено. Перевірте деталі й підтвердьте на екрані
-налаштування» and opens the screen. Cells and materials are unchanged.
-
-**The card's unsaved fields are never dropped («b2-fix-1»).** «Which card is
-open» stays underneath, but `BatteryCardModal` unmounts while the screen is up
-and reseeds its fields from the row on the way back. So while the form holds
-anything the server has not taken (`draftChanged` in `cardDraft.ts`, or a
-changed bill of material), both «Налаштувати модель» and «Відкрити
-налаштування моделі» are disabled with «Спершу збережіть зміни картки —
-інакше вони загубляться» beside them, and the automatic opening after an
-upload does not happen — the model still lands, the button waits.
-
-**Which model it tunes** is read from the card's queue state by
-`screenStateOf` (`tuningLogic.ts`), never chosen by the person: a queued or
-compressing job → the processing state; a `ready` job → subject `pending`
-(«Ще не на столах»; «Підтвердити — показувати на столах» sends
-`{with_drafts: true, base_v}`); a failed job → its refusal, then «Налаштувати
-модель, що на столах» if there is one; no job → subject `live` («На столах:
-версія від DD.MM · чернетка: N змін», one button «Показувати на столах: N змін»,
-or «Оновити модель на столах» for a stale file with no drafts); neither → «У
-цього виробу ще немає 3D-моделі». A 409 on either button is shown as the
-server's sentence and the state is read again — the drafts are on the server.
-A confirm, or a publish answering `thumb_reset`, makes the next first render of
-the live model take the card picture through the old `PUT …/model3d/thumb`.
-
-**The scene's part states.** `partStates.ts` turns the screen's React state
-into one state per part: `hidden` (its layer switched off, or its own eye),
-`ghost` (another group is selected), `shown`. `useModelScene` paints them on
-demand — the ghost and the accent are cached clones per source material, so a
-material that meshes share is never mutated, and the originals are restored
-from scratch on each paint. A selected group glows in `--color-accent`; a ghost
-part cannot be picked. The drafted layers reach the scene too
-(`setLayerOverrides`), so a part moved out of «Інше» wears its own materials
-before anything is published.
-
-**The pid** joins a part of the scene to a row of the server's tree. It is the
-glTF node index: the stamp `extras.pid` when the file carries it, else the
-loader's own record (`parser.associations`, `partIdOf` in `layerToggles.ts`) —
-the plant's only model has no stamps, and the two agree on a GLB built in
-`layerToggles.test.ts`. A rule on one opened part is `match_kind: "node"` with
-`media_sha` = the tree's `geometry_sha`, and the editor says it must be given
-again after a new upload.
-
-**What is not saved.** The eyes, the selection, the open layers and groups, the
-search and the filter are React state and go with the page. Only the editor
-(one `PUT …/tuning/rules` per save, the text kept and the refusal under the
-field when the server says no), «Скасувати чернетку» and the two header buttons
-write. The browser holds no rule logic: it paints `groups` as the server sent
-them, the tree «as it will be» once the drafts are live.
-
-## Stage views (Р-25g-c)
-
-Each station kind sees a battery's model its own way: each of the nine layers
-is `shown`, a `ghost` (25 % opacity, no depth write, never answers a touch) or
-`hidden`. Built 11.11.2026.
-
-**The defaults live in code** — `Backend/core/stage_views.py`, pure data, one
-view per station kind, every view naming all nine layers:
-
-| Stage | Shown | Ghost | Hidden |
-|---|---|---|---|
-| Збірка (`assembly`) | cells, holder, insulation | shell, other | weld_strip, balancer, power, solder |
-| Зварювання (`welding`) | weld_strip, cells | holder, insulation, shell, other | balancer, power, solder |
-| Паяння (`soldering`) | solder, balancer, power, weld_strip | cells, holder, shell, other | insulation |
-| ВТК (`testing`) | all nine | — | — |
-
-The order of a view's keys is part of the data: the station's legend lists the
-shown layers in it, so «Паяння» reads «Точки пайки · Балансир · Силовий провід
-· Нікелева стрічка» — what the stage works on first. The stage names come from
-`TaskType` and `core.defects.QC_STAGE`, not from a second dictionary.
-
-**A card's overrides are sparse.** `catalog_stage_views` holds one row per
-(battery, stage) with only the layers that differ from the default; a view put
-back to the default stores `{}`. No migration: the table came with
-«Р-25g-a». `PUT /api/v1/catalog/battery/{id}/model3d/stage-views/{stage}`
-(the card's write right and the tuning writes' rate limit) takes all nine
-layers — an unknown or missing layer, an unknown state or an unknown stage is a
-422 with a Ukrainian sentence naming it — compares the effective view before
-and after, and writes nothing and no journal line when nothing changed. One
-journal line per save names only the layers that moved: «<виріб>: вигляд
-«Паяння»: Комірки 21700 фоном → показано; Ізоляційні кільця сховано → фоном».
-
-**Saved is not published.** Every stamp of a battery (the upload, the worker,
-«Підтвердити», «Показувати на столах», «Оновити модель на столах») writes the
-effective views of all four stages into the root `extras.stage_views`, beside
-`layers` and `frame_box`; a cell or a material carries none, and a restamp
-with the same views gives the same bytes and sha. The tuning state answers
-`stage_views` — the stages with their labels, the states, the defaults, the
-saved differences, the effective views and `on_file` (what the file being
-tuned carries, `null` for a file stamped before the views). A saved view
-makes `stale` true until the next publish.
-
-**On the tuning screen** a row above the scene reads «Вигляд: Увесь виріб |
-Збірка | Зварювання | Паяння», with «Показати лише точки пайки» beside it.
-Choosing a stage applies its effective view through `resolvePartStates` (the
-layer's state becomes each part's `own` state; a part's own eye still hides
-it), the layer rows carry a three-way control «Показано · Фоном · Сховано»
-instead of the eye, the counts read «Показано N · фоном N · сховано N»,
-«Зберегти як вигляд «Паяння» для цього виробу» is enabled when the edited view
-differs from the effective one, and «Повернути типовий вигляд» when the card
-has differences saved. «Показати лише точки пайки» is the solder shown and
-everything else a ghost — a look, never saved. ВТК is not offered. The
-header's truth line names a view that waits («… · вигляд «Паяння» ще не на
-столах»), and «Показувати на столах» is enabled for it.
-
-**At the station** `BatteryPreview` hands the table's stage
-(`view.effective_kind ?? view.workplace.station_kind`, the phone's
-`workplace.station_kind`) to `ModelViewer`, which reads `stage_views` off the
-file at load. With a view the model opens in it, the line under the model
-names the shown layers of this model («Вигляд «Зварювання»: Нікелева стрічка ·
-Комірки 21700») and one button toggles «Увесь виріб» ↔ «Вигляд зварювання»
-(«Вигляд збірки», «Вигляд пайки»). A touch on a shown part names it for 6 s
-(`aria-live="polite"`): the file's `extras.name_uk` and the layer's label, or
-the label alone when the stamp gave the part its layer's label as its name. A
-file without views, the stage `testing` or a viewer without a stage (the
-panel) draws the whole product with no legend and asks for no picks — exactly
-the picture before. The 12-second turn and its stop on the first touch are
-unchanged.
 
 ## What we have not measured
 

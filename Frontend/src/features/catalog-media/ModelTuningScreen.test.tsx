@@ -531,6 +531,34 @@ describe('the header’s one button', () => {
         expect(catalogApi.confirmPendingWithDrafts).toHaveBeenCalledWith(12, 'pendv');
     });
 
+    it('never reads the processed model again once it is confirmed — the job is gone', async () => {
+        let confirmed = false;
+        vi.mocked(catalogApi.getPending).mockImplementation(() =>
+            Promise.resolve(queueOf(confirmed ? null : aJob({}))),
+        );
+        vi.mocked(catalogApi.getTuning).mockImplementation((_id, subject) =>
+            Promise.resolve(subject === 'pending' ? PENDING_TUNING : aTuning()),
+        );
+        vi.mocked(catalogApi.confirmPendingWithDrafts).mockImplementation(() => {
+            confirmed = true;
+            return Promise.resolve({ v: 'new', published: 0 });
+        });
+        show();
+        const button = await screen.findByRole('button', {
+            name: 'Підтвердити — показувати на столах',
+        });
+        const pendingReads = () =>
+            vi
+                .mocked(catalogApi.getTuning)
+                .mock.calls.filter(([, subject]) => subject === 'pending').length;
+        const before = pendingReads();
+
+        await userEvent.click(button);
+
+        await waitFor(() => expect(catalogApi.getTuning).toHaveBeenCalledWith(12, 'live'));
+        expect(pendingReads()).toBe(before);
+    });
+
     it('says a 409 on confirm and reads the model again', async () => {
         const sentence =
             'Модель змінили, поки ви налаштовували. Оновіть сторінку — ваші чернетки збережено';
