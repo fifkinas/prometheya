@@ -378,6 +378,39 @@ export const TuningDraftSchema = z.object({
 
 export type TuningDraft = z.infer<typeof TuningDraftSchema>;
 
+/** A layer's state in a stage view («Р-25g-c»): drawn, pale and untouchable, or not drawn. */
+export const LayerStateSchema = z.enum(['shown', 'ghost', 'hidden']);
+
+export type LayerState = z.infer<typeof LayerStateSchema>;
+
+/** One stage's view: layer code → state. The file and the server keep the default's order. */
+export const StageViewSchema = z.record(z.string(), LayerStateSchema);
+
+export type StageView = z.infer<typeof StageViewSchema>;
+
+/**
+ * The tuning screen's stage row («Р-25g-c»): the defaults in code, the card's
+ * saved differences, the effective result and what the tuned file carries
+ * (null for a file stamped before the views existed).
+ */
+export const StageViewsBlockSchema = z.object({
+    stages: z.array(z.object({ code: z.string(), label_uk: z.string() })),
+    states: z.array(LayerStateSchema),
+    defaults: z.record(z.string(), StageViewSchema),
+    saved: z.record(z.string(), StageViewSchema),
+    effective: z.record(z.string(), StageViewSchema),
+    on_file: z.record(z.string(), StageViewSchema).nullable(),
+});
+
+export type StageViewsBlock = z.infer<typeof StageViewsBlockSchema>;
+
+export const StageViewSavedSchema = z.object({
+    stage: z.string(),
+    changed: z.boolean(),
+    saved: StageViewSchema,
+    effective: StageViewSchema,
+});
+
 export const TuningStateSchema = z.object({
     subject: z.enum(['live', 'pending']),
     live: z
@@ -406,6 +439,8 @@ export const TuningStateSchema = z.object({
     drafts: z.array(TuningDraftSchema),
     draft_count: z.number(),
     layers: z.array(z.object({ code: z.string(), label_uk: z.string() })),
+    // Null only from a server older than «Р-25g-c»: the stage row is then absent.
+    stage_views: StageViewsBlockSchema.nullable().default(null),
 });
 
 export type TuningState = z.infer<typeof TuningStateSchema>;
@@ -589,4 +624,13 @@ export const catalogApi = {
                 base_v: baseV,
             })
             .then((data) => validate(TuningPublishSchema, statusData(data), 'tuning publish')),
+
+    /**
+     * The stage row's save button («Р-25g-c»): all nine layers of one stage. The server stores only the difference from the default; the
+     * view reaches the tables with the next publish or confirm.
+     */
+    putStageView: (ownerId: number, stage: string, layers: StageView) =>
+        api
+            .put<unknown>(`${base('battery', ownerId)}/model3d/stage-views/${stage}`, { layers })
+            .then((data) => validate(StageViewSavedSchema, statusData(data), 'stage view')),
 };

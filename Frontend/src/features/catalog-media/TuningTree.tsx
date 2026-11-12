@@ -2,12 +2,19 @@ import { useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ChevronDown, ChevronRight, Eye, EyeOff, Pencil } from 'lucide-react';
 
-import { catalogApi, type TuningGroup, type TuningSubject } from '@/api/catalog.api';
+import {
+    catalogApi,
+    type LayerState,
+    type StageView,
+    type TuningGroup,
+    type TuningSubject,
+} from '@/api/catalog.api';
 import { ApiError } from '@/api/client';
 import { catalogKeys } from '@/api/queryKeys';
 import { Button } from '@/components/ui';
 
 import type { PartState } from './partStates';
+import { STATE_WORDS } from './stageViews';
 import { isDanger, partRows, partsWord, ruleFor, type Tree } from './tuningLogic';
 
 /** Which editor is open: a whole group, or one opened part of it. */
@@ -45,6 +52,13 @@ export interface TuningTreeProps {
     context: EditorContext;
     /** The rows register here, so a pick in the scene can scroll its row into view. */
     rowRef: (part: string, element: HTMLElement | null) => void;
+    /**
+     * The view being edited while a stage is chosen («Р-25g-c»): each layer
+     * row then carries the three-way control instead of its eye. Null or
+     * absent, the plain eyes.
+     */
+    layerStates?: StageView | null | undefined;
+    onLayerState?: ((code: string, state: LayerState) => void) | undefined;
 }
 
 /** The "було: …" line: only the fields the draft changed, each with its old value. */
@@ -86,6 +100,40 @@ function DraftChip({ words }: { words: string | null }) {
             </span>
             {words && <span className="text-ink-muted">{words}</span>}
         </span>
+    );
+}
+
+const LAYER_STATES: readonly LayerState[] = ['shown', 'ghost', 'hidden'];
+
+/** The three-way control of a layer row under a stage: one choice of three, never none. */
+function LayerStateControl({
+    name,
+    value,
+    onChange,
+}: {
+    name: string;
+    value: LayerState;
+    onChange: (state: LayerState) => void;
+}) {
+    return (
+        <div
+            role="radiogroup"
+            aria-label={`Шар «${name}» у вигляді`}
+            className="flex shrink-0 overflow-hidden rounded-md border border-line-strong"
+        >
+            {LAYER_STATES.map((state) => (
+                <button
+                    key={state}
+                    type="button"
+                    role="radio"
+                    aria-checked={value === state}
+                    onClick={() => onChange(state)}
+                    className={`min-h-8 px-2 text-xs ${value === state ? 'bg-accent text-on-accent font-semibold' : 'text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                >
+                    {STATE_WORDS[state]}
+                </button>
+            ))}
+        </div>
     );
 }
 
@@ -305,6 +353,8 @@ export function TuningTree({
     onEdit,
     context,
     rowRef,
+    layerStates = null,
+    onLayerState,
 }: TuningTreeProps) {
     if (tree.layers.length === 0) {
         return (
@@ -324,7 +374,10 @@ export function TuningTree({
                 // A search opens every layer it found something in: a match
                 // behind a closed heading is a match nobody sees.
                 const open = openLayers.has(layer.code) || query.trim() !== '';
-                const layerShown = !hiddenLayers.has(layer.code);
+                const layerState: LayerState | null =
+                    layerStates === null ? null : (layerStates[layer.code] ?? 'shown');
+                const layerShown =
+                    layerState === null ? !hiddenLayers.has(layer.code) : layerState !== 'hidden';
                 return (
                     <li key={layer.code} className="border-b border-line">
                         <div className="flex items-center gap-1 px-2 py-1.5">
@@ -345,17 +398,26 @@ export function TuningTree({
                                     <ChevronRight size={16} aria-hidden="true" />
                                 )}
                             </button>
-                            <EyeButton
-                                shown={layerShown}
-                                name={layer.label}
-                                onClick={() => onLayerEye(layer.code)}
-                            />
+                            {layerState === null && (
+                                <EyeButton
+                                    shown={layerShown}
+                                    name={layer.label}
+                                    onClick={() => onLayerEye(layer.code)}
+                                />
+                            )}
                             <span
                                 className={`min-w-0 flex-1 truncate text-sm font-semibold ${layerShown ? 'text-ink' : 'text-ink-muted'}`}
                             >
                                 {layer.label}
                             </span>
                             <span className="text-sm text-ink-muted tnum">{layer.parts}</span>
+                            {layerState !== null && onLayerState && (
+                                <LayerStateControl
+                                    name={layer.label}
+                                    value={layerState}
+                                    onChange={(state) => onLayerState(layer.code, state)}
+                                />
+                            )}
                         </div>
 
                         {open && (

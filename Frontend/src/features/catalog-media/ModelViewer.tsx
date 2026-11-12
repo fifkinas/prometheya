@@ -1,8 +1,13 @@
-import { useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { StationKind } from '@/api/production.api';
 import { Button, Switch } from '@/components/ui';
 
+import { isEditableStage, ownFromView, shownLabels, stageLabel, VIEW_BUTTON } from './stageViews';
 import { useModelScene } from './useModelScene';
+
+/** How long a station's touch label stays up after a touch on a part. */
+export const TOUCH_LABEL_MS = 6_000;
 
 export interface ModelViewerProps {
     /** The stored model, relative and carrying its `?v=`. */
@@ -34,7 +39,25 @@ export interface ModelViewerProps {
      * screen with the scan tile and may never push it off.
      */
     fill?: boolean | undefined;
+    /**
+     * The table's stage («Р-25g-c»). With a stage whose view the file
+     * carries, the model opens in that view, a legend names the shown layers,
+     * one button toggles the whole product and a touch on a part names it.
+     * Without one, for «ВТК», or for a file stamped before the views: the
+     * whole product and nothing more, exactly as before.
+     */
+    stage?: StationKind | null | undefined;
 }
+
+/** What a touched part is called on the label: its name, then its layer. */
+interface TouchLabel {
+    name: string | null;
+    layer: string;
+}
+
+/** The legend under a station's model; the stage alone when none of its shown layers is in the model. */
+const legendLine = (stage: string, labels: readonly string[]): string =>
+    labels.length ? `Вигляд «${stage}»: ${labels.join(' · ')}` : `Вигляд «${stage}»`;
 
 /**
  * The battery on the card: rotatable, with one switch per layer.
@@ -56,11 +79,55 @@ export default function ModelViewer({
     compact = false,
     heightClass,
     fill = false,
+    stage = null,
 }: ModelViewerProps) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const scene = useModelScene({ containerRef, url, onSnapshot, autoRotate });
+    // A new object per touch, so the same part touched twice restarts the timer.
+    const [picked, setPicked] = useState<{ pid: number } | null>(null);
+    const [wholeProduct, setWholeProduct] = useState(false);
+    const onPick = useCallback((pid: number | null) => {
+        setPicked(pid === null ? null : { pid });
+    }, []);
+    const scene = useModelScene({
+        containerRef,
+        url,
+        onSnapshot,
+        autoRotate,
+        onPick: stage ? onPick : undefined,
+    });
     const { status, error, warning, groups, hidden, shown, total, unplaced, unknownParts } = scene;
+    const { parts, stageViews, setPartStates } = scene;
     const height = fill ? 'min-h-0 flex-1' : (heightClass ?? (compact ? 'h-56' : 'h-72'));
+
+    // «ВТК» checks the whole pack, so it has no view to open in.
+    const view =
+        status === 'ready' && stage && isEditableStage(stage)
+            ? (stageViews?.[stage] ?? null)
+            : null;
+    const labelOf = useMemo(
+        () => new Map(groups.map((group) => [group.code, group.label])),
+        [groups],
+    );
+
+    useEffect(() => {
+        if (view === null) return;
+        setPartStates(wholeProduct ? new Map() : ownFromView(parts, view));
+    }, [view, wholeProduct, parts, setPartStates]);
+
+    useEffect(() => {
+        if (picked === null) return;
+        const timer = window.setTimeout(() => setPicked(null), TOUCH_LABEL_MS);
+        return () => window.clearTimeout(timer);
+    }, [picked]);
+
+    const touched: TouchLabel | null = (() => {
+        if (picked === null) return null;
+        const part = parts.find((candidate) => candidate.pid === picked.pid);
+        if (!part) return null;
+        const layer = labelOf.get(part.layer) ?? part.layer;
+        // A part no rule named carries its layer's label as its name.
+        return { name: part.name !== null && part.name !== layer ? part.name : null, layer };
+    })();
 
     return (
         <div className={`flex flex-col gap-3 ${fill ? 'h-full min-h-0' : ''}`}>
@@ -68,6 +135,33 @@ export default function ModelViewer({
                 className={`relative ${height} w-full overflow-hidden rounded-lg border border-line bg-surface`}
             >
                 <div ref={containerRef} className="h-full w-full" aria-label="Тривимірна модель" />
+
+                {view !== null && (
+                    // Always in the tree while a view is on, so a screen reader
+                    // hears each new name; empty between touches.
+                    <div
+                        aria-live="polite"
+                        className="pointer-events-none absolute left-2 top-2 max-w-[70%]"
+                    >
+                        {touched !== null && (
+                            <p className="rounded-md border border-line bg-surface px-3 py-2 text-sm shadow-sm">
+                                {touched.name !== null && (
+                                    <>
+                                        <span className="block font-semibold text-ink">
+                                            {touched.name}
+                                        </span>
+                                        <span className="sr-only"> · </span>
+                                    </>
+                                )}
+                                <span
+                                    className={`block ${touched.name !== null ? 'text-ink-muted' : 'font-semibold text-ink'}`}
+                                >
+                                    {touched.layer}
+                                </span>
+                            </p>
+                        )}
+                    </div>
+                )}
 
                 {status === 'ready' && !compact && (
                     <Button
@@ -94,6 +188,24 @@ export default function ModelViewer({
                     </div>
                 )}
             </div>
+
+            {view !== null && stage && isEditableStage(stage) && (
+                <div className="flex shrink-0 items-center justify-between gap-3">
+                    <p className="min-w-0 text-sm text-ink-muted">
+                        {wholeProduct
+                            ? 'Увесь виріб: показано всі деталі'
+                            : legendLine(stageLabel(stage), shownLabels(view, labelOf))}
+                    </p>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => setWholeProduct((whole) => !whole)}
+                    >
+                        {wholeProduct ? VIEW_BUTTON[stage] : 'Увесь виріб'}
+                    </Button>
+                </div>
+            )}
 
             {status === 'ready' && warning !== null && (
                 // Beside the model, not instead of it: the pack is on screen

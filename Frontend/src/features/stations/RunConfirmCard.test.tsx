@@ -7,7 +7,11 @@ import { checkRows, labelsAfterVerb, pointsWord, type RunSubject } from './runSu
 import { useWedgeScanner } from './useWedgeScanner';
 
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
-    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+    default: ({ url, stage }: { url: string; stage?: string | null }) => (
+        <div data-testid="model-viewer" data-stage={stage ?? ''}>
+            {url}
+        </div>
+    ),
 }));
 
 const SUBJECT: RunSubject = {
@@ -67,6 +71,20 @@ describe('checkRows — what the bench ticks («У-4a»)', () => {
         expect(checkRows({ ...SUBJECT, cellCode: null, series: 3, parallel: 4 })).toEqual([
             'Холдер — 3S4P, 12 комірок',
         ]);
+    });
+
+    it('opens the model in the table stage («Р-25g-c»)', async () => {
+        render(
+            <RunConfirmCard
+                subject={{ ...SUBJECT, media: { photo: null, model3d: 'm', model3d_thumb: null } }}
+                printing={false}
+                error={null}
+                onPrint={vi.fn()}
+                onDismiss={vi.fn()}
+                stage="assembly"
+            />,
+        );
+        expect(await screen.findByTestId('model-viewer')).toHaveAttribute('data-stage', 'assembly');
     });
 
     it('declines the labels and the points', () => {

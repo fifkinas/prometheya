@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Mesh, Object3D } from 'three';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +15,7 @@ const setLayerHidden = vi.fn();
 const showAll = vi.fn();
 const hideAll = vi.fn();
 const goHome = vi.fn();
+const setPartStates = vi.fn();
 
 function aGroup(code: string, label: string, parts: number) {
     const objects: Object3D[] = [];
@@ -46,7 +47,8 @@ function aScene(over: Partial<ModelScene> = {}): ModelScene {
         hideAll,
         goHome,
         parts: [],
-        setPartStates: vi.fn(),
+        stageViews: null,
+        setPartStates,
         setSelection: vi.fn(),
         setLayerOverrides: vi.fn(),
         ...over,
@@ -184,5 +186,131 @@ describe('the model on a catalogue card', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Початковий вигляд' }));
 
         expect(goHome).toHaveBeenCalled();
+    });
+});
+
+/**
+ * A station's model («Р-25g-c»): three layers, four parts, and the views the
+ * stamp writes into the root, in the defaults' own order.
+ */
+const STAGE_VIEWS = {
+    assembly: { cells: 'shown', holder: 'shown', weld_strip: 'hidden' },
+    welding: { weld_strip: 'shown', cells: 'shown', holder: 'ghost' },
+    soldering: { weld_strip: 'shown', cells: 'ghost', holder: 'ghost' },
+    testing: { weld_strip: 'shown', cells: 'shown', holder: 'shown' },
+} as const;
+
+function aStationScene(over: Partial<ModelScene> = {}): ModelScene {
+    return aScene({
+        groups: [
+            aGroup('weld_strip', 'Нікелева стрічка', 1),
+            aGroup('cells', 'Комірки 21700', 2),
+            aGroup('holder', 'Холдер', 1),
+        ],
+        parts: [
+            { pid: 1, layer: 'cells', name: 'Комірка з датчиком' },
+            // The stamp gives a part no rule named its layer's label.
+            { pid: 2, layer: 'cells', name: 'Комірки 21700' },
+            { pid: 3, layer: 'holder', name: 'Холдер верхній' },
+            { pid: 4, layer: 'weld_strip', name: 'Майданчик зварювання' },
+        ],
+        stageViews: STAGE_VIEWS,
+        ...over,
+    });
+}
+
+const lastStates = () => setPartStates.mock.lastCall?.[0] as ReadonlyMap<number, string>;
+const lastOptions = () => vi.mocked(useModelScene).mock.lastCall?.[0];
+
+describe('the model on a station, in its stage view («Р-25g-c»)', () => {
+    it('opens in the welding view, names the shown layers and toggles the whole product', async () => {
+        vi.mocked(useModelScene).mockReturnValue(aStationScene());
+        render(<ModelViewer url="/model" compact stage="welding" />);
+
+        expect(Object.fromEntries(lastStates())).toEqual({
+            1: 'shown',
+            2: 'shown',
+            3: 'ghost',
+            4: 'shown',
+        });
+        expect(
+            screen.getByText('Вигляд «Зварювання»: Нікелева стрічка · Комірки 21700'),
+        ).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Увесь виріб' }));
+        expect(lastStates().size).toBe(0);
+        expect(screen.getByText('Увесь виріб: показано всі деталі')).toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Вигляд зварювання' }));
+        expect(lastStates().get(3)).toBe('ghost');
+        expect(screen.getByRole('button', { name: 'Увесь виріб' })).toBeInTheDocument();
+    });
+
+    it.each([
+        ['assembly', 'Вигляд збірки', 'Вигляд «Збірка»: Комірки 21700 · Холдер'],
+        ['welding', 'Вигляд зварювання', 'Вигляд «Зварювання»: Нікелева стрічка · Комірки 21700'],
+        ['soldering', 'Вигляд пайки', 'Вигляд «Паяння»: Нікелева стрічка'],
+    ] as const)('names the way back to the %s view', async (stage, back, legend) => {
+        vi.mocked(useModelScene).mockReturnValue(aStationScene());
+        render(<ModelViewer url="/model" compact stage={stage} />);
+
+        expect(screen.getByText(legend)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Увесь виріб' }));
+        expect(screen.getByRole('button', { name: back })).toBeInTheDocument();
+    });
+
+    it('shows the whole product and nothing more for testing or a file without views', () => {
+        vi.mocked(useModelScene).mockReturnValue(aStationScene());
+        const { unmount } = render(<ModelViewer url="/model" compact stage="testing" />);
+        expect(screen.queryByRole('button', { name: 'Увесь виріб' })).toBeNull();
+        expect(screen.queryByText(/^Вигляд «/)).toBeNull();
+        unmount();
+
+        vi.mocked(useModelScene).mockReturnValue(aStationScene({ stageViews: null }));
+        render(<ModelViewer url="/model" compact stage="welding" />);
+        expect(screen.queryByRole('button', { name: 'Увесь виріб' })).toBeNull();
+        expect(screen.queryByText(/^Вигляд «/)).toBeNull();
+        expect(setPartStates).not.toHaveBeenCalled();
+    });
+
+    it('asks the scene for no picks without a stage, so the panel is unchanged', () => {
+        vi.mocked(useModelScene).mockReturnValue(aStationScene());
+        render(<ModelViewer url="/model" compact />);
+
+        expect(lastOptions()?.onPick).toBeUndefined();
+        expect(setPartStates).not.toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: 'Увесь виріб' })).toBeNull();
+    });
+
+    it('names a touched part and its layer for six seconds', () => {
+        vi.useFakeTimers();
+        try {
+            vi.mocked(useModelScene).mockReturnValue(aStationScene());
+            render(<ModelViewer url="/model" compact stage="welding" />);
+            const label = document.querySelector('[aria-live="polite"]');
+            expect(label).not.toBeNull();
+            expect(label).toBeEmptyDOMElement();
+
+            act(() => lastOptions()?.onPick?.(4));
+            expect(label).toHaveTextContent('Майданчик зварювання · Нікелева стрічка');
+
+            act(() => {
+                vi.advanceTimersByTime(5_900);
+            });
+            expect(label).toHaveTextContent('Майданчик зварювання');
+            act(() => {
+                vi.advanceTimersByTime(200);
+            });
+            expect(label).toBeEmptyDOMElement();
+
+            // A part no rule named: the layer alone, never the label twice.
+            act(() => lastOptions()?.onPick?.(2));
+            expect(label).toHaveTextContent(/^Комірки 21700$/);
+
+            act(() => lastOptions()?.onPick?.(null));
+            expect(label).toBeEmptyDOMElement();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

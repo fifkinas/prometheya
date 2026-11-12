@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authApi, type MyProduction } from '@/api/authService';
+import type { StationKind } from '@/api/production.api';
 import LatestScanCard from './LatestScanCard';
 
 vi.mock('@/api/authService', () => ({
@@ -10,7 +11,11 @@ vi.mock('@/api/authService', () => ({
 }));
 
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
-    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+    default: ({ url, stage }: { url: string; stage?: string | null }) => (
+        <div data-testid="model-viewer" data-stage={stage ?? ''}>
+            {url}
+        </div>
+    ),
 }));
 
 const CARD = {
@@ -67,11 +72,11 @@ function day(over: Partial<MyProduction> = {}): MyProduction {
     };
 }
 
-function renderCard() {
+function renderCard(stage: StationKind | null = null) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={queryClient}>
-            <LatestScanCard />
+            <LatestScanCard stage={stage} />
         </QueryClientProvider>,
     );
 }
@@ -89,6 +94,16 @@ describe('LatestScanCard — the phone after a scan («У-4»)', () => {
             '/api/v1/catalog/battery/5/model3d?v=abc',
         );
         expect(screen.queryByText(/Інший виріб/)).not.toBeInTheDocument();
+    });
+
+    it('opens the model in the stage of the table the person is bound to («Р-25g-c»)', async () => {
+        vi.mocked(authApi.getMyProduction).mockResolvedValue(day());
+        renderCard('soldering');
+
+        expect(await screen.findByTestId('model-viewer')).toHaveAttribute(
+            'data-stage',
+            'soldering',
+        );
     });
 
     it('says the serial was assigned on an assembly scan', async () => {

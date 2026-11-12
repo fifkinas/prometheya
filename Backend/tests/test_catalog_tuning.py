@@ -26,7 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.exc import IntegrityError
 
-from core import battery_layers
+from core import battery_layers, stage_views
 from core.glb import read_glb
 from core.security import create_kiosk_token
 from core.timeutils import to_kyiv
@@ -36,6 +36,7 @@ from database.models import (
     BatteryConfig,
     CatalogMedia,
     CatalogMediaJob,
+    CatalogStageView,
     PartRule,
 )
 from main import CONSTRAINT_MESSAGES
@@ -290,19 +291,43 @@ class TestTheStamp:
             assert isinstance(entry["node_count"], int)
         other = (prepared.layers or [])[-1]
         assert other["code"] == "other" and isinstance(other["unknown_parts"], list)
-        assert "stage_views" not in gltf_of(prepared.content)["extras"]
 
     def test_two_nameless_bodies_of_the_same_materials_share_one_part(self):
         gltf = gltf_of(media.prepare_model(a_pack(), owner_kind="battery").content)
         faces = [n for n in mesh_nodes(gltf) if n["extras"]["part"] == "a:[Color I05]"]
         assert len(faces) == 2
 
-    def test_stage_views_are_stamped_only_when_the_card_has_them(self):
-        views = {"soldering": {"solder": "shown", "cells": "ghost"}}
+    def test_the_effective_stage_views_are_stamped_with_and_without_rows(self):
+        # «Р-25g-c»: every battery stamp carries all four effective views.
+        bare = media.prepare_model(a_pack(), owner_kind="battery")
+        assert gltf_of(bare.content)["extras"]["stage_views"] == stage_views.effective({})
+        saved = {"soldering": {"insulation": "shown", "cells": "hidden"}}
         prepared = media.prepare_model(
-            a_pack(), owner_kind="battery", inputs=media.StampInputs(views=views)
+            a_pack(), owner_kind="battery", inputs=media.StampInputs(views=saved)
         )
-        assert gltf_of(prepared.content)["extras"]["stage_views"] == views
+        stamped = gltf_of(prepared.content)["extras"]["stage_views"]
+        assert list(stamped) == list(stage_views.STAGES)
+        assert stamped["soldering"]["insulation"] == "shown"
+        assert stamped["soldering"]["cells"] == "hidden"
+        assert stamped["welding"] == dict(stage_views.DEFAULTS["welding"])
+        again = media.prepare_model(
+            a_pack(), owner_kind="battery", inputs=media.StampInputs(views=saved)
+        )
+        assert again.content == prepared.content and again.sha256 == prepared.sha256
+        assert bare.sha256 != prepared.sha256
+
+    def test_a_cell_carries_no_stage_views(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="cell")
+        assert "stage_views" not in gltf_of(prepared.content)["extras"]
+
+    def test_a_restamp_with_a_saved_view_moves_the_sha_and_twice_is_the_same(self):
+        prepared = media.prepare_model(a_pack(), owner_kind="battery")
+        inputs = media.StampInputs(views={"welding": {"holder": "hidden"}})
+        once = media.restamp(prepared.content, inputs=inputs)
+        twice = media.restamp(once.content, inputs=inputs)
+        assert once.sha256 != prepared.sha256
+        assert (once.content, once.sha256) == (twice.content, twice.sha256)
+        assert gltf_of(once.content)["extras"]["stage_views"]["welding"]["holder"] == "hidden"
 
     def test_an_old_file_without_the_keys_gets_them(self):
         prepared = media.prepare_model(a_pack(), owner_kind="battery")
@@ -1398,3 +1423,256 @@ class TestThePendingRights:
         )
         assert read.status_code == put.status_code == 422
         assert read.json()["detail"] == put.json()["detail"] == tuning.NOT_A_BATTERY
+
+
+# --- the stage views («Р-25g-c») -------------------------------------------------
+#
+# Every station kind has a view of the model: each layer shown, a ghost or
+# hidden. Defaults in code, a card's differences sparse in the table, the
+# effective views stamped into the file at every stamp.
+
+EXPECTED_DEFAULTS = {
+    "assembly": {
+        "shown": {"cells", "holder", "insulation"},
+        "ghost": {"shell", "other"},
+        "hidden": {"weld_strip", "balancer", "power", "solder"},
+    },
+    "welding": {
+        "shown": {"weld_strip", "cells"},
+        "ghost": {"holder", "insulation", "shell", "other"},
+        "hidden": {"balancer", "power", "solder"},
+    },
+    "soldering": {
+        "shown": {"solder", "balancer", "power", "weld_strip"},
+        "ghost": {"cells", "holder", "shell", "other"},
+        "hidden": {"insulation"},
+    },
+    "testing": {
+        "shown": {layer.code for layer in battery_layers.LAYERS},
+        "ghost": set(),
+        "hidden": set(),
+    },
+}
+
+
+class TestTheDefaultViews:
+    def test_the_stages_are_the_station_kinds(self):
+        from services.canvas_service import STATION_KINDS
+
+        assert stage_views.STAGES == STATION_KINDS
+        assert stage_views.STATES == ("shown", "ghost", "hidden")
+        assert dict(stage_views.STAGE_LABELS) == {
+            "assembly": "Збірка",
+            "welding": "Зварювання",
+            "soldering": "Паяння",
+            "testing": "ВТК",
+        }
+
+    @pytest.mark.parametrize("stage", list(EXPECTED_DEFAULTS))
+    def test_each_stage_names_all_nine_layers_as_approved(self, stage):
+        view = stage_views.DEFAULTS[stage]
+        assert set(view) == {layer.code for layer in battery_layers.LAYERS}
+        for state, codes in EXPECTED_DEFAULTS[stage].items():
+            assert {code for code, value in view.items() if value == state} == codes, state
+
+    def test_the_soldering_view_lists_what_the_stage_works_on_first(self):
+        shown = [c for c, s in stage_views.DEFAULTS["soldering"].items() if s == "shown"]
+        assert shown == ["solder", "balancer", "power", "weld_strip"]
+
+    def test_effective_overlays_the_saved_differences_and_ignores_junk(self):
+        saved = {
+            "welding": {"holder": "hidden", "glue": "shown", "cells": "faded"},
+            "packing": {"cells": "hidden"},
+        }
+        views = stage_views.effective(saved)
+        assert list(views) == list(stage_views.STAGES)
+        assert views["welding"]["holder"] == "hidden"
+        assert views["welding"]["cells"] == "shown"
+        assert "glue" not in views["welding"]
+        assert views["assembly"] == dict(stage_views.DEFAULTS["assembly"])
+        assert stage_views.effective(None) == stage_views.effective({})
+
+    def test_the_difference_is_sparse(self):
+        default = dict(stage_views.DEFAULTS["soldering"])
+        assert stage_views.difference("soldering", default) == {}
+        moved = {**default, "cells": "shown", "insulation": "ghost"}
+        assert stage_views.difference("soldering", moved) == {
+            "cells": "shown",
+            "insulation": "ghost",
+        }
+
+
+def stage_url(battery_id: int, stage: str, kind: str = "battery") -> str:
+    return f"/api/v1/catalog/{kind}/{battery_id}/model3d/stage-views/{stage}"
+
+
+def a_view(stage: str, **changes: str) -> dict[str, str]:
+    return {**stage_views.DEFAULTS[stage], **changes}
+
+
+async def views_row(db, battery: BatteryConfig, stage: str):
+    return await db.scalar(
+        select(CatalogStageView).where(
+            CatalogStageView.battery_id == battery.id, CatalogStageView.stage == stage
+        )
+    )
+
+
+@pytest.mark.db
+class TestTheStageViewRoute:
+    async def test_a_view_is_stored_sparse_and_journaled_layer_by_layer(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        body = {"layers": a_view("soldering", cells="shown", insulation="ghost")}
+        response = await client.put(
+            stage_url(battery.id, "soldering"), json=body, headers=auth_cookie(boss)
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["changed"] is True
+        assert data["saved"] == {"cells": "shown", "insulation": "ghost"}
+        row = await views_row(db, battery, "soldering")
+        assert row is not None and row.layers == {"cells": "shown", "insulation": "ghost"}
+        assert row.updated_by_name == "Тест Директор"
+        lines = await journal(db, f"{battery.name}: вигляд «Паяння»")
+        assert lines == [
+            f"{battery.name}: вигляд «Паяння»: Комірки 21700 фоном → показано; "
+            "Ізоляційні кільця сховано → фоном"
+        ]
+
+    async def test_the_default_view_stores_an_empty_row_and_says_what_moved_back(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        url = stage_url(battery.id, "welding")
+        await client.put(url, json={"layers": a_view("welding", holder="hidden")}, headers=headers)
+        back = await client.put(url, json={"layers": a_view("welding")}, headers=headers)
+        assert back.status_code == 200 and back.json()["data"]["saved"] == {}
+        row = await views_row(db, battery, "welding")
+        assert row is not None
+        await db.refresh(row)
+        assert row.layers == {}
+        assert await journal(db, f"{battery.name}: вигляд «Зварювання»: Холдер сховано") == [
+            f"{battery.name}: вигляд «Зварювання»: Холдер сховано → фоном"
+        ]
+
+    async def test_nothing_changed_writes_no_row_and_no_line(self, client, db, boss, auth_cookie):
+        battery = await a_card_with_a_model(db)
+        response = await client.put(
+            stage_url(battery.id, "assembly"),
+            json={"layers": a_view("assembly")},
+            headers=auth_cookie(boss),
+        )
+        assert response.status_code == 200
+        assert response.json()["data"]["changed"] is False
+        assert await views_row(db, battery, "assembly") is None
+        assert await journal(db, f"{battery.name}: вигляд") == []
+
+    @pytest.mark.parametrize(
+        ("stage", "layers", "sentence"),
+        [
+            (
+                "packing",
+                a_view("welding"),
+                "Такого етапу немає: «packing» — вигляд буває для етапів "
+                "Збірка, Зварювання, Паяння, ВТК",
+            ),
+            (
+                "welding",
+                {**a_view("welding"), "glue": "shown"},
+                "Такого шару немає: «glue» — оберіть один із дев'яти",
+            ),
+            (
+                "welding",
+                {k: v for k, v in a_view("welding").items() if k != "balancer"},
+                "Вигляд має назвати всі дев'ять шарів — бракує: «Балансир»",
+            ),
+            (
+                "welding",
+                a_view("welding", holder="faded"),
+                "Шар «Холдер» може бути лише показано, фоном або сховано",
+            ),
+        ],
+        ids=["stage", "unknown-code", "missing-code", "state"],
+    )
+    async def test_a_bad_view_is_refused_with_its_sentence(
+        self, client, db, boss, auth_cookie, stage, layers, sentence
+    ):
+        battery = await a_card_with_a_model(db)
+        response = await client.put(
+            stage_url(battery.id, stage), json={"layers": layers}, headers=auth_cookie(boss)
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == sentence
+        assert await views_row(db, battery, stage) is None
+
+    async def test_the_session_the_right_and_a_cell(
+        self, client, db, boss, make_worker, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        body = {"layers": a_view("welding", holder="hidden")}
+        url = stage_url(battery.id, "welding")
+        assert (await client.put(url, json=body)).status_code == 401
+        worker = await make_worker("worker")
+        assert (await client.put(url, json=body, headers=auth_cookie(worker))).status_code == 403
+        cell = await client.put(
+            stage_url(1, "welding", kind="cell"), json=body, headers=auth_cookie(boss)
+        )
+        assert cell.status_code == 422
+        assert cell.json()["detail"] == tuning.NOT_A_BATTERY
+        assert await views_row(db, battery, "welding") is None
+
+
+@pytest.mark.db
+class TestTheStageViewsInTheState:
+    async def test_the_live_state_carries_the_block_and_turns_stale_after_a_save(
+        self, client, db, boss, auth_cookie
+    ):
+        battery = await a_card_with_a_model(db)
+        headers = auth_cookie(boss)
+        before = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        block = before["stage_views"]
+        assert [stage["code"] for stage in block["stages"]] == list(stage_views.STAGES)
+        assert block["stages"][2] == {"code": "soldering", "label_uk": "Паяння"}
+        assert block["states"] == ["shown", "ghost", "hidden"]
+        assert block["defaults"] == {k: dict(v) for k, v in stage_views.DEFAULTS.items()}
+        assert block["saved"] == {stage: {} for stage in stage_views.STAGES}
+        assert block["effective"] == stage_views.effective({})
+        assert block["on_file"] == stage_views.effective({})
+        assert before["stale"] is False
+
+        await client.put(
+            stage_url(battery.id, "soldering"),
+            json={"layers": a_view("soldering", cells="shown")},
+            headers=headers,
+        )
+        after = (await client.get(tuning_url(battery.id), headers=headers)).json()["data"]
+        assert after["stage_views"]["saved"]["soldering"] == {"cells": "shown"}
+        assert after["stage_views"]["effective"]["soldering"]["cells"] == "shown"
+        assert after["stage_views"]["on_file"]["soldering"]["cells"] == "ghost"
+        assert after["stale"] is True
+
+        published = await client.post(
+            f"{tuning_url(battery.id)}/publish", json={"base_v": after["base_v"]}, headers=headers
+        )
+        assert published.status_code == 200 and published.json()["data"]["changed"] is True
+        stored = await the_stored(db, battery)
+        await db.refresh(stored)
+        assert gltf_of(stored.content)["extras"]["stage_views"]["soldering"]["cells"] == "shown"
+
+    async def test_an_old_pending_file_has_no_views_on_file(self, client, db, boss, auth_cookie):
+        from core.glb import write_glb
+
+        battery = await a_bare_card(db)
+        content, _size, _sha = an_old_result()
+        glb = read_glb(gzip.decompress(content))
+        glb.gltf["extras"].pop("stage_views", None)
+        raw = write_glb(glb)
+        old = (gzip.compress(raw, mtime=0), len(raw), hashlib.sha256(raw).hexdigest())
+        await a_job_of(db, battery, result=old)
+
+        state = await pending_state(client, battery.id, auth_cookie(boss))
+        assert state["stage_views"]["on_file"] is None
+        assert state["stage_views"]["effective"] == stage_views.effective({})

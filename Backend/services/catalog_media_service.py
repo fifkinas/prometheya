@@ -57,7 +57,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from core import battery_layers
+from core import battery_layers, stage_views
 from core.errors import NotFoundError, ValidationError
 from core.glb import (
     Box,
@@ -665,10 +665,11 @@ class StampInputs:
     """What the stamp reads from the database («Р-25g-a»), loaded before the thread starts.
 
     `rows` are the rules in force (the card's and the plant's), `labels` the
-    nine layers' names from `layer_labels`, `views` the card's stage views
-    from `catalog_stage_views` (stage → layer code → shown / ghost / hidden).
-    Empty everywhere is a stamp exactly as it was before rules existed, with
-    the labels of `LAYERS`.
+    nine layers' names from `layer_labels`, `views` the card's saved stage
+    views from `catalog_stage_views` — only the layers that differ from the
+    defaults of `core.stage_views` (stage → layer code → shown / ghost /
+    hidden). Empty everywhere is a stamp with no rules, the labels of
+    `LAYERS` and the default views.
     """
 
     rows: tuple[battery_layers.RuleRow, ...] = ()
@@ -776,11 +777,15 @@ def _stamp_root(
         extras["layers"] = layers
     if frame_box is not None:
         extras["frame_box"] = frame_box
-    # «Р-25g-a»: the card's stage views, only when the card has any — a file
-    # with no views carries no key, so the viewer's default is the one place
-    # a default lives («Р-25g-c»).
-    if views:
-        extras["stage_views"] = {stage: dict(view) for stage, view in sorted(views.items())}
+    # «Р-25g-c»: a battery's file carries the EFFECTIVE view of all four
+    # stages — the defaults of `core.stage_views` overlaid with the card's
+    # saved differences — at every stamp, so the station needs no rule of its
+    # own and a default changed in code reaches the file at its next stamp.
+    # `views` is None only for a cell or a material, which have no layers. The
+    # order is fixed (stages in `STAGES` order, each view in its default's
+    # order), so the same file, rules and views give the same bytes.
+    if views is not None:
+        extras["stage_views"] = stage_views.effective(views)
     else:
         extras.pop("stage_views", None)
 

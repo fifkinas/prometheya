@@ -53,6 +53,12 @@ class PublishBody(BaseModel):
     base_v: str = Field(max_length=64)
 
 
+class StageViewBody(BaseModel):
+    # Values checked by the service, so a wrong one is a Ukrainian sentence
+    # naming the layer rather than pydantic's English.
+    layers: dict[str, Any]
+
+
 class LabelBody(BaseModel):
     label_uk: str | None = Field(default=None, max_length=2000)
 
@@ -148,6 +154,27 @@ async def publish_model_tuning(
     _writer(current_user, owner_kind)
     answer = await tuning.publish(
         db, owner_id, base_v=body.base_v, actor_name=current_user.full_name
+    )
+    return {"status": "success", "data": answer}
+
+
+@router.put("/{owner_kind}/{owner_id}/model3d/stage-views/{stage}", dependencies=_WRITES)
+async def put_stage_view(
+    owner_kind: OwnerKind,
+    owner_id: int,
+    stage: str,
+    body: StageViewBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: Worker = Depends(get_current_user),
+) -> dict[str, Any]:
+    """One stage's view of the card's model («Р-25g-c»): all nine layers, sparse in the table.
+
+    The card's write right, like every tuning write. Saved, not published:
+    the view reaches the tables with the next publish or confirm.
+    """
+    _writer(current_user, owner_kind)
+    answer = await tuning.put_stage_view(
+        db, owner_id, stage, body.layers, actor_name=current_user.full_name
     )
     return {"status": "success", "data": answer}
 

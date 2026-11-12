@@ -3070,8 +3070,12 @@ class LayerLabel(Base):
 class CatalogStageView(Base):
     """One stage's view of one battery's model: each layer shown, ghosted or hidden.
 
-    The table only, in «Р-25g-a»; the route that writes it and the default
-    views are «Р-25g-c». A publish stamps the card's rows into the file's root
+    Sparse («Р-25g-c»): `layers` keeps only the layers that differ from the
+    defaults in `core.stage_views`, so saving the default view stores `{}`
+    and a default changed in code reaches every layer a card did not
+    override. Written by `PUT …/model3d/stage-views/{stage}`
+    (`catalog_tuning_service.put_stage_view`); every stamp of the card's model
+    writes the EFFECTIVE views of all four stages into the file's root
     `extras.stage_views`.
     """
 

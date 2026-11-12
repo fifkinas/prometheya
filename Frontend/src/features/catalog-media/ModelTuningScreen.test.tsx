@@ -31,6 +31,7 @@ vi.mock('@/api/catalog.api', async () => {
             putTuningRule: vi.fn(),
             retireTuningRule: vi.fn(),
             publishTuning: vi.fn(),
+            putStageView: vi.fn(),
         },
     };
 });
@@ -66,7 +67,8 @@ function aScene(pids: number[]): ModelScene {
         showAll: vi.fn(),
         hideAll: vi.fn(),
         goHome: vi.fn(),
-        parts: pids.map((pid) => ({ pid, layer: 'other' })),
+        parts: pids.map((pid) => ({ pid, layer: 'other', name: null })),
+        stageViews: null,
         setPartStates,
         setSelection,
         setLayerOverrides,
@@ -138,6 +140,7 @@ function aTuning(overrides: Partial<TuningState> = {}): TuningState {
         drafts: [],
         draft_count: 0,
         layers: LAYERS,
+        stage_views: null,
         ...overrides,
     };
 }
@@ -604,5 +607,215 @@ describe('the header’s one button', () => {
         const picture = new File(['webp'], 'model.webp', { type: 'image/webp' });
         act(() => options?.onSnapshot?.(picture));
         expect(catalogApi.uploadModelThumb).toHaveBeenCalledWith('battery', 12, picture);
+    });
+});
+
+// «Р-25g-c»: the views of the three layers this fixture's model has.
+const DEFAULT_VIEWS = {
+    assembly: { cells: 'shown', holder: 'shown', other: 'ghost' },
+    welding: { cells: 'shown', holder: 'ghost', other: 'ghost' },
+    soldering: { cells: 'ghost', holder: 'ghost', other: 'ghost' },
+    testing: { cells: 'shown', holder: 'shown', other: 'shown' },
+} as const;
+
+function aViewsBlock(
+    over: Partial<NonNullable<TuningState['stage_views']>> = {},
+): NonNullable<TuningState['stage_views']> {
+    return {
+        stages: [
+            { code: 'assembly', label_uk: 'Збірка' },
+            { code: 'welding', label_uk: 'Зварювання' },
+            { code: 'soldering', label_uk: 'Паяння' },
+            { code: 'testing', label_uk: 'ВТК' },
+        ],
+        states: ['shown', 'ghost', 'hidden'],
+        defaults: DEFAULT_VIEWS,
+        saved: { assembly: {}, welding: {}, soldering: {}, testing: {} },
+        effective: DEFAULT_VIEWS,
+        on_file: DEFAULT_VIEWS,
+        ...over,
+    };
+}
+
+const lastStates = () =>
+    Object.fromEntries(setPartStates.mock.lastCall?.[0] as ReadonlyMap<number, string>);
+
+describe('the stage views («Р-25g-c»)', () => {
+    it('applies a stage view to the parts and counts the three states', async () => {
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(aTuning({ stage_views: aViewsBlock() }));
+        const user = userEvent.setup();
+        show();
+
+        const row = await screen.findByRole('group', { name: 'Вигляд моделі' });
+        expect(within(row).queryByRole('button', { name: 'ВТК' })).toBeNull();
+        await user.click(within(row).getByRole('button', { name: 'Зварювання' }));
+
+        expect(within(row).getByRole('button', { name: 'Зварювання' })).toHaveAttribute(
+            'aria-pressed',
+            'true',
+        );
+        await waitFor(() =>
+            expect(lastStates()).toEqual({
+                1: 'shown',
+                2: 'shown',
+                3: 'ghost',
+                4: 'ghost',
+                5: 'ghost',
+            }),
+        );
+        expect(screen.getByText('Показано 2 · фоном 3 · сховано 0')).toBeInTheDocument();
+        expect(
+            screen.getByText('Вигляд «Зварювання» для PRO-6S3P-21700-50S-01'),
+        ).toBeInTheDocument();
+
+        await user.click(within(row).getByRole('button', { name: 'Увесь виріб' }));
+        await waitFor(() => expect(Object.values(lastStates())).not.toContain('ghost'));
+    });
+
+    it('edits a layer with the three-way control and saves all the layers', async () => {
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(aTuning({ stage_views: aViewsBlock() }));
+        vi.mocked(catalogApi.putStageView).mockResolvedValue({
+            stage: 'soldering',
+            changed: true,
+            saved: { cells: 'shown' },
+            effective: { ...DEFAULT_VIEWS.soldering, cells: 'shown' },
+        });
+        const user = userEvent.setup();
+        show();
+
+        await user.click(await screen.findByRole('button', { name: 'Паяння' }));
+        const save = screen.getByRole('button', {
+            name: 'Зберегти як вигляд «Паяння» для цього виробу',
+        });
+        expect(save).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Повернути типовий вигляд' })).toBeDisabled();
+
+        const cells = screen.getByRole('radiogroup', { name: 'Шар «Комірки 21700» у вигляді' });
+        expect(within(cells).getByRole('radio', { name: 'Фоном' })).toHaveAttribute(
+            'aria-checked',
+            'true',
+        );
+        await user.click(within(cells).getByRole('radio', { name: 'Показано' }));
+        await waitFor(() => expect(lastStates()[1]).toBe('shown'));
+
+        expect(save).toBeEnabled();
+        const reads = vi.mocked(catalogApi.getTuning).mock.calls.length;
+        await user.click(save);
+
+        expect(catalogApi.putStageView).toHaveBeenCalledWith(12, 'soldering', {
+            cells: 'shown',
+            holder: 'ghost',
+            other: 'ghost',
+        });
+        await waitFor(() =>
+            expect(vi.mocked(catalogApi.getTuning).mock.calls.length).toBeGreaterThan(reads),
+        );
+    });
+
+    it('puts the default view back when the card has differences saved', async () => {
+        const moved = { ...DEFAULT_VIEWS.soldering, cells: 'shown' } as const;
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(
+            aTuning({
+                stale: true,
+                stage_views: aViewsBlock({
+                    saved: {
+                        assembly: {},
+                        welding: {},
+                        soldering: { cells: 'shown' },
+                        testing: {},
+                    },
+                    effective: { ...DEFAULT_VIEWS, soldering: moved },
+                    on_file: { ...DEFAULT_VIEWS, soldering: moved },
+                }),
+            }),
+        );
+        vi.mocked(catalogApi.putStageView).mockResolvedValue({
+            stage: 'soldering',
+            changed: true,
+            saved: {},
+            effective: DEFAULT_VIEWS.soldering,
+        });
+        const user = userEvent.setup();
+        show();
+
+        await user.click(await screen.findByRole('button', { name: 'Паяння' }));
+        await user.click(screen.getByRole('button', { name: 'Повернути типовий вигляд' }));
+
+        expect(catalogApi.putStageView).toHaveBeenCalledWith(
+            12,
+            'soldering',
+            DEFAULT_VIEWS.soldering,
+        );
+    });
+
+    it('says a refused save under the buttons and keeps the edit', async () => {
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(aTuning({ stage_views: aViewsBlock() }));
+        vi.mocked(catalogApi.putStageView).mockRejectedValue(
+            new ApiError(403, { detail: 'Відмова в доступі. Потрібне право: manage_system' }),
+        );
+        const user = userEvent.setup();
+        show();
+
+        await user.click(await screen.findByRole('button', { name: 'Збірка' }));
+        const holder = screen.queryByRole('radiogroup', { name: 'Шар «Холдер» у вигляді' });
+        // The fixture's model has no holder part; the cells row is there.
+        expect(holder).toBeNull();
+        const cells = screen.getByRole('radiogroup', { name: 'Шар «Комірки 21700» у вигляді' });
+        await user.click(within(cells).getByRole('radio', { name: 'Сховано' }));
+        await user.click(
+            screen.getByRole('button', { name: 'Зберегти як вигляд «Збірка» для цього виробу' }),
+        );
+
+        expect(
+            await screen.findByText('Відмова в доступі. Потрібне право: manage_system'),
+        ).toBeInTheDocument();
+        expect(within(cells).getByRole('radio', { name: 'Сховано' })).toHaveAttribute(
+            'aria-checked',
+            'true',
+        );
+    });
+
+    it('ghosts everything but the solder for the solder points, never saved', async () => {
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(aTuning({ stage_views: aViewsBlock() }));
+        const user = userEvent.setup();
+        show();
+
+        await user.click(await screen.findByRole('button', { name: 'Показати лише точки пайки' }));
+
+        await waitFor(() =>
+            expect(new Set(Object.values(lastStates()))).toEqual(new Set(['ghost'])),
+        );
+        expect(screen.queryByRole('radiogroup')).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Зберегти як вигляд/ })).toBeNull();
+    });
+
+    it('names a view that waits in the header and enables the publish for it', async () => {
+        const moved = { ...DEFAULT_VIEWS.soldering, cells: 'shown' } as const;
+        vi.mocked(catalogApi.getTuning).mockResolvedValue(
+            aTuning({
+                stale: true,
+                stage_views: aViewsBlock({
+                    saved: {
+                        assembly: {},
+                        welding: {},
+                        soldering: { cells: 'shown' },
+                        testing: {},
+                    },
+                    effective: { ...DEFAULT_VIEWS, soldering: moved },
+                }),
+            }),
+        );
+        show();
+
+        expect(await screen.findByText(/· вигляд «Паяння» ще не на столах$/)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Показувати на столах' })).toBeEnabled();
+        expect(screen.queryByText(/Файл на столах ще без чинних назв/)).toBeNull();
+    });
+
+    it('shows no stage row for a state without views', async () => {
+        show();
+
+        expect(await screen.findByText(/^На столах: версія від/)).toBeInTheDocument();
+        expect(screen.queryByRole('group', { name: 'Вигляд моделі' })).toBeNull();
     });
 });

@@ -397,6 +397,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                         }
                         idle={pane === 'scan' && freeTile ? <LoginQrTile /> : undefined}
                         foundAt="assembly"
+                        stage={view.effective_kind ?? view.workplace.station_kind}
                     />
                 </div>
 
@@ -541,6 +542,7 @@ export default function AssemblyStation({ code, view }: AssemblyStationProps) {
                                     onDismiss={dismiss}
                                     fieldKeyDown={fieldKeyDown}
                                     printSlot={printSlot}
+                                    stage={view.effective_kind ?? view.workplace.station_kind}
                                 />
                             ) : (
                                 <p className="rounded-lg border border-line bg-surface px-[2.5vmin] py-[3vmin] text-st-header text-ink-muted">

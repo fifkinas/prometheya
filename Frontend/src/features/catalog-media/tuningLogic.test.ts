@@ -259,6 +259,15 @@ describe('publishButton', () => {
         });
         expect(publishButton(0, false).enabled).toBe(false);
     });
+
+    it('is enabled for a saved stage view that waits, and drafts still win the label', () => {
+        expect(publishButton(0, true, 1)).toEqual({
+            label: 'Показувати на столах',
+            enabled: true,
+        });
+        expect(publishButton(0, false, 2).enabled).toBe(true);
+        expect(publishButton(2, true, 1).label).toBe('Показувати на столах: 2 зміни');
+    });
 });
 
 describe('screenStateOf', () => {

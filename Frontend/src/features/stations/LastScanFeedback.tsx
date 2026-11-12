@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import type { ScanEvent, ScanResult } from '@/api/production.api';
+import type { ScanEvent, ScanResult, StationKind } from '@/api/production.api';
 import { plural } from '@/lib/plural';
 import { eventStageLabel, STATION_KIND_LABELS } from '@/features/production/stageLabels';
 import { serialForPeople } from '@/lib/serial';
@@ -237,6 +237,8 @@ interface LastScanFeedbackProps {
     idle?: ReactNode;
     /** The work table this screen is, which names a defect found here («КЯ-10»). */
     foundAt?: FloorDefectKind | undefined;
+    /** The table's stage: the scanned pack's model opens in its view («Р-25g-c»). */
+    stage?: StationKind | null | undefined;
 }
 
 function shortText(length: number): string {
@@ -335,6 +337,7 @@ export default function LastScanFeedback({
     lead,
     idle,
     foundAt,
+    stage = null,
 }: LastScanFeedbackProps) {
     const [fadedAt, setFadedAt] = useState<number | null>(null);
     const flash = useScanFlash();
@@ -522,6 +525,7 @@ export default function LastScanFeedback({
                             name={card.name}
                             media={card.media}
                             fill
+                            stage={stage}
                         />
                     </div>
                     {!refusal && (

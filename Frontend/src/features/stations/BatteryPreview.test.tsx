@@ -5,8 +5,16 @@ import BatteryPreview from './BatteryPreview';
 
 // three.js has no WebGL in jsdom; the mock reports the height it was given.
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
-    default: ({ url, heightClass }: { url: string; heightClass?: string }) => (
-        <div data-testid="model-viewer" data-height={heightClass ?? ''}>
+    default: ({
+        url,
+        heightClass,
+        stage,
+    }: {
+        url: string;
+        heightClass?: string;
+        stage?: string | null;
+    }) => (
+        <div data-testid="model-viewer" data-height={heightClass ?? ''} data-stage={stage ?? ''}>
             {url}
         </div>
     ),
@@ -49,6 +57,20 @@ describe('BatteryPreview — the size of the article on a station («У-4c»)', 
         const photo = screen.getByRole('img', { name: 'Фото: 13S4P Ebike' });
         expect(photo).toHaveClass(WIDE, 'w-full');
         expect(photo).not.toHaveClass('h-56');
+    });
+
+    it('hands the table stage to the viewer, and none from the panel («Р-25g-c»)', async () => {
+        const { unmount } = render(
+            <Preview batteryId={7} name="13S4P Ebike" media={MODEL} stage="soldering" />,
+        );
+        expect(await screen.findByTestId('model-viewer')).toHaveAttribute(
+            'data-stage',
+            'soldering',
+        );
+        unmount();
+
+        render(<Preview batteryId={7} name="13S4P Ebike" media={MODEL} />);
+        expect(await screen.findByTestId('model-viewer')).toHaveAttribute('data-stage', '');
     });
 
     it('keeps the photo at 224 px without wide', () => {

@@ -32,7 +32,11 @@ afterEach(() => resetOutboxForTests());
 
 // three.js has no WebGL in jsdom; the viewer's own tests are its business.
 vi.mock('@/features/catalog-media/ModelViewer', () => ({
-    default: ({ url }: { url: string }) => <div data-testid="model-viewer">{url}</div>,
+    default: ({ url, stage }: { url: string; stage?: string | null }) => (
+        <div data-testid="model-viewer" data-stage={stage ?? ''}>
+            {url}
+        </div>
+    ),
 }));
 
 const BATTERIES: StationBattery[] = [
@@ -631,9 +635,10 @@ describe('AssemblyStation', () => {
 
         await user.click(await screen.findByRole('button', { name: /PRO-3S4P-21700-EVE50E-01/ }));
 
-        expect(await screen.findByTestId('model-viewer')).toHaveTextContent(
-            '/api/v1/catalog/battery/12/model3d?v=abc123',
-        );
+        const viewer = await screen.findByTestId('model-viewer');
+        expect(viewer).toHaveTextContent('/api/v1/catalog/battery/12/model3d?v=abc123');
+        // «Р-25g-c»: the confirmation opens the model in the assembly view.
+        expect(viewer).toHaveAttribute('data-stage', 'assembly');
         expect(
             screen.getByRole('checkbox', { name: 'Виріб на вигляд як модель' }),
         ).toBeInTheDocument();
