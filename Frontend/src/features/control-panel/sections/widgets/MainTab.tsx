@@ -202,14 +202,8 @@ export default function MainTab({
             // scrolling to a card that is not rendered lands nowhere at all.
             setSection('export');
             setStatusFilter(filter);
-            rosterRef.current?.scrollIntoView({
-                // docs/frontend.md: an animated jump is exactly what this setting
-                // asks us not to do, and it can make a person motion-sick.
-                behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                    ? 'auto'
-                    : 'smooth',
-                block: 'start',
-            });
+            // Never animated: no smooth scrolling anywhere (owner, 30.10.2026).
+            rosterRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
         },
         [setSection],
     );
@@ -315,19 +309,25 @@ export default function MainTab({
                 <PrintMatrixPanel analytics={analytics} />
             </TabPanel>
 
-            {/* manage_system is the same permission that gates the final
-                merge on the backend. */}
+            {/* «Панель › Зміна › День» («Р-27d» 3d-2): the shift's life,
+                draft → closed → exported, one block under another — who has
+                handed in («Статуси бригадирів»), the merge and download
+                («Зведення та вивантаження»), and under its header
+                «Закриття дня» with «Фінальне зведення». Each act is the one
+                it was on «Вивантаження й табель». The counters and the roster
+                follow until «Люди › Явка» takes them (3d-1). manage_system is
+                the same permission that gates the final merge on the backend. */}
             <TabPanel id="export" active={section} nested={view !== undefined}>
                 <div className="flex flex-col gap-8">
-                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
-
-                    {/* The two things that answer «що зараз на заводі»: who is
-                        on shift, and who is on the floor. */}
                     <LiveShiftsPanel
                         visibleLiveShifts={visibleLiveShifts}
                         canSubmitForForeman={canOverrideAttendance}
                         attDate={attDate}
                     />
+
+                    <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
+
+                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
 
                     {/* scroll-mt: the app's header is sticky, so a bare
                         scrollIntoView parks the card's title underneath it. */}
@@ -345,7 +345,6 @@ export default function MainTab({
                             showTint={showTint}
                         />
                     </div>
-                    <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
                 </div>
             </TabPanel>
 

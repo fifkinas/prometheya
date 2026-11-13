@@ -1,4 +1,4 @@
-import type { NextBreak, StationBatch, StationView } from '@/api/production.api';
+import type { NextBreak, StationBatch, StationDay, StationView } from '@/api/production.api';
 import { plural } from '@/lib/plural';
 import { shortSerial } from '@/lib/serial';
 
@@ -11,6 +11,28 @@ import { shortSerial } from '@/lib/serial';
 /** «68,3» — one decimal with the Ukrainian comma; a whole number without it. */
 export function decimalUk(value: number): string {
     return Number.isInteger(value) ? String(value) : value.toFixed(1).replace('.', ',');
+}
+
+/**
+ * How much of one «Заряд» segment is filled, 0…1 («Р-27g»): segment `index`
+ * holds the percent from index × 10 to index × 10 + 10, so the segment in
+ * progress fills partly and every scan moves it (89 % is eight full segments
+ * and the ninth nine tenths).
+ */
+export function segmentFill(percent: number, index: number): number {
+    return Math.max(0, Math.min(1, percent / 10 - index));
+}
+
+/**
+ * Pieces of the article in hand made past the norm: the whole part of
+ * (percent − 100) / 100 × its norm. Null under one piece and when the article
+ * has no norm — the line is then not drawn at all.
+ */
+export function overNormPieces(day: StationDay): number | null {
+    if (day.percent === null || day.percent <= 100 || day.norm === null) return null;
+    // A hair over the whole, so 125,0 % of 4 reads one piece and not a float's 0,999….
+    const pieces = Math.floor(((day.percent - 100) / 100) * day.norm + 1e-9);
+    return pieces >= 1 ? pieces : null;
 }
 
 /** The table's own count for today, in the words of its stage. */

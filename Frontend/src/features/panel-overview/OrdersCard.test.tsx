@@ -20,7 +20,12 @@ describe('OrdersCard', () => {
             '№ 418',
             '№ 421',
         ]);
-        expect(within(second).getByText('№ 418 · ФОП Гнатюк')).toBeInTheDocument();
+        // The number is a mono span of its own («Р-27f»): set in Plex Mono, read with the customer.
+        expect(within(second).getByText('№ 418')).toHaveClass('font-mono');
+        expect(within(second).getByText('№ 418').parentElement).toHaveTextContent(
+            '№ 418 · ФОП Гнатюк',
+        );
+        expect(within(second).getByText('PRO-8S4P-21700-50S')).toHaveClass('font-mono');
         expect(within(second).getByText('PRO-8S4P-21700-50S')).toBeInTheDocument();
         expect(within(second).getByText('164 з 200')).toBeInTheDocument();
         expect(within(second).getByText('до 08.11')).toBeInTheDocument();

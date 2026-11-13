@@ -41,9 +41,10 @@ vi.mock('@/features/control-panel/sections/ChangesTab', () => ({
 // «Схема залу» lives inside «Огляд»; the stub only says whether the panel
 // handed the tab the way to it.
 vi.mock('@/features/control-panel/sections/widgets/MainTab.tsx', () => ({
-    default: ({ openScheme }: { openScheme?: () => void }) => (
+    default: ({ openScheme, view }: { openScheme?: () => void; view?: string }) => (
         <>
             <div>main-tab-stub</div>
+            <div>main-view:{view ?? 'own'}</div>
             {openScheme && (
                 <button type="button" onClick={openScheme}>
                     open-scheme
@@ -102,8 +103,11 @@ vi.mock('@/features/control-panel/sections/production/ProductionSection', () => 
 }));
 // «Зміна» and the HR page: the two pages brought in, each says how it was mounted.
 vi.mock('@/TabletApp/components/ForemanDashboard', () => ({
-    default: ({ embedded }: { embedded?: boolean }) => (
-        <p>foreman-dashboard:{embedded ? 'embedded' : 'page'}</p>
+    default: ({ embedded, tab }: { embedded?: boolean; tab?: string }) => (
+        <>
+            <p>foreman-dashboard:{embedded ? 'embedded' : 'page'}</p>
+            <p>shift-tab:{tab ?? 'none'}</p>
+        </>
     ),
 }));
 vi.mock('@/TabletApp/components/HRDashboardDirect', () => ({
@@ -420,10 +424,49 @@ describe('The panel for a foreman', () => {
 
         expect(sidebar()).toEqual(['Зміна', 'Люди', 'Друк', 'Склад']);
         expect(window.location.pathname).toBe('/panel/shift/hours');
-        expect(itemTabs()).toEqual(['Люди і години', 'Виробіток']);
+        expect(itemTabs()).toEqual(['Люди і години', 'Виробіток', 'Брак']);
         expect(screen.getByText('foreman-dashboard:embedded')).toBeInTheDocument();
+        expect(screen.getByText('shift-tab:ATTENDANCE')).toBeInTheDocument();
         // Not behind the door: the director's dashboard is not read for him.
         expect(useDirectorData).toHaveBeenCalledWith(null, expect.any(String), FOREMAN, false);
+    });
+
+    it('draws «Брак» as the foreman’s book on its own tab (3d-2)', () => {
+        withSession(FOREMAN, { rank: 3 });
+        renderAt('/panel/shift/defects');
+
+        expect(window.location.pathname).toBe('/panel/shift/defects');
+        expect(screen.getByText('shift-tab:DEFECTS')).toBeInTheDocument();
+    });
+
+    it('sends him from «День», which is not his, to his shift', () => {
+        withSession(FOREMAN, { rank: 3 });
+        renderAt('/panel/shift/day');
+
+        expect(window.location.pathname).toBe('/panel/shift/hours');
+        expect(screen.queryByText(/main-view:/)).not.toBeInTheDocument();
+    });
+
+    it('takes the old foreman address of the eight-section panel to «Люди і години»', () => {
+        withSession(FOREMAN, { rank: 3 });
+        renderAt('/panel/shift/shift');
+
+        expect(window.location.pathname).toBe('/panel/shift/hours');
+        expect(screen.getByText('shift-tab:ATTENDANCE')).toBeInTheDocument();
+    });
+});
+
+/** «Зміна › День» (3d-2): the shift's life for whoever closes the day. */
+describe('The panel’s «День»', () => {
+    it('gives the director four tabs in «Зміна» and draws «День» from the day’s blocks', () => {
+        withSession(['access_control_panel', 'view_all_logs', 'submit_reports', 'manage_system'], {
+            rank: 6,
+        });
+        renderAt('/panel/shift/day');
+
+        expect(window.location.pathname).toBe('/panel/shift/day');
+        expect(itemTabs()).toEqual(['Люди і години', 'Виробіток', 'Брак', 'День']);
+        expect(screen.getByText('main-view:export')).toBeInTheDocument();
     });
 });
 

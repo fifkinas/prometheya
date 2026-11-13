@@ -28,6 +28,7 @@ import {
     Puzzle,
     ScanLine,
     Settings,
+    ShieldAlert,
     ShieldCheck,
     SlidersHorizontal,
     Sun,
@@ -226,7 +227,9 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         path: 'shift',
         label: 'Зміна',
         icon: ClipboardCheck,
-        // «Брак» joins in pass 3d-2: it has no screen of its own today.
+        // R1: the foreman's page lost its own row of six. The shift is these
+        // four; «Друк», «Штат», «Столи» and «Склад» left for their sections
+        // (P-105b fork 4 ★).
         tabs: [
             {
                 key: 'hours',
@@ -240,7 +243,17 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 icon: Hammer,
                 parts: one('shift', 'shift.output'),
             },
-            // «Вивантаження й табель»: the shift's life, draft → closed → exported.
+            // 3d-2: the defect form out of «Виробіток»'s history modal.
+            {
+                key: 'defects',
+                label: 'Брак',
+                icon: ShieldAlert,
+                parts: one('shift', 'shift.defects'),
+            },
+            // «День» (3d-2): «Статуси бригадирів», «Зведення та вивантаження»,
+            // «Закриття дня» and «Фінальне зведення» — the shift's life, draft →
+            // closed → exported, for whoever closes the day: the rule of
+            // «Огляд › Вивантаження й табель» they came from.
             { key: 'day', label: 'День', icon: CalendarCheck, parts: one('main', 'shift.day') },
         ],
     },

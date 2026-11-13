@@ -54,7 +54,7 @@ export default function OrdersCard({
         body = (
             <>
                 {stale && <CardNote>{stale}</CardNote>}
-                <ul className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
+                <ul className="m-0 flex-1 list-none p-0">
                     {rows.map((order) => {
                         const share =
                             order.percent !== undefined
@@ -67,9 +67,13 @@ export default function OrdersCard({
                             >
                                 <div className="flex min-w-0 flex-[1.4] flex-col">
                                     <b className="truncate text-[14px] font-semibold text-ink tabular-nums">
-                                        {orderTitle(order)} · {order.customer}
+                                        <span className="font-mono">{orderTitle(order)}</span> ·{' '}
+                                        {order.customer}
                                     </b>
-                                    <span className="truncate text-[12.5px] text-ink-muted">
+                                    <span
+                                        className="truncate font-mono text-[13px] text-ink-muted"
+                                        title={articlesOf(order)}
+                                    >
                                         {articlesOf(order)}
                                     </span>
                                 </div>

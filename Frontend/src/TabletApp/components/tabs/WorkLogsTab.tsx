@@ -7,16 +7,13 @@ import {
     useWorkersQuery,
     useCurrentShiftQuery,
     useActiveBatteriesQuery,
-    useDefectOptionsQuery,
 } from '@/features/foreman/api/foremanQueries';
-import {
-    useAddWorkLogMutation,
-    useDeleteWorkLogMutation,
-} from '@/features/foreman/api/foremanMutations';
+import { useAddWorkLogMutation } from '@/features/foreman/api/foremanMutations';
 import WorkLogHistoryModal from '@/TabletApp/components/modals/WorkLogHistoryModal';
 import WorkerPicker from '@/TabletApp/components/tabs/worklogs/WorkerPicker';
 import BatteryPicker from '@/TabletApp/components/tabs/worklogs/BatteryPicker';
 import HistoryList, { type AggregatedLog } from '@/TabletApp/components/tabs/worklogs/HistoryList';
+import { useWorkLogRemoval } from '@/TabletApp/components/tabs/worklogs/useWorkLogRemoval';
 import { Button, useToast } from '@/components/ui';
 
 export default function WorkLogsTab() {
@@ -27,12 +24,11 @@ export default function WorkLogsTab() {
     const { data: workersList = [] } = useWorkersQuery(foremanCode || '');
     const { data: shiftData } = useCurrentShiftQuery(foremanCode || '');
     const { data: dbBatteries = [] } = useActiveBatteriesQuery();
-    const { data: defectOptions } = useDefectOptionsQuery();
 
     const addWorkLogMut = useAddWorkLogMutation();
-    const deleteWorkLogMut = useDeleteWorkLogMutation();
 
     const currentShiftId = shiftData?.status === 'success' ? shiftData.shift_id : null;
+    const removal = useWorkLogRemoval(currentShiftId);
     // Memoised because the `|| []` branch produced a fresh array on every render,
     // which re-ran the aggregation below on every keystroke in the amount field.
     const workLogs = useMemo(
@@ -173,102 +169,12 @@ export default function WorkLogsTab() {
         );
     };
 
-    // The defect goes onto the same worker x battery x phase row the modal was
-    // opened from. The modal closes on success: its `history` prop is a snapshot,
-    // so leaving it open would show a list without the defect that was just saved.
-    const handleAddDefect = (amountStr: string, reason: string, stage: string) => {
-        const defectAmount = Number(amountStr);
-        if (
-            !selectedAggLog ||
-            !currentShiftId ||
-            !Number.isFinite(defectAmount) ||
-            defectAmount <= 0
-        )
-            return;
-        addWorkLogMut.mutate(
-            {
-                shiftId: currentShiftId,
-                workerId: selectedAggLog.worker_id,
-                orderId: null,
-                batteryName: selectedAggLog.battery_name,
-                taskType: selectedAggLog.task_type,
-                amount: defectAmount,
-                timePeriod: activePeriod,
-                isDefect: true,
-                // Both optional by owner decision — an empty string means the
-                // foreman did not say, and travels as null.
-                defectReason: reason || null,
-                defectStage: stage || null,
-            },
-            {
-                onSuccess: () => {
-                    setSelectedAggLog(null);
-                    toast.success('Брак зафіксовано');
-                },
-                onError: (error: Error) =>
-                    toast.error(error.message || 'Не вдалося зберегти брак', 6000),
-            },
-        );
-    };
-
-    /**
-     * Delete the entry, then offer the way back — no confirm first.
-     *
-     * A foreman clearing up a shift taps «Так» dozens of times and stops
-     * reading the question by the fourth one, so the dialog cost a tap on
-     * every deletion and protected on none of them. It had become a reflex,
-     * which is the opposite of a safeguard (C-12).
-     *
-     * Undo re-adds the row rather than resurrecting it: the server has no
-     * un-delete and the entry gets a new id. Nothing downstream cares — the
-     * history groups by worker, battery and task, and the merge in
-     * core/output.py works on those, not on ids.
-     *
-     * The values come off the entry that was deleted, not off the form. The
-     * form holds whatever the foreman has typed since, and the phase in
-     * particular is a tab he may well have switched.
-     */
+    // A defect is written on «Брак» since «Р-27d» 3d-2; the history modal
+    // still lists the defect rows beside the output and deletes either.
     const handleDelete = (logId: number) => {
         const deleted = selectedAggLog?.history.find((entry) => entry.id === logId);
-
-        deleteWorkLogMut.mutate(logId, {
-            // The modal closes on success only: on a refusal the row is still
-            // there, and closing the list it lives in would say otherwise.
-            onSuccess: () => {
-                setSelectedAggLog(null);
-                if (!currentShiftId || !deleted) {
-                    // Nothing to rebuild it from. Better to say plainly that it
-                    // is gone than to show a button that would do nothing.
-                    toast.success('Запис видалено');
-                    return;
-                }
-                toast.undo('Запис видалено', () => {
-                    addWorkLogMut.mutate(
-                        {
-                            shiftId: currentShiftId,
-                            workerId: deleted.worker_id,
-                            orderId: deleted.order_id ?? null,
-                            batteryName: deleted.battery_name,
-                            taskType: deleted.task_type,
-                            amount: deleted.amount,
-                            timePeriod: deleted.time_period,
-                            isDefect: deleted.is_defect ?? false,
-                            defectReason: deleted.defect_reason ?? null,
-                            defectStage: deleted.defect_stage ?? null,
-                        },
-                        {
-                            onSuccess: () => toast.success('Запис повернуто'),
-                            // A failed undo is the one case where the foreman
-                            // has to be told: he thinks the row is back.
-                            onError: (error: Error) =>
-                                toast.error(error.message || 'Не вдалося повернути запис', 6000),
-                        },
-                    );
-                });
-            },
-            onError: (error: Error) =>
-                toast.error(error.message || 'Не вдалося видалити запис', 6000),
-        });
+        // The modal closes on success: its `history` prop is a snapshot.
+        removal.remove(logId, deleted, () => setSelectedAggLog(null));
     };
 
     const setInputAmount = (val: string) => {
@@ -312,9 +218,7 @@ export default function WorkLogsTab() {
                 aggLog={selectedAggLog}
                 onClose={() => setSelectedAggLog(null)}
                 onDelete={handleDelete}
-                onAddDefect={handleAddDefect}
-                defectOptions={defectOptions}
-                isPending={addWorkLogMut.isPending || deleteWorkLogMut.isPending}
+                isPending={addWorkLogMut.isPending || removal.isPending}
             />
 
             {/* TIME SWITCH */}

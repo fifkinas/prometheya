@@ -367,7 +367,9 @@ export default function StationHeader({
                 )}
                 {/* «СК-29»: the kiosk identity, beside the table's code — what
                     the admin compares with this PC's row on «Пристрої». */}
-                {kiosk && <p className="shrink-0 tnum text-ink-subtle">{`${code} · ${kiosk}`}</p>}
+                {kiosk && (
+                    <p className="shrink-0 font-mono tnum text-ink-subtle">{`${code} · ${kiosk}`}</p>
+                )}
             </div>
 
             {cabinetOpen && (

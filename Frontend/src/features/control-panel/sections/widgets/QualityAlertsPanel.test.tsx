@@ -7,7 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import { directorApi, type QualityAlerts } from '@/api/director.api';
 import { ToastProvider } from '@/components/ui';
-import QualityAlertsPanel from './QualityAlertsPanel';
+import { todayKyivISO } from '@/lib/date';
+import QualityAlertsPanel, { QualityThresholdsPanel } from './QualityAlertsPanel';
 
 vi.mock('@/api/director.api', () => ({
     directorApi: {
@@ -65,18 +66,31 @@ const ANSWER: QualityAlerts = {
     },
 };
 
-function renderPanel({ canEdit = true }: { canEdit?: boolean } = {}) {
+const RULE =
+    'Бригадир отримує сигнал, коли брак людини або виробу за 7 днів сягає 10 % ' +
+    '(якщо виготовлено щонайменше 20 пакетів), і коли стіл дає 3 відмови сканів поспіль.';
+
+function wrapperFor() {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    const wrapper = ({ children }: { children: ReactNode }) => (
+    return ({ children }: { children: ReactNode }) => (
         <QueryClientProvider client={queryClient}>
             <ToastProvider>{children}</ToastProvider>
         </QueryClientProvider>
     );
-    return render(<QualityAlertsPanel from="2026-10-31" to="2026-11-06" canEdit={canEdit} />, {
-        wrapper,
+}
+
+/** «Показники»: the period's list under a read-only rule. */
+function renderList({ showRule }: { showRule?: boolean } = {}) {
+    return render(<QualityAlertsPanel from="2026-10-31" to="2026-11-06" showRule={showRule} />, {
+        wrapper: wrapperFor(),
     });
+}
+
+/** «Налаштування»: the threshold editor. */
+function renderPanel({ canEdit = true }: { canEdit?: boolean } = {}) {
+    return render(<QualityThresholdsPanel canEdit={canEdit} />, { wrapper: wrapperFor() });
 }
 
 describe('the quality signals on «Якість»', () => {
@@ -85,21 +99,38 @@ describe('the quality signals on «Якість»', () => {
         vi.mocked(directorApi.getQualityAlerts).mockResolvedValue(ANSWER);
     });
 
-    it('states the rule in the stored numbers and lists what was sent, newest first', async () => {
-        renderPanel();
+    it('lists what was sent, newest first, under the rule as one read-only line', async () => {
+        renderList();
 
         expect(
-            await screen.findByText(
-                'Бригадир отримує сигнал, коли брак людини або виробу за 7 днів сягає 10 % ' +
-                    '(якщо виготовлено щонайменше 20 пакетів), і коли стіл дає 3 відмови сканів поспіль.',
-            ),
+            await screen.findByText(`${RULE} Пороги змінюються на вкладці «Налаштування».`),
         ).toBeInTheDocument();
+        expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Зберегти пороги сигналів' }),
+        ).not.toBeInTheDocument();
         const texts = screen.getAllByText(/^(Стіл|Брак у)/).map((node) => node.textContent);
         expect(texts[0]).toMatch(/^Стіл «Зварювання 1»/);
         expect(texts[1]).toMatch(/^Брак у Тест Зварник/);
         expect(screen.getByText('Отримали: 2 людини')).toBeInTheDocument();
         expect(screen.getByText(/^Не надіслано нікому/)).toBeInTheDocument();
         expect(directorApi.getQualityAlerts).toHaveBeenCalledWith('2026-10-31', '2026-11-06');
+    });
+
+    it('leaves the rule out of the list where the editor states it', async () => {
+        renderList({ showRule: false });
+
+        expect(await screen.findByText('Отримали: 2 людини')).toBeInTheDocument();
+        expect(screen.queryByText(/^Бригадир отримує сигнал/)).not.toBeInTheDocument();
+    });
+
+    it('reads the thresholds for today when there is no period', async () => {
+        renderPanel();
+
+        expect(await screen.findByText(RULE)).toBeInTheDocument();
+        const today = todayKyivISO();
+        expect(directorApi.getQualityAlerts).toHaveBeenCalledWith(today, today);
+        expect(screen.getAllByRole('spinbutton')).toHaveLength(3);
     });
 
     it('gives a reader without the production right the rule and no form', async () => {
@@ -111,6 +142,7 @@ describe('the quality signals on «Якість»', () => {
         expect(
             screen.queryByRole('button', { name: 'Зберегти пороги сигналів' }),
         ).not.toBeInTheDocument();
+        expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     });
 
     it('saves the three numbers and shows the stored rule', async () => {
@@ -177,7 +209,7 @@ describe('the quality signals on «Якість»', () => {
             ...ANSWER,
             alerts: { total: 0, capped: false, rows: [] },
         });
-        renderPanel();
+        renderList();
 
         expect(await screen.findByText('За період сигналів не було')).toBeInTheDocument();
     });

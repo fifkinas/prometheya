@@ -36,7 +36,7 @@ import SecurityTab from '@/features/control-panel/sections/SecurityTab';
 import DevicesTab from '@/features/control-panel/sections/DevicesTab';
 import ChangesTab from '@/features/control-panel/sections/ChangesTab';
 import DoorTab from '@/features/control-panel/sections/door/DoorTab';
-import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
+import ForemanDashboard, { type ShiftTab } from '@/TabletApp/components/ForemanDashboard';
 import HRDashboardBody, { type HrTab } from '@/TabletApp/components/HRDashboardDirect';
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
@@ -167,6 +167,12 @@ const WAREHOUSE_TAB: Record<string, WarehouseSectionId> = {
     auto: 'wh-auto',
 };
 const SYSTEM_PART: Record<string, SystemPart> = { state: 'state', workday: 'workday' };
+/** «Зміна»'s tabs drawn by the foreman's book, by the key of their address. */
+const SHIFT_KEY: Record<ShiftTab, string> = {
+    ATTENDANCE: 'hours',
+    WORK_LOGS: 'output',
+    DEFECTS: 'defects',
+};
 
 /**
  * One tab of «Панель» («Р-27d» 3d-3): the screens the control panel, the
@@ -300,11 +306,11 @@ export default function PanelItemBody({
         />
     );
 
-    const foreman = (which: 'ATTENDANCE' | 'WORK_LOGS') => (
+    const foreman = (which: ShiftTab) => (
         <ForemanDashboard
             embedded
             tab={which}
-            onTab={(next) => ctx.goToTab('shift', next === 'ATTENDANCE' ? 'hours' : 'output')}
+            onTab={(next) => ctx.goToTab('shift', SHIFT_KEY[next])}
             foremanCode={ctx.workerId || ''}
             permissions={permissions}
             printFor={ctx.printFor}
@@ -321,6 +327,8 @@ export default function PanelItemBody({
         case 'shift':
             if (tab === 'hours') return foreman('ATTENDANCE');
             if (tab === 'output') return foreman('WORK_LOGS');
+            if (tab === 'defects') return foreman('DEFECTS');
+            // «День»: the shift's life, draft → closed → exported (3d-2).
             return overview('export');
 
         case 'people':
