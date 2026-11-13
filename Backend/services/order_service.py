@@ -33,6 +33,7 @@ from sqlalchemy.orm import selectinload
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.notification_kinds import audience, kind
 from core.permissions import Permission
+from core.route import stage_word
 from core.security import permissions_for
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import (
@@ -44,7 +45,7 @@ from database.models import (
     ProductionOrderRevision,
     Worker,
 )
-from services import order_stock
+from services import order_stock, production_service
 from services.notification_prefs import filter_chats
 from services.order_reads import (
     article,
@@ -575,23 +576,36 @@ async def ship_order(
     actor: Worker,
     background_tasks: BackgroundTasks,
 ) -> ProductionOrder:
-    """The plant's act: every row has as many packs through «ВТК» as were ordered."""
+    """The plant's act: every row has as many packs done as were ordered.
+
+    Done is past the last stage the plant scans («ЗВ-0a», `core.route`) --
+    «ВТК» while all four are ticked. The order keeps that stage
+    (`shipped_stage`), so it reads whole after the route moves.
+    """
     order = await _locked_order(db, order_id)
     _assert_placed(order)
+    route = await production_service.scan_route(db)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
     for item in order.items:
-        ready = counts.get(item.battery_id, {}).get("ready", 0)
+        ready = route.done(counts.get(item.battery_id, {}))
         if ready < item.quantity:
             raise ConflictError(
-                ship_sentence({"article": article(item), "ready": ready, "quantity": item.quantity})
+                ship_sentence(
+                    {"article": article(item), "ready": ready, "quantity": item.quantity},
+                    route.last,
+                )
             )
 
     order.status = "shipped"
     order.shipped_at = now_kyiv()
     order.shipped_by_name = actor.full_name
+    order.shipped_stage = route.last
     total = sum(item.quantity for item in order.items)
+    by_stage = "" if route.last == "ready" else f", готовність за етапом «{stage_word(route.last)}»"
     _journal(
-        db, actor, f"Відвантажив замовлення {order_title(order)} ({order.customer}): {total} шт"
+        db,
+        actor,
+        f"Відвантажив замовлення {order_title(order)} ({order.customer}): {total} шт{by_stage}",
     )
     await db.commit()
 

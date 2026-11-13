@@ -928,6 +928,21 @@ export const PostOptionSchema = z.object({
 });
 export type PostOption = z.infer<typeof PostOptionSchema>;
 
+/** «ЗВ-0a»: one flag per kind of table — is a pack scanned there. */
+export const ScanRouteSchema = z.object({
+    assembly: z.boolean(),
+    welding: z.boolean(),
+    soldering: z.boolean(),
+    testing: z.boolean(),
+});
+export type ScanRoute = z.infer<typeof ScanRouteSchema>;
+export const FULL_SCAN_ROUTE: ScanRoute = {
+    assembly: true,
+    welding: true,
+    soldering: true,
+    testing: true,
+};
+
 export const ProductionSettingsSchema = z.object({
     current_battery: CurrentBatterySchema.nullable(),
     /** «Р-18»: how long a bound person may go without a scan before the foremen
@@ -936,6 +951,13 @@ export const ProductionSettingsSchema = z.object({
     /** «У-4»: «both» offers «За виробом» beside the orders, «order» only the
         orders. Optional for the same reason as the field above. */
     assembly_pick_mode: z.enum(['both', 'order']).optional(),
+    /** «ЗВ-0a»: the stages packs are scanned at. Absent from an older server, which
+        scanned at all four: a reader takes `FULL_SCAN_ROUTE` when it is absent. */
+    route: ScanRouteSchema.optional(),
+    /** The unit stage a pack must reach to count as done for its order. */
+    ready_stage: z.string().optional(),
+    /** Orders still in work, whose readiness a route change recounts at once. */
+    orders_in_work: z.number().int().optional(),
 });
 export type ProductionSettings = z.infer<typeof ProductionSettingsSchema>;
 export type PickMode = 'both' | 'order';
@@ -2142,6 +2164,12 @@ export const productionApi = {
     setPickMode: async (mode: PickMode): Promise<ProductionSettings> => {
         const res = await api.put<Envelope>(`${BASE}/pick-mode`, { mode });
         return validate(ProductionSettingsSchema, res.data, 'production/pick-mode');
+    },
+
+    /** «ЗВ-0a»: an empty set comes back as the server's own sentence on a 422. */
+    setRoute: async (route: ScanRoute): Promise<ProductionSettings> => {
+        const res = await api.put<Envelope>(`${BASE}/route`, route);
+        return validate(ProductionSettingsSchema, res.data, 'production/route');
     },
 
     /** Which printers a table may be sent to, and what prints when none is chosen. */

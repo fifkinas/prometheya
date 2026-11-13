@@ -61,6 +61,14 @@ from core.logger import logger
 from core.plural import plural
 from core.print_roles import ProductionRole
 from core.printer_registry import PrinterRecord, printer_for, printer_for_kind
+from core.route import (
+    FULL_ROUTE,
+    KIND_STAGE,
+    KIND_WORDS,
+    STAGE_RANK,
+    UNIT_STAGE_WORDS,
+    Route,
+)
 from core.schemas import post_label
 from core.serials import BAD_CHECK_DIGIT, SERIAL_RE, serial_is_wellformed
 from core.serials import mint_serial as _mint_serial
@@ -215,12 +223,8 @@ _LABEL_MAX = 80
 # The admin's word for each kind, for the journal — never the English code.
 # The task names work_logs already stores, and «ВТК» for the testing table:
 # the same words the station screens show (stageLabels.ts).
-_KIND_LABELS = {
-    "assembly": TaskType.ASSEMBLY.value,
-    "welding": TaskType.WELDING.value,
-    "soldering": TaskType.SOLDERING.value,
-    "testing": QC_STAGE,
-}
+# One vocabulary since «ЗВ-0a»: `core.route` holds it, and its test holds it to these.
+_KIND_LABELS = KIND_WORDS
 
 # --- The contract's sentences (verbatim; the frontend shows `detail` as is) ---
 
@@ -340,6 +344,16 @@ READY_REPEAT = "Виріб уже готовий о {time} — повторни�
 # The refusals a queued scan may be meeting only because its previous stage is
 # still in another device's queue («СК-20», `scan_replay.ChainWaitError`).
 CHAIN_REFUSALS = frozenset({NOT_ASSEMBLED, NOT_WELDED, NOT_SOLDERED})
+# «ЗВ-0a»: the sentence for a pack short of the stage a table requires.
+_MISSING_STAGE = {"assembled": NOT_ASSEMBLED, "welded": NOT_WELDED, "soldered": NOT_SOLDERED}
+# A pack already past this table that skipped its stage, unticked on the route:
+# there is no earlier scan to name, so the sentence says where the pack is.
+PASSED_ON = "Цей виріб уже пройшов далі — зараз він «{stage}»."
+# A copy of the CONSTRAINT_MESSAGES line of `ck_production_settings_route_not_empty`.
+ROUTE_EMPTY = "Потрібен хоча б один етап зі сканером."
+# The route decides when an order ships, so its journal row stands with the
+# orders' (`order_service.JOURNAL_TYPE`; that module imports this one).
+ROUTE_JOURNAL_ACTION = "Замовлення"
 
 TESTING_NEEDS_VERDICT = (
     "Це стіл ВТК: скан на екрані стола записує «Готово», а для браку спершу натисніть «Брак»."
@@ -1263,7 +1277,9 @@ def _station_topic(code: str) -> str:
 # =============================================================================
 
 
-def _next_stage(current: str, kind: str, verdict: Verdict | None = None) -> str:
+def _next_stage(
+    current: str, kind: str, verdict: Verdict | None = None, route: Route = FULL_ROUTE
+) -> str:
     """The stage a pack moves to when it is scanned at a table of this kind.
 
     The contract's table, in one place. Raises ConflictError with the refusal
@@ -1277,6 +1293,14 @@ def _next_stage(current: str, kind: str, verdict: Verdict | None = None) -> str:
     soldering sends it to the testing table «для повторної перевірки», so that
     table has to take it — a pack that fails a second check goes to `defect`
     like any other (11.09.2026).
+
+    **What a table demands is the route's** («ЗВ-0a», `core.route`): the highest
+    ticked stage below its own (`Route.required`), not the fixed previous one.
+    A pack at or past it is taken; one short of it is refused with the
+    sentence of the missing stage -- «ще не зібрано» for a `printed` pack while
+    assembly is ticked, else the required stage's own. With nothing ticked
+    below the table a `printed` pack is taken. All four ticked is the table as
+    it always was (`tests/test_route_next_stage.py` holds a frozen copy).
 
     Two stages never reach this function: `discarded` is refused at the door
     by `_assert_live`, which every caller runs on the locked row, because the
@@ -1292,35 +1316,45 @@ def _next_stage(current: str, kind: str, verdict: Verdict | None = None) -> str:
         if current == "defect":
             raise ConflictError(DEFECT_AT_ASSEMBLY)
         raise ConflictError(PAST_ASSEMBLY)
+    if kind not in KIND_STAGE:
+        raise ValueError(f"no stage is scanned at a {kind!r} workplace")
+    own = KIND_STAGE[kind]
+    need = route.required(kind)
+    # The sentence for a pack short of what this table demands.
+    short = ConflictError(_MISSING_STAGE[need] if need is not None else NOT_SOLDERED)
     if current == "printed":
-        raise ConflictError(NOT_ASSEMBLED)
+        if need is None:
+            return own if kind != "testing" else ("ready" if verdict == "ok" else "defect")
+        raise ConflictError(NOT_ASSEMBLED) if route.assembly else short
+    rank = STAGE_RANK.get(current)
+    reached = rank is not None and (need is None or rank >= STAGE_RANK[need])
     if kind == "testing":
-        if current in ("soldered", "defect", "ready"):
+        if current in ("defect", "ready") or reached:
             return "ready" if verdict == "ok" else "defect"
-        raise ConflictError(NOT_SOLDERED)
+        raise short
     if current == "ready":
         raise ConflictError(ALREADY_READY)
     if current == "defect":
         raise ConflictError(IN_DEFECT)
-    if kind == "welding":
-        if current == "assembled":
-            return "welded"
-        raise _SamePassError("welded")
-    if kind == "soldering":
-        if current == "welded":
-            return "soldered"
-        if current == "assembled":
-            raise ConflictError(NOT_WELDED)
-        raise _SamePassError("soldered")
-    raise ValueError(f"no stage is scanned at a {kind!r} workplace")
+    if rank is not None and rank < STAGE_RANK[own]:
+        if reached:
+            return own
+        raise short
+    raise _SamePassError(own)
 
 
-async def _duplicate_refusal(db: AsyncSession, unit: BatteryUnit, stage: str) -> ConflictError:
+async def _duplicate_refusal(
+    db: AsyncSession, unit: BatteryUnit, stage: str, *, passed_on: bool = False
+) -> ConflictError:
     """The duplicate sentence, naming when and by whom this stage was scanned.
 
     HH:MM in Kyiv; «невідомо ким» when the earlier scan paid nobody. When no
     such event exists at all (a pack whose stage was set by hand), the unique
     index's own sentence stands in, since there is no time to name.
+
+    `passed_on` («ЗВ-0a», the same-pass path of a scan): a pack already past
+    this stage with no event of it skipped it while it was unticked, and is
+    told where it stands instead -- «зараз він «Спаяно»».
     """
     row = (
         await db.execute(
@@ -1336,6 +1370,10 @@ async def _duplicate_refusal(db: AsyncSession, unit: BatteryUnit, stage: str) ->
         )
     ).first()
     if row is None:
+        if passed_on and unit.current_stage != stage:
+            return ConflictError(
+                PASSED_ON.format(stage=UNIT_STAGE_WORDS.get(unit.current_stage, unit.current_stage))
+            )
         return ConflictError(ALREADY_PASSED)
     scanned_at, full_name = row
     return ConflictError(
@@ -1459,14 +1497,85 @@ async def current_battery(db: AsyncSession) -> BatteryConfig | None:
     return await db.get(BatteryConfig, settings.current_battery_id)
 
 
+def route_of(settings: ProductionSettings) -> Route:
+    """The plant's «Етапи зі сканером» as `core.route` reads them («ЗВ-0a»)."""
+    return Route(
+        assembly=bool(settings.scan_assembly),
+        welding=bool(settings.scan_welding),
+        soldering=bool(settings.scan_soldering),
+        testing=bool(settings.scan_testing),
+    )
+
+
+async def scan_route(db: AsyncSession) -> Route:
+    """The route, read once per scan inside its transaction -- a plain read, no lock."""
+    return route_of(await ensure_settings(db))
+
+
+async def _orders_in_work(db: AsyncSession) -> int:
+    return int(
+        await db.scalar(
+            select(func.count())
+            .select_from(ProductionOrder)
+            .where(ProductionOrder.status == "placed")
+        )
+        or 0
+    )
+
+
 async def settings_view(db: AsyncSession) -> dict[str, Any]:
     settings = await ensure_settings(db)
     battery = await current_battery(db)
+    route = route_of(settings)
     return {
         "current_battery": battery_dict(battery) if battery else None,
         "idle_after_minutes": settings.idle_after_minutes,
         "assembly_pick_mode": settings.assembly_pick_mode,
+        # «ЗВ-0a»: the ticked stages, the one an order is ready by, and how
+        # many orders in work a change re-reads (the card's confirm says so).
+        "route": route.view(),
+        "ready_stage": route.last,
+        "orders_in_work": await _orders_in_work(db),
     }
+
+
+async def set_route(db: AsyncSession, flags: dict[str, bool], actor: Worker) -> dict[str, Any]:
+    """«Етапи зі сканером» («ЗВ-0a»): where packs are scanned, journaled under «Замовлення».
+
+    Nothing ticked is refused with the CHECK's own sentence before the write.
+    The same set saved twice writes nothing. Every station and every order
+    screen refetches on the signal: what a table takes and when an order is
+    ready both moved.
+    """
+    try:
+        route = Route.from_flags(flags)
+    except ValueError:
+        raise ValidationError(ROUTE_EMPTY) from None
+    settings = await ensure_settings(db)
+    before = route_of(settings)
+    if before != route:
+        settings.scan_assembly = route.assembly
+        settings.scan_welding = route.welding
+        settings.scan_soldering = route.soldering
+        settings.scan_testing = route.testing
+        db.add(
+            AdminActionLog(
+                admin_name=actor.full_name,
+                action_type=ROUTE_JOURNAL_ACTION,
+                description=(
+                    f"Змінив етапи зі сканером: було {before.words()}, стало {route.words()}"
+                ),
+            )
+        )
+        await db.commit()
+        codes = (
+            (await db.execute(select(Workplace.code).where(Workplace.is_active.is_(True))))
+            .scalars()
+            .all()
+        )
+        await _notify(["production", *(_station_topic(c) for c in codes)], "route")
+        await manager.notify_dashboard("orders")
+    return await settings_view(db)
 
 
 async def set_pick_mode(db: AsyncSession, mode: str, actor: Worker) -> dict[str, Any]:
@@ -2608,16 +2717,7 @@ async def erase_labels(
 TEST_UNIT_CONFIRM_MISMATCH = "Введіть номер виробу ще раз — цифри не збігаються"
 
 # The journal says the stage in the panel's words (`features/production/stageLabels.ts`).
-_UNIT_STAGE_WORDS = {
-    "printed": "Надруковано",
-    "assembled": "Зібрано",
-    "welded": "Зварено",
-    "soldered": "Спаяно",
-    "ready": "Готово",
-    "defect": "Брак",
-    "scrapped": "Списано",
-    "discarded": "Викинуто",
-}
+_UNIT_STAGE_WORDS = UNIT_STAGE_WORDS  # kept in `core.route` since «ЗВ-0a»
 
 
 async def delete_test_unit(
@@ -3042,12 +3142,15 @@ async def record_scan(
         repeat = await _assembly_duplicate(db, unit)
         if repeat is not None:
             raise repeat
+    route = await scan_route(db)
     try:
-        target = _next_stage(unit.current_stage, kind)
+        target = _next_stage(unit.current_stage, kind, route=route)
     except _SamePassError as same:
-        raise await _duplicate_refusal(db, unit, same.stage) from None
+        raise await _duplicate_refusal(db, unit, same.stage, passed_on=True) from None
     except ConflictError as refused:
         raise await _held_back(refused, clock) from None
+    # «ЗВ-0a»: the scan that takes the pack out of `printed`, at whichever stage.
+    first_scan = unit.current_stage == "printed"
 
     event = StageEvent(
         unit_id=unit.id,
@@ -3084,9 +3187,14 @@ async def record_scan(
     await db.flush()
     # «У-7»: the pack exists now, and with the switch on it takes its own
     # components off the shelf in this same transaction. A short shelf is a
-    # sentence on the result line, never a refused scan.
+    # sentence on the result line, never a refused scan. «ЗВ-0a»: on the pack's
+    # first stage scan, whichever table that is -- and still on an assembly
+    # scan, which is what writes off a row minted before «П-1». Once a pack:
+    # `write_off_unit` ends on an existing row.
     shortage = (
-        await scan_write_off.write_off_unit(db, unit, worker) if target == "assembled" else []
+        await scan_write_off.write_off_unit(db, unit, worker)
+        if first_scan or target == "assembled"
+        else []
     )
     result = await _scan_result(db, unit, event, worker, workplace.code)
     result["stock_shortage"] = shortage
@@ -3170,10 +3278,13 @@ async def record_test_result(
     if replay is not None:
         return replay
     _assert_live(unit)
+    route = await scan_route(db)
     try:
-        target = _next_stage(unit.current_stage, "testing", verdict)
+        target = _next_stage(unit.current_stage, "testing", verdict, route)
     except ConflictError as refused:
         raise await _held_back(refused, clock) from None
+    # «ЗВ-0a»: with nothing ticked before «ВТК» this may be the pack's first scan.
+    first_scan = unit.current_stage == "printed"
     at = clock.at if clock is not None else now_kyiv()
     if ok:
         await _ready_repeat(db, unit, at)
@@ -3196,7 +3307,10 @@ async def record_test_result(
     unit.defect_reason = reason
     unit.defect_stage = stage
     await db.flush()
+    # «У-7» on the first stage scan («ЗВ-0a»), as `record_scan` does it.
+    shortage = await scan_write_off.write_off_unit(db, unit, worker) if first_scan else []
     result = await _scan_result(db, unit, event, worker, workplace.code)
+    result["stock_shortage"] = shortage
     _with_clock(result, clock)
     marked = await _mark_exported_day(db, unit.serial, clock)
     await _credit_note(
@@ -3207,6 +3321,8 @@ async def record_test_result(
     await _after_trusted_write(db, workplace.code, clock, marked)
 
     await _notify([_station_topic(workplace.code), "production"], "scan" if ok else "defect")
+    if first_scan:
+        await warehouse_ledger.announce(db)
     if not ok:
         quality_alerts.schedule_defect_check(event_id)
     return result
@@ -3217,7 +3333,7 @@ async def record_test_result(
 # =============================================================================
 
 
-def _assert_floor_holdable(unit: BatteryUnit, kind: str) -> None:
+def _assert_floor_holdable(unit: BatteryUnit, kind: str, route: Route = FULL_ROUTE) -> None:
     """Refuse a pack this table cannot be holding: past it, or not yet at it.
 
     `_next_stage` is the line's table: a pack it would move on is the one this
@@ -3225,11 +3341,12 @@ def _assert_floor_holdable(unit: BatteryUnit, kind: str) -> None:
     stage -- but welding answers that for a soldered pack too, so the stage is
     compared. A pack short of the table keeps the scan's own refusal
     (NOT_WELDED); anything later, `ready` included, gets the past-table one.
+    The table's demand is the route's, as for a scan («ЗВ-0a»).
     """
     own = _SCAN_STAGE[kind]
     current = unit.current_stage
     try:
-        _next_stage(current, kind)
+        _next_stage(current, kind, None, route)
     except _SamePassError:
         if current == own:
             return
@@ -3285,7 +3402,7 @@ async def _floor_defect(
         raise ConflictError(DEFECT_ON_A_BLANK.format(serial=unit.serial))
     if unit.current_stage == "defect":
         raise ConflictError(IN_DEFECT)
-    _assert_floor_holdable(unit, kind)
+    _assert_floor_holdable(unit, kind, await scan_route(db))
     reached = PRODUCER_EVENT[stage]
     if _PASS_ORDER.index(reached) > _PASS_ORDER.index(unit.current_stage):
         raise ConflictError(FLOOR_DEFECT_NOT_REACHED.format(serial=unit.serial, stage=stage))

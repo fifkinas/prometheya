@@ -2,8 +2,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
-import type { OrderEta } from '@/api/orders.api';
-import { orderItem } from '@/test/orders';
+import { OrderSchema, readiness, type OrderEta } from '@/api/orders.api';
+import { order, orderItem } from '@/test/orders';
 
 import { durationWords, etaSentence } from './etaWords';
 import { EtaBlock, OrderProgress } from './OrderProgress';
@@ -120,6 +120,10 @@ describe('the date', () => {
             etaSentence({ state: 'unknown', unknown_stage: 'soldered', articles: [], ahead: [] }),
         ).toBe('Термін ще не порахувати: темп паяння ще не виміряно');
         expect(etaSentence({ state: 'done', articles: [] })).toBe('Усе пройшло ВТК');
+        // «ЗВ-0a»: a short route is done at its own last stage.
+        expect(etaSentence({ state: 'done', articles: [], last: 'assembled' })).toBe(
+            'Усе пройшло збирання',
+        );
     });
 
     it('opens its basis: the queue, the bottleneck, the minutes per article', async () => {
@@ -150,5 +154,31 @@ describe('the date', () => {
         expect(screen.getByText(/темп збирання ще не виміряно/)).toHaveClass('text-warning');
         await user.click(screen.getByText('На чому базується'));
         expect(screen.getByText('Перед ним у черзі замовлень немає.')).toBeInTheDocument();
+    });
+});
+
+describe('readiness («ЗВ-0a»)', () => {
+    it('reads an order from an older server as counted by «ВТК» on the full route', () => {
+        const parsed = OrderSchema.parse(order());
+        expect(parsed.route_full).toBeUndefined();
+        expect(readiness(parsed)).toEqual({
+            stage: 'ready',
+            word: 'ВТК',
+            full: true,
+            shippedStage: null,
+        });
+    });
+
+    it('passes the server answer through when it is there', () => {
+        expect(
+            readiness(
+                order({
+                    ready_stage: 'assembled',
+                    ready_stage_word: 'Збірка',
+                    route_full: false,
+                    shipped_stage: 'assembled',
+                }),
+            ),
+        ).toEqual({ stage: 'assembled', word: 'Збірка', full: false, shippedStage: 'assembled' });
     });
 });

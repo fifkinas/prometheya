@@ -28,6 +28,7 @@ import PrintedLabelsCard from './PrintedLabelsCard';
 import ProductivityView from './ProductivityView';
 import ReadyTodayCard from './ReadyTodayCard';
 import ReconciliationView from './ReconciliationView';
+import ScanRouteCard from './ScanRouteCard';
 import StageWipCard from './StageWipCard';
 import TempoByArticleCard from './TempoByArticleCard';
 import WorkplacesCard from './WorkplacesCard';
@@ -298,6 +299,7 @@ export default function ProductionPanel({
                 <TabPanel id="tables" active={tab}>
                     <div className="flex flex-col gap-6">
                         <CurrentBatteryCard />
+                        <ScanRouteCard />
                         <PrintedLabelsCard />
                         <LabelBinCard canErase={canErase} />
                         <WorkplacesCard />

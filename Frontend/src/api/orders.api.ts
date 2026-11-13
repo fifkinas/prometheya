@@ -66,7 +66,12 @@ export type EtaStage = z.infer<typeof EtaStageSchema>;
  * nobody has timed yet (no date is said), or the date with its basis.
  */
 export const OrderEtaSchema = z.discriminatedUnion('state', [
-    z.object({ state: z.literal('done'), articles: z.array(ArticleTimesSchema) }),
+    z.object({
+        state: z.literal('done'),
+        articles: z.array(ArticleTimesSchema),
+        /** «ЗВ-0a»: the last ticked stage when it is not «ВТК»; absent on the full route. */
+        last: WorkStageSchema.optional(),
+    }),
     z.object({
         state: z.literal('unknown'),
         unknown_stage: WorkStageSchema,
@@ -161,8 +166,33 @@ export const OrderSchema = z.object({
     spoiled: z.record(z.string(), z.number().int()).optional(),
     /** Null once the order is shipped or cancelled. */
     eta: OrderEtaSchema.nullable().optional(),
+    /** «ЗВ-0a»: the unit stage readiness is counted by — the last ticked stage, or the
+        stage a shipped order went out at. Absent from an older server, which counted by
+        «ВТК» on the full route — `readiness()` says so. */
+    ready_stage: z.string().optional(),
+    ready_stage_word: z.string().optional(),
+    /** All four stages are scanned: the bar is the old quarter-a-stage bar. */
+    route_full: z.boolean().optional(),
+    /** The stage a shipped order was counted ready by; null before the shipment. */
+    shipped_stage: z.string().nullable().optional(),
 });
 export type Order = z.infer<typeof OrderSchema>;
+
+/** «ЗВ-0a»: what an order's readiness is counted by, with an older server's answer
+    filled in — it scanned at all four stages and counted by «ВТК». */
+export function readiness(order: Order): {
+    stage: string;
+    word: string;
+    full: boolean;
+    shippedStage: string | null;
+} {
+    return {
+        stage: order.ready_stage ?? 'ready',
+        word: order.ready_stage_word ?? 'ВТК',
+        full: order.route_full ?? true,
+        shippedStage: order.shipped_stage ?? null,
+    };
+}
 
 export const OrderFileSchema = z.object({
     id: z.number().int(),

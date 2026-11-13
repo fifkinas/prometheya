@@ -38,7 +38,7 @@ on the screen is the scan log and nobody types it.
 - **made** («live») — every unit of the order's article except `discarded`,
   `scrapped` and `defect` (`order_reads.LIVE_EXCLUDED`). A spare printed over
   the order is made too. This is the floor a correction cannot go below.
-- **ready** — through ВТК (`current_stage = ready`).
+- **ready** — through ВТК (`current_stage = ready`) on the full route. Since «ЗВ-0a» (13.11.2026) a pack is ready for its order when its stage rank reaches the last ticked stage of «Етапи зі сканером» (`core/route.Route.done`: printed 0, assembled 1, welded 2, soldered 3, ready 4) — with assembly alone ticked, every assembled, welded, soldered or ready pack counts. A shipped order is read by its own `shipped_stage` (`Route.through`, NULL — shipped before the setting — is ВТК), so a later route change never reopens it.
 
 `production_order_revisions` — revision 0 is the placement; every correction
 adds one with `changes` (`[{field, battery_id?, old, new}]`) and an optional
@@ -58,7 +58,7 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 | «Довеземо до» | `MANAGE_ORDERS` | the order is not in work; the date is in the past; the note is over 300 |
 | correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what is made; removing an article that has made packs; nothing changed |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
-| ship («Відвантажено») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count |
+| ship («Відвантажено») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
 | attach a file | `MANAGE_ORDERS` | cancelled; over 5 MiB; empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
 | delete a file | `MANAGE_ORDERS` | the order is not in work — a shipped order keeps its papers |
 
@@ -148,6 +148,8 @@ are the ready count — «готово 312 з 1 500» — and both truths show. 
 cumulative per stage (a ready pack was welded too); `defect`, `scrapped` and
 `discarded` sit outside the bar and are named beside it. A `defect` pack has
 passed nothing: it is back on somebody's bench before it ships.
+
+**On a short route («ЗВ-0a»).** A pack is worth the ticked stages it has passed over the ticked stages (`Route.pack_share`): with assembly and ВТК ticked, an assembled, welded or soldered pack is half. All four ticked is the quarter rule above, number for number. The date walks the ticked stages only, and `done` then carries `last`, the last ticked stage, so the line says «усе пройшло збирання» rather than ВТК. The order page says «Готовність рахується за етапом «{stage}».» under the bar and drops the quarter sentence; a shipped order says «Відвантажено за етапом «{stage}».» when it went out before ВТК.
 
 **The date.** For a stage `s` and an article `a`:
 
@@ -398,8 +400,8 @@ scanned after the switch, so packs assembled earlier that day are written off by
 nobody. Nobody else flips it; a deploy never does.
 
 **What the scan does** (`services/scan_write_off.write_off_unit`, inside
-`production_service.record_scan`'s transaction). On the `assembled` scan, and
-only there, the pack takes its bill of material off the shelf: one `AUTO_SPEND`
+`production_service.record_scan`'s transaction). On the pack's first scan — the
+`assembled` scan on the full route; since «ЗВ-0a» whichever table scans a printed pack first, ВТК's verdict included, and still the `assembled` scan of a pack hand-set past printed — the pack takes its bill of material off the shelf: one `AUTO_SPEND`
 row per material, carrying `unit_id` and the pack's `order_id`, each material
 row locked in id order. A pack writes off once — any `AUTO_SPEND` row already
 naming the unit ends it. A printed label takes nothing, a defect gives nothing

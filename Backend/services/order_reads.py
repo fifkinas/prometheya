@@ -26,6 +26,7 @@ from core.battery_colors import color_of
 from core.errors import NotFoundError
 from core.permissions import Permission
 from core.redis_client import redis_client, redis_get_str
+from core.route import FULL_ROUTE, Route, stage_word
 from core.security import permissions_for
 from core.stealth import stealth_mask
 from core.timeutils import start_of_day_kyiv, to_kyiv, today_kyiv
@@ -150,7 +151,20 @@ def _iso(value: datetime | date | None) -> str | None:
     return value.isoformat()
 
 
-def _item_view(item: ProductionOrderItem, stages: dict[str, int]) -> dict[str, Any]:
+def order_route(order: ProductionOrder, current: Route) -> Route:
+    """The route an order is read by («ЗВ-0a»): the plant's, or the one it shipped by.
+
+    A shipped order keeps reading whole after the route moves: it is read up
+    to its own `shipped_stage` (NULL -- shipped before the setting -- is «ВТК»).
+    """
+    if order.status == "shipped":
+        return Route.through(order.shipped_stage)
+    return current
+
+
+def _item_view(
+    item: ProductionOrderItem, stages: dict[str, int], route: Route = FULL_ROUTE
+) -> dict[str, Any]:
     return {
         "battery_id": item.battery_id,
         "article": article(item),
@@ -159,13 +173,17 @@ def _item_view(item: ProductionOrderItem, stages: dict[str, int]) -> dict[str, A
         "counts": dict(stages),
         "passed": eta.passed(stages),
         "made": live(stages),
-        "ready": stages.get("ready", 0),
-        "percent": eta.weighted_percent([(item.quantity, stages)]),
+        # Done for the order: past the last ticked stage (`core.route`).
+        "ready": route.done(stages),
+        "percent": eta.weighted_percent([(item.quantity, stages)], route),
     }
 
 
-def _order_view(order: ProductionOrder, counts: dict[int, dict[str, int]]) -> dict[str, Any]:
-    items = [_item_view(item, counts.get(item.battery_id, {})) for item in order.items]
+def _order_view(
+    order: ProductionOrder, counts: dict[int, dict[str, int]], current: Route = FULL_ROUTE
+) -> dict[str, Any]:
+    route = order_route(order, current)
+    items = [_item_view(item, counts.get(item.battery_id, {}), route) for item in order.items]
     return {
         "id": order.id,
         "order_number": order.order_number,
@@ -188,7 +206,13 @@ def _order_view(order: ProductionOrder, counts: dict[int, dict[str, int]]) -> di
         "total": sum(i["quantity"] for i in items),
         "made": sum(i["made"] for i in items),
         "ready": sum(i["ready"] for i in items),
-        "percent": eta.weighted_percent([(i["quantity"], i["counts"]) for i in items]),
+        "percent": eta.weighted_percent([(i["quantity"], i["counts"]) for i in items], route),
+        # «ЗВ-0a»: the stage readiness is counted by, in code and in words, and
+        # whether every stage is scanned -- the page's two lines read these.
+        "ready_stage": route.last,
+        "ready_stage_word": stage_word(route.last),
+        "route_full": route.is_full,
+        "shipped_stage": order.shipped_stage,
         "passed": {stage: sum(i["passed"][stage] for i in items) for stage in eta.STAGES},
         "spoiled": {
             stage: sum(i["counts"].get(stage, 0) for i in items) for stage in sorted(LIVE_EXCLUDED)
@@ -232,16 +256,17 @@ async def list_orders(db: AsyncSession, status: str = "placed") -> list[dict[str
         query = query.order_by(ProductionOrder.cancelled_at.desc(), ProductionOrder.id.desc())
     orders = list((await db.execute(query.limit(LIST_LIMIT))).scalars().all())
     counts = await stage_counts(db, [o.id for o in orders])
+    route = await production_service.scan_route(db)
     revisions = await _last_revisions(db, [o.id for o in orders])
     # Live, not the stored answer: an arrival turns the row green the moment
     # it is booked. Orders in work only -- a shipped order needs nothing.
     stock = await order_stock.answers(db, orders)
     # The list of orders in work IS the queue, in the queue's order, so the
     # estimate reads it as it is; a shipped or cancelled order needs none.
-    estimates = await estimate(db, orders, counts) if status == "placed" else {}
+    estimates = await estimate(db, orders, counts, route) if status == "placed" else {}
     rows = []
     for order in orders:
-        row = _order_view(order, counts.get(order.id, {}))
+        row = _order_view(order, counts.get(order.id, {}), route)
         row["last_revision"] = revisions.get(order.id)
         row["stock"] = stock.get(order.id)
         row["eta"] = estimates.get(order.id)
@@ -299,7 +324,7 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
     short = [i for i in view["items"] if i["ready"] < i["quantity"]]
     ship_refusal = None
     if placed and approver and short:
-        ship_refusal = ship_sentence(short[0])
+        ship_refusal = ship_sentence(short[0], view.get("ready_stage", "ready"))
     return {
         "may_edit": placed,
         "may_cancel": placed and (approver or (is_placer and view["made"] == 0)),
@@ -308,10 +333,16 @@ def acts(order: ProductionOrder, view: dict[str, Any], viewer: Worker) -> dict[s
     }
 
 
-def ship_sentence(item: dict[str, Any]) -> str:
+def ship_sentence(item: dict[str, Any], ready_stage: str = "ready") -> str:
+    """Why an order cannot ship yet; «ВТК» as the last stage keeps the old words («ЗВ-0a»)."""
+    if ready_stage == "ready":
+        return (
+            f"{item['article']}: готово {item['ready']} з {item['quantity']} — "
+            "відвантажити можна після ВТК решти"
+        )
     return (
         f"{item['article']}: готово {item['ready']} з {item['quantity']} — "
-        "відвантажити можна після ВТК решти"
+        f"відвантажити можна після етапу «{stage_word(ready_stage)}» решти"
     )
 
 
@@ -319,7 +350,8 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     """The order page: items with their stage counts, the corrections, the files, the acts."""
     order = await load_order(db, order_id)
     counts = (await stage_counts(db, [order.id])).get(order.id, {})
-    view = _order_view(order, counts)
+    route = await production_service.scan_route(db)
+    view = _order_view(order, counts, route)
     revisions = (
         (
             await db.execute(
@@ -352,7 +384,7 @@ async def order_detail(db: AsyncSession, order_id: int, viewer: Worker) -> dict[
     view["stock"] = (await order_stock.answers(db, [order])).get(order.id)
     view["arrivals"] = await order_stock.arrivals(db, order.id)
     view["acts"] = acts(order, view, viewer)
-    view["eta"] = await order_eta(db, order) if order.status == "placed" else None
+    view["eta"] = await order_eta(db, order, route) if order.status == "placed" else None
     # «Хто робив» names the plant's people and their tempo: the plant reads it
     # (VIEW_PRODUCTION), the partner in Dnipro reads the counts and the date.
     # Below the stealth gate a hidden person reads «приховано» (M2-21a, F20).
@@ -463,7 +495,8 @@ def eta_words(answer: dict[str, Any] | None) -> str:
     if answer is None:
         return "—"
     if answer["state"] == "done":
-        return "усе пройшло ВТК"
+        last = answer.get("last")
+        return f"усе пройшло {STAGE_WORDS[last]}" if last else "усе пройшло ВТК"
     if answer["state"] == "unknown":
         return f"темп {STAGE_WORDS[answer['unknown_stage']]} ще не виміряно"
     at = date.fromisoformat(answer["at"]).strftime("%d.%m.%Y")
@@ -689,14 +722,17 @@ async def estimate(
     db: AsyncSession,
     orders: list[ProductionOrder],
     counts: dict[int, dict[int, dict[str, int]]],
+    route: Route = FULL_ROUTE,
 ) -> dict[int, dict[str, Any]]:
-    """Every order's answer, for orders already in the queue's order."""
+    """Every order's answer, for orders already in the queue's order, over the ticked stages."""
     today = today_kyiv()
     window = await eta_window(db, today)
-    return eta.estimate_queue(window, _queued(orders, counts), today)
+    return eta.estimate_queue(window, _queued(orders, counts), today, route)
 
 
-async def order_eta(db: AsyncSession, order: ProductionOrder) -> dict[str, Any] | None:
+async def order_eta(
+    db: AsyncSession, order: ProductionOrder, route: Route = FULL_ROUTE
+) -> dict[str, Any] | None:
     """One order's answer: the whole queue is walked, because what stands before it counts."""
     queue = list(
         (
@@ -716,4 +752,4 @@ async def order_eta(db: AsyncSession, order: ProductionOrder) -> dict[str, Any] 
         .all()
     )
     counts = await stage_counts(db, [o.id for o in queue])
-    return (await estimate(db, queue, counts)).get(order.id)
+    return (await estimate(db, queue, counts, route)).get(order.id)
