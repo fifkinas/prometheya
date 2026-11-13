@@ -1,16 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { peopleApi } from '@/api/people.api';
 import { peopleKeys } from '@/api/queryKeys';
 import { Button, Card, FullScreenLoader } from '@/components/ui';
-import { useManagementSession } from '@/features/auth/hooks/useManagementSession';
-import WorkerDossier from '@/features/control-panel/sections/WorkerDossier';
 import { useDirectorData } from '@/features/control-panel/sections/useDirectorData';
+import { usePanelSession } from '@/features/panel/usePanelSession';
 import { todayLocalISO } from '@/lib/date';
 
 import { PersonProfile } from './PersonProfile';
+import PersonPageBody from './PersonPageBody';
+import type { PersonPageState } from './usePersonOpener';
+
+/** The list the page goes back to. */
+const PEOPLE_LIST = '/panel/people/list';
 
 /** The person's card, or the server's refusal in its own words. */
 function CardBlock({ workerId }: { workerId: number }) {
@@ -39,33 +43,42 @@ function CardBlock({ workerId }: { workerId: number }) {
     return <p className="m-0 text-[15px] text-ink-muted">Читаємо картку людини…</p>;
 }
 
+/** The blanks «До заповнення» sent this page to, from the navigation's state. */
+function highlightFrom(state: unknown): readonly string[] {
+    const asked = (state as PersonPageState | null)?.highlight;
+    return Array.isArray(asked)
+        ? asked.filter((tag): tag is string => typeof tag === 'string')
+        : [];
+}
+
 /**
- * One person as a page («Р-27» pass 3): `/panel/people/:id`.
+ * One person as a page: `/panel/people/<id>`, drawn by the panel inside
+ * «Люди» («Р-27» pass 3; the one card since «Р-27d» 3d-1, R4).
  *
- * The card at full width on top — the same `PersonProfile` the drawer draws —
- * and today's dossier under it, `WorkerDossier` in its `page` frame: every tab
- * the roster's dialog has, from the same hook, so a right handed out or a day
- * corrected here is the same act as there. Gated as the control panel is
- * (`access_control_panel`); the session moves this route into the panel's own
- * registry when the one panel lands.
+ * The back link «Люди», then `PersonPageBody`: the name, and the page's own
+ * tab row «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» in
+ * place of the section's. The drawer's card (`PersonProfile`) heads «Дані»
+ * for a viewer the server reads cards for — the roster rule asks for
+ * `submit_reports`, so HR, who has none, gets the tabs alone rather than a
+ * refusal at the top of every page.
  *
- * The dossier needs the person's roster row, which the panel's floor read
- * carries (`useDirectorData`, its 120 s safety net untouched). A viewer whose
- * rights do not bring that row gets the card and one sentence instead.
+ * The session is the panel's (`usePanelSession`, no right required): the
+ * panel draws this only for a session whose «Люди» opens, the group leader
+ * and HR without the door among them. The tabs need the person's roster row,
+ * which the floor read carries for every reader of «Люди»
+ * (`useDirectorData`, its 120 s safety net untouched); a person the read does
+ * not bring gets the card and one sentence instead.
  */
 interface PersonPageProps {
-    /** The person, when the panel hands it over instead of the address. */
-    workerId?: number | undefined;
-    /**
-     * Drawn inside the one panel (3a's `PanelApp`, `renderPerson`): the panel
-     * draws the frame — height, ground, padding — and the way back is «Люди».
-     */
+    /** The person, as the panel resolved it from the address. */
+    workerId: number;
+    /** Kept for the panel's call; the page is drawn inside the panel only. */
     inPanel?: boolean | undefined;
 }
 
-export default function PersonPage({ workerId: given, inPanel = false }: PersonPageProps = {}) {
-    const { id } = useParams();
-    const workerId = given ?? (id && /^\d+$/.test(id) ? Number(id) : null);
+export default function PersonPage({ workerId }: PersonPageProps) {
+    const location = useLocation();
+    const navigate = useNavigate();
     const {
         isLoading: isAuthChecking,
         isReady,
@@ -74,7 +87,7 @@ export default function PersonPage({ workerId: given, inPanel = false }: PersonP
         rank: viewerRank,
         permissions,
         guards,
-    } = useManagementSession('access_control_panel');
+    } = usePanelSession();
     const attDate = todayLocalISO();
     const {
         data,
@@ -84,75 +97,64 @@ export default function PersonPage({ workerId: given, inPanel = false }: PersonP
 
     if (isAuthChecking || !isReady) return <FullScreenLoader label="Відкриваємо картку" />;
 
-    const worker = workerId === null ? null : data?.workers.find((w) => w.id === workerId);
+    const worker = data?.workers.find((w) => w.id === workerId);
     const can = (right: string) => permissions.includes(right);
+    // The server's roster rule (`person_profile.subject_for`): no
+    // `submit_reports`, no card but one's own.
+    const readsCards = can('submit_reports') || String(workerId) === adminCode;
 
     return (
-        <div
-            className={
-                inPanel
-                    ? 'flex w-full flex-col gap-4'
-                    : 'flex min-h-screen w-full flex-col gap-4 bg-canvas px-4 py-5 sm:px-6'
-            }
-        >
+        <div className="flex w-full min-w-0 flex-col gap-4">
             <Link
-                to={inPanel ? '/panel/people/list' : '/control-panel'}
+                to={PEOPLE_LIST}
                 className="inline-flex min-h-11 items-center gap-2 self-start rounded-md px-1 text-sm font-semibold text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-0"
             >
                 <ArrowLeft size={16} aria-hidden="true" />
-                {inPanel ? 'Люди' : 'Панель керування'}
+                Люди
             </Link>
-            <h1 className="overline m-0 text-ink-subtle">Картка людини</h1>
 
-            {workerId === null ? (
-                <Card padding="lg">
-                    <p role="alert" className="m-0 text-[15px] font-semibold text-danger">
-                        У посиланні немає номера картки — відкрийте людину з панелі.
-                    </p>
-                </Card>
+            {worker ? (
+                <PersonPageBody
+                    // Remounted per person: the dossier hook snapshots its
+                    // subject on mount, and one person's half-typed
+                    // correction must not carry over to the next.
+                    key={worker.id}
+                    worker={worker}
+                    canManageSystem={can('manage_system')}
+                    canViewActionLogs={can('view_action_logs')}
+                    canAssignRoles={can('assign_roles')}
+                    canOverrideAttendance={can('override_attendance')}
+                    canEditContacts={can('register_workers')}
+                    canSeePay={can('export_salary')}
+                    canViewProduction={can('view_production')}
+                    canCorrectProduction={can('correct_production')}
+                    canArchive={can('archive_workers')}
+                    viewerCode={adminCode ?? null}
+                    viewerRole={role || ''}
+                    viewerRank={viewerRank}
+                    stealthGuard={guards?.stealth ?? null}
+                    liveAttendance={data?.liveAttendance ?? []}
+                    attDate={attDate}
+                    loadData={() => void loadData()}
+                    // Archived: the person has left the roster, and the list
+                    // is where the next one is.
+                    onClosed={() => void navigate(PEOPLE_LIST)}
+                    highlightFields={highlightFrom(location.state)}
+                    profile={readsCards ? <CardBlock workerId={workerId} /> : undefined}
+                />
             ) : (
-                // Two columns from 1024 px: the card at the width its lines
-                // read at, the dossier — a form with tabs — taking the rest.
-                // One column below, the card first.
-                <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
-                    <Card padding="lg">
-                        <CardBlock workerId={workerId} />
-                    </Card>
-                    <Card padding="lg">
-                        <h2 className="overline m-0 mb-4 text-ink-subtle">Досьє</h2>
-                        {worker ? (
-                            <WorkerDossier
-                                frame="page"
-                                worker={worker}
-                                canManageSystem={can('manage_system')}
-                                canAssignRoles={can('assign_roles')}
-                                canOverrideAttendance={can('override_attendance')}
-                                canEditContacts={can('register_workers')}
-                                canSeePay={can('export_salary')}
-                                canViewProduction={can('view_production')}
-                                canCorrectProduction={can('correct_production')}
-                                canArchive={can('archive_workers')}
-                                viewerCode={adminCode ?? null}
-                                viewerRole={role || ''}
-                                viewerRank={viewerRank}
-                                stealthGuard={guards?.stealth ?? null}
-                                // A page has no dialog to close: a save or an
-                                // override that would close it reads the
-                                // floor again instead.
-                                onClose={() => void loadData()}
-                                loadData={() => void loadData()}
-                                liveAttendance={data?.liveAttendance ?? []}
-                                liveShifts={data?.liveShifts ?? []}
-                                attDate={attDate}
-                            />
-                        ) : (
-                            <p className="m-0 text-[15px] text-ink-muted">
-                                {isDataLoading
-                                    ? 'Читаємо досьє…'
-                                    : 'Досьє цієї людини немає у вашому списку панелі керування.'}
-                            </p>
-                        )}
-                    </Card>
+                <div className="flex flex-col gap-4">
+                    <h1 className="overline m-0 text-ink-subtle">Картка людини</h1>
+                    {readsCards && (
+                        <Card padding="lg" className="max-w-[560px]">
+                            <CardBlock workerId={workerId} />
+                        </Card>
+                    )}
+                    <p className="m-0 text-[15px] text-ink-muted">
+                        {isDataLoading
+                            ? 'Читаємо дані людини…'
+                            : 'Цієї людини немає у вашому списку «Люди».'}
+                    </p>
                 </div>
             )}
         </div>

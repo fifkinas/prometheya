@@ -1,0 +1,253 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Printer, UserPlus } from 'lucide-react';
+
+import type { StaffMember } from '@/api/admin.api';
+import { staffApi } from '@/api/staff.api';
+import { staffKeys } from '@/api/queryKeys';
+import { Button, Card, EmptyState, Modal } from '@/components/ui';
+import BadgeSheetDialog from '@/features/control-panel/sections/people/BadgeSheetDialog';
+import PeopleList from '@/features/control-panel/sections/people/PeopleList';
+import ArchivedWorkersPanel from '@/features/staff/ArchivedWorkersPanel';
+import IncompleteWorkersPanel from '@/features/staff/IncompleteWorkersPanel';
+import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
+import TraineeEmploymentPanel from '@/features/staff/TraineeEmploymentPanel';
+import { TRADE_GROUPS, tradeGroupOf, type TradeGroup } from '@/lib/roles';
+
+/** The filters of the one list: who is on it, never a second screen. */
+export type RosterFilter = 'working' | 'trainees' | 'archive' | 'todo';
+
+type TradeFilter = 'all' | TradeGroup['key'];
+
+interface PeopleRosterProps {
+    /**
+     * The staff this viewer reads, or null for a viewer with no list at all —
+     * the foreman's «Штат» carried the form alone, and so does this.
+     */
+    workers: StaffMember[] | null;
+    /** «Новий працівник»: the sheet with the one registration form (R5). */
+    offerNewWorker: boolean;
+    /** register_workers — «Бейджі на A4…», the route's own right («Т-8»). */
+    canPrintBadges: boolean;
+    /** archive_workers — the chip «Архів». */
+    canArchive: boolean;
+    /** The chip «До заповнення» — HR's worklist, on `view_all_logs`. */
+    showTodo: boolean;
+    /** export_salary — «Оформлення» on the form, «Стажування закінчено» in the worklist. */
+    canSetEmployment: boolean;
+    /** Open a person: the drawer, or the page with the blanks to ring (`usePersonOpener`). */
+    onOpen: (workerId: number, highlight?: readonly string[]) => void;
+    /** A person the search or «Розподіл» asked for, opened as if tapped. */
+    focusWorkerId?: number | null | undefined;
+}
+
+/** The segmented row of one choice: `aria-pressed` buttons, there is no tab panel. */
+function Chips<T extends string>({
+    label,
+    options,
+    value,
+    onChange,
+}: {
+    label: string;
+    options: readonly { id: T; label: string; count?: number | undefined }[];
+    value: T;
+    onChange: (next: T) => void;
+}) {
+    return (
+        <div
+            role="group"
+            aria-label={label}
+            className="flex max-w-full flex-wrap gap-1 rounded-md border border-line bg-surface p-1"
+        >
+            {options.map((option) => (
+                <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={value === option.id}
+                    onClick={() => onChange(option.id)}
+                    className={`inline-flex min-h-11 items-center gap-2 rounded-sm px-3 text-sm font-semibold whitespace-nowrap transition-colors duration-100 md:min-h-9 ${
+                        value === option.id
+                            ? 'bg-surface-raised text-ink shadow-1'
+                            : 'text-ink-muted hover:text-ink'
+                    }`}
+                >
+                    {option.label}
+                    {option.count !== undefined && (
+                        <span className="font-mono text-xs text-ink-muted">{option.count}</span>
+                    )}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/**
+ * «Люди › Список» — ONE list of people («Р-27d» 3d-1, P-105b R1/R5).
+ *
+ * Before, a person lived in two lists and three inner rows: «Люди › Люди»
+ * with its five inner tabs and the HR page's «Штат» with its five, the
+ * registration form in three places. Now the list is one object and
+ * the chips «Працюють · Стажери · Архів · До заповнення» say who is on it —
+ * filters, not tabs: the frame, the buttons and the trade chips stay put.
+ * The trainees' decisions and «Не пройшли» are «Стажування»'s; the posts and
+ * the payments are tabs of their own.
+ *
+ * A tap on a person opens the one card (R4): the drawer, «Відкрити сторінку»
+ * in it. A row of «До заповнення» opens the page with the blanks ringed. The
+ * order is «посада → прізвище → id» (`PeopleList`, invariant 28).
+ */
+export default function PeopleRoster({
+    workers,
+    offerNewWorker,
+    canPrintBadges,
+    canArchive,
+    showTodo,
+    canSetEmployment,
+    onOpen,
+    focusWorkerId = null,
+}: PeopleRosterProps) {
+    const [filter, setFilter] = useState<RosterFilter>('working');
+    const [trade, setTrade] = useState<TradeFilter>('all');
+    const [sheetOpen, setSheetOpen] = useState(false);
+    // «Т-8»: mounted only while open, so closing it drops the sheet's codes.
+    const [badgesOpen, setBadgesOpen] = useState(false);
+
+    // The count on «До заповнення», on the keys the two worklists inside it
+    // read — opening the chip costs no second request. The finished-trial
+    // worklist is behind export_salary, as its route is.
+    const incomplete = useQuery({
+        queryKey: staffKeys.incompleteWorkers(),
+        queryFn: staffApi.getIncompleteWorkers,
+        enabled: showTodo,
+    });
+    const finishedTrainees = useQuery({
+        queryKey: staffKeys.finishedTrainees(),
+        queryFn: staffApi.getFinishedTrainees,
+        enabled: showTodo && canSetEmployment,
+    });
+    const todoCount = (incomplete.data?.length ?? 0) + (finishedTrainees.data?.length ?? 0);
+
+    // A person the search or the board named: opened once per ask. The panel
+    // puts the ask back to null whenever the search opens, so the same
+    // person asked twice is still a change.
+    useEffect(() => {
+        if (focusWorkerId !== null) onOpen(focusWorkerId);
+        // Only a new ask opens; `onOpen` changing identity is not one.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [focusWorkerId]);
+
+    const trainees = useMemo(() => (workers ?? []).filter((w) => w.trial), [workers]);
+    const shown = useMemo(() => {
+        const base = filter === 'trainees' ? trainees : (workers ?? []);
+        return trade === 'all'
+            ? base
+            : base.filter((w) => tradeGroupOf(w.specialization)?.key === trade);
+    }, [workers, trainees, filter, trade]);
+
+    const filters: { id: RosterFilter; label: string; count?: number }[] =
+        workers === null
+            ? []
+            : [
+                  { id: 'working', label: 'Працюють', count: workers.length },
+                  { id: 'trainees', label: 'Стажери', count: trainees.length },
+                  ...(canArchive ? [{ id: 'archive' as const, label: 'Архів' }] : []),
+                  ...(showTodo
+                      ? [
+                            {
+                                id: 'todo' as const,
+                                label: 'До заповнення',
+                                ...(todoCount ? { count: todoCount } : {}),
+                            },
+                        ]
+                      : []),
+              ];
+    const trades: { id: TradeFilter; label: string }[] = [
+        { id: 'all', label: 'Усі цехи' },
+        ...TRADE_GROUPS.map((group) => ({ id: group.key, label: group.peopleLabel })),
+    ];
+    const listed = filter === 'working' || filter === 'trainees';
+
+    return (
+        <div className="flex min-w-0 flex-col gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+                {filters.length > 0 && (
+                    <Chips
+                        label="Кого показати"
+                        options={filters}
+                        value={filter}
+                        onChange={setFilter}
+                    />
+                )}
+                <div className="ml-auto flex flex-wrap gap-2">
+                    {canPrintBadges && workers !== null && (
+                        <Button variant="outline" onClick={() => setBadgesOpen(true)}>
+                            <Printer size={16} aria-hidden="true" />
+                            Бейджі на A4…
+                        </Button>
+                    )}
+                    {offerNewWorker && (
+                        <Button variant="primary" onClick={() => setSheetOpen(true)}>
+                            <UserPlus size={16} aria-hidden="true" />
+                            Новий працівник
+                        </Button>
+                    )}
+                </div>
+            </div>
+
+            {workers !== null && listed && (
+                <>
+                    <Chips label="Цех" options={trades} value={trade} onChange={setTrade} />
+                    <Card padding="sm" className="w-full max-w-[760px]">
+                        {shown.length === 0 && filter === 'trainees' && trade === 'all' ? (
+                            <EmptyState
+                                title="Ніхто зараз не стажується"
+                                description="Тут з'являються люди на стажерських посадах: скільки днів відмічено і скільки лишилось."
+                            />
+                        ) : (
+                            <PeopleList
+                                workers={shown}
+                                selectedId={null}
+                                onSelect={(id) => onOpen(id)}
+                            />
+                        )}
+                    </Card>
+                </>
+            )}
+
+            {filter === 'archive' && canArchive && <ArchivedWorkersPanel />}
+
+            {filter === 'todo' && showTodo && (
+                <div className="flex min-w-0 flex-col gap-5">
+                    {/* Above the blanks: a finished trial is a person paid the
+                        wrong rate today, while a missing phone number waits. */}
+                    {canSetEmployment && (
+                        <TraineeEmploymentPanel
+                            onOpen={(person) => onOpen(person.id, ['employment_kind'])}
+                        />
+                    )}
+                    <IncompleteWorkersPanel
+                        onOpen={(person) => onOpen(person.id, person.missing)}
+                    />
+                </div>
+            )}
+
+            {workers === null && !offerNewWorker && (
+                <EmptyState title="Список людей вам не відкрито" />
+            )}
+
+            {offerNewWorker && (
+                <Modal
+                    isOpen={sheetOpen}
+                    onClose={() => setSheetOpen(false)}
+                    title="Новий працівник"
+                    size="xl"
+                >
+                    <RegisterWorkerPanel canSetEmployment={canSetEmployment} inSheet />
+                </Modal>
+            )}
+            {canPrintBadges && badgesOpen && (
+                <BadgeSheetDialog onClose={() => setBadgesOpen(false)} />
+            )}
+        </div>
+    );
+}

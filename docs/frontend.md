@@ -702,24 +702,25 @@ them was the dialog's own content.
   announcing a session that really did end. The spinner inside it is
   `aria-hidden` — the overlay already carries the same sentence as its accessible
   name, and without that a screen reader read it twice.
-- **A modal that stays open does not take live props.** `WorkerDossierModal`
-  snapshots its subject, exactly as it already snapshotted the attendance marks.
+- **A card that stays open does not take live props.** The person page
+  (`PersonPageBody`, through `useWorkerDossier`) snapshots its subject, exactly as it already snapshotted the attendance marks.
   `useDirectorData` refetches every 120 s (invariant 24) *and* on every
   `notify_dashboard("attendance")` — that is, on every mark any foreman in the
   shop makes — and each push handed the dossier a newly built object,
-  re-rendering a thousand-line modal. «Оновити» is the way to fresh data; the
+  re-rendering a thousand-line card. «Оновити» is the way to fresh data; the
   one control that must not wait for it, the panel-access switch, settles on the
-  value the server confirmed (`MainTab.test.tsx`).
+  value the server confirmed (`PersonPageBody.test.tsx`).
 - **One person is one place: «Люди».** Dealing with somebody used to mean
   knowing which of three sections they lived in — «Штат» registered them,
   «HR-календар» marked them, «Журнал» recorded what was done to them — and
   their rights were behind a full-screen blur opened from a roster in a
-  fourth. `sections/people/` is a searchable list (surname **or** payroll
-  number: «хто такий 014» is asked as often as «де Петренко») beside a card
-  with five tabs. «HR-календар» stays where it is — it answers a different
-  question, a whole day rather than a whole person. `PersonCard` gets a
-  `key` of the worker id, because the hook below snapshots on mount.
-- **The dossier is a folder, not a file.** `WorkerDossierModal` keeps every
+  fourth. «Люди › Список» is ONE searchable list (surname **or** payroll
+  number: «хто такий 014» is asked as often as «де Петренко»), and a person is
+  ONE card — see «Люди: один список, одна картка» below. «Явка» stays where it
+  is — it answers a different question, a whole day rather than a whole
+  person. `PersonPageBody` gets a `key` of the worker id, because the hook
+  below snapshots on mount.
+- **The dossier is a folder, not a file.** `useWorkerDossier` keeps every
   query, mutation and rule — who may hand out which bundle, what a save
   actually sends, which snapshot is being shown — and renders the sections
   from `sections/dossier/`: `DossierAttendance`, `DossierFinances`,
@@ -736,9 +737,9 @@ them was the dialog's own content.
   not the data to work them out from, so a second opinion about the ladder
   cannot grow in one of them. It was one 1380-line file where a change to
   the pay rates sat forty lines from a change to somebody's rights. The
-  rules themselves live in `useWorkerDossier`, which is what lets the modal
-  and the «Люди» card be two frames around one subject rather than two
-  implementations of it.
+  rules themselves live in `useWorkerDossier`, which is what let three cards
+  (the «Люди» card, «Огляд»'s dialog, HR's «Картка працівника») fold into one
+  page in 3d-1 without a rule moving.
 
 ## The trial question: put to two ranks, closed for an hour
 
@@ -1083,8 +1084,8 @@ come down with `GET /state`, which says whether the two keys are present and nev
   card refetches every 2 s for up to two minutes until `last_report.finished_at` changes, then says
   what the run did in a toast. The watch is a ref read by the query's own callbacks, never in render.
 
-The person card's line is `features/staff/doorLine.ts`, drawn by `PersonCard` (the header, beside
-«Стажування») and `WorkerCardModal` (from the live roster row, not the snapshot). The roster row
+The person card's line is `features/staff/doorLine.ts`, drawn by `PersonPageBody` (the header,
+beside «Стажування»). The roster row
 carries `door: {status, since, face, error} | null` from `hik_card.doors` (one query for the whole
 roster): «Прохід: активний з 17.10.2026 · обличчя є», «… доступ знято 16.10.2026», «… очікує
 синхронізації», «… помилка — {sentence}» (the cap in the card's own words, «портал відхилив: ліміт
@@ -1861,7 +1862,7 @@ The owner, 06.11.2026 (P-79): the control panel, the foreman's panel and the HR 
 |---|---|---|
 | «Огляд» | `overview` | `today` «Сьогодні» — `MainTab view="today"`; `hall` «Зал» — `MainTab view="hall"` |
 | «Зміна» | `shift` | `hours` «Люди і години» — `ForemanDashboard tab="ATTENDANCE"`; `output` «Виробіток» — `ForemanDashboard tab="WORK_LOGS"`; `day` «День» — `MainTab view="export"` («Вивантаження й табель»). «Брак» joins with 3d-2 |
-| «Люди» | `people` | `list` «Список» — `PeopleTab` (roster, new worker, archive) or the HR body's «Штат», and «До заповнення» under it; `attendance` «Явка» — HR calendar + `DoorTab`; `board` «Розподіл» — `PersonnelBoard`; `trainees` «Стажування»; `payments` «Оплати»; `posts` «Посади» — `SpecializationsPanel`, once |
+| «Люди» | `people` | `list` «Список» — `PeopleRoster`, one list with the chips «Працюють · Стажери · Архів · До заповнення» and the sheet «Новий працівник» (3d-1); `attendance` «Явка» — HR calendar + `DoorTab`; `board` «Розподіл» — `PersonnelBoard`; `trainees` «Стажування»; `payments` «Оплати»; `posts` «Посади» — `SpecializationsPanel`, once |
 | «Виробництво» | `production` | `flow` «Потік»; `output` «Виробіток»; `orders` «Замовлення»; `reconcile` «Звірка»; `charts` «Графіки» — `PhaseDynamics` + the production charts; `tables` «Столи» |
 | «Друк» | `print` | `workers` «Працівники»; `trainees` «Стажери»; `batteries` «Батареї»; `boxes` «Коробки» — `PrintPanel tab`, one copy for the panel and the foreman |
 | «Каталог» | `catalog` | `batteries` «Батареї»; `cells` «Елементи»; `colors` «Кольори»; `instructions` «Інструкції»; `parts` «Назви деталей» (out of «Система»); `import` «Імпорт» |
@@ -1870,7 +1871,7 @@ The owner, 06.11.2026 (P-79): the control panel, the foreman's panel and the HR 
 | «Система» | `system` | `state` «Стан»; `workday` «Робочий день»; `devices` «Пристрої»; `printers` «Принтери» (+ the print matrix); `sound` «Звук»; `changes` «Нововведення» |
 | «Безпека» | `security` | `access` «Доступи й ключі»; `journal` «Журнал» (`AuditTab`, its inner row kept until 3d-4) |
 
-Inner rows still drawn after 3d-3, each removed by its later pass: «Список» keeps `PeopleTab`'s «Штат · Новий працівник · Архів» row for a holder of more than one (3d-1, the one people list), and «Журнал» keeps `AuditTab`'s (3d-4).
+Inner rows still drawn after 3d-3, each removed by its later pass: «Журнал» keeps `AuditTab`'s (3d-4). «Список»'s «Штат · Новий працівник · Архів» went with 3d-1.
 
 **The address is the state.** `/panel/<section>/<tab>`; `resolvePanelPlace` (`panelLanding.ts`) reads it: `/panel` → the landing's first tab, `/panel/<section>` → its first open tab, an address of the eight-section panel → where its item lives now (`LEGACY_ADDRESSES` → `SOURCE_HOME`), anything unknown or shut → the landing. **A redirect never takes the shell down** («Р-27e», 11.11.2026): `PanelApp` draws the place a redirect leads to, inside the shell, and puts `<Navigate replace>` beside it. It used to return `<Navigate>` instead of the shell, and the sidebar linked the bare `/panel/<section>` — so every section click unmounted the sidebar, the bar and the item for a commit and mounted them again: the black flash and «page refresh» the owner saw, 10 of 10 switches and 3 of 3 clicks on the open section in `e2e/panel-nav.spec.ts` before the fix, 0 after. Now each sidebar and phone-strip entry links its first open tab's whole address (`tabPath`), and a plain click on the section or the item already open does nothing — no navigation, no history entry, nothing drawn anew. The content area has its own `Suspense` (`data-testid="panel-content-loading"`), keyed by the item, so a screen that suspends (the lazy person page, a chunk without a nearer boundary) shows a skeleton there and never reaches `App.tsx`'s route fallback. The landing: a finger (`pointer: coarse`) → «Зміна» if it opens, a mouse → «Огляд» if it opens, else the first section. `director_active_tab` is deleted on load and never read. `?worker=<id>` opens «Люди» on that person, `?mode=scheme` opens «Розподіл» in «Схема», once.
 
@@ -1888,8 +1889,13 @@ Inner rows still drawn after 3d-3, each removed by its later pass: «Списо�
 
 **Who may open whose card** is the server's (`services/person_profile.py`, `docs/auth.md` «Whose card a viewer may open»): yourself always; anybody else only with `submit_reports` and only when the person is on your roster (`get_allowed_workers`). Anything else is a 403 «Ця людина не у вашому списку», which the drawer and the page say in those words with «Спробувати ще раз». Rates need `export_salary` (or are your own); the month is your own only; the journal needs `view_action_logs`, its sensitive lines `export_salary`, its access lines `manage_accesses`, and on your own card it leaves payouts, registrations, profile and access lines out. The badge button is offered only on your own card (`badge.available`): nothing in the product shows another person's code.
 
-**The URL rule.** The drawer's state is the address: `?person=<id>` on whatever screen is open. `ProfileDrawerProvider` is mounted once in `App.tsx` beside the other app-wide overlays and draws the drawer for whatever the parameter says; `useOpenProfile()` adds it as a new history entry (the back button closes the card, a reload or a pasted link reopens it) and `useCloseProfile()` removes it in place. The screen's own parameters survive both ways; anything but digits opens nothing. The page lives inside the one panel: 3a's `PanelApp` calls `renderPerson(workerId)` for `/panel/people/<id>` and draws `<PersonPage workerId inPanel />` in its own frame, with «Люди» as the way back — never a route of its own, which would capture `/panel/people/staff`. Called with no props `PersonPage` still reads `:id` and draws its own frame, as before the merge; «Відкрити сторінку» appears only when the server says `page: true`, and the panel's search sends a person hit straight there.
+**The URL rule.** The drawer's state is the address: `?person=<id>` on whatever screen is open. `ProfileDrawerProvider` is mounted once in `App.tsx` beside the other app-wide overlays and draws the drawer for whatever the parameter says; `useOpenProfile()` adds it as a new history entry (the back button closes the card, a reload or a pasted link reopens it) and `useCloseProfile()` removes it in place. The screen's own parameters survive both ways; anything but digits opens nothing. The page lives inside the one panel: 3a's `PanelApp` calls `renderPerson(workerId)` for `/panel/people/<id>` and draws `<PersonPage workerId inPanel />` in its own frame, with «Люди» (`/panel/people/list`) as the way back — never a route of its own, which would capture `/panel/people/staff`. «Відкрити сторінку» appears when the server says `page: true` or the panel lends it (`personPageLink.useLendPersonPage`, while «Люди» opens for the session — the group leader and HR have no door), and the panel's search sends a person hit straight there.
 
 **The drawer is a `Modal`** (`placement="side"`, `chrome={false}`): 480 px from the right on a desktop with a fine pointer (`lg:pointer-fine:`), the whole screen on a touch panel or under 1024 px, so a tablet never gets a narrow strip. It inherits Escape, the focus trap and its return, the locked page and `inert`; `animate-drawer-in` is switched off by `prefers-reduced-motion`. A screen under the drawer may lend one act to its footer with `useLendFooterAction` — «Явка» lends «Архівувати» («Ш-3»), which the removed `WorkerInfoModal` carried, because a foreman at the tablet may have no panel and so no page to archive from; the act is offered only while that screen is mounted and the person is in its list. It sits at the left end of the footer as a quiet danger-outlined button, apart from S8c's pair «Відкрити сторінку» · «Закрити» on the right.
 
-**The dossier split.** `WorkerDossier` is the dossier's body; `WorkerDossierModal` is a thin shell that draws it in a dialog (the roster on «Огляд» still opens it), the person page draws it with `frame="page"`. Every rule stays in `useWorkerDossier`.
+**Люди: один список, одна картка («Р-27d» 3d-1, 13.11.2026; P-105b R1, R4, R5).**
+
+- **One list.** «Люди › Список» is `sections/people/PeopleRoster`: the chips «Працюють · Стажери · Архів · До заповнення» are filters of the same list, not tabs (R1: no third level) — the frame, «Бейджі на A4…», «Новий працівник» and the trade chips («Усі цехи · Паяльники · Зварники · Комплектувальники», `tradeGroupOf` on the post) stay put while they change. «Архів» is behind `archive_workers`, «До заповнення» behind the HR worklist (`view_all_logs`, the `todo` part); its rows open the page with the blanks ringed. The order is `PeopleList`'s, «посада → прізвище → id» (invariant 28). It replaced two lists and two inner rows: «Люди › Люди» with its five inner tabs and the HR page's «Штат» with its five.
+- **One form.** «Новий працівник» opens `RegisterWorkerPanel inSheet` in the `Modal` primitive — from the list and from nowhere else (R5). The foreman's «Штат» (no list) is the button alone.
+- **One card (R4).** A tap on a person anywhere — the list, «Явка», «Огляд»'s roster, «Хто де сидить», «Розподіл» — goes through `usePersonOpener`: the drawer for a reader with `submit_reports`, the page for everybody else (HR: the server's roster rule would answer «Ця людина не у вашому списку» in the drawer) and for every «До заповнення» row. The page `/panel/people/<id>` draws `PersonPageBody`: the name as its one `h1`, then ONE tab row «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» in place of the section's. `PersonCard` (the «Люди» card), `WorkerDossierModal` (the dialog of «Огляд») and `WorkerCardModal` (HR's «Картка працівника») folded into it; HR's three fields came along into «Дані» through `useWorkerDossier` — «Прізвище та ім’я» (spaces collapsed, only a changed name checked), «Працює з» (when the office column arrived) and «Дата виходу» (only for somebody who has not started). Every act keeps its right and its server refusal.
+- **What stayed elsewhere.** «Стажування» behind the door is `PeopleTab` (the decisions due, the stages, «Не пройшли»); without the door it is the HR body's `hr-trainees`. «Оплати» and «Посади» are one copy each, the section's own tabs; the HR body (`HRDashboardDirect`) keeps only «Календар» and the trainees.

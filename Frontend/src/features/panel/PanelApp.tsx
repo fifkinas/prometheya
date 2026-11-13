@@ -31,6 +31,7 @@ import { CardBoundary } from '@/TabletApp/components/CardBoundary';
 import { bundleLabel, rankOf } from '@/lib/roles';
 
 import PanelHeader from './PanelHeader';
+import { useLendPersonPage } from '@/features/people/personPageLink';
 import PanelItemBody, { type PanelItemContext } from './PanelItemBody';
 import PanelNav from './PanelNav';
 import { resolvePanelPlace, type PanelPlace } from './panelLanding';
@@ -132,6 +133,9 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         (Object.keys(SOURCE_HOME) as SourceId[]).filter((id) => opensSource(id, rights)),
     );
     const behindDoor = permissions.includes('access_control_panel');
+    // R4 («Р-27d» 3d-1): the person page opens for whoever «Люди» opens for,
+    // and the drawer above the router learns it from here.
+    useLendPersonPage(open.some((section) => section.path === 'people'));
 
     const [attDate, setAttDate] = useState<string>(todayLocalISO());
     // Persisted: a standing preference about how this director reads the day.

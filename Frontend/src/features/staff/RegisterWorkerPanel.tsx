@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Crop as CropIcon } from 'lucide-react';
 
@@ -43,6 +43,15 @@ import {
     uniqueCodeError,
 } from '@/lib/validators';
 
+/** The form's own card on a page; on the sheet, the sheet is the frame. */
+function FormFrame({ inSheet, children }: { inSheet: boolean; children: ReactNode }) {
+    return inSheet ? (
+        <div className="min-w-0">{children}</div>
+    ) : (
+        <Card padding="lg">{children}</Card>
+    );
+}
+
 /**
  * Add a person to the staff list without the tablet QR flow.
  *
@@ -62,10 +71,17 @@ interface RegisterWorkerPanelProps {
      * the answer missing, which is exactly what that tab is for.
      */
     canSetEmployment?: boolean;
+    /**
+     * Drawn inside the sheet «Новий працівник» opens from the people list
+     * («Р-27d» 3d-1, R5): the sheet's own title names the form, so the card's
+     * frame and heading go and the form sits on the sheet directly.
+     */
+    inSheet?: boolean;
 }
 
 export default function RegisterWorkerPanel({
     canSetEmployment = false,
+    inSheet = false,
 }: RegisterWorkerPanelProps = {}) {
     const toast = useToast();
     const confirm = useConfirm();
@@ -447,10 +463,12 @@ export default function RegisterWorkerPanel({
                     : 'max-w-[560px]'
             }`}
         >
-            <Card padding="lg">
-                <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
-                    Новий працівник
-                </h2>
+            <FormFrame inSheet={inSheet}>
+                {!inSheet && (
+                    <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
+                        Новий працівник
+                    </h2>
+                )}
                 <p className="mb-5 text-sm text-ink-muted">
                     Табельний номер система призначить сама. QR-код не потрібен.
                 </p>
@@ -602,7 +620,7 @@ export default function RegisterWorkerPanel({
                     Контакти потрібні лише для входу з власного телефона — їх можна заповнити
                     пізніше.
                 </p>
-            </Card>
+            </FormFrame>
 
             {showAdded && (
                 <Card padding="md" surface="raised" className="md:sticky md:top-4">

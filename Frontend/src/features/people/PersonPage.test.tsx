@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { peopleApi, type PersonProfileData } from '@/api/people.api';
@@ -8,16 +9,21 @@ import { peopleApi, type PersonProfileData } from '@/api/people.api';
 import PersonPage from './PersonPage';
 
 /**
- * `/panel/people/:id` («Р-27» pass 3): the card on top, today's dossier under
- * it. The dossier itself is `WorkerDossier`'s own business and is stubbed;
- * what is held here is that the page draws both, and says so in a sentence
- * when the dossier's row is not in the viewer's floor read.
+ * `/panel/people/<id>` — the one card as a page («Р-27d» 3d-1, R4): the back
+ * link «Люди», then the person's body (`PersonPageBody`, tested on its own and
+ * stubbed here), with the drawer's card at the head of «Дані» for a reader the
+ * server reads cards for. What is held here is what the page hands the body,
+ * and the sentence it says when the person is not in the viewer's floor read.
  */
 
 vi.mock('@/api/people.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/people.api')>();
     return { ...actual, peopleApi: { profile: vi.fn(), myProfile: vi.fn() } };
 });
+
+const session = vi.hoisted(() => ({
+    permissions: ['access_control_panel', 'submit_reports', 'export_salary'] as string[],
+}));
 
 vi.mock('@/features/auth/hooks/useManagementSession', () => ({
     useManagementSession: () => ({
@@ -26,7 +32,7 @@ vi.mock('@/features/auth/hooks/useManagementSession', () => ({
         workerId: '9001',
         role: 'director',
         rank: 100,
-        permissions: ['access_control_panel', 'export_salary'],
+        permissions: session.permissions,
         guards: null,
     }),
 }));
@@ -43,10 +49,23 @@ vi.mock('@/features/control-panel/sections/useDirectorData', () => ({
     }),
 }));
 
-vi.mock('@/features/control-panel/sections/WorkerDossier', () => ({
-    default: ({ worker, frame }: { worker: { full_name: string }; frame: string }) => (
+vi.mock('./PersonPageBody', () => ({
+    default: ({
+        worker,
+        profile,
+        highlightFields,
+        canSeePay,
+    }: {
+        worker: { full_name: string };
+        profile?: unknown;
+        highlightFields?: readonly string[];
+        canSeePay: boolean;
+    }) => (
         <div>
-            dossier-stub {worker.full_name} {frame}
+            <p>body-stub {worker.full_name}</p>
+            <p>pay:{String(canSeePay)}</p>
+            <p>highlight:{(highlightFields ?? []).join('+') || 'none'}</p>
+            {profile ? <div>{profile as ReactNode}</div> : <p>no-card</p>}
         </div>
     ),
 }));
@@ -70,14 +89,12 @@ const card: PersonProfileData = {
     journal: [],
 };
 
-function renderPage(path: string) {
+function renderPage(state?: unknown) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
         <QueryClientProvider client={client}>
-            <MemoryRouter initialEntries={[path]}>
-                <Routes>
-                    <Route path="/panel/people/:id" element={<PersonPage />} />
-                </Routes>
+            <MemoryRouter initialEntries={[{ pathname: '/panel/people/17', state }]}>
+                <PersonPage workerId={17} inPanel />
             </MemoryRouter>
         </QueryClientProvider>,
     );
@@ -87,44 +104,22 @@ beforeEach(() => {
     vi.mocked(peopleApi.profile).mockReset();
     vi.mocked(peopleApi.profile).mockResolvedValue(card);
     floor.workers = [{ id: 17, full_name: 'Тарас Мельничук' }];
+    session.permissions = ['access_control_panel', 'submit_reports', 'export_salary'];
 });
 
 describe('PersonPage', () => {
-    it('draws the card and the dossier under it, in the page frame', async () => {
-        renderPage('/panel/people/17');
+    it('draws the body, with the drawer’s card at the head of it', async () => {
+        renderPage();
 
-        expect(await screen.findByRole('heading', { name: 'Тарас Мельничук' })).toBeInTheDocument();
-        expect(screen.getByRole('region', { name: 'Ставки' })).toBeInTheDocument();
-        expect(screen.getByText('dossier-stub Тарас Мельничук page')).toBeInTheDocument();
+        expect(screen.getByText('body-stub Тарас Мельничук')).toBeInTheDocument();
+        expect(await screen.findByRole('region', { name: 'Ставки' })).toBeInTheDocument();
         expect(peopleApi.profile).toHaveBeenCalledWith(17);
-        expect(screen.getByRole('link', { name: 'Панель керування' })).toHaveAttribute(
-            'href',
-            '/control-panel',
-        );
+        expect(screen.getByText('pay:true')).toBeInTheDocument();
     });
 
-    it('says in a sentence when the dossier’s row is not in the floor read', async () => {
-        floor.workers = [];
-        renderPage('/panel/people/17');
+    it('goes back to «Люди › Список», inside the panel’s own frame', () => {
+        const { container } = renderPage();
 
-        expect(
-            await screen.findByText('Досьє цієї людини немає у вашому списку панелі керування.'),
-        ).toBeInTheDocument();
-    });
-
-    it('draws inside the panel when the panel hands it the person', async () => {
-        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-        const { container } = render(
-            <QueryClientProvider client={client}>
-                <MemoryRouter initialEntries={['/panel/people/17']}>
-                    <PersonPage workerId={17} inPanel />
-                </MemoryRouter>
-            </QueryClientProvider>,
-        );
-
-        expect(await screen.findByRole('heading', { name: 'Тарас Мельничук' })).toBeInTheDocument();
-        expect(peopleApi.profile).toHaveBeenCalledWith(17);
-        // The way back is the panel's «Люди», and the frame is the panel's.
         expect(screen.getByRole('link', { name: 'Люди' })).toHaveAttribute(
             'href',
             '/panel/people/list',
@@ -134,10 +129,38 @@ describe('PersonPage', () => {
         expect(frame.className).not.toMatch(/min-h-screen|bg-canvas|px-4/);
     });
 
-    it('reads nothing for an address with no number in it', () => {
-        renderPage('/panel/people/abc');
+    it('asks no card for a reader the server reads none for, and still draws the tabs', () => {
+        // HR: no submit_reports, so `person_profile.subject_for` would answer
+        // «Ця людина не у вашому списку» at the top of every page.
+        session.permissions = ['view_all_logs', 'register_workers'];
+        renderPage();
 
-        expect(screen.getByRole('alert')).toHaveTextContent('У посиланні немає номера картки');
+        expect(screen.getByText('body-stub Тарас Мельничук')).toBeInTheDocument();
+        expect(screen.getByText('no-card')).toBeInTheDocument();
+        expect(screen.getByText('pay:false')).toBeInTheDocument();
         expect(peopleApi.profile).not.toHaveBeenCalled();
+    });
+
+    it('rings the blanks «До заповнення» sent it to', () => {
+        renderPage({ highlight: ['phone', 'employment_kind'] });
+
+        expect(screen.getByText('highlight:phone+employment_kind')).toBeInTheDocument();
+    });
+
+    it('rings nothing for a state that is not a list of tags', () => {
+        renderPage({ highlight: 'phone' });
+
+        expect(screen.getByText('highlight:none')).toBeInTheDocument();
+    });
+
+    it('says in a sentence when the person is not in the floor read', async () => {
+        floor.workers = [];
+        renderPage();
+
+        expect(
+            await screen.findByText('Цієї людини немає у вашому списку «Люди».'),
+        ).toBeInTheDocument();
+        // The card still answers for whoever the server reads cards for.
+        expect(await screen.findByRole('region', { name: 'Ставки' })).toBeInTheDocument();
     });
 });

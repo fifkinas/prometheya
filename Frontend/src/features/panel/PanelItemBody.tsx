@@ -1,8 +1,11 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, type ReactNode } from 'react';
 import { AlertTriangle } from 'lucide-react';
 
 import { Button, Card, EmptyState, Skeleton } from '@/components/ui';
-import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
+import {
+    useDirectorData,
+    type DashboardData,
+} from '@/features/control-panel/sections/useDirectorData';
 
 import MainTab, { type OverviewView } from '@/features/control-panel/sections/widgets/MainTab.tsx';
 import PhaseDynamics from '@/features/control-panel/sections/widgets/PhaseDynamics';
@@ -21,9 +24,9 @@ import AudioTab from '@/features/control-panel/sections/AudioTab';
 import PeopleTab, {
     type PeopleSectionId,
 } from '@/features/control-panel/sections/people/PeopleTab';
+import PeopleRoster from '@/features/control-panel/sections/people/PeopleRoster';
 import PaymentsTab from '@/features/control-panel/sections/PaymentsTab';
 import PrintPanel, { type PrintTab } from '@/features/staff/PrintPanel';
-import RegisterWorkerPanel from '@/features/staff/RegisterWorkerPanel';
 import ProductionSection from '@/features/control-panel/sections/production/ProductionSection';
 import type { ProductionTab } from '@/features/control-panel/sections/production/ProductionPanel';
 import AuditTab from '@/features/control-panel/sections/widgets/AuditTab';
@@ -37,7 +40,8 @@ import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 import HRDashboardBody, { type HrTab } from '@/TabletApp/components/HRDashboardDirect';
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
-import { useOpenProfile } from '@/features/people/ProfileDrawerProvider';
+import { usePersonOpener } from '@/features/people/usePersonOpener';
+import { todayLocalISO } from '@/lib/date';
 
 import type { SourceId } from './sections';
 import type { PanelSession } from './usePanelSession';
@@ -110,6 +114,27 @@ function NeedsDashboard({
     );
 }
 
+/**
+ * «Список» for a reader of «Люди» without the panel's door (HR, the group
+ * leader): the panel reads no floor for them, so the staff is read here, as
+ * the HR page read it — the order partner («У-1») and the hidden left out.
+ */
+function StaffRoster({
+    ctx,
+    children,
+}: {
+    ctx: PanelItemContext;
+    children: (workers: DashboardData['workers']) => ReactNode;
+}) {
+    const { data, isLoading } = useDirectorData(ctx.workerId, todayLocalISO(), ctx.permissions);
+    const staff = useMemo(
+        () => (data?.workers ?? []).filter((w) => !w.is_hidden && !w.is_external),
+        [data],
+    );
+    if (isLoading && !data) return <Skeleton lines={8} />;
+    return <>{children(staff)}</>;
+}
+
 /** Two blocks of one tab, one under the other (R1: a block lower on the same screen). */
 function Stack({ children }: { children: ReactNode }) {
     return <div className="flex min-w-0 flex-col gap-6">{children}</div>;
@@ -161,8 +186,10 @@ export default function PanelItemBody({
     open: readonly string[];
     ctx: PanelItemContext;
 }) {
-    const openProfile = useOpenProfile();
     const { permissions } = ctx;
+    // R4: every list of people opens the one card — the drawer, or the page
+    // for a viewer the server reads no cards for (`usePersonOpener`).
+    const openPerson = usePersonOpener(permissions);
     const can = (right: string) => permissions.includes(right);
     const has = (part: string) => open.includes(part);
 
@@ -175,24 +202,19 @@ export default function PanelItemBody({
                     canManageSystem={can('manage_system')}
                     canViewActionLogs={can('view_action_logs')}
                     canManagePosts={can('manage_posts')}
-                    canAssignRoles={can('assign_roles')}
                     canOverrideAttendance={can('override_attendance')}
-                    canEditContacts={can('register_workers')}
-                    canSeePay={can('export_salary')}
                     canViewProduction={can('view_production')}
                     canManageProduction={can('manage_production')}
                     canCorrectProduction={can('correct_production')}
                     canEraseLabels={can('erase_labels')}
-                    canArchive={can('archive_workers')}
                     goToJournal={() => ctx.goTo('audit')}
                     goToChanges={() => ctx.goTo('changes')}
                     goToOrders={() => ctx.goTo('orders')}
-                    openPerson={openProfile}
+                    openPerson={openPerson}
                     openScheme={ctx.openScheme}
                     viewerRole={ctx.role || ''}
                     viewerRank={ctx.rank}
                     viewerCode={ctx.workerId}
-                    loadData={ctx.dashboard.reload}
                     attDate={ctx.attDate}
                     setAttDate={ctx.setAttDate}
                     showDrafts={ctx.showDrafts}
@@ -229,6 +251,7 @@ export default function PanelItemBody({
             permissions={permissions}
             mayEndTrial={ctx.mayEndTrial}
             only={only}
+            onOpenPerson={openPerson}
         />
     );
 
@@ -238,29 +261,30 @@ export default function PanelItemBody({
                 <PeopleTab
                     only={only}
                     workers={data.workers}
-                    liveAttendance={data.liveAttendance}
-                    canManageSystem={can('manage_system')}
-                    canViewActionLogs={can('view_action_logs')}
-                    canAssignRoles={can('assign_roles')}
-                    canOverrideAttendance={can('override_attendance')}
                     canRegister={can('register_workers')}
                     mayEndTrial={ctx.mayEndTrial}
-                    // Since «Ш-3» the archive is the only way off the roster;
-                    // `delete_workers` opens nothing.
                     canArchive={can('archive_workers')}
-                    canSetEmployment={can('export_salary')}
-                    canViewProduction={can('view_production')}
-                    canCorrectProduction={can('correct_production')}
-                    viewerCode={ctx.workerId}
-                    viewerRole={ctx.role || ''}
-                    viewerRank={ctx.rank}
-                    stealthGuard={ctx.guards?.stealth ?? null}
-                    attDate={ctx.attDate}
                     loadData={ctx.dashboard.reload}
-                    focusWorkerId={ctx.focusWorkerId}
                 />
             )}
         </NeedsDashboard>
+    );
+
+    // «Список» (3d-1): the one list, its chips, the sheet «Новий працівник».
+    // `workers` null is the foreman's «Штат» — the form alone, no list.
+    const roster = (workers: DashboardData['workers'] | null) => (
+        <PeopleRoster
+            workers={workers}
+            // The HR page drew the form for every reader of «Штат»; the panel
+            // and the foreman's page behind register_workers (`sections.ts`).
+            offerNewWorker={has('staff') || can('register_workers')}
+            canPrintBadges={can('register_workers')}
+            canArchive={can('archive_workers')}
+            showTodo={has('todo')}
+            canSetEmployment={can('export_salary')}
+            onOpen={openPerson}
+            focusWorkerId={ctx.focusWorkerId}
+        />
     );
 
     // `printFor` is the server's own answer: without it the form fell back to
@@ -302,20 +326,15 @@ export default function PanelItemBody({
         case 'people':
             switch (tab) {
                 case 'list':
-                    return (
-                        <Stack>
-                            {has('panel')
-                                ? people(['roster', 'register', 'archive'])
-                                : has('staff')
-                                  ? hr(['hr-staff'])
-                                  : has('foreman') && (
-                                        <RegisterWorkerPanel
-                                            canSetEmployment={can('export_salary')}
-                                        />
-                                    )}
-                            {has('todo') && hr(['hr-todo'])}
-                        </Stack>
-                    );
+                    if (has('panel')) {
+                        return (
+                            <NeedsDashboard dashboard={ctx.dashboard}>
+                                {(data) => roster(data.workers)}
+                            </NeedsDashboard>
+                        );
+                    }
+                    if (has('staff')) return <StaffRoster ctx={ctx}>{roster}</StaffRoster>;
+                    return roster(null);
                 case 'attendance':
                     return (
                         <Stack>
@@ -325,13 +344,14 @@ export default function PanelItemBody({
                         </Stack>
                     );
                 // «Розподіл» («И-6e»): the board itself, without its page's top
-                // bar. «Відкрити картку» opens «Люди» here instead of a page load.
+                // bar. «Відкрити картку» opens the one card over the board (R4),
+                // so the hall stays where it was.
                 case 'board':
                     return (
                         <Suspense fallback={<Skeleton lines={8} />}>
                             <PersonnelBoard
                                 embedded
-                                onOpenCard={(workerId) => ctx.goTo('people', workerId)}
+                                onOpenCard={(workerId) => openPerson(workerId)}
                                 {...(ctx.boardAsk && { initialMode: ctx.boardAsk })}
                             />
                         </Suspense>

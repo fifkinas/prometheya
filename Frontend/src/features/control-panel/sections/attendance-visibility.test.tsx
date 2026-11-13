@@ -10,6 +10,7 @@ import { directorApi } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
 import { foremanApi } from '@/api/foreman.api';
 import HRTab from './HRTab';
+import PersonPageBody from '@/features/people/PersonPageBody';
 import RosterPanelRaw from './widgets/RosterPanel';
 import StatsRow from './widgets/StatsRow';
 import {
@@ -27,13 +28,22 @@ import { expectNoA11yViolations } from '@/test/a11y';
 // The calendar's one call to the outside world. Everything else in this file is
 // pure rendering, so this is the whole mock surface.
 vi.mock('@/api/director.api', () => ({
-    directorApi: { downloadAttendanceMerge: vi.fn().mockResolvedValue(undefined) },
+    directorApi: {
+        downloadAttendanceMerge: vi.fn().mockResolvedValue(undefined),
+        // The person page's «Явка» change log, read when the card opens.
+        getAttendanceHistory: vi.fn(),
+    },
 }));
 
-// The worker card is the rest of what this screen can call: it loads the post
-// list and the person's contacts, then saves the lot through one endpoint.
+// The person page is the rest of what this screen can call: it loads the post
+// list, the person's contacts and rights, then saves the lot through one
+// endpoint.
 vi.mock('@/api/admin.api', () => ({
-    adminApi: { updateWorkerProfile: vi.fn(), getWorkerContacts: vi.fn() },
+    adminApi: {
+        updateWorkerProfile: vi.fn(),
+        getWorkerContacts: vi.fn(),
+        getWorkerRights: vi.fn(),
+    },
 }));
 vi.mock('@/api/staff.api', async (importOriginal) => {
     const actual = await importOriginal<typeof import('@/api/staff.api')>();
@@ -51,6 +61,8 @@ beforeEach(() => {
     vi.mocked(directorApi.downloadAttendanceMerge).mockResolvedValue(undefined);
     vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
     vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({ phone: null, email: null });
+    vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
+    vi.mocked(adminApi.getWorkerRights).mockRejectedValue(new Error('немає'));
     vi.mocked(foremanApi.checkSession).mockResolvedValue({ status: 'success', permissions: [] });
     vi.mocked(staffApi.getSpecializations).mockResolvedValue({
         posts: [
@@ -497,6 +509,7 @@ function renderHR(
     }> = {},
 ) {
     const setAttDate = vi.fn();
+    const onOpenPerson = vi.fn();
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -504,7 +517,7 @@ function renderHR(
         <QueryClientProvider client={queryClient}>
             <ToastProvider>
                 <ConfirmProvider>
-                    <HRTab
+                    <CalendarWithCard
                         data={over.data ?? HR_DATA}
                         showDrafts={over.showDrafts ?? false}
                         attDate={over.attDate ?? '2026-08-20'}
@@ -512,12 +525,58 @@ function renderHR(
                         setAttDate={setAttDate}
                         canDownload={over.canDownload ?? true}
                         viewerRole={over.viewerRole ?? 'hr'}
+                        onOpened={onOpenPerson}
                     />
                 </ConfirmProvider>
             </ToastProvider>
         </QueryClientProvider>,
     );
-    return { ...result, setAttDate };
+    return { ...result, setAttDate, onOpenPerson };
+}
+
+/**
+ * The calendar as the panel mounts it («Р-27d» 3d-1): a tap on a card hands
+ * the person to the panel's one card (R4), which the panel draws as the
+ * person page. HR has no `submit_reports`, so `usePersonOpener` sends her to
+ * the page rather than the drawer — the harness draws its body directly.
+ */
+function CalendarWithCard({
+    onOpened,
+    ...props
+}: Omit<ComponentProps<typeof HRTab>, 'onOpenPerson'> & { onOpened: (id: number) => void }) {
+    const [openId, setOpenId] = useState<number | null>(null);
+    const open = props.data.workers.find((w) => w.id === openId) ?? null;
+    return (
+        <>
+            <HRTab
+                {...props}
+                onOpenPerson={(id) => {
+                    onOpened(id);
+                    setOpenId(id);
+                }}
+            />
+            {open && (
+                <PersonPageBody
+                    key={open.id}
+                    worker={open}
+                    canManageSystem={false}
+                    canViewActionLogs={false}
+                    canAssignRoles={false}
+                    canOverrideAttendance={false}
+                    canEditContacts={false}
+                    canSeePay={false}
+                    canViewProduction={false}
+                    canArchive={false}
+                    viewerCode={props.viewerCode}
+                    viewerRole={props.viewerRole}
+                    liveAttendance={props.data.liveAttendance}
+                    attDate={props.attDate}
+                    loadData={vi.fn()}
+                    onClosed={() => setOpenId(null)}
+                />
+            )}
+        </>
+    );
 }
 
 /**
@@ -767,27 +826,39 @@ describe('two people sharing a name', () => {
  * Since 21.08.2026 the click opens the whole card rather than one dropdown --
  * «hr мог смотреть изменять номера почту, уник код» -- so what is asserted
  * here is that the calendar opens it on the right person and hands it the
- * roster row. The card's own behaviour lives in WorkerCardModal.test.tsx.
+ * roster row. The card's own behaviour lives in PersonPageBody.test.tsx.
  *
  * The ladder is the backend's: an HR manager (rank 2) may edit a worker or
  * a senior and nobody else. A card that offered the button and then answered
  * 403 would be the screen telling her she has a right she does not have.
  */
 describe('opening a worker card from the calendar', () => {
+    // The calendar filters by «Посада» too; the card's own select is the one
+    // that offers «Без посади».
+    const cardPost = () => {
+        const select = screen
+            .getAllByLabelText('Посада')
+            .find((el) => within(el).queryByRole('option', { name: 'Без посади' }));
+        if (!select) throw new Error('the card has no «Посада» select');
+        return select;
+    };
     // Today, in every test here. On a date that is already over the same click
     // opens «Явка за той день» instead — see «a day that is already over»
     // below — and what is under test in this block is the card, not the day.
     const TODAY = todayLocalISO();
 
-    it('opens the card for a worker and sends the new post', async () => {
+    it('opens the one card for a worker and sends the new post', async () => {
         const user = userEvent.setup();
-        renderHR({ attDate: TODAY });
+        const { onOpenPerson } = renderHR({ attDate: TODAY });
 
         await user.click(
             screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
         );
-        const card = within(await screen.findByRole('dialog'));
-        await user.selectOptions(card.getByLabelText('Посада'), 'welder');
+        expect(onOpenPerson).toHaveBeenCalledWith(PRESENT.id);
+        const card = within(await screen.findByRole('tablist', { name: 'Про людину' }));
+        expect(card.getByRole('tab', { name: 'Дані' })).toBeInTheDocument();
+        await screen.findByRole('option', { name: 'Зварювальник' });
+        await user.selectOptions(cardPost(), 'welder');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
         // Since D1 the post carries the base rights, so the card asks before
         // it sends a post change — the save travels only after the yes.
@@ -812,14 +883,17 @@ describe('opening a worker card from the calendar', () => {
         await user.click(
             screen.getByRole('button', { name: /Картка працівника: Оплачений Остап/ }),
         );
-        const card = within(await screen.findByRole('dialog'));
-        await user.selectOptions(card.getByLabelText('Посада'), 'trainee');
+        await screen.findByRole('option', { name: 'Стажер' });
+        await user.selectOptions(cardPost(), 'trainee');
         await user.click(screen.getByRole('button', { name: 'Зберегти' }));
         // The D1 confirm again — a post change is a rights event now.
         await user.click(await screen.findByRole('button', { name: 'Застосувати права посади' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        // The one card carries the payroll number on every save (its own
+        // contract); a rate field is still nowhere in the payload.
         expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(21, {
+            unique_code: paid.unique_code,
             specialization: 'trainee',
         });
     });
@@ -867,15 +941,28 @@ describe('opening a worker card from the calendar', () => {
         ).toBeInTheDocument();
     });
 
-    it('will not save a card nobody changed', async () => {
+    it('will not change a card nobody changed', async () => {
+        // HR's old «Картка працівника» greyed «Зберегти» out until a field
+        // moved. The one card keeps the button live, so what is held here is
+        // the outcome: an untouched save asks no post question and sends back
+        // the number and the post exactly as they were — nothing else.
         const user = userEvent.setup();
         renderHR({ attDate: TODAY });
 
         await user.click(
             screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
         );
+        await screen.findByRole('option', { name: 'Зварювальник' });
+        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
 
-        expect(await screen.findByRole('button', { name: 'Зберегти' })).toBeDisabled();
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        expect(
+            screen.queryByRole('button', { name: 'Застосувати права посади' }),
+        ).not.toBeInTheDocument();
+        expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(PRESENT.id, {
+            unique_code: PRESENT.unique_code,
+            specialization: PRESENT.specialization,
+        });
     });
 });
 
@@ -955,8 +1042,9 @@ describe('a day that is already over', () => {
         await user.click(screen.getByRole('button', { name: /Явка за день: Присутній Петро/ }));
         await user.click(await screen.findByRole('button', { name: 'Відкрити картку працівника' }));
 
-        const card = within(await screen.findByRole('dialog'));
-        expect(card.getByLabelText('Табельний номер')).toBeInTheDocument();
+        // The one card (R4): the person page, on «Дані».
+        expect(await screen.findByRole('tablist', { name: 'Про людину' })).toBeInTheDocument();
+        expect(screen.getByLabelText('ID-код')).toBeInTheDocument();
     });
 });
 

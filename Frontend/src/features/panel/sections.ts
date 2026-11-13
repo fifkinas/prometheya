@@ -274,7 +274,7 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                             { screen: 'people.archive', needs: ['archive_workers'] },
                         ],
                     },
-                    // «До заповнення», under the list until it becomes its filter (3d-1).
+                    // «До заповнення» — the one list's filter chip (3d-1), HR's worklist.
                     { id: 'todo', source: 'staff', screens: ['people.todo'] },
                     // The foreman's «Штат» — the form alone, for whoever has no list.
                     {

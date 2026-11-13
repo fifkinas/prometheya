@@ -4,7 +4,7 @@ import { REASON_LABELS } from '@/features/control-panel/sections/director.utils'
 /**
  * What the dossier's attendance block needs and nothing else needs.
  *
- * Split out of WorkerDossierModal when that file passed 1300 lines: contacts,
+ * Split out of the dossier dialog when that file passed 1300 lines: contacts,
  * pay rates, stealth, rights, passwords and the day's marks all lived in one
  * component, and any edit to one of them risked the other five.
  */

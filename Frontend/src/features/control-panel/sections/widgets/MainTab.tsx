@@ -1,10 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 
 import { Card, TabPanel, Tabs } from '@/components/ui';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
-import WorkerDossierModal from '@/features/control-panel/sections/WorkerDossierModal';
 import type { StaffMember } from '@/api/admin.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
@@ -40,20 +39,8 @@ interface MainTabProps {
      * («Р-16», 25.09.2026). Optional so an older caller keeps the tab.
      */
     canManagePosts?: boolean;
-    /**
-     * Whether the viewer may edit a person's rights — `assign_roles`, split
-     * off manage_system on 27.08.2026 so the HR manager could keep a
-     * foreman's card whole. Separate from `canManageSystem` because the two
-     * answer different questions: this one opens the dossier's «Права» tab,
-     * that one opens the stealth block and the journal.
-     */
-    canAssignRoles: boolean;
-    /** Passed to the dossier: who may rewrite and erase somebody else's day. */
+    /** Who may submit a foreman's day from «Вивантаження й табель». */
     canOverrideAttendance: boolean;
-    /** Passed to the dossier: who may read and change a person's contacts. */
-    canEditContacts: boolean;
-    /** export_salary — whether the dossier opens its «Оплати» tab. */
-    canSeePay: boolean;
     /**
      * view_production — the «Виробництво» panel under the phase chart, and
      * the dossier's «Сканування» tab. The panel is the floor's scans, and a
@@ -67,8 +54,6 @@ interface MainTabProps {
     canCorrectProduction?: boolean;
     /** erase_labels — whether the label bin offers «Стерти назавжди». */
     canEraseLabels: boolean;
-    /** archive_workers — whether the dossier offers «Архівувати». */
-    canArchive: boolean;
     /**
      * Switch the panel to «Журнал». Handed down rather than routed because the
      * panel's sections are tab state, not URLs — the same reason the global
@@ -82,8 +67,9 @@ interface MainTabProps {
      */
     goToChanges?: (() => void) | undefined;
     /**
-     * Opens the one person card (S8c) — a seat on «Хто де сидить» calls it.
-     * Without it a seat opens this tab's own dossier, as before «Р-27».
+     * Opens the one person card (S8c; R4 since «Р-27d» 3d-1) — a seat on
+     * «Хто де сидить» and a roster card call it. Without it nothing opens:
+     * the dossier dialog this tab had folded into the person page.
      */
     openPerson?: ((workerId: number) => void) | undefined;
     goToOrders?: (() => void) | undefined;
@@ -99,7 +85,6 @@ interface MainTabProps {
     viewerRank?: number | null;
     /** The viewer's own payroll number, so the dossier knows when it is theirs. */
     viewerCode: string | null;
-    loadData: () => void;
     attDate: string;
     setAttDate: (date: string) => void;
     /** «Показати чернетки» — see useDirectorData. */
@@ -156,15 +141,11 @@ export default function MainTab({
     canManageSystem,
     canViewActionLogs,
     canManagePosts = true,
-    canAssignRoles,
     canOverrideAttendance,
-    canEditContacts,
-    canSeePay,
     canViewProduction,
     canManageProduction,
     canCorrectProduction = false,
     canEraseLabels,
-    canArchive,
     goToJournal,
     goToChanges,
     goToOrders,
@@ -173,7 +154,6 @@ export default function MainTab({
     viewerRole,
     viewerRank = null,
     viewerCode,
-    loadData,
     attDate,
     setAttDate,
     showDrafts,
@@ -183,28 +163,12 @@ export default function MainTab({
 }: MainTabProps) {
     const { liveShifts, analytics, liveAttendance, workers } = data;
 
-    /**
-     * Whose dossier is open — an id, and the object is looked up from `workers`
-     * on every render.
-     *
-     * This used to be `useState<StaffMember | null>` holding the object itself:
-     * a snapshot taken the moment the card was clicked, which nothing ever
-     * refreshed. The dossier's panel-access switch of the time read its flag
-     * from it, so the grant looked broken — the request succeeded, the
-     * invalidation refetched `data.workers`, and the switch still snapped back
-     * under the director's finger because the object behind it was the frozen
-     * copy. Anything else the dossier shows was equally stale; the switch is
-     * only where it was visible.
-     */
-    const [selectedWorkerId, setSelectedWorkerId] = useState<number | null>(null);
-    const selectedWorker = useMemo(
-        () => workers.find((w) => w.id === selectedWorkerId) ?? null,
-        [workers, selectedWorkerId],
+    // A roster card opens the one person card (R4); stable identity, so the
+    // memoized worker cards are not all re-rendered by every dashboard push.
+    const selectWorker = useCallback(
+        (worker: StaffMember) => openPerson?.(worker.id),
+        [openPerson],
     );
-
-    // Stable identity, so the memoized worker cards are not all re-rendered by
-    // every dashboard push — see WorkerCard in RosterPanel.
-    const selectWorker = useCallback((worker: StaffMember) => setSelectedWorkerId(worker.id), []);
 
     // Which section is open. Deliberately not persisted: unlike the folds it
     // replaces, this strip is visible, so a panel that reopened on «Друк»
@@ -266,28 +230,6 @@ export default function MainTab({
         <div
             className={`flex flex-col animate-fade-in ${fitsWindow ? 'gap-3 lg:gap-[14px]' : 'gap-8 pb-12'}`}
         >
-            {selectedWorker && (
-                <WorkerDossierModal
-                    worker={selectedWorker}
-                    canManageSystem={canManageSystem}
-                    canAssignRoles={canAssignRoles}
-                    canOverrideAttendance={canOverrideAttendance}
-                    canEditContacts={canEditContacts}
-                    canSeePay={canSeePay}
-                    canViewProduction={canViewProduction}
-                    canCorrectProduction={canCorrectProduction}
-                    canArchive={canArchive}
-                    viewerCode={viewerCode}
-                    viewerRole={viewerRole}
-                    viewerRank={viewerRank}
-                    onClose={() => setSelectedWorkerId(null)}
-                    loadData={loadData}
-                    liveAttendance={liveAttendance}
-                    liveShifts={liveShifts}
-                    attDate={attDate}
-                />
-            )}
-
             {view === undefined && (
                 <Tabs tabs={tabs} active={section} onChange={setSection} label="Розділи огляду" />
             )}
@@ -337,9 +279,8 @@ export default function MainTab({
                     canViewProduction={canViewProduction}
                     rank={rank}
                     canViewActionLogs={canViewActionLogs}
-                    // The one person card when the panel hands it over, else
-                    // the dossier this tab already opens off a roster card.
-                    onPersonClick={openPerson ?? setSelectedWorkerId}
+                    // The one person card (R4).
+                    onPersonClick={(workerId) => openPerson?.(workerId)}
                     onOpenJournal={goToJournal}
                 />
             </TabPanel>
