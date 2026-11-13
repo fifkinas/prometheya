@@ -91,7 +91,7 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
         ['print.boxes'],
     ],
     instructions: [['catalog.instructions']],
-    // `QualityTab`: the figures and, at the foot, the reasons dictionary.
+    // `QualityTab`: the figures; the thresholds and the reasons dictionary (R7).
     quality: [['quality.figures'], ['quality.settings']],
     warehouse: [['warehouse.stock'], ['warehouse.moves'], ['warehouse.places'], ['warehouse.auto']],
     // `SystemTab`'s eight cards.

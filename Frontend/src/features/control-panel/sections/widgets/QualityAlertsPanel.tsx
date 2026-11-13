@@ -21,6 +21,7 @@ import {
 } from '@/components/ui';
 import { stationErrorText } from '@/features/stations/stationErrors';
 import { kyivDayClock } from '@/features/control-panel/sections/production/kyivClock';
+import { todayKyivISO } from '@/lib/date';
 import { plural } from '@/lib/plural';
 
 type Field = keyof QualityAlertThresholds;
@@ -160,13 +161,25 @@ function Thresholds({
     );
 }
 
-function AlertList({ alerts }: { alerts: QualityAlerts['alerts'] }) {
+function AlertList({
+    alerts,
+    settings,
+}: {
+    alerts: QualityAlerts['alerts'];
+    /** The rule as one read-only line, or absent where the editor already states it. */
+    settings?: QualityAlertSettings | undefined;
+}) {
     return (
         <Card padding="lg" className="min-w-0">
             <CardHeader
                 title="Надіслані сигнали"
                 subtitle="Що бригадири отримали в Telegram за обраний період, найновіші зверху."
             />
+            {settings && (
+                <p className="mb-3 text-sm text-ink-muted">
+                    {ruleText(settings)} Пороги змінюються на вкладці «Налаштування».
+                </p>
+            )}
             {alerts.rows.length === 0 ? (
                 <EmptyState
                     title="За період сигналів не було"
@@ -210,23 +223,35 @@ function AlertList({ alerts }: { alerts: QualityAlerts['alerts'] }) {
     );
 }
 
+function Loading({ text }: { text: string }) {
+    return (
+        <Card padding="lg">
+            <div className="py-6 text-center text-sm font-semibold text-ink-subtle">{text}</div>
+        </Card>
+    );
+}
+
 interface QualityAlertsPanelProps {
     from: string;
     to: string;
-    /** manage_production: the permission the save route requires. */
-    canEdit: boolean;
+    /**
+     * Whether the list carries the rule as one read-only line. Off where the
+     * threshold editor is drawn on the same screen and states the rule itself.
+     */
+    showRule?: boolean | undefined;
 }
 
 /**
- * «Сигнали якості» on «Якість» («АВ-1»): the thresholds and what was sent.
+ * «Сигнали якості» on «Якість › Показники» («АВ-1»): what was sent over the
+ * period, under the rule that sent it. The thresholds are edited on
+ * «Налаштування» (P-105b, R7) — see `QualityThresholdsPanel`.
  *
  * The query shares its key with the tab, which colours the period's share by
  * the same stored percent — one request answers both.
  */
-export default function QualityAlertsPanel({ from, to, canEdit }: QualityAlertsPanelProps) {
-    const periodKey = directorKeys.qualityAlerts(from, to);
+export default function QualityAlertsPanel({ from, to, showRule = true }: QualityAlertsPanelProps) {
     const { data, isPending, isError, refetch, isFetching } = useQuery({
-        queryKey: periodKey,
+        queryKey: directorKeys.qualityAlerts(from, to),
         queryFn: () => directorApi.getQualityAlerts(from, to),
     });
 
@@ -241,19 +266,42 @@ export default function QualityAlertsPanel({ from, to, canEdit }: QualityAlertsP
             </Card>
         );
     }
-    if (isPending) {
+    if (isPending) return <Loading text="Завантаження сигналів…" />;
+    return <AlertList alerts={data.alerts} settings={showRule ? data.settings : undefined} />;
+}
+
+/**
+ * «Пороги сигналів» on «Якість › Налаштування» (P-105b, R7).
+ *
+ * The thresholds have no period, but the only route that reads them answers
+ * per period; today's (Kyiv) range is the cheapest question it accepts. A save
+ * writes this key and invalidates the whole `qualityAlertsAll` prefix, so the
+ * figures tab's period refetches with the new rule too.
+ */
+export function QualityThresholdsPanel({
+    canEdit,
+}: {
+    /** manage_production: the permission the save route requires. */
+    canEdit: boolean;
+}) {
+    const today = todayKyivISO();
+    const todayKey = directorKeys.qualityAlerts(today, today);
+    const { data, isPending, isError, refetch, isFetching } = useQuery({
+        queryKey: todayKey,
+        queryFn: () => directorApi.getQualityAlerts(today, today),
+    });
+
+    if (isError) {
         return (
             <Card padding="lg">
-                <div className="py-6 text-center text-sm font-semibold text-ink-subtle">
-                    Завантаження сигналів…
-                </div>
+                <LoadFailed
+                    text="Не вдалося завантажити сигнали якості."
+                    onRetry={() => void refetch()}
+                    busy={isFetching}
+                />
             </Card>
         );
     }
-    return (
-        <section className="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <Thresholds settings={data.settings} canEdit={canEdit} periodKey={periodKey} />
-            <AlertList alerts={data.alerts} />
-        </section>
-    );
+    if (isPending) return <Loading text="Завантаження сигналів…" />;
+    return <Thresholds settings={data.settings} canEdit={canEdit} periodKey={todayKey} />;
 }

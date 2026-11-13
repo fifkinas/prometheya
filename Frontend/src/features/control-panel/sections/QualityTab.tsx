@@ -7,7 +7,9 @@ import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { daysAgoLocalISO, todayLocalISO } from '@/lib/date';
 import DefectReasonsPanel from '@/features/control-panel/sections/widgets/DefectReasonsPanel';
-import QualityAlertsPanel from '@/features/control-panel/sections/widgets/QualityAlertsPanel';
+import QualityAlertsPanel, {
+    QualityThresholdsPanel,
+} from '@/features/control-panel/sections/widgets/QualityAlertsPanel';
 
 /** Longer than this and the lists stop being a ranking and become a report. */
 const TOP_ROWS = 10;
@@ -18,8 +20,9 @@ interface QualityTabProps {
     /** manage_production: whether the thresholds of the signals are editable here. */
     canManageProduction: boolean;
     /**
-     * «Р-27d» 3d-3: «Показники» (the period's figures and signals) or
-     * «Налаштування» (the reasons dictionary, R7). Absent — both, as before.
+     * «Р-27d» 3d-3: «Показники» (the period's figures and the signals sent)
+     * or «Налаштування» (the signal thresholds, then the reasons dictionary —
+     * P-105b, R7). Absent — everything once, as before.
      */
     part?: 'figures' | 'settings' | undefined;
 }
@@ -126,7 +129,14 @@ export default function QualityTab({ canManage, canManageProduction, part }: Qua
         setTo(todayLocalISO());
     };
 
-    if (part === 'settings') return <DefectReasonsPanel canManage={canManage} />;
+    if (part === 'settings') {
+        return (
+            <div className="flex flex-col gap-8">
+                <QualityThresholdsPanel canEdit={canManageProduction} />
+                <DefectReasonsPanel canManage={canManage} />
+            </div>
+        );
+    }
 
     const totals = data?.totals;
     const built = (totals?.good ?? 0) + (totals?.defect ?? 0);
@@ -258,10 +268,17 @@ export default function QualityTab({ canManage, canManageProduction, part }: Qua
             )}
 
             {!invalidRange && (
-                <QualityAlertsPanel from={from} to={to} canEdit={canManageProduction} />
+                // The legacy all-in-one render draws the editor below, which
+                // states the rule itself — so the list does not repeat it.
+                <QualityAlertsPanel from={from} to={to} showRule={part !== undefined} />
             )}
 
-            {part === undefined && <DefectReasonsPanel canManage={canManage} />}
+            {part === undefined && (
+                <>
+                    <QualityThresholdsPanel canEdit={canManageProduction} />
+                    <DefectReasonsPanel canManage={canManage} />
+                </>
+            )}
         </div>
     );
 }
