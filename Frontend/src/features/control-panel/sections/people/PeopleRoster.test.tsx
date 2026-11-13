@@ -551,6 +551,9 @@ describe('the sections of «Люди»', () => {
 
         await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
         await user.click(within(personTabs()).getByRole('tab', { name: 'Дані' }));
+        // «Зберегти» waits for a change (owner, 13.11.2026).
+        await user.clear(screen.getByLabelText('ID-код'));
+        await user.type(screen.getByLabelText('ID-код'), '042');
         await user.click(screen.getByRole('button', { name: /Зберегти/ }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -688,6 +691,9 @@ describe('how the office files a person, in «Люди»', () => {
         renderTab({ workers: FILED });
 
         await user.click(screen.getByRole('button', { name: /Петренко Петро/ }));
+        // «Зберегти» waits for a change, so the save is carried by the number.
+        await user.clear(screen.getByLabelText('ID-код'));
+        await user.type(screen.getByLabelText('ID-код'), '042');
         await user.click(screen.getByRole('button', { name: /Зберегти/ }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -776,7 +782,9 @@ describe('how the office files a person, in «Люди»', () => {
             await user.selectOptions(screen.getByLabelText('Посада'), 'solderer');
             expect(screen.getByLabelText('Оформлення')).toHaveValue('trainee');
 
-            await user.click(screen.getByRole('button', { name: /Зберегти/ }));
+            // The saved trainee post is the card's baseline now, so going back
+            // to «Паяльщик» is a post change and asks its question again.
+            await saveConfirmingThePost(user);
             await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(2));
             expect(payload(1)).not.toHaveProperty('employment_kind', null);
         });

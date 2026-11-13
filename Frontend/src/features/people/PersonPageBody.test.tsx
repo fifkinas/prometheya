@@ -150,6 +150,16 @@ async function showTab(name: 'Дані' | 'Явка' | 'Права') {
     await userEvent.click(await screen.findByRole('tab', { name }));
 }
 
+/**
+ * Types a new «ID-код». «Зберегти» waits for a change (owner, 13.11.2026), so a
+ * test about what a save leaves OUT changes this one field to have a save.
+ */
+async function changeCode(code: string) {
+    const field = await screen.findByLabelText('ID-код');
+    await userEvent.clear(field);
+    await userEvent.type(field, code);
+}
+
 /** One named «набір прав» as GET /admin/roles ships it — post bundles never do. */
 function bundle(over: Partial<SystemRolesPayload['data'][number]> = {}) {
     return {
@@ -1226,7 +1236,9 @@ describe('the person page stealth paperwork', () => {
             canManageSystem: true,
         });
 
-        await userEvent.click(await screen.findByRole('button', { name: 'Зберегти' }));
+        // «Зберегти» waits for a change, so the save is carried by another field.
+        await changeCode('042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
         expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).not.toHaveProperty(
             'can_mark_self',
@@ -1663,6 +1675,7 @@ describe('the person page contacts', () => {
         renderDossier({ canEditContacts: true });
 
         await screen.findByDisplayValue('+380671112233');
+        await changeCode('042');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -1714,6 +1727,7 @@ describe('the person page contacts', () => {
         renderDossier({ canEditContacts: true });
 
         expect(await screen.findByLabelText('Телефон')).toBeDisabled();
+        await changeCode('042');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -1867,6 +1881,7 @@ describe('the person page employment', () => {
         renderDossier({ worker: filed('official') });
 
         await screen.findByLabelText('Оформлення');
+        await changeCode('042');
         await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
 
         await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
@@ -2199,5 +2214,91 @@ describe('the person page keeps a grant through a refetch', () => {
         );
 
         expect(accessSwitch()).toBeChecked();
+    });
+});
+
+/**
+ * «Зберегти» on «Дані» waits for a change, as HR's old «Картка працівника» did
+ * (owner, 13.11.2026). Compared by value: a field typed back is no change.
+ */
+describe('the person page save waits for a change', () => {
+    const saveButton = () => screen.getByRole('button', { name: 'Зберегти' });
+
+    it('is grey on an untouched card, and says why', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await screen.findByLabelText('ID-код');
+        expect(saveButton()).toBeDisabled();
+        expect(saveButton()).toHaveAccessibleDescription('Змін немає');
+    });
+
+    it('wakes on the first change', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await changeCode('042');
+
+        expect(saveButton()).toBeEnabled();
+        expect(screen.queryByText('Змін немає')).not.toBeInTheDocument();
+    });
+
+    it('greys again when the change is typed back to what was loaded', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await changeCode('042');
+        expect(saveButton()).toBeEnabled();
+        await changeCode('007');
+
+        expect(saveButton()).toBeDisabled();
+        expect(screen.getByText('Змін немає')).toBeInTheDocument();
+    });
+
+    it('greys again after a save the server accepted', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        renderDossier({ canEditContacts: true });
+
+        const name = await screen.findByLabelText('Прізвище та ім’я');
+        await userEvent.clear(name);
+        await userEvent.type(name, 'Петренко Іван');
+        await userEvent.click(saveButton());
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(saveButton()).toBeDisabled());
+        expect(screen.getByText('Змін немає')).toBeInTheDocument();
+        // The saved name is the new baseline, and the heading reads it.
+        expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Петренко Іван');
+    });
+
+    it('greys again after a saved phone, before the contacts are read back', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+        vi.mocked(adminApi.getWorkerContacts)
+            .mockResolvedValueOnce({ phone: null, email: null })
+            .mockResolvedValue({ phone: '+380990001122', email: null });
+        renderDossier({ canEditContacts: true });
+
+        const phone = await screen.findByLabelText('Телефон');
+        await waitFor(() => expect(phone).toBeEnabled());
+        await userEvent.type(phone, '+380990001122');
+        expect(saveButton()).toBeEnabled();
+        await userEvent.click(saveButton());
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(saveButton()).toBeDisabled());
+        expect(phone).toHaveValue('+380990001122');
+    });
+
+    it('stays live after a refusal, keeps what was typed and says the reason', async () => {
+        vi.mocked(adminApi.updateWorkerProfile).mockRejectedValue(
+            new Error('Цей ID-код уже має інша людина'),
+        );
+        renderDossier({ canEditContacts: true });
+
+        await changeCode('042');
+        await userEvent.click(saveButton());
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Цей ID-код уже має інша людина',
+        );
+        expect(saveButton()).toBeEnabled();
+        expect(screen.getByLabelText('ID-код')).toHaveValue('042');
     });
 });

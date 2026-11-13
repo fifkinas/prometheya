@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Archive, Save, ShieldOff } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -190,6 +190,8 @@ export default function PersonPageBody({
     // a header that answers `motalnyk` next to a row saying «Мотальник» reads
     // as two different posts.
     const specLabel = useSpecLabels();
+    // Ties the grey «Зберегти» to the line saying why it is grey.
+    const saveIdleId = useId();
 
     // Remembered across people on purpose, and NOT per person: a director
     // checking yesterday's attendance goes down a list doing the same thing to
@@ -489,14 +491,19 @@ export default function PersonPageBody({
                         {/* «Зберегти» saves the card: this tab, and the two card
                         switches «Права» draws since «Ч-2» (which offers its own
                         «Зберегти» while one is unsaved). The rights there are
-                        immediate mutations, and always were. */}
-                        <div className="flex flex-wrap gap-3 border-t border-line pt-4">
+                        immediate mutations, and always were. Grey until the
+                        form differs from what was loaded, as on HR's old card:
+                        an untouched card has nothing to send. */}
+                        <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
                             <Button
                                 variant="primary"
                                 className="flex-[2]"
                                 onClick={d.handleSaveWorker}
                                 isLoading={d.isSaving}
-                                disabled={d.isArchiving}
+                                disabled={d.isArchiving || (!d.isDirty && !d.isSaving)}
+                                aria-describedby={
+                                    !d.isDirty && !d.isSaving ? saveIdleId : undefined
+                                }
                             >
                                 <Save size={16} aria-hidden="true" />
                                 Зберегти
@@ -518,6 +525,16 @@ export default function PersonPageBody({
                                         </>
                                     )}
                                 </Button>
+                            )}
+                            {/* Why «Зберегти» is grey — said once, quietly, and
+                                gone with the first change. */}
+                            {!d.isDirty && !d.isSaving && (
+                                <p
+                                    id={saveIdleId}
+                                    className="m-0 basis-full text-xs text-ink-muted"
+                                >
+                                    Змін немає
+                                </p>
                             )}
                         </div>
                     </Card>
