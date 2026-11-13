@@ -131,9 +131,10 @@ describe('DossierRights and the panel right', () => {
         expect(await screen.findByText(/Відкриє розділи:/)).toBeInTheDocument();
         // «Огляд», «Люди › Список», «Каталог › Батареї» and «Якість» all sit
         // behind view_all_logs; a section that opens whole is named alone.
+        // The day's roster sits on «Люди › Явка» behind the `main` screen since 13.11.2026.
         expect(
             screen.getByText(
-                /Огляд, Зміна › День, Люди › Список, Виробництво › Графіки, Каталог › Батареї, Каталог › Елементи, Каталог › Кольори, Каталог › Імпорт, Якість, Система › Принтери/,
+                /Огляд, Зміна › День, Люди › Список, Люди › Явка, Виробництво › Графіки, Каталог › Батареї, Каталог › Елементи, Каталог › Кольори, Каталог › Імпорт, Якість, Система › Принтери/,
             ),
         ).toBeInTheDocument();
     });
@@ -144,13 +145,14 @@ describe('DossierRights and the panel right', () => {
             effective: ['submit_reports', 'view_all_logs', 'manage_printers'],
             // «Р-16»: the panel draws the overlap of the rights and the list,
             // so the row names the overlap — «Якість» is behind a right the
-            // person holds and still is not drawn.
+            // person holds and still is not drawn. The day's roster sits on
+            // «Люди › Явка» behind the `main` screen since 13.11.2026.
             panel_sections: ['main', 'printers', 'audit'],
         });
 
         expect(
             await screen.findByText(
-                'Відкриє розділи: Огляд, Зміна › День, Виробництво › Графіки, Система › Принтери.',
+                'Відкриє розділи: Огляд, Зміна › День, Люди › Явка, Виробництво › Графіки, Система › Принтери.',
             ),
         ).toBeInTheDocument();
     });
