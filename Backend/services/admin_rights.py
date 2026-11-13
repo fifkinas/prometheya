@@ -62,6 +62,7 @@ from core.role_registry import (
 from core.schemas import post_label
 from core.security import permissions_for
 from core.sessions import revoke_others, revoke_table_sessions
+from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services import worker_journal
@@ -786,6 +787,8 @@ async def apply_post_rights(
         return None
 
     if actor is not None:
+        # «БХ-1»: the office key's guards read the post dictionary snapshot.
+        await ensure_specs_fresh(db)
         refusal = self_role_change_refusal(actor, worker, target)
         if refusal:
             raise ForbiddenError(refusal)
@@ -936,6 +939,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
             "effective": [p.value for p in permissions_for(worker)],
         }
 
+    await ensure_specs_fresh(db)
     refusal = role_grant_refusal(actor, worker, target)
     if refusal:
         raise ForbiddenError(refusal)

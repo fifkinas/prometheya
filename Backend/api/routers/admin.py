@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.permissions import Permission
-from core.post_groups import POST_GROUP_LABELS
+from core.post_groups import PICKER_HEADINGS, POST_GROUP_LABELS, picker_heading
 from core.ratelimit import RateLimit, client_ip
 from core.role_registry import (
     FULL_AUTHORITY_RANK,
@@ -40,6 +40,7 @@ from core.security import (
     session_expire_minutes,
     session_id_of,
 )
+from core.spec_registry import ensure_specs_fresh
 from core.timeutils import content_disposition
 from database.config import get_db
 from database.models import PayRate, Worker
@@ -65,7 +66,13 @@ from services import (
     worker_journal,
 )
 from services.admin_archive import PEOPLE_ARE_NOT_DELETED
-from services.admin_authority import assert_can_manage, can_manage
+from services.admin_authority import (
+    OFFICE_PICKER_NOTE,
+    assert_can_manage,
+    can_manage,
+    holds_office_key,
+    is_office_post,
+)
 from services.excel_service import create_excel_response, generate_shift_report_buffer
 from services.spec_order import spec_priority_map
 from services.ws_manager import manager
@@ -246,6 +253,9 @@ async def list_specializations(
     before it draws the list.
     """
     rows = await admin_service.get_specializations(db)
+    # «БХ-1»: whether a post is one of «Інше» is the door's own question
+    # (`admin_authority.is_office_post`), asked off the same snapshot.
+    await ensure_specs_fresh(db)
     return {
         "status": "success",
         "data": [
@@ -266,9 +276,24 @@ async def list_specializations(
                 # trainee post is picked (owner, 11.09.2026, N2). They only
                 # suggest: the two columns stay independent.
                 "is_trainee": bool(row.is_trainee),
+                # «БХ-1»: the two grouped pickers file the post under one of
+                # `headings` below, and grey an office post out for a reader
+                # without the key (`assigns_office`).
+                "group_code": row.group_code,
+                "heading": picker_heading(row.group_code, is_trainee=bool(row.is_trainee)),
+                "office": is_office_post(row.code),
             }
             for row in rows
         ],
+        # The grouped pickers' headings in their order, names included, so the
+        # client keeps no copy of a group's name (`core.post_groups`).
+        "headings": [{"key": key, "label": label} for key, label in PICKER_HEADINGS],
+        # Whether the reader holds «Призначає офісні посади», and the reason
+        # printed beside an office post when he does not. Sent from here
+        # because /admin/specializations/manage, which ships the groups, is
+        # behind MANAGE_POSTS -- a right the group leader does not hold.
+        "assigns_office": holds_office_key(current_user),
+        "office_note": OFFICE_PICKER_NOTE,
         # The reader's own step on the ladder — the same number, computed the
         # same way, that GET /admin/roles sends under this name.
         #
@@ -1149,7 +1174,13 @@ async def update_worker_specialization(
         # the narrow door's four refusals live -- a gate can only say yes or no,
         # and a refusal with no repair in it is the thing this plant does not
         # ship.
-        RequireAnyPermission(Permission.REGISTER_WORKERS, Permission.ASSIGN_TRADE_POSTS)
+        # «БХ-1» (13.11.2026) adds the third: ASSIGN_OFFICE_POSTS opens the
+        # post field alone, onto or off a post of «Інше».
+        RequireAnyPermission(
+            Permission.REGISTER_WORKERS,
+            Permission.ASSIGN_TRADE_POSTS,
+            Permission.ASSIGN_OFFICE_POSTS,
+        )
     ),
 ):
     rights_reset = await admin_service.update_worker_profile(db, worker_id, data, current_user)

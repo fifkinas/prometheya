@@ -15,13 +15,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core.errors import ConflictError, NotFoundError, ValidationError
+from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import Permission
 from core.role_registry import role_label
 from core.schemas import EMPLOYMENT_KIND_LABELS, post_label
 from core.security import permissions_for
 from core.sessions import revoke_all
+from core.spec_registry import ensure_specs_fresh
 from core.timeutils import now_kyiv, to_kyiv, today_kyiv
 from core.worker_status import INTERNSHIP_FAILED
 from database.models import (
@@ -32,10 +33,16 @@ from database.models import (
 )
 from services import worker_journal
 from services.admin_authority import (
+    OFFICE_POST_REFUSAL,
     assert_can_manage,
     has_supervisor_authority,
+    holds_office_key,
+    is_office_post,
 )
 from services.admin_posts import (
+    OFFICE_DOOR_ONLY_OFFICE,
+    TRADE_DOOR_FIELDS,
+    TRADE_DOOR_ONLY_POST,
     assert_assignable_specialization,
     assert_may_assign_trade_post,
     assert_registrable_bundle,
@@ -358,6 +365,8 @@ async def create_worker_manually(db: AsyncSession, data, current_user: Worker) -
     # post additionally demands a contact — the password login is found by
     # phone or e-mail, and an account with neither can never sign in.
     granted_role = await default_role_for_specialization(db, specialization)
+    # «БХ-1»: the office key's guard reads the post dictionary snapshot.
+    await ensure_specs_fresh(db)
     assert_registrable_bundle(current_user, granted_role, has_contact=bool(phone or email))
     # Whether the bundle this card is born on is a partner's («У-1») — the one
     # account that still gets the first-password hour since «Х-4». From the
@@ -512,7 +521,22 @@ async def update_worker_profile(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
+    # «БХ-1»: `can_manage` and the office door below read the post dictionary.
+    await ensure_specs_fresh(db)
     assert_can_manage(current_user, worker)
+
+    # «БХ-1» (13.11.2026): the posts of «Інше» are the office key's, onto a
+    # person and off them -- the HR manager's REGISTER_WORKERS opens every
+    # other post and not these, so she cannot make the accountant who pays her.
+    # Asked before either door below, because the wide door would otherwise
+    # walk her straight through; `apply_post_rights` cannot ask it, since a
+    # move between two bundles with equal rights skips its guards silently.
+    office_move = (worker.specialization or None) != (data.specialization or None) and (
+        is_office_post(data.specialization) or is_office_post(worker.specialization)
+    )
+    holds_key = holds_office_key(current_user)
+    if office_move and not holds_key:
+        raise ForbiddenError(OFFICE_POST_REFUSAL)
 
     # «Р-15» (24.09.2026): which of the route's two doors this was. The wide
     # one is REGISTER_WORKERS and changes nothing below; the narrow one opens
@@ -520,10 +544,23 @@ async def update_worker_profile(
     # section of the floor is worked under. A caller holding both walks through
     # the wide door -- he was given it, and taking it back here would make the
     # narrower right a demotion instead of an addition.
-    if Permission.REGISTER_WORKERS not in permissions_for(current_user):
-        await assert_may_assign_trade_post(
-            db, current_user, worker, data.specialization, set(data.model_fields_set)
-        )
+    #
+    # «БХ-1» adds the third door, the office key: the post field alone, onto
+    # an office post or off one, for anybody the ladder (or the key's own reach,
+    # `admin_authority.office_reach`) lets the caller open. Holding the key
+    # alone, a post change that touches no office post is not his to make.
+    caller_rights = permissions_for(current_user)
+    if Permission.REGISTER_WORKERS not in caller_rights:
+        sent = set(data.model_fields_set)
+        if office_move:
+            if sent - TRADE_DOOR_FIELDS or not data.specialization:
+                raise ForbiddenError(TRADE_DOOR_ONLY_POST)
+        elif holds_key and Permission.ASSIGN_TRADE_POSTS not in caller_rights:
+            raise ForbiddenError(
+                TRADE_DOOR_ONLY_POST if sent - TRADE_DOOR_FIELDS else OFFICE_DOOR_ONLY_OFFICE
+            )
+        else:
+            await assert_may_assign_trade_post(db, current_user, worker, data.specialization, sent)
 
     # Stealth is the DIRECTOR'S switch: it used to sit inside a super_admin-only
     # branch, so a director toggling it in the dossier had the change silently

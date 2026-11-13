@@ -323,6 +323,10 @@ def test_the_pinned_head_is_written_out_here_so_a_new_pin_is_deliberate():
         # they sit next to each other.
         "hr",
         "hr_manager",
+        # «БХ-1» (13.11.2026): «Бухгалтер» -- bundle and post share the code --
+        # and the plant's order clerk read right after HR, with the office.
+        "accountant",
+        "order_clerk",
     }
 
 

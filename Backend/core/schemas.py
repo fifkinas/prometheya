@@ -40,6 +40,9 @@ ROLE_TRANSLATIONS = {
     # «HR-Менеджер» below on purpose: one is the job, the other the set of
     # rights, and they are read on different screens.
     "hr_manager": "HR-менеджер",
+    # «БХ-1» (13.11.2026): the bundle and the post share the name.
+    "accountant": "Бухгалтер",
+    "order_clerk": "Менеджер замовлень заводу",
     "director": "Директор",
     "worker": "Різноробочий",
     "sub_admin": "Бригадир",
