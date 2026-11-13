@@ -199,7 +199,7 @@ export default function WorkBreaksCard() {
                                         className={[
                                             'min-w-[44px] rounded-sm px-3 py-2 text-sm font-semibold transition-colors',
                                             on
-                                                ? 'bg-accent text-on-accent'
+                                                ? 'bg-accent/10 text-accent-text ring-1 ring-accent ring-inset'
                                                 : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
                                         ].join(' ')}
                                     >

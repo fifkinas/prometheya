@@ -34,7 +34,7 @@ export default function PhasesChart({ data }: { data: PhasePoint[] }) {
                     dataKey="name"
                     stroke="var(--p-ink-muted)"
                     fontSize={13}
-                    fontFamily="Inter"
+                    fontFamily="inherit"
                     tickLine={false}
                     axisLine={false}
                     dy={10}
@@ -42,7 +42,7 @@ export default function PhasesChart({ data }: { data: PhasePoint[] }) {
                 <YAxis
                     stroke="var(--p-ink-muted)"
                     fontSize={13}
-                    fontFamily="Inter"
+                    fontFamily="inherit"
                     tickLine={false}
                     axisLine={false}
                     dx={-10}

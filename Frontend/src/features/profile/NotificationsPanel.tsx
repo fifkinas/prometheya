@@ -165,7 +165,7 @@ export default function NotificationsPanel() {
                                 className={[
                                     'rounded-sm px-4 py-2 text-sm font-semibold transition-colors',
                                     selected
-                                        ? 'bg-accent text-on-accent'
+                                        ? 'bg-accent/10 text-accent-text ring-1 ring-accent ring-inset'
                                         : 'text-ink-muted hover:bg-surface-hover hover:text-ink',
                                 ].join(' ')}
                             >

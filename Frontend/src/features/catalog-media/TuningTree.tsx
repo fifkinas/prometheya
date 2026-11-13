@@ -128,7 +128,7 @@ function LayerStateControl({
                     role="radio"
                     aria-checked={value === state}
                     onClick={() => onChange(state)}
-                    className={`min-h-8 px-2 text-xs ${value === state ? 'bg-accent text-on-accent font-semibold' : 'text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
+                    className={`min-h-8 px-2 text-xs ${value === state ? 'bg-accent/10 text-accent-text font-semibold ring-1 ring-accent ring-inset' : 'text-ink-muted hover:bg-surface-hover hover:text-ink'}`}
                 >
                     {STATE_WORDS[state]}
                 </button>
