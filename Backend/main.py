@@ -854,6 +854,9 @@ CONSTRAINT_MESSAGES = {
     "ck_production_order_files_kind": "Файл замовлення — накладна або інший",
     "ck_production_order_files_size": "Файл до 5 МБ",
     "ck_production_settings_pick_mode": "Режим вибору на збиранні — both або order",
+    # «ЗВ-0a»: «Етапи зі сканером» and the stage an order shipped by.
+    "ck_production_settings_route_not_empty": "Потрібен хоча б один етап зі сканером.",
+    "ck_production_orders_shipped_stage": "Невідомий етап відвантаження.",
     "ck_warehouse_settings_singleton": "Налаштування складу зберігаються одним рядком",
     # Batch «ХК» (17.10.2026): the staff mirrored into the Hik-Connect portal.
     # Only the reconciler and the card's link write these rows, so they are
