@@ -649,6 +649,24 @@ async def test_a_queued_chain_refusal_with_the_evidence_waits_and_counts_attempt
     assert (await scan_refusals.read([table.code]))[table.code]["total"] == 0
 
 
+async def test_the_routes_missing_stage_waits_as_a_chain_refusal(client, db):
+    """«ЗВ-0a»: with assembly unticked a blank at soldering lacks the weld, and a
+    queued scan meeting that sentence waits like any chain refusal."""
+    settings = await production.ensure_settings(db)
+    settings.scan_assembly = False
+    table = await make_workplace(db, "soldering")
+    unit = await make_unit(db, stage="printed")
+    await db.commit()
+    beep = queued(ago(hours=2))
+    await out_of_contact(table, since=timedelta(hours=3), declares=(beep,))
+
+    held = await scan(client, unit, table, **beep)
+    fresh = await scan(client, unit, table, client_id=str(uuid.uuid4()), scanned_at=ago(minutes=2))
+
+    assert held.status_code == 409 and held.json()["code"] == "chain_wait"
+    assert fresh.status_code == 409 and fresh.json()["detail"] == production.NOT_WELDED
+
+
 async def test_the_fifth_wait_keeps_one_refusal_row_and_a_sixth_adds_none(client, db):
     table = await make_workplace(db, "soldering")
     unit = await make_unit(db, stage="assembled")
