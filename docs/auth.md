@@ -1960,7 +1960,11 @@ it the key was the register right's post half in two steps — a person below th
 holder's rank onto an office post, then off it onto any post strictly below that
 rank, so a rank-5 key-only bundle could make a group leader. A key-only caller
 reads «Ви призначаєте лише посади групи «Інше». Перевести людину з посади цієї
-групи на іншу може керівник зміни, директор або програміст.»
+групи на іншу може керівник зміни, груп-лідер, директор або програміст.» The four
+seeded holders of the key (director, programmer, shift lead, group leader) all
+hold `REGISTER_WORKERS` as well, so the rule bites only a key-only bundle — a
+post base the plant made at rank ≥ 5, which `SUPERVISOR_POSTS_ARM` hands the key
+without the register right.
 
 The key is asked at the same four doors as the partner's
 (`admin_authority.office_refusal`): `role_grant_refusal` (onto the post and off
