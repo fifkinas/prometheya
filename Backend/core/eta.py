@@ -40,6 +40,8 @@ from datetime import date, timedelta
 from statistics import median
 from typing import Any
 
+from core.route import FULL_ROUTE, Route
+
 # The four work stages in the line's order, as `core.tempo` names their
 # families: `testing` is both verdicts.
 STAGES: tuple[str, ...] = ("assembled", "welded", "soldered", "testing")
@@ -54,7 +56,16 @@ PASSED: dict[str, int] = {
     "ready": 4,
 }
 
-# Equal quarters until the medians say what each stage costs.
+# A route stage (`core.route`) → the name this module gives the same stage.
+ROUTE_STAGE: dict[str, str] = {
+    "assembled": "assembled",
+    "welded": "welded",
+    "soldered": "soldered",
+    "ready": "testing",
+}
+
+# Equal quarters until the medians say what each stage costs -- with all four
+# stages scanned; `Route.pack_share` says it for any route («ЗВ-0a»).
 STAGE_WEIGHTS: dict[str, float] = {
     "assembled": 0.25,
     "welded": 0.5,
@@ -92,18 +103,24 @@ def remaining(quantity: int, counts: dict[str, int]) -> dict[str, int]:
     return {stage: max(0, quantity - done[stage]) for stage in STAGES}
 
 
-def weighted_percent(rows: list[tuple[int, dict[str, int]]]) -> float:
-    """The bar: Σ weight of each pack's stage over Σ ordered, each row capped at its quantity.
+def route_stages(route: Route) -> tuple[str, ...]:
+    """The ticked stages in this module's names -- the stages the date is walked over."""
+    return tuple(ROUTE_STAGE[stage] for stage in route.stages)
+
+
+def weighted_percent(rows: list[tuple[int, dict[str, int]]], route: Route = FULL_ROUTE) -> float:
+    """The bar: Σ share of each pack's stage over Σ ordered, each row capped at its quantity.
 
     Capped per row, because spares printed over an order are packs too, and a
-    row cannot be more than done.
+    row cannot be more than done. The share is the ticked stages a pack has
+    passed over the ticked stages («ЗВ-0a»); all four ticked is `STAGE_WEIGHTS`.
     """
     total = sum(quantity for quantity, _ in rows)
     if total <= 0:
         return 0.0
     done = 0.0
     for quantity, counts in rows:
-        weighted = sum(STAGE_WEIGHTS.get(stage, 0.0) * n for stage, n in counts.items())
+        weighted = sum(route.pack_share(stage) * n for stage, n in counts.items())
         done += min(float(quantity), weighted)
     return round(100.0 * done / total, 1)
 
@@ -194,14 +211,17 @@ class Row:
 
 
 def order_work(
-    window: Window, rows: list[Row]
+    window: Window, rows: list[Row], stages: tuple[str, ...] = STAGES
 ) -> tuple[dict[str, float], dict[str, int], str | None]:
     """`work(k, s)` for every stage the order still needs, its packs left, and
-    the first such stage that has no standard time (then no date can be said)."""
+    the first such stage that has no standard time (then no date can be said).
+
+    Only the ticked `stages` («ЗВ-0a»): an unscanned stage has no tempo to
+    wait for and no packs to count."""
     work: dict[str, float] = {}
     left: dict[str, int] = {}
     unknown: str | None = None
-    for stage in STAGES:
+    for stage in stages:
         packs = 0
         seconds = 0.0
         for row in rows:
@@ -258,25 +278,32 @@ class QueuedOrder:
 
 
 def estimate_queue(
-    window: Window, queue: list[QueuedOrder], today: date
+    window: Window, queue: list[QueuedOrder], today: date, route: Route = FULL_ROUTE
 ) -> dict[int, dict[str, Any]]:
     """Every order's answer, walking the queue once: what stands before an
     order is the work of the orders already walked.
 
-    An answer is one of three shapes: `done` (every pack is past «ВТК»), `unknown`
-    with the stage that has no tempo yet, or the date with its basis. `ahead`
-    is the ids of the orders before it -- the screen names them «№ 11».
+    An answer is one of three shapes: `done` (every pack is past the last
+    ticked stage, «ВТК» on the full route), `unknown` with the stage that has
+    no tempo yet, or the date with its basis. `ahead` is the ids of the orders
+    before it -- the screen names them «№ 11». Rates, the slowest stage and
+    «done» are over the route's ticked stages only («ЗВ-0a»).
     """
-    outputs = {stage: stage_output(window, stage) for stage in STAGES}
-    rates = {stage: packs_a_day(window, stage) for stage in STAGES}
-    ahead_seconds = dict.fromkeys(STAGES, 0.0)
+    stages = route_stages(route)
+    outputs = {stage: stage_output(window, stage) for stage in stages}
+    rates = {stage: packs_a_day(window, stage) for stage in stages}
+    ahead_seconds = dict.fromkeys(stages, 0.0)
     ahead_ids: list[int] = []
     answers: dict[int, dict[str, Any]] = {}
     for order in queue:
-        work, left, unknown = order_work(window, order.rows)
+        work, left, unknown = order_work(window, order.rows, stages)
         articles = _article_times(window, order.rows)
         if not left:
             answers[order.order_id] = {"state": "done", "articles": articles}
+            # «ЗВ-0a»: the stage «done» means when it is not «ВТК» -- the
+            # full route's answer keeps its shape.
+            if stages[-1] != STAGES[-1]:
+                answers[order.order_id]["last"] = stages[-1]
         else:
             if unknown is None:
                 unknown = next((s for s in left if outputs[s] is None), None)
@@ -288,9 +315,9 @@ def estimate_queue(
                     "ahead": list(ahead_ids),
                 }
             else:
-                stages: list[dict[str, Any]] = []
-                slowest_days, slowest_stage = -1.0, STAGES[0]
-                for stage in STAGES:
+                walked: list[dict[str, Any]] = []
+                slowest_days, slowest_stage = -1.0, stages[0]
+                for stage in stages:
                     if stage not in left:
                         continue
                     output = outputs[stage]
@@ -300,7 +327,7 @@ def estimate_queue(
                     # named, because it is the one the packs reach first.
                     if days > slowest_days:
                         slowest_days, slowest_stage = days, stage
-                    stages.append(
+                    walked.append(
                         {
                             "stage": stage,
                             "packs_left": left[stage],
@@ -318,7 +345,7 @@ def estimate_queue(
                     "hours": round(days * ETA_HOURS_A_DAY, 1),
                     "at": working_day_after(today, days).isoformat(),
                     "bottleneck": slowest_stage,
-                    "stages": stages,
+                    "stages": walked,
                     "articles": articles,
                     "ahead": list(ahead_ids),
                 }

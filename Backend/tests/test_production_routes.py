@@ -387,11 +387,15 @@ async def test_the_shift_lead_views_and_manages(client, db, make_worker, auth_co
     assert listed.status_code == 200, listed.text
     assert settings.status_code == 200, settings.text
     # «Р-18» added the idle threshold: the panel's «Столи» card reads it here;
-    # «У-4» the pick mode, the switch beside it.
+    # «У-4» the pick mode, the switch beside it; «ЗВ-0a» the scanned stages, the
+    # stage readiness is counted by and the orders a change would recount.
     assert set(settings.json()["data"]) == {
         "current_battery",
         "idle_after_minutes",
         "assembly_pick_mode",
+        "route",
+        "ready_stage",
+        "orders_in_work",
     }
     row = listed.json()["data"][0]
     # «М-6» widened the row: the panel now chooses which machine a table prints
