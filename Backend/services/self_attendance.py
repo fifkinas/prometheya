@@ -54,7 +54,10 @@ SELF_MARK_RANK = 1
 # The owner drew the line by name on 28.08.2026 («кроме ейчар менеджер») —
 # HR keeps the calendar and the paperwork for everybody else, and their own
 # hours are entered the way any office worker's are, by whoever runs payroll.
-SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
+#
+# «БХ-1» (13.11.2026): the accountant is the same case -- an office worker whose
+# hours whoever runs payroll enters -- so the builtin `accountant` joins `hr`.
+SELF_MARK_EXCLUDED_ROLES = frozenset({"hr", "accountant"})
 
 # The same exclusion by post. The roles set above matches the builtin `hr`
 # bundle only, and the «HR-менеджер» post points at a hidden bundle of its own
@@ -63,7 +66,8 @@ SELF_MARK_EXCLUDED_ROLES = frozenset({"hr"})
 # («Никогда сам»): his rule of 28.08.2026 («кроме ейчар менеджер», migration
 # `a3f7c81b5d24`) holds for the post as well — HR never marks herself, whichever
 # bundle she wears.
-SELF_MARK_EXCLUDED_POSTS = frozenset({"hr_manager"})
+# The «Бухгалтер» post joins it with its bundle («БХ-1»).
+SELF_MARK_EXCLUDED_POSTS = frozenset({"hr_manager", "accountant"})
 
 # The posts whose switch starts ON («Ч-1», the owner's voice note of
 # 15.10.2026): the two seniors and the group leader watch their people AND

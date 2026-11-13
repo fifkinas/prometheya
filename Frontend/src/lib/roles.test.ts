@@ -67,6 +67,8 @@ describe('system role ladder', () => {
             // Above the foreman since 27.08.2026: she could not open his card,
             // and «her people» is everybody. 2 is now an empty step.
             hr: 4,
+            // «БХ-1» (13.11.2026): HR's sibling at the same step.
+            accountant: 4,
             // SUPERVISOR_RANK, staffed by «Ж-1b» (05.09.2026): whoever stands
             // here edits any brigade's closed shift and recalls another
             // foreman's, and that step existed for years with nobody on it.
@@ -187,6 +189,7 @@ describe('system role display order', () => {
             shift_lead: 35,
             sub_admin: 40,
             hr: 50,
+            accountant: 55,
             senior: 60,
             worker: 70,
         });

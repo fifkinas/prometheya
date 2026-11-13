@@ -1,10 +1,20 @@
 """The groups a post belongs to («Р-20», 24.09.2026).
 
-Four trades and management. The codes are the ones `ck_specializations_group`
-spells out and migration `a7d2e9c4b163` seeded, in the same order; the names
-are what the dictionary card and the trainee picker print. A sixth group is a
-code change and a deploy on purpose: the picker reads the group, and a group
-nobody taught it would be a list with no default post behind it.
+Four trades, management and «Інше». The codes are the ones
+`ck_specializations_group` spells out -- migration `a7d2e9c4b163` seeded the
+first five, `b8d4f2a6c913` («БХ-1», 13.11.2026) added the sixth -- in the same
+order; the names are what the dictionary card, the trainee picker and the two
+grouped post pickers print. A seventh group is a code change and a deploy on
+purpose, exactly as the sixth was: the trainee picker, the people order, the
+seniors' reach and the post key each read the group, and a group nobody taught
+them would be a list with no default post behind it.
+
+«Інше» (`office`) holds the posts that are neither a trade nor the plant's
+management: the HR manager, the accountant, the plant's order clerk and the
+outside partner's post. It is not a trade -- `trade_of`, `led_groups` and
+`rest_posts` leave it out exactly as they leave management out -- and it has
+no default post: no internship ends in it. Its one rule of its own is who
+assigns it: `Permission.ASSIGN_OFFICE_POSTS` (`services/admin_authority`).
 
 The names are shipped to the panel by `GET /admin/specializations/manage`
 rather than copied into the client, so the two cannot drift.
@@ -26,6 +36,7 @@ if TYPE_CHECKING:
     from core.spec_registry import SpecFacts
 
 MANAGEMENT_GROUP = "management"
+OFFICE_GROUP = "office"
 
 POST_GROUP_LABELS: dict[str, str] = {
     "solderer": "Паяльники",
@@ -33,12 +44,46 @@ POST_GROUP_LABELS: dict[str, str] = {
     "handyman": "Різноробочі",
     "feeder": "Фідери",
     MANAGEMENT_GROUP: "Керівництво",
+    OFFICE_GROUP: "Інше",
 }
 
-# The groups whose posts are a trade on the floor. Management is a group and
-# not a trade: a director stands above every post and leads none of them by
-# this rule — his reach is LEAD_EVERYONE, read before the group ever is.
-TRADE_GROUPS: frozenset[str] = frozenset(POST_GROUP_LABELS) - {MANAGEMENT_GROUP}
+# The groups that are not a trade on the floor. Management is a group and not
+# a trade: a director stands above every post and leads none of them by this
+# rule — his reach is LEAD_EVERYONE, read before the group ever is. «Інше» is
+# the office: nobody marks an accountant at a bench, and no internship ends in
+# it, so it stays out of every rule about the floor exactly as management does.
+NON_FLOOR_GROUPS: frozenset[str] = frozenset({MANAGEMENT_GROUP, OFFICE_GROUP})
+
+# The groups whose posts are a trade on the floor.
+TRADE_GROUPS: frozenset[str] = frozenset(POST_GROUP_LABELS) - NON_FLOOR_GROUPS
+
+# The two grouped post pickers («БХ-1»): the register form and the card's post
+# change. Their headings are the groups plus two that are not groups: the
+# trainee posts, whatever group they stand in, under «Стажери» between the
+# trades and management, and a post with no group under «Без групи», last and
+# never hidden. Shipped by `GET /admin/specializations`, so the client keeps no
+# copy of a name.
+PICKER_TRAINEE_HEADING = "trainee"
+PICKER_UNGROUPED_HEADING = "none"
+PICKER_HEADINGS: tuple[tuple[str, str], ...] = (
+    ("solderer", POST_GROUP_LABELS["solderer"]),
+    ("welder", POST_GROUP_LABELS["welder"]),
+    ("handyman", POST_GROUP_LABELS["handyman"]),
+    ("feeder", POST_GROUP_LABELS["feeder"]),
+    (PICKER_TRAINEE_HEADING, "Стажери"),
+    (MANAGEMENT_GROUP, POST_GROUP_LABELS[MANAGEMENT_GROUP]),
+    (OFFICE_GROUP, POST_GROUP_LABELS[OFFICE_GROUP]),
+    (PICKER_UNGROUPED_HEADING, "Без групи"),
+)
+
+
+def picker_heading(group_code: str | None, *, is_trainee: bool) -> str:
+    """Which heading of the grouped post picker a post is filed under."""
+    if is_trainee:
+        return PICKER_TRAINEE_HEADING
+    if group_code in POST_GROUP_LABELS:
+        return group_code
+    return PICKER_UNGROUPED_HEADING
 
 
 def group_label(code: str | None) -> str:
@@ -76,7 +121,7 @@ def trade_group_of(
 def trade_of(code: str, facts: "Mapping[str, SpecFacts]") -> frozenset[str]:
     """The posts this post leads: its trade group's posts below its rank.
 
-    Empty for a post with no group, a management post, a post the dictionary
+    Empty for a post with no group, a management or «Інше» post, a post the dictionary
     does not hold, and a post at the bottom of its group — a welder leads
     nobody, a senior welder leads the welders. Retired posts are kept: a
     retirement stops new assignment and never touches the people wearing the
@@ -115,7 +160,7 @@ def rest_posts(facts: "Mapping[str, SpecFacts]", below_rank: int) -> frozenset[s
     """«Усі інші» — the posts outside every senior's trade («Х-6», 07.10.2026).
 
     The owner's words: «всех остальных отмечает, как раз таки, групп лидер».
-    So every post that is not management and not in a led group — handymen,
+    So every post that is not management, not «Інше» and not in a led group — handymen,
     feeders, a preparator, a packer, tomorrow's electrician — plus a trainee
     post that ends nowhere or
     ends only outside the led groups (a trainee headed for soldering is the
@@ -127,7 +172,7 @@ def rest_posts(facts: "Mapping[str, SpecFacts]", below_rank: int) -> frozenset[s
     led = led_groups(facts)
     out: set[str] = set()
     for code, fact in facts.items():
-        if fact.group_code == MANAGEMENT_GROUP or fact.group_code in led:
+        if fact.group_code in NON_FLOOR_GROUPS or fact.group_code in led:
             continue
         if fact.rank >= below_rank:
             continue

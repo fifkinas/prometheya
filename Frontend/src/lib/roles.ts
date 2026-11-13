@@ -92,6 +92,10 @@ export const SPECIALIZATIONS = [
     // is what tells them apart on a screen that can show either.
     { value: 'hr_manager', label: 'HR-менеджер' },
     { value: 'hr', label: 'HR-Менеджер' },
+    // «БХ-1» (13.11.2026): the two new posts of «Інше». «Бухгалтер» is a post
+    // and a builtin bundle under one code, read the same on either screen.
+    { value: 'accountant', label: 'Бухгалтер' },
+    { value: 'order_clerk', label: 'Менеджер замовлень заводу' },
     { value: 'product_engineer', label: 'Продукт інженер' },
     { value: 'industrial_engineer', label: 'Індастріал інженер' },
     { value: 'senior_solderer', label: 'Старший паяльник' },
@@ -135,6 +139,8 @@ export const ROLE_TRANSLATIONS: Record<string, string> = {
     senior_welder: 'Ст. зварник',
     group_leader: 'Груп лідер',
     hr_manager: 'HR-менеджер',
+    accountant: 'Бухгалтер',
+    order_clerk: 'Менеджер замовлень заводу',
     programmer: 'Програміст',
     shift_supervisor: 'Керівник зміни',
     director: 'Директор',
@@ -315,6 +321,8 @@ export const SYSTEM_ROLE_RANK: Record<string, number> = {
     senior: 1,
     sub_admin: 3,
     hr: 4,
+    // «БХ-1»: HR's sibling, the payroll's reader.
+    accountant: 4,
     shift_lead: 5,
     super_admin: TOP_TIER,
     programmer: TOP_TIER,
@@ -361,6 +369,7 @@ export const SYSTEM_ROLE_ORDER: Record<string, number> = {
     shift_lead: 35,
     sub_admin: 40,
     hr: 50,
+    accountant: 55,
     senior: 60,
     worker: 70,
 };
@@ -436,6 +445,7 @@ export const SYSTEM_ROLE_LABELS: Record<string, string> = {
     worker: 'Працівник',
     senior: 'Старший (вхід без QR)',
     hr: 'HR-Менеджер',
+    accountant: 'Бухгалтер',
     sub_admin: 'Бригадир',
     shift_lead: 'Керівник зміни',
     super_admin: 'Директор',

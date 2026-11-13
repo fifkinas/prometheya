@@ -42,8 +42,19 @@ export const SpecializationSchema = z.object({
     // 11.09.2026 GET /admin/specializations does not send it yet, and until it
     // does the suggestion simply never fires — absent is «no suggestion».
     is_trainee: z.boolean().optional(),
+    // «БХ-1»: the post's group, the heading of the grouped picker it is filed
+    // under (`headings` below), and whether it is a post of «Інше» that only
+    // the holder of «Призначає офісні посади» hands out. Optional for the
+    // reason above: absent means an ungrouped list and nothing greyed.
+    group_code: z.string().nullable().optional(),
+    heading: z.string().optional(),
+    office: z.boolean().optional(),
 });
 export type Specialization = z.infer<typeof SpecializationSchema>;
+
+/** One heading of the grouped post picker, named by the server. */
+export const PostHeadingSchema = z.object({ key: z.string(), label: z.string() });
+export type PostHeading = z.infer<typeof PostHeadingSchema>;
 
 const SpecializationsResponseSchema = z.object({
     status: z.string(),
@@ -55,6 +66,12 @@ const SpecializationsResponseSchema = z.object({
     // comment in api/routers/admin.py. Optional for the reason the two fields
     // above are: an answer that is missing must leave the list alone.
     viewer_rank: z.number().optional(),
+    // «БХ-1»: the picker's headings in their order, whether the reader holds
+    // the office key, and the reason printed beside an office post when he
+    // does not. All three optional: absent leaves the list as it was.
+    headings: z.array(PostHeadingSchema).optional(),
+    assigns_office: z.boolean().optional(),
+    office_note: z.string().optional(),
 });
 
 /**
@@ -71,6 +88,12 @@ export interface SpecializationDirectory {
     posts: Specialization[];
     /** Absent means «the server did not say», never «rank 0». */
     viewerRank?: number | undefined;
+    /** The grouped picker's headings in order; absent or empty = no groups. */
+    headings?: PostHeading[] | undefined;
+    /** Whether the reader holds «Призначає офісні посади»; absent = not said. */
+    assignsOffice?: boolean | undefined;
+    /** Why an office post is greyed for a reader without the key. */
+    officeNote?: string | undefined;
 }
 
 /**
@@ -120,11 +143,30 @@ const OUT_OF_REACH = {
 export function postOptions(
     directory: SpecializationDirectory | undefined,
     grant: PostGrant,
-): { value: string; label: string; disabled?: boolean }[] {
+): { value: string; label: string; disabled?: boolean; group?: string }[] {
     const viewerRank = directory?.viewerRank;
-    return (directory?.posts ?? []).map((post) => {
+    const options = (directory?.posts ?? []).map((post) => {
         const baseRank = post.default_role_rank;
+        // «БХ-1»: an office post is the key's, whoever registers or assigns
+        // everything else. Without the key it is greyed with the server's
+        // reason; with it the ladder is lifted up to the reader's own rank, as
+        // `admin_authority.office_reach` lifts it.
+        if (post.office === true && directory?.assignsOffice === false) {
+            const note = directory.officeNote;
+            return {
+                value: post.value,
+                label: note ? `${post.label} (${note})` : post.label,
+                disabled: true,
+            };
+        }
+        const keyReach =
+            post.office === true &&
+            directory?.assignsOffice === true &&
+            viewerRank !== undefined &&
+            baseRank !== undefined &&
+            baseRank <= viewerRank;
         const reachable =
+            keyReach ||
             viewerRank === undefined ||
             baseRank === undefined ||
             (grant === 'register'
@@ -134,6 +176,31 @@ export function postOptions(
             ? { value: post.value, label: post.label }
             : { value: post.value, label: `${post.label} ${OUT_OF_REACH[grant]}`, disabled: true };
     });
+    return groupedByHeading(directory, options);
+}
+
+/**
+ * «БХ-1»: the options filed under the server's headings, in the headings'
+ * order and the drag-order inside each. A post whose heading the list does not
+ * name goes under the last heading («Без групи»), never out of sight. With no
+ * headings the list is returned as it came.
+ */
+function groupedByHeading<T extends { value: string }>(
+    directory: SpecializationDirectory | undefined,
+    options: T[],
+): (T & { group?: string })[] {
+    const headings = directory?.headings ?? [];
+    if (headings.length === 0) return options;
+    const last = headings.length - 1;
+    const place = new Map(headings.map((heading, index) => [heading.key, index]));
+    const posts = directory?.posts ?? [];
+    return options
+        .map((option, index) => {
+            const at = place.get(posts[index]?.heading ?? '') ?? last;
+            return { option, index, at };
+        })
+        .sort((a, b) => a.at - b.at || a.index - b.index)
+        .map(({ option, at }) => ({ ...option, group: headings[at]?.label ?? '' }));
 }
 
 /** A dictionary row as the director sees it — retired entries included. */
@@ -840,7 +907,13 @@ export const staffApi = {
         // cache entry, which is the only way the answer can be theirs without a
         // second request — GET /admin/roles, where the same number also lives,
         // is not fetched at all for a reader without `assign_roles`.
-        return { posts: res.data || [], viewerRank: res.viewer_rank };
+        return {
+            posts: res.data || [],
+            viewerRank: res.viewer_rank,
+            headings: res.headings,
+            assignsOffice: res.assigns_office,
+            officeNote: res.office_note,
+        };
     },
 
     // ---- The dictionary itself (director only, owner decision D-5) ----

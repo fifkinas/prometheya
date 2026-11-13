@@ -292,6 +292,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # checklist — the director's and the programmer's, not the shift
             # lead's (`OWNERS_ONLY_PERMISSIONS`).
             Permission.MANAGE_ACCESSES,
+            # 13.11.2026, «БХ-1»: the posts of «Інше», rank 5 and up.
+            Permission.ASSIGN_OFFICE_POSTS,
         ],
     ),
     # Whoever keeps this system running, as opposed to whoever runs the plant.
@@ -380,6 +382,8 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             Permission.LEAD_OUTSIDE_TRADES,
             # 23.10.2026, «И-5b»: the registry «Доступи» and the checklist.
             Permission.MANAGE_ACCESSES,
+            # 13.11.2026, «БХ-1»: the posts of «Інше», rank 5 and up.
+            Permission.ASSIGN_OFFICE_POSTS,
         ],
     ),
     # The person who settles the working day, one step under the two who own
@@ -476,6 +480,9 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # 07.10.2026, «Х-6»: the roster rights.
             Permission.LEAD_EVERYONE,
             Permission.LEAD_OUTSIDE_TRADES,
+            # 13.11.2026, «БХ-1»: the posts of «Інше» — the owner named
+            # «керівник зміни» first among those who assign them.
+            Permission.ASSIGN_OFFICE_POSTS,
         ],
     ),
     "sub_admin": RoleRecord(
@@ -576,6 +583,35 @@ BUILTIN_ROLES: dict[str, RoleRecord] = {
             # holds neither SUBMIT_REPORTS nor PRINT_FOR_OTHERS, so there is no
             # roster or print screen for it to widen.
             Permission.LEAD_EVERYONE,
+        ],
+    ),
+    # «БХ-1» (the owner, 07.11.2026: the accountant has the list of all our
+    # people, opens anybody's data, changes nothing; the one thing he does is
+    # pay a wage or take it back). A
+    # sibling of «HR-Менеджер»: rank 4, management, password + Telegram, the
+    # post «Бухгалтер» points at this bundle. Three rights and two sections:
+    # the door, the people list and every card (VIEW_ALL_LOGS, which «Люди»
+    # opens on), and the payroll (EXPORT_SALARY, which «Оплати», a day's pay,
+    # a premium and the payroll sheet open on). Nothing that writes a card:
+    # no REGISTER_WORKERS, ARCHIVE_WORKERS, ASSIGN_ROLES, MANAGE_POSTS or
+    # MANAGE_ACCESSES, so every edit control of the card is absent by the
+    # right it checks, and every write route behind them refuses her.
+    #
+    # EXPORT_SALARY is whole here until «БХ-2» splits `manage_pay_rates` off
+    # it; until then she also sets a person's rate, which is the known and
+    # accepted state of 12.11.2026.
+    "accountant": RoleRecord(
+        code="accountant",
+        label_uk="Бухгалтер",
+        rank=4,
+        display_order=55,
+        is_management=True,
+        long_session=True,
+        control_panel_sections=["people", "payments"],
+        permissions=[
+            Permission.VIEW_ALL_LOGS,
+            Permission.EXPORT_SALARY,
+            Permission.ACCESS_CONTROL_PANEL,
         ],
     ),
     # A senior's rights are a worker's rights plus three — the trainee series,

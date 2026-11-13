@@ -294,6 +294,18 @@ class Permission(str, Enum):
     # route on its own moved here from MANAGE_SYSTEM the same day. Seeded to
     # «Програміст», «Директор» and «Керівник зміни»; never HR or a foreman.
     CORRECT_EXPORTED_DAY = "correct_exported_day"
+    # «БХ-1» (owner, 07.11.2026: the shift lead and the group leader appoint
+    # the HR manager, the accountant and whoever forms the orders): giving,
+    # changing and taking away
+    # a post of the group «Інше» -- the HR manager, the accountant, the plant's
+    # order clerk -- minus the outside partner's post, which stays
+    # ASSIGN_EXTERNAL_POSTS. Outside the rank ladder for those posts, up to the
+    # holder's own rank and never above it, so the rank-4 group leader gives the
+    # rank-4 «Бухгалтер»; asked at the four doors the external key is asked at
+    # (`services/admin_authority.office_refusal`). Seeded to the three builtins
+    # at rank 5 and up, the post bundles at rank 5 and up, and the group
+    # leader's post bundle.
+    ASSIGN_OFFICE_POSTS = "assign_office_posts"
 
 
 # The declaration order above is the order rights are listed in everywhere —
@@ -357,6 +369,7 @@ PERMISSION_LABELS = {
     Permission.CORRECT_EXPORTED_DAY: (
         "Виправляє явку після зведення дня: розблоковує, переписує, формує корекцію"
     ),
+    Permission.ASSIGN_OFFICE_POSTS: "Призначає офісні посади",
 }
 
 
@@ -395,7 +408,7 @@ CARD_FLAGS: dict[str, tuple[str, str]] = {
         "Може відмічати себе",
         "Діє в панелі бригадира («Здає звіти змін») або в «Огляді» панелі керування "
         "(«Відкриває панель керування» + «Бачить явку і виробіток усіх»); HR-менеджер "
-        "себе не відмічає.",
+        "і бухгалтер себе не відмічають.",
     ),
 }
 
@@ -411,6 +424,8 @@ PERMISSION_GROUPS: tuple[PermissionGroup, ...] = (
         members=(
             Permission.PRINT_FOR_OTHERS,
             Permission.ASSIGN_TRADE_POSTS,
+            # «БХ-1»: the other post key, beside the trade one.
+            Permission.ASSIGN_OFFICE_POSTS,
             Permission.LEAD_OUTSIDE_TRADES,
             Permission.LEAD_EVERYONE,
             # Not named by the owner: the person's own output read back in
@@ -559,6 +574,9 @@ PERMISSION_CONDITIONS: dict[Permission, str] = {
     Permission.ASSIGN_TRADE_POSTS: (
         "Діє лише на посаді, що веде ділянку, і лише для людей цієї ділянки; хто має "
         "«Додає нових працівників», змінює посаду в картці людини."
+    ),
+    Permission.ASSIGN_OFFICE_POSTS: (
+        "Лише посади групи «Інше», крім посади зовнішнього партнера, і не вище за власний рівень."
     ),
     # «Ш-5» (16.10.2026): the one card in «Система» behind a rank, not this right.
     Permission.MANAGE_SYSTEM: "Вікна зберігання даних — з рівня керівника зміни.",
