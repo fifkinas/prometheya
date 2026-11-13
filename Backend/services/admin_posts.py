@@ -18,7 +18,7 @@ from sqlalchemy.future import select
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
-from core.post_groups import MANAGEMENT_GROUP, POST_GROUP_LABELS, group_label
+from core.post_groups import MANAGEMENT_GROUP, OFFICE_GROUP, POST_GROUP_LABELS, group_label
 from core.role_registry import (
     DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
@@ -39,7 +39,12 @@ from database.models import (
     Worker,
 )
 from services import pay_rates
-from services.admin_authority import external_refusal
+from services.admin_authority import (
+    SIGN_IN_FIRST_REFUSAL,
+    external_refusal,
+    office_reach,
+    office_refusal,
+)
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
 from services.post_roles import post_trade, post_trades
@@ -119,7 +124,18 @@ def assert_registrable_bundle(actor: Worker, code: str, *, has_contact: bool) ->
     refusal = external_refusal(actor, code)
     if refusal:
         raise ForbiddenError(refusal)
+    # «БХ-1»: an office post's bundle asks the office key -- the HR manager
+    # registers everybody else. The key lifts nothing at the registrar's own
+    # rank here: a person being registered cannot sign in yet, and M2-19-1
+    # lets an equal grant land only on somebody who can. So an equal-rank
+    # office post is two steps -- register onto a floor post, then the post on
+    # the card once the person has signed in -- and the refusal says the first.
+    refusal = office_refusal(actor, code)
+    if refusal:
+        raise ForbiddenError(refusal)
     if role.rank >= role_rank(actor.system_role):
+        if office_reach(actor, code):
+            raise ForbiddenError(SIGN_IN_FIRST_REFUSAL)
         raise ForbiddenError("Не можна зареєструвати людину з правами, рівними вашим або вищими")
     if role.long_session and not has_contact:
         raise ValidationError(
@@ -587,6 +603,10 @@ async def _apply_group_edits(
             raise ValidationError(
                 "У керівництва немає типової посади: стажування завершується посадою з ділянки"
             )
+        if spec.group_code == OFFICE_GROUP:
+            raise ValidationError(
+                "У групи «Інше» немає типової посади: стажування завершується посадою з ділянки"
+            )
         if spec.is_retired:
             raise ValidationError(
                 "Виведену з ужитку посаду не можна зробити типовою — спершу поверніть її в ужиток"
@@ -676,6 +696,8 @@ RETIRED_POST = "Посаду «{label}» виведено з ужитку — п
 # «К-N6»'s answer to «Змінити посаду?» and travels with the post itself, so it
 # is part of the same act rather than a second edit.
 _TRADE_DOOR_FIELDS = frozenset({"specialization", "keep_overrides"})
+# The office key's door («БХ-1») opens the same two fields.
+TRADE_DOOR_FIELDS = _TRADE_DOOR_FIELDS
 
 TRADE_DOOR_ONLY_POST = "Ви змінюєте лише посаду. Решту картки редагує бригадир або відділ кадрів."
 TRADE_DOOR_NO_TRADE = (
@@ -688,6 +710,10 @@ TRADE_DOOR_OFF_SECTION = (
 TRADE_DOOR_OTHER_POST = (
     "Ви призначаєте лише посади своєї ділянки: {labels}. "
     "Іншу посаду призначає бригадир або відділ кадрів."
+)
+# «БХ-1»: the office key alone, on a post change that touches no office post.
+OFFICE_DOOR_ONLY_OFFICE = (
+    "Ви призначаєте лише посади групи «Інше». Іншу посаду призначає бригадир або відділ кадрів."
 )
 TRADE_DOOR_SENIOR_POST = (
     "Посаду «{label}» призначає бригадир або відділ кадрів — вона старша за робітничу."

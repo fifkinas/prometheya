@@ -2094,6 +2094,25 @@ group that has none («У групі «…» немає типової поса�
 списку»); beside a post, the post must be one of that group's; a bare post is
 still accepted from a tablet that has not reloaded since the deploy.
 
+**The sixth group, `office` «Інше», is «БХ-1»** (`b8d4f2a6c913`, 13.11.2026).
+`ck_specializations_group_code` admits six codes; a stray code is first filed
+back to NULL and counted (repair, then constrain). `hr_manager` and
+`order_manager` move into it and lose any default mark; `accountant` (the post
+and a builtin bundle of the same code) and `order_clerk` (a post with its own
+`post_{id}` bundle) are inserted beside them next to HR in the drag-order, each
+with the plant's default `pay_rate_id`. The group has no default
+post, and the card refuses one. The downgrade refuses while anybody wears
+`accountant` or `order_clerk`; otherwise it removes them, puts `hr_manager`
+back under management, leaves `order_manager` with no group and narrows the
+CHECK to five. Who may appoint into the group: `docs/auth.md` «The office posts
+and their key». The harness: stage [71/72] first reads at head the bundles the
+key was seeded onto, each one right above what [32/72] reads at
+`BEFORE_TWO_NORMS` (below this revision); then it goes down to `a9d3f7c2e514`, drops
+the CHECK, files one post under a group nobody knows and marks «HR-менеджер»
+management's default; up clears the stranger (counted) before the CHECK goes
+back on and moves «HR-менеджер» with the mark off (counted); down is refused
+while somebody wears «Бухгалтер», then runs once nobody does; up again.
+
 `scripts/check_migration_repairs.py` stage `[40/61]` is the rehearsal, and it
 sits **before** the final downgrade stage rather than after it: `[61/61]` ends
 below this revision, and a stage numbered after it would run against a database
@@ -2999,7 +3018,7 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 - **Census first.** The migration counts the cards with `norm_assemble` or `norm_test` set and the `battery_norms` rows for `assembly` or `testing` — any row, a NULL norm included, because a row is somebody's dated act. If either count is above zero it **raises** (`RetiredNormsInUseError`) with both counts and changes nothing: the removal waits for the owner's word on that data. No repair is invented for it.
 - **Then** it drops `ck_battery_configs_norm_assemble`, `ck_battery_configs_norm_test` and both columns, and narrows `ck_battery_norms_task` to `welding` / `soldering` (`models.BATTERY_NORM_TASKS`, `core/norms.NORM_TASKS`). The two dead keys left `CONSTRAINT_MESSAGES`; `ck_battery_norms_task` keeps its sentence.
 - **The downgrade** re-adds both columns nullable with their CHECKs and widens the task CHECK to four; it restores no values (there were none to drop).
-- **The harness.** `scripts/check_migration_repairs.py`'s broken database carries assembly and testing norms by design (9981's «40», the orders rehearsal's testing norm of 30, «КЯ-18»'s seed of both), so every earlier stage climbs to `BEFORE_TWO_NORMS` (`c2e8a4f6b913`), and stage [69/71] meets that data at head: refused over cards and rows, refused over rows alone, nothing changed; cleared as the owner's word would; up, down and up again.
+- **The harness.** `scripts/check_migration_repairs.py`'s broken database carries assembly and testing norms by design (9981's «40», the orders rehearsal's testing norm of 30, «КЯ-18»'s seed of both), so every earlier stage climbs to `BEFORE_TWO_NORMS` (`c2e8a4f6b913`), and stage [69/72] meets that data at head: refused over cards and rows, refused over rows alone, nothing changed; cleared as the owner's word would; up, down and up again.
 - **What stays four.** The credit and stage task lists (`core/norms.Task`, `STAGES`, `STATION_KINDS`, `CREDIT_TASKS`) and `norms_service.TASKS`, the day's task blocks: an assembler's and a tester's day keeps its counts with `percent: null`. `battery_import.py` never read the two columns.
 
 ## The scanned stages and the stage an order shipped by (`a9d3f7c2e514`)
@@ -3009,7 +3028,7 @@ Item «КЯ-4» (designed 25.10.2026 on Fable; `down_revision` `c4a8e2f6d913`, �
 - **`production_settings.scan_assembly`, `scan_welding`, `scan_soldering`, `scan_testing`** — BOOLEAN NOT NULL, server default `true`, so the plant wakes up on today's route. `ck_production_settings_route_not_empty` (`scan_assembly OR scan_welding OR scan_soldering OR scan_testing`), its sentence «Потрібен хоча б один етап зі сканером.» in `CONSTRAINT_MESSAGES`.
 - **`production_orders.shipped_stage`** — TEXT NULL, the last ticked stage at the moment of the shipment (`assembled` / `welded` / `soldered` / `ready`, `ck_production_orders_shipped_stage`, «Невідомий етап відвантаження.»). NULL — shipped before the setting — reads as `ready`; nothing is back-filled. A shipped order is read by `Route.through(shipped_stage)`, so a later route change never reopens it.
 - **Repair, then constrain.** The columns are added `IF NOT EXISTS`: a column somebody added by hand is adopted — a NULL tick becomes `true` and the column NOT NULL with its default, a settings row with nothing ticked gets all four back, a `shipped_stage` outside the four is cleared — each counted in «[МІГРАЦІЯ] Етапи зі сканером: …» before its CHECK is created. The downgrade drops both CHECKs and the five columns and counts the shipped stages it forgets.
-- **The harness.** Stage [70/71] runs after [69/71] has brought the two norms to head: down to `157880891d9a`, the five columns planted nullable and default-less with nothing ticked and an unknown shipped stage, up (repaired, counted, both CHECKs and NOT NULL bite), down (the kept stage counted), up again over a NULL tick (only the NULL counted).
+- **The harness.** Stage [70/72] runs after [69/72] has brought the two norms to head: down to `157880891d9a`, the five columns planted nullable and default-less with nothing ticked and an unknown shipped stage, up (repaired, counted, both CHECKs and NOT NULL bite), down (the kept stage counted), up again over a NULL tick (only the NULL counted).
 
 ## The management shift (`shifts.is_management`, `e7b3d9f2a614`)
 

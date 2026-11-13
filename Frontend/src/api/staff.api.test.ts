@@ -96,6 +96,143 @@ describe('postOptions', () => {
     });
 });
 
+/**
+ * «БХ-1»: the two grouped pickers and the office key. The headings and the
+ * note come from the server; this proves the order and the greying.
+ */
+describe('postOptions, grouped, with the office key', () => {
+    const headings = [
+        { key: 'solderer', label: 'Паяльники' },
+        { key: 'welder', label: 'Зварники' },
+        { key: 'handyman', label: 'Різноробочі' },
+        { key: 'feeder', label: 'Фідери' },
+        { key: 'trainee', label: 'Стажери' },
+        { key: 'management', label: 'Керівництво' },
+        { key: 'office', label: 'Інше' },
+        { key: 'none', label: 'Без групи' },
+    ];
+    // In the drag-order, which is not the heading order.
+    const posts = [
+        { value: 'director', label: 'Директор', default_role_rank: 6, heading: 'management' },
+        {
+            value: 'accountant',
+            label: 'Бухгалтер',
+            default_role_rank: 4,
+            heading: 'office',
+            office: true,
+        },
+        { value: 'packer', label: 'Пакувальник', default_role_rank: 0, heading: 'none' },
+        { value: 'welder', label: 'Зварник', default_role_rank: 0, heading: 'welder' },
+        { value: 'trainee', label: 'Стажер', default_role_rank: 0, heading: 'trainee' },
+        { value: 'solderer', label: 'Паяльник', default_role_rank: 0, heading: 'solderer' },
+        {
+            value: 'order_clerk',
+            label: 'Менеджер замовлень заводу',
+            default_role_rank: 0,
+            heading: 'office',
+            office: true,
+        },
+        {
+            value: 'order_manager',
+            label: 'Менеджер замовлень',
+            default_role_rank: 0,
+            heading: 'office',
+            office: false,
+        },
+        { value: 'mystery', label: 'Невідома', default_role_rank: 0, heading: 'nowhere' },
+    ];
+    const note = 'призначає керівник зміни або груп-лідер';
+
+    it('files the posts under the headings in their order, ungrouped last', () => {
+        const options = postOptions(
+            { posts, viewerRank: 6, headings, assignsOffice: true },
+            'assign',
+        );
+
+        expect(options.map((o) => o.group)).toEqual([
+            'Паяльники',
+            'Зварники',
+            'Стажери',
+            'Керівництво',
+            'Інше',
+            'Інше',
+            'Інше',
+            'Без групи',
+            'Без групи',
+        ]);
+        // The drag-order holds inside a heading.
+        expect(options.filter((o) => o.group === 'Інше').map((o) => o.value)).toEqual([
+            'accountant',
+            'order_clerk',
+            'order_manager',
+        ]);
+    });
+
+    it('greys the office posts with the reason for a reader without the key', () => {
+        const options = postOptions(
+            { posts, viewerRank: 4, headings, assignsOffice: false, officeNote: note },
+            'register',
+        );
+        const accountant = options.find((o) => o.value === 'accountant')!;
+
+        expect(accountant).toMatchObject({
+            label: `Бухгалтер (${note})`,
+            disabled: true,
+            group: 'Інше',
+        });
+        expect(options.find((o) => o.value === 'order_clerk')!.disabled).toBe(true);
+        // The partner's post is the other key's and stays as it was.
+        expect(options.find((o) => o.value === 'order_manager')!.disabled).toBeUndefined();
+        expect(options.find((o) => o.value === 'welder')!.disabled).toBeUndefined();
+    });
+
+    it("lifts the ladder for an office post up to the key holder's own rank", () => {
+        // The rank-4 group leader: «Бухгалтер» is his own rank, which the
+        // register rule alone would refuse; «Директор» stays out of reach.
+        const options = postOptions(
+            { posts, viewerRank: 4, headings, assignsOffice: true, officeNote: note },
+            'register',
+        );
+
+        expect(options.find((o) => o.value === 'accountant')!.disabled).toBeUndefined();
+        expect(options.find((o) => o.value === 'director')!.disabled).toBe(true);
+    });
+
+    it('stays one flat list when the server sends no headings', () => {
+        const options = postOptions({ posts: posts.slice(0, 2), viewerRank: 6 }, 'assign');
+
+        expect(options.map((o) => o.value)).toEqual(['director', 'accountant']);
+        expect(options.every((o) => o.group === undefined)).toBe(true);
+    });
+
+    it('reads the headings, the key and the note off the payload', async () => {
+        vi.mocked(api.get).mockResolvedValue({
+            status: 'success',
+            data: [
+                {
+                    value: 'accountant',
+                    label: 'Бухгалтер',
+                    default_role_rank: 4,
+                    group_code: 'office',
+                    heading: 'office',
+                    office: true,
+                },
+            ],
+            viewer_rank: 4,
+            headings,
+            assigns_office: false,
+            office_note: note,
+        });
+
+        const directory = await staffApi.getSpecializations();
+
+        expect(directory.headings).toHaveLength(8);
+        expect(directory.assignsOffice).toBe(false);
+        expect(directory.officeNote).toBe(note);
+        expect(directory.posts[0]!.office).toBe(true);
+    });
+});
+
 describe('getSpecializationDictionary', () => {
     it('returns the rows that match the schema, retired ones included', async () => {
         vi.mocked(api.get).mockResolvedValue({

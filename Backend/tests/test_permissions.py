@@ -134,14 +134,15 @@ def test_the_warehouse_split_took_the_screen_from_nobody_else():
     Before VIEW_WAREHOUSE, VIEW_ALL_LOGS opened `/warehouse`. Every other
     holder of it therefore has to come out of the split with the new right as
     well, or the screen goes dark for a shift supervisor who has had it since
-    the beginning. Exactly one bundle is meant to lose it.
+    the beginning. Exactly one bundle was meant to lose it; «Бухгалтер»
+    («БХ-1», 13.11.2026) was born without it, reading people and pay only.
     """
     lost = {
         role
         for role, perms in ROLE_PERMISSIONS.items()
         if Permission.VIEW_ALL_LOGS in perms and Permission.VIEW_WAREHOUSE not in perms
     }
-    assert lost == {"hr"}
+    assert lost == {"hr", "accountant"}
 
 
 def test_correcting_the_calendar_is_not_granted_by_reading_it():
@@ -308,9 +309,10 @@ def test_access_control_panel_holders():
     holds both since «Х-1». «Старший» since «КЯ-4» (25.10.2026): he is not a
     manager, so the D-2 door is shut to him without the right, and his bundle
     narrows the panel to «Виробництво» (`control_panel_sections`).
+    «Бухгалтер» since «БХ-1» (13.11.2026): narrowed to «Люди» and «Оплати».
     """
     holders = {r for r, p in ROLE_PERMISSIONS.items() if Permission.ACCESS_CONTROL_PANEL in p}
-    assert holders == {"super_admin", "programmer", "shift_lead", "senior"}
+    assert holders == {"super_admin", "programmer", "shift_lead", "senior", "accountant"}
 
 
 def test_choosing_a_bundle_is_a_narrower_right_than_editing_one():
@@ -606,7 +608,7 @@ def test_every_flag_a_group_draws_has_its_words():
 
     flags = [f for group in PERMISSION_GROUPS for f in group.flags]
     assert sorted(flags) == sorted(CARD_FLAGS)
-    assert "HR-менеджер себе не відмічає" in CARD_FLAGS["can_mark_self"][1]
+    assert "HR-менеджер і бухгалтер себе не відмічають" in CARD_FLAGS["can_mark_self"][1]
 
 
 def test_every_requirement_names_a_right_that_exists_and_never_loops():

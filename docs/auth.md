@@ -1200,7 +1200,7 @@ The codes themselves (`post_11`) are machinery and must never be printed. The ba
 
 Adding a right is the one thing that still takes a deploy — it is code — but *handing it out* does not. `print_trainee_labels` (batch 11) is the worked example: the enum entry, its Ukrainian label and the five builtin bundles that get it ship together in `b7d1c93a0f45`, and from then on the director grants or revokes it in «Системні ролі» without one. The migration seeds only bundles marked `is_builtin`; a bundle the director invented is theirs, and a later migration must not reach into it.
 
-### The seven bundles that ship
+### The eight bundles that ship
 
 `BUILTIN_ROLES` in `core/role_registry.py` is the floor the application falls back to when the `roles` table cannot be read, so it is also the shortest honest list of what the plant runs on:
 
@@ -1210,6 +1210,7 @@ Adding a right is the one thing that still takes a deploy — it is code — but
 | `programmer` | Програміст | 6 | 30 |
 | `shift_lead` | Керівник зміни | 5 | 35 |
 | `hr` | HR-Менеджер | 4 | 50 |
+| `accountant` | Бухгалтер | 4 | 55 |
 | `sub_admin` | Бригадир | 3 | 40 |
 | `senior` | Старший (вхід без QR) | 1 | 60 |
 | `worker` | Працівник | 0 | 70 |
@@ -1917,6 +1918,85 @@ Off the plant's LAN the dashboard socket is refused to him, so the section
 polls every 30 s and on focus; the plant's panels refetch on the socket's
 `orders` push. Telegram is his live channel — the four order kinds below reach
 him wherever he is. Rows, rules and files: `docs/orders.md`.
+
+### The office posts and their key («БХ-1», 13.11.2026)
+
+The sixth post group is `office`, «Інше»: the posts that run the office rather
+than the floor — «HR-менеджер» (`hr_manager`, moved from management),
+«Бухгалтер» (`accountant`, new), «Менеджер замовлень» (`order_manager`, the
+outside partner, moved there) and «Менеджер замовлень заводу» (`order_clerk`,
+new — the partner's rights without `is_external`, for somebody on the staff who
+places the plant's own orders). `b8d4f2a6c913` widens the CHECK to six groups,
+moves the two posts, seeds the rest and refuses its own downgrade while anybody
+wears one of the new posts or bundles. The group has no default post: a trainee
+never graduates into the office (`trainee_promotions` and the post card both
+say so).
+
+**«Бухгалтер» is a builtin bundle**, `accountant`, rank 4 beside `hr`,
+management, long session, `display_order` 55, and the post of the same code
+points at it. Three rights — `access_control_panel`, `view_all_logs`,
+`export_salary` — and two sections, «Люди» and «Оплати»: she reads people and
+cards, pays and voids a day and a premium, and changes nothing else (no
+registration, archive, rights, posts, accesses). Like HR she does not mark her
+own day (`SELF_MARK_EXCLUDED_ROLES` / `_POSTS`). Her landing stays HR's until
+«БХ-2» moves it onto «Оплати».
+
+**Who appoints.** `Permission.ASSIGN_OFFICE_POSTS` («Призначає офісні посади»)
+is held by «Директор», «Програміст», «Керівник зміни» and the post «Груп лідер»
+(seeded by code on the three builtins, on the group leader's post bundle, and on
+every other non-external post bundle at rank ≥ 5, because the supervisor rule
+says such a bundle holds every right outside `PROGRAMMER_ONLY_PERMISSIONS`). HR
+does not hold it: the head of HR sees «Інше» greyed in both pickers with the
+reason «призначає керівник зміни або груп-лідер» and is refused at the server
+with «Посади групи «Інше» призначає керівник зміни, груп-лідер, директор або
+програміст». An office post is a post of group `office` whose bundle is not
+external; `order_manager` stays behind `ASSIGN_EXTERNAL_POSTS`, the programmer's
+key, and the key here never reaches it.
+
+The key is asked at the same four doors as the partner's
+(`admin_authority.office_refusal`): `role_grant_refusal` (onto the post and off
+it), `admin_posts.assert_registrable_bundle` (registration),
+`admin_people.update_worker_profile` (the card's «Посада» — a post move into or
+out of «Інше» is decided by the key and not by `_same_rights`, which would
+otherwise repoint the bundle in silence) and `role_service.update_role`
+(«Права посади» on a bundle only office posts point at). A holder without
+`REGISTER_WORKERS` may change only the post field, and only onto an office post
+(«Ви призначаєте лише посади групи «Інше». Іншу посаду призначає бригадир або
+відділ кадрів.»); `PUT /admin/worker/{id}/specialization` admits any of the
+three keys.
+
+**The ladder, lifted for three posts and no further.** `office_reach(actor,
+code)` is true for an office bundle when the actor holds the key and the
+bundle's rank is not above his own. So the rank-4 group leader gives a person
+who can already sign in the post «Бухгалтер» (rank 4, which the strictly-below
+rule alone refuses) and takes it back, but never gives «Директор», and nobody
+reaches above himself through this key. A grant at the giver's own rank asks
+the M2-19-1 sign-in (`sign_in_refusal`): the target needs a password and a
+Telegram chat first. Hence registration lifts nothing at the registrar's own
+rank: a person being registered cannot sign in yet, so an equal-rank office
+post there is refused with «Спершу людина має увійти й придумати собі пароль —
+лише тоді їй можна дати цю роль» — register onto a floor post, then give the
+post on the card after the first sign-in. Strictly below, the key registers as
+the ladder always did.
+
+**The card stays the ladder's** (correction of 13.11.2026). `can_manage` does
+not know the key: the password reset, the archive, rights, devices, the badge,
+the photo and every other field of a rank-4 accountant's card stay shut to a
+rank-4 group leader. The one act the key opens there is
+`may_change_office_post` — `update_worker_profile` with the post alone
+(`specialization`, `keep_overrides`) on a person wearing an office post within
+the key's reach, passed down to `apply_post_rights` as `office_post_only`. A
+request that mixes the post with any other field gets today's
+`assert_can_manage` refusal. `assign_office_posts` is not in `SENSITIVE_RIGHTS`, because it never
+grants above its holder and `POWER_RANK` already watches every rank-4 account.
+
+**What the browser is told.** `GET /admin/specializations` ships per post
+`group_code`, `heading` and `office`, plus `headings` (the picker's order:
+Паяльники · Зварники · Різноробочі · Фідери · Стажери · Керівництво · Інше ·
+Без групи), `assigns_office` and `office_note`. `staffApi.postOptions` files the
+options under those headings (`<optgroup>` through `Select`'s `group`), keeps
+the drag-order inside a heading, and greys an office post with the note for a
+reader without the key. `tests/test_office_posts.py`.
 
 ## Leaving the plant: archive or delete
 

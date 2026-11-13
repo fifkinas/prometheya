@@ -46,6 +46,13 @@ vi.mock('@/features/foreman/useOfflineShiftReplay', () => ({
 }));
 vi.mock('@/TabletApp/components/tabs/AttendanceTab', () => ({ default: () => null }));
 vi.mock('@/TabletApp/components/tabs/WorkLogsTab', () => ({ default: () => null }));
+vi.mock('@/TabletApp/components/tabs/DefectsTab', () => ({
+    default: ({ onOpenOutput }: { onOpenOutput?: () => void }) => (
+        <button type="button" onClick={onOpenOutput}>
+            defects-tab
+        </button>
+    ),
+}));
 vi.mock('@/TabletApp/components/tabs/ForemanWarehouseTab', () => ({ default: () => null }));
 vi.mock('@/features/staff/PrintPanel', () => ({ default: () => null }));
 vi.mock('@/features/staff/RegisterWorkerPanel', () => ({ default: () => null }));
@@ -89,7 +96,12 @@ const MARKED: AttendanceRecord = {
     lockedAt: null,
 };
 
-function renderDashboard(permissions: string[], askedAboutTrials = false, embedded = false) {
+function renderDashboard(
+    permissions: string[],
+    askedAboutTrials = false,
+    embedded = false,
+    shiftTab?: { tab: 'ATTENDANCE' | 'WORK_LOGS' | 'DEFECTS'; onTab: (tab: string) => void },
+) {
     // The dashboard now pulls useConfirm/useToast (the reopen flow) and a
     // React Query mutation, so the real providers wrap it — same pattern as
     // useManagementSession.test.tsx.
@@ -104,6 +116,7 @@ function renderDashboard(permissions: string[], askedAboutTrials = false, embedd
                             permissions={permissions}
                             askedAboutTrials={askedAboutTrials}
                             {...(embedded ? { embedded: true } : { onLogout: () => {} })}
+                            {...shiftTab}
                         />
                     </MemoryRouter>
                 </ConfirmProvider>
@@ -151,6 +164,22 @@ describe('ForemanDashboard', () => {
         expect(screen.queryByRole('button', { name: 'Панель' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Мій профіль' })).not.toBeInTheDocument();
         expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
+    });
+
+    // «Р-27d» 3d-2: «Брак» is the third tab of «Зміна», with the shift's own
+    // chrome above it and no strip of its own.
+    it('draws «Брак» with the shift’s bar and save button, and no strip', () => {
+        const onTab = vi.fn();
+        renderDashboard(['submit_reports'], false, true, { tab: 'DEFECTS', onTab });
+        expect(screen.queryAllByRole('tab')).toHaveLength(0);
+        expect(screen.getByRole('button', { name: /Зберегти зміну/ })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'defects-tab' }));
+        expect(onTab).toHaveBeenCalledWith('WORK_LOGS');
+    });
+
+    it('draws no «Брак» for a visitor without the right that opens the shift', () => {
+        renderDashboard(['print_labels'], false, true, { tab: 'DEFECTS', onTab: vi.fn() });
+        expect(screen.queryByRole('button', { name: 'defects-tab' })).not.toBeInTheDocument();
     });
 
     it('has nothing to recall while the shift is a draft', () => {

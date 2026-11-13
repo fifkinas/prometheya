@@ -27,6 +27,7 @@ import { useForemanStore, type ForemanStep } from '@/store/useForemanStore';
 // Tab and modal imports
 import AttendanceTab from '@/TabletApp/components/tabs/AttendanceTab';
 import WorkLogsTab from '@/TabletApp/components/tabs/WorkLogsTab';
+import DefectsTab from '@/TabletApp/components/tabs/DefectsTab';
 import TablesTab from '@/TabletApp/components/tabs/TablesTab';
 import ForemanWarehouseTab from '@/TabletApp/components/tabs/ForemanWarehouseTab';
 import ConfirmModal from '@/TabletApp/components/modals/ConfirmModal';
@@ -96,6 +97,15 @@ const TABS: { id: ForemanStep; need: string; icon: LucideIcon; word: string }[] 
  * screen reader reads: a soft hyphen in an accessible name is read by some
  * readers as a break, «Виробі ток».
  */
+/**
+ * The tabs of «Панель › Зміна» this book is drawn as («Р-27d»):
+ * «Люди і години», «Виробіток» and, since 3d-2, «Брак» — the defect form that used to
+ * sit inside «Виробіток»'s history modal. «Брак» is never in the dock of six:
+ * the book is drawn only inside the panel now, where the section's row names
+ * it.
+ */
+export type ShiftTab = 'ATTENDANCE' | 'WORK_LOGS' | 'DEFECTS';
+
 function tabLabel(Icon: LucideIcon, word: string) {
     const plain = word.replaceAll('\u00AD', '');
     return (
@@ -165,13 +175,13 @@ export default function ForemanDashboard({
      */
     embedded?: boolean;
     /**
-     * «Р-27d» 3d-3: the tab of «Зміна» this is — «Люди і години» or
-     * «Виробіток». Given, the strip of six is not drawn: the shift's two are
-     * the section's tabs, and «Друк», «Штат», «Столи» and «Склад» moved to
-     * their own sections. A jump to the roster goes through `onTab`.
+     * «Р-27d» 3d-3: the tab of «Зміна» this is — «Люди і години»,
+     * «Виробіток» or (3d-2) «Брак». Given, the strip of six is not drawn: the
+     * shift's tabs are the section's, and «Друк», «Штат», «Столи» and «Склад»
+     * moved to their own sections. A jump to another tab goes through `onTab`.
      */
-    tab?: 'ATTENDANCE' | 'WORK_LOGS' | undefined;
-    onTab?: ((tab: 'ATTENDANCE' | 'WORK_LOGS') => void) | undefined;
+    tab?: ShiftTab | undefined;
+    onTab?: ((tab: ShiftTab) => void) | undefined;
 }) {
     const navigate = useNavigate();
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
@@ -212,14 +222,16 @@ export default function ForemanDashboard({
     // keeps whatever the last foreman was reading. This one's rights may be
     // narrower, so the render falls back — and the store is left alone, or a
     // senior walking past would erase the foreman's place on his own panel.
-    const activeTab: ForemanStep =
+    const activeTab: ForemanStep | 'DEFECTS' =
         tab ?? (shows(foremanStep) ? foremanStep : (visible[0]?.id ?? 'ATTENDANCE'));
     const canSubmit = permissions.includes('submit_reports');
     // The shift's two bars cost 128px of a 640px screen. Below `md` they
-    // belong to the two tabs that are about the shift; from `md` up there is
-    // room and they stay on all four.
+    // belong to the tabs that are about the shift; from `md` up there is
+    // room and they stay on all of them.
     const shiftChrome =
-        activeTab === 'ATTENDANCE' || activeTab === 'WORK_LOGS' ? '' : 'hidden md:block';
+        activeTab === 'ATTENDANCE' || activeTab === 'WORK_LOGS' || activeTab === 'DEFECTS'
+            ? ''
+            : 'hidden md:block';
 
     const { state, actions, computed } = useForemanDashboard({ foremanCode, enabled: canSubmit });
     // «СК-43»: the reports a close with no network kept on this device are
@@ -512,6 +524,15 @@ export default function ForemanDashboard({
                     {shows('WORK_LOGS') && (
                         <TabPanel id="WORK_LOGS" active={activeTab} nested={tab !== undefined}>
                             <WorkLogsTab />
+                        </TabPanel>
+                    )}
+                    {/* «Брак» (3d-2): behind the right that opens the shift,
+                        like the two tabs beside it. */}
+                    {tab === 'DEFECTS' && canSubmit && (
+                        <TabPanel id="DEFECTS" active={activeTab} nested>
+                            <DefectsTab
+                                {...(onTab && { onOpenOutput: () => onTab('WORK_LOGS') })}
+                            />
                         </TabPanel>
                     )}
                     {shows('PRINT') && (

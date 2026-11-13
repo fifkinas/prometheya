@@ -284,7 +284,7 @@ export default function ModelsPanel({
                                                 <BatteryName
                                                     name={b.name}
                                                     color={b.color}
-                                                    className="w-full text-base font-semibold leading-tight text-ink"
+                                                    className="w-full font-mono text-base font-semibold leading-tight text-ink"
                                                 />
                                                 <span className="mt-auto flex w-full min-w-0 flex-col items-start gap-2 overflow-hidden pt-3">
                                                     <span className="truncate overline">

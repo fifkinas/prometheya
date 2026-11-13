@@ -118,7 +118,7 @@ These are where a wire shape is decided, so they are worth naming one by one.
 ## Backend — services (`Backend/services/`)
 
 - `Backend/services/admin_archive.py` — archiving and restoring a person without losing their history; a person is never deleted («Ш-3»); a pre-registered card takes a reason before its date («Ш-6»); the archive list carries each leaver's «Прохід» door («ХК-3b») — `archive`, `remove_worker`, `restore_worker`
-- `Backend/services/admin_authority.py` — pure: the rank ladder that decides who may edit whose card — `can_manage`, `assert_can_manage`, `role_grant_refusal`
+- `Backend/services/admin_authority.py` — pure: the rank ladder that decides who may edit whose card, and the office key that lifts it for the posts of «Інше» («БХ-1») — `can_manage`, `assert_can_manage`, `role_grant_refusal`, `office_reach`, `office_refusal`
 - `Backend/services/admin_incomplete.py` — which cards are missing a field somebody has to fill — `list_incomplete_workers`, `missing_fields`
 - `Backend/services/admin_leaderboard.py` — the roster behind every management screen — `get_leaderboard_data`
 - `Backend/services/admin_people.py` — creating and editing a worker card, and refusing a duplicate contact — `create_worker_manually`, `update_worker_profile`
@@ -320,7 +320,7 @@ it can be tested as arithmetic and called from anywhere without a session.
 - `Backend/core/permissions.py` — pure: the permission enum and its Ukrainian labels — `Permission`; the «Права» tab's groups, what each right needs and the post conditions in words («Ч-2», «Ч-3») — `PERMISSION_GROUPS`, `PERMISSION_REQUIRES`, `PERMISSION_CONDITIONS`, `CARD_FLAGS`
 - `Backend/core/geo_signal.py` — «СК-25», pure: the position a phone reports with a table's code, read leniently and never a gate; the distance to the plant (env «PLANT_LAT» / «PLANT_LON») and the line the device list and the journal say («вхід не з заводу (≈ 3,2 км)», «геопозиція: відмовлено»); the `X-Geo` request header it rides on since «СК-33» — `Geo`, `parse`, `from_header`, `from_query`, `distance_to_plant`, `far_metres`, `distance_words`, `place_line`
 - `Backend/core/plural.py` — pure: the Ukrainian count form of a number — `plural`
-- `Backend/core/post_groups.py` — pure: the four trades and management a post belongs to, their names, and a senior's trade by group and rank («Л-2a») — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`, `trade_group_of`, `trade_of`
+- `Backend/core/post_groups.py` — pure: the four trades, management and the office group «Інше» a post belongs to, the picker headings, their names, and a senior's trade by group and rank («Л-2a») — `POST_GROUP_LABELS`, `group_label`, `MANAGEMENT_GROUP`, `trade_group_of`, `trade_of`
 - `Backend/core/print_roles.py` — pure: which sticker series a post suggests — `print_role_for`, `production_role_for`
 - `Backend/core/printer_condition.py` — pure: a printer status code turned into a Ukrainian sentence
 - `Backend/core/printer_registry.py` — the printers and label kinds as data, with the image's floor under them — `refresh_printers`, `printer_for_kind`

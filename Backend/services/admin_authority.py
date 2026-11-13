@@ -13,13 +13,16 @@ programmer's to edit, and the bundle is a programmer's to grant.
 from fastapi import HTTPException
 
 from core.permissions import Permission
+from core.post_groups import OFFICE_GROUP
 from core.role_registry import (
+    DEFAULT_ROLE_CODE,
     FULL_AUTHORITY_RANK,
     SUPERVISOR_RANK,
     is_external_role,
     role_rank,
 )
 from core.security import permissions_for
+from core.spec_registry import spec_facts
 from database.models import (
     Worker,
 )
@@ -127,6 +130,131 @@ def external_refusal(actor: Worker, *codes: str | None) -> str | None:
     return EXTERNAL_POST_REFUSAL
 
 
+# The posts of "Інше" («БХ-1», the owner, 07.11.2026: only the shift lead and
+# the group leader, besides the director and the programmer, appoint the HR
+# manager, the accountant and whoever forms the orders). The HR manager
+# registers everybody and must not mint the accountant who pays her, so these
+# posts are given by a key and not by REGISTER_WORKERS:
+# "Призначає офісні посади", held by "Керівник зміни", "Директор",
+# "Програміст" and the post
+# bundle of «Груп лідер».
+#
+# The key is asked at the four doors the external key is asked at --
+# registration (`admin_posts.assert_registrable_bundle`), the card's post
+# change (`admin_people.update_worker_profile`), the grant of the bundle
+# (`role_grant_refusal`, onto it and off it) and the bundle's own rights
+# (`role_service.update_role`) -- and it is **outside the rank ladder for these
+# posts, up to the holder's own rank**: the rank-4 group leader gives the
+# rank-4 «Бухгалтер» and «HR-Менеджер», which the strictly-below rule would
+# refuse him, and changes the post of a person who wears one of them -- the
+# post and nothing else on that card (`may_change_office_post`) -- so that the
+# one who gave the post can take it back. Never above his own rank: a director
+# who raises «HR-менеджер» to rank 6 from «Права посади» has not thereby handed
+# every group leader rank 6. Everything else about the target is as before --
+# the ladder on every other act on that card (`can_manage` does not know the
+# key), the programmer's and the partner's refusals, stealth, and M2-19-1: an
+# equal grant lands only on somebody who can already sign in as themselves
+# (`role_grant_refusal`), so at registration the key lifts nothing at the
+# registrar's own rank (`admin_posts.assert_registrable_bundle`).
+#
+# Which bundles are «office» is read from the post dictionary cache
+# (`core.spec_registry`), the same snapshot `foreman_service.reach_of` reads:
+# a bundle is office when an office post points at it and no other post does,
+# the outside partner's excluded (his key is ASSIGN_EXTERNAL_POSTS) and
+# «Працівник» never -- a post typed in by raw SQL that points at the floor must
+# not put a key on the floor. An empty cache knows no office bundle, which
+# widens nothing; the doors that refuse refresh it first
+# (`ensure_specs_fresh`).
+OFFICE_POST_REFUSAL = (
+    "Посади групи «Інше» призначає керівник зміни, груп-лідер, директор або програміст"
+)
+# Beside a greyed office post in the two grouped pickers, for a reader without
+# the key -- the short form of the sentence above.
+OFFICE_PICKER_NOTE = "призначає керівник зміни або груп-лідер"
+
+
+def holds_office_key(actor: Worker) -> bool:
+    return Permission.ASSIGN_OFFICE_POSTS in permissions_for(actor)
+
+
+def is_office_post(code: str | None) -> bool:
+    """Whether this post is one of «Інше» the key assigns (the partner's is not)."""
+    fact = spec_facts().get(code or "")
+    if fact is None or fact.group_code != OFFICE_GROUP:
+        return False
+    return not is_external_role(fact.default_role_code)
+
+
+def office_role_codes() -> frozenset[str]:
+    """The bundles of the office posts, as the dictionary snapshot has them."""
+    office: set[str] = set()
+    elsewhere: set[str] = set()
+    for code, fact in spec_facts().items():
+        (office if is_office_post(code) else elsewhere).add(fact.default_role_code)
+    return frozenset(office - elsewhere - {DEFAULT_ROLE_CODE})
+
+
+def office_refusal(actor: Worker, *codes: str | None) -> str | None:
+    """The sentence when one of these bundles is an office post's and the actor
+    lacks the key -- None otherwise, including for every other bundle."""
+    office = office_role_codes()
+    if not any(code in office for code in codes if code):
+        return None
+    if holds_office_key(actor):
+        return None
+    return OFFICE_POST_REFUSAL
+
+
+def office_reach(actor: Worker, code: str | None) -> bool:
+    """Whether the key lifts the ladder for this bundle: an office bundle, the
+    key held, and no higher than the actor's own rank."""
+    return (
+        code is not None
+        and code in office_role_codes()
+        and holds_office_key(actor)
+        and role_rank(code) <= role_rank(actor.system_role)
+    )
+
+
+def may_change_office_post(actor: Worker, target: Worker) -> bool:
+    """«БХ-1»: the one act the office key opens on a card the ladder keeps shut.
+
+    The target wears an office post's bundle within the key's reach
+    (`office_reach`), so the holder may change that post -- back to a floor
+    post, or to another office post -- and nothing else: not the password, the
+    archive, the rights, the devices or any other field. The caller asks it
+    only for a request that changes the post alone; the new bundle still goes
+    through `role_grant_refusal`.
+    """
+    return office_reach(actor, target.system_role)
+
+
+def assert_may_change_post(actor: Worker, target: Worker, *, post_only: bool) -> None:
+    """`assert_can_manage`, widened only for a post-alone change of a person
+    wearing an office post within the actor's key (`may_change_office_post`).
+    Every other refusal reads exactly as `assert_can_manage` words it."""
+    if post_only and not can_manage(actor, target) and may_change_office_post(actor, target):
+        return
+    assert_can_manage(actor, target)
+
+
+# M2-19-1's first sentence, also the answer to registering somebody straight
+# onto an office post at the registrar's own rank.
+SIGN_IN_FIRST_REFUSAL = (
+    "Спершу людина має увійти й придумати собі пароль — лише тоді їй можна дати цю роль"
+)
+
+
+def sign_in_refusal(target: Worker) -> str | None:
+    """M2-19-1: why a grant that does not go strictly downward may not land on
+    this person -- they cannot yet sign in as themselves -- or None."""
+    if not (target.password_hash or target.pin_code):
+        return SIGN_IN_FIRST_REFUSAL
+    if not target.tg_chat_id:
+        return "Спершу людина має прив'язати Telegram — лише тоді їй можна дати цю роль"
+    return None
+
+
 def self_role_change_refusal(actor: Worker, target: Worker, new_role: str) -> str | None:
     """Why the actor may not move their OWN role there — None when they may.
 
@@ -169,6 +297,10 @@ def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | No
     refusal = external_refusal(actor, new_role, target.system_role)
     if refusal:
         return refusal
+    # «БХ-1»: an office post's bundle, onto the person and off them.
+    refusal = office_refusal(actor, new_role, target.system_role)
+    if refusal:
+        return refusal
     if new_role in UPWARD_GRANTABLE_ROLES.get(actor.system_role or "", frozenset()):
         # The upward grant is for onboarding somebody who keeps the plant
         # running, not for animating a card. An account that holds no
@@ -183,13 +315,7 @@ def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | No
         # blip, and a fallback that answers «not a password bundle» would skip
         # this check on exactly the grant it exists for. The carve-out is a
         # named pair either way; every upward grant is to authority.
-        if not (target.password_hash or target.pin_code):
-            return (
-                "Спершу людина має увійти й придумати собі пароль — лише тоді їй можна дати цю роль"
-            )
-        if not target.tg_chat_id:
-            return "Спершу людина має прив'язати Telegram — лише тоді їй можна дати цю роль"
-        return None
+        return sign_in_refusal(target)
     actor_rank = role_rank(actor.system_role)
     if has_full_authority(actor):
         if role_rank(new_role) > actor_rank:
@@ -202,6 +328,11 @@ def role_grant_refusal(actor: Worker, target: Worker, new_role: str) -> str | No
             return PROGRAMMER_ONLY_REFUSAL
         return None
     if role_rank(new_role) >= actor_rank:
+        # «БХ-1»: the key lifts the strictly-below rule for an office post, up
+        # to the holder's own rank -- and an equal grant is M2-19-1's case: it
+        # lands only on somebody who can already sign in as themselves.
+        if office_reach(actor, new_role):
+            return sign_in_refusal(target)
         return "Не можна призначити роль, рівну вашій або вищу"
     return None
 

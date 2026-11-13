@@ -30,6 +30,7 @@ from core.role_registry import (
 )
 from core.security import permissions_for
 from core.sessions import revoke_all, revoke_others, revoke_table_sessions
+from core.spec_registry import ensure_specs_fresh
 from core.timeutils import now_kyiv
 from database.models import (
     AdminActionLog,
@@ -291,6 +292,8 @@ async def update_worker_role(
     if refusal:
         raise HTTPException(status_code=403, detail=refusal)
 
+    # «БХ-1»: the office key's guards read the post dictionary snapshot.
+    await ensure_specs_fresh(db)
     assert_can_manage(current_user, worker)
 
     refusal = role_grant_refusal(current_user, worker, new_role)
