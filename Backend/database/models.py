@@ -887,6 +887,10 @@ class ProductionOrder(Base):
     stock_report: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     shortage_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     shortage_eta: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # «ЗВ-0a»: the last scanned stage at the moment of the shipment, so the
+    # order keeps reading whole after the plant's route moves. NULL is an
+    # order shipped before the setting existed and reads as `ready`.
+    shipped_stage: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     items: Mapped[list["ProductionOrderItem"]] = relationship(
         "ProductionOrderItem",
@@ -909,6 +913,10 @@ class ProductionOrder(Base):
         CheckConstraint(
             "(status = 'cancelled') = (cancelled_at IS NOT NULL)",
             name="ck_production_orders_cancelled_fields",
+        ),
+        CheckConstraint(
+            "shipped_stage IS NULL OR shipped_stage IN ('assembled', 'welded', 'soldered', 'ready')",
+            name="ck_production_orders_shipped_stage",
         ),
     )
 
@@ -2244,12 +2252,10 @@ class BatteryConfig(Base):
     # it. NULL means «не задана», and the journal sentence says that rather
     # than printing a number nobody stands behind.
     norm_weld: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # The assembly and the testing norms («У-5a», 02.10.2026), by the same
-    # rule: NULL until somebody types a measured figure, so the norm clock of
-    # a holder setter or a tester says «не задано» rather than counting down
-    # from a number nobody stands behind.
-    norm_assemble: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    norm_test: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # No assembly or testing norm («У-5b», 13.11.2026): the owner said only
+    # welding and soldering have one. «У-5a»'s `norm_assemble` and `norm_test`
+    # were dropped by 157880891d9a; assembly and testing keep their scans and
+    # counts, never a share of a norm.
 
     # The six catalogue fields a director types by hand. They ship empty and
     # stay empty: the workbook they were specified against never arrived
@@ -2427,10 +2433,6 @@ class BatteryConfig(Base):
             name="ck_battery_configs_revision",
         ),
         CheckConstraint("norm_weld IS NULL OR norm_weld > 0", name="ck_battery_configs_norm_weld"),
-        CheckConstraint(
-            "norm_assemble IS NULL OR norm_assemble > 0", name="ck_battery_configs_norm_assemble"
-        ),
-        CheckConstraint("norm_test IS NULL OR norm_test > 0", name="ck_battery_configs_norm_test"),
         # EZPL is a line protocol and every one of these six can reach a label
         # field, so the rule belongs here and not only in the payload model —
         # the same argument as `ck_battery_label_lines_no_newlines`. A NULL
@@ -4084,6 +4086,22 @@ class ProductionSettings(Base):
     seat_notice_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("30")
     )
+    # «Етапи зі сканером» («ЗВ-0a», owner 12.11.2026): the stages where packs
+    # are scanned. A table requires the highest ticked stage below its own, and
+    # a pack is ready for its order past the last ticked one (`core.route`).
+    # All four ticked is the line as it always was; at least one, by CHECK.
+    scan_assembly: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scan_welding: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scan_soldering: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scan_testing: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -4119,6 +4137,10 @@ class ProductionSettings(Base):
         ),
         CheckConstraint(
             "assembly_pick_mode IN ('both', 'order')", name="ck_production_settings_pick_mode"
+        ),
+        CheckConstraint(
+            "scan_assembly OR scan_welding OR scan_soldering OR scan_testing",
+            name="ck_production_settings_route_not_empty",
         ),
     )
 
@@ -6187,10 +6209,11 @@ class PremiumPaidDay(Base):
     )
 
 
-# The four tasks a battery card keeps a norm for -- `norms_service.TASKS`,
+# The two tasks a battery card keeps a norm for -- `core.norms.NORM_TASKS`,
 # spelled out here because the model may not import a service. The CHECK below
-# and `services/battery_norms.TASK_COLUMN` hold the same set.
-BATTERY_NORM_TASKS = ("assembly", "welding", "soldering", "testing")
+# and `services/battery_norms.TASK_COLUMN` hold the same set. Assembly and
+# testing have none since «У-5b» (13.11.2026, the owner's word).
+BATTERY_NORM_TASKS = ("welding", "soldering")
 
 
 class BatteryNorm(Base):
@@ -6205,11 +6228,12 @@ class BatteryNorm(Base):
     The norm in force on a day is decided by `services/battery_norms.py` and
     nowhere else, by «Щ»'s rule («КЯ-18b»): the row with the greatest
     `valid_from` not after that day, or the earliest when the day precedes
-    them all. The four columns on the card stay as the cache of today's value,
-    recomputed from the rows in the same transaction as every write.
+    them all. The card's columns (`norm`, `norm_weld`) stay as the cache of
+    today's value, recomputed from the rows in the same transaction as every
+    write. Two tasks only since «У-5b» (13.11.2026): welding and soldering.
 
-    `norm` NULL is «не задана» from that date -- a welding, assembly or testing
-    norm cleared on the card. `valid_from` is never in the future
+    `norm` NULL is «не задана» from that date -- a welding norm cleared on the
+    card. `valid_from` is never in the future
     (`ck_battery_norms_valid_from`, read from the row's own `set_at` as
     `ck_norm_balance_resets_from` is); a past date is an explicit correction.
     One row per card, task and date: a second write for the same day replaces
@@ -6242,7 +6266,7 @@ class BatteryNorm(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "task IN ('assembly', 'welding', 'soldering', 'testing')",
+            "task IN ('welding', 'soldering')",
             name="ck_battery_norms_task",
         ),
         CheckConstraint("norm IS NULL OR norm > 0", name="ck_battery_norms_norm"),

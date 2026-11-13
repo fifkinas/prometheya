@@ -320,8 +320,6 @@ CONSTRAINT_MESSAGES = {
     "і цифр, наприклад «21700» або «SHP320»",
     "ck_battery_configs_revision": "Ревізія — від 01 до 99",
     "ck_battery_configs_norm_weld": "Норма зварювання має бути більшою за нуль або порожньою",
-    "ck_battery_configs_norm_assemble": "Норма збирання має бути більшою за нуль або порожньою",
-    "ck_battery_configs_norm_test": "Норма ВТК має бути більшою за нуль або порожньою",
     "ck_battery_configs_text_no_newlines": "Опис картки не може містити перенос рядка",
     "ck_battery_configs_wire_length": "Довжина силового проводу має бути більшою за нуль "
     "або порожньою",
@@ -854,6 +852,9 @@ CONSTRAINT_MESSAGES = {
     "ck_production_order_files_kind": "Файл замовлення — накладна або інший",
     "ck_production_order_files_size": "Файл до 5 МБ",
     "ck_production_settings_pick_mode": "Режим вибору на збиранні — both або order",
+    # «ЗВ-0a»: «Етапи зі сканером» and the stage an order shipped by.
+    "ck_production_settings_route_not_empty": "Потрібен хоча б один етап зі сканером.",
+    "ck_production_orders_shipped_stage": "Невідомий етап відвантаження.",
     "ck_warehouse_settings_singleton": "Налаштування складу зберігаються одним рядком",
     # Batch «ХК» (17.10.2026): the staff mirrored into the Hik-Connect portal.
     # Only the reconciler and the card's link write these rows, so they are

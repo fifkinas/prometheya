@@ -10,7 +10,8 @@ Read only, from the scan log. Per row: the packs, the days with a scan, packs
 a day, the median tempo of the range (`core.tempo`, each day timed on its own
 and the person's breaks of that day left out), and for welding and soldering
 the norm fraction summed over the days (`norms_service.day_norms`, the plant's
-own rule). Assembly and «ВТК» carry no norm until the cards have one («У-5a»).
+own rule). Assembly and «ВТК» carry no norm: only welding and soldering have
+one («У-5b», 13.11.2026, the owner's word), so their norm fraction is «—».
 
 The packs are net («КЯ-3», `core/credit.py`): a pack's first scan of a stage
 and the redo of a stage a defect named are +1, a pass-through is 0, and a
@@ -44,8 +45,9 @@ from services.spec_order import spec_priority_map, worker_sort_key
 
 WORK_STAGES = ("assembled", "welded", "soldered", "tested_ok", "tested_defect")
 
-# The norm tasks by the family that earns them — all four since «У-5a»
-# (02.10.2026), when assembly and testing got norms on the card.
+# The credited task of each family. All four count packs; only welding and
+# soldering carry a norm («У-5b», 13.11.2026), so an assembly or a testing task
+# block has `percent: None` and adds no norm fraction below.
 NORM_TASK_OF_FAMILY = {
     "assembled": "assembly",
     "welded": "welding",

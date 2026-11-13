@@ -75,12 +75,8 @@ const SECTION_STORAGE = {
 
 type SectionKey = keyof typeof SECTION_STORAGE;
 
-/** The draft's «діє з» field of each norm («КЯ-18»). */
-type NormDateField =
-    | 'norm_valid_from'
-    | 'norm_weld_valid_from'
-    | 'norm_assemble_valid_from'
-    | 'norm_test_valid_from';
+/** The draft's «діє з» field of each norm («КЯ-18»); two since «У-5b». */
+type NormDateField = 'norm_valid_from' | 'norm_weld_valid_from';
 
 /** What a save did, when the card itself went through and a sub-resource did not. */
 type SaveOutcome = { ok: true } | { ok: false; section: SectionKey; message: string };
@@ -807,57 +803,9 @@ export default function BatteryCardModal({
                             </div>
                         </div>
 
-                        {/* «У-5a»: every scanning stage has a norm to count
-                            down — the assembler and the tester too. Empty is
-                            «не задана», and then no clock is drawn. */}
-                        <div className="flex flex-col gap-3 sm:flex-row">
-                            <div className="min-w-0 sm:flex-1">
-                                <Input
-                                    label="Норма збирання (шт/зміну)"
-                                    type="tel"
-                                    inputMode="numeric"
-                                    value={draft.norm_assemble}
-                                    onChange={(e) =>
-                                        setDraft({
-                                            ...draft,
-                                            norm_assemble: e.target.value.replace(/\D/g, ''),
-                                        })
-                                    }
-                                    hint="Можна лишити порожнім — тоді «не задана»"
-                                />
-                                <NormSince
-                                    {...sinceProps(
-                                        'assembly',
-                                        'norm_assemble_valid_from',
-                                        draft.norm_assemble,
-                                        card?.norm_assemble,
-                                    )}
-                                />
-                            </div>
-                            <div className="min-w-0 sm:flex-1">
-                                <Input
-                                    label="Норма ВТК (шт/зміну)"
-                                    type="tel"
-                                    inputMode="numeric"
-                                    value={draft.norm_test}
-                                    onChange={(e) =>
-                                        setDraft({
-                                            ...draft,
-                                            norm_test: e.target.value.replace(/\D/g, ''),
-                                        })
-                                    }
-                                    hint="Можна лишити порожнім — тоді «не задана»"
-                                />
-                                <NormSince
-                                    {...sinceProps(
-                                        'testing',
-                                        'norm_test_valid_from',
-                                        draft.norm_test,
-                                        card?.norm_test,
-                                    )}
-                                />
-                            </div>
-                        </div>
+                        {/* «У-5b» (13.11.2026): only soldering and welding have
+                            a norm — the owner's word. Assembly and testing count
+                            their packs and carry none, so there is no field. */}
 
                         {normsQuery.data && <NormHistory history={normsQuery.data.history} />}
 

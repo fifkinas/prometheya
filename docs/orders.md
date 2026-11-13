@@ -14,6 +14,7 @@ this file describes what is built and grows with each item.
 | У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | deployed 03.10.2026 |
 | У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | deployed 03.10.2026 |
 | У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | deployed 03.10.2026 |
+| У-5b | the norm only at welding and soldering: the assembly and ВТК norms removed (migration `157880891d9a`) | on dev 13.11.2026 |
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
 | У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
@@ -37,7 +38,7 @@ on the screen is the scan log and nobody types it.
 - **made** («live») — every unit of the order's article except `discarded`,
   `scrapped` and `defect` (`order_reads.LIVE_EXCLUDED`). A spare printed over
   the order is made too. This is the floor a correction cannot go below.
-- **ready** — through ВТК (`current_stage = ready`).
+- **ready** — through ВТК (`current_stage = ready`) on the full route. Since «ЗВ-0a» (13.11.2026) a pack is ready for its order when its stage rank reaches the last ticked stage of «Етапи зі сканером» (`core/route.Route.done`: printed 0, assembled 1, welded 2, soldered 3, ready 4) — with assembly alone ticked, every assembled, welded, soldered or ready pack counts. A shipped order is read by its own `shipped_stage` (`Route.through`, NULL — shipped before the setting — is ВТК), so a later route change never reopens it.
 
 `production_order_revisions` — revision 0 is the placement; every correction
 adds one with `changes` (`[{field, battery_id?, old, new}]`) and an optional
@@ -57,7 +58,7 @@ as bytea like `catalog_media` (the nightly dump carries them; the weight is in
 | «Довеземо до» | `MANAGE_ORDERS` | the order is not in work; the date is in the past; the note is over 300 |
 | correct | `MANAGE_ORDERS` | shipped or cancelled; a quantity below what is made; removing an article that has made packs; nothing changed |
 | cancel | the placer while nothing is made; `APPROVE_ORDERS` any time | no reason; shipped or cancelled |
-| ship («Відвантажено») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count |
+| ship («Відвантажено») | `APPROVE_ORDERS` | any article with `ready < quantity` — the sentence names the article and the count; on a short route it names the stage, «… — відвантажити можна після етапу «{stage}» решти». The shipment stores `shipped_stage` (CHECK `ck_production_orders_shipped_stage`) and its journal line adds «, готовність за етапом «{stage}»» when it is not ВТК |
 | attach a file | `MANAGE_ORDERS` | cancelled; over 5 MiB; empty; not PDF / PNG / JPEG / xlsx / docx by its bytes; the eleventh |
 | delete a file | `MANAGE_ORDERS` | the order is not in work — a shipped order keeps its papers |
 
@@ -147,6 +148,8 @@ are the ready count — «готово 312 з 1 500» — and both truths show. 
 cumulative per stage (a ready pack was welded too); `defect`, `scrapped` and
 `discarded` sit outside the bar and are named beside it. A `defect` pack has
 passed nothing: it is back on somebody's bench before it ships.
+
+**On a short route («ЗВ-0a»).** A pack is worth the ticked stages it has passed over the ticked stages (`Route.pack_share`): with assembly and ВТК ticked, an assembled, welded or soldered pack is half. All four ticked is the quarter rule above, number for number. The date walks the ticked stages only, and `done` then carries `last`, the last ticked stage, so the line says «усе пройшло збирання» rather than ВТК. The order page says «Готовність рахується за етапом «{stage}».» under the bar and drops the quarter sentence; a shipped order says «Відвантажено за етапом «{stage}».» when it went out before ВТК.
 
 **The date.** For a stage `s` and an article `a`:
 
@@ -247,14 +250,18 @@ and `…/thumb`) admit a worker cookie or the station's kiosk cookie on the plan
 LAN (`catalog_media_reader = instruction_reader`); the immutable cache behind
 the `?v=` digest stays, so fifty scans of one article fetch the model once.
 
-## The norm as a clock («У-5», «У-5a»)
+## The norm as a clock («У-5», «У-5a», «У-5b»)
 
-**A norm for every scanned stage.** A battery card carries four norms a shift:
-`norm_weld` (welding), `norm` (soldering) and, since «У-5a», `norm_assemble`
-(assembly) and `norm_test` (ВТК) — NULL or above zero, typed on the card as
-«Норма збирання» and «Норма ВТК». An empty one is «не задано» and the clock says
-so instead of counting; a soldering norm of 1 is the old placeholder and reads
-the same. Packers and feeders have no coefficient: nothing is scanned there.
+**A norm for welding and soldering only.** A battery card carries two norms a
+shift: `norm_weld` (welding) and `norm` (soldering). «У-5a» added assembly and
+ВТК norms; «У-5b» (13.11.2026) removed them — the owner, 07.11.2026: «у нас на этапе сборки нормы нет … лучше полностью убрать норму для сборки … только у пайки и сварки». An
+assembler's and a tester's day keeps its count, its credit and the station's
+count; it has no share, no clock to a norm, «Норма %» is «—», and the balance
+and the premium count nothing for it. Their clock's words are «Для збирання
+норми немає — рахуються вироби», never «не задано». An empty welding norm is
+«не задано» and the clock says so instead of counting; a soldering norm of 1 is
+the old placeholder and reads the same. Packers and feeders have no
+coefficient: nothing is scanned there.
 
 **What counts** (`services/norms_service.day_norms`). Since «КЯ-3» (25.10.2026)
 the clock nets: it reads the lines of `core/credit` — a pack's first scan of a
@@ -393,8 +400,8 @@ scanned after the switch, so packs assembled earlier that day are written off by
 nobody. Nobody else flips it; a deploy never does.
 
 **What the scan does** (`services/scan_write_off.write_off_unit`, inside
-`production_service.record_scan`'s transaction). On the `assembled` scan, and
-only there, the pack takes its bill of material off the shelf: one `AUTO_SPEND`
+`production_service.record_scan`'s transaction). On the pack's first scan — the
+`assembled` scan on the full route; since «ЗВ-0a» whichever table scans a printed pack first, ВТК's verdict included, and still the `assembled` scan of a pack hand-set past printed — the pack takes its bill of material off the shelf: one `AUTO_SPEND`
 row per material, carrying `unit_id` and the pack's `order_id`, each material
 row locked in id order. A pack writes off once — any `AUTO_SPEND` row already
 naming the unit ends it. A printed label takes nothing, a defect gives nothing

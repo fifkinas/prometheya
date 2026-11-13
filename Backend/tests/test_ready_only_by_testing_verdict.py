@@ -59,7 +59,10 @@ def test_a_plain_scan_never_carries_a_verdict():
         if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_next_stage"
     ]
     assert calls
-    assert all(len(call.args) == 2 and not call.keywords for call in calls)
+    # «ЗВ-0a» passes the route by name; a verdict is never passed, by position or name.
+    assert all(
+        len(call.args) == 2 and all(k.arg == "route" for k in call.keywords) for call in calls
+    )
 
 
 def test_no_writer_puts_a_unit_at_ready_by_a_literal():

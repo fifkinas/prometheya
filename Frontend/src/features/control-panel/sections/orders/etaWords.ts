@@ -62,7 +62,7 @@ export function durationWords(hours: number): string {
  * a guessed date would be read as a promise to Dnipro.
  */
 export function etaSentence(eta: OrderEta): string {
-    if (eta.state === 'done') return 'Усе пройшло ВТК';
+    if (eta.state === 'done') return `Усе пройшло ${WORK_STAGE_WORDS[eta.last ?? 'testing']}`;
     if (eta.state === 'unknown') {
         return `Термін ще не порахувати: темп ${WORK_STAGE_WORDS[eta.unknown_stage]} ще не виміряно`;
     }

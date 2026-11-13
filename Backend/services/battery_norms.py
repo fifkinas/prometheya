@@ -1,12 +1,16 @@
 """A battery card's norms as dated rows, and the one rule for the norm on a day («КЯ-18»).
 
 The owner on card «В-47» (31.10.2026) asked for a norm change to be recorded
-independently of the days already worked. Until this the four norms
+independently of the days already worked. Until this the norms
 were integer columns of `battery_configs`, and `norms_service` read them live
 for whatever day it priced -- so a norm typed today re-priced every unpaid day
 of the norm balance back to the last reset, and every past day's percent on the
 board and the timeline. Now each change is a row of `battery_norms`, and a day
 is priced by the norm that was in force on it.
+
+**Two tasks** («У-5b», 13.11.2026): a card keeps a norm for welding and
+soldering only, the owner's word. Assembly and testing lost theirs, their
+columns and their rows (157880891d9a); `set_norm` refuses either code.
 
 **The norm on a day** (`norms_on`, one query) is «Щ»'s rule for a salary
 amount (`services/pay_rates.py`), one rule for both tables: the card's row for
@@ -55,25 +59,31 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.errors import ValidationError
-from core.norms import Task
+from core.norms import NORM_TASKS, NormedTask
 from core.timeutils import now_kyiv, today_kyiv
 from database.models import BatteryConfig, BatteryNorm, Worker
 
 # The card's column that caches each task's norm for today.
-TASK_COLUMN: dict[Task, str] = {
+TASK_COLUMN: dict[NormedTask, str] = {
     "soldering": "norm",
     "welding": "norm_weld",
-    "assembly": "norm_assemble",
-    "testing": "norm_test",
 }
 
-# The task as a journal line names it: «норма паяння», «норма ВТК».
-TASK_LABEL: dict[Task, str] = {
+# The task as a journal line names it: «норма паяння», «норма зварювання».
+TASK_LABEL: dict[NormedTask, str] = {
     "soldering": "паяння",
     "welding": "зварювання",
-    "assembly": "збирання",
-    "testing": "ВТК",
 }
+
+UNKNOWN_TASK_REFUSAL = "Невідомий етап для норми батареї"
+
+
+def normed(task: str) -> NormedTask:
+    """A task code that carries a norm, or the refusal: assembly and testing have none («У-5b»)."""
+    if task not in NORM_TASKS:
+        raise ValidationError(UNKNOWN_TASK_REFUSAL)
+    return task
+
 
 # Who a row carries when nobody signed it (the migration's seed).
 SEED_NAME = "картка батареї"
@@ -146,7 +156,7 @@ async def norms_on(
     return {key: norm for key, (norm, _from) in (await in_force_on(db, day, battery_ids)).items()}
 
 
-async def norm_on(db: AsyncSession, battery_id: int, task: Task, day: date) -> int | None:
+async def norm_on(db: AsyncSession, battery_id: int, task: NormedTask, day: date) -> int | None:
     """One card's norm for one task on one day; the column when the card has no row."""
     found = (await in_force_on(db, day, [battery_id])).get((battery_id, task))
     if found is not None:
@@ -172,7 +182,7 @@ def check_valid_from(valid_from: date) -> date:
 async def set_norm(
     db: AsyncSession,
     battery: BatteryConfig,
-    task: Task,
+    task_code: str,
     norm: int | None,
     valid_from: date | None,
     actor: Worker,
@@ -187,10 +197,10 @@ async def set_norm(
     as the norm in force today, read back from the rows -- not the value
     written: a correction dated behind a newer dated change ends at that change
     and does not reach today, so it leaves the column alone. The card must have
-    an id (flush a new one first). Nothing is committed here.
+    an id (flush a new one first). Nothing is committed here. A task code
+    without a norm -- assembly, testing, anything else -- is refused («У-5b»).
     """
-    if task not in TASK_COLUMN:
-        raise ValidationError("Невідомий етап для норми батареї")
+    task = normed(task_code)
     if norm is not None and norm <= 0:
         raise ValidationError("Норма має бути більшою за нуль")
     if norm is None and task == "soldering":
@@ -240,7 +250,9 @@ def _norm_text(norm: int | None) -> str:
     return str(norm) if norm is not None else "не задана"
 
 
-def journal_line(name: str, task: Task, old: int | None, new: int | None, starts: date) -> str:
+def journal_line(
+    name: str, task: NormedTask, old: int | None, new: int | None, starts: date
+) -> str:
     """The journal sentence for one change, «діє з 15.10.2026» and a back-dated mark included.
 
     A row at the floor is a card's first norm for the task («КЯ-18c»), not a

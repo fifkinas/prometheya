@@ -56,11 +56,11 @@ async def make_workplace(db, kind: str = "assembly") -> Workplace:
     return workplace
 
 
-async def make_battery(db, norm_assemble: int | None, cell_code: str | None = None):
+async def make_battery(db, norm_weld: int | None, cell_code: str | None = None):
     battery = BatteryConfig(
         name=f"PRO-DAY-{uuid.uuid4().hex[:8]}",
         norm=1,
-        norm_assemble=norm_assemble,
+        norm_weld=norm_weld,
         is_active=True,
         # All five parts or none (`ck_battery_configs_parts_together`).
         **(
@@ -85,6 +85,23 @@ async def mint(db, code: str, battery_id: int, quantity: int) -> list[str]:
     return [unit["serial"] for unit in units]
 
 
+async def assembled_elsewhere(db, make_worker, batteries: list[tuple[int, int]]) -> list[list[str]]:
+    """Packs minted and assembled at another table by another person, ready to weld.
+
+    «У-5b»: assembly has no norm, so a day measured in norms is a welder's.
+    """
+    assembler = await make_worker("worker")
+    bench = await make_workplace(db)
+    await production.bind_worker(db, assembler, bench.code)
+    out = []
+    for battery_id, quantity in batteries:
+        serials = await mint(db, bench.code, battery_id, quantity)
+        for serial in serials:
+            await production.record_scan(db, serial, bench.code)
+        out.append(serials)
+    return out
+
+
 # --------------------------------------------------------------------------
 # The day
 # --------------------------------------------------------------------------
@@ -92,13 +109,12 @@ async def mint(db, code: str, battery_id: int, quantity: int) -> list[str]:
 
 async def test_a_day_of_two_articles_reads_runs_percent_and_the_remainder(db, make_worker, printer):
     """3 of A (norm 8) and 1 of B (norm 4): 62,5 %, three runs, 3 of A still owed."""
-    worker = await make_worker("worker")
-    table = await make_workplace(db)
     first = await make_battery(db, 8)
     second = await make_battery(db, 4)
+    a, b = await assembled_elsewhere(db, make_worker, [(first.id, 3), (second.id, 1)])
+    worker = await make_worker("worker")
+    table = await make_workplace(db, "welding")
     await production.bind_worker(db, worker, table.code)
-    a = await mint(db, table.code, first.id, 3)
-    b = await mint(db, table.code, second.id, 1)
     for serial in (a[0], a[1], b[0], a[2]):
         await production.record_scan(db, serial, table.code)
 
@@ -106,9 +122,9 @@ async def test_a_day_of_two_articles_reads_runs_percent_and_the_remainder(db, ma
 
     assert day["percent"] == 62.5
     assert [(r["article"], r["task"], r["count"], r["percent"]) for r in day["runs"]] == [
-        (first.name, "assembly", 2, 25.0),
-        (second.name, "assembly", 1, 25.0),
-        (first.name, "assembly", 1, 12.5),
+        (first.name, "welding", 2, 25.0),
+        (second.name, "welding", 1, 25.0),
+        (first.name, "welding", 1, 12.5),
     ]
     assert day["runs"][0]["to"] is not None
     assert day["runs"][-1]["to"] is None
@@ -118,11 +134,12 @@ async def test_a_day_of_two_articles_reads_runs_percent_and_the_remainder(db, ma
 
 
 async def test_a_day_at_the_norm_owes_nothing(db, make_worker, printer):
-    worker = await make_worker("worker")
-    table = await make_workplace(db)
     battery = await make_battery(db, 2)
+    [serials] = await assembled_elsewhere(db, make_worker, [(battery.id, 2)])
+    worker = await make_worker("worker")
+    table = await make_workplace(db, "welding")
     await production.bind_worker(db, worker, table.code)
-    for serial in await mint(db, table.code, battery.id, 2):
+    for serial in serials:
         await production.record_scan(db, serial, table.code)
 
     day = (await production.station_view(db, table.code))["day"]
@@ -133,11 +150,12 @@ async def test_a_day_at_the_norm_owes_nothing(db, make_worker, printer):
 
 
 async def test_a_day_on_an_article_without_a_norm_says_so(db, make_worker, printer):
-    worker = await make_worker("worker")
-    table = await make_workplace(db)
     battery = await make_battery(db, None)
+    [serials] = await assembled_elsewhere(db, make_worker, [(battery.id, 2)])
+    worker = await make_worker("worker")
+    table = await make_workplace(db, "welding")
     await production.bind_worker(db, worker, table.code)
-    for serial in await mint(db, table.code, battery.id, 2):
+    for serial in serials:
         await production.record_scan(db, serial, table.code)
 
     day = (await production.station_view(db, table.code))["day"]
@@ -147,6 +165,25 @@ async def test_a_day_on_an_article_without_a_norm_says_so(db, make_worker, print
     assert day["norm_missing"] is True
     assert day["runs"][0]["count"] == 2
     assert day["runs"][0]["percent"] is None
+
+
+async def test_an_assembly_table_shows_the_count_and_no_norm(db, make_worker, printer):
+    """«У-5b»: a card's welding and soldering norms do not reach an assembler's day."""
+    worker = await make_worker("worker")
+    table = await make_workplace(db)
+    battery = await make_battery(db, 8)
+    await production.bind_worker(db, worker, table.code)
+    for serial in await mint(db, table.code, battery.id, 3):
+        await production.record_scan(db, serial, table.code)
+
+    day = (await production.station_view(db, table.code))["day"]
+
+    assert day["percent"] is None
+    assert day["remaining"] is None
+    # No norm is kept for assembly, so none is «не задано» either: the count only.
+    assert day["norm_missing"] is False
+    assert (day["norm"], day["done"]) == (None, None)
+    assert [(r["task"], r["count"], r["percent"]) for r in day["runs"]] == [("assembly", 3, None)]
 
 
 async def test_a_free_table_has_no_day(db, printer):

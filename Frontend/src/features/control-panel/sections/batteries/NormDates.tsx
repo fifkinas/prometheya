@@ -27,8 +27,6 @@ const FROM_THE_START = 'від початку обліку';
 const NORM_TASK_LABEL: Record<NormTask, string> = {
     soldering: 'паяння',
     welding: 'зварювання',
-    assembly: 'збирання',
-    testing: 'ВТК',
 };
 
 interface NormSinceProps {

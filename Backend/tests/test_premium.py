@@ -269,6 +269,37 @@ async def test_a_day_without_a_norm_is_not_counted(db, floor):
     )
 
 
+async def test_an_assembly_or_testing_day_has_no_norm_and_moves_no_money(db, floor):
+    """«У-5b»: assembly and «ВТК» have no norm, whatever the card's welding norm says."""
+    person, foreman = await floor()
+    card = await a_card(db, 10)
+    for stage, day in (("assembled", ago(3)), ("tested_ok", ago(2))):
+        await welds(db, card, person, 40, day)
+        await db.execute(
+            text(
+                "UPDATE stage_events SET stage = :stage WHERE worker_id = :w "
+                "AND stage = 'welded' AND scanned_at >= :start AND scanned_at < :end"
+            ),
+            {
+                "stage": stage,
+                "w": person.id,
+                "start": start_of_day_kyiv(day),
+                "end": start_of_day_kyiv(day + timedelta(days=1)),
+            },
+        )
+        await marked(db, foreman, person, day)
+    await a_day(db, foreman, person, ago(1), norm=10, packs=12)
+
+    period = await period_of(db, person)
+
+    # The weld alone is counted: 120 % of 1 500 ₴, the same 390 as a day by itself.
+    assert period["counted_days"] == 1
+    assert period["amount"] == "390.00"
+    kinds = {d["date"]: (d["kind"], d["percent"]) for d in period["days"]}
+    assert kinds[ago(3).isoformat()] == ("no_norm", None)
+    assert kinds[ago(2).isoformat()] == ("no_norm", None)
+
+
 async def test_a_day_without_marked_hours_holds_the_period(db, make_worker, floor):
     person, foreman = await floor()
     boss = await make_worker("super_admin")

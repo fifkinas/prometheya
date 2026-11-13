@@ -1,7 +1,7 @@
 """The sixth post group «Інше», the accountant and the key to the office posts
 
 Revision ID: b8d4f2a6c913
-Revises: c2e8a4f6b913
+Revises: a9d3f7c2e514
 Create Date: 2026-11-13
 
 Item «БХ-1» (the owner, 07.11.2026: the shift lead and the group leader -- and
@@ -54,7 +54,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b8d4f2a6c913"
-down_revision: str | None = "c2e8a4f6b913"
+down_revision: str | None = "a9d3f7c2e514"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
