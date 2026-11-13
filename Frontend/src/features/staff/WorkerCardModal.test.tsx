@@ -505,6 +505,84 @@ describe('WorkerCardModal post field and the grant ladder', () => {
 });
 
 /**
+ * «БХ-1»: the card's «Посада» is grouped under the server's headings, and the
+ * posts of «Інше» are the office key's -- greyed with the reason for HR, who
+ * opens this card all day, and pickable for the group leader who holds it.
+ */
+describe('WorkerCardModal post field grouped, with the office key', () => {
+    const HEADINGS = [
+        { key: 'solderer', label: 'Паяльники' },
+        { key: 'management', label: 'Керівництво' },
+        { key: 'office', label: 'Інше' },
+        { key: 'none', label: 'Без групи' },
+    ];
+    const POSTS = [
+        {
+            value: 'accountant',
+            label: 'Бухгалтер',
+            default_role_rank: 4,
+            heading: 'office',
+            office: true,
+        },
+        { value: 'solderer', label: 'Паяльник', default_role_rank: 0, heading: 'solderer' },
+        { value: 'packer', label: 'Пакувальник', default_role_rank: 0, heading: 'none' },
+    ];
+    const NOTE = 'призначає керівник зміни або груп-лідер';
+
+    it('files the posts under their headings and greys «Інше» for HR', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: POSTS,
+            viewerRank: 4,
+            headings: HEADINGS,
+            assignsOffice: false,
+            officeNote: NOTE,
+        });
+        renderCard();
+
+        const office = await screen.findByRole('group', { name: 'Інше' });
+        expect(within(office).getByRole('option', { name: `Бухгалтер (${NOTE})` })).toBeDisabled();
+        expect(
+            within(screen.getByRole('group', { name: 'Паяльники' })).getByRole('option', {
+                name: 'Паяльник',
+            }),
+        ).toBeEnabled();
+        // The groups follow the headings, not the drag-order; «Без групи» last.
+        expect(screen.getAllByRole('group').map((g) => g.getAttribute('label'))).toEqual([
+            'Паяльники',
+            'Інше',
+            'Без групи',
+        ]);
+    });
+
+    it('lets the holder of the key move a person onto «Бухгалтер»', async () => {
+        vi.mocked(staffApi.getSpecializations).mockResolvedValue({
+            posts: POSTS,
+            viewerRank: 4,
+            headings: HEADINGS,
+            assignsOffice: true,
+            officeNote: NOTE,
+        });
+        renderCard();
+        await contactsLoaded();
+
+        const option = await screen.findByRole('option', { name: 'Бухгалтер' });
+        expect(option).toBeEnabled();
+        await userEvent.selectOptions(screen.getByLabelText('Посада'), 'accountant');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+        await userEvent.click(
+            await screen.findByRole('button', { name: 'Застосувати права посади' }),
+        );
+
+        await waitFor(() =>
+            expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(
+                7,
+                expect.objectContaining({ specialization: 'accountant' }),
+            ),
+        );
+    });
+});
+
+/**
  * The two columns the office keeps, and the name it sometimes has to correct.
  *
  * Whether they appear at all is decided by the payload, not by the card: the
