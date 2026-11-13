@@ -563,6 +563,52 @@ UPDATE layer_labels SET label_uk = 'Комірки 21700', updated_by_name = NUL
 """
 
 
+# «ЗВ-0a» (a9d3f7c2e514): the scanned stages and the stage an order shipped by.
+# [68b/69] goes down to the part rules and plants the five columns as somebody
+# might have added them by hand: nullable, without a default. The one settings
+# row (`ck_production_settings_singleton`) has nothing ticked; order 9946
+# carries a stage nobody knows and 9945 a real one. Up: the empty set restored,
+# the stranger cleared -- each counted -- the real stage kept, and both CHECKs
+# and NOT NULL bite. Down: the kept stage counted. Up again over a NULL tick
+# beside three unticked: the NULL filled and counted, the three kept.
+BEFORE_SCAN_ROUTE = "c2e8a4f6b913"
+
+SCAN_COLUMNS_BY_HAND = """
+INSERT INTO production_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+ALTER TABLE production_settings
+    ADD COLUMN scan_assembly BOOLEAN,
+    ADD COLUMN scan_welding BOOLEAN,
+    ADD COLUMN scan_soldering BOOLEAN,
+    ADD COLUMN scan_testing BOOLEAN;
+"""
+
+SCAN_ROUTE_PLANT = (
+    SCAN_COLUMNS_BY_HAND
+    + """
+UPDATE production_settings
+    SET scan_assembly = false, scan_welding = false, scan_soldering = false, scan_testing = false;
+ALTER TABLE production_orders ADD COLUMN shipped_stage TEXT;
+INSERT INTO production_orders (id, order_number, customer, shipped_stage) VALUES
+    (9946, 'ORD-09946', 'Маршрут', 'packed'),
+    (9945, 'ORD-09945', 'Маршрут', 'assembled');
+"""
+)
+
+SCAN_ROUTE_NULL_TICK = (
+    SCAN_COLUMNS_BY_HAND
+    + """
+UPDATE production_settings
+    SET scan_assembly = NULL, scan_welding = false, scan_soldering = false, scan_testing = false;
+"""
+)
+
+FORGET_SCAN_ROUTE_PLANT = """
+DELETE FROM production_orders WHERE id IN (9945, 9946);
+UPDATE production_settings
+    SET scan_assembly = true, scan_welding = true, scan_soldering = true, scan_testing = true;
+"""
+
+
 FLOOR_PROOF_PLANT = """
 INSERT INTO workers (id, full_name, unique_code, system_role, is_hidden) VALUES
     (9951, 'Доказ Присутності', 'FP951', 'worker', false);
@@ -6516,6 +6562,98 @@ def main() -> int:
                 "up a second time from nothing: the nine seeded, nothing to repair",
             )
             conn.execute(FORGET_NAMES_AS_DATA_PLANT)
+
+        # «ЗВ-0a»: the scanned stages and the stage an order shipped by.
+        print(
+            f"[68b/69] alembic downgrade {BEFORE_SCAN_ROUTE}, then scan columns made by "
+            "hand -- a NULL tick, a row with nothing ticked, an unknown shipped stage; "
+            "upgrade head fills, restores, clears and counts them"
+        )
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_SCAN_ROUTE],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: a9d3f7c2e514 could not be taken down.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            conn.execute(SCAN_ROUTE_PLANT)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the scan route could not be added over hand-made columns.")
+            print("On the plant's server that is the backend refusing to start.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            verify_scan_route(conn, result.stdout)
+        result = subprocess.run(
+            ["alembic", "downgrade", BEFORE_SCAN_ROUTE],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: a9d3f7c2e514 could not be taken down over a shipped stage.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            check(
+                "забуто етапів відвантаження 1" in result.stdout,
+                "down: the one kept shipped stage is counted",
+            )
+            check(
+                one_of(
+                    conn,
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE (table_name = 'production_settings' AND column_name LIKE 'scan_%') "
+                    "OR (table_name = 'production_orders' AND column_name = 'shipped_stage')",
+                )
+                == 0,
+                "down: the five columns are gone",
+            )
+            conn.execute(SCAN_ROUTE_NULL_TICK)
+        result = subprocess.run(
+            ["alembic", "upgrade", "head"],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        print(result.stdout.rstrip())
+        if result.returncode != 0:
+            print(result.stderr.rstrip())
+            print("\nFAIL: the scan route could not be added a second time.")
+            return 1
+        with psycopg.connect(scratch_url, autocommit=True) as conn:
+            check(
+                "порожніх позначок заповнено 1, порожніх наборів етапів відновлено 0, "
+                "невідомих етапів відвантаження очищено 0" in result.stdout,
+                "up over a NULL tick: only the NULL is counted",
+            )
+            check(
+                one_of(
+                    conn,
+                    "SELECT scan_assembly::text || scan_welding || scan_soldering || scan_testing "
+                    "FROM production_settings WHERE id = 1",
+                )
+                == "truefalsefalsefalse",
+                "the NULL becomes a tick and the three unticked are kept: assembly only",
+            )
+            conn.execute(FORGET_SCAN_ROUTE_PLANT)
 
         print(
             f"[69/69] alembic downgrade {BEFORE_PRODUCTION_FLOOR}, then "
@@ -16763,6 +16901,64 @@ def verify_names_as_data(conn, log: str) -> None:
             conn, view.format(stage="'welding'", layers="'{\"cells\": \"shown\"}'")
         ),
         "a stage view of the nine layers and three states is accepted",
+    )
+
+
+def verify_scan_route(conn, log: str) -> None:
+    """[68b/69]: a9d3f7c2e514 at head, over scan columns somebody made by hand."""
+    check(
+        "порожніх позначок заповнено 0, порожніх наборів етапів відновлено 1, "
+        "невідомих етапів відвантаження очищено 1" in log,
+        "the empty set and the unknown stage are each counted",
+    )
+    check(
+        one_of(
+            conn,
+            "SELECT scan_assembly AND scan_welding AND scan_soldering AND scan_testing "
+            "FROM production_settings WHERE id = 1",
+        )
+        is True,
+        "the empty set gets all four back",
+    )
+    check(
+        one_of(
+            conn,
+            "SELECT string_agg(id || '=' || coalesce(shipped_stage, '-'), ',' ORDER BY id) "
+            "FROM production_orders WHERE id IN (9945, 9946)",
+        )
+        == "9945=assembled,9946=-",
+        "the unknown shipped stage is cleared and the real one kept",
+    )
+    for sql, what in (
+        (
+            "UPDATE production_settings SET scan_assembly = false, scan_welding = false, "
+            "scan_soldering = false, scan_testing = false WHERE id = 1",
+            "a settings row with nothing ticked",
+        ),
+        (
+            "UPDATE production_settings SET scan_testing = NULL WHERE id = 1",
+            "a NULL tick",
+        ),
+        (
+            "UPDATE production_orders SET shipped_stage = 'packed' WHERE id = 9945",
+            "a shipped stage outside the four",
+        ),
+    ):
+        check(refused(conn, sql), f"the schema refuses {what}")
+    check(
+        not refused(conn, "UPDATE production_orders SET shipped_stage = 'ready' WHERE id = 9946"),
+        "a shipped stage of the four is accepted",
+    )
+    conn.execute("UPDATE production_orders SET shipped_stage = NULL WHERE id = 9946")
+    check(
+        one_of(
+            conn,
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'production_settings' AND column_name LIKE 'scan_%' "
+            "AND is_nullable = 'NO' AND column_default = 'true'",
+        )
+        == 4,
+        "the four hand-made columns are NOT NULL with the default true",
     )
 
 
