@@ -146,13 +146,16 @@ def external_refusal(actor: Worker, *codes: str | None) -> str | None:
 # (`role_service.update_role`) -- and it is **outside the rank ladder for these
 # posts, up to the holder's own rank**: the rank-4 group leader gives the
 # rank-4 «Бухгалтер» and «HR-Менеджер», which the strictly-below rule would
-# refuse him, and opens the card of a person who wears one of them so that the
+# refuse him, and changes the post of a person who wears one of them -- the
+# post and nothing else on that card (`may_change_office_post`) -- so that the
 # one who gave the post can take it back. Never above his own rank: a director
 # who raises «HR-менеджер» to rank 6 from «Права посади» has not thereby handed
 # every group leader rank 6. Everything else about the target is as before --
-# the ladder on a person who wears no office post, the programmer's and the
-# partner's refusals, stealth, and M2-19-1: an equal grant lands only on
-# somebody who can already sign in as themselves (`role_grant_refusal`).
+# the ladder on every other act on that card (`can_manage` does not know the
+# key), the programmer's and the partner's refusals, stealth, and M2-19-1: an
+# equal grant lands only on somebody who can already sign in as themselves
+# (`role_grant_refusal`), so at registration the key lifts nothing at the
+# registrar's own rank (`admin_posts.assert_registrable_bundle`).
 #
 # Which bundles are «office» is read from the post dictionary cache
 # (`core.spec_registry`), the same snapshot `foreman_service.reach_of` reads:
@@ -213,11 +216,40 @@ def office_reach(actor: Worker, code: str | None) -> bool:
     )
 
 
+def may_change_office_post(actor: Worker, target: Worker) -> bool:
+    """«БХ-1»: the one act the office key opens on a card the ladder keeps shut.
+
+    The target wears an office post's bundle within the key's reach
+    (`office_reach`), so the holder may change that post -- back to a floor
+    post, or to another office post -- and nothing else: not the password, the
+    archive, the rights, the devices or any other field. The caller asks it
+    only for a request that changes the post alone; the new bundle still goes
+    through `role_grant_refusal`.
+    """
+    return office_reach(actor, target.system_role)
+
+
+def assert_may_change_post(actor: Worker, target: Worker, *, post_only: bool) -> None:
+    """`assert_can_manage`, widened only for a post-alone change of a person
+    wearing an office post within the actor's key (`may_change_office_post`).
+    Every other refusal reads exactly as `assert_can_manage` words it."""
+    if post_only and not can_manage(actor, target) and may_change_office_post(actor, target):
+        return
+    assert_can_manage(actor, target)
+
+
+# M2-19-1's first sentence, also the answer to registering somebody straight
+# onto an office post at the registrar's own rank.
+SIGN_IN_FIRST_REFUSAL = (
+    "Спершу людина має увійти й придумати собі пароль — лише тоді їй можна дати цю роль"
+)
+
+
 def sign_in_refusal(target: Worker) -> str | None:
     """M2-19-1: why a grant that does not go strictly downward may not land on
     this person -- they cannot yet sign in as themselves -- or None."""
     if not (target.password_hash or target.pin_code):
-        return "Спершу людина має увійти й придумати собі пароль — лише тоді їй можна дати цю роль"
+        return SIGN_IN_FIRST_REFUSAL
     if not target.tg_chat_id:
         return "Спершу людина має прив'язати Telegram — лише тоді їй можна дати цю роль"
     return None
@@ -324,10 +356,7 @@ def can_manage(actor: Worker, target: Worker) -> bool:
         # «Х-3»: peers at the top correct each other, except that nobody but
         # a programmer edits a programmer.
         return wears_programmer(actor) or not wears_programmer(target)
-    # «БХ-1»: whoever holds the office key opens the card of a person wearing
-    # an office post at or below his own rank -- the group leader who gave the
-    # «Бухгалтер» can take it back.
-    return office_reach(actor, target.system_role)
+    return False
 
 
 def assert_can_manage(actor: Worker, target: Worker) -> None:

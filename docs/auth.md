@@ -1967,12 +1967,27 @@ three keys.
 
 **The ladder, lifted for three posts and no further.** `office_reach(actor,
 code)` is true for an office bundle when the actor holds the key and the
-bundle's rank is not above his own. So the rank-4 group leader registers a
-«Бухгалтер» (rank 4, which the strictly-below rule alone refuses) and opens her
-card afterwards, but never gives «Директор», and nobody reaches above himself
-through this key. A grant at the giver's own rank still asks the M2-19-1
-sign-in (`sign_in_refusal`): the target needs a password and a Telegram chat
-first. `assign_office_posts` is not in `SENSITIVE_RIGHTS`, because it never
+bundle's rank is not above his own. So the rank-4 group leader gives a person
+who can already sign in the post «Бухгалтер» (rank 4, which the strictly-below
+rule alone refuses) and takes it back, but never gives «Директор», and nobody
+reaches above himself through this key. A grant at the giver's own rank asks
+the M2-19-1 sign-in (`sign_in_refusal`): the target needs a password and a
+Telegram chat first. Hence registration lifts nothing at the registrar's own
+rank: a person being registered cannot sign in yet, so an equal-rank office
+post there is refused with «Спершу людина має увійти й придумати собі пароль —
+лише тоді їй можна дати цю роль» — register onto a floor post, then give the
+post on the card after the first sign-in. Strictly below, the key registers as
+the ladder always did.
+
+**The card stays the ladder's** (correction of 13.11.2026). `can_manage` does
+not know the key: the password reset, the archive, rights, devices, the badge,
+the photo and every other field of a rank-4 accountant's card stay shut to a
+rank-4 group leader. The one act the key opens there is
+`may_change_office_post` — `update_worker_profile` with the post alone
+(`specialization`, `keep_overrides`) on a person wearing an office post within
+the key's reach, passed down to `apply_post_rights` as `office_post_only`. A
+request that mixes the post with any other field gets today's
+`assert_can_manage` refusal. `assign_office_posts` is not in `SENSITIVE_RIGHTS`, because it never
 grants above its holder and `POWER_RANK` already watches every rank-4 account.
 
 **What the browser is told.** `GET /admin/specializations` ships per post

@@ -35,6 +35,7 @@ from services import worker_journal
 from services.admin_authority import (
     OFFICE_POST_REFUSAL,
     assert_can_manage,
+    assert_may_change_post,
     has_supervisor_authority,
     holds_office_key,
     is_office_post,
@@ -521,9 +522,8 @@ async def update_worker_profile(
     if not worker:
         raise HTTPException(status_code=404, detail="Співробітника не знайдено")
 
-    # «БХ-1»: `can_manage` and the office door below read the post dictionary.
+    # «БХ-1»: the office doors below read the post dictionary.
     await ensure_specs_fresh(db)
-    assert_can_manage(current_user, worker)
 
     # «БХ-1» (13.11.2026): the posts of «Інше» are the office key's, onto a
     # person and off them -- the HR manager's REGISTER_WORKERS opens every
@@ -535,6 +535,18 @@ async def update_worker_profile(
         is_office_post(data.specialization) or is_office_post(worker.specialization)
     )
     holds_key = holds_office_key(current_user)
+    # The key opens a card the ladder keeps shut for one act only: the post of
+    # a person wearing an office post within its reach, changed alone. An
+    # untyped stub (two suites pass their own) carries no field set and is
+    # never «the post alone».
+    sent_fields = getattr(data, "model_fields_set", None)
+    office_post_only = (
+        office_move
+        and bool(data.specialization)
+        and sent_fields is not None
+        and not set(sent_fields) - TRADE_DOOR_FIELDS
+    )
+    assert_may_change_post(current_user, worker, post_only=office_post_only)
     if office_move and not holds_key:
         raise ForbiddenError(OFFICE_POST_REFUSAL)
 
@@ -682,6 +694,7 @@ async def update_worker_profile(
             # (tests/test_archived_access.py, tests/test_worker_archive.py).
             # Absent is the wipe, the same answer every older client gives.
             keep_overrides=bool(getattr(data, "keep_overrides", False)),
+            office_post_only=office_post_only,
         )
         changes.append(f"посаду з '{old_spec or 'Без посади'}' на '{new_spec or 'Без посади'}'")
         # «Ч-1»: the switch follows the NEW post's default, as the rights just

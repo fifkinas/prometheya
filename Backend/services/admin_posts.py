@@ -39,7 +39,12 @@ from database.models import (
     Worker,
 )
 from services import pay_rates
-from services.admin_authority import external_refusal, office_reach, office_refusal
+from services.admin_authority import (
+    SIGN_IN_FIRST_REFUSAL,
+    external_refusal,
+    office_reach,
+    office_refusal,
+)
 from services.foreman_service import print_reach_of, reaches
 from services.notification_prefs import filter_chats
 from services.post_roles import post_trade, post_trades
@@ -120,12 +125,17 @@ def assert_registrable_bundle(actor: Worker, code: str, *, has_contact: bool) ->
     if refusal:
         raise ForbiddenError(refusal)
     # «БХ-1»: an office post's bundle asks the office key -- the HR manager
-    # registers everybody else -- and the key lifts the ladder up to the
-    # holder's own rank (`admin_authority.office_reach`).
+    # registers everybody else. The key lifts nothing at the registrar's own
+    # rank here: a person being registered cannot sign in yet, and M2-19-1
+    # lets an equal grant land only on somebody who can. So an equal-rank
+    # office post is two steps -- register onto a floor post, then the post on
+    # the card once the person has signed in -- and the refusal says the first.
     refusal = office_refusal(actor, code)
     if refusal:
         raise ForbiddenError(refusal)
-    if role.rank >= role_rank(actor.system_role) and not office_reach(actor, code):
+    if role.rank >= role_rank(actor.system_role):
+        if office_reach(actor, code):
+            raise ForbiddenError(SIGN_IN_FIRST_REFUSAL)
         raise ForbiddenError("Не можна зареєструвати людину з правами, рівними вашим або вищими")
     if role.long_session and not has_contact:
         raise ValidationError(

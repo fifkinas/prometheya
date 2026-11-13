@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from sqlalchemy import select, text
 
 from core.errors import ForbiddenError
@@ -40,6 +41,8 @@ from services import premium
 from services.admin_authority import (
     EXTERNAL_POST_REFUSAL,
     OFFICE_POST_REFUSAL,
+    SIGN_IN_FIRST_REFUSAL,
+    assert_can_manage,
     can_manage,
     office_role_codes,
     role_grant_refusal,
@@ -60,6 +63,7 @@ PREMIUM = "/api/v1/director/premiums/worker/{id}"
 PREMIUM_VOID = "/api/v1/director/premiums/payout/{id}/void"
 
 LADDER_REFUSAL = "Не можна призначити роль, рівну вашій або вищу"
+CARD_LADDER_REFUSAL = "Недостатньо прав: не можна редагувати профіль рівного або вищого за посадою"
 
 VERSIONS = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
@@ -369,7 +373,12 @@ async def test_hr_is_refused_the_office_posts_at_registration_with_the_sentence(
         assert res.json()["detail"] == OFFICE_POST_REFUSAL
 
 
-async def test_the_group_leader_registers_an_accountant(client, db, auth_cookie, office, people):
+async def test_registration_onto_an_equal_rank_office_post_waits_for_the_sign_in(
+    client, db, auth_cookie, office, people
+):
+    """M2-19-1 at registration: a person being registered cannot sign in yet,
+    so the rank-4 group leader's key does not mint a rank-4 «Бухгалтер» --
+    register onto a floor post, then the post on the card after sign-in."""
     res = await client.post(
         REGISTER,
         json={
@@ -379,11 +388,74 @@ async def test_the_group_leader_registers_an_accountant(client, db, auth_cookie,
         },
         headers=auth_cookie(people["group_leader"]),
     )
-    assert res.status_code == 201, res.text
+    assert res.status_code == 403, res.text
+    assert res.json()["detail"] == SIGN_IN_FIRST_REFUSAL
     made = (
         await db.execute(select(Worker).where(Worker.full_name == "Нова Бухгалтерка"))
+    ).scalar_one_or_none()
+    assert made is None
+
+
+async def test_strictly_below_the_key_registers_an_accountant(
+    client, db, auth_cookie, office, people
+):
+    res = await client.post(
+        REGISTER,
+        json={
+            "full_name": "Ще Одна Бухгалтерка",
+            "specialization": "accountant",
+            "phone": "+380671234569",
+        },
+        headers=auth_cookie(people["shift_lead"]),
+    )
+    assert res.status_code == 201, res.text
+    made = (
+        await db.execute(select(Worker).where(Worker.full_name == "Ще Одна Бухгалтерка"))
     ).scalar_one()
     assert made.system_role == "accountant"
+
+
+async def test_the_key_opens_the_post_of_an_equal_and_nothing_else_on_her_card(
+    client, db, make_worker, auth_cookie, office, people
+):
+    """The rank-4 group leader on a rank-4 accountant's card: the post, alone,
+    back to a floor post -- and every other act stays the ladder's."""
+    leader = people["group_leader"]
+    clerk = await make_worker(
+        "accountant",
+        specialization="accountant",
+        password_hash="fixture-not-a-real-hash",
+        tg_chat_id="2000001",
+    )
+    cid, name = clerk.id, clerk.full_name
+
+    assert not can_manage(leader, clerk)
+    with pytest.raises(HTTPException) as refused:
+        assert_can_manage(leader, clerk)
+    assert refused.value.status_code == 403
+    assert refused.value.detail == CARD_LADDER_REFUSAL
+    for method, url in (
+        ("POST", f"/api/v1/admin/worker/{cid}/reset-password"),
+        ("DELETE", f"/api/v1/admin/worker/{cid}"),
+        ("PUT", f"/api/v1/admin/worker/{cid}/permissions"),
+        ("POST", f"/api/v1/admin/worker/{cid}/rights/apply-post-base"),
+        ("DELETE", f"/api/v1/admin/workers/{cid}/photo"),
+    ):
+        res = await client.request(method, url, json={}, headers=auth_cookie(leader))
+        assert res.status_code == 403, (method, url, res.text)
+
+    mixed = await save_post(
+        client, auth_cookie, leader, cid, specialization="solderer", full_name="Інше Ім'я"
+    )
+    assert mixed.status_code == 403, mixed.text
+    assert mixed.json()["detail"] == CARD_LADDER_REFUSAL
+    row = await fresh(db, cid)
+    assert (row.specialization, row.full_name) == ("accountant", name)
+
+    back = await save_post(client, auth_cookie, leader, cid, specialization="solderer")
+    assert back.status_code == 200, back.text
+    row = await fresh(db, cid)
+    assert (row.specialization, row.system_role) == ("solderer", office["solderer"])
 
 
 async def test_the_key_alone_assigns_only_the_office_posts(
