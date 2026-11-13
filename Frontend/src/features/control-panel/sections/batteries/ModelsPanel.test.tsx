@@ -38,8 +38,6 @@ function battery(id: number, name: string, over: Partial<BatteryConfig> = {}): B
         name,
         norm: 1,
         norm_weld: null,
-        norm_assemble: null,
-        norm_test: null,
         weight: null,
         weight_gross: null,
         weight_box: null,
