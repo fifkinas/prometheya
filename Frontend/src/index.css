@@ -136,10 +136,17 @@
   /* A whole-screen sentence: the lock, the PC that knows no table. */
   --text-st-title: clamp(22px, 4vmin, 48px);
   --text-st-title--line-height: 1.2;
-  /* «Р-27»: the seated person's percent of the norm for the day — the figure
-     the owner said the eye must land on first (07.11.2026). */
-  --text-st-display: clamp(44px, 10vmin, 120px);
-  --text-st-display--line-height: 0.95;
+  /* «Р-27g»: the seated person's percent of the norm for the day — the figure
+     the owner said the eye must land on first (07.11.2026; `text-st-display`,
+     a plain vmin step, until 13.11) — drawn beside the «Заряд» gauge, the
+     largest figure that fits. Two bounds: the width of «112 %» in the gauge's text
+     column (a size container, so `cqi` is that column; three tabular digits and
+     the half-size sign measure 2.46 em in Inter ExtraBold, so 40cqi leaves
+     ≈ 1.5 % spare — any three digits, the digits being tabular), and the 27vmin block
+     less the caption, the two gaps and the tallest pair of lines under it.
+     Line height 0.75: the digits stand 0.74 em tall, so the ink fills the box. */
+  --text-st-charge: min(40cqi, calc((25.7vmin - 2.7 * var(--text-st-body) - 1.2 * var(--text-st-title)) / 0.75));
+  --text-st-charge--line-height: 0.75;
   /* The batch tiles' numbers and the runs' article, a step under the body. */
   --text-st-small: clamp(12px, 1.7vmin, 19px);
   --text-st-small--line-height: 1.25;
