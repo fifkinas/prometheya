@@ -308,6 +308,16 @@ function Runs({ day, fitKey }: { day: StationDay; fitKey: string }) {
  * Initials only, never the photograph: the photo route answers a signed-in
  * worker, and a station holds nothing but the kiosk cookie. Nothing about
  * money is drawn: this is a shared screen.
+ *
+ * The card keeps at least 12 px clear of the «Інструкції» edge tab. The work
+ * area's 44 px gutter is narrower than the tab: the tab sets its word in two
+ * vertical lines, 2 × 1.35 × `--text-st-body` + 17 px of padding and border
+ * (64.7 px at 1280×800, 62.2 at 1024×768). The card's right edge already sits
+ * 44 px + the page's 2vmin in, so its right margin is the rest: tab + 12.5 −
+ * 44 − 2vmin. To win the width back it reaches 1vmin into the 2vmin gap on its
+ * left, which keeps «Норму виконано» on one line at 1024×768 (251 px wide).
+ * The work column keeps its width. Landscape only: in portrait the card is the
+ * bottom row, below the tab's middle of the glass.
  */
 export default function StationPerson({ view }: { view: StationView }) {
     const bound = view.binding;
@@ -318,7 +328,7 @@ export default function StationPerson({ view }: { view: StationView }) {
         <section
             aria-label="Людина за столом"
             data-testid="station-person"
-            className="@container flex h-full min-h-0 min-w-0 flex-col gap-[1.6vmin] overflow-hidden rounded-lg border border-line bg-surface px-[2vmin] py-[1.8vmin]"
+            className="@container flex h-full min-h-0 min-w-0 flex-col gap-[1.6vmin] overflow-hidden rounded-lg border border-line bg-surface px-[2vmin] py-[1.8vmin] landscape:-ml-[1vmin] landscape:mr-[calc(2.7*var(--text-st-body)_-_14.5px_-_2vmin)]"
         >
             <div className="flex min-w-0 shrink-0 items-center gap-[1.6vmin]">
                 <Avatar name={bound.full_name} size="lg" />
