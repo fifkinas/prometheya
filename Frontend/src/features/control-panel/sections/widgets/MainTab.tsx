@@ -99,7 +99,12 @@ interface MainTabProps {
     onView?: ((view: OverviewView) => void) | undefined;
 }
 
-export type OverviewView = 'today' | 'hall' | 'export' | 'output' | 'specs' | 'print';
+/**
+ * `roster` is the panel's alone («Люди › Явка», «Р-27d»): the counters and
+ * «Персонал та явка». Without a `view` (the strip of its own) they stay
+ * under «Вивантаження й табель», the one tab whose label still names them.
+ */
+export type OverviewView = 'today' | 'hall' | 'export' | 'roster' | 'output' | 'specs' | 'print';
 
 /**
  * The questions «Огляд» answers, one tab each.
@@ -195,17 +200,21 @@ export default function MainTab({
     const { show_employment_tint: showTint } = useUiSettings();
     const rosterRef = useRef<HTMLDivElement>(null);
 
+    // Where the counters and the roster are drawn: «Люди › Явка» in the panel
+    // («Р-27d»), «Вивантаження й табель» on the strip of its own.
+    const rosterView: OverviewView = view === undefined ? 'export' : 'roster';
+
     const focusRoster = useCallback(
         (filter: RosterStatusFilter) => {
-            // The counters and the roster share «Вивантаження й табель» since
-            // «Р-27» pass 3b, but a jump can arrive with another section open —
-            // scrolling to a card that is not rendered lands nowhere at all.
-            setSection('export');
+            // The counters and the roster share one view, but a jump can
+            // arrive with another section open — scrolling to a card that is
+            // not rendered lands nowhere at all.
+            setSection(rosterView);
             setStatusFilter(filter);
             // Never animated: no smooth scrolling anywhere (owner, 30.10.2026).
             rosterRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
         },
-        [setSection],
+        [setSection, rosterView],
     );
 
     // No client-side stealth filter here anymore: the backend excludes both
@@ -219,6 +228,30 @@ export default function MainTab({
     // push them below the fold, and neither screen reads a chosen day.
     const fitsWindow = section === 'today' || section === 'hall';
     const rank = rankOf(viewerRank, viewerRole);
+
+    // The counters drive the roster's filter, so the two travel together.
+    const roster = (
+        <div className="flex flex-col gap-8">
+            <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
+
+            {/* scroll-mt: the app's header is sticky, so a bare
+                scrollIntoView parks the card's title underneath it. */}
+            <div ref={rosterRef} className="scroll-mt-[80px]">
+                <RosterPanel
+                    workers={workers}
+                    liveAttendance={liveAttendance}
+                    onSelectWorker={selectWorker}
+                    attDate={attDate}
+                    statusFilter={statusFilter}
+                    setStatusFilter={setStatusFilter}
+                    viewerCode={viewerCode}
+                    showDrafts={showDrafts}
+                    setShowDrafts={setShowDrafts}
+                    showTint={showTint}
+                />
+            </div>
+        </div>
+    );
 
     return (
         <div
@@ -260,7 +293,8 @@ export default function MainTab({
                     viewerCode={viewerCode}
                     canViewProduction={canViewProduction}
                     rank={rank}
-                    onOpenTimesheet={() => setSection('export')}
+                    // «Табель» of «Люди сьогодні» leads to the roster, wherever it is drawn.
+                    onOpenTimesheet={() => setSection(rosterView)}
                     onOpenHall={() => setSection('hall')}
                     onOpenChanges={goToChanges}
                     onOpenOrders={goToOrders}
@@ -315,7 +349,8 @@ export default function MainTab({
                 («Зведення та вивантаження»), and under its header
                 «Закриття дня» with «Фінальне зведення». Each act is the one
                 it was on «Вивантаження й табель». The counters and the roster
-                follow until «Люди › Явка» takes them (3d-1). manage_system is
+                left for «Люди › Явка» (the `roster` view below, 13.11.2026);
+                the strip of its own still draws them here. manage_system is
                 the same permission that gates the final merge on the backend. */}
             <TabPanel id="export" active={section} nested={view !== undefined}>
                 <div className="flex flex-col gap-8">
@@ -327,26 +362,17 @@ export default function MainTab({
 
                     <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
 
-                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
-
-                    {/* scroll-mt: the app's header is sticky, so a bare
-                        scrollIntoView parks the card's title underneath it. */}
-                    <div ref={rosterRef} className="scroll-mt-[80px]">
-                        <RosterPanel
-                            workers={workers}
-                            liveAttendance={liveAttendance}
-                            onSelectWorker={selectWorker}
-                            attDate={attDate}
-                            statusFilter={statusFilter}
-                            setStatusFilter={setStatusFilter}
-                            viewerCode={viewerCode}
-                            showDrafts={showDrafts}
-                            setShowDrafts={setShowDrafts}
-                            showTint={showTint}
-                        />
-                    </div>
+                    {rosterView === 'export' && roster}
                 </div>
             </TabPanel>
+
+            {/* «Панель › Люди › Явка» (P-105b, row «Люди»): the day's roster
+                beside the HR calendar and the door, under the same date card. */}
+            {rosterView === 'roster' && (
+                <TabPanel id="roster" active={section} nested>
+                    {roster}
+                </TabPanel>
+            )}
 
             {canManagePosts && (
                 <TabPanel id="specs" active={section} nested={view !== undefined}>

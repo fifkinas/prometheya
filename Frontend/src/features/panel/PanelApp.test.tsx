@@ -467,6 +467,45 @@ describe('The panel’s «День»', () => {
         expect(window.location.pathname).toBe('/panel/shift/day');
         expect(itemTabs()).toEqual(['Люди і години', 'Виробіток', 'Брак', 'День']);
         expect(screen.getByText('main-view:export')).toBeInTheDocument();
+        // The counters and the roster left «День» for «Люди › Явка».
+        expect(screen.queryByText('main-view:roster')).not.toBeInTheDocument();
+    });
+});
+
+/** «Люди › Явка» (P-105b, row «Люди», 13.11.2026): the day's roster, then the calendar and the door. */
+describe('The panel’s «Явка»', () => {
+    it('draws the day’s roster first for a director, then the HR calendar', () => {
+        withSession(['access_control_panel', 'view_all_logs', 'submit_reports', 'manage_system'], {
+            rank: 6,
+        });
+        renderAt('/panel/people/attendance');
+
+        expect(window.location.pathname).toBe('/panel/people/attendance');
+        const roster = screen.getByText('main-view:roster');
+        const calendar = screen.getByText('hr-body:hr-calendar');
+        expect(
+            roster.compareDocumentPosition(calendar) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+    });
+
+    it('draws HR her «Явка» as before, without the roster', () => {
+        withSession([
+            'view_own_logs',
+            'view_all_logs',
+            'override_attendance',
+            'download_excel',
+            'export_salary',
+            'register_workers',
+            'archive_workers',
+            'manage_posts',
+            'assign_roles',
+            'lead_everyone',
+        ]);
+        renderAt('/panel/people/attendance');
+
+        expect(window.location.pathname).toBe('/panel/people/attendance');
+        expect(screen.getByText('hr-body:hr-calendar')).toBeInTheDocument();
+        expect(screen.queryByText(/main-view:/)).not.toBeInTheDocument();
     });
 });
 
@@ -530,7 +569,8 @@ describe('The panel narrowed to a list of sections', () => {
         withSession(LEADER, { sections: ['main', 'printers', 'audit'] });
         renderAt('/panel');
 
-        expect(sidebar()).toEqual(['Огляд', 'Зміна', 'Виробництво', 'Система', 'Безпека']);
+        // «Люди» by its «Явка» alone: the day's roster opens by `main` (13.11.2026).
+        expect(sidebar()).toEqual(['Огляд', 'Зміна', 'Люди', 'Виробництво', 'Система', 'Безпека']);
         expect(itemTabs()).toEqual(['Сьогодні', 'Зал']);
     });
 

@@ -253,7 +253,8 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
             // «День» (3d-2): «Статуси бригадирів», «Зведення та вивантаження»,
             // «Закриття дня» and «Фінальне зведення» — the shift's life, draft →
             // closed → exported, for whoever closes the day: the rule of
-            // «Огляд › Вивантаження й табель» they came from.
+            // «Огляд › Вивантаження й табель» they came from. The counters and
+            // the roster are «Люди › Явка»'s (`people.roster`).
             { key: 'day', label: 'День', icon: CalendarCheck, parts: one('main', 'shift.day') },
         ],
     },
@@ -303,6 +304,11 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
                 label: 'Явка',
                 icon: CalendarCheck,
                 parts: [
+                    // P-105b, row «Люди» (13.11.2026): «Персонал та явка» and its
+                    // counters, out of «Зміна › День». The same source «День»
+                    // opens by — whoever saw the roster there sees it here; HR
+                    // and the group leader, who never open `main`, do not.
+                    { id: 'roster', source: 'main', screens: ['people.roster'] },
                     { id: 'calendar', source: 'staff', screens: ['people.calendar'] },
                     { id: 'door', source: 'door', screens: ['people.door'] },
                 ],

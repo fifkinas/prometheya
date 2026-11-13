@@ -219,6 +219,8 @@ describe('openSections', () => {
             'overview/today',
             'overview/hall',
             'shift/day',
+            // The day's roster opens «Явка» by `main`, the list leaves «Люди» shut otherwise.
+            'people/attendance',
             'production/charts',
             'system/printers',
         ]);
@@ -278,7 +280,14 @@ describe('sectionsFor', () => {
     it('names the overlap of the rights and the bundle’s list, never more', () => {
         expect(
             sectionsFor(['view_all_logs', 'manage_printers'], ['main', 'printers', 'audit']),
-        ).toEqual(['Огляд', 'Зміна › День', 'Виробництво › Графіки', 'Система › Принтери']);
+        ).toEqual([
+            'Огляд',
+            'Зміна › День',
+            // The day's roster, by `main` since 13.11.2026.
+            'Люди › Явка',
+            'Виробництво › Графіки',
+            'Система › Принтери',
+        ]);
     });
 
     it('never names what was never behind the door: the shift and the HR page', () => {
@@ -297,10 +306,18 @@ describe('sectionsFor', () => {
         expect(sectionsFor(rights, null, 6)).toContain('Система › Нововведення');
     });
 
+    // «Явка» itself opens behind the door by the day's roster (`main`) since
+    // 13.11.2026, so the door's own part is what this rule is read from.
     it('needs rank 5 and view_all_logs, both, for «Прохідна» in «Явка» («ХК-6»)', () => {
-        expect(sectionsFor(['view_all_logs'], null, 4)).not.toContain('Люди › Явка');
+        const attendance = (permissions: string[], rank: number) =>
+            openSections({ permissions: ['access_control_panel', ...permissions], rank })
+                .find((s) => s.path === 'people')
+                ?.tabs.find((t) => t.key === 'attendance')?.open ?? [];
+        expect(attendance(['view_all_logs'], 4)).not.toContain('door');
+        expect(attendance([], 6)).not.toContain('door');
+        expect(attendance(['view_all_logs'], 5)).toContain('door');
+        expect(sectionsFor(['view_all_logs'], null, 4)).toContain('Люди › Явка');
         expect(sectionsFor([], null, 6)).not.toContain('Люди › Явка');
-        expect(sectionsFor(['view_all_logs'], null, 5)).toContain('Люди › Явка');
     });
 });
 
