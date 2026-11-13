@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import ForemanDashboard from '@/TabletApp/components/ForemanDashboard';
 import ForemanLogin from '@/TabletApp/components/ForemanLogin';
 import { foremanApi } from '@/api/foreman.api';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
@@ -11,6 +10,7 @@ import { authKeys, foremanKeys } from '@/api/queryKeys';
 
 export default function ForemanDashboardDirect() {
     const navigate = useNavigate();
+    const { search } = useLocation();
     const toast = useToast();
     const confirm = useConfirm();
     const queryClient = useQueryClient();
@@ -130,22 +130,9 @@ export default function ForemanDashboardDirect() {
         return <FullScreenLoader label="Перевіряємо доступ" />;
     }
 
-    return (
-        <ForemanDashboard
-            foremanCode={data.worker_id}
-            permissions={data.permissions ?? []}
-            // Absent on an older bundle answering a newer server, and the
-            // other way round; «nobody» is the honest reading of silence.
-            printFor={data.print_for ?? 'nobody'}
-            selfName={data.full_name ?? ''}
-            selfPrintRole={data.print_role ?? null}
-            // Same reading of silence: an older server that does not say
-            // whom the trial question is for puts it to nobody here.
-            askedAboutTrials={data.asked_about_trials ?? false}
-            // Back, not out: this is management visiting the foreman panel,
-            // and their own session has to survive the trip.
-            onLogout={() => navigate(-1)}
-            logoutLabel="Назад до панелі керування"
-        />
-    );
+    // «Р-27d» 3d-3: the foreman's book lives in «Панель › Зміна» now. The
+    // address stays the management sign-in (D-2); a session that is in goes on
+    // to the book's new place, the query along (`?person=`, `?tab=`). Row
+    // «Р-27c» retires the address.
+    return <Navigate to={`/panel/shift/hours${search}`} replace />;
 }

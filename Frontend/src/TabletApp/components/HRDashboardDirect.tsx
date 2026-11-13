@@ -41,7 +41,8 @@ import { useSpecLabels } from '@/features/staff/useSpecLabels';
  * `staff` and `payments`, and two tabs with one id are one tab to a screen
  * reader.
  */
-type HrTab = 'hr-calendar' | 'hr-staff' | 'hr-todo' | 'hr-posts' | 'hr-payments';
+export type HrTab =
+    'hr-calendar' | 'hr-staff' | 'hr-trainees' | 'hr-todo' | 'hr-posts' | 'hr-payments';
 
 interface HRDashboardBodyProps {
     /** The viewer's payroll number, from the session. */
@@ -56,6 +57,11 @@ interface HRDashboardBodyProps {
      * item of «Люди» beside this one: the same table twice is one too many.
      */
     withPayments?: boolean;
+    /**
+     * «Р-27d» 3d-3: the inner sections this mount draws — each is a tab of
+     * «Люди» now («Список», «Явка», «Стажування»). One section draws no strip.
+     */
+    only?: readonly HrTab[] | undefined;
 }
 
 export default function HRDashboardBody({
@@ -65,6 +71,7 @@ export default function HRDashboardBody({
     permissions,
     mayEndTrial,
     withPayments = true,
+    only,
 }: HRDashboardBodyProps) {
     const [stored, setActive] = useState<HrTab>('hr-calendar');
 
@@ -157,11 +164,16 @@ export default function HRDashboardBody({
     // Both worklists in the section, so the badge counts both: a tab saying «3»
     // that opens on four things to do is a tab nobody trusts twice.
     const todoCount = (incomplete.data?.length ?? 0) + (finishedTrainees.data?.length ?? 0);
-    const tabs: { id: HrTab; label: string; badge?: number }[] = [
+    const allTabs: { id: HrTab; label: string; badge?: number }[] = [
         // «Р-27», pass 3: inside «Люди › Штат» the inner tabs need words of
         // their own — no Latin «HR», and not the item's own name again.
         { id: 'hr-calendar', label: 'Календар' },
         { id: 'hr-staff', label: 'Список' },
+        // «Р-27d» 3d-3: the trial questions and the running stages, out of
+        // «Список», behind the right their routes ask for.
+        ...(permissions.includes('register_workers')
+            ? [{ id: 'hr-trainees' as const, label: 'Стажування' }]
+            : []),
         // «До заповнення» — HR's worklist, and the reason the count is on the
         // label: it is the one section you visit BECAUSE it has something in it.
         { id: 'hr-todo', label: 'До заповнення', ...(todoCount ? { badge: todoCount } : {}) },
@@ -172,18 +184,24 @@ export default function HRDashboardBody({
             ? [{ id: 'hr-payments' as const, label: 'Оплати' }]
             : []),
     ];
-    // A remembered tab the rights no longer open falls back to the calendar.
-    const active: HrTab = tabs.some((tab) => tab.id === stored) ? stored : 'hr-calendar';
+    const tabs = only ? allTabs.filter((tab) => only.includes(tab.id)) : allTabs;
+    // A remembered tab the rights no longer open falls back to the first.
+    const active: HrTab = tabs.some((tab) => tab.id === stored)
+        ? stored
+        : (tabs[0]?.id ?? 'hr-calendar');
+    const nested = tabs.length <= 1;
 
     return (
         <div className="flex min-w-0 flex-col gap-5">
-            <Tabs
-                tabs={tabs}
-                active={active}
-                onChange={(id) => setActive(id as HrTab)}
-                label="Розділи кадрів"
-                scrollHint
-            />
+            {!nested && (
+                <Tabs
+                    tabs={tabs}
+                    active={active}
+                    onChange={(id) => setActive(id as HrTab)}
+                    label="Розділи кадрів"
+                    scrollHint
+                />
+            )}
 
             {isError && (
                 <div className="text-danger mb-5 flex items-center justify-center gap-2 font-semibold">
@@ -195,7 +213,7 @@ export default function HRDashboardBody({
             {/* No «Показати чернетки» here: this screen is a fixed HR view with
                 no controls of its own, so it reads submitted statements only —
                 the same thing the backend returns by default. */}
-            <TabPanel id="hr-calendar" active={active}>
+            <TabPanel id="hr-calendar" active={active} nested={nested}>
                 {dashboardData && (
                     <HRTab
                         data={dashboardData}
@@ -210,23 +228,8 @@ export default function HRDashboardBody({
                 )}
             </TabPanel>
 
-            <TabPanel id="hr-staff" active={active}>
+            <TabPanel id="hr-staff" active={active} nested={nested}>
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
-                    {/* «Э» (the review of 18.10.2026): HR reaches the trial
-                        questions and «Завершити стажування зараз» here — the
-                        control panel's own two components, not copies. Both
-                        render nothing on a day nobody is interning, and both
-                        sit behind the right their routes ask for. */}
-                    {permissions.includes('register_workers') && (
-                        <>
-                            <TraineePromotionsPanel
-                                workers={dashboardData?.workers ?? []}
-                                loadData={() => void refetch()}
-                                mayEndTrial={mayEndTrial}
-                            />
-                            <TraineeStagesPanel workers={staff} loadData={() => void refetch()} />
-                        </>
-                    )}
                     <RegisterWorkerPanel canSetEmployment={permissions.includes('export_salary')} />
 
                     <Card padding="md" className="min-w-0">
@@ -327,7 +330,35 @@ export default function HRDashboardBody({
                 </div>
             </TabPanel>
 
-            <TabPanel id="hr-todo" active={active}>
+            <TabPanel id="hr-trainees" active={active} nested={nested}>
+                <div className="animate-fade-in flex min-w-0 flex-col gap-5">
+                    {/* «Э» (the review of 18.10.2026): HR reaches the trial
+                        questions and «Завершити стажування зараз» here — the
+                        control panel's own two components, not copies. Both
+                        render nothing on a day nobody is interning, and both
+                        sit behind the right their routes ask for. */}
+                    {permissions.includes('register_workers') && (
+                        <>
+                            <TraineePromotionsPanel
+                                workers={dashboardData?.workers ?? []}
+                                loadData={() => void refetch()}
+                                mayEndTrial={mayEndTrial}
+                            />
+                            <TraineeStagesPanel workers={staff} loadData={() => void refetch()} />
+                        </>
+                    )}
+                    {/* Both panels draw nothing on a day nobody is interning;
+                        the tab says so rather than standing blank. */}
+                    {!(dashboardData?.workers ?? []).some((w) => w.trial) && (
+                        <EmptyState
+                            title="Ніхто зараз не стажується"
+                            description="Тут з'являються люди на стажерських посадах: скільки днів відмічено і скільки лишилось."
+                        />
+                    )}
+                </div>
+            </TabPanel>
+
+            <TabPanel id="hr-todo" active={active} nested={nested}>
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
                     {/* Above «До заповнення»: a finished trial is a person
                         being paid the wrong rate today, while a missing
@@ -354,7 +385,7 @@ export default function HRDashboardBody({
             {/* canEditBundles={false}: the rights matrix is every permission in
                 the system, and it is not what «додати посаду» is about. With
                 the flag off the panel never even asks for it. */}
-            <TabPanel id="hr-posts" active={active}>
+            <TabPanel id="hr-posts" active={active} nested={nested}>
                 <div className="animate-fade-in flex min-w-0 flex-col gap-5">
                     <SpecializationsPanel canEditBundles={false} />
                 </div>
@@ -364,7 +395,7 @@ export default function HRDashboardBody({
                 export_salary, and `canPay` is the same right the payroll
                 workbook is behind — written out here exactly as the control
                 panel writes it, so the two usage sites stay comparable. */}
-            <TabPanel id="hr-payments" active={active}>
+            <TabPanel id="hr-payments" active={active} nested={nested}>
                 <div className="animate-fade-in min-w-0">
                     <PaymentsTab
                         canPay={permissions.includes('export_salary')}

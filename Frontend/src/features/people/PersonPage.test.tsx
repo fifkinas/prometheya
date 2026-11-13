@@ -127,7 +127,7 @@ describe('PersonPage', () => {
         // The way back is the panel's «Люди», and the frame is the panel's.
         expect(screen.getByRole('link', { name: 'Люди' })).toHaveAttribute(
             'href',
-            '/panel/people/people',
+            '/panel/people/list',
         );
         expect(screen.queryByRole('link', { name: 'Панель керування' })).not.toBeInTheDocument();
         const frame = container.firstElementChild as HTMLElement;

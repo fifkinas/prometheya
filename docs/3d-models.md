@@ -296,7 +296,7 @@ On 11.11.2026 the plant had no confirmed model and one processed model (`6S3P_EV
 
 **The confirm with drafts.** `POST …/model3d/pending/confirm` takes an optional body `{with_drafts, base_v}`; no body is the old press (the answer gains `published: 0`). `base_v` other than the job's `v` is 409 «Обробили іншу модель, поки ви налаштовували — оновіть сторінку. Ваші чернетки збережено», the job and the drafts untouched. `with_drafts: true` on a battery makes the card's relevant drafts live — `catalog_tuning_service.make_drafts_live`, the one flip `publish` also calls: the card's own drafts and the plant's whose part this file has, the live rule of the same identity retired — in the same transaction as the job's delete and the store; the result is stamped with the rules live after it, so one press is one version. The journal gets «Підтверджено 3D-модель …» and, when N > 0, «<виріб>: показано на столах: N змін»; the answer is `stored_view` plus `published`. A cell or a material ignores `with_drafts`.
 
-**The word to the uploader.** For a battery card the `model_processed` message now ends «Назвіть деталі й підтвердьте: Панель › Виробництво › Батареї → картка виробу → «Налаштувати модель»», with a button «Налаштувати модель» to `/panel/production/batteries?model=<id>` on `FRONTEND_URL` when `telegram_service.public_button_url` accepts the address (a LAN address in a button makes Telegram refuse the whole message, so then the words stand alone). A cell and a material keep «Перегляньте й підтвердьте: …».
+**The word to the uploader.** For a battery card the `model_processed` message now ends «Назвіть деталі й підтвердьте: Панель › Каталог › Батареї → картка виробу → «Налаштувати модель»», with a button «Налаштувати модель» to `/panel/catalog/batteries?model=<id>` on `FRONTEND_URL` when `telegram_service.public_button_url` accepts the address (a LAN address in a button makes Telegram refuse the whole message, so then the words stand alone). A cell and a material keep «Перегляньте й підтвердьте: …».
 
 ### The tuning screen (Р-25g-b)
 
@@ -305,7 +305,7 @@ scene, where a director names a part in place, moves it to another layer and
 sends the result to the tables. Built 11.11.2026 against the routes above.
 
 **Where it lives.** Inside the panel, at
-`/panel/production/batteries?model=<battery_id>`: `ModelsPanel` reads the
+`/panel/catalog/batteries?model=<battery_id>` («Каталог › Батареї» since «Р-27d» 3d-3; the old address redirects with the query): `ModelsPanel` reads the
 parameter and draws `ModelTuningScreen` (its own lazy chunk) in place of the
 list; `BatteriesTab` forces «Моделі» while the parameter is there. The card's
 editor state stays underneath, so «Назад до картки» and the browser's Back land

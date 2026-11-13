@@ -129,8 +129,13 @@ describe('DossierRights and the panel right', () => {
         });
 
         expect(await screen.findByText(/Відкриє розділи:/)).toBeInTheDocument();
-        // «Огляд», «Якість», «Батареї» and «Люди» all sit behind view_all_logs.
-        expect(screen.getByText(/Огляд, Люди, Виробництво › Батареї, Якість/)).toBeInTheDocument();
+        // «Огляд», «Люди › Список», «Каталог › Батареї» and «Якість» all sit
+        // behind view_all_logs; a section that opens whole is named alone.
+        expect(
+            screen.getByText(
+                /Огляд, Зміна › День, Люди › Список, Виробництво › Графіки, Каталог › Батареї, Каталог › Елементи, Каталог › Кольори, Каталог › Імпорт, Якість, Система › Принтери/,
+            ),
+        ).toBeInTheDocument();
     });
 
     it('names only the sections the person’s bundle was narrowed to', async () => {
@@ -144,7 +149,9 @@ describe('DossierRights and the panel right', () => {
         });
 
         expect(
-            await screen.findByText('Відкриє розділи: Огляд, Система › Принтери.'),
+            await screen.findByText(
+                'Відкриє розділи: Огляд, Зміна › День, Виробництво › Графіки, Система › Принтери.',
+            ),
         ).toBeInTheDocument();
     });
 

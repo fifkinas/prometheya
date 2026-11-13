@@ -150,7 +150,7 @@ export default function App() {
                         <Route path="/warehouse" element={<WarehouseApp />} />
                         <Route
                             path="/hr-dashboard"
-                            element={<Navigate to="/panel/people/staff" replace />}
+                            element={<Navigate to="/panel/people/list" replace />}
                         />
                         {/* A worker's phone at a table's QR (batch «З», «З-5»). */}
                         <Route path="/w/:code" element={<WorkplaceBindScreen />} />

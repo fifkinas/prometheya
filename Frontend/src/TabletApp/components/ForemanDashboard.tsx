@@ -122,6 +122,8 @@ export default function ForemanDashboard({
     onLogout,
     logoutLabel = 'Вийти',
     embedded = false,
+    tab,
+    onTab,
 }: {
     foremanCode: string;
     permissions: string[];
@@ -162,13 +164,23 @@ export default function ForemanDashboard({
      * Its tab strip stays — it is the section's own row of sub-sections.
      */
     embedded?: boolean;
+    /**
+     * «Р-27d» 3d-3: the tab of «Зміна» this is — «Люди і години» or
+     * «Виробіток». Given, the strip of six is not drawn: the shift's two are
+     * the section's tabs, and «Друк», «Штат», «Столи» and «Склад» moved to
+     * their own sections. A jump to the roster goes through `onTab`.
+     */
+    tab?: 'ATTENDANCE' | 'WORK_LOGS' | undefined;
+    onTab?: ((tab: 'ATTENDANCE' | 'WORK_LOGS') => void) | undefined;
 }) {
     const navigate = useNavigate();
     const { foremanStep, setForemanStep, modalConfig, setModalConfig } = useForemanStore();
 
-    const visible = TABS.filter((tab) => permissions.includes(tab.need));
-    const shows = (id: ForemanStep) => visible.some((tab) => tab.id === id);
-    const hasDock = visible.length > 0;
+    const visible = TABS.filter(
+        (entry) => permissions.includes(entry.need) && (tab === undefined || entry.id === tab),
+    );
+    const shows = (id: ForemanStep) => visible.some((entry) => entry.id === id);
+    const hasDock = tab === undefined && visible.length > 0;
 
     // The dock is as tall as its tabs («В-27»): one line of words where they
     // fit, two where «Виробіток» breaks. The save bar above it and the room
@@ -200,9 +212,8 @@ export default function ForemanDashboard({
     // keeps whatever the last foreman was reading. This one's rights may be
     // narrower, so the render falls back — and the store is left alone, or a
     // senior walking past would erase the foreman's place on his own panel.
-    const activeTab: ForemanStep = shows(foremanStep)
-        ? foremanStep
-        : (visible[0]?.id ?? 'ATTENDANCE');
+    const activeTab: ForemanStep =
+        tab ?? (shows(foremanStep) ? foremanStep : (visible[0]?.id ?? 'ATTENDANCE'));
     const canSubmit = permissions.includes('submit_reports');
     // The shift's two bars cost 128px of a 640px screen. Below `md` they
     // belong to the two tabs that are about the shift; from `md` up there is
@@ -308,7 +319,7 @@ export default function ForemanDashboard({
         <div
             className={
                 embedded
-                    ? 'flex w-full min-w-0 flex-col [--dock-h:4.5rem]'
+                    ? `flex w-full min-w-0 flex-col ${hasDock ? '[--dock-h:4.5rem]' : '[--dock-h:0px]'}`
                     : 'flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]'
             }
             style={dockH ? ({ '--dock-h': `${dockH}px` } as CSSProperties) : undefined}
@@ -332,7 +343,9 @@ export default function ForemanDashboard({
                     modalConfig={modalConfig}
                     setModalConfig={setModalConfig}
                     executeCloseShift={actions.executeCloseShift}
-                    goToAttendance={() => setForemanStep('ATTENDANCE')}
+                    goToAttendance={() =>
+                        onTab ? onTab('ATTENDANCE') : setForemanStep('ATTENDANCE')
+                    }
                 />
 
                 <AbsenceModal
@@ -439,9 +452,9 @@ export default function ForemanDashboard({
                         className="fixed inset-x-0 bottom-0 z-30 flex min-h-[calc(4.5rem+env(safe-area-inset-bottom))] items-center border-t border-line bg-surface px-2 pt-0.5 pb-[env(safe-area-inset-bottom)] sm:px-6 md:static md:min-h-0 md:border-0 md:pt-0 md:bg-transparent md:px-0 md:pb-0"
                     >
                         <Tabs
-                            tabs={visible.map((tab) => ({
-                                id: tab.id,
-                                label: tabLabel(tab.icon, tab.word),
+                            tabs={visible.map((entry) => ({
+                                id: entry.id,
+                                label: tabLabel(entry.icon, entry.word),
                             }))}
                             active={activeTab}
                             onChange={(id) => setForemanStep(id as ForemanStep)}
@@ -456,7 +469,7 @@ export default function ForemanDashboard({
 
                 <div className="animate-rise">
                     {shows('ATTENDANCE') && (
-                        <TabPanel id="ATTENDANCE" active={activeTab}>
+                        <TabPanel id="ATTENDANCE" active={activeTab} nested={tab !== undefined}>
                             {/* Only for whoever «Може відмічати себе» is off for: they
                         have no «Моя явка» block, and the submit still writes
                         their nine hours for them. With the switch on, saying
@@ -497,12 +510,12 @@ export default function ForemanDashboard({
                         </TabPanel>
                     )}
                     {shows('WORK_LOGS') && (
-                        <TabPanel id="WORK_LOGS" active={activeTab}>
+                        <TabPanel id="WORK_LOGS" active={activeTab} nested={tab !== undefined}>
                             <WorkLogsTab />
                         </TabPanel>
                     )}
                     {shows('PRINT') && (
-                        <TabPanel id="PRINT" active={activeTab}>
+                        <TabPanel id="PRINT" active={activeTab} nested={tab !== undefined}>
                             <PrintPanel
                                 foremanCode={foremanCode}
                                 permissions={permissions}
@@ -513,17 +526,17 @@ export default function ForemanDashboard({
                         </TabPanel>
                     )}
                     {shows('TABLES') && (
-                        <TabPanel id="TABLES" active={activeTab}>
+                        <TabPanel id="TABLES" active={activeTab} nested={tab !== undefined}>
                             <TablesTab />
                         </TabPanel>
                     )}
                     {shows('WAREHOUSE') && (
-                        <TabPanel id="WAREHOUSE" active={activeTab}>
+                        <TabPanel id="WAREHOUSE" active={activeTab} nested={tab !== undefined}>
                             <ForemanWarehouseTab />
                         </TabPanel>
                     )}
                     {shows('STAFF') && (
-                        <TabPanel id="STAFF" active={activeTab}>
+                        <TabPanel id="STAFF" active={activeTab} nested={tab !== undefined}>
                             {/* False for a foreman, and true when the owner happens to
                         be standing at the tablet — the right decides, not the
                         screen. */}

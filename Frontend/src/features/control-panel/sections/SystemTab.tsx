@@ -53,47 +53,68 @@ import { rankOf, SUPERVISOR_RANK } from '@/lib/roles';
 interface SystemTabProps {
     viewerRole: string;
     viewerRank: number | null | undefined;
+    /**
+     * «Р-27d» 3d-3: which cards this mount draws — «Стан» (load, backup,
+     * retention), «Робочий день» (the merge rules, the shift's start, the
+     * breaks), «Пароль планшетів» for «Пристрої», «Назви деталей» for
+     * «Каталог». Absent — all eight, as before.
+     */
+    part?: SystemPart | undefined;
 }
+
+export type SystemPart = 'state' | 'workday' | 'kiosk' | 'parts';
 
 const RETENTION_DOOR_LINE = 'Вікна зберігання даних змінюють керівник зміни, директор і програміст';
 
-export default function SystemTab({ viewerRole, viewerRank }: SystemTabProps) {
+export default function SystemTab({ viewerRole, viewerRank, part }: SystemTabProps) {
     const rank = rankOf(viewerRank, viewerRole);
     const mayKeep = rank >= SUPERVISOR_RANK;
+    const shows = (which: SystemPart) => part === undefined || part === which;
     return (
         <div className="flex flex-col gap-6">
-            <CardBoundary name="Навантаження сервера">
-                <HostLoadPanel />
-            </CardBoundary>
-            {viewerRole === 'programmer' && (
+            {shows('state') && (
+                <CardBoundary name="Навантаження сервера">
+                    <HostLoadPanel />
+                </CardBoundary>
+            )}
+            {shows('state') && viewerRole === 'programmer' && (
                 <CardBoundary name="Резервна копія">
                     <BackupPanel />
                 </CardBoundary>
             )}
-            {mayKeep ? (
-                <CardBoundary name="Зберігання даних">
-                    <RetentionPanel />
-                </CardBoundary>
-            ) : (
-                <p className="rounded-lg border border-line px-4 py-3 text-sm text-ink-muted">
-                    {RETENTION_DOOR_LINE}
-                </p>
+            {shows('state') &&
+                (mayKeep ? (
+                    <CardBoundary name="Зберігання даних">
+                        <RetentionPanel />
+                    </CardBoundary>
+                ) : (
+                    <p className="rounded-lg border border-line px-4 py-3 text-sm text-ink-muted">
+                        {RETENTION_DOOR_LINE}
+                    </p>
+                ))}
+            {shows('workday') && (
+                <>
+                    <CardBoundary name="Правила злиття явки">
+                        <MergeRulesPanel />
+                    </CardBoundary>
+                    <CardBoundary name="Початок зміни">
+                        <ShiftScheduleCard />
+                    </CardBoundary>
+                    <CardBoundary name="Перерви на заводі">
+                        <WorkBreaksCard />
+                    </CardBoundary>
+                </>
             )}
-            <CardBoundary name="Правила злиття явки">
-                <MergeRulesPanel />
-            </CardBoundary>
-            <CardBoundary name="Початок зміни">
-                <ShiftScheduleCard />
-            </CardBoundary>
-            <CardBoundary name="Перерви на заводі">
-                <WorkBreaksCard />
-            </CardBoundary>
-            <CardBoundary name="Назви деталей">
-                <PartNamesCard />
-            </CardBoundary>
-            <CardBoundary name="Пароль планшетів">
-                <KioskPasswordCard canEmergencyReset={rank >= SUPERVISOR_RANK} />
-            </CardBoundary>
+            {shows('parts') && (
+                <CardBoundary name="Назви деталей">
+                    <PartNamesCard />
+                </CardBoundary>
+            )}
+            {shows('kiosk') && (
+                <CardBoundary name="Пароль планшетів">
+                    <KioskPasswordCard canEmergencyReset={rank >= SUPERVISOR_RANK} />
+                </CardBoundary>
+            )}
         </div>
     );
 }

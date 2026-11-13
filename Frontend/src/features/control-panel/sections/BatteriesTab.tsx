@@ -11,7 +11,7 @@ import ColorsPanel from '@/features/control-panel/sections/batteries/ColorsPanel
 import ImportPanel from '@/features/control-panel/sections/batteries/ImportPanel';
 import ModelsPanel from '@/features/control-panel/sections/batteries/ModelsPanel';
 
-type BatterySectionId = 'models' | 'colors' | 'cells' | 'import';
+export type BatterySectionId = 'models' | 'colors' | 'cells' | 'import';
 
 interface BatteriesTabProps {
     /** manage_system: what every write behind both sections asks for. */
@@ -27,6 +27,11 @@ interface BatteriesTabProps {
      */
     canViewWarehouse: boolean;
     canManageWarehouse: boolean;
+    /**
+     * «Р-27d» 3d-3: the tab of «Каталог» this is. Given, the strip is not
+     * drawn — its sections are the section's tabs now.
+     */
+    section?: BatterySectionId | undefined;
 }
 
 /**
@@ -52,6 +57,7 @@ export default function BatteriesTab({
     canManage,
     canViewWarehouse,
     canManageWarehouse,
+    section: asked,
 }: BatteriesTabProps) {
     const { data: batteries = [], isLoading } = useQuery({
         queryKey: directorKeys.batteries(),
@@ -128,7 +134,7 @@ export default function BatteriesTab({
     // remembered, and leaving for another section leaves the screen too.
     const [params, setParams] = useSearchParams();
     const tuning = params.has('model');
-    const section: BatterySectionId = tuning ? 'models' : remembered;
+    const section: BatterySectionId = asked ?? (tuning ? 'models' : remembered);
 
     const changeSection = (id: string) => {
         setSection(id as BatterySectionId);
@@ -146,9 +152,11 @@ export default function BatteriesTab({
 
     return (
         <div className="flex flex-col gap-4">
-            <Tabs label="Розділи" tabs={sections} active={section} onChange={changeSection} />
+            {asked === undefined && (
+                <Tabs label="Розділи" tabs={sections} active={section} onChange={changeSection} />
+            )}
 
-            <TabPanel id="models" active={section}>
+            <TabPanel id="models" active={section} nested={asked !== undefined}>
                 <ModelsPanel
                     batteries={batteries}
                     isLoading={isLoading}
@@ -159,15 +167,15 @@ export default function BatteriesTab({
                 />
             </TabPanel>
 
-            <TabPanel id="colors" active={section}>
+            <TabPanel id="colors" active={section} nested={asked !== undefined}>
                 <ColorsPanel canManage={canManage} />
             </TabPanel>
 
-            <TabPanel id="cells" active={section}>
+            <TabPanel id="cells" active={section} nested={asked !== undefined}>
                 <CellsPanel canManage={canManage} />
             </TabPanel>
 
-            <TabPanel id="import" active={section}>
+            <TabPanel id="import" active={section} nested={asked !== undefined}>
                 <ImportPanel canManage={canManage} />
             </TabPanel>
         </div>

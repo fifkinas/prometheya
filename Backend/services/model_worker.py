@@ -117,9 +117,9 @@ _WHERE_TO_CONFIRM = {
 # On `FRONTEND_URL`, the base every other panel link of the bot uses
 # (`telegram_service.public_button_url`) — not `PUBLIC_BASE_URL`, which is the
 # address printed on paper (`production_service.qr_base_url`).
-TUNING_PATH = "/panel/production/batteries?model={battery_id}"
+TUNING_PATH = "/panel/catalog/batteries?model={battery_id}"
 TUNING_BUTTON = "Налаштувати модель"
-TUNING_WORDS = "Панель › Виробництво › Батареї → картка виробу → «Налаштувати модель»"
+TUNING_WORDS = "Панель › Каталог › Батареї → картка виробу → «Налаштувати модель»"
 
 
 # --- the sentences ------------------------------------------------------------

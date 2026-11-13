@@ -17,6 +17,11 @@ interface QualityTabProps {
     canManage: boolean;
     /** manage_production: whether the thresholds of the signals are editable here. */
     canManageProduction: boolean;
+    /**
+     * «Р-27d» 3d-3: «Показники» (the period's figures and signals) or
+     * «Налаштування» (the reasons dictionary, R7). Absent — both, as before.
+     */
+    part?: 'figures' | 'settings' | undefined;
 }
 
 interface BreakdownRow {
@@ -92,7 +97,7 @@ function Breakdown({
  * as good production. This tab is the whole picture — how much, whose, on what,
  * why, and at which stage it was caught — over any period the director picks.
  */
-export default function QualityTab({ canManage, canManageProduction }: QualityTabProps) {
+export default function QualityTab({ canManage, canManageProduction, part }: QualityTabProps) {
     const [from, setFrom] = useState(daysAgoLocalISO(6));
     const [to, setTo] = useState(todayLocalISO());
 
@@ -103,7 +108,7 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
         queryFn: () => directorApi.getQualityAnalytics(from, to),
         // The server refuses an inverted range with a 422; there is no reason
         // to make it say so while the director is still typing the second date.
-        enabled: !invalidRange,
+        enabled: !invalidRange && part !== 'settings',
     });
 
     // The share that colours the period is the stored threshold of the
@@ -112,7 +117,7 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
     const signals = useQuery({
         queryKey: directorKeys.qualityAlerts(from, to),
         queryFn: () => directorApi.getQualityAlerts(from, to),
-        enabled: !invalidRange,
+        enabled: !invalidRange && part !== 'settings',
     });
     const highRate = signals.data?.settings.defect_alert_percent;
 
@@ -120,6 +125,8 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
         setFrom(daysAgoLocalISO(days - 1));
         setTo(todayLocalISO());
     };
+
+    if (part === 'settings') return <DefectReasonsPanel canManage={canManage} />;
 
     const totals = data?.totals;
     const built = (totals?.good ?? 0) + (totals?.defect ?? 0);
@@ -254,7 +261,7 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
                 <QualityAlertsPanel from={from} to={to} canEdit={canManageProduction} />
             )}
 
-            <DefectReasonsPanel canManage={canManage} />
+            {part === undefined && <DefectReasonsPanel canManage={canManage} />}
         </div>
     );
 }

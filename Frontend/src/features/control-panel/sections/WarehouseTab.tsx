@@ -22,16 +22,26 @@ interface WarehouseTabProps {
     loadData: () => void;
     /** Session permissions — write actions render for manage_warehouse only. */
     permissions: string[];
+    /**
+     * «Р-27d» 3d-3: the tab of «Склад» this is. Given, the strip is not drawn —
+     * its four are the section's tabs now.
+     */
+    section?: WarehouseSectionId | undefined;
 }
 
-type WarehouseSectionId = 'wh-stock' | 'wh-moves' | 'wh-places' | 'wh-auto';
+export type WarehouseSectionId = 'wh-stock' | 'wh-moves' | 'wh-places' | 'wh-auto';
 
 /**
  * «Склад» in the control panel («Ж-4a»): «Залишки» across the warehouses,
  * «Рухи» with the period's file, «Склади» themselves, and «Авто-списання»
  * («У-7») as the fourth tab it already was a card of.
  */
-export default function WarehouseTab({ materials, loadData, permissions }: WarehouseTabProps) {
+export default function WarehouseTab({
+    materials,
+    loadData,
+    permissions,
+    section: asked,
+}: WarehouseTabProps) {
     const canWrite = permissions.includes('manage_warehouse');
     const toast = useToast();
     const navigate = useNavigate();
@@ -90,9 +100,8 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
     );
     // A remembered value from an older build names a section that no longer
     // exists; fall back rather than paint an empty panel.
-    const section: WarehouseSectionId = sections.some((s) => s.id === storedSection)
-        ? storedSection
-        : 'wh-stock';
+    const section: WarehouseSectionId =
+        asked ?? (sections.some((s) => s.id === storedSection) ? storedSection : 'wh-stock');
 
     const openEditModal = (material: Material) => {
         setSelectedMaterial(material);
@@ -231,14 +240,16 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 </p>
             )}
 
-            <Tabs
-                label="Склад"
-                tabs={sections}
-                active={section}
-                onChange={(id) => setSection(id as WarehouseSectionId)}
-            />
+            {asked === undefined && (
+                <Tabs
+                    label="Склад"
+                    tabs={sections}
+                    active={section}
+                    onChange={(id) => setSection(id as WarehouseSectionId)}
+                />
+            )}
 
-            <TabPanel id="wh-stock" active={section}>
+            <TabPanel id="wh-stock" active={section} nested={asked !== undefined}>
                 <StockPanel
                     materials={materials}
                     warehouses={actions.usableWarehouses}
@@ -250,15 +261,15 @@ export default function WarehouseTab({ materials, loadData, permissions }: Wareh
                 />
             </TabPanel>
 
-            <TabPanel id="wh-moves" active={section}>
+            <TabPanel id="wh-moves" active={section} nested={asked !== undefined}>
                 <MovesPanel materials={materials} warehouses={warehouses} />
             </TabPanel>
 
-            <TabPanel id="wh-places" active={section}>
+            <TabPanel id="wh-places" active={section} nested={asked !== undefined}>
                 <WarehousesPanel warehouses={warehouses} canWrite={canWrite} />
             </TabPanel>
 
-            <TabPanel id="wh-auto" active={section}>
+            <TabPanel id="wh-auto" active={section} nested={asked !== undefined}>
                 <ScanWriteOffCard canWrite={canWrite} />
             </TabPanel>
         </div>

@@ -235,14 +235,14 @@ beforeEach(() => {
 });
 
 describe('GlobalSearch', () => {
-    it('finds a person and says «Люди» holds them', async () => {
+    it('finds a person and says «Люди › Список» holds them', async () => {
         const user = userEvent.setup();
         const { onGo } = renderSearch();
 
         await type(user, 'петр');
 
         const hit = screen.getByRole('button', { name: /Петренко Петро/ });
-        expect(within(hit).getByText('Люди')).toBeInTheDocument();
+        expect(within(hit).getByText('Люди › Список')).toBeInTheDocument();
 
         await user.click(hit);
         // «Р-27» pass 3: a person opens their page, not the «Люди» section.
