@@ -47,7 +47,11 @@ from services.admin_authority import (
     office_role_codes,
     role_grant_refusal,
 )
-from services.admin_posts import OFFICE_DOOR_ONLY_OFFICE, TRADE_DOOR_ONLY_POST
+from services.admin_posts import (
+    OFFICE_DOOR_OFF_OFFICE,
+    OFFICE_DOOR_ONLY_OFFICE,
+    TRADE_DOOR_ONLY_POST,
+)
 from services.pay_rates import payroll_settings
 from services.self_attendance import default_can_mark_self
 from services.spec_order import spec_priority_map
@@ -458,14 +462,13 @@ async def test_the_key_opens_the_post_of_an_equal_and_nothing_else_on_her_card(
     assert (row.specialization, row.system_role) == ("solderer", office["solderer"])
 
 
-async def test_the_key_alone_assigns_only_the_office_posts(
-    client, db, make_worker, auth_cookie, office
-):
+async def key_only_holder(db, make_worker, code: str, rank: int) -> Worker:
+    """A person whose bundle holds the office key and no other right."""
     db.add(
         Role(
-            code="post_9201",
+            code=code,
             label_uk="Офісні посади",
-            rank=2,
+            rank=rank,
             display_order=96,
             is_builtin=False,
             is_management=False,
@@ -473,12 +476,16 @@ async def test_the_key_alone_assigns_only_the_office_posts(
             is_post_base=False,
         )
     )
-    db.add(
-        RolePermission(role_code="post_9201", permission_code=Permission.ASSIGN_OFFICE_POSTS.value)
-    )
+    db.add(RolePermission(role_code=code, permission_code=Permission.ASSIGN_OFFICE_POSTS.value))
     await db.flush()
     await refresh_roles(db)
-    holder = await make_worker("post_9201")
+    return await make_worker(code)
+
+
+async def test_the_key_alone_assigns_only_the_office_posts(
+    client, db, make_worker, auth_cookie, office
+):
+    holder = await key_only_holder(db, make_worker, "post_9201", rank=2)
     person = await a_person(make_worker, office)
     pid = person.id
 
@@ -495,6 +502,39 @@ async def test_the_key_alone_assigns_only_the_office_posts(
     office_post = await save_post(client, auth_cookie, holder, pid, specialization="order_clerk")
     assert office_post.status_code == 200, office_post.text
     assert (await fresh(db, pid)).system_role == office["order_clerk"]
+
+    # Off «Інше» the key alone does not reach, even back to a floor post.
+    off = await save_post(client, auth_cookie, holder, pid, specialization="welder")
+    assert off.status_code == 403, off.text
+    assert off.json()["detail"] == OFFICE_DOOR_OFF_OFFICE
+    row = await fresh(db, pid)
+    assert (row.specialization, row.system_role) == ("order_clerk", office["order_clerk"])
+
+
+async def test_the_key_alone_cannot_launder_a_post_through_the_office(
+    client, db, make_worker, auth_cookie, office
+):
+    # The two-step path the key alone used to open: a floor person onto an
+    # office post, then off it onto any post strictly below the holder's rank.
+    # No seeded post wears «Бригадир» (`sub_admin`) itself, so the target is
+    # «Груп лідер», the highest-rank non-office post below rank 5.
+    holder = await key_only_holder(db, make_worker, "post_9202", rank=5)
+    person = await a_person(make_worker, office)
+    pid = person.id
+
+    onto = await save_post(client, auth_cookie, holder, pid, specialization="order_clerk")
+    assert onto.status_code == 200, onto.text
+
+    between = await save_post(client, auth_cookie, holder, pid, specialization="accountant")
+    assert between.status_code == 200, between.text
+    row = await fresh(db, pid)
+    assert (row.specialization, row.system_role) == ("accountant", office["accountant"])
+
+    off = await save_post(client, auth_cookie, holder, pid, specialization="group_leader")
+    assert off.status_code == 403, off.text
+    assert off.json()["detail"] == OFFICE_DOOR_OFF_OFFICE
+    row = await fresh(db, pid)
+    assert (row.specialization, row.system_role) == ("accountant", office["accountant"])
 
 
 async def test_only_the_programmer_gives_the_partners_post(

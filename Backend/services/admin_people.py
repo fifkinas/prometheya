@@ -41,6 +41,7 @@ from services.admin_authority import (
     is_office_post,
 )
 from services.admin_posts import (
+    OFFICE_DOOR_OFF_OFFICE,
     OFFICE_DOOR_ONLY_OFFICE,
     TRADE_DOOR_FIELDS,
     TRADE_DOOR_ONLY_POST,
@@ -558,15 +559,24 @@ async def update_worker_profile(
     # narrower right a demotion instead of an addition.
     #
     # «БХ-1» adds the third door, the office key: the post field alone, onto
-    # an office post or off one, for anybody the ladder (or the key's own reach,
-    # `admin_authority.office_reach`) lets the caller open. Holding the key
-    # alone, a post change that touches no office post is not his to make.
+    # an office post or between two of them, for anybody the ladder (or the
+    # key's own reach, `admin_authority.office_reach`) lets the caller open.
+    # Holding the key alone, a move off an office post onto any other post is
+    # not his to make (it takes REGISTER_WORKERS as well), and neither is a
+    # post change that touches no office post.
     caller_rights = permissions_for(current_user)
     if Permission.REGISTER_WORKERS not in caller_rights:
         sent = set(data.model_fields_set)
         if office_move:
             if sent - TRADE_DOOR_FIELDS or not data.specialization:
                 raise ForbiddenError(TRADE_DOOR_ONLY_POST)
+            # Off «Інше» is the wide door's too. Without this the key alone
+            # was the register right's post half in two steps: a person below
+            # the holder's rank onto an office post (the key), then off it onto
+            # ANY post strictly below that rank -- a rank-5 key-only bundle
+            # minted a group leader.
+            if not is_office_post(data.specialization):
+                raise ForbiddenError(OFFICE_DOOR_OFF_OFFICE)
         elif holds_key and Permission.ASSIGN_TRADE_POSTS not in caller_rights:
             raise ForbiddenError(
                 TRADE_DOOR_ONLY_POST if sent - TRADE_DOOR_FIELDS else OFFICE_DOOR_ONLY_OFFICE
