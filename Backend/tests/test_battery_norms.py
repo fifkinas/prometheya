@@ -512,27 +512,29 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
     assert await from_dates(db, card) == {battery_norms.HISTORY_FLOOR}
     assert await battery_norms.cache_drift(db, [card.id]) == []
 
-    # Soldering moves from a past date; welding is cleared today; assembly is
-    # set for the first time (a floor row); testing is unchanged with a date
-    # beside it, which writes nothing.
-    payload = BatteryConfigPayload(
-        name=name,
-        norm=24,
-        norm_valid_from=ago(4),
-        norm_weld=None,
-        norm_assemble=8,
-        norm_test=None,
-        norm_test_valid_from=ago(2),
+    # Soldering moves from a past date; welding is cleared today. «У-5b»: the
+    # assembly and testing norms an old client still sends, with a date, are
+    # ignored by the body and write nothing.
+    payload = BatteryConfigPayload.model_validate(
+        {
+            "name": name,
+            "norm": 24,
+            "norm_valid_from": ago(4),
+            "norm_weld": None,
+            "norm_assemble": 8,
+            "norm_test": None,
+            "norm_test_valid_from": ago(2),
+        }
     )
     await director_batteries.update_battery_config(db, card.id, payload, director)
     await db.refresh(card)
     # The creation rows run from the floor, so the soldering correction from
     # four days back reaches today and the column («КЯ-18c»).
-    assert (card.norm, card.norm_weld, card.norm_assemble, card.norm_test) == (24, None, 8, None)
+    assert (card.norm, card.norm_weld) == (24, None)
+    assert not hasattr(card, "norm_assemble") and not hasattr(card, "norm_test")
     assert await battery_norms.norm_on(db, card.id, "soldering", ago(5)) == 20
     assert await battery_norms.norm_on(db, card.id, "soldering", ago(1)) == 24
     assert sorted(await rows_of(db, card), key=lambda r: (r[0], r[1] or 0)) == [
-        ("assembly", 8),
         ("soldering", 20),
         ("soldering", 24),
         # Cleared from today; the creation's row still prices the days before.
@@ -555,7 +557,6 @@ async def test_create_and_update_keep_the_column_as_today_s_cache(db, make_worke
         f"{ago(4).strftime('%d.%m.%Y')} — виправлення заднім числом",
         f"Змінив норму зварювання батареї «{name}»: 30 → не задана, діє з "
         f"{today_kyiv().strftime('%d.%m.%Y')}",
-        f"Змінив норму збирання батареї «{name}»: не задана → 8, діє від початку обліку",
     }
 
 

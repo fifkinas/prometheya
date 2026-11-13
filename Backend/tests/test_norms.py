@@ -13,6 +13,7 @@ from fractions import Fraction
 import pytest
 
 from core.norms import (
+    NORM_TASKS,
     ClockScan,
     clock_norm,
     norm_clock,
@@ -51,12 +52,11 @@ def test_an_unknown_task_is_refused():
         norm_for("packing", norm=30, norm_weld=40)  # type: ignore[arg-type]
 
 
-def test_assembly_and_testing_read_their_own_columns():
-    """«У-5a»: four tasks, four columns, none falling back to another's."""
-    assert norm_for("assembly", 30, 40, norm_assemble=120, norm_test=200) == 120
-    assert norm_for("testing", 30, 40, norm_assemble=120, norm_test=200) == 200
+def test_assembly_and_testing_have_no_norm():
+    """«У-5b»: only welding and soldering keep a norm; neither falls to another's column."""
     assert norm_for("assembly", 30, 40) is None
-    assert norm_for("testing", 30, 40, norm_assemble=120) is None
+    assert norm_for("testing", 30, 40) is None
+    assert NORM_TASKS == ("welding", "soldering")
 
 
 # --- the day's percentage -------------------------------------------------

@@ -45,15 +45,11 @@ def make_card(db):
     async def _make(
         norm: int = 1,
         norm_weld: int | None = None,
-        norm_assemble: int | None = None,
-        norm_test: int | None = None,
     ) -> BatteryConfig:
         card = BatteryConfig(
             name=f"PRO-NORM-{uuid.uuid4().hex[:8]}",
             norm=norm,
             norm_weld=norm_weld,
-            norm_assemble=norm_assemble,
-            norm_test=norm_test,
         )
         db.add(card)
         await db.flush()
@@ -386,14 +382,17 @@ async def test_without_ids_the_day_holds_scanners_and_the_foreman_book_people(
     assert days[paper.id]["tasks"][0]["percent"] == 100.0
 
 
-# --- assembly and testing, and the clock («У-5», «У-5a») --------------------
+# --- assembly and testing, and the clock («У-5», «У-5a», «У-5b») -----------
+#
+# «У-5b» (13.11.2026): only welding and soldering have a norm. An assembler's
+# and a tester's day keeps its count and has no share -- «—», never 0 %.
 
 
-async def test_an_assemblers_day_counts_against_the_assembly_norm(
+async def test_an_assemblers_day_has_a_count_and_no_share(
     db, make_worker, make_card, scan, bonus_off
 ):
     worker = await make_worker()
-    card = await make_card(norm_assemble=20)
+    card = await make_card(norm=20, norm_weld=20)
     await scan(worker, card, "assembled", 5)
 
     day = await norms_service.worker_norms(db, worker.id, DAY)
@@ -401,21 +400,26 @@ async def test_an_assemblers_day_counts_against_the_assembly_norm(
     assert day["source"] == "scans"
     [assembly] = day["tasks"]
     assert assembly["task"] == "assembly"
-    assert assembly["percent"] == 25.0
+    assert assembly["articles"][0]["count"] == 5
+    assert assembly["articles"][0]["norm"] is None
+    assert assembly["percent"] is None
+    assert assembly["without_norm"] == 5
+    assert norms_service.day_percent(day) == (None, 5)
+    assert norms_service.day_share(day) is None
     clock = day["clock"]
     assert clock["task"] == "assembly"
-    assert clock["norm"] == 20
-    assert clock["packs_left"] == 15
-    # Five scans a minute apart are four one-minute intervals.
+    assert clock["norm"] is None
+    assert clock["packs_left"] is None
+    # Five scans a minute apart are four one-minute intervals: the tempo stays.
     assert clock["tempo_seconds"] == 60.0
-    assert clock["seconds_left"] == 15 * 60
-    assert clock["finish_at"] is None  # no `now` given, no hour of the day
+    assert clock["seconds_left"] is None
+    assert clock["finish_at"] is None
 
 
 async def test_a_retest_counts_for_the_tester(db, make_worker, make_card, scan):
     """Every verdict is the tester's work: a pass-2 retest counts, unlike a second weld."""
     worker = await make_worker()
-    card = await make_card(norm_test=10)
+    card = await make_card(norm=10, norm_weld=10)
     n = (await db.execute(text("SELECT nextval('battery_unit_serial_seq')"))).scalar_one()
     pack = BatteryUnit(serial=mint_serial(n), battery_id=card.id, current_stage="ready")
     db.add(pack)
@@ -438,7 +442,9 @@ async def test_a_retest_counts_for_the_tester(db, make_worker, make_card, scan):
 
     assert testing["task"] == "testing"
     assert testing["articles"][0]["count"] == 2
-    assert testing["percent"] == 20.0
+    # «У-5b»: the tester's count, and no share of a norm.
+    assert testing["percent"] is None
+    assert testing["without_norm"] == 2
 
 
 async def test_a_card_without_the_assembly_norm_draws_no_clock_and_no_percent(
@@ -461,7 +467,7 @@ async def test_assembly_scans_leave_the_foreman_book_its_welding(
 ):
     """The book is chosen on welding and soldering alone; assembly comes from the scans."""
     worker = await make_worker()
-    card = await make_card(norm_weld=40, norm_assemble=50)
+    card = await make_card(norm_weld=40)
     await scan(worker, card, "assembled", 5)
     shift = await make_shift(await make_worker(role="sub_admin"), date=DAY)
     await foreman_log(db, shift, worker, card.name, TaskType.WELDING, 20)
@@ -470,14 +476,16 @@ async def test_assembly_scans_leave_the_foreman_book_its_welding(
 
     assert day["source"] == "foreman"
     assert [(t["task"], t["percent"]) for t in day["tasks"]] == [
-        ("assembly", 10.0),
+        ("assembly", None),
         ("welding", 50.0),
     ]
+    # The day's share is the welding one alone: the assembly count adds nothing.
+    assert norms_service.day_percent(day) == (50.0, 5)
 
 
 async def test_without_ids_an_assembler_is_on_the_day(db, make_worker, make_card, scan):
     worker = await make_worker()
-    card = await make_card(norm_assemble=10)
+    card = await make_card()
     await scan(worker, card, "assembled", 2)
 
     days = await norms_service.day_norms(db, DAY)

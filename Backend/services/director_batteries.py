@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.battery_article import ArticleParts, parse
 from core.battery_colors import color_of
 from core.errors import ValidationError
-from core.norms import Task
+from core.norms import NormedTask
 from core.printer_registry import printer_for_kind
 from database.models import (
     AdminActionLog,
@@ -65,8 +65,6 @@ def _battery_dict(
         "name": bat.name,
         "norm": bat.norm,
         "norm_weld": bat.norm_weld,
-        "norm_assemble": bat.norm_assemble,
-        "norm_test": bat.norm_test,
         "weight": bat.weight,
         "weight_gross": bat.weight_gross,
         "weight_box": bat.weight_box,
@@ -458,15 +456,6 @@ def _weld_note(norm_weld: int | None) -> str:
     return f"норма зварювання {norm_weld} шт." if norm_weld else "норма зварювання не задана"
 
 
-def _stage_norms_note(norm_assemble: int | None, norm_test: int | None) -> str:
-    """The assembly and testing norms for the journal line, under `_weld_note`'s rule."""
-    assemble = (
-        f"норма збирання {norm_assemble} шт." if norm_assemble else "норма збирання не задана"
-    )
-    test = f"норма ВТК {norm_test} шт." if norm_test else "норма ВТК не задана"
-    return f"{assemble}, {test}"
-
-
 async def _load_card(db: AsyncSession, battery_id: int) -> BatteryConfig:
     res = await db.execute(select(BatteryConfig).where(BatteryConfig.id == battery_id))
     bat = res.scalar_one_or_none()
@@ -479,12 +468,11 @@ async def _load_card(db: AsyncSession, battery_id: int) -> BatteryConfig:
 load_card = _load_card
 
 
-# The payload's norm field and its «діє з» field, per task («КЯ-18»).
-_NORM_FIELDS: tuple[tuple[Task, str, str], ...] = (
+# The payload's norm field and its «діє з» field, per task («КЯ-18»). Two
+# tasks since «У-5b» (13.11.2026): assembly and testing have no norm.
+_NORM_FIELDS: tuple[tuple[NormedTask, str, str], ...] = (
     ("soldering", "norm", "norm_valid_from"),
     ("welding", "norm_weld", "norm_weld_valid_from"),
-    ("assembly", "norm_assemble", "norm_assemble_valid_from"),
-    ("testing", "norm_test", "norm_test_valid_from"),
 )
 
 
@@ -502,7 +490,7 @@ async def _write_norms(
     before any row is written, so a future one refuses the whole save rather
     than half of it.
     """
-    planned: list[tuple[Task, int | None, int | None, date | None]] = []
+    planned: list[tuple[NormedTask, int | None, int | None, date | None]] = []
     for task, field, from_field in _NORM_FIELDS:
         new = getattr(data, field)
         old = None if created else getattr(bat, battery_norms.TASK_COLUMN[task])
@@ -530,13 +518,11 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
     if clash is not None:
         raise HTTPException(status_code=400, detail=_clash_detail(data.name, clash))
 
-    # The four norms are written as dated rows by `_write_norms` once the card
+    # The two norms are written as dated rows by `_write_norms` once the card
     # has an id; the columns are set here too, as the INSERT needs `norm`.
     bat = BatteryConfig(
         norm=data.norm,
         norm_weld=data.norm_weld,
-        norm_assemble=data.norm_assemble,
-        norm_test=data.norm_test,
         weight=data.weight,
         weight_gross=data.weight_gross,
         weight_box=data.weight_box,
@@ -577,7 +563,7 @@ async def create_battery_config(db: AsyncSession, data, director: Worker) -> dic
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Створення",
-            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
+            description=f"Додав батарею «{data.name}» ({identity}; норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
         )
     )
     try:
@@ -653,7 +639,7 @@ async def update_battery_config(db: AsyncSession, battery_id: int, data, directo
         AdminActionLog(
             admin_name=director.full_name,
             action_type="Редагування",
-            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, {_stage_norms_note(data.norm_assemble, data.norm_test)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
+            description=f"Змінив батарею «{bat.name}» (норма паяння {data.norm} шт., {_weld_note(data.norm_weld)}, активна={data.is_active}{box_note}, рядків на наклейці: {len(data.label_lines)}, {_sticker_note(data.preferred_label_kind)}, {_title_note(data)})",
         )
     )
     for line in norm_lines:
