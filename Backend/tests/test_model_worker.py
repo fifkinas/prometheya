@@ -677,7 +677,7 @@ def delivered(monkeypatch):
 
 TUNING_WORDS = (
     "Назвіть деталі й підтвердьте: "
-    "Панель › Виробництво › Батареї → картка виробу → «Налаштувати модель»."
+    "Панель › Каталог › Батареї → картка виробу → «Налаштувати модель»."
 )
 
 
@@ -705,7 +705,7 @@ async def test_a_battery_is_sent_to_the_tuning_screen_by_a_button(
             [
                 {
                     "text": "Налаштувати модель",
-                    "url": f"https://erp.example.com/panel/production/batteries?model={job.battery_id}",
+                    "url": f"https://erp.example.com/panel/catalog/batteries?model={job.battery_id}",
                 }
             ]
         ]

@@ -66,7 +66,14 @@ interface ProductionPanelProps {
      * same thing.
      */
     isProgrammer?: boolean;
+    /**
+     * «Р-27d» 3d-3: the tab of «Виробництво» this screen is. Given, the strip
+     * «Розділи виробництва» is not drawn — its tabs are the section's now.
+     */
+    tab?: ProductionTab | undefined;
 }
+
+export type ProductionTab = 'flow' | 'people' | 'reconcile' | 'charts' | 'tables';
 
 /**
  * Nothing scanned, nobody bound, no pack on any stage: the plant has not used
@@ -106,6 +113,7 @@ export default function ProductionPanel({
     canErase,
     onOpenScheme,
     isProgrammer = false,
+    tab: asked,
 }: ProductionPanelProps) {
     const [storedTab, setTab] = useState('flow');
     // «Люди»: the day above the tabs, or any range up to 92 days («У-3»).
@@ -118,7 +126,7 @@ export default function ProductionPanel({
         { id: 'charts', label: 'Графіки' },
         ...(canManage ? [{ id: 'tables', label: 'Столи' }] : []),
     ];
-    const tab = tabs.some((t) => t.id === storedTab) ? storedTab : 'flow';
+    const tab = asked ?? (tabs.some((t) => t.id === storedTab) ? storedTab : 'flow');
 
     const { data, isPending, isError, error, refetch } = useQuery({
         queryKey: productionKeys.dashboard(attDate),
@@ -225,9 +233,11 @@ export default function ProductionPanel({
                 }
             />
 
-            <Tabs label="Розділи виробництва" tabs={tabs} active={tab} onChange={setTab} />
+            {asked === undefined && (
+                <Tabs label="Розділи виробництва" tabs={tabs} active={tab} onChange={setTab} />
+            )}
 
-            <TabPanel id="flow" active={tab}>
+            <TabPanel id="flow" active={tab} nested={asked !== undefined}>
                 {/* Outside the board's own states: a pack can be looked up while
                     the board is still loading or has failed («О-8», «П-2»). */}
                 <div className="mb-6">
@@ -245,7 +255,7 @@ export default function ProductionPanel({
                 ))}
             </TabPanel>
 
-            <TabPanel id="people" active={tab}>
+            <TabPanel id="people" active={tab} nested={asked !== undefined}>
                 <div role="group" aria-label="За який час" className="mb-4 flex flex-wrap gap-2">
                     <Button
                         size="sm"
@@ -285,18 +295,18 @@ export default function ProductionPanel({
                 )}
             </TabPanel>
 
-            <TabPanel id="reconcile" active={tab}>
+            <TabPanel id="reconcile" active={tab} nested={asked !== undefined}>
                 <Card padding="lg" className="min-w-0">
                     <ReconciliationView attDate={attDate} people={data?.people} />
                 </Card>
             </TabPanel>
 
-            <TabPanel id="charts" active={tab}>
+            <TabPanel id="charts" active={tab} nested={asked !== undefined}>
                 {tab === 'charts' && <ChartsView />}
             </TabPanel>
 
             {canManage && (
-                <TabPanel id="tables" active={tab}>
+                <TabPanel id="tables" active={tab} nested={asked !== undefined}>
                     <div className="flex flex-col gap-6">
                         <CurrentBatteryCard />
                         <ScanRouteCard />

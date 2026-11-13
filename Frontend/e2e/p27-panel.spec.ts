@@ -630,7 +630,7 @@ test.describe('after: «Панель»', () => {
     });
 
     test('«Зміна» embedded at 1280×800 with a mouse', async ({ browser }) => {
-        const page = await openAs(browser, DIRECTOR, '/panel/shift/shift', {
+        const page = await openAs(browser, DIRECTOR, '/panel/shift/hours', {
             width: 1280,
             height: 800,
         });

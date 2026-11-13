@@ -96,7 +96,7 @@ export default function PersonPage({ workerId: given, inPanel = false }: PersonP
             }
         >
             <Link
-                to={inPanel ? '/panel/people/people' : '/control-panel'}
+                to={inPanel ? '/panel/people/list' : '/control-panel'}
                 className="inline-flex min-h-11 items-center gap-2 self-start rounded-md px-1 text-sm font-semibold text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-0"
             >
                 <ArrowLeft size={16} aria-hidden="true" />

@@ -54,7 +54,7 @@ import { useWorkersQuery } from '@/features/foreman/api/foremanQueries';
  */
 
 /** The label kinds, in the order the tab strip shows them. */
-type PrintTab = 'worker' | 'trainee' | 'battery' | 'box';
+export type PrintTab = 'worker' | 'trainee' | 'battery' | 'box';
 
 // The two refusals `submit_mobile_print_job` would answer with, said here
 // before the request rather than after it («Л-1»). The tab stays in the strip
@@ -79,6 +79,7 @@ export default function PrintPanel({
     printFor = 'nobody',
     selfName = '',
     selfPrintRole = null,
+    tab: asked,
 }: {
     /** The holder's own payroll number — the session's `worker_id`. */
     foremanCode: string;
@@ -107,6 +108,11 @@ export default function PrintPanel({
     selfName?: string;
     /** The sticker series his own post suggests, as `print_role` on a roster row. */
     selfPrintRole?: PrintRole | null;
+    /**
+     * «Р-27d» 3d-3: the tab of «Друк» this form is. Given, the strip
+     * «Що друкуємо» is not drawn — its four are the section's tabs now.
+     */
+    tab?: PrintTab | undefined;
 }) {
     const toast = useToast();
     const canPrintForOthers = printFor !== 'nobody';
@@ -119,7 +125,8 @@ export default function PrintPanel({
 
     // Nothing is remembered between visits on purpose: whoever opens «Друк»
     // is holding a roll of worker labels far more often than anything else.
-    const [tab, setTab] = useState<PrintTab>('worker');
+    const [ownTab, setTab] = useState<PrintTab>('worker');
+    const tab = asked ?? ownTab;
 
     // --- Worker labels ---
     // With nobody else to print for, his own row is the only choice, so it
@@ -220,15 +227,17 @@ export default function PrintPanel({
         <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4">
             {/* Up to five tabs on a senior's phone, and this is the strip
                 he actually meets after tapping «Друк» in the dock. */}
-            <Tabs
-                tabs={tabs}
-                active={tab}
-                onChange={(id) => setTab(id as PrintTab)}
-                label="Що друкуємо"
-                scrollHint
-            />
+            {asked === undefined && (
+                <Tabs
+                    tabs={tabs}
+                    active={tab}
+                    onChange={(id) => setTab(id as PrintTab)}
+                    label="Що друкуємо"
+                    scrollHint
+                />
+            )}
 
-            <TabPanel id="worker" active={tab}>
+            <TabPanel id="worker" active={tab} nested={asked !== undefined}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                         Етикетки працівника
@@ -337,7 +346,7 @@ export default function PrintPanel({
                 </Card>
             </TabPanel>
 
-            <TabPanel id="trainee" active={tab}>
+            <TabPanel id="trainee" active={tab} nested={asked !== undefined}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                         Етикетки для стажерів
@@ -349,7 +358,7 @@ export default function PrintPanel({
                 </Card>
             </TabPanel>
 
-            <TabPanel id="battery" active={tab}>
+            <TabPanel id="battery" active={tab} nested={asked !== undefined}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                         Наклейки на батарею
@@ -366,7 +375,7 @@ export default function PrintPanel({
                 </Card>
             </TabPanel>
 
-            <TabPanel id="box" active={tab}>
+            <TabPanel id="box" active={tab} nested={asked !== undefined}>
                 <Card padding="lg">
                     <h2 className="mb-1 text-lg font-semibold tracking-tight text-ink">
                         Наклейки на коробки

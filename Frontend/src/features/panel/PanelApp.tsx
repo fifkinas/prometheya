@@ -34,7 +34,15 @@ import PanelHeader from './PanelHeader';
 import PanelItemBody, { type PanelItemContext } from './PanelItemBody';
 import PanelNav from './PanelNav';
 import { resolvePanelPlace, type PanelPlace } from './panelLanding';
-import { itemPath, openSections, type PanelItemId } from './sections';
+import {
+    SOURCE_HOME,
+    openSections,
+    opensSource,
+    sourcePath,
+    tabPath,
+    type OpenTab,
+    type SourceId,
+} from './sections';
 import { useCoarsePointer, usePanelSession } from './usePanelSession';
 
 /** The worker id in `?worker=`, or null when there is none or it is not an id. */
@@ -59,15 +67,25 @@ interface PanelAppProps {
     renderPerson?: (workerId: number) => ReactNode;
 }
 
+/** Is this tab where an item of the eight-section panel lives now (its «нове» mark, its line)? */
+function homeSource(section: string, tab: string): SourceId | null {
+    const hit = (Object.keys(SOURCE_HOME) as SourceId[]).find(
+        (id) => SOURCE_HOME[id][0] === section && SOURCE_HOME[id][1] === tab,
+    );
+    return hit ?? null;
+}
+
 /**
- * «Панель» («Р-27», pass 3; P-79): the control panel, the foreman's panel and
- * the HR page as one application, eight sections by rights (`sections.ts`).
+ * «Панель» («Р-27», pass 3; P-79; ten sections since «Р-27d» 3d-3): the
+ * control panel, the foreman's panel and the HR page as one application,
+ * sections by rights (`sections.ts`).
  *
  * The shell: the sections in a sidebar (a desktop with a mouse) or a rail
  * (a finger up to 1280 px, any screen 768–1023 px), the bar of S8 above the
  * section, and below 768 px the phone's strip (`TopBar`) instead of both. The
- * address names the section and the item; a section with more than one open
- * item draws them as a row of tabs under its heading.
+ * address names the section and the tab. Two levels (R1): the sidebar and ONE
+ * row of tabs under the section's title; a section this session opens with
+ * one tab draws no row, and its title is the tab's name (R6).
  *
  * The door: when nothing opens, the panel says so in words and offers the way
  * to the cabinet. Nothing here decides a right — the registry reads the
@@ -106,8 +124,13 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     }, []);
 
     const viewerStep = rankOf(rank, role);
-    const open = openSections({ permissions, allowed, rank: viewerStep });
-    const openIds = new Set(open.flatMap((section) => section.items.map((item) => item.id)));
+    const rights = { permissions, allowed, rank: viewerStep };
+    const open = openSections(rights);
+    // The items of the eight-section panel this session opens: the bundle's
+    // list, the search and the «нове» marks still speak in their ids.
+    const openIds = new Set(
+        (Object.keys(SOURCE_HOME) as SourceId[]).filter((id) => opensSource(id, rights)),
+    );
     const behindDoor = permissions.includes('access_control_panel');
 
     const [attDate, setAttDate] = useState<string>(todayLocalISO());
@@ -174,15 +197,17 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // door is only what the type asks for.
     const place: Exclude<PanelPlace, { kind: 'redirect' }> =
         target.kind === 'redirect' ? { kind: 'door' } : target;
-    const activeItem = place.kind === 'item' ? place.item.id : null;
+    const activePath = place.kind === 'tab' ? tabPath(place.section.path, place.tab.key) : null;
 
-    // The item already open is not opened again: no navigation, no history
+    // The tab already open is not opened again: no navigation, no history
     // entry, nothing drawn anew. A person asked for on it is still handed over.
-    const goTo = (id: PanelItemId, worker?: number) => {
+    const goToPath = (path: string, worker?: number) => {
         setFocusWorkerId(worker ?? null);
-        if (id === activeItem) return;
-        void navigate(itemPath(id));
+        if (path === activePath) return;
+        void navigate(path);
     };
+    const goTo = (id: SourceId, worker?: number) => goToPath(sourcePath(id), worker);
+    const goToTab = (section: string, tab: string) => goToPath(tabPath(section, tab));
 
     // Ctrl+K on a desktop, ⌘K on a Mac — for a session the search has rows for.
     const searchable = Boolean(dashboardData);
@@ -219,35 +244,37 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     // The item the arrival asked for: `?worker=` is a person in «Люди»,
     // `?mode=scheme` is «Розподіл». The panel goes there once, whatever the
     // address said, when this session opens it.
-    const [arrivalItem] = useState<PanelItemId | null>(() =>
+    const [arrivalItem] = useState<SourceId | null>(() =>
         arrivedFor !== null ? 'people' : boardAsk !== null ? 'personnel' : null,
     );
+    const arrivalPath = arrivalItem ? sourcePath(arrivalItem) : null;
     const [arrivalDone, setArrivalDone] = useState(false);
-    if (arrivalItem !== null && !arrivalDone && activeItem === arrivalItem) setArrivalDone(true);
+    if (arrivalPath !== null && !arrivalDone && activePath === arrivalPath) setArrivalDone(true);
     const arrivalPending =
         isReady && arrivalItem !== null && !arrivalDone && openIds.has(arrivalItem);
 
     // Leaving «Розподіл» forgets the ask: coming back opens the mode this
     // person left it in.
-    const [lastItem, setLastItem] = useState<PanelItemId | null>(activeItem);
-    if (lastItem !== activeItem) {
-        setLastItem(activeItem);
-        if (lastItem === 'personnel' && boardAsk !== null) setBoardAsk(null);
+    const boardPath = sourcePath('personnel');
+    const [lastPath, setLastPath] = useState<string | null>(activePath);
+    if (lastPath !== activePath) {
+        setLastPath(activePath);
+        if (lastPath === boardPath && boardAsk !== null) setBoardAsk(null);
     }
 
     if (isAuthChecking || !isReady) {
         return <FullScreenLoader label="Завантажуємо панель" />;
     }
 
-    if (arrivalPending && arrivalItem !== activeItem) {
-        return <Navigate to={itemPath(arrivalItem)} replace />;
+    if (arrivalPending && arrivalPath !== null && arrivalPath !== activePath) {
+        return <Navigate to={arrivalPath} replace />;
     }
 
     const goToHit = (target: SearchTarget) => goTo(target.section, target.workerId);
     const canOpenBoard = openIds.has('personnel');
     const openScheme = () => {
         setBoardAsk('scheme');
-        void navigate(itemPath('personnel'));
+        void navigate(boardPath);
     };
 
     const userLabel = bundleLabel(role, roleLabel);
@@ -256,15 +283,24 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         (link) => !(link.to === '/foreman-dashboard' && openIds.has('shift')),
     );
 
-    // Each section links its first open item by the whole address: the bare
+    // The tab's «нове»: the changes of the item that lives there now.
+    const freshOf = (section: string, tab: OpenTab) => {
+        const source = homeSource(section, tab.key);
+        return source ? fresh.get(source) : undefined;
+    };
+    // «Р-17»: the open trial questions, on «Стажування» and its section.
+    const trialsOf = (section: string, tab: OpenTab) =>
+        section === 'people' && tab.key === 'trainees' ? openTrials : 0;
+
+    // Each section links its first open tab by the whole address: the bare
     // `/panel/<section>` is only ever redirected («Р-27e»).
     const sectionNav: (NavItem & { to: string })[] = open.map((section) => {
-        const trials = section.items.some((item) => item.id === 'people') ? openTrials : 0;
-        const dot = section.items.some((item) => fresh.has(item.id));
-        const first = section.items[0];
+        const trials = section.tabs.reduce((sum, tab) => sum + trialsOf(section.path, tab), 0);
+        const dot = section.tabs.some((tab) => freshOf(section.path, tab));
+        const first = section.tabs[0];
         return {
             id: section.id,
-            to: first ? itemPath(first.id) : `/panel/${section.path}`,
+            to: first ? tabPath(section.path, first.key) : `/panel/${section.path}`,
             label: section.label,
             icon: section.icon,
             ...(trials > 0 ? { badge: trials } : {}),
@@ -273,7 +309,9 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     });
 
     const activeSection = place.kind === 'door' ? null : place.section;
-    const title = activeSection?.label ?? 'Панель';
+    // R6: a section left with one tab is called by that tab.
+    const soleTab = activeSection?.tabs.length === 1 ? activeSection.tabs[0] : undefined;
+    const title = soleTab?.label ?? activeSection?.label ?? 'Панель';
 
     const openSearch = () => {
         setFocusWorkerId(null);
@@ -328,15 +366,15 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         showDrafts,
         setShowDrafts,
         goTo,
+        goToTab,
         openScheme: canOpenBoard ? openScheme : undefined,
         focusWorkerId,
         boardAsk,
-        paymentsOpen: openIds.has('payments'),
     };
 
     // «И-6i»: on a computer «Розподіл» fills the panel's height and the page has
-    // nothing to scroll; every other item scrolls as before.
-    const fill = activeItem === 'personnel';
+    // nothing to scroll; every other tab scrolls as before.
+    const fill = activePath === boardPath;
 
     let body: ReactNode;
     if (place.kind === 'door') {
@@ -364,28 +402,34 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
     } else if (place.kind === 'person') {
         body = renderPerson?.(place.workerId) ?? null;
     } else {
-        const { section, item } = place;
-        const items = section.items;
-        const freshHere = fresh.get(item.id);
+        const { section, tab } = place;
+        const tabs = section.tabs;
+        const freshHere = freshOf(section.path, tab);
+        const tabId = `${section.path}-${tab.key}`;
+        const content = (
+            <CardBoundary key={tabId} name={tab.label}>
+                <PanelItemBody section={section.path} tab={tab.key} open={tab.open} ctx={ctx} />
+            </CardBoundary>
+        );
         body = (
             <>
-                {/* «Ю»: only the item a change is about says so, in one line. */}
+                {/* «Ю»: only the tab a change is about says so, in one line. */}
                 {changes.data?.entries[0] && freshHere && (
                     <ChangesStrip entries={freshHere} upTo={changes.data.entries[0].at} />
                 )}
                 <h1 className="hidden text-2xl leading-tight font-bold tracking-tight text-ink md:block">
-                    {section.label}
+                    {title}
                 </h1>
-                {items.length > 1 ? (
+                {tabs.length > 1 ? (
                     <>
                         <Tabs
                             variant="line"
                             label={`Розділ «${section.label}»`}
-                            tabs={items.map((entry) => {
-                                const trials = entry.id === 'people' ? openTrials : 0;
-                                const marked = fresh.has(entry.id);
+                            tabs={tabs.map((entry) => {
+                                const trials = trialsOf(section.path, entry);
+                                const marked = Boolean(freshOf(section.path, entry));
                                 return {
-                                    id: entry.id,
+                                    id: `${section.path}-${entry.key}`,
                                     label: entry.label,
                                     ...(trials > 0
                                         ? { badge: trials }
@@ -394,27 +438,25 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                                           : {}),
                                 };
                             })}
-                            active={item.id}
-                            onChange={(id) => goTo(id as PanelItemId)}
+                            active={tabId}
+                            onChange={(id) =>
+                                goToTab(section.path, id.slice(section.path.length + 1))
+                            }
                             scrollHint
                         />
                         <TabPanel
-                            id={item.id}
-                            active={item.id}
+                            id={tabId}
+                            active={tabId}
                             {...(fill && {
                                 className: 'lg:flex lg:min-h-0 lg:flex-1 lg:flex-col',
                             })}
                         >
-                            <CardBoundary key={item.id} name={item.label}>
-                                <PanelItemBody id={item.id} ctx={ctx} />
-                            </CardBoundary>
+                            {content}
                         </TabPanel>
                     </>
                 ) : (
-                    <TabPanel nested id={item.id} active={item.id}>
-                        <CardBoundary key={item.id} name={item.label}>
-                            <PanelItemBody id={item.id} ctx={ctx} />
-                        </CardBoundary>
+                    <TabPanel nested id={tabId} active={tabId}>
+                        {content}
                     </TabPanel>
                 )}
             </>
@@ -493,7 +535,11 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         fill ? 'lg:min-h-0' : ''
                     }`}
                 >
-                    {asked.kind === 'redirect' && <Navigate to={asked.to} replace />}
+                    {/* The query travels along: `?model=` (the Telegram link to
+                        «Налаштування моделі»), `?worker=`, `?mode=scheme`. */}
+                    {asked.kind === 'redirect' && (
+                        <Navigate to={`${asked.to}${location.search}`} replace />
+                    )}
                     {/* «Р-27e»: the content area's own boundary. An item that
                         suspends — a lazy screen (the person page, «Розподіл»),
                         a chart's chunk without a nearer boundary — shows this
@@ -505,8 +551,8 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                         previous item on screen with no sign that a click took. */}
                     <Suspense
                         key={
-                            place.kind === 'item'
-                                ? place.item.id
+                            place.kind === 'tab'
+                                ? `${place.section.path}-${place.tab.key}`
                                 : place.kind === 'person'
                                   ? `person-${place.workerId}`
                                   : place.kind
