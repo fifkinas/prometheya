@@ -715,6 +715,12 @@ TRADE_DOOR_OTHER_POST = (
 OFFICE_DOOR_ONLY_OFFICE = (
     "Ви призначаєте лише посади групи «Інше». Іншу посаду призначає бригадир або відділ кадрів."
 )
+# «БХ-1»: the office key alone, moving a person off an office post onto a post
+# outside «Інше» -- that move is the register right's as well as the key's.
+OFFICE_DOOR_OFF_OFFICE = (
+    "Ви призначаєте лише посади групи «Інше». "
+    "Перевести людину з посади цієї групи на іншу може керівник зміни, директор або програміст."
+)
 TRADE_DOOR_SENIOR_POST = (
     "Посаду «{label}» призначає бригадир або відділ кадрів — вона старша за робітничу."
 )

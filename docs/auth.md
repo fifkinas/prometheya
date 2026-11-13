@@ -1953,6 +1953,15 @@ with «Посади групи «Інше» призначає керівник 
 external; `order_manager` stays behind `ASSIGN_EXTERNAL_POSTS`, the programmer's
 key, and the key here never reaches it.
 
+The key alone puts a person on an office post and moves them between office
+posts; moving them off «Інше» onto any other post takes `REGISTER_WORKERS`
+besides the key (fix of 13.11.2026, asked in `update_worker_profile`). Without
+it the key was the register right's post half in two steps — a person below the
+holder's rank onto an office post, then off it onto any post strictly below that
+rank, so a rank-5 key-only bundle could make a group leader. A key-only caller
+reads «Ви призначаєте лише посади групи «Інше». Перевести людину з посади цієї
+групи на іншу може керівник зміни, директор або програміст.»
+
 The key is asked at the same four doors as the partner's
 (`admin_authority.office_refusal`): `role_grant_refusal` (onto the post and off
 it), `admin_posts.assert_registrable_bundle` (registration),

@@ -146,9 +146,12 @@ def external_refusal(actor: Worker, *codes: str | None) -> str | None:
 # (`role_service.update_role`) -- and it is **outside the rank ladder for these
 # posts, up to the holder's own rank**: the rank-4 group leader gives the
 # rank-4 «Бухгалтер» and «HR-Менеджер», which the strictly-below rule would
-# refuse him, and changes the post of a person who wears one of them -- the
-# post and nothing else on that card (`may_change_office_post`) -- so that the
-# one who gave the post can take it back. Never above his own rank: a director
+# refuse him, and the ladder opens the card of a person who wears one of them
+# for the post alone, nothing else on it (`may_change_office_post`). Moving
+# that person off «Інше» onto any other post is additionally the wide door's,
+# REGISTER_WORKERS, asked in `update_worker_profile`: the key alone moves a
+# person only between office posts, or it would launder any post below its
+# holder's rank through an office one. Never above his own rank: a director
 # who raises «HR-менеджер» to rank 6 from «Права посади» has not thereby handed
 # every group leader rank 6. Everything else about the target is as before --
 # the ladder on every other act on that card (`can_manage` does not know the
@@ -220,11 +223,13 @@ def may_change_office_post(actor: Worker, target: Worker) -> bool:
     """«БХ-1»: the one act the office key opens on a card the ladder keeps shut.
 
     The target wears an office post's bundle within the key's reach
-    (`office_reach`), so the holder may change that post -- back to a floor
-    post, or to another office post -- and nothing else: not the password, the
-    archive, the rights, the devices or any other field. The caller asks it
-    only for a request that changes the post alone; the new bundle still goes
-    through `role_grant_refusal`.
+    (`office_reach`), so the ladder opens the card for that post and nothing
+    else: not the password, the archive, the rights, the devices or any other
+    field. The caller asks it only for a request that changes the post alone;
+    the new bundle still goes through `role_grant_refusal`. A move off «Інше»
+    onto a non-office post is additionally the wide door's (REGISTER_WORKERS),
+    asked in `update_worker_profile`, so a key-only holder moves the person
+    between office posts only.
     """
     return office_reach(actor, target.system_role)
 
