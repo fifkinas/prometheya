@@ -261,8 +261,8 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
 
     return (
         <Card padding="md" className="mx-auto max-w-[800px]">
-            <h2 className="mb-4 flex flex-wrap items-center gap-2 border-b border-line pb-2.5 text-lg font-semibold text-info">
-                <ShieldCheck size={20} aria-hidden="true" className="shrink-0" />
+            <h2 className="mb-4 flex flex-wrap items-center gap-2 border-b border-line pb-2.5 text-lg font-semibold text-ink">
+                <ShieldCheck size={20} aria-hidden="true" className="shrink-0 text-ink-muted" />
                 <span className="min-w-0">Журнал дій</span>
                 <span className="rounded-full bg-surface-raised px-2 py-0.5 text-sm font-semibold text-ink-muted">
                     {/* While a search is running the bare total is a lie about
@@ -344,7 +344,9 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                 )}
             </fieldset>
 
-            <div className="mb-4 flex flex-col gap-3">
+            {/* The field's label sits flush with «Період» above it, not indented
+                to the text inside the box. */}
+            <div className="mb-4 flex flex-col gap-3 [&_label]:pl-0">
                 <Input
                     label="Пошук"
                     placeholder="Ім’я, дія, дата або час"
@@ -386,11 +388,13 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                                 Показано {from + 1}–{from + rows.length} з {visible.length}
                             </p>
                         )}
-                        <div className="flex flex-col gap-2">
+                        {/* «Р-27f»: plain rows under one divider, as every other
+                            list; a deletion says so in its words, in danger. */}
+                        <ul className="m-0 flex list-none flex-col p-0">
                             {rows.map((log) => (
-                                <div
+                                <li
                                     key={log.id}
-                                    className={`bg-canvas p-3 rounded-md border-l-4 ${log.action === 'Видалення' ? 'border-danger' : 'border-info'}`}
+                                    className="border-t border-line py-3 first:border-t-0 first:pt-0"
                                 >
                                     <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                                         <span className="text-ink inline-flex min-w-0 items-center gap-1.5 font-semibold">
@@ -401,16 +405,25 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                                             />
                                             <span className="truncate">{log.admin}</span>
                                         </span>
-                                        <span className="shrink-0 text-ink-muted text-xs">
-                                            {log.action} · {log.time}
+                                        <span className="shrink-0 text-[13px] text-ink-muted">
+                                            <span
+                                                className={
+                                                    log.action === 'Видалення'
+                                                        ? 'font-semibold text-danger'
+                                                        : undefined
+                                                }
+                                            >
+                                                {log.action}
+                                            </span>{' '}
+                                            · {log.time}
                                         </span>
                                     </div>
                                     <div className="text-ink-muted text-sm leading-relaxed">
                                         {log.desc}
                                     </div>
-                                </div>
+                                </li>
                             ))}
-                        </div>
+                        </ul>
                         <Pagination
                             page={current}
                             pageCount={pageCount}

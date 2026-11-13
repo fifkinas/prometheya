@@ -70,7 +70,9 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                 className="flex w-full flex-col gap-1 py-3 text-left hover:bg-surface-hover focus-visible:bg-surface-hover"
             >
                 <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-                    <span className="text-base font-semibold text-ink">{orderTitle(order)}</span>
+                    <span className="font-mono text-base font-semibold text-ink">
+                        {orderTitle(order)}
+                    </span>
                     <span className="text-base text-ink">{order.customer}</span>
                     {order.external_number && (
                         <span className="text-sm text-ink-muted">
@@ -78,7 +80,7 @@ function OrderRow({ order, today, onOpen }: { order: Order; today: string; onOpe
                         </span>
                     )}
                 </span>
-                <span className="text-sm text-ink">{itemsLine(order.items)}</span>
+                <span className="font-mono text-sm text-ink">{itemsLine(order.items)}</span>
                 <span className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm text-ink-muted">
                     <span>
                         розміщено {kyivDayClock(order.placed_at)} · {order.placed_by_name}
