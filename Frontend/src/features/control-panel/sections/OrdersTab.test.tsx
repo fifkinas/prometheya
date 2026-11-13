@@ -186,7 +186,12 @@ describe('OrdersTab', () => {
         );
         await user.click(await screen.findByRole('button', { name: /№ 31/ }));
 
-        expect(await screen.findByText('Замовлення № 31')).toBeInTheDocument();
+        // «№ 31» is a mono span inside the title («Р-27f»).
+        expect(
+            await screen.findByText(
+                (_, el) => el?.textContent === 'Замовлення № 31' && el.tagName === 'SPAN',
+            ),
+        ).toBeInTheDocument();
         expect(ordersApi.get).toHaveBeenCalledWith(31);
     });
 

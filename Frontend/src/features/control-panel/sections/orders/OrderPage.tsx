@@ -75,7 +75,9 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                     {order.items.map((item) => (
                         <tr key={item.battery_id} className="border-b border-line">
                             <th scope="row" className="py-2 pr-4 text-left font-normal">
-                                <span className="block font-semibold text-ink">{item.article}</span>
+                                <span className="block font-mono font-semibold text-ink">
+                                    {item.article}
+                                </span>
                                 {item.display_name && (
                                     <span className="block text-ink-muted">
                                         {item.display_name}
@@ -617,7 +619,9 @@ export default function OrderPage({
                 <CardHeader
                     title={
                         <span className="flex flex-wrap items-center gap-3">
-                            Замовлення {orderTitle(order)}
+                            <span>
+                                Замовлення <span className="font-mono">{orderTitle(order)}</span>
+                            </span>
                             <Badge tone={STATUS_TONES[order.status]} size="sm">
                                 {STATUS_WORDS[order.status]}
                             </Badge>
