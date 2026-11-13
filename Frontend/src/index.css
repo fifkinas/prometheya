@@ -179,8 +179,9 @@
      a plain vmin step, until 13.11) — drawn beside the «Заряд» gauge, the
      largest figure that fits. Two bounds: the width of «112 %» in the gauge's text
      column (a size container, so `cqi` is that column; three tabular digits and
-     the half-size sign measure 2.46 em in Inter ExtraBold, so 40cqi leaves
-     ≈ 1.5 % spare — any three digits, the digits being tabular), and the 27vmin block
+     the half-size sign measure 2.33 em in IBM Plex Sans at its heaviest since
+     «Р-27f», so 40cqi leaves ≈ 7 % spare — any three digits, the digits being
+     tabular), and the 27vmin block
      less the caption, the two gaps and the tallest pair of lines under it.
      Line height 0.75: the digits stand 0.74 em tall, so the ink fills the box. */
   --text-st-charge: min(40cqi, calc((25.7vmin - 2.7 * var(--text-st-body) - 1.2 * var(--text-st-title)) / 0.75));
