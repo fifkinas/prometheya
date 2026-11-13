@@ -202,18 +202,16 @@ class BatteryConfigPayload(BaseModel):
     # the journal line prints those words instead of a number nobody stands
     # behind.
     norm_weld: int | None = Field(default=None, gt=0)
-    # The assembly and the testing norm («У-5a», 02.10.2026) under the same
-    # rule as the welding one: None is «не задана», and nothing defaults them.
-    norm_assemble: int | None = Field(default=None, gt=0)
-    norm_test: int | None = Field(default=None, gt=0)
-    # «КЯ-18»: the date a CHANGED norm runs from, one shape for the four. None
+    # No assembly or testing norm («У-5b», 13.11.2026, the owner's word): only
+    # welding and soldering have one. An old client still sending
+    # `norm_assemble` / `norm_test` and their dates is not refused -- the body
+    # ignores unknown fields, as it does every other one.
+    # «КЯ-18»: the date a CHANGED norm runs from, one shape for both. None
     # is today; a past date is an explicit correction (the journal says so); a
     # future one is refused by the service with its Ukrainian sentence. A date
     # beside a norm that did not change writes nothing.
     norm_valid_from: date | None = None
     norm_weld_valid_from: date | None = None
-    norm_assemble_valid_from: date | None = None
-    norm_test_valid_from: date | None = None
     # The number alone. Until 04.09.2026 this was unconstrained free text, and
     # two cards filled in «1,95 кг» printed «Вага: 1,95 кг кг» on every sticker
     # for a month -- the renderer appends the unit itself. It is refused here

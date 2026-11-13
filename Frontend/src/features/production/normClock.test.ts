@@ -45,10 +45,33 @@ describe('the norm clock in words («У-5»)', () => {
     });
 
     it('names a missing norm with its task and article', () => {
-        expect(clockLines(clock({ task: 'assembly', norm: null }), true)).toEqual({
-            main: 'Норму збирання для 8S4P не задано',
+        expect(clockLines(clock({ task: 'welding', norm: null }), true)).toEqual({
+            main: 'Норму зварювання для 8S4P не задано',
             details: [],
         });
+    });
+
+    it('says assembly and testing carry no norm at all, not a missing one («У-5b»)', () => {
+        expect(clockLines(clock({ task: 'assembly', norm: null }), true)).toEqual({
+            main: 'Для збирання норми немає — рахуються вироби',
+            details: [],
+        });
+        expect(clockLines(clock({ task: 'testing', norm: null }), false).main).toBe(
+            'Для ВТК норми немає — рахуються вироби',
+        );
+        const run = {
+            task: 'assembly' as const,
+            battery_id: 7,
+            battery_name: '8S4P',
+            start: '2026-10-02T05:05:00+00:00',
+            end: '2026-10-02T11:30:00+00:00',
+            packs: 60,
+            fraction: null,
+        };
+        expect(segmentText(run)).toBe('08:05–14:30 · 8S4P × 60 · без норми');
+        expect(segmentText({ ...run, task: 'soldering' })).toBe(
+            '08:05–14:30 · 8S4P × 60 · норму не задано',
+        );
     });
 
     it('counts to the first premium unit between the norm and the threshold', () => {

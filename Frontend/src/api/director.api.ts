@@ -209,10 +209,9 @@ export const BatteryConfigSchema = z.object({
     // form shipped with, not because anybody timed a shift. null is «не задана»
     // and the card says those words instead of a number nobody stands behind.
     norm_weld: z.number().nullable(),
-    // The assembly and the testing norm («У-5a», 02.10.2026), under the same
-    // rule: null is «не задана». Defaulted for a reply from before the columns.
-    norm_assemble: z.number().nullable().default(null),
-    norm_test: z.number().nullable().default(null),
+    // No assembly or testing norm («У-5b», 13.11.2026): only welding and
+    // soldering have one. A reply from an older server that still carries
+    // `norm_assemble` / `norm_test` parses — z.object drops unknown keys.
     // The number alone. Until 04.09.2026 it was the whole phrase, and two cards
     // filled in «1,95 кг» printed «Вага: 1,95 кг кг» -- the sticker appends the
     // unit itself.
@@ -465,8 +464,11 @@ export const BatteryDetailsSchema = z.object({
 });
 export type BatteryDetails = z.infer<typeof BatteryDetailsSchema>;
 
-/** «КЯ-18»: the four tasks a card keeps a norm for, as the server names them. */
-export const NormTaskSchema = z.enum(['soldering', 'welding', 'assembly', 'testing']);
+/**
+ * «КЯ-18»: the tasks a card keeps a norm for, as the server names them — two
+ * since «У-5b» (13.11.2026): assembly and testing have no norm.
+ */
+export const NormTaskSchema = z.enum(['soldering', 'welding']);
 export type NormTask = z.infer<typeof NormTaskSchema>;
 
 /**
@@ -1171,15 +1173,11 @@ export interface BatteryConfigPayload {
     // on all twelve live cards because that is what the form shipped with, not
     // because anybody timed a shift.
     norm_weld: number | null;
-    norm_assemble: number | null;
-    norm_test: number | null;
     // «КЯ-18»: the ISO date a CHANGED norm runs from; null or absent is today.
     // A past date is a correction; the server refuses a future one. A date
     // beside a norm that did not move writes nothing.
     norm_valid_from?: string | null;
     norm_weld_valid_from?: string | null;
-    norm_assemble_valid_from?: string | null;
-    norm_test_valid_from?: string | null;
     // Digits and at most one separator. The server refuses anything else rather
     // than tidying it, so what is sent here is what the sticker will say.
     weight: string | null;

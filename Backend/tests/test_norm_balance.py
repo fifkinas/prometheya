@@ -192,6 +192,34 @@ async def test_no_day_with_a_norm_is_no_balance(db, make_worker):
     assert norm_balance.sheet_line(data) is None
 
 
+async def test_assembly_and_testing_days_count_nothing_on_the_balance(db, make_worker):
+    """«У-5b»: only welding and soldering have a norm; a welder's day beside them is unchanged."""
+    card = await a_card(db, norm_weld=10)
+    person = await make_worker("worker")
+    await scans(db, card, person, "assembled", 12, days_ago=3)
+    await scans(db, card, person, "assembled", 9, days_ago=2)
+    # Those nine were verdicts at a testing table; a pack's stage has no «tested_ok».
+    await db.execute(
+        text(
+            "UPDATE stage_events SET stage = 'tested_ok' WHERE worker_id = :w "
+            "AND scanned_at >= :start AND scanned_at < :end"
+        ),
+        {
+            "w": person.id,
+            "start": start_of_day_kyiv(today_kyiv() - timedelta(days=2)),
+            "end": start_of_day_kyiv(today_kyiv() - timedelta(days=1)),
+        },
+    )
+    await scans(db, card, person, "welded", 8, days_ago=1)
+
+    data = await norm_balance.person_balance(
+        db, person.id, today_kyiv() - timedelta(days=5), today_kyiv()
+    )
+    # The assembly and the testing day are no days of the balance; the weld is −20 %.
+    assert [d["date"] for d in data["days"]] == [ago(1)]
+    assert data["balance_percent"] == -20.0
+
+
 async def test_the_board_column_and_the_phone_line_carry_the_window_figure(
     db, client, auth_cookie, make_worker
 ):

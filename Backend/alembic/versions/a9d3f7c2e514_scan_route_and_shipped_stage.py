@@ -1,7 +1,7 @@
 """«Етапи зі сканером»: the scanned stages and the stage an order shipped by («ЗВ-0a»)
 
 Revision ID: a9d3f7c2e514
-Revises: c2e8a4f6b913
+Revises: 157880891d9a
 Create Date: 2026-11-13
 
 - `production_settings` gains `scan_assembly`, `scan_welding`,
@@ -32,7 +32,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a9d3f7c2e514"
-down_revision: str | None = "c2e8a4f6b913"
+down_revision: str | None = "157880891d9a"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

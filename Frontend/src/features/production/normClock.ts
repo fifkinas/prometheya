@@ -26,6 +26,13 @@ const TASK_WORDS: Record<NormClock['task'], string> = {
     testing: 'ВТК',
 };
 
+/**
+ * «У-5b» (13.11.2026): only welding and soldering keep a norm. At assembly and
+ * testing («ВТК») a norm is not missing — there is none to set — so the words say that
+ * instead of inviting someone to type one.
+ */
+const NORMED_TASKS: ReadonlySet<string> = new Set(['welding', 'soldering']);
+
 /** «≈ 1 год 05 хв» — the time left, whole minutes; under a minute is «менше хвилини». */
 function leftText(seconds: number): string {
     if (seconds < 60) return 'менше хвилини';
@@ -51,6 +58,9 @@ export interface ClockLines {
 export function clockLines(clock: NormClock, own: boolean): ClockLines {
     const article = clock.battery_name;
     const task = TASK_WORDS[clock.task];
+    if (!NORMED_TASKS.has(clock.task)) {
+        return { main: `Для ${task} норми немає — рахуються вироби`, details: [] };
+    }
     if (clock.norm === null) {
         return { main: `Норму ${task} для ${article} не задано`, details: [] };
     }
@@ -80,7 +90,12 @@ export function clockLines(clock: NormClock, own: boolean): ClockLines {
 /** «08:05–14:30 · 3S4P × 60 · 0,40 норми» — one segment of the day. */
 export function segmentText(segment: NormClock['segments'][number]): string {
     const span = `${kyivClock(segment.start)}–${kyivClock(segment.end)}`;
-    const share = segment.fraction === null ? 'норму не задано' : fractionText(segment.fraction);
+    const share =
+        segment.fraction !== null
+            ? fractionText(segment.fraction)
+            : NORMED_TASKS.has(segment.task)
+              ? 'норму не задано'
+              : 'без норми';
     return `${span} · ${segment.battery_name} × ${segment.packs} · ${share}`;
 }
 

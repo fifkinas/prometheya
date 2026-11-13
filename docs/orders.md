@@ -14,6 +14,7 @@ this file describes what is built and grows with each item.
 | У-3 (+У-3a, У-3b) | the bar by stage, the date by each article's tempo and the queue, the export, productivity per person × stage | deployed 03.10.2026 |
 | У-4 (+У-4a) | the pick by order at assembly, the confirmation card with ticks, the model after every scan | deployed 03.10.2026 |
 | У-5 (+У-5a) | the norm as a clock for everybody who scans: what is left, the hour, the day in segments; the assembly and ВТК norms | deployed 03.10.2026 |
+| У-5b | the norm only at welding and soldering: the assembly and ВТК norms removed (migration `157880891d9a`) | on dev 13.11.2026 |
 | У-7 | the write-off by the assembly scan, behind a «Склад» switch (off until the owner switches it on after a stocktake) | deployed 03.10.2026 |
 | У-2c | money on the order — a price per item and a total | not built: the owner's word; needs a new migration after `b7e3d9a2c614` (`e5b8c2f7a931` is on the plant, so it cannot be amended in place) |
 
@@ -249,14 +250,18 @@ and `…/thumb`) admit a worker cookie or the station's kiosk cookie on the plan
 LAN (`catalog_media_reader = instruction_reader`); the immutable cache behind
 the `?v=` digest stays, so fifty scans of one article fetch the model once.
 
-## The norm as a clock («У-5», «У-5a»)
+## The norm as a clock («У-5», «У-5a», «У-5b»)
 
-**A norm for every scanned stage.** A battery card carries four norms a shift:
-`norm_weld` (welding), `norm` (soldering) and, since «У-5a», `norm_assemble`
-(assembly) and `norm_test` (ВТК) — NULL or above zero, typed on the card as
-«Норма збирання» and «Норма ВТК». An empty one is «не задано» and the clock says
-so instead of counting; a soldering norm of 1 is the old placeholder and reads
-the same. Packers and feeders have no coefficient: nothing is scanned there.
+**A norm for welding and soldering only.** A battery card carries two norms a
+shift: `norm_weld` (welding) and `norm` (soldering). «У-5a» added assembly and
+ВТК norms; «У-5b» (13.11.2026) removed them — the owner, 07.11.2026: «у нас на этапе сборки нормы нет … лучше полностью убрать норму для сборки … только у пайки и сварки». An
+assembler's and a tester's day keeps its count, its credit and the station's
+count; it has no share, no clock to a norm, «Норма %» is «—», and the balance
+and the premium count nothing for it. Their clock's words are «Для збирання
+норми немає — рахуються вироби», never «не задано». An empty welding norm is
+«не задано» and the clock says so instead of counting; a soldering norm of 1 is
+the old placeholder and reads the same. Packers and feeders have no
+coefficient: nothing is scanned there.
 
 **What counts** (`services/norms_service.day_norms`). Since «КЯ-3» (25.10.2026)
 the clock nets: it reads the lines of `core/credit` — a pack's first scan of a
