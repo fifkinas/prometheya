@@ -738,7 +738,7 @@ class Specialization(Base):
         # order, and both would have to learn it.
         CheckConstraint(
             "group_code IS NULL OR group_code IN "
-            "('solderer', 'welder', 'handyman', 'feeder', 'management')",
+            "('solderer', 'welder', 'handyman', 'feeder', 'management', 'office')",
             name="ck_specializations_group",
         ),
         CheckConstraint(

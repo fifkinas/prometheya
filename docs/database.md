@@ -2094,6 +2094,19 @@ group that has none («У групі «…» немає типової поса�
 списку»); beside a post, the post must be one of that group's; a bare post is
 still accepted from a tablet that has not reloaded since the deploy.
 
+**The sixth group, `office` «Інше», is «БХ-1»** (`b8d4f2a6c913`, 13.11.2026).
+`ck_specializations_group_code` admits six codes; a stray code is first filed
+back to NULL and counted (repair, then constrain). `hr_manager` and
+`order_manager` move into it and lose any default mark; `accountant` (the post
+and a builtin bundle of the same code) and `order_clerk` (a post with its own
+`post_{id}` bundle) are inserted beside them next to HR in the drag-order, each
+with the plant's default `pay_rate_id`. The group has no default
+post, and the card refuses one. The downgrade refuses while anybody wears
+`accountant` or `order_clerk`; otherwise it removes them, puts `hr_manager`
+back under management, leaves `order_manager` with no group and narrows the
+CHECK to five. Who may appoint into the group: `docs/auth.md` «The office posts
+and their key».
+
 `scripts/check_migration_repairs.py` stage `[40/61]` is the rehearsal, and it
 sits **before** the final downgrade stage rather than after it: `[61/61]` ends
 below this revision, and a stage numbered after it would run against a database
