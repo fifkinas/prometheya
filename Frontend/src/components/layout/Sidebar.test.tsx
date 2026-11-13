@@ -105,7 +105,7 @@ describe('Sidebar', () => {
 
     it('does not offer the screen the person is already standing on', () => {
         // Anywhere inside «Панель» is standing on it.
-        renderSidebar(['access_control_panel', 'view_warehouse'], '/panel/warehouse/warehouse');
+        renderSidebar(['access_control_panel', 'view_warehouse'], '/panel/warehouse/stock');
 
         expect(screen.queryByRole('button', { name: 'Панель' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Склад' })).toBeInTheDocument();

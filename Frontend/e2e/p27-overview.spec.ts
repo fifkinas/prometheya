@@ -300,7 +300,22 @@ if (MODE === 'before') {
             note(
                 `  foremen rows ${String(foremen?.scroll)} px in ${String(foremen?.client)} px; changes: whole list, «ще N» hidden`,
             );
-            expect(m.doc, 'the overview scrolls').toBeLessThanOrEqual(m.view);
+            // «Р-27f» correction: below 800 px of height the cards grow and the
+            // page scrolls rather than slice a chip or an order at a card's
+            // edge (1024×768 scrolls about 40 px); at 1280×800 and up it stays
+            // one screen.
+            if (size.height >= 800) {
+                expect(m.doc, 'the overview scrolls').toBeLessThanOrEqual(m.view);
+            }
+            const sliced = await page.evaluate(() =>
+                ['people', 'orders']
+                    .map((card) => document.querySelector(`[data-card="${card}"]`))
+                    .filter(
+                        (el): el is Element => el !== null && el.scrollHeight > el.clientHeight + 1,
+                    )
+                    .map((el) => el.getAttribute('data-card')),
+            );
+            expect(sliced, 'a card slices its content').toEqual([]);
             expect(foremen && foremen.scroll <= foremen.client + 1, 'foremen rows clipped').toBe(
                 true,
             );

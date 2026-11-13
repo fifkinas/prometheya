@@ -62,11 +62,13 @@ from core.role_registry import (
 from core.schemas import post_label
 from core.security import permissions_for
 from core.sessions import revoke_others, revoke_table_sessions
+from core.spec_registry import ensure_specs_fresh
 from core.timeutils import as_aware, now_kyiv
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services import worker_journal
 from services.admin_authority import (
     assert_can_manage,
+    assert_may_change_post,
     can_manage,
     role_grant_refusal,
     self_role_change_refusal,
@@ -731,8 +733,13 @@ async def apply_post_rights(
     actor: Worker | None,
     keep_session: str | None = None,
     keep_overrides: bool = False,
+    office_post_only: bool = False,
 ) -> dict | None:
     """A post change resets the rights to the new post's base. No commit.
+
+    `office_post_only` («БХ-1») says the caller's request changes the post
+    alone and touches an office post: the office key then opens this one act
+    on a card the ladder keeps shut (`admin_authority.may_change_office_post`).
 
     The owner's decision (29.08.2026): manual deviations do not survive a
     move — «сбрасываются на базовые». So this repoints `system_role` to the
@@ -786,10 +793,12 @@ async def apply_post_rights(
         return None
 
     if actor is not None:
+        # «БХ-1»: the office key's guards read the post dictionary snapshot.
+        await ensure_specs_fresh(db)
         refusal = self_role_change_refusal(actor, worker, target)
         if refusal:
             raise ForbiddenError(refusal)
-        assert_can_manage(actor, worker)
+        assert_may_change_post(actor, worker, post_only=office_post_only)
         # `target` is a role CODE here, not a person — the worker is `worker`.
         # The three-argument form is (actor, subject, role); getting it wrong
         # would pass a string where a Worker is read and blow up only on the
@@ -936,6 +945,7 @@ async def apply_post_base(db: AsyncSession, worker_id: int, actor: Worker) -> di
             "effective": [p.value for p in permissions_for(worker)],
         }
 
+    await ensure_specs_fresh(db)
     refusal = role_grant_refusal(actor, worker, target)
     if refusal:
         raise ForbiddenError(refusal)

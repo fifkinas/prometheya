@@ -31,6 +31,10 @@ export default function ForemenCard({ rows }: { rows: readonly ForemanRow[] }) {
         <OverviewCard
             id="foremen"
             title="Зміни бригадирів"
+            // Size-contained on a desktop: its rows give way inside (tight
+            // mode, below), so they must not make the row taller — the people
+            // card beside it sets the row's floor.
+            className="lg:[contain:size]"
             aside={
                 <span className="text-[13px] text-ink-subtle tabular-nums">
                     вивантаження о {EXPORT_HOUR}

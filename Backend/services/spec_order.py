@@ -60,6 +60,11 @@ _MANAGEMENT_HEAD = {
     "sub_admin": 5,
     "hr": 6,
     "hr_manager": 7,
+    # «БХ-1» (13.11.2026): the two new office posts read right after HR --
+    # the bundle and the post of «Бухгалтер» are one person, as `hr` and
+    # 'hr_manager' are, and the plant's order clerk follows them.
+    "accountant": 8,
+    "order_clerk": 9,
 }
 
 # Dictionary posts sort after the management heads whatever their position:

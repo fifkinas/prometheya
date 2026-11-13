@@ -49,7 +49,7 @@ export class CardBoundary extends Component<Props, State> {
                 <button
                     type="button"
                     onClick={() => window.location.reload()}
-                    className="rounded-md bg-accent px-4 py-2 font-semibold text-on-accent"
+                    className="rounded-md bg-accent px-4 py-2 text-base font-semibold text-on-accent"
                 >
                     Перезавантажити сторінку
                 </button>

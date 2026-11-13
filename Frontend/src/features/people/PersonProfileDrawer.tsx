@@ -96,7 +96,7 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
                     {profile.data?.page && (
                         <Link
                             to={`/panel/people/${workerId}`}
-                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10 ${
+                            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-base font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10 ${
                                 extra ? '' : 'flex-1'
                             }`}
                         >

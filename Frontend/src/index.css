@@ -1,14 +1,43 @@
 @import "tailwindcss";
 
-/* Self-hosted variable Inter. Before this @font-face existed, 'Inter' in the
-   font stack silently fell back to the device font (Segoe UI / Roboto), so
-   the app looked different on every screen in the plant. The PWA workbox
-   glob already precaches woff2, so this loads from the service worker after
-   the first visit. */
+/* «Р-27f» (the owner's pick, 13.11.2026): IBM Plex, self-hosted — the
+   plant's LAN may have no internet, so no font CDN. Plex Sans is one variable
+   file (wght 100–700, wdth 75–100): text at 100 %, headings at 80 %, and its
+   digits are tabular by default (every figure is 600 units wide). Plex Mono
+   600 is for article numbers, serials and codes only — never big figures
+   (P-110). Both cover every Ukrainian letter, ’ U+2019, ʼ U+02BC, ₴ and №
+   (checked with fontTools); Plex Mono lacks U+2009 / U+202F, which fall back
+   to the next face in the stack. The PWA workbox glob precaches woff2, so
+   after the first visit they load from the service worker. Licence:
+   public/fonts/OFL.txt. */
 @font-face {
-  font-family: 'Inter';
-  src: url('/fonts/InterVariable.woff2') format('woff2');
-  font-weight: 100 900;
+  font-family: 'IBM Plex Sans';
+  src: url('/fonts/IBMPlexSans-Variable.woff2') format('woff2');
+  font-weight: 100 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Plex Sans draws ʼ U+02BC (the Ukrainian apostrophe the UI writes, «пʼятниця»)
+   as a 600-unit glyph with the ink in its right half, so the word reads
+   «п ʼятниця». This one-glyph companion is Plex Sans' own ’ outline under
+   U+02BC (variations kept), named apart because the OFL reserves «Plex» for
+   unmodified fonts; unicode-range keeps it off every other character. */
+@font-face {
+  font-family: 'Prometheya Apostrophe';
+  src: url('/fonts/PrometheyaApostrophe-Variable.woff2') format('woff2');
+  font-weight: 100 700;
+  font-stretch: 75% 100%;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+02BC;
+}
+
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/fonts/IBMPlexMono-SemiBold.woff2') format('woff2');
+  font-weight: 600;
   font-style: normal;
   font-display: swap;
 }
@@ -56,7 +85,8 @@
   --color-line: var(--p-line);
   --color-line-strong: var(--p-line-strong);
 
-  /* Акцент (фірмовий бурштиновий) */
+  /* The accent: the plant's orange («Р-27f», palette A). White on it is
+     3.35 : 1, so a label on a filled accent is at least 16 px and 600. */
   --color-accent: var(--p-accent);
   --color-accent-hover: var(--p-accent-hover);
   --color-accent-text: var(--p-accent-text);
@@ -77,6 +107,11 @@
      stay the amber. theme.test.ts holds Tailwind to that lookup. */
   --text-color-warning: var(--p-warning-text);
   --color-info: var(--p-info);
+  /* Ink on a filled status colour: `on-status` on success, danger and info,
+     `on-warning` on the yellow. Dark in the dark theme, where every status
+     fill is light; in the light theme white, except on the yellow. */
+  --color-on-status: var(--p-on-status);
+  --color-on-warning: var(--p-on-warning);
 
   /* «Я-3»: the hall drawn as a floor plan. The floor, the walls by material,
      the text on a table filled with its zone's tint. */
@@ -115,8 +150,11 @@
   --shadow-2: var(--p-shadow-2);
   --shadow-3: var(--p-shadow-3);
 
-  /* Шрифт */
-  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Type («Р-27f»): Plex Sans for everything, Plex Mono for codes
+     (`font-mono`). The fallbacks are the systems' own UI faces; the
+     apostrophe companion leads only because its unicode-range is U+02BC. */
+  --font-sans: 'Prometheya Apostrophe', 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Consolas, 'Liberation Mono', monospace;
 
   /* The kiosk scale («СК-17»): the table's tablet or monitor is a fixed
      screen from 800 to 1920 px wide, read at arm's length, and the
@@ -162,36 +200,47 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --p-canvas: #08080a;
-  --p-surface: #131317;
-  --p-surface-raised: #1c1c22;
-  --p-surface-hover: #24242b;
+  /* «Р-27f»: palette A, the approved warm graphite with the plant's orange
+     (concept A of the Р-27 rounds, the owner's pick of 13.11.2026). Values
+     from the measured look contract (`p27_r4/look/tokens.css`), WCAG on
+     canvas / surface / raised: ink 16.6 / 15.5 / 14.1, muted 8.5 / 7.9 / 7.2,
+     subtle 5.7 / 5.4 / 4.9, accent-text 8.2 / 7.6 / 7.0. */
+  --p-canvas: #121110;
+  --p-surface: #1a1917;
+  --p-surface-raised: #23211e;
+  --p-surface-hover: #2c2925;
   /* «Т-7»: under a code a scanner reads off a screen. White in either theme:
      the scanner reads the symbol off its quiet zone, whatever the screen is set to. */
   --p-scan-ground: #ffffff;
 
-  --p-ink: #fafafa;
-  --p-ink-muted: #a1a1ab;
-  /* Not zinc-500: #71717a reads 3.51:1 on --p-surface-raised, under the
-     4.5:1 the shop floor needs. #84848e is 4.58 on raised, 5.0 on surface
-     (live-browser pass, 26.08.2026), and still clearly below ink-muted. */
-  --p-ink-subtle: #84848e;
+  --p-ink: #f3f0ea;
+  --p-ink-muted: #b4ada2;
+  --p-ink-subtle: #948d82;
 
-  --p-line: #2b2b33;
-  --p-line-strong: #3f3f4a;
+  --p-line: #2f2c28;
+  --p-line-strong: #46423c;
 
-  --p-accent: #eab308;
-  --p-accent-hover: #facc15;
-  --p-accent-text: #facc15;
-  --p-on-accent: #0a0a0a;
+  /* White on the orange is 3.35 : 1 — under 4.5, so every label on a filled
+     accent is at least 16 px and 600 (Button's primary, the badge button);
+     a small selected chip takes the accent's tint and `accent-text` instead. */
+  --p-accent: #e9631c;
+  --p-accent-hover: #f2753a;
+  --p-accent-text: #ff8c52;
+  --p-on-accent: #ffffff;
 
-  --p-success: #10b981;
-  --p-danger: #ef4444;
-  --p-danger-solid: #dc2626;  /* white text: 4.83 */
-  --p-warning: #f59e0b;
-  --p-warning-text: #f59e0b;  /* one amber for both roles here: 9.32 on canvas,
-                                 5.42 at worst, its 15 % tint on surface-hover */
-  --p-info: #3b82f6;
+  --p-success: #2dbe6c;
+  --p-danger: #ff6a55;
+  --p-danger-solid: #d3301e;  /* white text: 4.99 */
+  /* Moved from A's #f4b42a towards yellow (hue 81 → 88 in OKLCH) so the
+     orange accent and a warning are told apart: 2.05 : 1 between them, was
+     1.82. One colour for both roles here: 11.6 on canvas, 6.3 at worst, its
+     15 % tint on surface-hover. A warning still never speaks by colour alone. */
+  --p-warning: #f6c431;
+  --p-warning-text: #f6c431;
+  --p-info: #5b9bf0;
+  /* Every status fill is light here, so the ink on it is dark: 6.6–11.6 : 1. */
+  --p-on-status: #121110;
+  --p-on-warning: #121110;
 
   /* «Я-3», the hall as a floor plan. The floor is one step above the canvas
      so a room reads as a room; walls are near-white ink, brick a warm hatch,
@@ -199,8 +248,8 @@
      at 18 % they tint the floor, at full strength a reserved table takes
      dark text (on-zone 7.9–11.2 : 1, the tint as text on its own 18 % fill
      5.6–7.4 : 1). */
-  --p-hall-floor: #111114;
-  --p-hall-wall: #d4d4d8;
+  --p-hall-floor: #191816;
+  --p-hall-wall: #d6d2cb;
   --p-hall-brick: #c47a4a;
   --p-hall-glass: #5b8fd1;
   --p-on-zone: #0a0a0a;
@@ -226,11 +275,11 @@
   --p-chart-7: #9085e9;
   --p-chart-8: #e66767;
 
-  --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
-  --p-shadow-2: 0 4px 16px rgb(0 0 0 / 0.35);
-  --p-shadow-3: 0 16px 48px rgb(0 0 0 / 0.5);
+  --p-shadow-1: 0 1px 2px rgb(0 0 0 / 0.45);
+  --p-shadow-2: 0 6px 18px rgb(0 0 0 / 0.38);
+  --p-shadow-3: 0 18px 48px rgb(0 0 0 / 0.55);
 
-  --p-overlay: rgb(0 0 0 / 0.78);
+  --p-overlay: rgb(10 9 8 / 0.74);
   --p-shadow: rgb(0 0 0 / 0.45);
 
   --p-batch-ok: #22c07e;
@@ -252,39 +301,41 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  --p-canvas: #f6f6f7;
-  --p-surface: #ffffff;
+  /* «Р-27f»: palette A in light — ink 15.5 / 16.8 / 17.5 on canvas /
+     surface / raised, muted 7.1 / 7.7 / 8.0, subtle 5.0 / 5.4 / 5.6. */
+  --p-canvas: #f2f1ee;
+  --p-surface: #fbfaf8;
   --p-surface-raised: #ffffff;
-  --p-surface-hover: #f0f0f2;
+  --p-surface-hover: #ebe9e4;
   --p-scan-ground: #ffffff;
 
-  --p-ink: #18181b;
-  --p-ink-muted: #52525b;
-  /* Not zinc-500: #71717a is 4.47:1 on --p-canvas — three thousandths under
-     AA. #6e6e77 is 4.67 on canvas, 5.05 on white (live pass, 26.08.2026). */
-  --p-ink-subtle: #6e6e77;
+  --p-ink: #1b1916;
+  --p-ink-muted: #55504a;
+  --p-ink-subtle: #6d675f;
 
-  --p-line: #e4e4e7;
-  --p-line-strong: #d4d4d8;
+  --p-line: #e0ddd6;
+  --p-line-strong: #cbc6bd;
 
-  --p-accent: #eab308;
-  --p-accent-hover: #ca8a04;
-  /* Бурштин як ТЕКСТ на білому нечитабельний, тому для текстової
-     ролі акценту тримаємо окремий, темніший відтінок. */
-  --p-accent-text: #854d0e;
-  --p-on-accent: #1a1400;
+  --p-accent: #e9631c;
+  --p-accent-hover: #d2541a;
+  /* The orange as TEXT is 3.0 : 1 on canvas and 3.35 on white, so the text
+     role of the accent has its own darker shade: 5.2 on canvas, 5.9 on white. */
+  --p-accent-text: #b13f0c;
+  --p-on-accent: #ffffff;
 
-  --p-success: #059669;
-  --p-danger: #dc2626;
-  --p-danger-solid: #b91c1c;  /* white text: 7.0 — darker still, because the
-                                 surface behind it here is white */
-  --p-warning: #d97706;
-  /* The accent-text reason again: this amber is an edge and a fill, and as
-     words it measures 2.95 on canvas and 3.19 on white. #92400e is 6.56 on
-     canvas, 7.09 on white, 6.23 on surface-hover, and on the amber's 15 % tint
-     5.63 over canvas, 6.04 over white, 5.37 over surface-hover. */
-  --p-warning-text: #92400e;
+  --p-success: #17803f;
+  --p-danger: #c2281a;
+  --p-danger-solid: #b42318;  /* white text: 6.6 */
+  /* Moved from A's #db9a12 towards yellow (hue 78 → 83) so the accent and a
+     warning stand 1.52 : 1 apart, was 1.38. This yellow is an edge and a
+     fill; as words it would be 2.0 on canvas, hence the text role below. */
+  --p-warning: #dea514;
+  /* #8a4a0a: 5.2 at worst, on the yellow's 15 % tint over surface-hover. */
+  --p-warning-text: #8a4a0a;
   --p-info: #2563eb;
+  /* White on success, danger and info (5.0–5.8 : 1); the yellow takes ink (8.5). */
+  --p-on-status: #ffffff;
+  --p-on-warning: #1b1916;
 
   /* «Я-3» on white: the tints are deep, so 18 % is a pale wash and a
      reserved table at full strength carries white text (6.2–7.7 : 1; the
@@ -315,15 +366,15 @@
   --p-chart-7: #6250d6;
   --p-chart-8: #e34948;
 
-  --p-shadow-1: 0 1px 2px rgb(24 24 27 / 0.06);
-  --p-shadow-2: 0 4px 16px rgb(24 24 27 / 0.08);
-  --p-shadow-3: 0 16px 48px rgb(24 24 27 / 0.16);
+  --p-shadow-1: 0 1px 2px rgb(27 25 22 / 0.06);
+  --p-shadow-2: 0 6px 18px rgb(27 25 22 / 0.08);
+  --p-shadow-3: 0 18px 48px rgb(27 25 22 / 0.16);
 
-  /* 0.45 until the modal backdrop stopped blurring the page underneath.
-     Without the blur that let headings show through the dim; the dark theme
-     was already at 0.78 and needed nothing. */
-  --p-overlay: rgb(24 24 27 / 0.62);
-  --p-shadow: rgb(24 24 27 / 0.12);
+  /* Palette A's dim. 0.45 let headings show through once the modal backdrop
+     stopped blurring the page; A's 0.55 over its warm canvas is the measured
+     value of the approved look. */
+  --p-overlay: rgb(27 25 22 / 0.55);
+  --p-shadow: rgb(27 25 22 / 0.12);
 
   --p-batch-ok: #0f9a62;
   --p-batch-bad: #d12f2a;
@@ -425,13 +476,21 @@
     min-height: 100vh;
     background-color: var(--p-canvas);
     color: var(--p-ink);
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-sans);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     /* Сірий прямокутник під пальцем на планшеті виглядає як збій. */
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* «Р-27f»: section titles and headings take Plex Sans's condensed width
+     (the IBM Plex row of P-103b: 80 %, the weight each heading already
+     carries). The station keeps the normal width — its screens are measured
+     to the pixel at that width (`html.kiosk`, see above). */
+  html:not(.kiosk) :where(h1, h2, h3) {
+    font-stretch: 80%;
   }
 
   /* Перенесено з видаленого TabletApp.scss — там ці правила були
@@ -536,11 +595,6 @@
   100% { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes pulse-glow {
-  0%, 100% { opacity: 1; text-shadow: 0 0 15px rgb(234 179 8 / 0.25); }
-  50% { opacity: 0.7; text-shadow: none; }
-}
-
 .animate-fade-in {
   animation: fadeUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
@@ -638,6 +692,15 @@ html {
   --p-badge-tip: #f5f4f2;
   --p-badge-tip-line: #e4e1dc;
   --p-badge-sun: #8a4b06;
+  /* «Р-27f»: the approved glass recipe (P-103a, the owner's Hik B pick of
+     07.11.2026) — the theme's surface at 80 %, blur 14 px, saturate 1.15, one
+     hairline. For a layer content scrolls under and nothing else: the
+     panel's top bar once the page has moved under it, the phone's dock and
+     its sheet «Ще» (pass 3d-5). Never a card, tile, button, drawer or the
+     sidebar: text over moving content loses contrast. */
+  --glass-bg: color-mix(in srgb, var(--p-surface) 80%, transparent);
+  --glass-filter: blur(14px) saturate(1.15);
+  --glass-line: var(--p-line);
 }
 html,
 [data-theme="dark"] {
@@ -658,6 +721,14 @@ html,
   --color-badge-tip: var(--p-badge-tip);
   --color-badge-tip-line: var(--p-badge-tip-line);
   --color-badge-sun: var(--p-badge-sun);
+  --color-glass-edge: var(--glass-line);
+}
+/* `glass` (with any variant: `data-[under=true]:glass`) paints the recipe
+   above; `border-glass-edge` is its hairline. */
+@utility glass {
+  background-color: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
 }
 
 /* «Р-27», pass 3a: the panel's rail. A finger up to 1280 px wide, or any

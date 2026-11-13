@@ -1,114 +1,215 @@
 import {
+    Archive,
+    BatteryCharging,
+    BookOpen,
+    CalendarCheck,
     ClipboardCheck,
-    Contact,
+    ClipboardList,
+    Computer,
+    Cpu,
     Factory,
+    FileSpreadsheet,
+    Gauge,
+    GitCompare,
+    GraduationCap,
+    Hammer,
+    Headphones,
+    History,
     KeyRound,
     LayoutDashboard,
+    LayoutGrid,
+    LibraryBig,
+    LineChart,
     LockKeyhole,
+    Map as MapIcon,
+    Package,
+    Palette,
+    Printer,
+    Puzzle,
+    ScanLine,
     Settings,
+    ShieldAlert,
     ShieldCheck,
+    SlidersHorizontal,
+    Sun,
+    Table2,
+    Tags,
+    Timer,
+    Truck,
+    UserRound,
     Users,
+    Wallet,
     Warehouse,
     type LucideIcon,
 } from 'lucide-react';
 
-import type { NavItem } from '@/components/layout/types';
 import { NAV, type TabId } from '@/features/control-panel/nav';
 
 /**
- * The registry of the one panel «Панель» («Р-27», pass 3; P-79, the owner
- * 06.11.2026: «и в коде, и на деле» — no separate pages for the foreman, the
- * management and the people).
+ * The registry of the one panel «Панель» («Р-27d», pass 3d-3; P-105b).
  *
- * Eight sections in the order the owner approved them on S8 («Огляд»,
- * «Зміна», «Люди», «Виробництво», «Якість», «Склад», «Система», «Безпека»),
- * and under them every screen the three old pages had: the seventeen sections
- * of the former control panel with their ids unchanged (`NAV`, the list a
- * bundle's section list names, «Р-16»), the foreman's panel as «Зміна», the HR
- * page's body as «Штат» in «Люди», and the access cards of «Система» as
- * «Доступи й ключі» in «Безпека».
+ * Ten sections and under each ONE row of tabs (R1) — the sidebar and the tab
+ * row are the only two levels. A tab is named by what it shows (R2); a thing
+ * lives in one place (R3); rights only hide (R6).
  *
- * A section is drawn when at least one of its items opens; an item opens by
- * the same three questions the control panel asked (its right, the bundle's
- * list, the rank — `opensSection`), and every former control-panel item also
- * behind the door it stood behind, `access_control_panel`. The server still
- * refuses every route behind an item on its own.
+ * **Sources.** The rights that open a tab are the rights that opened the
+ * screen it shows before the move: the twenty-one items of the eight-section
+ * panel (the seventeen of `nav.ts`, «Зміна», «Штат» and «Доступи й ключі»).
+ * They stay here as `SOURCES`, unchanged, because a bundle's narrowed list
+ * («Р-16») still names those ids and the server still checks those rights.
+ * A tab is made of parts; each part opens by one source (plus the rights the
+ * screen inside it asked for) and names the screens it draws. The parity
+ * test (`sections.parity.test.ts`, R8) holds every shape of today to the
+ * screens it opened before, part by part.
+ *
+ * The server refuses every route behind a tab on its own; nothing here widens
+ * what anybody may open.
  */
 
-/** An item's id: one of the seventeen, or one of the three pages brought in. */
-export type PanelItemId = TabId | 'shift' | 'staff' | 'security';
+/** An item of the eight-section panel, by the id a bundle's list names it. */
+export type SourceId = TabId | 'shift' | 'staff' | 'security';
 
-export interface PanelItem extends NavItem {
-    id: PanelItemId;
-    /** Opens on any one of these rights (two cards, two rights: «Безпека»). */
+/** The rule one source opened by — exactly the rule of its item before the move. */
+export interface PanelSource {
+    id: SourceId;
+    permission?: string;
+    /** Opens on any one of these rights. */
     anyPermission?: readonly string[];
-    /**
-     * Behind the panel's door, `access_control_panel`: every former
-     * control-panel section is. «Зміна» and «Штат» never were — the foreman
-     * and HR opened their own pages without it.
-     */
+    /** Shut while the session holds this right («Виробництво» on its own, «КЯ-4»). */
+    withoutPermission?: string;
+    minRank?: number;
+    /** Behind the panel's door, `access_control_panel`. */
     behindDoor: boolean;
-    /**
-     * The id a bundle's narrowed list names this item by («Р-16»), or null
-     * when the list does not apply. The lists hold the seventeen ids, so the
-     * items brought in answer to the id of the section they came out of:
-     * «Доступи й ключі» to `system`, «Штат» to `people`. The list narrows and
-     * never widens.
-     */
+    /** The id a bundle's narrowed list names it by, or null when the list does not apply. */
     listedAs: TabId | null;
 }
 
-export interface PanelSection {
-    /** Never equal to an item id: both name a tab and a tab panel. */
+/** A screen a part draws, for the parity test; it may ask for more rights of its own. */
+export interface ScreenUse {
+    screen: string;
+    needs?: readonly string[];
+}
+
+/**
+ * One part of a tab: what opens it and what it draws. A tab opens when any of
+ * its parts does; the body draws the open parts (`PanelItemBody`).
+ */
+export interface TabPart {
+    /** Unique within its tab; the body asks for parts by it. */
     id: string;
-    /** The address: `/panel/<path>/<item>`. */
+    source: SourceId;
+    /** Further rights, all of them — the ones the screen inside asked for. */
+    needs?: readonly string[];
+    /** An alternative: shut while this other source opens (it draws the same thing). */
+    unless?: SourceId;
+    screens: readonly (string | ScreenUse)[];
+}
+
+export interface PanelTab {
+    /** Stable English key: the address is `/panel/<section>/<key>`. */
+    key: string;
+    label: string;
+    icon: LucideIcon;
+    parts: readonly TabPart[];
+}
+
+export interface PanelSection {
+    /** Never equal to a tab's id: both name a tab and a tab panel. */
+    id: string;
+    /** The address: `/panel/<path>/<tab>`. */
     path: string;
     label: string;
     icon: LucideIcon;
-    items: readonly PanelItem[];
+    tabs: readonly PanelTab[];
 }
 
-/** One of the seventeen, as it was, now behind the door and on the list. */
-function former(id: TabId): PanelItem {
-    const item = NAV.find((entry) => entry.id === id);
-    if (!item) throw new Error(`nav.ts has no section «${id}»`);
-    return { ...item, behindDoor: true, listedAs: id };
+/** A section as one session sees it: only its open tabs, each with its open parts. */
+export interface OpenTab extends PanelTab {
+    /** The ids of the parts that open for this session. */
+    open: readonly string[];
+}
+export interface OpenSection extends Omit<PanelSection, 'tabs'> {
+    tabs: readonly OpenTab[];
 }
 
-/** «Зміна»: the foreman's panel, opened by the right the shift report needs. */
-const SHIFT: PanelItem = {
-    id: 'shift',
-    label: 'Зміна',
-    icon: ClipboardCheck,
-    permission: 'submit_reports',
-    behindDoor: false,
-    listedAs: null,
-};
+// --- the sources -----------------------------------------------------------
 
-/** «Штат»: the HR page's body, opened by the right that page asked for. */
-const STAFF: PanelItem = {
-    id: 'staff',
-    label: 'Штат',
-    icon: Contact,
-    permission: 'view_all_logs',
-    behindDoor: false,
-    listedAs: 'people',
-};
-
-/**
- * «Доступи й ключі»: the cards of «Система» whose subject is access — the
- * registry of shared accesses and offboarding («И-5b», `manage_accesses`)
- * and the Hik-Connect keys («ХК-3», `manage_system`). Either right opens it;
- * each card inside keeps its own.
- */
-const SECURITY: PanelItem = {
-    id: 'security',
-    label: 'Доступи й ключі',
-    icon: KeyRound,
-    anyPermission: ['manage_accesses', 'manage_system'],
+/** The seventeen as `nav.ts` holds them: behind the door, on the bundle's list. */
+const NAV_SOURCES = NAV.map((item): PanelSource => ({
+    id: item.id,
+    ...('permission' in item && { permission: item.permission }),
+    ...('withoutPermission' in item && { withoutPermission: item.withoutPermission }),
+    ...('minRank' in item && { minRank: item.minRank }),
     behindDoor: true,
-    listedAs: 'system',
-};
+    listedAs: item.id,
+}));
+
+export const SOURCES: Readonly<Record<SourceId, PanelSource>> = Object.fromEntries([
+    ...NAV_SOURCES.map((source) => [source.id, source]),
+    // The foreman's panel: the right the shift report needs, never behind the door.
+    ['shift', { id: 'shift', permission: 'submit_reports', behindDoor: false, listedAs: null }],
+    // The HR page's body: the right that page asked for, never behind the door.
+    ['staff', { id: 'staff', permission: 'view_all_logs', behindDoor: false, listedAs: 'people' }],
+    // «Доступи й ключі»: the access cards, on either of their two rights.
+    [
+        'security',
+        {
+            id: 'security',
+            anyPermission: ['manage_accesses', 'manage_system'],
+            behindDoor: true,
+            listedAs: 'system',
+        },
+    ],
+]) as Record<SourceId, PanelSource>;
+
+/** What decides whether a tab opens: the session's own answer. */
+export interface PanelRights {
+    permissions: readonly string[];
+    /** The bundle's narrowed list («Р-16»), or null for every item. */
+    allowed?: readonly string[] | null;
+    /** The bundle's rank; unknown opens nothing behind a rank. */
+    rank?: number | null;
+}
+
+/** Does this source open for these rights — the item's rule before the move. */
+export function opensSource(id: SourceId, { permissions, allowed, rank }: PanelRights): boolean {
+    const source = SOURCES[id];
+    const has = (right: string) => permissions.includes(right);
+    return (
+        (!source.permission || has(source.permission)) &&
+        (!source.anyPermission || source.anyPermission.some(has)) &&
+        (!source.withoutPermission || !has(source.withoutPermission)) &&
+        (!source.behindDoor || has('access_control_panel')) &&
+        (source.listedAs === null || !allowed || allowed.includes(source.listedAs)) &&
+        (source.minRank === undefined || (rank != null && rank >= source.minRank))
+    );
+}
+
+/** Does this part open: its source, its own rights, and not its alternative. */
+export function opensPart(part: TabPart, rights: PanelRights): boolean {
+    return (
+        opensSource(part.source, rights) &&
+        (part.needs ?? []).every((right) => rights.permissions.includes(right)) &&
+        (part.unless === undefined || !opensSource(part.unless, rights))
+    );
+}
+
+// --- the ten sections ------------------------------------------------------
+
+const viewProduction = ['view_production'];
+/** A screen of the production panel: by «Огляд» for a reader of everyone, on its own for the rest. */
+const floor = (screen: string, needs: readonly string[] = []): TabPart[] => [
+    { id: 'main', source: 'main', needs: [...viewProduction, ...needs], screens: [screen] },
+    { id: 'own', source: 'production', needs, screens: [screen] },
+];
+/** A form of `PrintPanel`: in the panel behind its door, and in the foreman's page without it. */
+const printForm = (screen: string, needs: readonly string[] = []): TabPart[] => [
+    { id: 'panel', source: 'print', needs, screens: [screen] },
+    { id: 'foreman', source: 'shift', needs: ['print_labels', ...needs], screens: [screen] },
+];
+const one = (source: SourceId, screen: string): TabPart[] => [
+    { id: source, source, screens: [screen] },
+];
 
 export const PANEL_SECTIONS: readonly PanelSection[] = [
     {
@@ -116,27 +217,287 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         path: 'overview',
         label: 'Огляд',
         icon: LayoutDashboard,
-        items: [former('main'), former('changes'), former('audit')],
+        tabs: [
+            { key: 'today', label: 'Сьогодні', icon: Sun, parts: one('main', 'overview.today') },
+            { key: 'hall', label: 'Зал', icon: MapIcon, parts: one('main', 'overview.hall') },
+        ],
     },
-    { id: 'sec-shift', path: 'shift', label: 'Зміна', icon: ClipboardCheck, items: [SHIFT] },
+    {
+        id: 'sec-shift',
+        path: 'shift',
+        label: 'Зміна',
+        icon: ClipboardCheck,
+        // R1: the foreman's page lost its own row of six. The shift is these
+        // four; «Друк», «Штат», «Столи» and «Склад» left for their sections
+        // (P-105b fork 4 ★).
+        tabs: [
+            {
+                key: 'hours',
+                label: 'Люди і години',
+                icon: Timer,
+                parts: one('shift', 'shift.hours'),
+            },
+            {
+                key: 'output',
+                label: 'Виробіток',
+                icon: Hammer,
+                parts: one('shift', 'shift.output'),
+            },
+            // 3d-2: the defect form out of «Виробіток»'s history modal.
+            {
+                key: 'defects',
+                label: 'Брак',
+                icon: ShieldAlert,
+                parts: one('shift', 'shift.defects'),
+            },
+            // «День» (3d-2): «Статуси бригадирів», «Зведення та вивантаження»,
+            // «Закриття дня» and «Фінальне зведення» — the shift's life, draft →
+            // closed → exported, for whoever closes the day: the rule of
+            // «Огляд › Вивантаження й табель» they came from.
+            { key: 'day', label: 'День', icon: CalendarCheck, parts: one('main', 'shift.day') },
+        ],
+    },
     {
         id: 'sec-people',
         path: 'people',
         label: 'Люди',
         icon: Users,
-        items: [former('people'), former('personnel'), former('payments'), STAFF],
+        tabs: [
+            {
+                key: 'list',
+                label: 'Список',
+                icon: Users,
+                parts: [
+                    {
+                        id: 'panel',
+                        source: 'people',
+                        screens: [
+                            'people.list',
+                            { screen: 'people.new_worker', needs: ['register_workers'] },
+                            { screen: 'people.archive', needs: ['archive_workers'] },
+                        ],
+                    },
+                    {
+                        id: 'staff',
+                        source: 'staff',
+                        unless: 'people',
+                        screens: [
+                            'people.list',
+                            'people.new_worker',
+                            { screen: 'people.archive', needs: ['archive_workers'] },
+                        ],
+                    },
+                    // «До заповнення», under the list until it becomes its filter (3d-1).
+                    { id: 'todo', source: 'staff', screens: ['people.todo'] },
+                    // The foreman's «Штат» — the form alone, for whoever has no list.
+                    {
+                        id: 'foreman',
+                        source: 'shift',
+                        needs: ['register_workers'],
+                        screens: ['people.new_worker'],
+                    },
+                ],
+            },
+            {
+                key: 'attendance',
+                label: 'Явка',
+                icon: CalendarCheck,
+                parts: [
+                    { id: 'calendar', source: 'staff', screens: ['people.calendar'] },
+                    { id: 'door', source: 'door', screens: ['people.door'] },
+                ],
+            },
+            {
+                key: 'board',
+                label: 'Розподіл',
+                icon: LayoutGrid,
+                parts: one('personnel', 'people.board'),
+            },
+            {
+                key: 'trainees',
+                label: 'Стажування',
+                icon: GraduationCap,
+                parts: [
+                    {
+                        id: 'panel',
+                        source: 'people',
+                        needs: ['register_workers'],
+                        screens: ['people.trainees'],
+                    },
+                    {
+                        id: 'failed',
+                        source: 'people',
+                        needs: ['archive_workers'],
+                        screens: ['people.failed'],
+                    },
+                    {
+                        id: 'staff',
+                        source: 'staff',
+                        unless: 'people',
+                        needs: ['register_workers'],
+                        screens: ['people.trainees'],
+                    },
+                ],
+            },
+            {
+                key: 'payments',
+                label: 'Оплати',
+                icon: Wallet,
+                parts: [
+                    { id: 'panel', source: 'payments', screens: ['people.payments'] },
+                    {
+                        id: 'staff',
+                        source: 'staff',
+                        needs: ['export_salary'],
+                        screens: ['people.payments'],
+                    },
+                ],
+            },
+            {
+                // R7: the dictionary is the section's last tab.
+                key: 'posts',
+                label: 'Посади',
+                icon: Tags,
+                parts: [
+                    {
+                        id: 'main',
+                        source: 'main',
+                        needs: ['manage_posts'],
+                        screens: ['people.posts'],
+                    },
+                    {
+                        id: 'staff',
+                        source: 'staff',
+                        needs: ['manage_posts'],
+                        screens: ['people.posts'],
+                    },
+                ],
+            },
+        ],
     },
     {
         id: 'sec-production',
         path: 'production',
         label: 'Виробництво',
         icon: Factory,
-        items: [
-            former('production'),
-            former('batteries'),
-            former('orders'),
-            former('print'),
-            former('instructions'),
+        tabs: [
+            { key: 'flow', label: 'Потік', icon: ScanLine, parts: floor('production.flow') },
+            { key: 'output', label: 'Виробіток', icon: Hammer, parts: floor('production.output') },
+            {
+                key: 'orders',
+                label: 'Замовлення',
+                icon: ClipboardList,
+                parts: one('orders', 'production.orders'),
+            },
+            {
+                key: 'reconcile',
+                label: 'Звірка',
+                icon: GitCompare,
+                parts: floor('production.reconcile'),
+            },
+            {
+                key: 'charts',
+                label: 'Графіки',
+                icon: LineChart,
+                parts: [
+                    // «Динаміка по фазах», the chart «Огляд › Виробництво» opened with.
+                    {
+                        id: 'main',
+                        source: 'main',
+                        screens: [
+                            'production.phases',
+                            { screen: 'production.charts', needs: viewProduction },
+                        ],
+                    },
+                    { id: 'own', source: 'production', screens: ['production.charts'] },
+                ],
+            },
+            {
+                key: 'tables',
+                label: 'Столи',
+                icon: Table2,
+                parts: [
+                    ...floor('production.tables', ['manage_production']),
+                    // The foreman's «Столи»: the same control, from the aisle.
+                    {
+                        id: 'foreman',
+                        source: 'shift',
+                        needs: ['manage_production'],
+                        screens: ['production.tables'],
+                    },
+                ],
+            },
+        ],
+    },
+    {
+        id: 'sec-print',
+        path: 'print',
+        label: 'Друк',
+        icon: Printer,
+        tabs: [
+            {
+                key: 'workers',
+                label: 'Працівники',
+                icon: UserRound,
+                parts: printForm('print.workers'),
+            },
+            {
+                key: 'trainees',
+                label: 'Стажери',
+                icon: GraduationCap,
+                parts: printForm('print.trainees', ['print_trainee_labels']),
+            },
+            {
+                key: 'batteries',
+                label: 'Батареї',
+                icon: BatteryCharging,
+                parts: printForm('print.batteries'),
+            },
+            { key: 'boxes', label: 'Коробки', icon: Package, parts: printForm('print.boxes') },
+        ],
+    },
+    {
+        id: 'sec-catalog',
+        path: 'catalog',
+        label: 'Каталог',
+        icon: LibraryBig,
+        tabs: [
+            {
+                key: 'batteries',
+                label: 'Батареї',
+                icon: BatteryCharging,
+                parts: one('batteries', 'catalog.batteries'),
+            },
+            {
+                key: 'cells',
+                label: 'Елементи',
+                icon: Cpu,
+                parts: one('batteries', 'catalog.cells'),
+            },
+            {
+                key: 'colors',
+                label: 'Кольори',
+                icon: Palette,
+                parts: one('batteries', 'catalog.colors'),
+            },
+            {
+                key: 'instructions',
+                label: 'Інструкції',
+                icon: BookOpen,
+                parts: one('instructions', 'catalog.instructions'),
+            },
+            {
+                key: 'parts',
+                label: 'Назви деталей',
+                icon: Puzzle,
+                parts: one('system', 'catalog.part_names'),
+            },
+            {
+                key: 'import',
+                label: 'Імпорт',
+                icon: FileSpreadsheet,
+                parts: one('batteries', 'catalog.import'),
+            },
         ],
     },
     {
@@ -144,99 +505,230 @@ export const PANEL_SECTIONS: readonly PanelSection[] = [
         path: 'quality',
         label: 'Якість',
         icon: ShieldCheck,
-        items: [former('quality')],
+        tabs: [
+            {
+                key: 'figures',
+                label: 'Показники',
+                icon: Gauge,
+                parts: one('quality', 'quality.figures'),
+            },
+            {
+                key: 'settings',
+                label: 'Налаштування',
+                icon: SlidersHorizontal,
+                parts: one('quality', 'quality.settings'),
+            },
+        ],
     },
     {
         id: 'sec-warehouse',
         path: 'warehouse',
         label: 'Склад',
         icon: Warehouse,
-        items: [former('warehouse')],
+        tabs: [
+            {
+                key: 'stock',
+                label: 'Залишки',
+                icon: Package,
+                parts: one('warehouse', 'warehouse.stock'),
+            },
+            {
+                key: 'moves',
+                label: 'Рухи',
+                icon: Truck,
+                parts: [
+                    { id: 'panel', source: 'warehouse', screens: ['warehouse.moves'] },
+                    // The foreman's «Взяв / Повернув / Мої рухи»: «Рухи» of his own.
+                    { id: 'own', source: 'shift', screens: ['warehouse.own'] },
+                ],
+            },
+            {
+                key: 'places',
+                label: 'Склади',
+                icon: Warehouse,
+                parts: one('warehouse', 'warehouse.places'),
+            },
+            {
+                key: 'auto',
+                label: 'Авто-списання',
+                icon: Archive,
+                parts: one('warehouse', 'warehouse.auto'),
+            },
+        ],
     },
     {
         id: 'sec-system',
         path: 'system',
         label: 'Система',
         icon: Settings,
-        items: [former('system'), former('printers'), former('audio'), former('devices')],
+        tabs: [
+            { key: 'state', label: 'Стан', icon: Gauge, parts: one('system', 'system.state') },
+            {
+                key: 'workday',
+                label: 'Робочий день',
+                icon: Timer,
+                parts: one('system', 'system.workday'),
+            },
+            {
+                key: 'devices',
+                label: 'Пристрої',
+                icon: Computer,
+                parts: [
+                    { id: 'devices', source: 'devices', screens: ['system.devices'] },
+                    // «Пароль планшетів».
+                    { id: 'kiosk', source: 'system', screens: ['system.kiosk'] },
+                ],
+            },
+            {
+                key: 'printers',
+                label: 'Принтери',
+                icon: Printer,
+                parts: [
+                    { id: 'printers', source: 'printers', screens: ['system.printers'] },
+                    // The print matrix, out of «Огляд».
+                    { id: 'matrix', source: 'main', screens: ['system.print_matrix'] },
+                ],
+            },
+            { key: 'sound', label: 'Звук', icon: Headphones, parts: one('audio', 'system.sound') },
+            {
+                key: 'changes',
+                label: 'Нововведення',
+                icon: History,
+                parts: one('changes', 'system.changes'),
+            },
+        ],
     },
     {
         id: 'sec-security',
         path: 'security',
         label: 'Безпека',
         icon: LockKeyhole,
-        items: [former('door'), SECURITY],
+        tabs: [
+            {
+                key: 'access',
+                label: 'Доступи й ключі',
+                icon: KeyRound,
+                parts: one('security', 'security.access'),
+            },
+            {
+                key: 'journal',
+                label: 'Журнал',
+                icon: ShieldCheck,
+                parts: one('audit', 'security.journal'),
+            },
+        ],
     },
 ];
 
-/** Every item of the panel, in the order the sections draw them. */
-export const PANEL_ITEMS: readonly PanelItem[] = PANEL_SECTIONS.flatMap((s) => s.items);
-
-/** What decides whether an item opens: the session's own answer. */
-export interface PanelRights {
-    permissions: readonly string[];
-    /** The bundle's narrowed section list («Р-16»), or null for every one. */
-    allowed?: readonly string[] | null;
-    /** The bundle's rank; unknown opens no item behind a rank. */
-    rank?: number | null;
-}
-
-/**
- * Does this item open for these rights?
- *
- * For the seventeen this is exactly `opensSection` plus the door; for the
- * three brought in, the right their page checked.
- */
-export function opensItem(item: PanelItem, { permissions, allowed, rank }: PanelRights): boolean {
-    const has = (right: string) => permissions.includes(right);
-    return (
-        (!item.permission || has(item.permission)) &&
-        (!item.anyPermission || item.anyPermission.some(has)) &&
-        (!item.withoutPermission || !has(item.withoutPermission)) &&
-        (!item.behindDoor || has('access_control_panel')) &&
-        (item.listedAs === null || !allowed || allowed.includes(item.listedAs)) &&
-        (item.minRank === undefined || (rank != null && rank >= item.minRank))
-    );
-}
-
-/** The sections this session opens, each with only its open items. */
-export function openSections(rights: PanelRights): PanelSection[] {
+/** The sections this session opens, each with only its open tabs and their open parts. */
+export function openSections(rights: PanelRights): OpenSection[] {
     return PANEL_SECTIONS.map((section) => ({
         ...section,
-        items: section.items.filter((item) => opensItem(item, rights)),
-    })).filter((section) => section.items.length > 0);
+        tabs: section.tabs
+            .map((tab) => ({
+                ...tab,
+                open: tab.parts.filter((part) => opensPart(part, rights)).map((part) => part.id),
+            }))
+            .filter((tab) => tab.open.length > 0),
+    })).filter((section) => section.tabs.length > 0);
 }
 
-/** The section an item lives in. */
-export function sectionOf(id: PanelItemId): PanelSection | undefined {
-    return PANEL_SECTIONS.find((section) => section.items.some((item) => item.id === id));
-}
-
-/** The item's address in the panel. */
-export function itemPath(id: PanelItemId): string {
-    const section = sectionOf(id);
-    return section ? `/panel/${section.path}/${id}` : '/panel';
+/** The tab's address in the panel. */
+export function tabPath(section: string, tab: string): string {
+    return `/panel/${section}/${tab}`;
 }
 
 /**
- * Where an item lives, in words: «Виробництво › Замовлення», or the bare
- * name when the section and its one item share it («Склад»).
+ * Where each item of the eight-section panel lives now: the address its old
+ * links, the search, the board's «Відкрити картку» and the bundle's list all
+ * lead to.
  */
-export function sectionLabel(id: PanelItemId): string {
-    const section = sectionOf(id);
-    const item = section?.items.find((entry) => entry.id === id);
-    if (!section || !item) return 'Панель';
-    return item.label === section.label ? section.label : `${section.label} › ${item.label}`;
+export const SOURCE_HOME: Readonly<Record<SourceId, readonly [string, string]>> = {
+    main: ['overview', 'today'],
+    changes: ['system', 'changes'],
+    audit: ['security', 'journal'],
+    shift: ['shift', 'hours'],
+    people: ['people', 'list'],
+    personnel: ['people', 'board'],
+    payments: ['people', 'payments'],
+    staff: ['people', 'list'],
+    production: ['production', 'flow'],
+    batteries: ['catalog', 'batteries'],
+    orders: ['production', 'orders'],
+    print: ['print', 'workers'],
+    instructions: ['catalog', 'instructions'],
+    quality: ['quality', 'figures'],
+    warehouse: ['warehouse', 'stock'],
+    system: ['system', 'state'],
+    printers: ['system', 'printers'],
+    audio: ['system', 'sound'],
+    devices: ['system', 'devices'],
+    door: ['people', 'attendance'],
+    security: ['security', 'access'],
+};
+
+/** The address an item of the eight-section panel leads to now. */
+export function sourcePath(id: SourceId): string {
+    const [section, tab] = SOURCE_HOME[id];
+    return tabPath(section, tab);
 }
 
 /**
- * What `access_control_panel` would open for these rights («Л-2d», fix 5), as
- * «Section › Item» labels in the panel's order.
+ * The addresses of the eight-section panel, `<section>/<item>`, and where each
+ * leads now. One release, then row «Р-27c» deletes them.
+ */
+export const LEGACY_ADDRESSES: Readonly<Record<string, SourceId>> = {
+    'overview/main': 'main',
+    'overview/changes': 'changes',
+    'overview/audit': 'audit',
+    'shift/shift': 'shift',
+    'people/people': 'people',
+    'people/personnel': 'personnel',
+    'people/payments': 'payments',
+    'people/staff': 'staff',
+    'production/production': 'production',
+    'production/batteries': 'batteries',
+    'production/orders': 'orders',
+    'production/print': 'print',
+    'production/instructions': 'instructions',
+    'quality/quality': 'quality',
+    'warehouse/warehouse': 'warehouse',
+    'system/system': 'system',
+    'system/printers': 'printers',
+    'system/audio': 'audio',
+    'system/devices': 'devices',
+    'security/door': 'door',
+    'security/security': 'security',
+};
+
+function findTab(section: string, tab: string): [PanelSection, PanelTab] | null {
+    const s = PANEL_SECTIONS.find((entry) => entry.path === section);
+    const t = s?.tabs.find((entry) => entry.key === tab);
+    return s && t ? [s, t] : null;
+}
+
+/** «Section › Tab» — a section left with one tab is named by the tab alone elsewhere (R6). */
+function placeLabel(section: string, tab: string): string {
+    const found = findTab(section, tab);
+    return found ? `${found[0].label} › ${found[1].label}` : 'Панель';
+}
+
+/** Where an item of the eight-section panel lives now, in words: «Люди › Список». */
+export function sectionLabel(id: SourceId): string {
+    const [section, tab] = SOURCE_HOME[id];
+    return placeLabel(section, tab);
+}
+
+/**
+ * What `access_control_panel` would open for these rights («Л-2d», fix 5), in
+ * the panel's order: a section whose every tab opens by its name alone, any
+ * other tab as «Section › Tab».
  *
  * The dossier's «Відкриває панель керування» row asks it before the tick is
- * set, so the door is assumed open; the items that never stood behind it
- * («Зміна», «Штат») are not the door's to name. `allowed` is the bundle's own
- * list, `rank` the person's step: without it an item behind a rank is left out.
+ * set, so the door is assumed open; only parts behind the door are the door's
+ * to name — the foreman's and the HR page's never stood behind it. `allowed`
+ * is the bundle's own list, `rank` the person's step: without it a tab behind
+ * a rank is left out.
  */
 export function sectionsFor(
     permissions: readonly string[],
@@ -248,7 +740,11 @@ export function sectionsFor(
         allowed: allowed ?? null,
         rank: rank ?? null,
     };
-    return PANEL_ITEMS.filter((item) => item.behindDoor && opensItem(item, rights)).map((item) =>
-        sectionLabel(item.id),
-    );
+    return PANEL_SECTIONS.flatMap((section) => {
+        const opened = section.tabs.filter((tab) =>
+            tab.parts.some((part) => SOURCES[part.source].behindDoor && opensPart(part, rights)),
+        );
+        if (opened.length === section.tabs.length) return [section.label];
+        return opened.map((tab) => `${section.label} › ${tab.label}`);
+    });
 }

@@ -45,7 +45,7 @@ const PANEL_LINKS: readonly PanelLink[] = [
 
 /**
  * The links this session may follow, minus the screen it is standing on —
- * the link's own address or any address under it (`/panel/people/staff` is
+ * the link's own address or any address under it (`/panel/people/list` is
  * standing on «Панель»).
  *
  * `isExternal` («У-1», 02.10.2026): the order partner from Dnipro has no

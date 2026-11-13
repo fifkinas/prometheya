@@ -8,6 +8,7 @@ import {
     type OrderDetail,
     type OrderFile,
     type OrderFileKind,
+    readiness,
 } from '@/api/orders.api';
 import { orderKeys } from '@/api/queryKeys';
 import {
@@ -75,7 +76,9 @@ function ItemsTable({ order }: { order: OrderDetail }) {
                     {order.items.map((item) => (
                         <tr key={item.battery_id} className="border-b border-line">
                             <th scope="row" className="py-2 pr-4 text-left font-normal">
-                                <span className="block font-semibold text-ink">{item.article}</span>
+                                <span className="block font-mono font-semibold text-ink">
+                                    {item.article}
+                                </span>
                                 {item.display_name && (
                                     <span className="block text-ink-muted">
                                         {item.display_name}
@@ -611,13 +614,16 @@ export default function OrderPage({
 
     const order = detail.data;
     const overdue = isOverdue(order, todayKyivISO());
+    const counted = readiness(order);
     return (
         <div className="flex flex-col gap-5">
             <Card padding="lg" className="min-w-0">
                 <CardHeader
                     title={
                         <span className="flex flex-wrap items-center gap-3">
-                            Замовлення {orderTitle(order)}
+                            <span>
+                                Замовлення <span className="font-mono">{orderTitle(order)}</span>
+                            </span>
                             <Badge tone={STATUS_TONES[order.status]} size="sm">
                                 {STATUS_WORDS[order.status]}
                             </Badge>
@@ -660,6 +666,12 @@ export default function OrderPage({
                 {order.status === 'shipped' && (
                     <p className="mt-4 mb-0 rounded-md border border-success/30 bg-success/10 px-4 py-3 text-sm text-ink">
                         Відвантажено {kyivDayClock(order.shipped_at)} · {order.shipped_by_name}
+                        {counted.shippedStage !== null && counted.shippedStage !== 'ready' && (
+                            <>
+                                <br />
+                                Відвантажено за етапом «{counted.word}».
+                            </>
+                        )}
                     </p>
                 )}
                 {notes.length > 0 && (
@@ -696,8 +708,15 @@ export default function OrderPage({
                         total={order.total}
                         passed={order.passed}
                         spoiled={order.spoiled}
-                        explain
+                        // The quarter-a-stage sentence is true of the full route only.
+                        explain={counted.full}
                     />
+                    {/* «ЗВ-0a»: a shipped order names its stage in the shipped line above. */}
+                    {!counted.full && order.status !== 'shipped' && (
+                        <p className="m-0 text-sm text-ink-muted">
+                            Готовність рахується за етапом «{counted.word}».
+                        </p>
+                    )}
                     {order.eta && <EtaBlock eta={order.eta} items={order.items} />}
                 </div>
                 <ItemsTable order={order} />

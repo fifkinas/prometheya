@@ -538,7 +538,7 @@ async def test_hr_on_her_posts_own_bundle_is_refused_with_the_switch_on(db, make
 
 async def test_the_post_exclusion_and_the_default_posts_never_meet():
     """A post whose switch starts on cannot be a post that never marks itself."""
-    assert frozenset({"hr_manager"}) == self_attendance.SELF_MARK_EXCLUDED_POSTS
+    assert frozenset({"hr_manager", "accountant"}) == self_attendance.SELF_MARK_EXCLUDED_POSTS
     assert not self_attendance.SELF_MARK_DEFAULT_POSTS & self_attendance.SELF_MARK_EXCLUDED_POSTS
     assert self_attendance.default_can_mark_self("hr_manager") is False
 

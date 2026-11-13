@@ -86,7 +86,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
                         <button
                             onClick={() => window.location.reload()}
-                            className="rounded-md bg-accent px-8 py-4 font-semibold text-on-accent transition-transform active:scale-95"
+                            className="rounded-md bg-accent px-8 py-4 text-base font-semibold text-on-accent transition-transform active:scale-95"
                         >
                             Перезавантажити систему
                         </button>

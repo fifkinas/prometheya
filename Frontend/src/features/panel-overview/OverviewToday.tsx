@@ -70,14 +70,21 @@ export default function OverviewToday({
         floor.dataUpdatedAt > 0 ? kyivClock(new Date(floor.dataUpdatedAt).toISOString()) : null;
     const when = `сьогодні, ${dayMonth(today)}${asOf ? ` · станом на ${asOf}` : ''}`;
     const seated = canViewProduction && hall.live ? hall.live.seated : null;
+    // «Р-27f» correction: the window's height is a floor, not a ceiling.
+    // Below 800 px of height a row is never shorter than its cards' content
+    // (the foremen's and the changes' lists still give way inside, by their
+    // own rules), so the cards grow and the page scrolls instead of slicing a
+    // chip, an order or a figure at a card's edge. From 800 px the rows split
+    // the window evenly as before: everything fits, and a content floor there
+    // only took the foremen's second lines away.
     const row =
-        'grid min-h-0 gap-3 lg:flex-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-[14px] [@media(max-height:820px)]:lg:gap-2.5';
+        'grid gap-3 lg:flex-1 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] [@media(max-height:799px)]:lg:grid-rows-[minmax(min-content,1fr)] lg:gap-[14px] [@media(max-height:820px)]:lg:gap-2.5';
 
     return (
         <div
             ref={ref}
             data-testid="overview-today"
-            style={height !== null ? { height } : undefined}
+            style={height !== null ? { minHeight: height } : undefined}
             className="flex min-h-0 flex-col gap-3 lg:gap-[14px] [@media(max-height:820px)]:lg:gap-2.5"
         >
             {/* The day and the hour of the figures: on the hall line when there
@@ -86,10 +93,14 @@ export default function OverviewToday({
                 <p className="m-0 shrink-0 text-[13px] text-ink-muted tabular-nums">{when}</p>
             )}
 
+            {/* Below 1280 px the five cells are equal and pad 16 px: in Plex
+                («Р-27f») the fifth cell's «Брак сьогодні» and «з 281 записаних»
+                wrapped at 0.9fr, and the taller strip clipped the foremen's
+                rows at 1024×768. */}
             <section
                 data-card="stages"
                 aria-label="Етапи сьогодні"
-                className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-line bg-surface md:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.9fr)]"
+                className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-line bg-surface md:grid-cols-[repeat(5,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.9fr)]"
             >
                 <CardBoundary name="Етапи сьогодні">
                     <OutputCards
@@ -127,7 +138,7 @@ export default function OverviewToday({
                     </CardBoundary>
                 )}
                 <div
-                    className={`flex min-h-0 min-w-0 flex-col ${canManageOrders ? '' : 'lg:col-span-2'}`}
+                    className={`flex min-h-0 min-w-0 flex-col lg:[contain:size] ${canManageOrders ? '' : 'lg:col-span-2'}`}
                 >
                     <CardBoundary name="Нововведення">
                         <ChangesCard changes={changes} onOpenAll={onOpenChanges} />

@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from core.logger import logger
 from core.permissions import PERMISSION_LABELS, Permission, ordered_permissions
+from core.post_groups import OFFICE_GROUP
 from core.role_registry import (
     BUILTIN_ROLES,
     DEFAULT_ROLE_CODE,
@@ -61,8 +62,10 @@ from database.config import AsyncSessionLocal
 from database.models import AdminActionLog, Role, RolePermission, Specialization, Worker
 from services.admin_authority import (
     EXTERNAL_POST_REFUSAL,
+    OFFICE_POST_REFUSAL,
     PROGRAMMER_ROLE_CODE,
     holds_external_key,
+    holds_office_key,
     wears_programmer,
 )
 
@@ -518,6 +521,23 @@ async def create_role(db: AsyncSession, data: RoleDraft, current_user: Worker) -
     return {"code": code, "label": label}
 
 
+async def _is_office_bundle(db: AsyncSession, row: Role) -> bool:
+    """Whether only posts of «Інше» point at this bundle (`office_role_codes`,
+    read from the table). The partner's and «Працівник» never are."""
+    if row.is_external or row.code == DEFAULT_ROLE_CODE:
+        return False
+    groups = set(
+        (
+            await db.execute(
+                select(Specialization.group_code).where(
+                    Specialization.default_role_code == row.code
+                )
+            )
+        ).scalars()
+    )
+    return groups == {OFFICE_GROUP}
+
+
 async def update_role(
     db: AsyncSession,
     code: str,
@@ -544,6 +564,11 @@ async def update_role(
     # the partner's bundle would hand Dnipro the plant's floor («У-1»).
     if row.is_external and not holds_external_key(current_user):
         raise ForbiddenError(EXTERNAL_POST_REFUSAL)
+    # «БХ-1»: the bundle of an office post is the office key's, read off the
+    # table for the same reason -- re-ticking the accountant's rights is
+    # making an accountant.
+    if not holds_office_key(current_user) and await _is_office_bundle(db, row):
+        raise ForbiddenError(OFFICE_POST_REFUSAL)
     _assert_rank_within_actor(current_user, row.rank)
 
     # «К-N15b», bound 1: asked about the state this edit would END on, and asked

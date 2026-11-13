@@ -375,7 +375,9 @@ class TestWhatTheSeedLeftBehind:
         group leader's here, and since e5b8c2f7a931 («У-1», 02.10.2026) the order
         partner's, which opens «orders» alone. Since c9e4a7d2f158 («КЯ-4»,
         25.10.2026) the senior bundles too -- the builtin «Старший» and the senior
-        posts' bases -- which open «production» alone."""
+        posts' bases -- which open «production» alone. Since b8d4f2a6c913 («БХ-1»,
+        13.11.2026) «Бухгалтер» («people», «payments») and the plant's own order
+        clerk's base («orders»)."""
         listed = {
             row[0]
             for row in (
@@ -403,7 +405,10 @@ class TestWhatTheSeedLeftBehind:
                 )
             ).all()
         } | {"senior"}
-        assert listed <= {lead_base, partner_base} | seniors
+        clerk_base = await one(
+            db, "SELECT default_role_code FROM specializations WHERE code = 'order_clerk'"
+        )
+        assert listed <= {lead_base, partner_base, clerk_base, "accountant"} | seniors
 
     async def test_an_empty_section_list_is_refused_as_a_shape_nobody_means(self, db):
         """Not by a constraint -- the ids are the client's nav and carry none -- but

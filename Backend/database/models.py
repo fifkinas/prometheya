@@ -738,7 +738,7 @@ class Specialization(Base):
         # order, and both would have to learn it.
         CheckConstraint(
             "group_code IS NULL OR group_code IN "
-            "('solderer', 'welder', 'handyman', 'feeder', 'management')",
+            "('solderer', 'welder', 'handyman', 'feeder', 'management', 'office')",
             name="ck_specializations_group",
         ),
         CheckConstraint(
@@ -887,6 +887,10 @@ class ProductionOrder(Base):
     stock_report: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     shortage_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     shortage_eta: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # «ЗВ-0a»: the last scanned stage at the moment of the shipment, so the
+    # order keeps reading whole after the plant's route moves. NULL is an
+    # order shipped before the setting existed and reads as `ready`.
+    shipped_stage: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     items: Mapped[list["ProductionOrderItem"]] = relationship(
         "ProductionOrderItem",
@@ -909,6 +913,10 @@ class ProductionOrder(Base):
         CheckConstraint(
             "(status = 'cancelled') = (cancelled_at IS NOT NULL)",
             name="ck_production_orders_cancelled_fields",
+        ),
+        CheckConstraint(
+            "shipped_stage IS NULL OR shipped_stage IN ('assembled', 'welded', 'soldered', 'ready')",
+            name="ck_production_orders_shipped_stage",
         ),
     )
 
@@ -4078,6 +4086,22 @@ class ProductionSettings(Base):
     seat_notice_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=sa_text("30")
     )
+    # «Етапи зі сканером» («ЗВ-0a», owner 12.11.2026): the stages where packs
+    # are scanned. A table requires the highest ticked stage below its own, and
+    # a pack is ready for its order past the last ticked one (`core.route`).
+    # All four ticked is the line as it always was; at least one, by CHECK.
+    scan_assembly: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scan_welding: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scan_soldering: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
+    scan_testing: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa_text("true")
+    )
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -4113,6 +4137,10 @@ class ProductionSettings(Base):
         ),
         CheckConstraint(
             "assembly_pick_mode IN ('both', 'order')", name="ck_production_settings_pick_mode"
+        ),
+        CheckConstraint(
+            "scan_assembly OR scan_welding OR scan_soldering OR scan_testing",
+            name="ck_production_settings_route_not_empty",
         ),
     )
 

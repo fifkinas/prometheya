@@ -7,7 +7,9 @@ import { directorApi } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
 import { daysAgoLocalISO, todayLocalISO } from '@/lib/date';
 import DefectReasonsPanel from '@/features/control-panel/sections/widgets/DefectReasonsPanel';
-import QualityAlertsPanel from '@/features/control-panel/sections/widgets/QualityAlertsPanel';
+import QualityAlertsPanel, {
+    QualityThresholdsPanel,
+} from '@/features/control-panel/sections/widgets/QualityAlertsPanel';
 
 /** Longer than this and the lists stop being a ranking and become a report. */
 const TOP_ROWS = 10;
@@ -17,6 +19,12 @@ interface QualityTabProps {
     canManage: boolean;
     /** manage_production: whether the thresholds of the signals are editable here. */
     canManageProduction: boolean;
+    /**
+     * «Р-27d» 3d-3: «Показники» (the period's figures and the signals sent)
+     * or «Налаштування» (the signal thresholds, then the reasons dictionary —
+     * P-105b, R7). Absent — everything once, as before.
+     */
+    part?: 'figures' | 'settings' | undefined;
 }
 
 interface BreakdownRow {
@@ -92,7 +100,7 @@ function Breakdown({
  * as good production. This tab is the whole picture — how much, whose, on what,
  * why, and at which stage it was caught — over any period the director picks.
  */
-export default function QualityTab({ canManage, canManageProduction }: QualityTabProps) {
+export default function QualityTab({ canManage, canManageProduction, part }: QualityTabProps) {
     const [from, setFrom] = useState(daysAgoLocalISO(6));
     const [to, setTo] = useState(todayLocalISO());
 
@@ -103,7 +111,7 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
         queryFn: () => directorApi.getQualityAnalytics(from, to),
         // The server refuses an inverted range with a 422; there is no reason
         // to make it say so while the director is still typing the second date.
-        enabled: !invalidRange,
+        enabled: !invalidRange && part !== 'settings',
     });
 
     // The share that colours the period is the stored threshold of the
@@ -112,7 +120,7 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
     const signals = useQuery({
         queryKey: directorKeys.qualityAlerts(from, to),
         queryFn: () => directorApi.getQualityAlerts(from, to),
-        enabled: !invalidRange,
+        enabled: !invalidRange && part !== 'settings',
     });
     const highRate = signals.data?.settings.defect_alert_percent;
 
@@ -120,6 +128,15 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
         setFrom(daysAgoLocalISO(days - 1));
         setTo(todayLocalISO());
     };
+
+    if (part === 'settings') {
+        return (
+            <div className="flex flex-col gap-8">
+                <QualityThresholdsPanel canEdit={canManageProduction} />
+                <DefectReasonsPanel canManage={canManage} />
+            </div>
+        );
+    }
 
     const totals = data?.totals;
     const built = (totals?.good ?? 0) + (totals?.defect ?? 0);
@@ -251,10 +268,17 @@ export default function QualityTab({ canManage, canManageProduction }: QualityTa
             )}
 
             {!invalidRange && (
-                <QualityAlertsPanel from={from} to={to} canEdit={canManageProduction} />
+                // The legacy all-in-one render draws the editor below, which
+                // states the rule itself — so the list does not repeat it.
+                <QualityAlertsPanel from={from} to={to} showRule={part !== undefined} />
             )}
 
-            <DefectReasonsPanel canManage={canManage} />
+            {part === undefined && (
+                <>
+                    <QualityThresholdsPanel canEdit={canManageProduction} />
+                    <DefectReasonsPanel canManage={canManage} />
+                </>
+            )}
         </div>
     );
 }

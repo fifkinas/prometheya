@@ -43,7 +43,7 @@ from core.errors import ConflictError, ForbiddenError, NotFoundError, Validation
 from core.logger import logger
 from core.permissions import Permission
 from core.plural import plural
-from core.post_groups import MANAGEMENT_GROUP, POST_GROUP_LABELS, group_label
+from core.post_groups import MANAGEMENT_GROUP, NON_FLOOR_GROUPS, POST_GROUP_LABELS, group_label
 from core.role_registry import (
     FOREMAN_RANK,
     FULL_AUTHORITY_RANK,
@@ -240,7 +240,8 @@ async def _choices_for(db: AsyncSession, trial_code: str) -> list[dict[str, Any]
             "is_group_default": bool(p.is_group_default),
         }
         for p in candidates
-        if p.group_code != MANAGEMENT_GROUP
+        # «БХ-1»: «Інше» is the office, and no internship ends in it either.
+        if p.group_code not in NON_FLOOR_GROUPS
         and promotion_refusal(
             p.code,
             is_trainee_post=bool(p.is_trainee),
@@ -271,7 +272,7 @@ def _groups_of(choices: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ),
         }
         for code, label in POST_GROUP_LABELS.items()
-        if code != MANAGEMENT_GROUP and code in present
+        if code not in NON_FLOOR_GROUPS and code in present
     ]
     if None in present:
         groups.append({"code": None, "label": UNGROUPED_LABEL, "default_code": None})
@@ -1024,6 +1025,11 @@ async def resolve_promotion(
             raise ValidationError(
                 "Посади керівництва не призначають на виході зі стажування — "
                 "їх змінюють у картці працівника"
+            )
+        if spec.group_code in NON_FLOOR_GROUPS:
+            raise ValidationError(
+                f"Посади групи «{group_label(spec.group_code)}» не призначають на виході "
+                "зі стажування — їх змінюють у картці працівника"
             )
         raise ValidationError(
             promotion_refusal(

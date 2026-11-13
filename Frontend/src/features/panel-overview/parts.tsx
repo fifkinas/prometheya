@@ -24,7 +24,7 @@ export function OverviewCard({
         <section
             data-card={id}
             aria-label={title}
-            className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-surface ${className}`}
+            className={`flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-surface ${className}`}
         >
             <div className="flex min-w-0 items-center gap-3 px-4 pb-1.5 pt-3 [@media(max-height:820px)]:pb-1 [@media(max-height:820px)]:pt-2">
                 <h2 className="m-0 truncate text-[15px] font-bold tracking-tight text-ink">

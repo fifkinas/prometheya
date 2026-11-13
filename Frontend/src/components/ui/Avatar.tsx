@@ -54,17 +54,19 @@ const sizes: Record<AvatarSize, string> = {
 /**
  * The tints an initials circle may take.
  *
- * Accent and info only, at two strengths. Success and danger are deliberately
- * absent: the busiest place these are drawn is the foreman's attendance list,
- * where green and red already mean «відмічений» and «не відмічений», and a
- * circle that borrows one of them would be a status nobody set. Semantic
+ * The accent at two strengths and palette A's warm neutral at two. Success and
+ * danger are deliberately absent: the busiest place these are drawn is the
+ * foreman's attendance list, where green and red already mean «відмічений»
+ * and «не відмічений», and a circle that borrows one of them would be a
+ * status nobody set. Info blue left with «Р-27f»: a cold circle on the
+ * graphite read as a notice, and blue is kept for genuine info. Semantic
  * tokens throughout (invariant 17) — no hex outside index.css.
  */
 const tints: readonly [string, string, string, string] = [
     'bg-accent/15 text-accent-text',
     'bg-accent/25 text-accent-text',
-    'bg-info/15 text-info',
-    'bg-info/25 text-info',
+    'bg-line-strong/60 text-ink',
+    'bg-ink/10 text-ink',
 ];
 
 /**

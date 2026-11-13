@@ -101,7 +101,7 @@ function RackList({ rack, onOpen }: { rack: RackChoice; onOpen: (serial: string)
                         <button
                             type="button"
                             onClick={() => onOpen(unit.serial)}
-                            className="tnum font-mono text-sm font-semibold text-accent underline-offset-2 hover:underline focus-visible:underline"
+                            className="tnum font-mono text-sm font-semibold text-accent-text underline-offset-2 hover:underline focus-visible:underline"
                         >
                             {serialForPeople(unit.serial)}
                         </button>

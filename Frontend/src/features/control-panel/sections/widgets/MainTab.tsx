@@ -1,17 +1,14 @@
-import { useCallback, useMemo, useRef, useState, lazy, Suspense } from 'react';
-import { CalendarDays, TrendingUp } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 
-import { Card, CardHeader, TabPanel, Tabs } from '@/components/ui';
+import { Card, TabPanel, Tabs } from '@/components/ui';
 import type { RosterStatusFilter } from '@/features/control-panel/sections/director.utils';
 
-// recharts is ~96 KiB of the director chunk and none of it is needed to paint
-// the metrics or the worker cards. Loading it separately lets the dashboard
-// shell appear first; the chart drops into a box whose height is already fixed.
-const PhasesChart = lazy(() => import('@/features/control-panel/sections/widgets/PhasesChart'));
 import WorkerDossierModal from '@/features/control-panel/sections/WorkerDossierModal';
 import type { StaffMember } from '@/api/admin.api';
 import type { DashboardData } from '@/features/control-panel/sections/useDirectorData';
 
+import PhaseDynamics from '@/features/control-panel/sections/widgets/PhaseDynamics';
 import StatsRow from '@/features/control-panel/sections/widgets/StatsRow';
 import ProductionPanel from '@/features/control-panel/sections/production/ProductionPanel';
 import ExportPanel from '@/features/control-panel/sections/widgets/ExportPanel';
@@ -108,7 +105,16 @@ interface MainTabProps {
     /** «Показати чернетки» — see useDirectorData. */
     showDrafts: boolean;
     setShowDrafts: (show: boolean) => void;
+    /**
+     * «Р-27d» 3d-3: the one view the panel's tab asked for. Given, the strip
+     * «Розділи огляду» is not drawn — it became the panel's own tabs — and a
+     * jump inside («Табель», «Хто де сидить») goes through `onView`.
+     */
+    view?: OverviewView | undefined;
+    onView?: ((view: OverviewView) => void) | undefined;
 }
+
+export type OverviewView = 'today' | 'hall' | 'export' | 'output' | 'specs' | 'print';
 
 /**
  * The questions «Огляд» answers, one tab each.
@@ -172,8 +178,10 @@ export default function MainTab({
     setAttDate,
     showDrafts,
     setShowDrafts,
+    view,
+    onView,
 }: MainTabProps) {
-    const { liveShifts, analytics, liveAttendance, workers, phasesData } = data;
+    const { liveShifts, analytics, liveAttendance, workers } = data;
 
     /**
      * Whose dossier is open — an id, and the object is looked up from `workers`
@@ -202,7 +210,15 @@ export default function MainTab({
     // replaces, this strip is visible, so a panel that reopened on «Друк»
     // because somebody looked at the print matrix last Tuesday would be a
     // screen that had silently moved.
-    const [section, setSection] = useState('today');
+    const [ownSection, setOwnSection] = useState<string>('today');
+    const section: string = view ?? ownSection;
+    const setSection = useCallback(
+        (next: string) => {
+            if (view !== undefined) onView?.(next as OverviewView);
+            else setOwnSection(next);
+        },
+        [view, onView],
+    );
     const tabs = canManagePosts ? OVERVIEW_TABS : OVERVIEW_TABS.filter((tab) => tab.id !== 'specs');
 
     // The roster's attendance filter lives here, not inside RosterPanel: the
@@ -215,21 +231,18 @@ export default function MainTab({
     const { show_employment_tint: showTint } = useUiSettings();
     const rosterRef = useRef<HTMLDivElement>(null);
 
-    const focusRoster = useCallback((filter: RosterStatusFilter) => {
-        // The counters and the roster share «Вивантаження й табель» since
-        // «Р-27» pass 3b, but a jump can arrive with another section open —
-        // scrolling to a card that is not rendered lands nowhere at all.
-        setSection('export');
-        setStatusFilter(filter);
-        rosterRef.current?.scrollIntoView({
-            // docs/frontend.md: an animated jump is exactly what this setting
-            // asks us not to do, and it can make a person motion-sick.
-            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                ? 'auto'
-                : 'smooth',
-            block: 'start',
-        });
-    }, []);
+    const focusRoster = useCallback(
+        (filter: RosterStatusFilter) => {
+            // The counters and the roster share «Вивантаження й табель» since
+            // «Р-27» pass 3b, but a jump can arrive with another section open —
+            // scrolling to a card that is not rendered lands nowhere at all.
+            setSection('export');
+            setStatusFilter(filter);
+            // Never animated: no smooth scrolling anywhere (owner, 30.10.2026).
+            rosterRef.current?.scrollIntoView({ behavior: 'auto', block: 'start' });
+        },
+        [setSection],
+    );
 
     // No client-side stealth filter here anymore: the backend excludes both
     // stealth levels from /director/shifts/live itself (is_hidden and
@@ -269,7 +282,9 @@ export default function MainTab({
                 />
             )}
 
-            <Tabs tabs={tabs} active={section} onChange={setSection} label="Розділи огляду" />
+            {view === undefined && (
+                <Tabs tabs={tabs} active={section} onChange={setSection} label="Розділи огляду" />
+            )}
 
             {/* The date governs the counters, the roster, the HR calendar and
                 the stations' panel alike, so it sits above every section that
@@ -297,7 +312,7 @@ export default function MainTab({
                 </>
             )}
 
-            <TabPanel id="today" active={section}>
+            <TabPanel id="today" active={section} nested={view !== undefined}>
                 <OverviewToday
                     data={data}
                     viewerCode={viewerCode}
@@ -310,7 +325,7 @@ export default function MainTab({
                 />
             </TabPanel>
 
-            <TabPanel id="hall" active={section}>
+            <TabPanel id="hall" active={section} nested={view !== undefined}>
                 <WhoSitsWhere
                     workers={workers}
                     canViewProduction={canViewProduction}
@@ -323,43 +338,9 @@ export default function MainTab({
                 />
             </TabPanel>
 
-            <TabPanel id="output" active={section}>
+            <TabPanel id="output" active={section} nested={view !== undefined}>
                 <div className="flex flex-col gap-8">
-                    <div>
-                        <CardHeader
-                            title={
-                                <span className="flex items-center gap-2">
-                                    <TrendingUp size={16} aria-hidden="true" />
-                                    Динаміка по фазах (сьогодні)
-                                </span>
-                            }
-                            action={
-                                // The old top-level trend cards, demoted to two
-                                // quiet figures — still visible, no longer
-                                // competing for space.
-                                <div className="flex shrink-0 flex-col items-end gap-0.5 text-sm text-ink-muted">
-                                    <span>
-                                        Останні 3 дні: {analytics?.global_trends?.last_3_days ?? 0}{' '}
-                                        шт.
-                                    </span>
-                                    <span>
-                                        За тиждень: {analytics?.global_trends?.last_7_days ?? 0} шт.
-                                    </span>
-                                </div>
-                            }
-                        />
-                        {/* Fixed height, so the lazily-loaded chart lands in a
-                            box that already exists and nothing below it moves. */}
-                        <div className="w-full h-[280px]">
-                            <Suspense
-                                fallback={
-                                    <div className="h-full w-full animate-pulse rounded-lg bg-surface-hover" />
-                                }
-                            >
-                                <PhasesChart data={phasesData} />
-                            </Suspense>
-                        </div>
-                    </div>
+                    <PhaseDynamics data={data} />
 
                     {/* Right under the chart, because it answers the question
                         the chart raises: the bars say what the foreman wrote,
@@ -383,23 +364,29 @@ export default function MainTab({
                 </div>
             </TabPanel>
 
-            <TabPanel id="print" active={section}>
+            <TabPanel id="print" active={section} nested={view !== undefined}>
                 <PrintMatrixPanel analytics={analytics} />
             </TabPanel>
 
-            {/* manage_system is the same permission that gates the final
-                merge on the backend. */}
-            <TabPanel id="export" active={section}>
+            {/* «Панель › Зміна › День» («Р-27d» 3d-2): the shift's life,
+                draft → closed → exported, one block under another — who has
+                handed in («Статуси бригадирів»), the merge and download
+                («Зведення та вивантаження»), and under its header
+                «Закриття дня» with «Фінальне зведення». Each act is the one
+                it was on «Вивантаження й табель». The counters and the roster
+                follow until «Люди › Явка» takes them (3d-1). manage_system is
+                the same permission that gates the final merge on the backend. */}
+            <TabPanel id="export" active={section} nested={view !== undefined}>
                 <div className="flex flex-col gap-8">
-                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
-
-                    {/* The two things that answer «що зараз на заводі»: who is
-                        on shift, and who is on the floor. */}
                     <LiveShiftsPanel
                         visibleLiveShifts={visibleLiveShifts}
                         canSubmitForForeman={canOverrideAttendance}
                         attDate={attDate}
                     />
+
+                    <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
+
+                    <StatsRow data={data} live={live} onFocusRoster={focusRoster} />
 
                     {/* scroll-mt: the app's header is sticky, so a bare
                         scrollIntoView parks the card's title underneath it. */}
@@ -417,12 +404,11 @@ export default function MainTab({
                             showTint={showTint}
                         />
                     </div>
-                    <ExportPanel liveShifts={liveShifts} canRunFinalMerge={canManageSystem} />
                 </div>
             </TabPanel>
 
             {canManagePosts && (
-                <TabPanel id="specs" active={section}>
+                <TabPanel id="specs" active={section} nested={view !== undefined}>
                     {/* «Л-2d», fix 2: the flag decides how the bundle list is
                     ASKED for — the posts' own bundles ride along only for a
                     MANAGE_SYSTEM reader, and the request is refused outright

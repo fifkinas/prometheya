@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -202,6 +202,53 @@ describe('OrderPage', () => {
         ).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Виправити' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Прикріпити файл' })).not.toBeInTheDocument();
+    });
+
+    it('«ЗВ-0a»: names the stage readiness is counted by when not all four are scanned', async () => {
+        renderPage(
+            orderDetail({
+                percent: 50,
+                route_full: false,
+                ready_stage: 'assembled',
+                ready_stage_word: 'Збірка',
+            }),
+        );
+        expect(
+            await screen.findByText('Готовність рахується за етапом «Збірка».'),
+        ).toBeInTheDocument();
+        // The quarter-a-stage sentence is not true of this route.
+        expect(screen.queryByText(/Кожен етап — чверть пакета/)).not.toBeInTheDocument();
+    });
+
+    it('«ЗВ-0a»: the full route keeps the old page, with no stage line', async () => {
+        renderPage(orderDetail({ percent: 0 }));
+        expect(await screen.findByText(/Кожен етап — чверть пакета/)).toBeInTheDocument();
+        expect(screen.queryByText(/Готовність рахується за етапом/)).not.toBeInTheDocument();
+    });
+
+    it('«ЗВ-0a»: a shipped order says the stage it went out at, unless it is «ВТК»', async () => {
+        const shipped = {
+            status: 'shipped' as const,
+            shipped_at: '2026-10-05T15:00:00+03:00',
+            shipped_by_name: 'Мельник Олег',
+            acts: { may_edit: false, may_cancel: false, may_ship: false, ship_refusal: null },
+        };
+        renderPage(
+            orderDetail({
+                ...shipped,
+                route_full: false,
+                ready_stage: 'assembled',
+                ready_stage_word: 'Збірка',
+                shipped_stage: 'assembled',
+            }),
+        );
+        expect(await screen.findByText(/Відвантажено за етапом «Збірка»\./)).toBeInTheDocument();
+        expect(screen.queryByText(/Готовність рахується за етапом/)).not.toBeInTheDocument();
+        cleanup();
+
+        renderPage(orderDetail({ ...shipped, shipped_stage: 'ready' }));
+        expect(await screen.findByText(/Відвантажено .* · Мельник Олег/)).toBeInTheDocument();
+        expect(screen.queryByText(/Відвантажено за етапом/)).not.toBeInTheDocument();
     });
 
     it('adds the spoiled columns only when a pack is spoiled', async () => {

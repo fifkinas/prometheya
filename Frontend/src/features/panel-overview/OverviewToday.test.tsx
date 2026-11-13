@@ -105,7 +105,10 @@ describe('OverviewToday', () => {
         renderOverview();
         expect(await screen.findByText('214')).toBeInTheDocument();
         expect(await screen.findByText('1,8 %')).toBeInTheDocument();
-        expect(await screen.findByText('№ 418 · ФОП Гнатюк')).toBeInTheDocument();
+        // The order number is its own mono span («Р-27f»), so the row is read whole.
+        expect((await screen.findByText('№ 418')).parentElement).toHaveTextContent(
+            '№ 418 · ФОП Гнатюк',
+        );
         expect(screen.getByRole('region', { name: 'Зміни бригадирів' })).toBeInTheDocument();
         expect(screen.getByRole('region', { name: 'Люди сьогодні' })).toBeInTheDocument();
         expect(screen.getByRole('region', { name: 'Нововведення' })).toBeInTheDocument();

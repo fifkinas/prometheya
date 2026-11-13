@@ -24,38 +24,52 @@ export function Button({
     // which made keyboard navigation invisible. Removed; the visible focus
     // ring now comes from :focus-visible in index.css.
     const baseStyles =
-        'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+        'inline-flex items-center justify-center gap-2 font-semibold transition-[background-color,border-color,color,transform,opacity,box-shadow] duration-200 ease-swift cursor-pointer disabled:cursor-not-allowed disabled:active:scale-100';
 
     // Colours go through semantic tokens, so both themes work
-    // without separate dark: classes.
+    // without separate dark: classes. Disabled («Р-27f»): a fill fades to
+    // half, an unfilled button drops its surface and keeps muted ink, so
+    // the label still reads (6:1 and better) instead of fading to a ghost.
     const variants = {
-        primary: 'bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98]',
-        success: 'bg-success text-on-accent hover:opacity-90 active:scale-[0.98]',
-        danger: 'bg-danger-solid text-white hover:opacity-90 active:scale-[0.98]',
+        primary:
+            'bg-accent text-on-accent hover:bg-accent-hover active:scale-[0.98] disabled:opacity-50 disabled:hover:bg-accent',
+        success:
+            'bg-success text-on-status hover:opacity-90 active:scale-[0.98] disabled:opacity-50',
+        danger: 'bg-danger-solid text-white hover:opacity-90 active:scale-[0.98] disabled:opacity-50',
         secondary:
-            'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98]',
+            'bg-surface-hover text-ink border border-line hover:border-line-strong active:scale-[0.98] disabled:bg-transparent disabled:text-ink-muted disabled:hover:border-line',
         outline:
-            'bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink active:scale-[0.98]',
-        ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-[0.98]',
+            'bg-transparent text-ink-muted border border-line hover:border-line-strong hover:text-ink active:scale-[0.98] disabled:text-ink-subtle disabled:hover:border-line disabled:hover:text-ink-subtle',
+        ghost: 'bg-transparent text-ink-muted hover:text-ink hover:bg-surface-hover active:scale-[0.98] disabled:text-ink-subtle disabled:hover:bg-transparent disabled:hover:text-ink-subtle',
     };
 
     const sizes = {
         // 36px is comfortable under a mouse and six short of what the
         // shop floor promises a finger, so `sm` is only small from `md`
         // up. Every phone-width management screen picks this up at once.
-        sm: 'px-4 h-11 md:h-9 text-sm rounded-md',
-        md: 'px-6 h-11 text-sm rounded-md',
-        lg: 'px-8 h-14 text-base rounded-lg w-full',
+        sm: 'px-4 h-11 md:h-9 rounded-md',
+        md: 'px-6 h-11 rounded-md',
+        lg: 'px-8 h-14 rounded-lg w-full',
         // Kiosk buttons: a gloved finger has to hit them without aiming.
-        xl: 'px-10 h-[72px] text-lg rounded-lg w-full',
-        icon: 'w-11 h-11 rounded-full text-lg',
+        xl: 'px-10 h-[72px] rounded-lg w-full',
+        icon: 'w-11 h-11 rounded-full',
+    };
+
+    // «Р-27f»: white on the orange is 3.35 : 1, so a primary label is never
+    // under 16 px (600 comes from the base). The other variants keep 14 px.
+    const textSizes = {
+        sm: variant === 'primary' ? 'text-base' : 'text-sm',
+        md: variant === 'primary' ? 'text-base' : 'text-sm',
+        lg: 'text-base',
+        xl: 'text-lg',
+        icon: 'text-lg',
     };
 
     return (
         <button
             disabled={disabled || isLoading}
             aria-busy={isLoading || undefined}
-            className={`${baseStyles} ${variants[variant]} ${sizes[size]} ${className}`}
+            className={`${baseStyles} ${variants[variant]} ${sizes[size]} ${textSizes[size]} ${className}`}
             {...props}
         >
             {isLoading ? (

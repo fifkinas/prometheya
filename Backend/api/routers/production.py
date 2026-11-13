@@ -392,6 +392,15 @@ class PickModeBody(BaseModel):
     mode: str
 
 
+class RouteBody(BaseModel):
+    """«Етапи зі сканером»: the four ticks; all false is the service's sentence."""
+
+    assembly: bool
+    welding: bool
+    soldering: bool
+    testing: bool
+
+
 class ReprintBody(BaseModel):
     workplace_code: str
 
@@ -1309,6 +1318,14 @@ async def put_pick_mode(
 ) -> dict:
     """«Лише за замовленням» or both («У-4») — the owner's switch, the foreman's card."""
     return _ok(await production.set_pick_mode(db, body.mode, user))
+
+
+@router.put("/route")
+async def put_route(
+    body: RouteBody, db: AsyncSession = Depends(get_db), user: Worker = Depends(_manage)
+) -> dict:
+    """«Етапи зі сканером» («ЗВ-0a») — under the current article's own gate."""
+    return _ok(await production.set_route(db, body.model_dump(), user))
 
 
 @router.get("/settings", dependencies=[Depends(_view)])

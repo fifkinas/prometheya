@@ -102,7 +102,7 @@ const BASE: Components = {
             href={href}
             target="_blank"
             rel="noreferrer"
-            className="font-semibold text-accent underline underline-offset-2"
+            className="font-semibold text-accent-text underline underline-offset-2"
         >
             {children}
         </a>

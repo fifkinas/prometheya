@@ -160,6 +160,9 @@ DIRECTOR_ONE_RUNG_LOWER = (
     # 29.10.2026, e7b3d9f2a614 («Х-9»): a day corrected after its export,
     # in one confirmed press — the director, the programmer and this bundle.
     Permission.CORRECT_EXPORTED_DAY,
+    # 13.11.2026, b8d4f2a6c913 («БХ-1»): the office key — this bundle appoints
+    # «Бухгалтер» and the other office posts, up to its own rank.
+    Permission.ASSIGN_OFFICE_POSTS,
 )
 
 # What stays out of this bundle since «Х-1»: the programmer's two keys and
@@ -205,7 +208,9 @@ def migration():
 
 
 def test_the_shift_lead_holds_exactly_the_directors_set_one_rung_lower():
-    """Thirty-one rights, in order, and not a thirty-second.
+    """Thirty-three rights, in order, and not a thirty-fourth.
+
+    Thirty-three since 13.11.2026 («БХ-1»): `assign_office_posts`.
 
     Thirty-one since 25.10.2026 («КЯ-4»): `correct_production`.
 
@@ -286,6 +291,8 @@ def test_the_shift_lead_keeps_its_place_in_the_org_chart():
         SHIFT_LEAD,
         "sub_admin",
         "hr",
+        # «БХ-1» (13.11.2026): HR's sibling, display_order 55.
+        "accountant",
         "senior",
         "worker",
     ]
@@ -370,13 +377,16 @@ def test_the_name_at_the_head_of_the_list_is_the_director():
 
     Thirty-three since 29.10.2026 («Х-9»): `correct_exported_day`, the
     confirmed correction of a day already on Drive.
+
+    Thirty-four since 13.11.2026 («БХ-1»): `assign_office_posts`, the key to
+    the posts of «Інше».
     """
     director = BUILTIN_ROLES["super_admin"]
 
     assert director.label_uk == "Директор"
     assert director.rank == FULL_AUTHORITY_RANK
     assert director.display_order == 20
-    assert len(director.permissions) == 33
+    assert len(director.permissions) == 34
     assert BUILTIN_ROLES[SHIFT_LEAD].label_uk == "Керівник зміни"
 
 
@@ -477,6 +487,17 @@ def supervisor_rights_migration():
     return module
 
 
+@pytest.fixture(scope="module")
+def office_posts_migration():
+    """`b8d4f2a6c913`, loaded the same way and for the same reason as above."""
+    path = MIGRATION.parent / "b8d4f2a6c913_office_posts_and_accountant.py"
+    spec = importlib.util.spec_from_file_location("b8d4f2a6c913_office_posts", path)
+    assert spec and spec.loader, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_the_migrations_freeze_the_same_rights(
     migration,
     print_for_others_migration,
@@ -485,6 +506,7 @@ def test_the_migrations_freeze_the_same_rights(
     supervisor_rights_migration,
     corrections_migration,
     exported_day_migration,
+    office_posts_migration,
 ):
     """The copies of shape A, compared as text.
 
@@ -511,7 +533,8 @@ def test_the_migrations_freeze_the_same_rights(
     the two roster rights of «Х-6», by code. Six deep since 25.10.2026:
     c9e4a7d2f158 seeds `correct_production` here by code («КЯ-4»). Seven deep
     since 29.10.2026: e7b3d9f2a614 seeds `correct_exported_day` the same way
-    («Х-9»).
+    («Х-9»). Eight deep since 13.11.2026: b8d4f2a6c913 seeds
+    `assign_office_posts` the same way («БХ-1»).
     """
     shipped = [permission.value for permission in BUILTIN_ROLES[SHIFT_LEAD].permissions]
 
@@ -528,6 +551,7 @@ def test_the_migrations_freeze_the_same_rights(
     assert SHIFT_LEAD in supervisor_rights_migration.SUPERVISORS
     assert SHIFT_LEAD in corrections_migration.BUILTIN_HOLDERS
     assert SHIFT_LEAD in exported_day_migration.BUILTIN_HOLDERS
+    assert SHIFT_LEAD in office_posts_migration.BUILTIN_HOLDERS
     assert shipped == declared(
         [
             *migration.SHIFT_LEAD_PERMISSIONS,
@@ -541,6 +565,7 @@ def test_the_migrations_freeze_the_same_rights(
             *supervisor_rights_migration.NEW_RIGHTS,
             corrections_migration.CORRECT_PRODUCTION,
             exported_day_migration.CORRECT_EXPORTED_DAY,
+            office_posts_migration.ASSIGN_OFFICE_POSTS,
         ]
     )
 

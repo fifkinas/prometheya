@@ -217,12 +217,15 @@ describe('HRDashboardBody', () => {
         expect(screen.getByText('№ 102')).toBeInTheDocument();
     });
 
-    it('puts the trial questions and the running stages on «Штат»', async () => {
+    // «Р-27d» 3d-3: out of «Список», onto «Стажування» — a tab of «Люди».
+    it('puts the trial questions and the running stages on «Стажування»', async () => {
         const user = userEvent.setup();
         renderDashboard();
 
         await user.click(screen.getByRole('tab', { name: 'Список' }));
+        expect(screen.queryByText(/Питання про стажування/)).not.toBeInTheDocument();
 
+        await user.click(screen.getByRole('tab', { name: 'Стажування' }));
         expect(screen.getByText('Питання про стажування: 3')).toBeInTheDocument();
         expect(screen.getByText('Стажування триває: 3')).toBeInTheDocument();
     });
@@ -234,6 +237,7 @@ describe('HRDashboardBody', () => {
 
         await user.click(screen.getByRole('tab', { name: 'Список' }));
 
+        expect(screen.queryByRole('tab', { name: 'Стажування' })).not.toBeInTheDocument();
         expect(screen.queryByText(/Питання про стажування/)).not.toBeInTheDocument();
         expect(screen.queryByText(/Стажування триває/)).not.toBeInTheDocument();
     });

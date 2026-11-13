@@ -60,9 +60,14 @@ interface PeopleTabProps {
      * for the same person twice still registers as a change here.
      */
     focusWorkerId?: number | null;
+    /**
+     * «Р-27d» 3d-3: the inner sections this mount draws, for the panel's tabs
+     * «Список» and «Стажування». One section draws no strip of its own.
+     */
+    only?: readonly PeopleSectionId[] | undefined;
 }
 
-type PeopleSectionId = 'roster' | 'register' | 'trainees' | 'archive' | 'failed';
+export type PeopleSectionId = 'roster' | 'register' | 'trainees' | 'archive' | 'failed';
 
 /**
  * «Люди» — one section for everything about one person.
@@ -106,6 +111,7 @@ export default function PeopleTab({
     attDate,
     loadData,
     focusWorkerId = null,
+    only,
 }: PeopleTabProps) {
     const [selectedId, setSelectedId] = useState<number | null>(null);
     // «Т-8»: mounted only while open, so closing it drops the sheet's codes.
@@ -126,7 +132,7 @@ export default function PeopleTab({
     });
 
     const traineesRunning = workers.filter((w) => w.trial && !w.trial.waiting).length;
-    const sections: TabItem[] = [
+    const allSections: TabItem[] = [
         {
             id: 'roster',
             label: (
@@ -193,6 +199,13 @@ export default function PeopleTab({
             : []),
     ];
 
+    const sections = only
+        ? allSections.filter((entry) => only.includes(entry.id as PeopleSectionId))
+        : allSections;
+    // The trial questions belong where the trainees are: everywhere when the
+    // strip is whole, only on «Стажування» when the panel splits it.
+    const asksAboutTrials = !only || only.includes('trainees');
+
     const [storedSection, setSection] = usePersistentState<PeopleSectionId>(
         'people_section',
         'roster',
@@ -202,7 +215,7 @@ export default function PeopleTab({
     // rather than paint an empty panel.
     const section: PeopleSectionId = sections.some((s) => s.id === storedSection)
         ? storedSection
-        : 'roster';
+        : ((sections[0]?.id as PeopleSectionId | undefined) ?? 'roster');
 
     // Adjusted during the render that brings the request in, not from an
     // effect: an effect would draw «Оберіть людину» once and replace it on the
@@ -219,7 +232,9 @@ export default function PeopleTab({
             setSelectedId(focusWorkerId);
             // The palette named a person, so the person is what must appear —
             // even if this section was last left on «Архів».
-            if (section !== 'roster') setSection('roster');
+            if (section !== 'roster' && sections.some((s) => s.id === 'roster')) {
+                setSection('roster');
+            }
         }
     }
 
@@ -232,7 +247,7 @@ export default function PeopleTab({
                 nobody's trial has ended, so it costs that reader nothing.
                 Behind register_workers, which is the right the route itself
                 asks for. */}
-            {canRegister && (
+            {canRegister && asksAboutTrials && (
                 <TraineePromotionsPanel
                     workers={workers}
                     loadData={loadData}
@@ -240,14 +255,16 @@ export default function PeopleTab({
                 />
             )}
 
-            <Tabs
-                label="Розділи"
-                tabs={sections}
-                active={section}
-                onChange={(id) => setSection(id as PeopleSectionId)}
-            />
+            {sections.length > 1 && (
+                <Tabs
+                    label="Розділи"
+                    tabs={sections}
+                    active={section}
+                    onChange={(id) => setSection(id as PeopleSectionId)}
+                />
+            )}
 
-            <TabPanel id="roster" active={section}>
+            <TabPanel id="roster" active={section} nested={sections.length <= 1}>
                 {/* «Т-8»: badges for many people at once, on the office
                     printer. Behind register_workers, the route's own right. */}
                 {canRegister && (
@@ -314,13 +331,13 @@ export default function PeopleTab({
             {canRegister && sheetOpen && <BadgeSheetDialog onClose={() => setSheetOpen(false)} />}
 
             {canRegister && (
-                <TabPanel id="register" active={section}>
+                <TabPanel id="register" active={section} nested={sections.length <= 1}>
                     <RegisterWorkerPanel canSetEmployment={canSetEmployment} />
                 </TabPanel>
             )}
 
             {canRegister && (
-                <TabPanel id="trainees" active={section}>
+                <TabPanel id="trainees" active={section} nested={sections.length <= 1}>
                     {traineesRunning > 0 ? (
                         <TraineeStagesPanel workers={workers} loadData={loadData} />
                     ) : (
@@ -333,13 +350,13 @@ export default function PeopleTab({
             )}
 
             {canArchive && (
-                <TabPanel id="archive" active={section}>
+                <TabPanel id="archive" active={section} nested={sections.length <= 1}>
                     <ArchivedWorkersPanel />
                 </TabPanel>
             )}
 
             {canArchive && (
-                <TabPanel id="failed" active={section}>
+                <TabPanel id="failed" active={section} nested={sections.length <= 1}>
                     <FailedTraineesPanel />
                 </TabPanel>
             )}
