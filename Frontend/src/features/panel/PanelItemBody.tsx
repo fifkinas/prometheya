@@ -77,6 +77,8 @@ export interface PanelItemContext {
     goTo: (id: SourceId, workerId?: number) => void;
     /** Open a tab of the panel by its address. */
     goToTab: (section: string, tab: string) => void;
+    /** Does this session open an item of the eight-section panel (its rule, unchanged)? */
+    opens: (id: SourceId) => boolean;
     /** «Схема залу»: «Розподіл» in «Схема», when it opens. */
     openScheme: (() => void) | undefined;
     /** The person «Люди» was asked to open (the search, the board, `?worker=`). */
@@ -462,7 +464,17 @@ export default function PanelItemBody({
                 case 'devices':
                     return (
                         <Stack>
-                            {has('devices') && <DevicesTab />}
+                            {/* «Додати ПК» and «Принтер без картки» live on
+                                «Принтери» (R3); «Пристрої» links there. */}
+                            {has('devices') && (
+                                <DevicesTab
+                                    onOpenPrinters={
+                                        ctx.opens('printers')
+                                            ? () => ctx.goToTab('system', 'printers')
+                                            : undefined
+                                    }
+                                />
+                            )}
                             {has('kiosk') && (
                                 <SystemTab
                                     part="kiosk"

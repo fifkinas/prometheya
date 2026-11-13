@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 
 import {
     devicesApi,
@@ -16,7 +16,6 @@ import { stationErrorText } from '@/features/stations/stationErrors';
 import { kioskIdLine } from '@/features/stations/kioskIdentity';
 import { useDashboardChannel } from '@/hooks/useDashboardChannel';
 
-import AddPcForm from './devices/AddPcForm';
 import AttachPrinterDialog from './devices/AttachPrinterDialog';
 import EnrollmentPanel from './devices/EnrollmentPanel';
 import NotFromPlant from './devices/NotFromPlant';
@@ -28,8 +27,24 @@ import TouchesTable from './devices/TouchesTable';
 import { usePcActions } from './devices/usePcActions';
 import { cardState, tablesLine } from './devices/words';
 
+/** «Відкрити «Принтери»» — the tab that adds a PC and makes a card for a bare printer. */
+function OpenPrinters({ onOpen }: { onOpen: () => void }) {
+    return (
+        <Button variant="secondary" size="sm" onClick={onOpen} className="shrink-0">
+            Відкрити «Принтери»
+            <ArrowRight size={16} aria-hidden="true" />
+        </Button>
+    );
+}
+
 /** The server's own USB: its printer cards and the Godex no card describes. */
-function ServerGroup({ server }: { server: DevicesPage['server'] }) {
+function ServerGroup({
+    server,
+    onOpenPrinters,
+}: {
+    server: DevicesPage['server'];
+    onOpenPrinters: (() => void) | undefined;
+}) {
     const empty = server.printers.length === 0 && server.attached_unbound.length === 0;
     return (
         <Card padding="md" className="min-w-0">
@@ -89,6 +104,11 @@ function ServerGroup({ server }: { server: DevicesPage['server'] }) {
                                     рулоном створюють у «Принтери» — там він стоїть із кнопкою
                                     «Створити картку».
                                 </span>
+                                {onOpenPrinters && (
+                                    <div className="pt-1">
+                                        <OpenPrinters onOpen={onOpenPrinters} />
+                                    </div>
+                                )}
                             </div>
                         </li>
                     ))}
@@ -154,11 +174,20 @@ function PagesWithoutPc({ pages, tables }: { pages: StationPage[]; tables: Table
  * The thirty-second poll is the fallback for a socket that died quietly.
  *
  * MANAGE_DEVICES, the director and the programmer only.
+ *
+ * «Р-27d» 3d-4 (R3, one thing in one place): «Додати ПК» and the card for a
+ * «Принтер без картки» live in «Система › Принтери» — both are MANAGE_PRINTERS
+ * acts, the server's own rule for them — and this tab links there. The link is
+ * drawn only for a session that opens «Принтери» (`onOpenPrinters`); without
+ * it the server would refuse both acts anyway.
  */
-export default function DevicesTab() {
+export default function DevicesTab({
+    onOpenPrinters,
+}: {
+    onOpenPrinters?: (() => void) | undefined;
+} = {}) {
     const toast = useToast();
     const actions = usePcActions();
-    const [adding, setAdding] = useState(false);
     const [attaching, setAttaching] = useState<{ device: StationDevice; pc: string } | null>(null);
 
     const page = useQuery({
@@ -181,15 +210,13 @@ export default function DevicesTab() {
                 <CardHeader
                     title="Пристрої цеху"
                     subtitle="Кожен ПК столу і все, що в нього підключено. ПК повідомляє про себе сам кожні 25 секунд — серійні номери і порти нікому не треба вводити."
-                    action={
-                        !adding && (
-                            <Button variant="success" size="sm" onClick={() => setAdding(true)}>
-                                <Plus size={16} aria-hidden="true" />
-                                Додати ПК
-                            </Button>
-                        )
-                    }
+                    action={onOpenPrinters && <OpenPrinters onOpen={onOpenPrinters} />}
                 />
+                {onOpenPrinters && (
+                    <p className="m-0 text-sm text-ink-muted">
+                        Новий ПК столу і принтер без картки додають у «Принтери».
+                    </p>
+                )}
                 {/* Here and not above the rows: they can run thousands of pixels below the
                     first screen. A poll that fails keeps them, and this says so. */}
                 {page.isError && (
@@ -203,16 +230,7 @@ export default function DevicesTab() {
                         busy={page.isFetching}
                     />
                 )}
-                {adding && (
-                    <AddPcForm
-                        onCancel={() => setAdding(false)}
-                        onCreated={(code) => {
-                            setAdding(false);
-                            actions.setShownCode(code);
-                        }}
-                    />
-                )}
-                {/* The answer to «Додати ПК», one refetch ahead of the list. */}
+                {/* A PC's new code («Новий код»), when its row is not drawn yet. */}
                 {shownElsewhere && actions.shownCode && (
                     <EnrollmentPanel
                         code={actions.shownCode}
@@ -227,12 +245,12 @@ export default function DevicesTab() {
 
             {data ? (
                 <>
-                    <ServerGroup server={data.server} />
+                    <ServerGroup server={data.server} onOpenPrinters={onOpenPrinters} />
 
                     {data.pcs.length === 0 ? (
                         <p className="m-0 text-sm text-ink-muted">
-                            Жоден ПК столу ще не зареєстровано. «Додати ПК» дає код реєстрації для
-                            bootstrap.sh.
+                            Жоден ПК столу ще не зареєстровано. Код реєстрації для bootstrap.sh
+                            видає «Додати ПК» у «Принтери».
                         </p>
                     ) : (
                         data.pcs.map((pc) => (

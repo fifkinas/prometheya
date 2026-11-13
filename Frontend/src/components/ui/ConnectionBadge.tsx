@@ -2,6 +2,12 @@ interface ConnectionBadgeProps {
     isLive: boolean;
     isError: boolean;
     updatedAt: number | undefined; // dataUpdatedAt from the dashboard query
+    /**
+     * At the foot of the panel's rail («Р-27d» 3d-5): 96 px wide, so under the
+     * `rail:` variant the dot stands over the words and they may take a second
+     * line. In the sidebar the same element stays one line.
+     */
+    rail?: boolean;
 }
 
 /**
@@ -24,10 +30,19 @@ const BADGE = 'flex h-9 items-center gap-1.5 px-1 text-sm font-semibold';
 const DOT = 'h-1.5 w-1.5 shrink-0 rounded-full';
 const WORDS = 'sr-only sm:not-sr-only';
 
-export function ConnectionBadge({ isLive, isError, updatedAt }: ConnectionBadgeProps) {
+const RAIL =
+    'rail:h-auto rail:flex-col rail:justify-center rail:gap-1 rail:px-0 rail:text-center rail:text-xs rail:leading-tight';
+
+export function ConnectionBadge({
+    isLive,
+    isError,
+    updatedAt,
+    rail = false,
+}: ConnectionBadgeProps) {
+    const box = rail ? `${BADGE} ${RAIL}` : BADGE;
     if (isError) {
         return (
-            <span className={`${BADGE} text-danger`} role="status">
+            <span className={`${box} text-danger`} role="status">
                 <span aria-hidden="true" className={`${DOT} bg-danger`} />
                 <span className={WORDS}>Немає зв'язку</span>
             </span>
@@ -38,7 +53,7 @@ export function ConnectionBadge({ isLive, isError, updatedAt }: ConnectionBadgeP
         ? new Date(updatedAt).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })
         : '—';
     return (
-        <span className={`${BADGE} font-normal text-ink-subtle`} role="status">
+        <span className={`${box} font-normal text-ink-subtle`} role="status">
             <span aria-hidden="true" className={`${DOT} bg-line-strong`} />
             <span className={WORDS}>Оновлено {time}</span>
         </span>

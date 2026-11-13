@@ -32,6 +32,7 @@ import { bundleLabel, rankOf } from '@/lib/roles';
 
 import PanelHeader from './PanelHeader';
 import { useLendPersonPage } from '@/features/people/personPageLink';
+import PanelDock from './PanelDock';
 import PanelItemBody, { type PanelItemContext } from './PanelItemBody';
 import PanelNav from './PanelNav';
 import { resolvePanelPlace, type PanelPlace } from './panelLanding';
@@ -83,7 +84,8 @@ function homeSource(section: string, tab: string): SourceId | null {
  *
  * The shell: the sections in a sidebar (a desktop with a mouse) or a rail
  * (a finger up to 1280 px, any screen 768–1023 px), the bar of S8 above the
- * section, and below 768 px the phone's strip (`TopBar`) instead of both. The
+ * section, and below 768 px the phone's bar (`TopBar`) with the sections in
+ * the dock at the bottom (`PanelDock`, «Р-27d» 3d-5) instead of both. The
  * address names the section and the tab. Two levels (R1): the sidebar and ONE
  * row of tabs under the section's title; a section this session opens with
  * one tab draws no row, and its title is the tab's name (R6).
@@ -322,8 +324,8 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         setSearchOpen(true);
     };
 
-    // The phone's strip only: from 768 px up the search heads the sidebar and
-    // the connection line sits at its foot, and the bar is S8's alone.
+    // The phone's bar only: from 768 px up the search heads the sidebar and
+    // the connection line sits at its foot (the rail's too), and the bar is S8's alone.
     const actions = dashboardData ? (
         <div className="flex items-center gap-2">
             {/* Below `sm` the word goes and the icon stays, at 44px; the hint
@@ -371,6 +373,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
         setShowDrafts,
         goTo,
         goToTab,
+        opens: (id) => openIds.has(id),
         openScheme: canOpenBoard ? openScheme : undefined,
         focusWorkerId,
         boardAsk,
@@ -495,6 +498,7 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                             isLive={isLive}
                             isError={isError}
                             updatedAt={dataUpdatedAt}
+                            rail
                         />
                     ) : undefined
                 }
@@ -508,19 +512,13 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                     onOpenProfile={() => setProfileOpen(true)}
                     onLogout={() => void logout()}
                 />
-                {/* Below 768: the phone's strip of sections, with the bar's
-                    controls behind its «Меню». */}
+                {/* Below 768: the phone's bar — the title, who is signed in,
+                    the bar's controls behind its «Меню». The sections are the
+                    dock at the bottom (3d-5), never a strip up here. */}
                 <TopBar
                     className="md:hidden"
                     title={title}
                     actions={actions}
-                    nav={sectionNav}
-                    active={activeSection?.id ?? ''}
-                    onSelect={(id) => {
-                        if (id === activeSection?.id) return;
-                        const target = sectionNav.find((section) => section.id === id);
-                        if (target) void navigate(target.to);
-                    }}
                     permissions={permissions}
                     isExternal={isExternal}
                     userName={fullName}
@@ -529,15 +527,14 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                     onOpenProfile={() => setProfileOpen(true)}
                 />
                 {/* A <div>, not <main>: App.tsx renders the one <main> around
-                    every route. It is the panel the phone strip switches, so
-                    its tabs' `aria-controls` land somewhere. */}
+                    every route. Below 768 it leaves the dock's height free
+                    under itself, so the last row is never under the glass. */}
                 <div
-                    id={activeSection ? `panel-${activeSection.id}` : undefined}
-                    role={activeSection ? 'tabpanel' : undefined}
-                    aria-labelledby={activeSection ? `tab-${activeSection.id}` : undefined}
-                    className={`flex flex-1 flex-col gap-3.5 px-4 py-4 md:px-6 md:pt-[18px] md:pb-6 ${
-                        fill ? 'lg:min-h-0' : ''
-                    }`}
+                    className={`flex flex-1 flex-col gap-3.5 px-4 pt-4 md:px-6 md:pt-[18px] md:pb-6 ${
+                        open.length > 0
+                            ? 'pb-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom)+16px)]'
+                            : 'pb-4'
+                    } ${fill ? 'lg:min-h-0' : ''}`}
                 >
                     {/* The query travels along: `?model=` (the Telegram link to
                         «Налаштування моделі»), `?worker=`, `?mode=scheme`. */}
@@ -571,6 +568,9 @@ export default function PanelApp({ renderPerson }: PanelAppProps) {
                     </Suspense>
                 </div>
             </div>
+
+            {/* Below 768: the sections under the thumb, «Ще» for the rest. */}
+            <PanelDock sections={sectionNav} active={activeSection?.id ?? ''} />
         </div>
     );
 }

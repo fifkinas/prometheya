@@ -702,6 +702,11 @@ html {
   --glass-bg: color-mix(in srgb, var(--p-surface) 80%, transparent);
   --glass-filter: blur(14px) saturate(1.15);
   --glass-line: var(--p-line);
+  /* «Р-27d» 3d-5: the panel's phone dock above the safe area — 6 px over a
+     56 px target and 6 px under it. One number for four readers: the dock,
+     the room the content leaves under itself, the floor of the sheet «Ще»
+     (`Modal placement="dock"`) and the shift's save bar inside the panel. */
+  --panel-dock-h: 68px;
 }
 html,
 [data-theme="dark"] {

@@ -188,6 +188,25 @@ describe('Modal', () => {
         expect(dialog.parentElement!.className).not.toMatch(/\bp-\d/);
     });
 
+    it('placement="dock" stands on the phone dock and leaves it in view («Р-27d» 3d-5)', () => {
+        render(
+            <Modal isOpen onClose={() => {}} placement="dock" chrome={false} ariaLabel="Ще">
+                вміст
+            </Modal>,
+        );
+
+        const dialog = screen.getByRole('dialog');
+        const overlay = dialog.parentElement!;
+        expect(dialog).toHaveAccessibleName('Ще');
+        expect(dialog.className).not.toContain('max-w-');
+        expect(overlay.className).toContain('items-end');
+        expect(overlay.className).toContain(
+            'bottom-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom))]',
+        );
+        expect(overlay.className).not.toContain('inset-0');
+        expect(overlay.className).not.toMatch(/\bp-\d/);
+    });
+
     it('has no accessibility violations', async () => {
         const { baseElement } = render(
             <Modal isOpen onClose={() => {}} title="Розрахунок ЗП" description="Ставки">

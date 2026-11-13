@@ -835,3 +835,66 @@ describe('The panel for the HR manager: «Оплати» and «Посади»', 
         expect(screen.queryByText(/Таблиця оплат/)).not.toBeInTheDocument();
     });
 });
+
+/** «Р-27d» 3d-5: the phone's dock and the tablet rail's connection line. */
+describe('The panel on a phone and on a wall tablet', () => {
+    const everything = [
+        'access_control_panel',
+        'view_all_logs',
+        'view_production',
+        'submit_reports',
+        'print_labels',
+        'register_workers',
+        'manage_orders',
+        'view_warehouse',
+        'manage_system',
+        'view_action_logs',
+    ];
+
+    it('draws the sections in the dock and no section strip at the top', () => {
+        withSession(everything, { rank: 6 });
+        renderAt('/panel/overview/today');
+
+        const dock = screen.getByRole('navigation', { name: 'Розділи' });
+        expect(
+            within(dock)
+                .getAllByRole('link')
+                .map((link) => link.textContent),
+        ).toEqual(['Огляд', 'Зміна', 'Люди', 'Виробництво']);
+        expect(within(dock).getByRole('button', { name: 'Ще' })).toBeInTheDocument();
+        // The old phone strip was a tablist named «Розділи» of `tab-sec-*` tabs.
+        expect(screen.queryByRole('tablist', { name: 'Розділи' })).not.toBeInTheDocument();
+        expect(screen.queryAllByRole('tab').filter((tab) => tab.id.startsWith('tab-sec-'))).toEqual(
+            [],
+        );
+    });
+
+    it('leaves the dock its height under the content below 768 px', () => {
+        withSession(everything, { rank: 6 });
+        renderAt('/panel/overview/today');
+
+        const content = screen.getByText('main-tab-stub').closest('div.flex-1');
+        expect(content?.className).toContain(
+            'pb-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom)+16px)]',
+        );
+    });
+
+    it('says a lost link at the foot of the rail, which used to hide it', () => {
+        vi.mocked(useDirectorData).mockReturnValue({
+            data: { workers: [], materials: [] },
+            isLoading: false,
+            isError: true,
+            isLive: false,
+            dataUpdatedAt: 0,
+            refetch: vi.fn(),
+        } as unknown as ReturnType<typeof useDirectorData>);
+        withSession(everything, { rank: 6 });
+        renderAt('/panel/overview/today');
+
+        const footer = screen.getByTestId('panel-nav-footer');
+        expect(footer.className).not.toContain('rail:hidden');
+        const badge = within(footer).getByRole('status');
+        expect(badge).toHaveTextContent("Немає зв'язку");
+        expect(badge.className).toContain('rail:flex-col');
+    });
+});
