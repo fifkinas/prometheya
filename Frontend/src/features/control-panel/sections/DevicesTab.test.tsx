@@ -66,7 +66,7 @@ vi.mock('@/api/production.api', () => ({
 
 vi.mock('@/hooks/useDashboardChannel', () => ({ useDashboardChannel: vi.fn(() => false) }));
 
-function renderTab() {
+function renderTab(onOpenPrinters?: () => void) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -77,7 +77,7 @@ function renderTab() {
             </ToastProvider>
         </QueryClientProvider>
     );
-    return { queryClient, ...render(<DevicesTab />, { wrapper }) };
+    return { queryClient, ...render(<DevicesTab onOpenPrinters={onOpenPrinters} />, { wrapper }) };
 }
 
 const EMPTY_SERVER: DevicesPage['server'] = { printers: [], attached_unbound: [] };
@@ -429,20 +429,30 @@ describe('DevicesTab', () => {
         expect(screen.getByText('серійний 99X1, /dev/usb/lp1')).toBeInTheDocument();
     });
 
-    it('adds a PC and draws its code before the list has it', async () => {
-        vi.mocked(devicesApi.addPc).mockResolvedValue({
-            agent_id: 9,
-            enrollment_code: 'ZX1P-8KM3',
-            expires_in_minutes: 15,
-        });
-        renderTab();
+    it('sends «Додати ПК» to «Принтери», the one place it lives (R3)', async () => {
+        const onOpenPrinters = vi.fn();
+        renderTab(onOpenPrinters);
         const user = userEvent.setup();
 
-        await user.click(await screen.findByRole('button', { name: /Додати ПК/ }));
-        await user.click(screen.getByRole('button', { name: 'Видати код реєстрації' }));
+        expect(await screen.findByText('Пристрої цеху')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Додати ПК/ })).not.toBeInTheDocument();
+        expect(
+            screen.getByText('Новий ПК столу і принтер без картки додають у «Принтери».'),
+        ).toBeInTheDocument();
 
-        await waitFor(() => expect(devicesApi.addPc).toHaveBeenCalledWith(''));
-        expect(await screen.findByText('ZX1P-8KM3')).toBeInTheDocument();
+        await user.click(screen.getAllByRole('button', { name: 'Відкрити «Принтери»' })[0]!);
+        expect(onOpenPrinters).toHaveBeenCalledTimes(1);
+        expect(devicesApi.addPc).not.toHaveBeenCalled();
+    });
+
+    it('draws no way to «Принтери» for a session that does not open it', async () => {
+        renderTab();
+
+        expect(await screen.findByText('Пристрої цеху')).toBeInTheDocument();
+        expect(
+            screen.queryByRole('button', { name: 'Відкрити «Принтери»' }),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Додати ПК/ })).not.toBeInTheDocument();
     });
 
     it('a new code for a PC is drawn under that PC', async () => {

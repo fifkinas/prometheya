@@ -319,7 +319,7 @@ export default function ForemanDashboard({
         <div
             className={
                 embedded
-                    ? `flex w-full min-w-0 flex-col ${hasDock ? '[--dock-h:4.5rem]' : '[--dock-h:0px]'}`
+                    ? `flex w-full min-w-0 flex-col ${hasDock ? '[--dock-h:4.5rem]' : '[--dock-h:var(--panel-dock-h,0px)]'}`
                     : 'flex min-h-screen w-full justify-center overflow-x-hidden bg-canvas font-sans [--dock-h:4.5rem]'
             }
             style={dockH ? ({ '--dock-h': `${dockH}px` } as CSSProperties) : undefined}

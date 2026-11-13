@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { directorApi, type ActionLog, type ActionLogPeriod } from '@/api/director.api';
 import { directorKeys } from '@/api/queryKeys';
-import { Button, Card, EmptyState, Input, Pagination, TabPanel, Tabs } from '@/components/ui';
+import { Button, Card, EmptyState, Input, Pagination } from '@/components/ui';
 import { todayKyivISO } from '@/lib/date';
 import { serialNeedle } from '@/lib/serial';
 
@@ -16,7 +16,7 @@ import { serialNeedle } from '@/lib/serial';
  * 21.08.2026: «нужно хранить 500 и сделать типо вкладки внутри журнала».
  *
  * The server now sends five hundred rows and an ISO timestamp beside the short
- * «21.08 14:31». Everything below — the tabs and the search — is client-side
+ * «21.08 14:31». Everything below — the chips and the search — is client-side
  * on purpose: five hundred rows filter faster in a browser than a round trip
  * takes, and a query per keystroke would hit a table that only ever grows.
  *
@@ -28,8 +28,11 @@ import { serialNeedle } from '@/lib/serial';
 
 type TabId = 'all' | 'people' | 'attendance' | 'production';
 
+/** The filter chips, in the order they are drawn. */
+const CHIPS: readonly TabId[] = ['all', 'people', 'attendance', 'production'];
+
 /**
- * Which `action_type` values belong under which tab.
+ * Which `action_type` values belong under which chip.
  *
  * The grouping is the owner's, from the same message. Anything NOT listed here
  * stays visible under «Усі» and appears in no other tab — a new kind of action
@@ -218,8 +221,8 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
         }
     };
 
-    // Searched first, so the counts on the tabs describe what the search found
-    // rather than what the journal holds. A badge reading 12 beside a tab
+    // Searched first, so the counts on the chips describe what the search found
+    // rather than what the journal holds. A count reading 12 on a chip
     // showing nothing is worse than no badge at all.
     const found = useMemo(() => {
         // «З-12»: the journal keeps the ten digits («Скан 0000002808 …»), and a
@@ -356,21 +359,36 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                     type="search"
                     autoComplete="off"
                 />
-                <Tabs
-                    tabs={(['all', 'people', 'attendance', 'production'] as const).map((id) => ({
-                        id,
-                        label: TAB_LABELS[id],
-                        badge: counts[id],
-                    }))}
-                    active={tab}
-                    onChange={(id) => {
-                        setTab(id as TabId);
-                        setPage(1);
-                    }}
-                />
+                {/* «Р-27d» 3d-4 (R1): the four groups are filters of ONE list,
+                    not a third row of tabs under «Безпека › Журнал». They wrap
+                    rather than scroll, as every chip row does. */}
+                <div role="group" aria-label="Які дії показати" className="flex flex-wrap gap-2">
+                    {CHIPS.map((id) => {
+                        const on = id === tab;
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() => {
+                                    setTab(id);
+                                    setPage(1);
+                                }}
+                                className={`inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-sm px-3 text-sm font-semibold transition-colors duration-100 sm:min-h-9 ${
+                                    on
+                                        ? 'bg-accent/10 text-accent-text ring-1 ring-accent ring-inset'
+                                        : 'text-ink-muted ring-1 ring-line ring-inset hover:bg-surface-hover hover:text-ink'
+                                }`}
+                            >
+                                <span>{TAB_LABELS[id]}</span>
+                                <span className="tnum font-normal">{counts[id]}</span>
+                            </button>
+                        );
+                    })}
+                </div>
             </div>
 
-            <TabPanel id={tab} active={tab}>
+            <div>
                 {visible.length === 0 ? (
                     <EmptyState
                         icon={<ShieldCheck size={20} aria-hidden="true" />}
@@ -419,7 +437,7 @@ export default function AuditTab({ canManageAccesses = false }: AuditTabProps = 
                         />
                     </>
                 )}
-            </TabPanel>
+            </div>
         </Card>
     );
 }

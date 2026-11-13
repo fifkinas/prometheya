@@ -53,10 +53,31 @@ function renderTab(canManageAccesses = false) {
     return render(<AuditTab canManageAccesses={canManageAccesses} />, { wrapper });
 }
 
+/** A filter chip of the journal's one list, by its label («Р-27d» 3d-4). */
+const chip = (label: string) => screen.getByRole('button', { name: new RegExp(`^${label}`) });
+
 describe('AuditTab', () => {
     beforeEach(() => {
         nextId = 1;
         vi.clearAllMocks();
+    });
+
+    it('draws the four groups as filter chips of one list, never a third row of tabs', async () => {
+        vi.mocked(directorApi.getActionLogs).mockResolvedValue([
+            log({ action: 'Реєстрація', desc: 'Додано працівника' }),
+        ]);
+
+        renderTab();
+        await waitFor(() => expect(screen.getByText('Додано працівника')).toBeInTheDocument());
+
+        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+        const group = screen.getByRole('group', { name: 'Які дії показати' });
+        expect(
+            within(group)
+                .getAllByRole('button')
+                .map((button) => button.textContent),
+        ).toEqual(['Усі1', 'Люди1', 'Явка0', 'Виробництво0']);
+        expect(chip('Усі')).toHaveAttribute('aria-pressed', 'true');
     });
 
     it('keeps a tab to the kinds of action that belong in it', async () => {
@@ -70,7 +91,7 @@ describe('AuditTab', () => {
         renderTab();
         await waitFor(() => expect(screen.getByText('Додано працівника')).toBeInTheDocument());
 
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
 
         expect(screen.getByText('Додано працівника')).toBeInTheDocument();
         expect(screen.queryByText('Відмітив зміну')).not.toBeInTheDocument();
@@ -87,7 +108,7 @@ describe('AuditTab', () => {
         renderTab();
         await waitFor(() => expect(screen.getByText('Списав брак')).toBeInTheDocument());
 
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
 
         expect(screen.getByText('Змінив дошку розподілу персоналу: 3 людей')).toBeInTheDocument();
         expect(screen.queryByText('Списав брак')).not.toBeInTheDocument();
@@ -102,7 +123,7 @@ describe('AuditTab', () => {
         const user = userEvent.setup();
         renderTab(false);
         await waitFor(() => expect(screen.getByText('Додано працівника')).toBeInTheDocument());
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
 
         expect(screen.getByText('Додано працівника')).toBeInTheDocument();
         expect(screen.queryByText('Додано доступ «Пошта складу»')).not.toBeInTheDocument();
@@ -117,7 +138,7 @@ describe('AuditTab', () => {
         const user = userEvent.setup();
         renderTab(true);
         await waitFor(() => expect(screen.getByText('Списав брак')).toBeInTheDocument());
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
 
         expect(screen.getByText('Додано доступ «Пошта складу»')).toBeInTheDocument();
         expect(screen.queryByText('Списав брак')).not.toBeInTheDocument();
@@ -184,10 +205,10 @@ describe('AuditTab', () => {
         renderTab();
         await waitFor(() => expect(screen.getByText('Щось нове')).toBeInTheDocument());
 
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
         expect(screen.queryByText('Щось нове')).not.toBeInTheDocument();
 
-        await user.click(screen.getByRole('tab', { name: /Усі/ }));
+        await user.click(chip('Усі'));
         expect(screen.getByText('Щось нове')).toBeInTheDocument();
     });
 
@@ -213,7 +234,7 @@ describe('AuditTab', () => {
         renderTab();
         await waitFor(() => expect(screen.getByText('Дія 1')).toBeInTheDocument());
 
-        expect(within(screen.getByRole('tab', { name: /Усі/ })).getByText('3')).toBeInTheDocument();
+        expect(within(chip('Усі')).getByText('3')).toBeInTheDocument();
     });
 
     it('puts the second twenty on page two', async () => {
@@ -275,7 +296,7 @@ describe('AuditTab', () => {
             'page',
         );
 
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
 
         // Page three of «Усі» is nowhere near page three of a tab holding half
         // as much, and landing on an empty page reads as an empty journal.
@@ -332,13 +353,13 @@ describe('AuditTab', () => {
         const user = userEvent.setup();
         renderTab();
         await waitFor(() => expect(screen.getByText('Додано працівника')).toBeInTheDocument());
-        await user.click(screen.getByRole('tab', { name: /Люди/ }));
+        await user.click(chip('Люди'));
 
         await user.type(screen.getByLabelText('Пошук'), 'Додано');
         await user.clear(screen.getByLabelText('Пошук'));
 
-        expect(screen.getByRole('tab', { name: /Люди/ })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByRole('tab', { name: /Усі/ })).toHaveAttribute('aria-selected', 'false');
+        expect(chip('Люди')).toHaveAttribute('aria-pressed', 'true');
+        expect(chip('Усі')).toHaveAttribute('aria-pressed', 'false');
         expect(screen.queryByText('Відмітив зміну')).not.toBeInTheDocument();
     });
 

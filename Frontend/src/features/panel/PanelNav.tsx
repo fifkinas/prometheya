@@ -15,7 +15,11 @@ interface PanelNavProps {
     active: string;
     /** Open the search (Ctrl+K). Absent — no row is drawn. */
     onSearch?: (() => void) | undefined;
-    /** At the foot of the sidebar: how fresh the data is. Not in the rail. */
+    /**
+     * At the foot of the sidebar and of the rail: how fresh the data is. The
+     * rail drew none until «Р-27d» 3d-5, so a wall tablet never said its link
+     * was down.
+     */
     footer?: ReactNode;
 }
 
@@ -136,7 +140,11 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                     );
                 })}
             </nav>
-            {footer && <div className="mt-auto px-2.5 rail:hidden">{footer}</div>}
+            {footer && (
+                <div data-testid="panel-nav-footer" className="mt-auto px-2.5 rail:px-0">
+                    {footer}
+                </div>
+            )}
         </aside>
     );
 }

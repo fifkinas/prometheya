@@ -31,8 +31,12 @@ export interface ModalProps {
      * at 1024 and up with a fine pointer, the whole screen on a touch panel or
      * anything narrower. The same portal, Escape, focus trap and `inert` page as
      * every other dialog; the content draws its own frame (`chrome={false}`).
+     *
+     * dock -- the phone panel's sheet «Ще» («Р-27d» 3d-5): full width, standing on
+     * the dock (`--panel-dock-h` plus the safe area) and leaving the dock in view
+     * under it. No gutter and no width cap; the content draws its own frame.
      */
-    placement?: 'center' | 'bottom' | 'fullscreen' | 'side';
+    placement?: 'center' | 'bottom' | 'fullscreen' | 'side' | 'dock';
     /**
      * The dialog's name to a screen reader when no `title` is drawn, which is the
      * case for a `chrome={false}` dialog: `title` is what its header would show.
@@ -231,14 +235,19 @@ export const Modal: React.FC<ModalProps> = ({
             // The bottom sheet keeps its own: it is a tablet shape, and the gap
             // under it is thumb reach rather than decoration.
             className={[
-                'fixed inset-0 z-[999999] flex justify-center bg-[var(--p-overlay)]',
+                placement === 'dock'
+                    ? 'fixed inset-x-0 top-0 bottom-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom))]'
+                    : 'fixed inset-0',
+                'z-[999999] flex justify-center bg-[var(--p-overlay)]',
                 placement === 'bottom'
                     ? 'items-end p-4 pb-8'
-                    : placement === 'fullscreen'
-                      ? 'items-stretch'
-                      : placement === 'side'
-                        ? 'items-stretch justify-end'
-                        : 'items-center p-3 sm:p-5',
+                    : placement === 'dock'
+                      ? 'items-end'
+                      : placement === 'fullscreen'
+                        ? 'items-stretch'
+                        : placement === 'side'
+                          ? 'items-stretch justify-end'
+                          : 'items-center p-3 sm:p-5',
             ].join(' ')}
             onMouseDown={(e) => {
                 // mousedown specifically, and on the backdrop specifically: otherwise the dialog
@@ -260,9 +269,11 @@ export const Modal: React.FC<ModalProps> = ({
                     'w-full outline-none',
                     placement === 'fullscreen'
                         ? 'h-dvh overflow-y-auto'
-                        : placement === 'side'
-                          ? 'flex h-dvh flex-col bg-surface shadow-3 lg:pointer-fine:max-w-[480px] lg:pointer-fine:border-l lg:pointer-fine:border-line'
-                          : sizes[size],
+                        : placement === 'dock'
+                          ? 'max-h-[80dvh] overflow-y-auto'
+                          : placement === 'side'
+                            ? 'flex h-dvh flex-col bg-surface shadow-3 lg:pointer-fine:max-w-[480px] lg:pointer-fine:border-l lg:pointer-fine:border-line'
+                            : sizes[size],
                     chrome && placement !== 'fullscreen' && placement !== 'side'
                         ? 'max-h-[90vh] overflow-y-auto rounded-lg border border-line bg-surface shadow-3'
                         : '',
