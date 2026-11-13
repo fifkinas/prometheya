@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { NAV, opensSection, type TabId } from '@/features/control-panel/nav';
 
-import { openSections, opensPart, type PanelRights } from './sections';
+import { PANEL_SECTIONS, openSections, opensPart, type PanelRights } from './sections';
 
 /**
  * R8 («Р-27d», P-105b): rights parity is proven, not promised.
@@ -44,6 +44,9 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
     shift: [
         ['shift.hours'],
         ['shift.output'],
+        // The defect form inside «Виробіток»'s history modal (its own tab
+        // «Брак» since 3d-2): one screen of the same page, the same right.
+        ['shift.defects'],
         ['print.workers', 'print_labels'],
         ['print.trainees', 'print_labels', 'print_trainee_labels'],
         ['print.batteries', 'print_labels'],
@@ -318,7 +321,7 @@ describe('R8: every shape opens after the move exactly what it opened before', (
 
     it('draws the senior his shift, the floor, printing and his own warehouse moves', () => {
         expect(drawn(SHAPES.senior!)).toEqual([
-            'Зміна: Люди і години, Виробіток',
+            'Зміна: Люди і години, Виробіток, Брак',
             'Виробництво: Потік, Виробіток, Звірка, Графіки',
             'Друк: Працівники, Стажери, Батареї, Коробки',
             'Склад: Рухи',
@@ -331,7 +334,7 @@ describe('R8: every shape opens after the move exactly what it opened before', (
 
     it('keeps the group leader’s foreman tabs: printing, «Столи» and his moves', () => {
         expect(drawn(SHAPES['group leader']!)).toEqual([
-            'Зміна: Люди і години, Виробіток',
+            'Зміна: Люди і години, Виробіток, Брак',
             'Люди: Список, Явка, Стажування',
             'Виробництво: Столи',
             'Друк: Працівники, Стажери, Батареї, Коробки',
@@ -342,6 +345,35 @@ describe('R8: every shape opens after the move exactly what it opened before', (
     it('opens nothing for a worker, and «Замовлення» alone for the order manager', () => {
         expect(openSections(SHAPES.worker!)).toEqual([]);
         expect(drawn(SHAPES['order manager']!)).toEqual(['Виробництво: Замовлення']);
+    });
+});
+
+describe('«Зміна» after 3d-2: three tabs for the shift, «День» for whoever closes the day', () => {
+    const shift = (rights: PanelRights) =>
+        openSections(rights)
+            .find((s) => s.path === 'shift')
+            ?.tabs.map((t) => t.key);
+
+    it('gives a senior and a group leader the shift’s three tabs and no «День»', () => {
+        expect(shift(SHAPES.senior!)).toEqual(['hours', 'output', 'defects']);
+        expect(shift(SHAPES['group leader']!)).toEqual(['hours', 'output', 'defects']);
+    });
+
+    it('gives the director, the shift lead and the programmer all four', () => {
+        for (const name of ['director', 'shift lead', 'programmer']) {
+            expect(shift(SHAPES[name]!)).toEqual(['hours', 'output', 'defects', 'day']);
+        }
+    });
+
+    it('opens «День» by the rule «Вивантаження й табель» had, never by the shift report', () => {
+        expect(shift({ permissions: ['view_all_logs', 'access_control_panel'] })).toEqual(['day']);
+        expect(shift({ permissions: ['submit_reports'] })).toEqual(['hours', 'output', 'defects']);
+        expect(shift({ permissions: ['view_all_logs'] })).toBeUndefined();
+    });
+
+    it('keeps «Друк», «Штат», «Столи» and «Склад» out of «Зміна» (fork 4 ★)', () => {
+        const labels = PANEL_SECTIONS.find((s) => s.path === 'shift')?.tabs.map((t) => t.label);
+        expect(labels).toEqual(['Люди і години', 'Виробіток', 'Брак', 'День']);
     });
 });
 
