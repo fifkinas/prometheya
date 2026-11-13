@@ -53,7 +53,16 @@ from fractions import Fraction
 from math import ceil, floor
 from typing import Literal, TypedDict
 
+# The four stages a person is credited for: every one counts units.
 Task = Literal["assembly", "welding", "soldering", "testing"]
+
+# The tasks a battery card keeps a norm for («У-5b», 13.11.2026): welding and
+# soldering only, the owner's word -- assembly and testing have no norm. Their
+# units still count (`Task`), but `norm_for` gives them none, so their day
+# reads «—» and no share. `database/models.BATTERY_NORM_TASKS` and the CHECK
+# `ck_battery_norms_task` hold the same two.
+NormedTask = Literal["welding", "soldering"]
+NORM_TASKS: tuple[NormedTask, ...] = ("welding", "soldering")
 
 
 def _usable(norm: int | None) -> int | None:
@@ -63,28 +72,21 @@ def _usable(norm: int | None) -> int | None:
     return norm
 
 
-def norm_for(
-    task: Task,
-    norm: int | None,
-    norm_weld: int | None,
-    norm_assemble: int | None = None,
-    norm_test: int | None = None,
-) -> int | None:
+def norm_for(task: Task, norm: int | None, norm_weld: int | None) -> int | None:
     """The battery card's norm for one task, or None when the card has none.
 
     Welding reads `norm_weld`, soldering reads `norm` (the column that predates
-    the split and was always the soldering one), assembly `norm_assemble` and
-    testing `norm_test` («У-5a», 02.10.2026). A task code outside the four is
-    refused: guessing a column for it would price a trade by another's norm.
+    the split and was always the soldering one). Assembly and testing have no
+    norm since «У-5b» (13.11.2026): their units count, their share is None. A
+    task code outside the four is refused: guessing a column for it would
+    price a trade by another's norm.
     """
     if task == "welding":
         value = norm_weld
     elif task == "soldering":
         value = norm
-    elif task == "assembly":
-        value = norm_assemble
-    elif task == "testing":
-        value = norm_test
+    elif task in ("assembly", "testing"):
+        return None
     else:
         raise ValueError(f"no norm is kept for task {task!r}")
     return _usable(value)

@@ -28,7 +28,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.norms import percent_of_norm
+from core.norms import NORM_TASKS, percent_of_norm
 from core.timeutils import KYIV_TZ, start_of_day_kyiv, to_kyiv
 from database.models import (
     BatteryCell,
@@ -92,7 +92,8 @@ def day_block(norm_day: norms_service.NormDay) -> dict[str, Any]:
     the whole day still owes in units of the CURRENT run's article:
     ceil((1 − share) × its norm), from the exact share, so the figure never
     disagrees with the percent by a rounding. None at or over 100 %, and when
-    the article in hand has no norm (`norm_missing`).
+    the article in hand has no norm (`norm_missing` -- welding and soldering
+    only; an assembly or a testing run carries no norm to miss, «У-5b»).
     """
     percent, _ = norms_service.day_percent(norm_day)
     share = norms_service.day_share(norm_day)
@@ -119,7 +120,10 @@ def day_block(norm_day: norms_service.NormDay) -> dict[str, Any]:
     current = segments[-1] if segments else None
     norm_now = _usable(norms.get((current["task"], current["battery_id"]))) if current else None
     remaining: dict[str, Any] | None = None
-    norm_missing = current is not None and norm_now is None
+    # «Норму не задано» is a card that could carry a norm and does not. At an
+    # assembly or a testing table no norm is kept at all («У-5b»), so nothing is
+    # missing: the screen shows the count only.
+    norm_missing = current is not None and norm_now is None and current["task"] in NORM_TASKS
     done: int | None = None
     if current is not None and norm_now is not None and share is not None:
         done = int(share * norm_now)

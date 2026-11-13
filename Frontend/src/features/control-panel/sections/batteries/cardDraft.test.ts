@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { BatteryNormsSchema, type BatteryConfig } from '@/api/director.api';
+import { BatteryConfigSchema, BatteryNormsSchema, type BatteryConfig } from '@/api/director.api';
 import {
     buildPayload,
     draftChanged,
@@ -31,8 +31,6 @@ describe('the payload a card is saved as', () => {
             ...emptyCardDraft(),
             norm: '90',
             norm_weld: '120',
-            norm_assemble: '200',
-            norm_test: '',
             weight: '1,95',
             weight_gross: '2,10',
             weight_box: '12,4',
@@ -57,14 +55,10 @@ describe('the payload a card is saved as', () => {
             name: 'PRO-6S3P-21700-EVE50E-01',
             norm: 90,
             norm_weld: 120,
-            // «У-5a»: a typed norm goes as a number, an empty one as null.
-            norm_assemble: 200,
-            norm_test: null,
-            // «КЯ-18»: no date typed is today, sent as null.
+            // «КЯ-18»: no date typed is today, sent as null. «У-5b»: no assembly
+            // or testing norm, and no date of one, is sent at all.
             norm_valid_from: null,
             norm_weld_valid_from: null,
-            norm_assemble_valid_from: null,
-            norm_test_valid_from: null,
             weight: '1,95',
             weight_gross: '2,10',
             weight_box: '12,4',
@@ -263,8 +257,8 @@ describe('the dated norms («КЯ-18»)', () => {
         expect(payload.norm).toBe(24);
         expect(payload.norm_valid_from).toBe('2026-10-15');
         expect(payload.norm_weld_valid_from).toBeNull();
-        expect(payload.norm_assemble_valid_from).toBeNull();
-        expect(payload.norm_test_valid_from).toBeNull();
+        expect(payload).not.toHaveProperty('norm_assemble_valid_from');
+        expect(payload).not.toHaveProperty('norm_test_valid_from');
     });
 });
 
@@ -317,7 +311,7 @@ describe('BatteryNormsSchema', () => {
                     valid_from: null,
                     correction: { norm: null, from: null, to: '2026-10-31' },
                 },
-                { task: 'testing', norm: 5, valid_from: null, correction: null },
+                { task: 'welding', norm: 5, valid_from: null, correction: null },
             ],
             history: [],
         });
@@ -352,38 +346,36 @@ describe('BatteryNormsSchema', () => {
 
 // «b2-fix-1»: «Налаштування моделі» replaces the battery card, so it stays shut
 // while the form holds an unsaved field.
-describe('draftChanged', () => {
-    const CARD = {
-        id: 7,
-        name: 'PRO-6S3P',
-        norm: 10,
-        norm_weld: null,
-        norm_assemble: null,
-        norm_test: null,
-        weight: '1,32',
-        weight_gross: null,
-        weight_box: null,
-        weight_unit: 'кг',
-        is_active: true,
-        units_per_box: 9,
-        cells_series: null,
-        cells_parallel: null,
-        form_factor: null,
-        cell_code: null,
-        revision: null,
-        display_name: null,
-        modification: null,
-        options: null,
-        geometry: null,
-        cell_layout: null,
-        video_url: null,
-        wire_length_mm: null,
-        balancer_length_mm: null,
-        weld_strip: null,
-        preferred_label_kind: 'battery_spec',
-        label_lines: [{ label: 'Ємність', value: '15 Ah' }],
-    } as BatteryConfig;
+const CARD = {
+    id: 7,
+    name: 'PRO-6S3P',
+    norm: 10,
+    norm_weld: null,
+    weight: '1,32',
+    weight_gross: null,
+    weight_box: null,
+    weight_unit: 'кг',
+    is_active: true,
+    units_per_box: 9,
+    cells_series: null,
+    cells_parallel: null,
+    form_factor: null,
+    cell_code: null,
+    revision: null,
+    display_name: null,
+    modification: null,
+    options: null,
+    geometry: null,
+    cell_layout: null,
+    video_url: null,
+    wire_length_mm: null,
+    balancer_length_mm: null,
+    weld_strip: null,
+    preferred_label_kind: 'battery_spec',
+    label_lines: [{ label: 'Ємність', value: '15 Ah' }],
+} as BatteryConfig;
 
+describe('draftChanged', () => {
     it('reads a card just opened as unchanged', () => {
         expect(draftChanged(draftFromCard(CARD), CARD)).toBe(false);
     });
@@ -401,5 +393,35 @@ describe('draftChanged', () => {
     it('reads a value typed and typed back as unchanged', () => {
         const draft = { ...draftFromCard(CARD), norm: '12' };
         expect(draftChanged({ ...draft, norm: '10' }, CARD)).toBe(false);
+    });
+});
+
+// «У-5b» (13.11.2026): only welding and soldering keep a norm.
+describe('the two norms («У-5b»)', () => {
+    it('a stored card round-trips through the draft with no assembly or testing norm', () => {
+        const draft = draftFromCard({ ...CARD, norm: 24, norm_weld: 40 });
+        expect(draft).not.toHaveProperty('norm_assemble');
+        expect(draft).not.toHaveProperty('norm_test');
+        const payload = buildPayload(draft, CARD.name, true);
+        expect([payload.norm, payload.norm_weld]).toEqual([24, 40]);
+        expect(payload).not.toHaveProperty('norm_assemble');
+        expect(payload).not.toHaveProperty('norm_test');
+        expect(draftChanged(draft, { ...CARD, norm: 24, norm_weld: 40 })).toBe(false);
+    });
+
+    it('an older reply that still carries the two norms parses, and drops them', () => {
+        const parsed = BatteryConfigSchema.parse({ ...CARD, norm_assemble: 200, norm_test: 50 });
+        expect(parsed.norm).toBe(CARD.norm);
+        expect(parsed).not.toHaveProperty('norm_assemble');
+        expect(parsed).not.toHaveProperty('norm_test');
+    });
+
+    it('a dated row names only welding or soldering', () => {
+        expect(() =>
+            BatteryNormsSchema.parse({
+                in_force: [{ task: 'assembly', norm: 5, valid_from: null }],
+                history: [],
+            }),
+        ).toThrow();
     });
 });

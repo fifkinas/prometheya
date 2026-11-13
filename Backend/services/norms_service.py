@@ -33,7 +33,8 @@ read for the clock's «до премії ще N шт». Nothing here writes, and
 
 A card's norm for a task is the one in force on the day priced («КЯ-18»,
 `services/battery_norms.py`), then `core.norms.norm_for`: welding reads the
-welding norm (NULL is «не задано», never 1), soldering the soldering one. The live
+welding norm (NULL is «не задано», never 1), soldering the soldering one, and
+assembly and testing have none («У-5b»: they count units, never a share). The live
 cards carry `norm = 1`, the form's default, and 1 is taken as the value it
 is — a soldering day over such a card can read thousands of percent until the
 cards carry measured norms. Telling a placeholder from a measurement is the
@@ -76,11 +77,15 @@ from database.models import (
 )
 from services import battery_norms, credit_reads, presence
 
+# The day's task blocks: every credited stage counts units. Only welding and
+# soldering carry a norm (`core.norms.NORM_TASKS`, «У-5b», 13.11.2026); an
+# assembly or a testing block has its count and `percent: None`, so it adds
+# nothing to `day_share` -- the board's «Норма %», the balance and the premium.
 TASKS: tuple[Task, ...] = ("assembly", "welding", "soldering", "testing")
 
 # The scan stage that finishes each task. Assembly and testing joined on
-# 02.10.2026 («У-5a»): every person who scans has a norm to count down. A
-# reprint is a label, not a unit, and is no task.
+# 02.10.2026 («У-5a») and lost their norm on 13.11.2026 («У-5b»): they count,
+# they do not count down. A reprint is a label, not a unit, and is no task.
 STAGE_TASK: dict[str, Task] = {
     "assembled": "assembly",
     "welded": "welding",
@@ -229,11 +234,9 @@ class _Card:
     name: str
     norm: int | None
     norm_weld: int | None
-    norm_assemble: int | None = None
-    norm_test: int | None = None
 
     def norm_of(self, task: Task) -> int | None:
-        return norm_for(task, self.norm, self.norm_weld, self.norm_assemble, self.norm_test)
+        return norm_for(task, self.norm, self.norm_weld)
 
 
 async def _cards(
@@ -263,26 +266,17 @@ async def _cards(
                 BatteryConfig.name,
                 BatteryConfig.norm,
                 BatteryConfig.norm_weld,
-                BatteryConfig.norm_assemble,
-                BatteryConfig.norm_test,
             ).where(or_(*conditions))
         )
     ).all()
     dated = await battery_norms.norms_on(db, day, [row[0] for row in rows])
     for card_id, name, *columns in rows:
-        cached = dict(zip(("soldering", "welding", "assembly", "testing"), columns, strict=True))
+        cached = dict(zip(("soldering", "welding"), columns, strict=True))
         on_day = {
             task: dated[(card_id, task)] if (card_id, task) in dated else cached[task]
             for task in cached
         }
-        card = _Card(
-            card_id,
-            name,
-            on_day["soldering"],
-            on_day["welding"],
-            on_day["assembly"],
-            on_day["testing"],
-        )
+        card = _Card(card_id, name, on_day["soldering"], on_day["welding"])
         cards_by_id[card_id] = card
         cards_by_name[name] = card
     return cards_by_id, cards_by_name
