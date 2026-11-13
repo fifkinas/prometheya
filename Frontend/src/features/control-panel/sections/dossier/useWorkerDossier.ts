@@ -10,7 +10,7 @@ import {
     type RightsException,
 } from '@/features/staff/rightsExceptions';
 
-import { adminApi, type PhotoCrop, type StaffMember } from '@/api/admin.api';
+import { adminApi, type PhotoCrop, type StaffMember, type WorkerContacts } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
 import { postOptions, staffApi } from '@/api/staff.api';
@@ -105,6 +105,48 @@ export interface WorkerDossierParams {
      * in the list.
      */
     closeOnSave?: boolean;
+}
+
+/** What one «Зберегти» sent: the form as it stood, and the values it normalised. */
+interface SavedForm {
+    edit: StaffMember;
+    /** The cleaned name, or null when the name was not part of the save. */
+    name: string | null;
+    phone: string | null;
+    email: string | null;
+}
+
+/**
+ * The subject snapshot after a save the server accepted: the loaded copy with
+ * every field «Дані» saves replaced by what was sent, so the form compares
+ * equal to it again. Fields the save leaves alone keep their loaded value; the
+ * two office columns move only where the server shipped them, and the stealth
+ * reason and deadline fall to null once nothing hides the person — the server
+ * clears them itself then.
+ */
+function baselineAfterSave(
+    prev: StaffMember,
+    sent: SavedForm,
+    employmentKnown: boolean,
+    sinceKnown: boolean,
+): StaffMember {
+    const e = sent.edit;
+    const stealthed = Boolean(e.is_hidden || e.is_hidden_from_status);
+    return {
+        ...prev,
+        ...(sent.name !== null && { full_name: sent.name }),
+        unique_code: e.unique_code,
+        specialization: e.specialization || '',
+        starts_on: e.starts_on || null,
+        ...(sinceKnown && { employed_since: e.employed_since || null }),
+        ...(employmentKnown && { employment_kind: e.employment_kind ?? null }),
+        is_hidden: e.is_hidden,
+        is_hidden_from_status: Boolean(e.is_hidden_from_status),
+        show_in_status_when_hidden: Boolean(e.show_in_status_when_hidden),
+        can_mark_self: Boolean(e.can_mark_self),
+        stealth_reason: stealthed ? (e.stealth_reason ?? '') : null,
+        stealth_until: stealthed ? (e.stealth_until ?? null) : null,
+    };
 }
 
 /**
@@ -591,8 +633,17 @@ export function useWorkerDossier({
     const saveMutation = useMutation({
         // `keepOverrides` is the answer to «Змінити посаду?» («К-N6») and is
         // false on every save that leaves the post alone.
-        mutationFn: (keepOverrides: boolean) =>
-            adminApi.updateWorkerProfile(editData.id, {
+        mutationFn: async (keepOverrides: boolean) => {
+            // What this save sends, carried to onSuccess so the baseline moves
+            // to exactly these values and not to whatever was typed while the
+            // request was in flight.
+            const sent: SavedForm = {
+                edit: editData,
+                name: nameChanged ? nextName : null,
+                phone: nextPhone,
+                email: nextEmail,
+            };
+            const res = await adminApi.updateWorkerProfile(editData.id, {
                 unique_code: editData.unique_code,
                 specialization: editData.specialization || '',
                 // The HR card's three, each only when it moved (absent = «не чіпати»).
@@ -647,8 +698,18 @@ export function useWorkerDossier({
                 // value is unknown, the two agree, and nothing goes.
                 ...(nextPhone !== storedPhone && { phone: nextPhone }),
                 ...(nextEmail !== storedEmail && { email: nextEmail }),
-            }),
-        onSuccess: (res) => {
+            });
+            return { res, sent };
+        },
+        onSuccess: ({ res, sent }) => {
+            // The saved values are the new «what was loaded»: «Зберегти» greys
+            // again, and the next save does not resend a name or a post that is
+            // already stored. The header reads the same snapshot, so it shows
+            // the saved name and post at once instead of after «Оновити».
+            setWorker((prev) => baselineAfterSave(prev, sent, employmentKnown, sinceKnown));
+            queryClient.setQueryData<WorkerContacts>(staffKeys.workerContacts(worker.id), (old) =>
+                old ? { ...old, phone: sent.phone, email: sent.email } : old,
+            );
             void queryClient.invalidateQueries({ queryKey: staffKeys.workerContacts(worker.id) });
             // The two HR worklists are computed from exactly what this save
             // writes — a filled-in phone leaves «До заповнення», a re-filed
@@ -786,6 +847,33 @@ export function useWorkerDossier({
 
     const nextSpec = editData.specialization || '';
     const postChanged = nextSpec !== normalizeRoleKey(worker.specialization);
+
+    /**
+     * Whether «Дані» differs from what was loaded (or last saved) — the gate
+     * on «Зберегти», as on HR's old «Картка працівника».
+     *
+     * Values, not a «touched» flag: a field typed back to what it was is no
+     * change. Each term is the same comparison the save payload makes for that
+     * field, so «Зберегти» is active exactly when pressing it would send
+     * something. Contacts count only once their GET has answered — before
+     * that the empty boxes and the unknown stored values agree by accident.
+     */
+    const formDirty =
+        postChanged ||
+        nameChanged ||
+        (editData.unique_code ?? '') !== (worker.unique_code ?? '') ||
+        startChanged ||
+        sinceChanged ||
+        (employmentKnown && nextEmployment !== (worker.employment_kind ?? null)) ||
+        editData.is_hidden !== worker.is_hidden ||
+        Boolean(editData.is_hidden_from_status) !== Boolean(worker.is_hidden_from_status) ||
+        Boolean(editData.show_in_status_when_hidden) !==
+            Boolean(worker.show_in_status_when_hidden) ||
+        Boolean(editData.can_mark_self) !== Boolean(worker.can_mark_self) ||
+        (isStealthed &&
+            ((editData.stealth_reason ?? '') !== (worker.stealth_reason ?? '') ||
+                (editData.stealth_until ?? null) !== (worker.stealth_until ?? null))) ||
+        (!contactsLoading && (nextPhone !== storedPhone || nextEmail !== storedEmail));
 
     const handleSaveWorker = async () => {
         setModalError(null);
@@ -1031,6 +1119,8 @@ export function useWorkerDossier({
 
         isFounder,
         handleSaveWorker,
+        /** «Дані» holds something unsaved — see `formDirty`. */
+        isDirty: formDirty,
         /**
          * «Змінити посаду?» while it is being asked, else null («К-N6»). A
          * ready element rather than props, so each frame draws it with one

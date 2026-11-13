@@ -942,10 +942,9 @@ describe('opening a worker card from the calendar', () => {
     });
 
     it('will not change a card nobody changed', async () => {
-        // HR's old «Картка працівника» greyed «Зберегти» out until a field
-        // moved. The one card keeps the button live, so what is held here is
-        // the outcome: an untouched save asks no post question and sends back
-        // the number and the post exactly as they were — nothing else.
+        // As HR's old «Картка працівника» did (owner, 13.11.2026): «Зберегти»
+        // stays grey, and says why, until a field moves — and a post picked
+        // back to the one held is no change at all.
         const user = userEvent.setup();
         renderHR({ attDate: TODAY });
 
@@ -953,16 +952,17 @@ describe('opening a worker card from the calendar', () => {
             screen.getByRole('button', { name: /Картка працівника: Присутній Петро/ }),
         );
         await screen.findByRole('option', { name: 'Зварювальник' });
-        await user.click(screen.getByRole('button', { name: 'Зберегти' }));
+        const save = screen.getByRole('button', { name: 'Зберегти' });
+        expect(save).toBeDisabled();
+        expect(screen.getByText('Змін немає')).toBeInTheDocument();
 
-        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalledTimes(1));
-        expect(
-            screen.queryByRole('button', { name: 'Застосувати права посади' }),
-        ).not.toBeInTheDocument();
-        expect(adminApi.updateWorkerProfile).toHaveBeenCalledWith(PRESENT.id, {
-            unique_code: PRESENT.unique_code,
-            specialization: PRESENT.specialization,
-        });
+        await user.selectOptions(cardPost(), 'welder');
+        expect(save).toBeEnabled();
+        await user.selectOptions(cardPost(), PRESENT.specialization);
+        expect(save).toBeDisabled();
+
+        await user.click(save);
+        expect(adminApi.updateWorkerProfile).not.toHaveBeenCalled();
     });
 });
 
