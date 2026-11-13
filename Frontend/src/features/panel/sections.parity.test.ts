@@ -29,6 +29,10 @@ const BEFORE: Record<TabId | 'shift' | 'staff' | 'security', readonly Use[]> = {
         ['overview.today'],
         ['overview.hall'],
         ['shift.day'],
+        // The counters and «Персонал та явка» stood inside `shift.day` on
+        // b61c0a2c; only their address changed when they moved to
+        // «Люди › Явка» (13.11.2026): the same item, the same rule, opens them.
+        ['people.roster'],
         ['production.phases'],
         ['production.flow', 'view_production'],
         ['production.output', 'view_production'],

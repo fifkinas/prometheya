@@ -230,6 +230,8 @@ export default function PanelItemBody({
                     view={view}
                     onView={(next) => {
                         if (next === 'export') ctx.goToTab('shift', 'day');
+                        // The counters and «Персонал та явка» live on «Явка».
+                        else if (next === 'roster') ctx.goToTab('people', 'attendance');
                         else if (next === 'hall') ctx.goToTab('overview', 'hall');
                         else if (next === 'today') ctx.goToTab('overview', 'today');
                     }}
@@ -330,7 +332,8 @@ export default function PanelItemBody({
             if (tab === 'hours') return foreman('ATTENDANCE');
             if (tab === 'output') return foreman('WORK_LOGS');
             if (tab === 'defects') return foreman('DEFECTS');
-            // «День»: the shift's life, draft → closed → exported (3d-2).
+            // «День»: the shift's life, draft → closed → exported (3d-2); the
+            // counters and the roster are «Люди › Явка»'s since 13.11.2026.
             return overview('export');
 
         case 'people':
@@ -348,6 +351,9 @@ export default function PanelItemBody({
                 case 'attendance':
                     return (
                         <Stack>
+                            {/* «Персонал та явка» with its counters, first: the
+                                day's roster, by the rule that opens «День». */}
+                            {has('roster') && overview('roster')}
                             {has('calendar') && hr(['hr-calendar'])}
                             {/* «Прохідна» («ХК-6»): the door's day beside the mark. */}
                             {has('door') && <DoorTab canImport={can('manage_system')} />}

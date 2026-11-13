@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-import MainTab from './MainTab';
+import MainTab, { type OverviewView } from './MainTab';
 import { adminApi, type StaffMember } from '@/api/admin.api';
 import { directorApi } from '@/api/director.api';
 import { staffApi } from '@/api/staff.api';
@@ -109,7 +109,12 @@ const dataWith = (workers: StaffMember[]): DashboardData => ({
 
 function renderMainTab(
     data: DashboardData,
-    options: { canManagePosts?: boolean; openPerson?: (workerId: number) => void } = {},
+    options: {
+        canManagePosts?: boolean;
+        openPerson?: (workerId: number) => void;
+        view?: OverviewView;
+        onView?: (view: OverviewView) => void;
+    } = {},
 ) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -141,6 +146,8 @@ function renderMainTab(
             showDrafts={false}
             setShowDrafts={vi.fn()}
             openPerson={options.openPerson}
+            view={options.view}
+            onView={options.onView}
         />
     );
     const view = render(element(data), { wrapper });
@@ -217,6 +224,41 @@ describe('the sections of «Огляд»', () => {
             screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
         ).toBeInTheDocument();
         expect(screen.getByLabelText('Дані за день')).toBeInTheDocument();
+    });
+});
+
+/**
+ * P-105b, row «Люди» (13.11.2026): in the panel the counters and the roster
+ * are «Люди › Явка»'s, and «Зміна › День» keeps the day's life alone.
+ */
+describe('the roster in the panel', () => {
+    const rosterCard = () =>
+        screen.queryByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` });
+
+    it('leaves «День» without the roster', () => {
+        renderMainTab(dataWith([FOREMAN]), { view: 'export', onView: vi.fn() });
+
+        expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+        expect(rosterCard()).not.toBeInTheDocument();
+    });
+
+    it('draws the roster, under the date, on its own view and opens the one card', async () => {
+        const openPerson = vi.fn();
+        renderMainTab(dataWith([FOREMAN]), { view: 'roster', onView: vi.fn(), openPerson });
+
+        expect(screen.getByLabelText('Дані за день')).toBeInTheDocument();
+        const card = rosterCard();
+        expect(card).toBeInTheDocument();
+        if (card) await userEvent.click(card);
+        expect(openPerson).toHaveBeenCalledWith(FOREMAN.id);
+    });
+
+    it('sends «Табель» of «Огляд» to the roster’s view', async () => {
+        const onView = vi.fn();
+        renderMainTab(dataWith([FOREMAN]), { view: 'today', onView });
+
+        await userEvent.click(screen.getByRole('button', { name: 'Табель' }));
+        expect(onView).toHaveBeenCalledWith('roster');
     });
 });
 
