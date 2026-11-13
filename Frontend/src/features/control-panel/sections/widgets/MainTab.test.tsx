@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,7 +36,14 @@ vi.mock('@/features/panel-overview/OverviewToday', () => ({
         </button>
     ),
 }));
-vi.mock('@/features/panel-overview/WhoSitsWhere', () => ({ default: () => null }));
+// «Схема»: the hall hands a tapped person to the one card (R4).
+vi.mock('@/features/panel-overview/WhoSitsWhere', () => ({
+    default: ({ onPersonClick }: { onPersonClick?: (workerId: number) => void }) => (
+        <button type="button" onClick={() => onPersonClick?.(21)}>
+            Людина на схемі
+        </button>
+    ),
+}));
 
 vi.mock('@/api/admin.api', () => ({
     adminApi: {
@@ -100,7 +107,10 @@ const dataWith = (workers: StaffMember[]): DashboardData => ({
     specs: [],
 });
 
-function renderMainTab(data: DashboardData, options: { canManagePosts?: boolean } = {}) {
+function renderMainTab(
+    data: DashboardData,
+    options: { canManagePosts?: boolean; openPerson?: (workerId: number) => void } = {},
+) {
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
@@ -118,23 +128,19 @@ function renderMainTab(data: DashboardData, options: { canManagePosts?: boolean 
             canManageSystem
             canViewActionLogs
             canManagePosts={options.canManagePosts ?? true}
-            canAssignRoles
             canOverrideAttendance
-            canEditContacts
-            canSeePay
             // Off: the production panel runs its own queries, and none of
             // them is what this file is about.
             canViewProduction={false}
             canManageProduction={false}
             canEraseLabels={false}
-            canArchive
             viewerCode={null}
             viewerRole="super_admin"
-            loadData={vi.fn()}
             attDate="2026-08-18"
             setAttDate={vi.fn()}
             showDrafts={false}
             setShowDrafts={vi.fn()}
+            openPerson={options.openPerson}
         />
     );
     const view = render(element(data), { wrapper });
@@ -215,78 +221,31 @@ describe('the sections of «Огляд»', () => {
 });
 
 /**
- * «Кнопка доступу до панелі керування не рабочая вообще» — the owner, batch 10.
- *
- * The panel-access control is the one that re-reads its subject immediately
- * after writing to it, so a stale subject showed there first: granting access
- * succeeded on the server and the switch flipped back to `false` under the
- * director's finger.
- *
- * Since D1 the grant is a personal checkbox in the rights matrix, settled on
- * the arrays the PUT itself answers with — the roster no longer carries the
- * flag at all. Same guarantee, so the same test: what the server confirmed
- * stays on screen, and the refetch that follows cannot undo it.
+ * R4 («Р-27d» 3d-1): «Огляд» opens nobody in a dialog of its own any more. A
+ * tap on a person — in «Табель» or on the hall — hands them to the panel's one
+ * card; what the card does is `PersonPageBody.test.tsx`'s.
  */
-describe('MainTab dossier subject', () => {
-    it('keeps the access the server just granted, whatever the next refetch says', async () => {
-        vi.mocked(adminApi.setWorkerPermission).mockResolvedValue({
-            status: 'success',
-            data: {
-                changed: true,
-                sessions_ended: 0,
-                granted: ['access_control_panel'],
-                revoked: [],
-                effective: ['access_control_panel'],
-            },
-        });
-        const { update } = renderMainTab(dataWith([FOREMAN]));
+describe('MainTab opens the one card', () => {
+    it('from the roster of «Вивантаження й табель»', async () => {
+        const openPerson = vi.fn();
+        renderMainTab(dataWith([FOREMAN]), { openPerson });
 
         await userEvent.click(screen.getByRole('tab', { name: 'Вивантаження й табель' }));
         await userEvent.click(
             screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
         );
-        // The matrix lives on the dossier's «Права» tab.
-        await userEvent.click(await screen.findByRole('tab', { name: 'Права' }));
-        const accessSwitch = () =>
-            screen.getByRole('switch', { name: /Доступ до панелі керування/ });
-        expect(
-            await screen.findByRole('switch', { name: /Доступ до панелі керування/ }),
-        ).not.toBeChecked();
 
-        await userEvent.click(accessSwitch());
-
-        await waitFor(() =>
-            expect(adminApi.setWorkerPermission).toHaveBeenCalledWith(
-                FOREMAN.id,
-                'access_control_panel',
-                true,
-            ),
-        );
-        await waitFor(() => expect(accessSwitch()).toBeChecked());
-
-        // The refetch the invalidation kicks off can easily be in flight while
-        // the switch is being read, and land carrying the old value. That is
-        // the exact shape of the snap-back, so it is the exact shape of the
-        // test: a fresh roster array changes nothing — the matrix reads its
-        // own payload, not the roster.
-        update(dataWith([{ ...FOREMAN }]));
-
-        expect(accessSwitch()).toBeChecked();
+        expect(openPerson).toHaveBeenCalledWith(FOREMAN.id);
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
 
-    it('closes itself when the worker leaves the roster', async () => {
-        const { update } = renderMainTab(dataWith([FOREMAN]));
+    it('from «Хто де сидить»', async () => {
+        const openPerson = vi.fn();
+        renderMainTab(dataWith([FOREMAN]), { openPerson });
 
-        await userEvent.click(screen.getByRole('tab', { name: 'Вивантаження й табель' }));
-        await userEvent.click(
-            screen.getByRole('button', { name: `Відкрити досьє: ${FOREMAN.full_name}` }),
-        );
-        expect(await screen.findByText(/Досьє:/)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('tab', { name: 'Хто де сидить' }));
+        await userEvent.click(screen.getByRole('button', { name: 'Людина на схемі' }));
 
-        // Deletion is the real case: the dossier has nobody left to describe,
-        // and holding the last known copy open would invite edits to a ghost.
-        update(dataWith([]));
-
-        expect(screen.queryByText(/Досьє:/)).not.toBeInTheDocument();
+        expect(openPerson).toHaveBeenCalledWith(21);
     });
 });

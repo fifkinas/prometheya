@@ -12,6 +12,8 @@ interface DossierContactsProps {
     isLoading: boolean;
     onPhoneChange: (value: string) => void;
     onEmailChange: (value: string) => void;
+    /** Ring «Телефон»: «До заповнення» named it as the blank to fill. */
+    highlightPhone?: boolean;
 }
 
 /**
@@ -30,6 +32,7 @@ export default function DossierContacts({
     isLoading,
     onPhoneChange,
     onEmailChange,
+    highlightPhone = false,
 }: DossierContactsProps) {
     return (
         <div className="rounded-lg border border-surface-hover bg-canvas p-4">
@@ -47,6 +50,7 @@ export default function DossierContacts({
                     placeholder={isLoading ? 'Завантаження…' : '+380…'}
                     disabled={isLoading}
                     value={phone}
+                    highlight={highlightPhone}
                     error={phoneError || undefined}
                     onChange={(e) => onPhoneChange(e.target.value)}
                 />

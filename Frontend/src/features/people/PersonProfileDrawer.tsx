@@ -7,6 +7,7 @@ import { peopleKeys } from '@/api/queryKeys';
 import { Button, Modal } from '@/components/ui';
 
 import { PersonProfile } from './PersonProfile';
+import { personPagePath, usePersonPageOpens } from './personPageLink';
 import { useFooterAction } from './profileFooter';
 
 interface PersonProfileDrawerProps {
@@ -28,7 +29,8 @@ interface PersonProfileDrawerProps {
  * The four states each say what they are: the card is being read, the server
  * refused it (its own sentence — «Ця людина не у вашому списку»), the
  * network failed, or the card. «Відкрити сторінку» is offered only to a
- * viewer the server says may open the page.
+ * viewer the server says may open the page, or whom the panel underneath
+ * says its «Люди» opens it for (`personPageLink.ts`).
  */
 export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerProps) {
     const profile = useQuery({
@@ -37,6 +39,10 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
     });
     const lent = useFooterAction();
     const extra = profile.data ? lent?.(workerId) : null;
+    // The server's `page` flag, or the panel's word that its «Люди» opens the
+    // page for this session (`personPageLink.ts`, «Р-27d» 3d-1).
+    const panelOpensPage = usePersonPageOpens();
+    const offersPage = Boolean(profile.data?.page) || (Boolean(profile.data) && panelOpensPage);
 
     let body;
     if (profile.data) {
@@ -93,9 +99,9 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
                     data-footer-pair
                     className={`flex gap-2 ${extra ? 'ml-auto' : 'flex-1 justify-end'}`}
                 >
-                    {profile.data?.page && (
+                    {offersPage && (
                         <Link
-                            to={`/panel/people/${workerId}`}
+                            to={personPagePath(workerId)}
                             className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-base font-semibold whitespace-nowrap text-on-accent hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:min-h-10 ${
                                 extra ? '' : 'flex-1'
                             }`}
@@ -106,7 +112,7 @@ export function PersonProfileDrawer({ workerId, onClose }: PersonProfileDrawerPr
                     )}
                     <Button
                         variant="secondary"
-                        className={profile.data?.page || extra ? '' : 'flex-1'}
+                        className={offersPage || extra ? '' : 'flex-1'}
                         onClick={onClose}
                     >
                         Закрити

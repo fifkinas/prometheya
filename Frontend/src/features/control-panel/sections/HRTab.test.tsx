@@ -26,7 +26,6 @@ import { todayLocalISO } from '@/lib/date';
 vi.mock('@/api/director.api', () => ({
     directorApi: { downloadAttendanceMerge: vi.fn() },
 }));
-vi.mock('@/features/staff/WorkerCardModal', () => ({ default: () => null }));
 // The session answer, which this tab reads for one thing only: whether the
 // person looking at it wants the employment wash drawn (batch «Д7»).
 vi.mock('@/api/foreman.api', () => ({ foremanApi: { checkSession: vi.fn() } }));

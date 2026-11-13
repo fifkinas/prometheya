@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Archive, Save, ShieldOff } from 'lucide-react';
 
 import type { StaffMember } from '@/api/admin.api';
@@ -33,7 +34,7 @@ import PersonDayTimeline from '@/features/control-panel/sections/people/PersonDa
 import WorkerPaymentsPanel from '@/features/control-panel/sections/payments/WorkerPaymentsPanel';
 import { doorLine } from '@/features/staff/doorLine';
 import { usePersistentState } from '@/hooks/usePersistentState';
-import { formatFullDate, todayLocalISO } from '@/lib/date';
+import { formatFullDate, hasStarted, todayLocalISO } from '@/lib/date';
 import { trialLine } from '@/lib/trialProgress';
 import {
     EMPLOYMENT_LABELS,
@@ -43,7 +44,7 @@ import {
 } from '@/lib/employment';
 import { useSpecLabels } from '@/features/staff/useSpecLabels';
 
-interface PersonCardProps {
+interface PersonPageBodyProps {
     worker: StaffMember;
     /** manage_system — visibility and stealth are behind it. */
     canManageSystem: boolean;
@@ -87,6 +88,17 @@ interface PersonCardProps {
     loadData: () => void;
     /** The person is finished with — archived, deleted, or simply closed. */
     onClosed: () => void;
+    /**
+     * Field tags from «До заповнення» (`INCOMPLETE_FIELD_LABELS`), ringed so
+     * the person who clicked a row does not have to re-read it. A hint, never
+     * a rule: nothing is validated differently because a tag arrived.
+     */
+    highlightFields?: readonly string[] | undefined;
+    /**
+     * The card the drawer draws (`PersonProfile`), at the head of «Дані» —
+     * absent for a viewer the server reads no cards for.
+     */
+    profile?: ReactNode;
 }
 
 type PersonTabId = 'data' | 'attendance' | 'output' | 'scans' | 'pay' | 'rights' | 'journal';
@@ -112,19 +124,29 @@ function internshipLine(startedOn?: string | null, endedOn?: string | null): str
 }
 
 /**
- * One person, whole, as a page rather than a dialog.
+ * One person, whole: the person page's body («Р-27d» 3d-1, R4).
+ *
+ * The page `/panel/people/<id>` draws this under its back link: the person's
+ * name and paperwork, then ONE tab row in place of the section's:
+ * «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал». It is what was the
+ * card of «Люди» (`PersonCard`), and it took in the two others: the dossier
+ * dialog of «Огляд» (`WorkerDossierModal`, the same hook and the same blocks,
+ * fewer tabs) and HR's «Картка працівника» (`WorkerCardModal`), whose three
+ * fields of its own — «Прізвище та ім’я», «Працює з», «Дата виходу» — and the
+ * ringed blanks of «До заповнення» are on «Дані» now. Every act keeps its
+ * right and meets the same server refusal it met there.
+ *
+ * Before the fold:
  *
  * Everything about somebody used to be spread over three sections and a modal:
  * «Штат» registered them, «HR-календар» marked them, «Журнал» recorded what was
  * done to them, and their rights were behind a full-screen blur opened from a
  * roster in a fourth place. This is all of it in one card with five tabs.
  *
- * It shares `useWorkerDossier` with WorkerDossierModal, so the two frames
- * cannot disagree about who may hand out which bundle or what a save sends.
- * The parent gives this component a `key` of the worker id: switching people
+ * Every rule, query and mutation is `useWorkerDossier`'s. The parent gives this component a `key` of the worker id: switching people
  * must remount it, because the hook snapshots its subject on mount.
  */
-export default function PersonCard({
+export default function PersonPageBody({
     worker,
     canManageSystem,
     canViewActionLogs,
@@ -143,7 +165,10 @@ export default function PersonCard({
     attDate,
     loadData,
     onClosed,
-}: PersonCardProps) {
+    highlightFields = [],
+    profile,
+}: PersonPageBodyProps) {
+    const missing = (field: string) => highlightFields.includes(field);
     const d = useWorkerDossier({
         worker,
         canAssignRoles,
@@ -207,13 +232,13 @@ export default function PersonCard({
             : null;
 
     return (
-        // `min-w-0`: the card is a grid item, and its automatic minimum is
+        // `min-w-0`: the page is a flex item, and its automatic minimum is
         // the widest thing inside it. That is the person's own tablist —
         // «Дані Явка Виробіток Оплати Права Журнал» is 509px of `shrink-0`
         // buttons, and although the strip scrolls, the width still counted
-        // here and dragged the whole «Люди» grid out to 567px on a 390px
-        // phone. The strip scrolls; the card must be allowed to be narrow.
-        <Card padding="md" className="flex min-w-0 flex-col gap-4">
+        // and dragged the page out to 567px on a 390px phone (the card of
+        // «Люди», 16.10.2026). The strip scrolls; the page may be narrow.
+        <div className="flex min-w-0 flex-col gap-4">
             {/* Over the card rather than inside «Права»: the person whose
                 password it is has to reach the keyboard themselves. */}
             {d.passwordFormOpen && (
@@ -230,9 +255,10 @@ export default function PersonCard({
             {d.archiveDialog}
 
             <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight text-ink">
+                {/* The page's one heading. A name is never cut: it wraps. */}
+                <h1 className="m-0 min-w-0 text-2xl leading-tight font-bold tracking-tight break-words text-ink">
                     {d.worker.full_name}
-                </h2>
+                </h1>
                 <span className="shrink-0 font-mono text-sm text-ink-muted">
                     № {d.worker.unique_code}
                 </span>
@@ -313,6 +339,8 @@ export default function PersonCard({
             )}
 
             <Tabs
+                variant="line"
+                scrollHint
                 label="Про людину"
                 tabs={tabs}
                 active={activeTab}
@@ -320,195 +348,279 @@ export default function PersonCard({
             />
 
             <TabPanel id="data" active={activeTab}>
-                <div className="flex flex-col gap-4">
-                    {canEditContacts && <DossierPhoto workerId={d.worker.id} {...d.photo} />}
+                {/* The drawer's card beside the form from 1024 px — what the
+                    person is today next to what the office files — and on top
+                    of it below. A viewer the server reads no cards for gets
+                    the form alone. */}
+                <div
+                    className={`grid min-w-0 items-start gap-4 ${
+                        profile ? 'lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)]' : ''
+                    }`}
+                >
+                    {profile && <Card padding="lg">{profile}</Card>}
+                    <Card padding="md" className="flex min-w-0 flex-col gap-4">
+                        {canEditContacts && (
+                            <div
+                                className={
+                                    missing('photo')
+                                        ? 'rounded-lg outline-2 outline-offset-4 outline-warning'
+                                        : undefined
+                                }
+                            >
+                                <DossierPhoto workerId={d.worker.id} {...d.photo} />
+                            </div>
+                        )}
 
-                    {/* Two fields side by side is 150px each on a phone,
+                        {/* From HR's card: the line above holds the STORED name,
+                        so a mistyped correction is visibly a correction and
+                        not the person quietly becoming somebody else. */}
+                        {canEditContacts && (
+                            <Input
+                                label="Прізвище та ім’я"
+                                inputSize="sm"
+                                value={d.editData.full_name}
+                                onChange={(e) => d.patchEdit({ full_name: e.target.value })}
+                                error={d.nameError || undefined}
+                                highlight={missing('full_name')}
+                                hint="Щонайменше два слова — так це друкується в табелі"
+                                autoComplete="off"
+                            />
+                        )}
+
+                        {/* Two fields side by side is 150px each on a phone,
                         and «Керівник зміни» does not fit in 150px. */}
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <Input
-                            label="ID-код"
-                            inputSize="sm"
-                            className="font-semibold"
-                            value={d.editData.unique_code}
-                            onChange={(e) => d.patchEdit({ unique_code: e.target.value })}
-                        />
-                        <Select
-                            label="Посада"
-                            selectSize="sm"
-                            className="font-semibold"
-                            options={d.specOptions}
-                            {...(d.currentIsManagement && {
-                                hint: 'Керівну посаду призначає системна роль, а не довідник',
-                            })}
-                            value={d.editData.specialization || ''}
-                            onChange={(e) => d.choosePost(e.target.value)}
-                        />
-                    </div>
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <Input
+                                label="ID-код"
+                                inputSize="sm"
+                                className="font-semibold"
+                                highlight={missing('unique_code')}
+                                value={d.editData.unique_code}
+                                onChange={(e) => d.patchEdit({ unique_code: e.target.value })}
+                            />
+                            <Select
+                                label="Посада"
+                                selectSize="sm"
+                                className="font-semibold"
+                                options={d.specOptions}
+                                {...(d.currentIsManagement && {
+                                    hint: 'Керівну посаду призначає системна роль, а не довідник',
+                                })}
+                                value={d.editData.specialization || ''}
+                                onChange={(e) => d.choosePost(e.target.value)}
+                            />
+                        </div>
 
-                    {/* Its own row under the pair, not a third cell in it: the
+                        {/* Its own row under the pair, not a third cell in it: the
                         two above are what a person is on the floor, this is
                         what the office does about it. Drawn only when the
                         server sent the column — see `employmentKnown`. */}
-                    {d.employmentKnown && (
-                        <Select
-                            label="Оформлення"
-                            selectSize="sm"
-                            className="font-semibold"
-                            placeholder="Не вказано"
-                            options={EMPLOYMENT_OPTIONS}
-                            value={d.editData.employment_kind ?? ''}
-                            onChange={(e) =>
-                                d.chooseEmployment(
-                                    (e.target.value || null) as EmploymentKind | null,
-                                )
-                            }
-                            {...(d.employmentHint && { hint: d.employmentHint })}
-                        />
-                    )}
+                        {d.employmentKnown && (
+                            <Select
+                                label="Оформлення"
+                                selectSize="sm"
+                                className="font-semibold"
+                                placeholder="Не вказано"
+                                options={EMPLOYMENT_OPTIONS}
+                                highlight={missing('employment_kind')}
+                                value={d.editData.employment_kind ?? ''}
+                                onChange={(e) =>
+                                    d.chooseEmployment(
+                                        (e.target.value || null) as EmploymentKind | null,
+                                    )
+                                }
+                                {...(d.employmentHint && { hint: d.employmentHint })}
+                            />
+                        )}
 
-                    {canEditContacts && <DossierContacts {...d.contacts} />}
-                    {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
-                    {canEditContacts && (
-                        <DossierBadge workerId={d.worker.id} fullName={d.worker.full_name} />
-                    )}
-                    {/* «К-N15»: draws itself only for a holder of `view_as_other`. */}
-                    <DossierViewAs
-                        workerId={d.worker.id}
-                        workerRole={d.worker.system_role}
-                        workerRank={d.worker.role_rank ?? null}
-                        viewerRole={viewerRole}
-                    />
-                    {canManageSystem && (
-                        <DossierVisibility
-                            form={d.editData}
-                            onChange={d.patchEdit}
-                            guard={stealthGuard}
-                        />
-                    )}
+                        {/* «Працює з»: the first day already worked — no future;
+                        a first day still to come is «Дата виходу» below. */}
+                        {d.sinceKnown && (
+                            <Input
+                                label="Працює з"
+                                type="date"
+                                inputSize="sm"
+                                max={todayLocalISO()}
+                                highlight={missing('employed_since')}
+                                value={d.editData.employed_since ?? ''}
+                                onChange={(e) => d.patchEdit({ employed_since: e.target.value })}
+                                hint="Перший робочий день. Заповнено з першої відмітки явки, якщо вона є"
+                            />
+                        )}
 
-                    {/* «Зберегти» saves the card: this tab, and the two card
+                        {/* Only for somebody who has not started yet: for anybody
+                        else a date here would put them straight into the
+                        archive until that day (owner, 27.08.2026). A start
+                        entered by mistake stays cancellable while it is set. */}
+                        {canEditContacts && !hasStarted(d.worker.starts_on, todayLocalISO()) && (
+                            <Input
+                                label="Дата виходу"
+                                type="date"
+                                inputSize="sm"
+                                min={todayLocalISO()}
+                                value={d.editData.starts_on ?? ''}
+                                onChange={(e) => d.patchEdit({ starts_on: e.target.value })}
+                                hint="Людина в архіві до цього дня. Порожньо — вивести на роботу зараз"
+                            />
+                        )}
+
+                        {canEditContacts && (
+                            <DossierContacts {...d.contacts} highlightPhone={missing('phone')} />
+                        )}
+                        {canEditContacts && <DossierStationPin workerId={d.worker.id} />}
+                        {canEditContacts && (
+                            <DossierBadge workerId={d.worker.id} fullName={d.worker.full_name} />
+                        )}
+                        {/* «К-N15»: draws itself only for a holder of `view_as_other`. */}
+                        <DossierViewAs
+                            workerId={d.worker.id}
+                            workerRole={d.worker.system_role}
+                            workerRank={d.worker.role_rank ?? null}
+                            viewerRole={viewerRole}
+                        />
+                        {canManageSystem && (
+                            <DossierVisibility
+                                form={d.editData}
+                                onChange={d.patchEdit}
+                                guard={stealthGuard}
+                            />
+                        )}
+
+                        {/* «Зберегти» saves the card: this tab, and the two card
                         switches «Права» draws since «Ч-2» (which offers its own
                         «Зберегти» while one is unsaved). The rights there are
                         immediate mutations, and always were. */}
-                    <div className="flex flex-wrap gap-3 border-t border-line pt-4">
-                        <Button
-                            variant="primary"
-                            className="flex-[2]"
-                            onClick={d.handleSaveWorker}
-                            isLoading={d.isSaving}
-                            disabled={d.isArchiving}
-                        >
-                            <Save size={16} aria-hidden="true" />
-                            Зберегти
-                        </Button>
-                        {canArchive && (
+                        <div className="flex flex-wrap gap-3 border-t border-line pt-4">
                             <Button
-                                variant="secondary"
-                                className="flex-1"
-                                disabled={d.isFounder || d.isSaving}
-                                isLoading={d.isArchiving}
-                                onClick={d.handleArchiveWorker}
+                                variant="primary"
+                                className="flex-[2]"
+                                onClick={d.handleSaveWorker}
+                                isLoading={d.isSaving}
+                                disabled={d.isArchiving}
                             >
-                                {d.isFounder ? (
-                                    'Творець'
-                                ) : (
-                                    <>
-                                        <Archive size={16} aria-hidden="true" />
-                                        Архівувати
-                                    </>
-                                )}
+                                <Save size={16} aria-hidden="true" />
+                                Зберегти
                             </Button>
-                        )}
-                    </div>
+                            {canArchive && (
+                                <Button
+                                    variant="secondary"
+                                    className="flex-1"
+                                    disabled={d.isFounder || d.isSaving}
+                                    isLoading={d.isArchiving}
+                                    onClick={d.handleArchiveWorker}
+                                >
+                                    {d.isFounder ? (
+                                        'Творець'
+                                    ) : (
+                                        <>
+                                            <Archive size={16} aria-hidden="true" />
+                                            Архівувати
+                                        </>
+                                    )}
+                                </Button>
+                            )}
+                        </div>
+                    </Card>
                 </div>
             </TabPanel>
 
             <TabPanel id="attendance" active={activeTab}>
-                <DossierAttendance
-                    record={d.activeAttRecord}
-                    history={d.attHistory}
-                    attDate={attDate}
-                    canOverride={canOverrideAttendance && !d.ownHoursLocked}
-                    onRefresh={d.refreshMarks}
-                    onReset={() => void d.handleResetAttendance()}
-                    isResetting={d.isResetting}
-                    draft={d.overrideData}
-                    setDraft={d.setOverrideData}
-                    onSubmitOverride={d.handleOverrideSubmit}
-                    onPickVariant={d.handlePickVariant}
-                    isSubmitting={d.isOverriding}
-                    door={<DossierDoorLine workerId={d.worker.id} day={attDate} />}
-                />
+                <Card padding="md" className="min-w-0">
+                    <DossierAttendance
+                        record={d.activeAttRecord}
+                        history={d.attHistory}
+                        attDate={attDate}
+                        canOverride={canOverrideAttendance && !d.ownHoursLocked}
+                        onRefresh={d.refreshMarks}
+                        onReset={() => void d.handleResetAttendance()}
+                        isResetting={d.isResetting}
+                        draft={d.overrideData}
+                        setDraft={d.setOverrideData}
+                        onSubmitOverride={d.handleOverrideSubmit}
+                        onPickVariant={d.handlePickVariant}
+                        isSubmitting={d.isOverriding}
+                        door={<DossierDoorLine workerId={d.worker.id} day={attDate} />}
+                    />
+                </Card>
             </TabPanel>
 
             <TabPanel id="output" active={activeTab}>
-                <PersonOutput
-                    workerId={d.worker.id}
-                    attDate={attDate}
-                    printedToday={d.worker.today_total}
-                    isToday={attDate === todayLocalISO()}
-                />
+                <Card padding="md" className="min-w-0">
+                    <PersonOutput
+                        workerId={d.worker.id}
+                        attDate={attDate}
+                        printedToday={d.worker.today_total}
+                        isToday={attDate === todayLocalISO()}
+                    />
+                </Card>
             </TabPanel>
 
             {canViewProduction && (
                 <TabPanel id="scans" active={activeTab}>
-                    <PersonDayTimeline
-                        workerId={d.worker.id}
-                        attDate={attDate}
-                        canCorrect={canCorrectProduction}
-                    />
+                    <Card padding="md" className="min-w-0">
+                        <PersonDayTimeline
+                            workerId={d.worker.id}
+                            attDate={attDate}
+                            canCorrect={canCorrectProduction}
+                        />
+                    </Card>
                 </TabPanel>
             )}
 
             {canSeePay && (
                 <TabPanel id="pay" active={activeTab}>
-                    <WorkerPaymentsPanel
-                        workerId={d.worker.id}
-                        canPay={canSeePay}
-                        canOverride={canOverrideAttendance && !d.ownHoursLocked}
-                    />
+                    <Card padding="md" className="min-w-0">
+                        <WorkerPaymentsPanel
+                            workerId={d.worker.id}
+                            canPay={canSeePay}
+                            canOverride={canOverrideAttendance && !d.ownHoursLocked}
+                        />
+                    </Card>
                 </TabPanel>
             )}
 
             <TabPanel id="rights" active={activeTab}>
-                {canAssignRoles ? (
-                    <DossierRights
-                        workerId={d.worker.id}
-                        isSelf={d.isSelf}
-                        wearsPostBundle={d.wearsPostBundle}
-                        onChangePassword={d.openPasswordForm}
-                        canResetPassword={d.canResetPassword}
-                        onResetPassword={() => void d.handleResetPassword()}
-                        isResettingPassword={d.isResettingPassword}
-                        canReopenFirstPassword={d.canReopenFirstPassword}
-                        canOpenTablet={d.canOpenTablet}
-                        onReopenFirstPassword={d.reopenFirstPassword}
-                        isReopeningFirstPassword={d.isReopeningFirstPassword}
-                        firstPasswordCode={d.firstPasswordCode}
-                        // The server's gate: `manage_system` and the reset's rank.
-                        canClearTelegram={canManageSystem && d.canResetPassword}
-                        onClearTelegram={() => void d.handleClearTelegram()}
-                        isClearingTelegram={d.isClearingTelegram}
-                        // «Ч-2»: the card's two switches moved here from
-                        // «Дані», behind the same `manage_system` line.
-                        flags={canManageSystem ? d.flags : null}
-                    />
-                ) : (
-                    <>
-                        <EmptyState
-                            icon={<ShieldOff size={20} aria-hidden="true" />}
-                            title="Права цієї людини змінює не ви"
-                            description={RIGHTS_TAB_REFUSAL}
+                <Card padding="md" className="min-w-0">
+                    {canAssignRoles ? (
+                        <DossierRights
+                            workerId={d.worker.id}
+                            isSelf={d.isSelf}
+                            wearsPostBundle={d.wearsPostBundle}
+                            onChangePassword={d.openPasswordForm}
+                            canResetPassword={d.canResetPassword}
+                            onResetPassword={() => void d.handleResetPassword()}
+                            isResettingPassword={d.isResettingPassword}
+                            canReopenFirstPassword={d.canReopenFirstPassword}
+                            canOpenTablet={d.canOpenTablet}
+                            onReopenFirstPassword={d.reopenFirstPassword}
+                            isReopeningFirstPassword={d.isReopeningFirstPassword}
+                            firstPasswordCode={d.firstPasswordCode}
+                            // The server's gate: `manage_system` and the reset's rank.
+                            canClearTelegram={canManageSystem && d.canResetPassword}
+                            onClearTelegram={() => void d.handleClearTelegram()}
+                            isClearingTelegram={d.isClearingTelegram}
+                            // «Ч-2»: the card's two switches moved here from
+                            // «Дані», behind the same `manage_system` line.
+                            flags={canManageSystem ? d.flags : null}
                         />
-                        {canManageSystem && <DossierFlagsBlock flags={d.flags} />}
-                    </>
-                )}
+                    ) : (
+                        <>
+                            <EmptyState
+                                icon={<ShieldOff size={20} aria-hidden="true" />}
+                                title="Права цієї людини змінює не ви"
+                                description={RIGHTS_TAB_REFUSAL}
+                            />
+                            {canManageSystem && <DossierFlagsBlock flags={d.flags} />}
+                        </>
+                    )}
+                </Card>
             </TabPanel>
 
             <TabPanel id="journal" active={activeTab}>
-                <PersonJournal workerId={d.worker.id} />
+                <Card padding="md" className="min-w-0">
+                    <PersonJournal workerId={d.worker.id} />
+                </Card>
             </TabPanel>
-        </Card>
+        </div>
     );
 }

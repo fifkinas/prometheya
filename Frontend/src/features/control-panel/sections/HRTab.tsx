@@ -15,7 +15,6 @@ import {
 import { workerPhotoUrl } from '@/api/workerPhotos.api';
 import type { BadgeTone } from '@/components/ui';
 import { directorApi } from '@/api/director.api';
-import WorkerCardModal from '@/features/staff/WorkerCardModal';
 import DayMarksModal from '@/features/control-panel/sections/widgets/DayMarksModal';
 import ConflictBand from '@/features/control-panel/sections/widgets/ConflictBand';
 import {
@@ -58,6 +57,11 @@ interface HRTabProps {
     setAttDate: (date: string) => void;
     /** Offer the Excel button — the holder needs `download_excel`. */
     canDownload: boolean;
+    /**
+     * Open a person — the one card of the panel («Р-27d» 3d-1, R4), where
+     * HR's «Картка працівника» folded in. Without it a card opens nothing.
+     */
+    onOpenPerson?: ((workerId: number) => void) | undefined;
     /**
      * The SYSTEM role of whoever is looking, so the same rank ladder the
      * backend enforces decides which cards offer «Змінити посаду».
@@ -145,6 +149,7 @@ export default function HRTab({
     viewerRole,
     viewerRank = null,
     viewerCode,
+    onOpenPerson,
 }: HRTabProps) {
     const { liveAttendance, workers } = data;
     const toast = useToast();
@@ -166,10 +171,9 @@ export default function HRTab({
     //
     // Since 21.08.2026 that click opens the whole card rather than one
     // dropdown — post, payroll number, phone and mail — because HR is now
-    // where a person is managed end to end. The form itself lives in
-    // WorkerCardModal, shared with the «Штат» list on /hr-dashboard.
-    const [editingId, setEditingId] = useState<number | null>(null);
-    const editing = workers.find((w) => w.id === editingId) ?? null;
+    // where a person is managed end to end. Since «Р-27d» 3d-1 the card is
+    // the panel's one person card (`onOpenPerson`), the same from every list.
+    const setEditingId = (workerId: number) => onOpenPerson?.(workerId);
 
     /**
      * Whose day is open, on a date that is already over.
@@ -832,8 +836,6 @@ export default function HRTab({
                     onClose={() => setDayOf(null)}
                 />
             )}
-
-            {editing && <WorkerCardModal worker={editing} onClose={() => setEditingId(null)} />}
         </div>
     );
 }

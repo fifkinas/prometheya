@@ -20,6 +20,7 @@ import { workerPhotoSourceUrl } from '@/api/workerPhotos.api';
 import {
     emailError,
     firstError,
+    fullNameError,
     normalizePhone,
     phoneError,
     uniqueCodeError,
@@ -231,6 +232,25 @@ export function useWorkerDossier({
     const contactProblem = firstError(phoneError(phone), emailError(email));
     const identityProblem = uniqueCodeError(editData.unique_code ?? '');
 
+    // «Прізвище та ім’я», «Працює з» and «Дата виходу» — the three fields the
+    // HR card («Картка працівника») carried alone until it folded into the
+    // person page («Р-27d» 3d-1). Same contract: an emptied name is not
+    // «стерти ім'я» (there is no such state), so it means unchanged, and only
+    // a name actually being changed is checked — a save that fills in a phone
+    // must not be blocked by a name entered as one word three years ago.
+    const nextName = (editData.full_name ?? '').trim().replace(/\s+/g, ' ');
+    const nameChanged = nextName !== '' && nextName !== worker.full_name;
+    const nameProblem = nameChanged ? fullNameError(nextName) : null;
+    const nextStart = editData.starts_on || null;
+    const startChanged = nextStart !== (worker.starts_on ?? null);
+    /**
+     * Whether the server shipped «Працює з» at all: it leaves with
+     * «Оформлення» on EXPORT_SALARY, so `undefined` is «not yours to see».
+     */
+    const sinceKnown = worker.employed_since !== undefined;
+    const nextSince = editData.employed_since || null;
+    const sinceChanged = sinceKnown && nextSince !== (worker.employed_since ?? null);
+
     /**
      * Whether the server shipped «Оформлення» for this person at all.
      *
@@ -238,7 +258,7 @@ export function useWorkerDossier({
      * carries no such key — so `undefined` means «not yours to see» and `null`
      * means «nobody has said yet». Only the second is a field worth drawing,
      * which is why this is an absence test and not a truthiness one. The same
-     * decision WorkerCardModal makes from `employed_since`: the two office
+     * decision `sinceKnown` makes from `employed_since`: the two office
      * columns leave the server together or not at all.
      */
     const employmentKnown = worker.employment_kind !== undefined;
@@ -575,6 +595,10 @@ export function useWorkerDossier({
             adminApi.updateWorkerProfile(editData.id, {
                 unique_code: editData.unique_code,
                 specialization: editData.specialization || '',
+                // The HR card's three, each only when it moved (absent = «не чіпати»).
+                ...(nameChanged && { full_name: nextName }),
+                ...(startChanged && { starts_on: nextStart }),
+                ...(sinceChanged && { employed_since: nextSince }),
                 // Sent only as true: an absent key is the default answer, the
                 // wipe, and what every older client sends anyway.
                 ...(keepOverrides && { keep_overrides: true }),
@@ -632,7 +656,7 @@ export function useWorkerDossier({
             // different screen, so nothing else would tell them.
             void queryClient.invalidateQueries({ queryKey: staffKeys.incompleteWorkers() });
             void queryClient.invalidateQueries({ queryKey: staffKeys.finishedTrainees() });
-            // Whatever the form suggested is filed now. PersonCard stays open
+            // Whatever the form suggested is filed now. The page stays open
             // after a save, and a suggestion still marked as one was withdrawn
             // by the next ordinary post — the field fell back to «Не вказано»
             // over a stored «Стажер», and once «Оновити» had moved the snapshot
@@ -768,7 +792,7 @@ export function useWorkerDossier({
         // Refused here rather than by the server, because the fields are on
         // screen and the person can see which one is wrong. The server still
         // checks: the API is reachable without this dialog.
-        const problem = firstError(identityProblem, contactProblem);
+        const problem = firstError(nameProblem, identityProblem, contactProblem);
         if (problem) return setModalError(problem);
         // Since D1 the post carries the base rights, so changing it is a
         // rights event, not a dictionary edit: the server applies the new
@@ -932,6 +956,10 @@ export function useWorkerDossier({
         },
         /** What «ID-код» is wrong about, for the field to say so itself. */
         codeError: identityProblem,
+        /** What «Прізвище та ім’я» is wrong about, or null. */
+        nameError: nameProblem,
+        /** Whether to draw «Працює з» — the column rides on EXPORT_SALARY. */
+        sinceKnown,
 
         activeAttRecord,
         attHistory,

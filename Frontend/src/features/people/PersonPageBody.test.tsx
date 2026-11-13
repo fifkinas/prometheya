@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-import WorkerDossierModal from './WorkerDossierModal';
+import PersonPageBody from './PersonPageBody';
 import { adminApi, type StaffMember, type WorkerRights } from '@/api/admin.api';
 import { directorApi, type LiveAttendanceRow } from '@/api/director.api';
 import { foremanApi } from '@/api/foreman.api';
@@ -95,11 +95,14 @@ function renderDossier(
         canOverrideAttendance?: boolean;
         canSeePay?: boolean;
         canViewProduction?: boolean;
+        canViewActionLogs?: boolean;
         canArchive?: boolean;
         viewerRole?: string;
         /** Set to the subject's own code to render their own dossier. */
         viewerCode?: string | null;
         liveAttendance?: LiveAttendanceRow[];
+        /** Field tags from «До заповнення», ringed on «Дані». */
+        highlightFields?: string[];
     } = {},
 ) {
     const queryClient = new QueryClient({
@@ -113,7 +116,7 @@ function renderDossier(
         </QueryClientProvider>
     );
     return render(
-        <WorkerDossierModal
+        <PersonPageBody
             worker={overrides.worker ?? worker}
             canManageSystem={overrides.canManageSystem ?? false}
             canAssignRoles={overrides.canAssignRoles ?? overrides.canManageSystem ?? false}
@@ -124,11 +127,12 @@ function renderDossier(
             canArchive={overrides.canArchive ?? true}
             viewerCode={overrides.viewerCode ?? null}
             viewerRole={overrides.viewerRole ?? 'super_admin'}
-            onClose={vi.fn()}
+            canViewActionLogs={overrides.canViewActionLogs ?? false}
+            onClosed={vi.fn()}
             loadData={vi.fn()}
             liveAttendance={overrides.liveAttendance ?? liveAttendance}
-            liveShifts={[]}
             attDate="2026-08-14"
+            {...(overrides.highlightFields ? { highlightFields: overrides.highlightFields } : {})}
         />,
         { wrapper },
     );
@@ -259,7 +263,7 @@ beforeEach(() => {
     });
 });
 
-describe('WorkerDossierModal change log', () => {
+describe('the person page change log', () => {
     it('lists who rewrote the day, newest first, with the backend wording', async () => {
         vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([
             {
@@ -313,7 +317,7 @@ describe('WorkerDossierModal change log', () => {
  * codes. Both still read «Директор» on screen, which is the point of the
  * refusal — one name, two meanings, and only one of them assignable.
  */
-describe('WorkerDossierModal post field', () => {
+describe('the person page post field', () => {
     it('names a management code as one, and refuses to hand it out', async () => {
         renderDossier({ worker: { ...worker, specialization: 'super_admin' } });
 
@@ -345,7 +349,7 @@ describe('WorkerDossierModal post field', () => {
  * dossier owes is saying so BEFORE the form is filled in, the same debt the
  * rights matrix pays by greying a switch instead of answering 403.
  */
-describe('WorkerDossierModal post field and the grant ladder', () => {
+describe('the person page post field and the grant ladder', () => {
     /** The dictionary as it reads after the migration: two posts with rank. */
     const ORG_CHART = [
         { value: 'solderer', label: 'Паяльщик', default_role_code: 'post_1', default_role_rank: 0 },
@@ -431,7 +435,7 @@ describe('WorkerDossierModal post field and the grant ladder', () => {
  * What the dossier owes is the question BEFORE the save — after it there is
  * nothing left to decline.
  */
-describe('WorkerDossierModal post change resets rights', () => {
+describe('the person page post change resets rights', () => {
     beforeEach(() => {
         vi.mocked(staffApi.getSpecializations).mockResolvedValue({
             posts: [
@@ -565,7 +569,7 @@ describe('WorkerDossierModal post change resets rights', () => {
  * first, because once the arrays are empty nobody can say which rights were
  * the person's own.
  */
-describe('WorkerDossierModal gives the post’s rights back', () => {
+describe('the person page gives the post’s rights back', () => {
     it('is not offered when there is nothing to give back', async () => {
         vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights({ has_custom_rights: false }));
         renderDossier({ canManageSystem: true });
@@ -730,7 +734,7 @@ describe('WorkerDossierModal gives the post’s rights back', () => {
  * `viewer_permissions`), so a checkbox the server would refuse is grey with
  * its reason under it instead of answering 403 after the click.
  */
-describe('WorkerDossierModal rights matrix', () => {
+describe('the person page rights matrix', () => {
     const access = () => screen.getByRole('switch', { name: /Доступ до панелі керування/ });
 
     it('names the post as the base and sends one grant through its own PUT', async () => {
@@ -1004,7 +1008,7 @@ describe('WorkerDossierModal rights matrix', () => {
  * `manage_system` keeps the visibility and stealth blocks on «Дані» and the
  * «Системні ролі» section elsewhere; here it opens nothing.
  */
-describe('WorkerDossierModal rights tab gate', () => {
+describe('the person page rights tab gate', () => {
     it('opens for assign_roles alone, matrix included', async () => {
         renderDossier({ canAssignRoles: true, canManageSystem: false });
         await showTab('Права');
@@ -1050,7 +1054,7 @@ describe('WorkerDossierModal rights tab gate', () => {
  * «Права», in the group «Явка і кабінет»; «Поза рейтингом» stood beside it
  * until «M2-31».
  */
-describe('WorkerDossierModal self-marking switch', () => {
+describe('the person page self-marking switch', () => {
     const selfMark = () => screen.queryByRole('switch', { name: /Може відмічати себе/ });
 
     it('is not on a line worker card, among the rights that are', async () => {
@@ -1148,7 +1152,7 @@ describe('WorkerDossierModal self-marking switch', () => {
  * behind, so the field has to appear the moment a level is picked — before any
  * save — and travel with the save that follows.
  */
-describe('WorkerDossierModal stealth paperwork', () => {
+describe('the person page stealth paperwork', () => {
     const levelThree = 'Стелс 3 — повний стелс (табелі, рейтинг, розсилки)';
 
     it('asks for a reason as soon as a level is picked', async () => {
@@ -1265,7 +1269,7 @@ describe('WorkerDossierModal stealth paperwork', () => {
     });
 });
 
-describe('WorkerDossierModal override-all correction', () => {
+describe('the person page override-all correction', () => {
     it('sends the mark to every foreman via override-day, not a single att row', async () => {
         vi.mocked(directorApi.overrideDayAttendance).mockResolvedValue({
             status: 'success',
@@ -1340,7 +1344,7 @@ describe('WorkerDossierModal override-all correction', () => {
  * the rights payload, so a QR-only worker's card offers neither. Neither is
  * offered on your own dossier: your own password changes in your own cabinet.
  */
-describe('WorkerDossierModal passwords', () => {
+describe('the person page passwords', () => {
     beforeEach(() => {
         vi.mocked(adminApi.getWorkerRights).mockResolvedValue(rights({ long_session: true }));
     });
@@ -1422,7 +1426,7 @@ describe('WorkerDossierModal passwords', () => {
  * reason — «Звільнений» or «Дубль реєстрації» — and the number stays the
  * card's for good, which the dialog says before it happens.
  */
-describe('WorkerDossierModal taking somebody off the roster', () => {
+describe('the person page taking somebody off the roster', () => {
     const founder = { ...worker, id: 1, system_role: 'super_admin' };
 
     beforeEach(() => {
@@ -1499,7 +1503,7 @@ describe('WorkerDossierModal taking somebody off the roster', () => {
     });
 });
 
-describe('WorkerDossierModal personal finances', () => {
+describe('the person page personal finances', () => {
     it('offers no rate inputs, not even to «Директор»', () => {
         // «Персональні фінанси (грн)» took four numbers per person on three
         // screens and priced nothing: payroll pays by post, and the one live
@@ -1522,7 +1526,7 @@ describe('WorkerDossierModal personal finances', () => {
  * which every foreman holds. The server refuses it now; drawing the button
  * anyway would only produce «Недостатньо прав» on a screen that offered it.
  */
-describe('WorkerDossierModal attendance corrections', () => {
+describe('the person page attendance corrections', () => {
     it('offers both controls to whoever may use them', async () => {
         renderDossier({ canOverrideAttendance: true });
         await showTab('Явка');
@@ -1584,7 +1588,7 @@ describe('WorkerDossierModal attendance corrections', () => {
  * past the pay rates and the stealth paperwork to reach it. The three tabs are
  * the ones «Люди» already opens with, so the two frames read alike.
  */
-describe('WorkerDossierModal tabs', () => {
+describe('the person page tabs', () => {
     it('opens on «Дані», with the marks a click away rather than below', async () => {
         renderDossier();
 
@@ -1611,7 +1615,7 @@ describe('WorkerDossierModal tabs', () => {
     it('falls back to «Дані» when the remembered tab is one this viewer cannot see', async () => {
         // A director's own browser, opened next by a foreman standing at it.
         // «Оплати» is the tab behind a right now that «Права» is always built.
-        window.localStorage.setItem('director_dossier_tab', JSON.stringify('pay'));
+        window.localStorage.setItem('director_person_tab', JSON.stringify('pay'));
         renderDossier({ canSeePay: false });
 
         expect(await screen.findByRole('tab', { name: 'Дані' })).toHaveAttribute(
@@ -1630,7 +1634,7 @@ describe('WorkerDossierModal tabs', () => {
  * the roster on purpose, and until now only the HR manager's own card asked the
  * endpoint for them. The dossier asks too — behind the same right.
  */
-describe('WorkerDossierModal contacts', () => {
+describe('the person page contacts', () => {
     it('shows what the server holds, once it answers', async () => {
         vi.mocked(adminApi.getWorkerContacts).mockResolvedValue({
             phone: '+380671112233',
@@ -1725,7 +1729,7 @@ describe('WorkerDossierModal contacts', () => {
  * Behind `register_workers`, like the contacts beneath it: the routes are, and
  * a control that is absent before the click beats a 403 after it.
  */
-describe('WorkerDossierModal photograph', () => {
+describe('the person page photograph', () => {
     const aPhotograph = () => new File([new Uint8Array(8)], 'face.png', { type: 'image/png' });
     const face = () => document.body.querySelector('img');
 
@@ -1813,7 +1817,7 @@ describe('WorkerDossierModal photograph', () => {
  * «Оформлення» over the blur — the same field «Люди» draws as a page, from the
  * same hook, so a save from either frame carries the same payload.
  */
-describe('WorkerDossierModal employment', () => {
+describe('the person page employment', () => {
     /** The subject as EXPORT_SALARY sees them: the office column arrived. */
     const filed = (kind: 'official' | 'unofficial' | 'trainee' | null): StaffMember => ({
         ...worker,
@@ -1922,5 +1926,278 @@ describe('WorkerDossierModal employment', () => {
             expect(screen.getByLabelText('Оформлення')).toHaveValue('');
             expect(screen.queryByText(SUGGESTED)).not.toBeInTheDocument();
         });
+    });
+});
+
+/**
+ * What only the HR manager's «Картка працівника» carried, before it folded
+ * into the person page («Р-27d» 3d-1): the name, «Працює з», «Дата виходу»,
+ * the blanks «До заповнення» rings, and the «Прохід» line.
+ */
+describe('the person page and the fields the HR card carried', () => {
+    /**
+     * A date the calendar cannot overtake: «Дата виходу» is drawn only for
+     * somebody who has not started yet, so a literal future date stops being
+     * one and takes the field away with it (two tests broke on 02.09.2026).
+     */
+    const inDays = (n: number) => {
+        const day = new Date();
+        day.setDate(day.getDate() + n);
+        return day.toISOString().slice(0, 10);
+    };
+    const STARTS_SOON = inDays(30);
+    const STARTS_LATER = inDays(44);
+
+    beforeEach(() => {
+        vi.mocked(adminApi.updateWorkerProfile).mockResolvedValue({ status: 'success' });
+    });
+
+    it('corrects a name, collapsing the spaces somebody typed', async () => {
+        renderDossier({ canEditContacts: true });
+
+        const name = await screen.findByLabelText('Прізвище та ім’я');
+        await userEvent.clear(name);
+        await userEvent.type(name, 'Петренко  Іван');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            full_name: 'Петренко Іван',
+        });
+    });
+
+    it('offers no name field to a viewer who may not edit the card', async () => {
+        renderDossier({ canEditContacts: false });
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Прізвище та ім’я')).not.toBeInTheDocument();
+    });
+
+    it('does not offer a start date to somebody who already works here', async () => {
+        // Since 27.08.2026 a future hire waits IN the archive until the
+        // morning the date names, so «Дата виходу» belongs to somebody who has
+        // not arrived (the owner, 27.08.2026).
+        renderDossier({ canEditContacts: true });
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Дата виходу')).not.toBeInTheDocument();
+    });
+
+    it('moves a start date that has not arrived yet', async () => {
+        renderDossier({ canEditContacts: true, worker: { ...worker, starts_on: STARTS_SOON } });
+
+        const field = await screen.findByLabelText('Дата виходу');
+        await userEvent.clear(field);
+        await userEvent.type(field, STARTS_LATER);
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            starts_on: STARTS_LATER,
+        });
+    });
+
+    it('offers the stored start date back for cancelling', async () => {
+        renderDossier({ canEditContacts: true, worker: { ...worker, starts_on: STARTS_SOON } });
+
+        const field = await screen.findByLabelText('Дата виходу');
+        expect(field).toHaveValue(STARTS_SOON);
+        await userEvent.clear(field);
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        // null, not an omitted key: «вже працює» is an answer.
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            starts_on: null,
+        });
+    });
+
+    it('draws no «Працює з» for a viewer the office column was never sent to', async () => {
+        renderDossier();
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByLabelText('Працює з')).not.toBeInTheDocument();
+    });
+
+    it('sends «Оформлення» and «Працює з» once the office fills them in', async () => {
+        renderDossier({
+            worker: { ...worker, employment_kind: null, employed_since: null },
+        });
+
+        await userEvent.selectOptions(await screen.findByLabelText('Оформлення'), 'official');
+        await userEvent.type(screen.getByLabelText('Працює з'), '2019-04-01');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        expect(vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1]).toMatchObject({
+            employment_kind: 'official',
+            employed_since: '2019-04-01',
+        });
+    });
+
+    it('leaves an untouched «Працює з» out of the payload', async () => {
+        renderDossier({
+            worker: {
+                ...worker,
+                employment_kind: 'official',
+                employed_since: '2019-04-01',
+            },
+        });
+
+        const code = await screen.findByLabelText('ID-код');
+        await userEvent.clear(code);
+        await userEvent.type(code, '042');
+        await userEvent.click(screen.getByRole('button', { name: 'Зберегти' }));
+
+        await waitFor(() => expect(adminApi.updateWorkerProfile).toHaveBeenCalled());
+        const payload = vi.mocked(adminApi.updateWorkerProfile).mock.calls[0]?.[1] ?? {};
+        expect(payload).not.toHaveProperty('employment_kind');
+        expect(payload).not.toHaveProperty('employed_since');
+    });
+
+    it('rings the fields «До заповнення» named, and no others', async () => {
+        renderDossier({
+            canEditContacts: true,
+            worker: { ...worker, employment_kind: null, employed_since: null },
+            highlightFields: ['phone', 'employment_kind'],
+        });
+
+        await waitFor(() => expect(screen.getByLabelText('Телефон')).not.toBeDisabled());
+        expect(screen.getByLabelText('Телефон')).toHaveClass('border-warning');
+        expect(screen.getByLabelText('Оформлення')).toHaveClass('border-warning');
+        expect(screen.getByLabelText('ID-код')).not.toHaveClass('border-warning');
+    });
+
+    it('rings nothing when the page was opened the ordinary way', async () => {
+        renderDossier({ canEditContacts: true });
+
+        await waitFor(() => expect(screen.getByLabelText('Телефон')).not.toBeDisabled());
+        expect(screen.getByLabelText('Телефон')).not.toHaveClass('border-warning');
+    });
+
+    it('draws the «Прохід» line from the roster row («ХК-3»)', async () => {
+        renderDossier({
+            worker: {
+                ...worker,
+                door: { status: 'pending', since: null, face: null, error: null },
+            },
+        });
+
+        expect(await screen.findByText('Прохід: очікує синхронізації')).toBeInTheDocument();
+    });
+
+    it('draws no «Прохід» line for a person the portal mirror does not hold', async () => {
+        renderDossier({ worker: { ...worker, door: null } });
+
+        expect(await screen.findByLabelText('ID-код')).toBeInTheDocument();
+        expect(screen.queryByText(/^Прохід:/)).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * The page's own tab row («Р-27d» 3d-1, R4): in place of the section's, one
+ * row about the person — never a third level under «Люди».
+ */
+describe('the person page tab row', () => {
+    it('draws «Дані · Явка · Виробіток · Сканування · Оплати · Права · Журнал» for every right', () => {
+        renderDossier({ canSeePay: true, canViewProduction: true, canViewActionLogs: true });
+
+        expect(
+            within(screen.getByRole('tablist', { name: 'Про людину' }))
+                .getAllByRole('tab')
+                .map((tab) => tab.textContent),
+        ).toEqual(['Дані', 'Явка', 'Виробіток', 'Сканування', 'Оплати', 'Права', 'Журнал']);
+    });
+
+    it('leaves out only the tabs behind a right the reader lacks', () => {
+        renderDossier({ canSeePay: false, canViewProduction: false, canViewActionLogs: false });
+
+        expect(
+            within(screen.getByRole('tablist', { name: 'Про людину' }))
+                .getAllByRole('tab')
+                .map((tab) => tab.textContent),
+        ).toEqual(['Дані', 'Явка', 'Виробіток', 'Права']);
+    });
+
+    it('names the person as the page’s one heading', () => {
+        renderDossier();
+
+        expect(
+            screen.getByRole('heading', { level: 1, name: 'Тестовий Працівник' }),
+        ).toBeInTheDocument();
+    });
+});
+
+/**
+ * «Кнопка доступу до панелі керування не рабочая вообще» — the owner, batch 10.
+ *
+ * Moved from «Огляд»'s dossier dialog with the card («Р-27d» 3d-1). The grant
+ * is a personal checkbox in the rights matrix, settled on the arrays the PUT
+ * itself answers with: what the server confirmed stays on screen, and the
+ * roster refetch that follows cannot undo it.
+ */
+describe('the person page keeps a grant through a refetch', () => {
+    it('keeps the access the server just granted, whatever the next roster says', async () => {
+        vi.mocked(adminApi.getWorkerRights).mockResolvedValue(
+            rights({
+                all_permissions: [
+                    { code: 'access_control_panel', label: 'Доступ до панелі керування' },
+                ],
+                viewer_permissions: ['access_control_panel'],
+            }),
+        );
+        vi.mocked(adminApi.setWorkerPermission).mockResolvedValue({
+            status: 'success',
+            data: {
+                changed: true,
+                sessions_ended: 0,
+                granted: ['access_control_panel'],
+                revoked: [],
+                effective: ['access_control_panel'],
+            },
+        });
+        const view = renderDossier({ canAssignRoles: true });
+
+        await showTab('Права');
+        const accessSwitch = () =>
+            screen.getByRole('switch', { name: /Доступ до панелі керування/ });
+        expect(
+            await screen.findByRole('switch', { name: /Доступ до панелі керування/ }),
+        ).not.toBeChecked();
+
+        await userEvent.click(accessSwitch());
+
+        await waitFor(() =>
+            expect(adminApi.setWorkerPermission).toHaveBeenCalledWith(
+                worker.id,
+                'access_control_panel',
+                true,
+            ),
+        );
+        await waitFor(() => expect(accessSwitch()).toBeChecked());
+
+        // A fresh roster row, the way the invalidation delivers one: the matrix
+        // reads its own payload, not the roster.
+        view.rerender(
+            <PersonPageBody
+                worker={{ ...worker }}
+                canManageSystem={false}
+                canViewActionLogs={false}
+                canAssignRoles
+                canEditContacts={false}
+                canOverrideAttendance
+                canSeePay={false}
+                canViewProduction={false}
+                canArchive
+                viewerCode={null}
+                viewerRole="super_admin"
+                onClosed={vi.fn()}
+                loadData={vi.fn()}
+                liveAttendance={liveAttendance}
+                attDate="2026-08-14"
+            />,
+        );
+
+        expect(accessSwitch()).toBeChecked();
     });
 });

@@ -45,7 +45,7 @@ interface DossierAttendanceProps {
  * marked, who has corrected it since, and the form that corrects it again.
  *
  * Presentational — every piece of state and every mutation stays in
- * WorkerDossierModal, which owns the snapshot semantics these three blocks
+ * `useWorkerDossier`, which owns the snapshot semantics these three blocks
  * depend on.
  */
 export default function DossierAttendance({

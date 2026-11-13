@@ -61,11 +61,29 @@ vi.mock('@/features/control-panel/sections/QualityTab', () => ({ default: () => 
 vi.mock('@/features/control-panel/sections/PrintersTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/AudioTab', () => ({ default: () => null }));
 vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({
+    default: () => <p>people-trainees</p>,
+}));
+// «Люди › Список» (3d-1): the one list says whom the panel asked it to open.
+vi.mock('@/features/control-panel/sections/people/PeopleRoster', () => ({
     default: ({ focusWorkerId }: { focusWorkerId: number | null }) => (
         <p>people-tab:{String(focusWorkerId)}</p>
     ),
 }));
-vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({ default: () => null }));
+// «Оплати» and «Посади» print the props the panel hands them: HR reaches both
+// with the rights read off her session, never off her role (3d-1, from the HR
+// page's own tests).
+vi.mock('@/features/control-panel/sections/PaymentsTab', () => ({
+    default: ({ canPay, canOverride }: { canPay?: boolean; canOverride?: boolean }) => (
+        <div>
+            Таблиця оплат: {String(canPay)}/{String(canOverride)}
+        </div>
+    ),
+}));
+vi.mock('@/features/control-panel/sections/widgets/SpecializationsPanel', () => ({
+    default: ({ canEditBundles }: { canEditBundles?: boolean }) => (
+        <div>Довідник посад: {String(canEditBundles)}</div>
+    ),
+}));
 // Not a stub: what «Друк» shows depends on the one prop the panel once left
 // out, so the mock prints it («Р-1»).
 vi.mock('@/features/staff/PrintPanel', () => ({
@@ -288,8 +306,9 @@ describe('The panel and the address', () => {
         renderAt('/panel/people/list');
 
         expect(screen.getByText('people-tab:null')).toBeInTheDocument();
-        // «До заповнення» under the list, until it becomes its filter (3d-1).
-        expect(screen.getByText('hr-body:hr-todo')).toBeInTheDocument();
+        // «До заповнення» is the one list's filter chip since 3d-1, not a
+        // block of the HR body under it.
+        expect(screen.queryByText('hr-body:hr-todo')).not.toBeInTheDocument();
         expect(itemTabs()).toEqual(['Список', 'Явка', 'Стажування']);
         await user.click(screen.getByRole('tab', { name: 'Явка' }));
         expect(window.location.pathname).toBe('/panel/people/attendance');
@@ -600,15 +619,28 @@ describe('The panel and «Розподіл»', () => {
         expect(await screen.findByText('personnel-board:embedded')).toBeInTheDocument();
     });
 
-    it('opens «Люди» on the person when the board asks for his card', async () => {
+    it('opens the one card over the board when the board asks for it (R4)', async () => {
         const user = userEvent.setup();
-        withSession(rights, { rank: 5 });
+        withSession([...rights, 'submit_reports'], { rank: 5 });
         renderAt('/panel/people/board');
 
         await user.click(await screen.findByRole('button', { name: 'open-card-31' }));
 
-        expect(screen.getByText('people-tab:31')).toBeInTheDocument();
-        expect(screen.queryByText('personnel-board:embedded')).not.toBeInTheDocument();
+        // The drawer's address; the hall stays where it was under it.
+        expect(new URLSearchParams(window.location.search).get('person')).toBe('31');
+        expect(window.location.pathname).toBe('/panel/people/board');
+        expect(screen.getByText('personnel-board:embedded')).toBeInTheDocument();
+    });
+
+    it('opens the person page from the board for a viewer the server reads no cards for', async () => {
+        const user = userEvent.setup();
+        withSession(rights, { rank: 5 });
+        renderAt('/panel/people/board', (workerId) => <p>person-page:{workerId}</p>);
+
+        await user.click(await screen.findByRole('button', { name: 'open-card-31' }));
+
+        expect(window.location.pathname).toBe('/panel/people/31');
+        expect(await screen.findByText('person-page:31')).toBeInTheDocument();
     });
 
     it('is absent at rank 4, and its address falls back to the landing', () => {
@@ -746,5 +778,60 @@ describe('The panel and «Нововведення»', () => {
         renderAt('/panel/overview/changes');
         expect(window.location.pathname).toBe('/panel/system/changes');
         expect(screen.getByText('changes-tab-stub')).toBeInTheDocument();
+    });
+});
+
+/**
+ * HR's «Оплати» and «Посади» («Е9», 21.08.2026): one copy each since
+ * «Р-27d» 3d-1, the tabs of «Люди» — the HR page drew its own until then.
+ */
+describe('The panel for the HR manager: «Оплати» and «Посади»', () => {
+    const HR = ['view_all_logs', 'register_workers'];
+
+    it('hands the posts dictionary over without the rights matrix', async () => {
+        // The owner, 21.08.2026: «когда бригадир добавит специальность hr».
+        // canEditBundles={false} is the whole difference from the director's
+        // copy: which permissions a post grants stays a MANAGE_SYSTEM question.
+        withSession([...HR, 'manage_posts']);
+        renderAt('/panel/people/posts');
+
+        expect(await screen.findByText('Довідник посад: false')).toBeInTheDocument();
+    });
+
+    it('has no «Посади» for somebody without manage_posts', () => {
+        withSession(HR);
+        renderAt('/panel/people/list');
+
+        expect(itemTabs()).not.toContain('Посади');
+    });
+
+    it('gives «Оплати» to a holder of export_salary, override read on its own', async () => {
+        // canOverride is override_attendance, a separate right: settling money
+        // and correcting a day are not the same permission.
+        withSession([...HR, 'export_salary']);
+        const { unmount } = renderAt('/panel/people/payments');
+        expect(await screen.findByText('Таблиця оплат: true/false')).toBeInTheDocument();
+        unmount();
+
+        withSession(['view_all_logs', 'export_salary', 'override_attendance']);
+        renderAt('/panel/people/payments');
+        expect(await screen.findByText('Таблиця оплат: true/true')).toBeInTheDocument();
+    });
+
+    it('draws one «Оплати», never a second copy inside another tab', async () => {
+        withSession([...HR, 'export_salary']);
+        renderAt('/panel/people/payments');
+
+        expect(await screen.findAllByText(/Таблиця оплат/)).toHaveLength(1);
+    });
+
+    it('has no «Оплати» without export_salary', () => {
+        // «Люди» opens on view_all_logs, so a foreman can be standing in front
+        // of it — and pay is not his to read.
+        withSession(HR);
+        renderAt('/panel/people/list');
+
+        expect(itemTabs()).not.toContain('Оплати');
+        expect(screen.queryByText(/Таблиця оплат/)).not.toBeInTheDocument();
     });
 });
