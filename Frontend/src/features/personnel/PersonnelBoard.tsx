@@ -1231,8 +1231,8 @@ function BoardScreen({
                                     aria-hidden="true"
                                     data-testid="own-plan-dot"
                                     // On the pressed day the button is the
-                                    // accent itself: the dot takes its ink.
-                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${day === date ? 'bg-on-accent' : 'bg-accent'}`}
+                                    // accent's tint: the dot takes its ink.
+                                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${day === date ? 'bg-accent-text' : 'bg-accent'}`}
                                 />
                             )}
                         </DayButton>
@@ -1837,7 +1837,7 @@ function ModeSwitch({
                     onClick={() => onMode(value)}
                     className={`inline-flex min-h-11 items-center rounded px-3 text-sm md:min-h-8 disabled:cursor-not-allowed disabled:opacity-50 ${
                         mode === value
-                            ? 'bg-accent font-semibold text-on-accent'
+                            ? 'bg-accent/10 font-semibold text-accent-text ring-1 ring-accent ring-inset'
                             : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
                     }`}
                 >
@@ -1964,7 +1964,7 @@ function DayButton({
             onClick={onClick}
             className={`inline-flex min-h-11 items-center gap-1.5 rounded-md px-3 text-sm md:min-h-8 ${
                 active
-                    ? 'bg-accent font-semibold text-on-accent'
+                    ? 'bg-accent/10 font-semibold text-accent-text ring-1 ring-accent ring-inset'
                     : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
             }`}
         >

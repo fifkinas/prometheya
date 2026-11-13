@@ -342,7 +342,7 @@ export function Dashboard({
                                 <span className="text-xl leading-tight font-bold">Мій бейдж</span>
                                 <small
                                     id="badge-helper"
-                                    className="text-[13px] font-medium opacity-85"
+                                    className="text-base leading-snug font-semibold"
                                 >
                                     показати код сканеру на столі
                                 </small>

@@ -38,7 +38,7 @@ const SIZES: Record<StationButtonSize, string> = {
 // pairing (index.css), where --color-danger is tuned for red text.
 const TONES: Record<StationButtonTone, string> = {
     danger: 'bg-danger-solid text-white',
-    success: 'bg-success text-on-accent',
+    success: 'bg-success text-on-status',
     // «Р-27»: the print button once the card is ticked, S2's orange.
     primary: 'border-2 border-st-accent bg-st-accent text-on-st-accent',
     outline:

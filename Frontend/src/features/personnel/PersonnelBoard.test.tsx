@@ -779,7 +779,7 @@ describe('PersonnelBoard and its days', () => {
             name: 'Сьогодні, має свій план',
         });
         expect(pressed).toHaveAttribute('aria-pressed', 'true');
-        expect(within(pressed).getByTestId('own-plan-dot')).toHaveClass('bg-on-accent');
+        expect(within(pressed).getByTestId('own-plan-dot')).toHaveClass('bg-accent-text');
         const other = within(strip).getByRole('button', { name: 'Завтра, має свій план' });
         expect(within(other).getByTestId('own-plan-dot')).toHaveClass('bg-accent');
     });

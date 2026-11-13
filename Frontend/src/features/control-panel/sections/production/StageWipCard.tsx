@@ -70,7 +70,7 @@ function Cell({
             aria-label={`Показати вироби: ${row.battery_name}, ${RACK_WAITS_FOR[stage]}`}
             className="inline-flex flex-col items-end rounded px-1 text-right hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
         >
-            <span className="font-semibold text-accent">{value}</span>
+            <span className="font-semibold text-accent-text">{value}</span>
             {oldest && <span className="text-xs text-ink-muted">найстаріший: {oldest}</span>}
             {age && age.over_week > 0 && (
                 <span className="text-xs font-semibold text-danger">

@@ -162,7 +162,7 @@ export function PersonProfile({ data, mode }: PersonProfileProps) {
                             <span className="text-[19px] leading-tight font-bold">Мій бейдж</span>
                             <small
                                 id="profile-badge-helper"
-                                className="text-[13px] font-medium opacity-85"
+                                className="text-base leading-snug font-semibold"
                             >
                                 показати код сканеру на столі
                             </small>

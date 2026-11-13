@@ -23,7 +23,7 @@ export function StageCell({
 }) {
     return (
         <div
-            className={`flex min-w-0 flex-col gap-1 px-4 py-3 md:px-[18px] md:py-3.5 [@media(max-height:820px)]:md:py-2 ${className}`}
+            className={`flex min-w-0 flex-col gap-1 px-4 py-3 md:py-3.5 xl:px-[18px] [@media(max-height:820px)]:md:py-2 ${className}`}
         >
             <span className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted">
                 <Icon size={16} aria-hidden="true" />

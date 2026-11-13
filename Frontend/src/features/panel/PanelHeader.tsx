@@ -26,6 +26,21 @@ function useMinuteClock(): Date {
     return now;
 }
 
+/**
+ * Whether the page has moved under the bar. The panel scrolls the window
+ * (`index.css`: the scroll lives on <html>), so the window's offset says it.
+ */
+function useScrolledUnder(): boolean {
+    const [under, setUnder] = useState(() => typeof window !== 'undefined' && window.scrollY > 0);
+    useEffect(() => {
+        const read = () => setUnder(window.scrollY > 0);
+        read();
+        window.addEventListener('scroll', read, { passive: true });
+        return () => window.removeEventListener('scroll', read);
+    }, []);
+    return under;
+}
+
 interface PanelHeaderProps {
     fullName: string;
     roleLabel: string;
@@ -45,6 +60,10 @@ const MENU_ROW =
  * The face and the name are one control («A face is a control»): they open the
  * viewer's own menu — «Мій профіль», the theme, the other screens — which the
  * old sidebar's footer carried. «Вийти» stays on the bar, as the picture has it.
+ *
+ * «Р-27f»: once the page has scrolled under it the bar turns to glass (the
+ * approved recipe, `glass` in index.css) with its one hairline; at rest it is
+ * the canvas. The bar is the only glass on a desktop panel.
  */
 export default function PanelHeader({
     fullName,
@@ -55,6 +74,7 @@ export default function PanelHeader({
 }: PanelHeaderProps) {
     const navigate = useNavigate();
     const { date, time } = panelDateParts(useMinuteClock());
+    const under = useScrolledUnder();
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
 
@@ -82,7 +102,8 @@ export default function PanelHeader({
     return (
         <header
             data-testid="panel-header"
-            className="sticky top-0 z-10 hidden min-h-15 min-w-0 items-center gap-4 border-b border-line bg-canvas px-6 py-2.5 md:flex rail:min-h-16"
+            data-under={under ? 'true' : undefined}
+            className="sticky top-0 z-10 hidden min-h-15 min-w-0 items-center gap-4 border-b border-line bg-canvas px-6 py-2.5 data-[under=true]:glass data-[under=true]:border-glass-edge md:flex rail:min-h-16"
         >
             <span className="shrink-0 whitespace-nowrap text-[15px] text-ink-muted">
                 <b className="font-bold text-ink">Прометея</b>

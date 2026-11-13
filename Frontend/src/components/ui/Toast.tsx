@@ -49,11 +49,13 @@ interface ToastApi {
 
 const ToastContext = createContext<ToastApi | null>(null);
 
+// The glyph's ink is the one each fill carries (index.css «on-status»): dark on
+// the dark theme's light fills, white on the light theme's, ink on the yellow.
 const STYLES: Record<ToastKind, { bar: string; icon: string; label: string }> = {
-    success: { bar: 'bg-success', icon: '✓', label: 'Успішно' },
-    error: { bar: 'bg-danger', icon: '✕', label: 'Помилка' },
-    warning: { bar: 'bg-warning', icon: '!', label: 'Увага' },
-    info: { bar: 'bg-info', icon: 'i', label: 'Повідомлення' },
+    success: { bar: 'bg-success text-on-status', icon: '✓', label: 'Успішно' },
+    error: { bar: 'bg-danger text-on-status', icon: '✕', label: 'Помилка' },
+    warning: { bar: 'bg-warning text-on-warning', icon: '!', label: 'Увага' },
+    info: { bar: 'bg-info text-on-status', icon: 'i', label: 'Повідомлення' },
 };
 
 /**
@@ -148,7 +150,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                                 >
                                     <span
                                         aria-hidden="true"
-                                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-on-accent ${style.bar}`}
+                                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${style.bar}`}
                                     >
                                         {style.icon}
                                     </span>

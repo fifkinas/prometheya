@@ -318,7 +318,7 @@ export function Tabs({
                                     ? `-mb-px min-h-11 border-b-2 text-[15px] ${
                                           selected ? 'border-accent' : 'border-transparent'
                                       }`
-                                    : 'rounded-sm text-sm'
+                                    : `rounded-sm ${tab.emphasis ? 'text-base' : 'text-sm'}`
                             } ${
                                 fill
                                     ? `min-w-0 basis-0 justify-center ${wraps ? 'px-0.5 md:px-2' : 'px-2'} ${

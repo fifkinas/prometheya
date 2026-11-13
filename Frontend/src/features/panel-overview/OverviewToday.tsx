@@ -86,10 +86,14 @@ export default function OverviewToday({
                 <p className="m-0 shrink-0 text-[13px] text-ink-muted tabular-nums">{when}</p>
             )}
 
+            {/* Below 1280 px the five cells are equal and pad 16 px: in Plex
+                («Р-27f») the fifth cell's «Брак сьогодні» and «з 281 записаних»
+                wrapped at 0.9fr, and the taller strip clipped the foremen's
+                rows at 1024×768. */}
             <section
                 data-card="stages"
                 aria-label="Етапи сьогодні"
-                className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-line bg-surface md:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.9fr)]"
+                className="grid shrink-0 grid-cols-2 overflow-hidden rounded-lg border border-line bg-surface md:grid-cols-[repeat(5,minmax(0,1fr))] xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,0.9fr)]"
             >
                 <CardBoundary name="Етапи сьогодні">
                     <OutputCards
