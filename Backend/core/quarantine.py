@@ -22,8 +22,7 @@ Under the flag:
     close the plant's door;
   * the outside watchdog is not pinged -- a standby pinging the plant's URL
     would keep it quiet through the plant's own death;
-  * Sentry is not initialised, and the office paper copy of an export is not
-    sent;
+  * Sentry is not initialised;
   * the Telegram bot does not poll (two pollers on one token steal each
     other's updates);
   * `/health` reports the scheduler as «quarantine» and stays 200.

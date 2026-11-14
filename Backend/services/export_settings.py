@@ -12,9 +12,7 @@ that is a correctness requirement rather than laziness:
     shifts still closed at 18:20 and ships the day anyway, from whatever state
     the timesheet is in by then;
   * the `day_exports` row has to be written, or the next correction of that
-    date collides on its revision number;
-  * the office print copy is somebody standing at a printer, and nothing about
-    Google Drive should reach them.
+    date collides on its revision number.
 
 So a skipped day is a day whose paperwork is complete and whose folder is
 quiet, which is what «не заливать на гугл диск» actually asks for.

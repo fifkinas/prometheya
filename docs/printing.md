@@ -526,10 +526,10 @@ The agent (`Backend/station_agent/agent.py`, standard library only) long-polls
 | `POST /agent/poll` | the heartbeat and the fetch in one call — records `last_seen_at` and the printer report, holds up to `POLL_HOLD_SECONDS` (25 s), and answers `{jobs: […]}` the instant a job is queued |
 | `POST /agent/jobs/{id}/ack` | `printed` or `failed` with the agent's own text; a job id not issued to **this** agent is a 404 and not a hint |
 
-The old `PRINT_AGENT_URL` box (`services/export_job.py`) is the opposite of every one of those
-decisions — the server POSTs the evening workbook *into* an office Windows machine over plain
-http with no authentication at all. It is untouched by this batch and named here so that nobody
-reads it as the pattern.
+The old `PRINT_AGENT_URL` box (`services/export_job.py`) was the opposite of every one of those
+decisions — the server POSTed the evening workbook *into* an office Windows machine over plain
+http with no authentication at all. It was removed by «M2-33» (14.11.2026) and is named here so
+that nobody brings it back as the pattern.
 
 **https is checked, not assumed.** The port-80 vhost proxies `/api/` too (`Frontend/nginx.conf`),
 so each agent route reads `X-Forwarded-Proto` — nginx stamps that header itself on both vhosts, so

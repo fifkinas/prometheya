@@ -59,7 +59,7 @@ class _Handle:
 @pytest.fixture
 def drive(db, monkeypatch):
     """The same recording Drive `test_export_revisions.py` uses."""
-    recorded = {"uploads": [], "messages": [], "printed": []}
+    recorded = {"uploads": [], "messages": []}
 
     def fake_upload(buffer, file_name, folder_id, max_retries=3):
         recorded["uploads"].append(file_name)
@@ -68,13 +68,9 @@ def drive(db, monkeypatch):
     async def fake_notify(chat_ids, text, document=None):
         recorded["messages"].append(text)
 
-    async def fake_print(buffer, file_name):
-        recorded["printed"].append(file_name)
-
     monkeypatch.setattr(export_job, "AsyncSessionLocal", lambda: _Handle(db))
     monkeypatch.setattr(export_job, "upload_excel_to_drive", fake_upload)
     monkeypatch.setattr(export_job, "notify_chats", fake_notify)
-    monkeypatch.setattr(export_job, "_send_print_copy", fake_print)
     monkeypatch.setattr(export_job, "GDRIVE_FOLDER_ID", "folder-reports")
     monkeypatch.setattr(export_job, "GDRIVE_WORKLOG_FOLDER_ID", None)
     return recorded
@@ -90,12 +86,8 @@ async def _turn_off_weekday(db, target_date):
     await db.flush()
 
 
-async def _assert_the_day_was_still_closed_and_recorded(db, target_date, drive, printed=True):
-    """Everything except the upload. Four assertions, and they are the point.
-
-    `printed` is False only for a plain catch-up, which has never printed: that
-    report is days old and nobody is waiting at the printer for it.
-    """
+async def _assert_the_day_was_still_closed_and_recorded(db, target_date):
+    """Everything except the upload. Three assertions, and they are the point."""
     statuses = (await db.execute(select(Shift.status).where(Shift.date == target_date))).scalars()
     assert set(statuses) == {"exported"}, "the claim must run, or the catch-up ships the day"
 
@@ -104,7 +96,6 @@ async def _assert_the_day_was_still_closed_and_recorded(db, target_date, drive, 
     ).scalar_one()
     assert row.revision == 1, "the revision has to be recorded, or the next correction collides"
     assert row.drive_link is None, "and it must not claim a link to a file nobody uploaded"
-    assert bool(drive["printed"]) is printed, "skipping Drive must not move the office copy"
 
 
 async def test_a_weekday_that_is_switched_off_uploads_nothing(db, make_worker, make_shift, drive):
@@ -116,7 +107,7 @@ async def test_a_weekday_that_is_switched_off_uploads_nothing(db, make_worker, m
     await export_job.execute_export_for_date(target)
 
     assert drive["uploads"] == []
-    await _assert_the_day_was_still_closed_and_recorded(db, target, drive)
+    await _assert_the_day_was_still_closed_and_recorded(db, target)
 
 
 async def test_skipping_today_uploads_nothing_either(db, make_worker, make_shift, drive):
@@ -130,7 +121,7 @@ async def test_skipping_today_uploads_nothing_either(db, make_worker, make_shift
     await export_job.execute_export_for_date(target)
 
     assert drive["uploads"] == []
-    await _assert_the_day_was_still_closed_and_recorded(db, target, drive)
+    await _assert_the_day_was_still_closed_and_recorded(db, target)
 
 
 async def test_a_skip_for_another_date_does_not_touch_this_one(db, make_worker, make_shift, drive):
@@ -165,7 +156,7 @@ async def test_the_catch_up_respects_the_skip_too(db, make_worker, make_shift, d
     await export_job.execute_export_for_date(target, is_catchup=True)
 
     assert drive["uploads"] == []
-    await _assert_the_day_was_still_closed_and_recorded(db, target, drive, printed=False)
+    await _assert_the_day_was_still_closed_and_recorded(db, target)
 
 
 async def test_a_person_pressing_the_button_uploads_anyway(db, make_worker, make_shift, drive):
@@ -531,7 +522,7 @@ async def test_a_day_inside_a_pause_uploads_nothing_and_is_still_closed(
     await export_job.execute_export_for_date(target)
 
     assert drive["uploads"] == []
-    await _assert_the_day_was_still_closed_and_recorded(db, target, drive)
+    await _assert_the_day_was_still_closed_and_recorded(db, target)
 
 
 async def test_the_route_pauses_for_a_fortnight_and_refuses_a_day_more(

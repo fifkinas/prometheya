@@ -59,7 +59,6 @@ What the re-export does differently (`execute_export_for_date`):
 
 - Revision 1 keeps the historic file names exactly, so an ordinary evening export is unchanged. Revision ≥ 2 adds `_Корекція_{n}` to both workbook names and stamps «КОРЕКЦІЯ №N» into the sheet title.
 - **It consolidates every shift of the date, not only the ones it claimed.** The claim is still `WHERE status = 'closed'` (that is what resolves the 17:40-vs-catch-up race), but a correction re-exports a day whose other shifts are already `exported` — merging the claim alone would build a partial timesheet and then supersede the complete file with it.
-- A correction always prints, even as a catch-up: the paper copy on the office desk is the one being corrected. A plain catch-up still does not.
 - The previous revision's files are renamed «… (застаріло)», never deleted (owner decision). A backfilled revision 1 has no file id — its links only ever existed in a Telegram message — so the rename is skipped, and that is expected, not a failure.
 - **It says who ran it** («Р-23», 25.09.2026). `day_exports.triggered_by_name` holds the name of the person who pressed «Фінальне зведення дня» or «Сформувати корекцію №N», copied at the press; NULL is the scheduler — the 17:40 job and the hourly catch-up — and every export older than the column, which nobody can tell apart. The Telegram notice ends «Запустив(ла): {ПІБ}» or «Запущено автоматично.»; the press writes an `AdminActionLog` «Табель» row «Сформував фінальне зведення за {dd.mm.yyyy}» (with « (корекція №N)»), beside the unlock that was already journaled that way; the panel's «Закриття дня» reads the state under its title — «Не зведено» / «Зведено 17.08 о 17:40, автоматично» / «Зведено 18.08 о 09:05, Шпак Ж. І., корекція №2» — and names the author on every file under «Вивантажено на Google Drive». `execute_export_for_date` returns whether it exported anything, so a press that lost the claim to the 17:40 job answers 409 «Цю дату щойно звів хтось інший або розклад — оновіть сторінку» instead of a success nobody earned, and journals nothing.
 - **The unlock says what comes after it.** The modal reads: «Після розблокування бригадир може повернути свою зміну в чернетку й здати заново, або ви перепишете явку з картки людини. Потім сформуйте корекцію №N — інакше автоекспорт цю дату більше не чіпає.» — the unlock alone changes no figure.
@@ -73,8 +72,7 @@ The owner, 29.08.2026: «добавить функцию что сегодня �
 **Only the upload is optional, and that is the whole design.** The check sits at the top of `_upload_reports_to_drive` and nowhere else, so everything before it happens on a skipped day exactly as it always has:
 
 - the claim `closed → exported` runs, or `catch_up_missed_exports` finds the shifts still `closed` and ships the day at 18:20 anyway, from whatever state the timesheet reached by then;
-- the `day_exports` row is written with NULL links, or the next correction of that date collides on its revision number;
-- the office print copy goes out, because that is somebody standing at a printer and nothing about Google Drive concerns them.
+- the `day_exports` row is written with NULL links, or the next correction of that date collides on its revision number.
 
 A skipped day is a day whose paperwork is complete and whose folder is quiet. Everything around the upload already tolerated `NO_UPLOAD` — a `DayExport` with NULL links, a supersede that is a no-op — which is why this needed no new state anywhere else.
 
@@ -649,4 +647,4 @@ each of the three screens that open it and says «Власні години та
 
 ## Known rough spot
 
-The Windows print-agent URL comes from `PRINT_AGENT_URL` (`export_job.py`, used by `_send_print_copy`), which defaults to `http://192.168.0.208:8001` — the office box in use today, so nothing has to be set in production. `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)
+The paper copy of the evening workbook (`_send_print_copy`, a plain-http push to `PRINT_AGENT_URL`) was removed on 14.11.2026 («M2-33»): nobody printed it. `192.168.0.109` remains the fallback `FRONTEND_URL` default in `auth_bot.py` / `telegram_service.py`. (CORS origins now come from `CORS_ORIGINS`; the frontend is same-origin since the HTTPS switch — `docs/https-runbook.md`.)

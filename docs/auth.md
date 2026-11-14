@@ -1088,10 +1088,11 @@ mTLS: the certificate the plant already serves is what every client verifies,
 against the system trust store, with nothing installed on a phone.
 
 **The counter-example, kept in view.** `PRINT_AGENT_URL`
-(`services/export_job.py`) has this server POST the evening workbook *into* an
+(`services/export_job.py`) had this server POST the evening workbook *into* an
 office Windows box: inbound, unauthenticated, plain http, one address in an env
-var. It is untouched by this batch and named here so that nobody reads it as
-the house pattern — the print agent inverts every one of those four decisions.
+var. It was removed by «M2-33» (14.11.2026) and is named here so that nobody
+brings it back as the house pattern — the print agent inverts every one of
+those four decisions.
 
 ## The door's webhook — a signature, not a cookie («ХК-6», 18.10.2026)
 

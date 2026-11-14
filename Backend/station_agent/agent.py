@@ -6,9 +6,9 @@ no wheel that ages into a vulnerability nobody on the floor will notice.
 
 **It dials out and is never dialled into.** The station holds no open port; the
 server holds the poll request until a label exists for this printer. That is the
-opposite of `PRINT_AGENT_URL` (`services/export_job.py`), where the server posts
-the evening workbook INTO an office box over plain http with no credential — the
-pattern this one exists not to repeat.
+opposite of the old `PRINT_AGENT_URL` (removed by «M2-33», 14.11.2026), where the
+server posted the evening workbook INTO an office box over plain http with no
+credential — the pattern this one exists not to repeat.
 
 Four things reach the wire and nothing else: what this PC is and what is
 plugged into it, a request for work, whether paper came out, and whether an act
