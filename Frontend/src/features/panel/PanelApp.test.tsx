@@ -936,6 +936,23 @@ describe('The panel on a phone and on a wall tablet', () => {
         );
     });
 
+    // «Виробницт / во» on the 1024 tablet (night smoke, 14.11.2026): a rail
+    // label wraps between words only, one type step down and tight, in a rail
+    // 4 px wider — measured, «Виробництво» needs 73.7 of the 75 px it gets.
+    it('never breaks a rail label inside a word', () => {
+        withSession(everything, { rank: 6 });
+        renderAt('/panel/overview/today');
+
+        expect(screen.getByTestId('panel-nav').className).toContain('rail:w-[100px]');
+        const nav = screen.getByRole('navigation', { name: 'Розділи панелі' });
+        const link = within(nav).getByRole('link', { name: 'Виробництво' });
+        expect(link.className).toContain('rail:text-xs');
+        expect(link.className).toContain('rail:tracking-tight');
+        const label = within(link).getByText('Виробництво');
+        expect(label.className).toContain('rail:break-normal');
+        expect(label.className).not.toMatch(/break-(words|all)/);
+    });
+
     it('says a lost link at the foot of the rail, which used to hide it', () => {
         vi.mocked(useDirectorData).mockReturnValue({
             data: { workers: [], materials: [] },
