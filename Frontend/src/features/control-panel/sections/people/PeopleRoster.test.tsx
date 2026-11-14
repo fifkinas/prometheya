@@ -48,6 +48,8 @@ vi.mock('@/api/staff.api', async (importOriginal) => {
             // «Стажування закінчилось» sits above the section strip since «Е6».
             getTraineePromotions: vi.fn(),
             resolveTraineePromotion: vi.fn(),
+            // «До заповнення»: asked only with register_workers (night smoke).
+            getIncompleteWorkers: vi.fn(),
         },
     };
 });
@@ -105,6 +107,7 @@ interface Overrides {
     focusWorkerId?: number;
     workers?: StaffMember[];
     showTodo?: boolean;
+    canSeeIncomplete?: boolean;
 }
 
 const cardProps = (over: Overrides = {}) => ({
@@ -143,6 +146,7 @@ function Harness(over: Overrides) {
                 canPrintBadges={over.canRegister ?? true}
                 canArchive={over.canArchive ?? true}
                 showTodo={over.showTodo ?? false}
+                canSeeIncomplete={over.canSeeIncomplete ?? true}
                 canSetEmployment={false}
                 onOpen={(id, highlight) => {
                     onOpen(id, highlight);
@@ -210,6 +214,7 @@ beforeEach(() => {
     vi.mocked(staffApi.getSpecializations).mockResolvedValue({ posts: [] });
     vi.mocked(staffApi.getSpecializationDictionary).mockResolvedValue([]);
     vi.mocked(staffApi.getTraineePromotions).mockResolvedValue([]);
+    vi.mocked(staffApi.getIncompleteWorkers).mockResolvedValue([]);
     vi.mocked(adminApi.getFailedTrainees).mockResolvedValue([]);
     vi.mocked(directorApi.getAttendanceHistory).mockResolvedValue([]);
     vi.mocked(directorApi.getWorkerOutput).mockResolvedValue([]);
@@ -445,6 +450,19 @@ describe('the sections of «Люди»', () => {
         expect(screen.queryByLabelText('Пошук працівника')).not.toBeInTheDocument();
     });
 
+    // The accountant (night smoke, 14.11.2026): the chip is hers for the
+    // finished trials, but the blank cards are behind register_workers on the
+    // server — never asked for, never drawn as a red refusal.
+    it('keeps the blank cards out of «До заповнення» without register_workers', async () => {
+        const user = userEvent.setup();
+        renderTab({ showTodo: true, canSeeIncomplete: false });
+
+        await user.click(within(chips()).getByRole('button', { name: /До заповнення/ }));
+
+        expect(screen.queryByText('Картки, у яких чогось бракує')).not.toBeInTheDocument();
+        expect(staffApi.getIncompleteWorkers).not.toHaveBeenCalled();
+    });
+
     it('filters the same list down to the trainees', async () => {
         const user = userEvent.setup();
         renderTab({
@@ -521,6 +539,7 @@ describe('the sections of «Люди»', () => {
                 canPrintBadges
                 canArchive={false}
                 showTodo={false}
+                canSeeIncomplete={false}
                 canSetEmployment={false}
                 onOpen={onOpen}
             />,

@@ -290,10 +290,14 @@ export default function PanelItemBody({
             offerNewWorker={has('staff') || can('register_workers')}
             canPrintBadges={can('register_workers')}
             canArchive={can('archive_workers')}
-            // «До заповнення» is refused without register_workers on the
-            // server (`/admin/workers/incomplete`): no chip and no request for
-            // such a viewer — the accountant opens the list on view_all_logs.
-            showTodo={has('todo') && can('register_workers')}
+            // «До заповнення» holds two worklists, each behind its route's
+            // right: the blank cards on register_workers
+            // (`/admin/workers/incomplete`), the finished trials on
+            // export_salary. The chip comes with either; a viewer with neither
+            // gets no chip and sends no request. The accountant keeps the
+            // finished trials and never asks for the blank cards.
+            showTodo={has('todo') && (can('register_workers') || can('export_salary'))}
+            canSeeIncomplete={can('register_workers')}
             canSetEmployment={can('export_salary')}
             onOpen={openPerson}
             focusWorkerId={ctx.focusWorkerId}
