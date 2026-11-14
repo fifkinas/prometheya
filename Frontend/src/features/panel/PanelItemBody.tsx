@@ -290,7 +290,10 @@ export default function PanelItemBody({
             offerNewWorker={has('staff') || can('register_workers')}
             canPrintBadges={can('register_workers')}
             canArchive={can('archive_workers')}
-            showTodo={has('todo')}
+            // «До заповнення» is refused without register_workers on the
+            // server (`/admin/workers/incomplete`): no chip and no request for
+            // such a viewer — the accountant opens the list on view_all_logs.
+            showTodo={has('todo') && can('register_workers')}
             canSetEmployment={can('export_salary')}
             onOpen={openPerson}
             focusWorkerId={ctx.focusWorkerId}

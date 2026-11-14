@@ -65,8 +65,11 @@ vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({
 }));
 // «Люди › Список» (3d-1): the one list says whom the panel asked it to open.
 vi.mock('@/features/control-panel/sections/people/PeopleRoster', () => ({
-    default: ({ focusWorkerId }: { focusWorkerId: number | null }) => (
-        <p>people-tab:{String(focusWorkerId)}</p>
+    default: ({ focusWorkerId, showTodo }: { focusWorkerId: number | null; showTodo: boolean }) => (
+        <>
+            <p>people-tab:{String(focusWorkerId)}</p>
+            <p>people-todo:{String(showTodo)}</p>
+        </>
     ),
 }));
 // «Оплати» and «Посади» print the props the panel hands them: HR reaches both
@@ -863,6 +866,20 @@ describe('The panel for the HR manager: «Оплати» and «Посади»', 
         renderAt('/panel/people/payments');
 
         expect(await screen.findAllByText(/Таблиця оплат/)).toHaveLength(1);
+    });
+
+    // The accountant (night smoke, FAIL 2): «До заповнення» is a worklist
+    // behind register_workers on the server, so a viewer without it is never
+    // drawn the chip and never sends the request it would be refused.
+    it('draws «До заповнення» only for a holder of register_workers', async () => {
+        withSession(['access_control_panel', 'view_all_logs', 'export_salary']);
+        const { unmount } = renderAt('/panel/people/list');
+        expect(await screen.findByText('people-todo:false')).toBeInTheDocument();
+        unmount();
+
+        withSession(HR);
+        renderAt('/panel/people/list');
+        expect(await screen.findByText('people-todo:true')).toBeInTheDocument();
     });
 
     it('has no «Оплати» without export_salary', () => {

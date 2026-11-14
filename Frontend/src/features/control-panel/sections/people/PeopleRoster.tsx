@@ -31,7 +31,10 @@ interface PeopleRosterProps {
     canPrintBadges: boolean;
     /** archive_workers — the chip «Архів». */
     canArchive: boolean;
-    /** The chip «До заповнення» — HR's worklist, on `view_all_logs`. */
+    /**
+     * The chip «До заповнення» — HR's worklist, on `register_workers`, the
+     * right its route checks. False also keeps both its requests unsent.
+     */
     showTodo: boolean;
     /** export_salary — «Оформлення» on the form, «Стажування закінчено» in the worklist. */
     canSetEmployment: boolean;
