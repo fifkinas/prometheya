@@ -511,6 +511,36 @@ describe('the sections of «Люди»', () => {
         expect(screen.queryByRole('button', { name: 'Новий працівник' })).not.toBeInTheDocument();
     });
 
+    // The group leader's «Список»: the form alone, by the registry. A bare
+    // title and an orange button read as a broken page (night smoke, FAIL 1).
+    it('says why there is no list when the form comes alone', () => {
+        render(
+            <PeopleRoster
+                workers={null}
+                offerNewWorker
+                canPrintBadges
+                canArchive={false}
+                showTodo={false}
+                canSetEmployment={false}
+                onOpen={onOpen}
+            />,
+            { wrapper: wrapperFor() },
+        );
+
+        expect(screen.getByRole('button', { name: 'Новий працівник' })).toBeInTheDocument();
+        expect(
+            screen.getByText(
+                'Список людей вам не відкрито — його бачить той, хто має право «Бачить явку і виробіток усіх». Тут ви додаєте нового працівника.',
+            ),
+        ).toBeInTheDocument();
+    });
+
+    it('adds no such sentence for a viewer who sees the list', () => {
+        renderTab();
+
+        expect(screen.queryByText(/Список людей вам не відкрито/)).not.toBeInTheDocument();
+    });
+
     it('offers «Бейджі на A4…» only to register_workers («Т-8»)', async () => {
         const { unmount } = renderTab();
         expect(await screen.findByRole('button', { name: 'Бейджі на A4…' })).toBeInTheDocument();

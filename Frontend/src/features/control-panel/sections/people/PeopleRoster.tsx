@@ -194,6 +194,17 @@ export default function PeopleRoster({
                 </div>
             </div>
 
+            {/* The foreman's «Штат», the form alone: a title and one button
+                read as a broken page, so the screen says why there is no list
+                and which right opens it — the server's own label for
+                view_all_logs (`PERMISSION_LABELS`), the right «Люди» opens on. */}
+            {workers === null && offerNewWorker && (
+                <p className="max-w-[640px] text-sm text-ink-muted">
+                    Список людей вам не відкрито — його бачить той, хто має право «Бачить явку і
+                    виробіток усіх». Тут ви додаєте нового працівника.
+                </p>
+            )}
+
             {workers !== null && listed && (
                 <>
                     <Chips label="Цех" options={trades} value={trade} onChange={setTrade} />
