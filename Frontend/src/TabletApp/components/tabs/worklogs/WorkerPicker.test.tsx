@@ -236,19 +236,30 @@ describe('WorkerPicker card tells two namesakes apart', () => {
         ).toBeInTheDocument();
     });
 
-    it('wraps a long surname instead of cutting its end off', () => {
+    // 1024 × 768 beside the sidebar left ≈ 40 px for the name and the
+    // browser broke it letter by letter, «e2e_З / варни / к» (night smoke,
+    // FAIL 4). A name wraps between words, at most two lines, and a longer
+    // one ends in «…» with the whole name on hover — never inside a word.
+    it('wraps a long surname between words, never inside one', () => {
         renderPicker();
 
         const name = screen.getByText('Шевченко Іван');
-        expect(name.className).toContain('break-words');
+        expect(name.className).toContain('break-normal');
+        expect(name.className).toContain('line-clamp-2');
+        expect(name.className).not.toMatch(/break-(words|all)/);
         expect(name.className).not.toContain('truncate');
+        expect(name).toHaveAttribute('title', 'Шевченко Іван');
     });
 
-    it('gives a phone one card per row', () => {
+    it('gives a phone one card per row, and a card a floor wide enough for a surname', () => {
         renderPicker();
 
         const grid = cardOf('Коваль Марія').parentElement!;
         expect(grid.className).toContain('grid-cols-1');
-        expect(grid.className).toContain('sm:grid-cols-3');
+        // At most four per row (today's look at 1440), never under 15rem:
+        // fewer cards per row on the 1024 tablet rather than narrower ones.
+        expect(grid.className).toContain(
+            'sm:grid-cols-[repeat(auto-fill,minmax(max(15rem,calc(25%_-_0.5rem)),1fr))]',
+        );
     });
 });
