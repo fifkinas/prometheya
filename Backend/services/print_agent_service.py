@@ -10,10 +10,10 @@ process cannot open has to be reached by asking the machine that can.
 **The station dials out; this server never dials in.** The agent long-polls
 `/api/v1/agent/poll` over https and the reply carries the job. Nothing here
 opens a connection to a station, nothing here needs to know a station's address,
-and a mini-PC that moves to another socket keeps working. The one existing
-server-to-PC path in this repository, `PRINT_AGENT_URL`, is the opposite of all
-three -- inbound, unauthenticated, plain http -- and is what this design was
-written against.
+and a mini-PC that moves to another socket keeps working. The one server-to-PC
+path this repository had, `PRINT_AGENT_URL` (removed by «M2-33», 14.11.2026),
+was the opposite of all three -- inbound, unauthenticated, plain http -- and is
+what this design was written against.
 
 **Latency is not the poll interval.** The request is held on an `asyncio.Event`
 per printer and released the instant a job is queued, so «Друкувати» on a phone

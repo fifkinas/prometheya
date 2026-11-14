@@ -155,7 +155,7 @@ out of the JSONL/SARIF. Decided 01.11.2026 16:30 on Fable; built under the defer
 | F15 | LOW | history only: commit `22f91fca` | the `prometheya-bot` service-account key, no record of its deletion | the owner deletes it in IAM (**Ш-22**); no history rewrite while the remote is private |
 | F16 | LOW | `battery_import.read_sheet` | an xlsx zip bomb | `infolist()` sizes and ratio before `load_workbook` → **M2-21a** |
 | F17 | LOW | `role_service.update_role` | a director lowers «Програміст» to rank 5 | the programmer bundle's rank only under `wears_programmer` → **M2-21a** |
-| F19 | LOW | `export_job._send_print_copy` | the daily workbook over plain HTTP to a default LAN address | off unless configured; the pull model over HTTPS — needs the office PC → **M2-21b** |
+| F19 | LOW | `export_job._send_print_copy` | the daily workbook over plain HTTP to a default LAN address | the push removed at the owner's word, 14.11.2026 → **M2-33** (closed) |
 | F21 | LOW | `scripts/station-agent/bootstrap.sh:137` | the USB serial unescaped into a root udev rule | an allowlist + `printf` → **M2-21a** |
 | F22 | LOW | `scripts/staging_migrate.py:58` | a constant staging superuser password, the copy left running | a per-run password, no host port, teardown by default — with the next rehearsal → **M2-21b** |
 | F23 | LOW | `scripts/standby/failover.sh:199` | `--break-in` keeps `HIK_WEBHOOK_SECRET` | regenerated with the JWT secret; a coverage test → **M2-21a** |

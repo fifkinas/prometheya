@@ -16,6 +16,7 @@ import io
 import json
 import logging
 import os
+from pathlib import Path
 
 import httpx
 import pytest
@@ -269,19 +270,21 @@ async def test_the_watchdog_is_pinged_as_today_without_the_flag(
     assert outbound.requests == [("GET", "https://hc.example/ping/abc")]
 
 
-# --- the office paper copy -----------------------------------------------------------
+# --- the office paper copy, removed («M2-33») ------------------------------------------
 
 
-async def test_no_paper_copy_reaches_the_office(quarantined, outbound):
-    await export_job._send_print_copy(io.BytesIO(b"PK"), "Звіт_03.10.xlsx")
+def test_the_export_pushes_no_paper_copy_anywhere():
+    """The 17:40 plain-HTTP push of the workbook to `PRINT_AGENT_URL` is gone.
 
-    assert outbound.requests == []
-
-
-async def test_the_paper_copy_goes_as_today_without_the_flag(not_quarantined, outbound):
-    await export_job._send_print_copy(io.BytesIO(b"PK"), "Звіт_03.10.xlsx")
-
-    assert outbound.requests == [("POST", f"{export_job.PRINT_AGENT_URL}/print_excel")]
+    Removed at the owner's word on 14.11.2026 (finding F19): nobody printed it,
+    and the address was whatever LAN box held it by DHCP. Pinned so the push
+    cannot come back quietly -- neither the function, the setting, nor the route.
+    """
+    assert not hasattr(export_job, "_send_print_copy")
+    assert not hasattr(export_job, "PRINT_AGENT_URL")
+    source = Path(export_job.__file__).read_text(encoding="utf-8")
+    assert "print_excel" not in source
+    assert "PRINT_AGENT_URL" not in source
 
 
 # --- Sentry -------------------------------------------------------------------------

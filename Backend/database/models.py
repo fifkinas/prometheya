@@ -5615,7 +5615,7 @@ class ExportSettings(Base):
     """When the day's reports are allowed onto Google Drive, in one row.
 
     Only the UPLOAD is switchable. The claim `closed → exported`, the merge,
-    both workbooks, the office print copy and the `day_exports` row all still
+    both workbooks and the `day_exports` row all still
     happen on a skipped day, because the hourly catch-up looks for shifts left
     at `closed` and would ship the day at 18:20 from whatever state it was in,
     and because the next correction of that date has to know which revision it

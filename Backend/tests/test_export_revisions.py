@@ -45,7 +45,7 @@ def drive(db, monkeypatch):
     Returns a dict with the uploads, the renames and the Telegram texts, so a
     test can say what reached the folder without touching the network.
     """
-    recorded = {"uploads": [], "renamed": [], "messages": [], "printed": []}
+    recorded = {"uploads": [], "renamed": [], "messages": []}
 
     def fake_upload(buffer, file_name, folder_id, max_retries=3):
         recorded["uploads"].append(file_name)
@@ -58,14 +58,10 @@ def drive(db, monkeypatch):
     async def fake_notify(chat_ids, text, document=None):
         recorded["messages"].append(text)
 
-    async def fake_print(buffer, file_name):
-        recorded["printed"].append(file_name)
-
     monkeypatch.setattr(export_job, "AsyncSessionLocal", lambda: _Handle(db))
     monkeypatch.setattr(export_job, "upload_excel_to_drive", fake_upload)
     monkeypatch.setattr(export_job, "mark_file_superseded", fake_rename)
     monkeypatch.setattr(export_job, "notify_chats", fake_notify)
-    monkeypatch.setattr(export_job, "_send_print_copy", fake_print)
     monkeypatch.setattr(export_job, "GDRIVE_FOLDER_ID", "folder-reports")
     # Left unset: the worklog file is only produced when a day has output, and
     # the tests that care about it turn it on themselves.
@@ -145,25 +141,6 @@ async def test_the_correction_names_itself_in_telegram(db, make_worker, make_shi
     assert "КОРЕКЦІЯ №2" in drive["messages"][-1]
     assert "застаріло" in drive["messages"][-1]
     assert "КОРЕКЦІЯ" not in drive["messages"][0], "the first export is not a correction"
-
-
-async def test_a_correction_always_prints(db, make_worker, make_shift, drive):
-    """Owner decision: the paper copy on the desk is the one being corrected.
-
-    A plain catch-up stays silent — that report is days old and nobody is
-    waiting at the printer for it — but a correction has to reach the office.
-    """
-    foreman = await make_worker(role="sub_admin")
-    target = today_kyiv() - timedelta(days=3)
-    shift = await make_shift(foreman, status="closed", date=target)
-
-    await export_job.execute_export_for_date(target, is_catchup=True)
-    assert drive["printed"] == [], "a plain catch-up does not print"
-
-    await _reopen(db, shift)
-    await export_job.execute_export_for_date(target, is_catchup=True)
-
-    assert drive["printed"] == [f"Глобальний_Звіт_{target}_Корекція_2.xlsx"]
 
 
 async def test_a_correction_consolidates_the_whole_day(

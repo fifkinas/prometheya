@@ -383,14 +383,10 @@ def drive(db, monkeypatch):
     async def fake_notify(chat_ids, message, document=None):
         messages.append(message)
 
-    async def fake_print(buffer, file_name):
-        return None
-
     monkeypatch.setattr(export_job, "AsyncSessionLocal", lambda: _Handle(db))
     monkeypatch.setattr(export_job, "upload_excel_to_drive", fake_upload)
     monkeypatch.setattr(export_job, "mark_file_superseded", lambda *a: True)
     monkeypatch.setattr(export_job, "notify_chats", fake_notify)
-    monkeypatch.setattr(export_job, "_send_print_copy", fake_print)
     monkeypatch.setattr(export_job, "GDRIVE_FOLDER_ID", "folder-reports")
     monkeypatch.setattr(export_job, "GDRIVE_WORKLOG_FOLDER_ID", None)
     return messages

@@ -1,8 +1,8 @@
 """The evening export and its recovery paths (split out of scheduler_service).
 
 The merge rule itself lives in core/timesheet.py and nowhere else; this module
-owns turning a date's closed shifts into the two Drive workbooks, the print
-copy, and the Telegram notification. Registered in
+owns turning a date's closed shifts into the two Drive workbooks and the
+Telegram notification. Registered in
 scheduler_service.start_scheduler() under job_guard.
 """
 
@@ -16,13 +16,11 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
-from core import http
 from core.defects import summarise_reasons, summarise_stages
 from core.logger import logger
 from core.observability import report
 from core.output import consolidate_output, defect_rate
 from core.permissions import Permission
-from core.quarantine import is_quarantined
 from core.schemas import post_label
 from core.timesheet import consolidate_attendance, records_disagree
 from core.timeutils import EPOCH, as_aware, today_kyiv
@@ -44,9 +42,6 @@ from services.telegram_service import escape_html, notify_chats
 
 GDRIVE_FOLDER_ID = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
 GDRIVE_WORKLOG_FOLDER_ID = os.getenv("GDRIVE_WORKLOG_FOLDER_ID")
-# Base URL of the office Windows box that prints the paper copy of the report.
-# The default is the machine in use today, so production needs no new variable.
-PRINT_AGENT_URL = os.getenv("PRINT_AGENT_URL", "http://192.168.0.208:8001")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
 
 
@@ -320,37 +315,6 @@ def _attendance_rows(consolidated_att):
             }
         )
     return att_data
-
-
-async def _send_print_copy(output_buffer, file_name):
-    """Push the workbook to the office Windows box for a paper copy.
-
-    Failures are logged and swallowed: a dead office printer must not stop
-    the Drive upload or the Telegram notification.
-
-    Not sent under `QUARANTINE=1` («И-2a»): the standby stands on the plant's
-    LAN, and the default address is the office machine itself -- a stale
-    report on paper on the director's desk is the export sent twice.
-    """
-    if is_quarantined():
-        logger.warning(f"[КАРАНТИН] Паперову копію «{file_name}» не надіслано: QUARANTINE=1")
-        return
-    try:
-        windows_agent_url = f"{PRINT_AGENT_URL}/print_excel"
-        output_buffer.seek(0)
-        files = {
-            "file": (
-                file_name,
-                output_buffer.read(),
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        }
-        await http.get_client().post(windows_agent_url, files=files, timeout=20.0)
-        logger.info(
-            f"[АВТО-ДРУК] Звіт успішно відправлено на Windows комп'ютер ({PRINT_AGENT_URL})!"
-        )
-    except Exception as e:
-        logger.error(f"[АВТО-ДРУК ERROR] Не вдалося відправити звіт на Windows: {e}")
 
 
 def report_file_names(target_date: date, revision: int) -> tuple[str, str]:
@@ -698,13 +662,6 @@ async def execute_export_for_date(
                 spec_priority,
                 revision,
             )
-
-            # A correction always prints (owner decision): the paper copy on the
-            # office desk is the one being corrected, and it has to be replaced
-            # by hand. Only a plain catch-up stays silent — that report is days
-            # old and nobody is waiting at the printer for it.
-            if revision > 1 or not is_catchup:
-                await _send_print_copy(output_buffer, file_name)
 
             report_upload, worklog_upload, skipped_reason = await _upload_reports_to_drive(
                 db,
