@@ -491,7 +491,7 @@ export default function ExportPanel({ liveShifts, canRunFinalMerge }: ExportPane
                                     <p className="mt-2 text-xs text-ink-muted">
                                         {isCorrection
                                             ? 'Новий файл поряд зі старим: попередній буде перейменовано на ' +
-                                              '«(застаріло)», паперову копію буде надруковано.'
+                                              '«(застаріло)».'
                                             : 'Закриті зміни буде позначено як вивантажені; вечірній автоекспорт о 17:40 цю дату пропустить.'}
                                     </p>
                                 </div>

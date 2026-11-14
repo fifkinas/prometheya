@@ -129,7 +129,8 @@ describe('DriveUploadSchedule', () => {
         renderSchedule();
 
         const note = await screen.findByText(/лише відправку файлів на Диск/);
-        expect(note).toHaveTextContent('паперову копію надруковано');
+        expect(note).toHaveTextContent('звіти сформовано');
+        expect(note).not.toHaveTextContent('паперов');
         expect(note).toHaveTextContent('вивантажує попри розклад');
     });
 });

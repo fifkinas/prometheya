@@ -78,7 +78,7 @@ export default function ExportedDayConfirm({ facts, pending, onConfirm }: Export
                     <li>день розблокується, явку буде перезаписано;</li>
                     <li>
                         буде сформовано корекцію №{facts.next_revision}: новий файл на Drive,
-                        попередній перейменовано «(застаріло)», надруковано паперову копію;
+                        попередній перейменовано «(застаріло)»;
                     </li>
                     <li>керівників повідомлять у Telegram;</li>
                     {showMoney && (

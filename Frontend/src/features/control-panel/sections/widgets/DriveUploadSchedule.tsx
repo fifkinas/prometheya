@@ -13,9 +13,9 @@ import { plural } from '@/lib/plural';
  * today» before the evening export runs, and a standing choice of the weekdays
  * whose reports go to Google Drive at all.
  *
- * Both controls stop the UPLOAD and nothing else. The day is still closed, the
- * workbooks are still built and the office copy is still printed — a skipped
- * day is a quiet folder, not a day the plant did no paperwork. The helper text
+ * Both controls stop the UPLOAD and nothing else. The day is still closed and the
+ * workbooks are still built — a skipped day is a quiet folder, not a day the
+ * plant did no paperwork. The helper text
  * under the switches says so, because «пропустити» read on its own is exactly
  * the sentence somebody would expect to mean the opposite.
  *
@@ -186,9 +186,8 @@ export default function DriveUploadSchedule() {
             )}
 
             <p className="mt-2 text-xs text-ink-muted">
-                Вимкнений день зупиняє лише відправку файлів на Диск. Зміни все одно буде закрито,
-                звіти сформовано і паперову копію надруковано, а «Фінальне зведення дня» вивантажує
-                попри розклад.
+                Вимкнений день зупиняє лише відправку файлів на Диск. Зміни все одно буде закрито і
+                звіти сформовано, а «Фінальне зведення дня» вивантажує попри розклад.
             </p>
             <p className="mt-1 text-xs text-ink-muted">
                 Нічні резервні копії це не зупиняє — вони вивантажуються завжди.
