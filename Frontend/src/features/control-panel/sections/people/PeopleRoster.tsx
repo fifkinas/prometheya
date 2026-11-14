@@ -31,8 +31,20 @@ interface PeopleRosterProps {
     canPrintBadges: boolean;
     /** archive_workers — the chip «Архів». */
     canArchive: boolean;
-    /** The chip «До заповнення» — HR's worklist, on `view_all_logs`. */
+    /**
+     * The chip «До заповнення» — two worklists, each on its own route's
+     * right: the blank cards on `register_workers` (`canSeeIncomplete`), the
+     * finished trials on `export_salary` (`canSetEmployment`). The panel
+     * passes true only when the viewer holds one of them; false keeps both
+     * requests unsent.
+     */
     showTodo: boolean;
+    /**
+     * register_workers — the blank-cards worklist and its count request
+     * (`/admin/workers/incomplete` refuses anybody else). The accountant has
+     * the chip for the finished trials alone (night smoke, 14.11.2026).
+     */
+    canSeeIncomplete: boolean;
     /** export_salary — «Оформлення» on the form, «Стажування закінчено» in the worklist. */
     canSetEmployment: boolean;
     /** Open a person: the drawer, or the page with the blanks to ring (`usePersonOpener`). */
@@ -102,6 +114,7 @@ export default function PeopleRoster({
     canPrintBadges,
     canArchive,
     showTodo,
+    canSeeIncomplete,
     canSetEmployment,
     onOpen,
     focusWorkerId = null,
@@ -114,11 +127,12 @@ export default function PeopleRoster({
 
     // The count on «До заповнення», on the keys the two worklists inside it
     // read — opening the chip costs no second request. The finished-trial
-    // worklist is behind export_salary, as its route is.
+    // worklist is behind export_salary, as its route is; the blank cards
+    // behind register_workers, as theirs is.
     const incomplete = useQuery({
         queryKey: staffKeys.incompleteWorkers(),
         queryFn: staffApi.getIncompleteWorkers,
-        enabled: showTodo,
+        enabled: showTodo && canSeeIncomplete,
     });
     const finishedTrainees = useQuery({
         queryKey: staffKeys.finishedTrainees(),
@@ -194,6 +208,17 @@ export default function PeopleRoster({
                 </div>
             </div>
 
+            {/* The foreman's «Штат», the form alone: a title and one button
+                read as a broken page, so the screen says why there is no list
+                and which right opens it — the server's own label for
+                view_all_logs (`PERMISSION_LABELS`), the right «Люди» opens on. */}
+            {workers === null && offerNewWorker && (
+                <p className="max-w-[640px] text-sm text-ink-muted">
+                    Список людей вам не відкрито — його бачить той, хто має право «Бачить явку і
+                    виробіток усіх». Тут ви додаєте нового працівника.
+                </p>
+            )}
+
             {workers !== null && listed && (
                 <>
                     <Chips label="Цех" options={trades} value={trade} onChange={setTrade} />
@@ -225,9 +250,11 @@ export default function PeopleRoster({
                             onOpen={(person) => onOpen(person.id, ['employment_kind'])}
                         />
                     )}
-                    <IncompleteWorkersPanel
-                        onOpen={(person) => onOpen(person.id, person.missing)}
-                    />
+                    {canSeeIncomplete && (
+                        <IncompleteWorkersPanel
+                            onOpen={(person) => onOpen(person.id, person.missing)}
+                        />
+                    )}
                 </div>
             )}
 

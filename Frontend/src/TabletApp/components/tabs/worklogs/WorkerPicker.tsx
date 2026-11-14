@@ -139,8 +139,13 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                    every surname into «Кравченк…», and this is the grid that
                    decides whose month the next row counts into — half the shop
                    shares a surname, and the half of a name that is cut off is the
-                   half that tells them apart («Л-3»). */
-                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                   half that tells them apart («Л-3»).
+                   From `sm` up a card is never narrower than 15rem and there
+                   are never more than four per row: four fixed columns beside
+                   the sidebar at 1024 left ≈ 40 px for the name and broke it
+                   letter by letter (night smoke, FAIL 4). The tablet gets
+                   fewer cards per row; 1440 keeps its four. */
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(max(15rem,calc(25%_-_0.5rem)),1fr))]">
                     {filteredWorkers.map((w: WorkerInfo) => {
                         const figures = totals?.get(w.id);
                         return (
@@ -160,10 +165,16 @@ export default function WorkerPicker({ workers, selectedId, onSelect, totals }: 
                                         № {w.unique_code}
                                     </span>
                                 )}
-                                {/* `break-words`, not `truncate`: a long surname
-                                    takes a second line rather than losing its
-                                    end. */}
-                                <span className="min-w-0 flex-1 break-words">{w.full_name}</span>
+                                {/* Wrapped between words (`break-normal`, never
+                                    inside one), two lines at most; a longer
+                                    name ends in «…» and the whole of it is
+                                    in `title`. */}
+                                <span
+                                    title={w.full_name}
+                                    className="line-clamp-2 min-w-0 flex-1 break-normal"
+                                >
+                                    {w.full_name}
+                                </span>
                                 {/* Today's figures on the card the foreman is
                                     about to tap: the panel could not answer
                                     «кого я вже записав» without scrolling to

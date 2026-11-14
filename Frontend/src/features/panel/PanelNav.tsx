@@ -30,9 +30,14 @@ interface PanelNavProps {
  *
  * - the sidebar (S8-director): 224 px, the icon beside the word, 40 px rows —
  *   a desktop with a mouse from 1024 px;
- * - the rail (S8-foreman): 96 px, the icon over the word, 68 px targets — the
+ * - the rail (S8-foreman): 100 px, the icon over the word, 68 px targets — the
  *   `rail` variant in `index.css`: a finger for a pointer up to 1280 px (the
- *   wall tablet), and any screen from 768 to 1023 px.
+ *   wall tablet), and any screen from 768 to 1023 px. A label never breaks
+ *   inside a word (night smoke, 14.11.2026: «Виробницт / во»): measured in
+ *   Plex Sans 600, «Виробництво» is 83 px at 13 px, 79 px even at −0.03em,
+ *   and 73.7 px at 12 px with `tracking-tight` — so the label is one step
+ *   smaller (`text-xs`), tight, and the rail 4 px wider (96 → 100), which
+ *   gives a label 75 px (100 − 2 × 8 padding − 1 border − 2 × 4 padding).
  *
  * Each entry is a link: the address is the panel's state, so a section can be
  * opened in a new tab and the browser's «назад» goes back a section.
@@ -51,7 +56,7 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
     return (
         <aside
             data-testid="panel-nav"
-            className="hidden w-56 shrink-0 flex-col gap-3.5 border-r border-line bg-canvas px-3 pt-4 pb-3 md:sticky md:top-0 md:flex md:h-dvh md:self-start rail:w-24 rail:px-2 rail:pt-3.5"
+            className="hidden w-56 shrink-0 flex-col gap-3.5 border-r border-line bg-canvas px-3 pt-4 pb-3 md:sticky md:top-0 md:flex md:h-dvh md:self-start rail:w-[100px] rail:px-2 rail:pt-3.5"
         >
             {/* The mock-up's flame beside the name; the rail keeps the flame. */}
             <div className="flex items-center gap-2 px-2.5 pt-0.5 pb-1 rail:justify-center rail:px-0">
@@ -67,7 +72,7 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                     type="button"
                     onClick={onSearch}
                     aria-keyshortcuts="Control+K"
-                    className="flex min-h-10 items-center gap-3 rounded-md border border-line px-3 text-[14.5px] font-[550] text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink rail:min-h-[68px] rail:flex-col rail:justify-center rail:gap-[5px] rail:border-0 rail:px-1 rail:text-[13px] rail:font-semibold"
+                    className="flex min-h-10 items-center gap-3 rounded-md border border-line px-3 text-[14.5px] font-[550] text-ink-muted transition-colors duration-100 hover:bg-surface-hover hover:text-ink rail:min-h-[68px] rail:flex-col rail:justify-center rail:gap-[5px] rail:border-0 rail:px-1 rail:text-xs rail:font-semibold rail:tracking-tight"
                 >
                     <Search aria-hidden="true" className="size-5 shrink-0 rail:size-6" />
                     <span>Пошук</span>
@@ -103,7 +108,7 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                             aria-label={
                                 badge ? `${label}: ${badge}` : fresh ? `${label}: нове` : label
                             }
-                            className={`relative flex min-h-10 items-center gap-3 rounded-md px-3 text-[14.5px] font-[550] transition-colors duration-100 rail:min-h-[68px] rail:flex-col rail:justify-center rail:gap-[5px] rail:px-1 rail:py-1.5 rail:text-center rail:text-[13px] rail:font-semibold ${
+                            className={`relative flex min-h-10 items-center gap-3 rounded-md px-3 text-[14.5px] font-[550] transition-colors duration-100 rail:min-h-[68px] rail:flex-col rail:justify-center rail:gap-[5px] rail:px-1 rail:py-1.5 rail:text-center rail:text-xs rail:font-semibold rail:tracking-tight ${
                                 selected
                                     ? 'bg-surface-hover text-ink'
                                     : 'text-ink-muted hover:bg-surface-hover hover:text-ink'
@@ -113,7 +118,7 @@ export default function PanelNav({ sections, active, onSearch, footer }: PanelNa
                                 aria-hidden="true"
                                 className={`size-5 shrink-0 rail:size-6 ${selected ? 'text-accent-text' : ''}`}
                             />
-                            <span className="min-w-0 rail:w-full rail:break-words">{label}</span>
+                            <span className="min-w-0 rail:w-full rail:break-normal">{label}</span>
                             {Boolean(badge) && (
                                 <span
                                     aria-hidden="true"

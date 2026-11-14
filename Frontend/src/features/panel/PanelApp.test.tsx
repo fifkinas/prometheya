@@ -65,8 +65,20 @@ vi.mock('@/features/control-panel/sections/people/PeopleTab', () => ({
 }));
 // «Люди › Список» (3d-1): the one list says whom the panel asked it to open.
 vi.mock('@/features/control-panel/sections/people/PeopleRoster', () => ({
-    default: ({ focusWorkerId }: { focusWorkerId: number | null }) => (
-        <p>people-tab:{String(focusWorkerId)}</p>
+    default: ({
+        focusWorkerId,
+        showTodo,
+        canSeeIncomplete,
+    }: {
+        focusWorkerId: number | null;
+        showTodo: boolean;
+        canSeeIncomplete: boolean;
+    }) => (
+        <>
+            <p>people-tab:{String(focusWorkerId)}</p>
+            <p>people-todo:{String(showTodo)}</p>
+            <p>people-incomplete:{String(canSeeIncomplete)}</p>
+        </>
     ),
 }));
 // «Оплати» and «Посади» print the props the panel hands them: HR reaches both
@@ -865,6 +877,29 @@ describe('The panel for the HR manager: «Оплати» and «Посади»', 
         expect(await screen.findAllByText(/Таблиця оплат/)).toHaveLength(1);
     });
 
+    // The accountant (night smoke, FAIL 2): «До заповнення» holds two
+    // worklists, the blank cards behind register_workers on the server and
+    // the finished trials behind export_salary. She keeps the chip for the
+    // trials and never sends the request she would be refused; a viewer with
+    // neither right gets no chip.
+    it('opens each «До заповнення» worklist on its own right', async () => {
+        withSession(['access_control_panel', 'view_all_logs', 'export_salary']);
+        const accountant = renderAt('/panel/people/list');
+        expect(await screen.findByText('people-todo:true')).toBeInTheDocument();
+        expect(screen.getByText('people-incomplete:false')).toBeInTheDocument();
+        accountant.unmount();
+
+        withSession(['access_control_panel', 'view_all_logs']);
+        const reader = renderAt('/panel/people/list');
+        expect(await screen.findByText('people-todo:false')).toBeInTheDocument();
+        reader.unmount();
+
+        withSession(HR);
+        renderAt('/panel/people/list');
+        expect(await screen.findByText('people-todo:true')).toBeInTheDocument();
+        expect(screen.getByText('people-incomplete:true')).toBeInTheDocument();
+    });
+
     it('has no «Оплати» without export_salary', () => {
         // «Люди» opens on view_all_logs, so a foreman can be standing in front
         // of it — and pay is not his to read.
@@ -917,6 +952,23 @@ describe('The panel on a phone and on a wall tablet', () => {
         expect(content?.className).toContain(
             'pb-[calc(var(--panel-dock-h)+env(safe-area-inset-bottom)+16px)]',
         );
+    });
+
+    // «Виробницт / во» on the 1024 tablet (night smoke, 14.11.2026): a rail
+    // label wraps between words only, one type step down and tight, in a rail
+    // 4 px wider — measured, «Виробництво» needs 73.7 of the 75 px it gets.
+    it('never breaks a rail label inside a word', () => {
+        withSession(everything, { rank: 6 });
+        renderAt('/panel/overview/today');
+
+        expect(screen.getByTestId('panel-nav').className).toContain('rail:w-[100px]');
+        const nav = screen.getByRole('navigation', { name: 'Розділи панелі' });
+        const link = within(nav).getByRole('link', { name: 'Виробництво' });
+        expect(link.className).toContain('rail:text-xs');
+        expect(link.className).toContain('rail:tracking-tight');
+        const label = within(link).getByText('Виробництво');
+        expect(label.className).toContain('rail:break-normal');
+        expect(label.className).not.toMatch(/break-(words|all)/);
     });
 
     it('says a lost link at the foot of the rail, which used to hide it', () => {

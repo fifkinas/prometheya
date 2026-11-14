@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, screen, waitFor } from '@testing-library/react';
+import { act, renderHook, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ConfirmProvider, ToastProvider } from '@/components/ui';
-import { setPromotionPendingHandler } from '@/api/client';
+import { ApiError, setPromotionPendingHandler } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import { useManagementSession } from './useManagementSession';
 
@@ -32,10 +32,24 @@ function renderSession(requiredPermission?: string, refusal?: string) {
             </QueryClientProvider>
         </MemoryRouter>
     );
-    return renderHook(() => useManagementSession(requiredPermission, refusal), {
+    const rendered = renderHook(() => useManagementSession(requiredPermission, refusal), {
         wrapper,
     });
+    return { ...rendered, queryClient };
 }
+
+/** What the limiter answers: «too many requests from this device». */
+const rateLimited = () => new ApiError(429, { detail: 'Забагато запитів. Зачекайте хвилину.' });
+
+const RATE_LIMIT_TOAST =
+    'Сервер просить зачекати: забагато запитів з цього пристрою. Сторінка лишається відкритою — спробуйте за хвилину.';
+
+const DIRECTOR = {
+    status: 'success' as const,
+    worker_id: 'D001',
+    role: 'super_admin',
+    permissions: ['access_control_panel', 'manage_system'],
+};
 
 beforeEach(() => {
     vi.clearAllMocks();
@@ -193,5 +207,93 @@ describe('useManagementSession', () => {
 
         await waitFor(() => expect(result.current.isReady).toBe(true));
         expect(result.current.printFor).toBe('nobody');
+    });
+});
+
+// The limiter on check-session counts per address, and every device behind
+// the plant's NAT shares it (night smoke, FAIL 3): a 429 means «wait», not
+// «you are signed out», so it must not send a signed-in director to `/`.
+describe('useManagementSession and a rate-limited session check', () => {
+    it('keeps the last good answer on screen and says so once', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(DIRECTOR);
+        const { result, queryClient } = renderSession('access_control_panel');
+        await waitFor(() => expect(result.current.isReady).toBe(true));
+
+        vi.mocked(foremanApi.checkSession).mockRejectedValue(rateLimited());
+        await act(() => queryClient.refetchQueries().catch(() => undefined));
+        await act(() => queryClient.refetchQueries().catch(() => undefined));
+
+        expect(await screen.findByText(RATE_LIMIT_TOAST)).toBeInTheDocument();
+        expect(screen.getAllByText(RATE_LIMIT_TOAST)).toHaveLength(1);
+        expect(navigateMock).not.toHaveBeenCalled();
+        expect(result.current.isReady).toBe(true);
+        expect(result.current.workerId).toBe('D001');
+        expect(screen.queryByText("Помилка зв'язку з сервером")).not.toBeInTheDocument();
+    });
+
+    it('leaves the guard for the next real answer', async () => {
+        vi.mocked(foremanApi.checkSession).mockResolvedValue(DIRECTOR);
+        const { result, queryClient } = renderSession('access_control_panel');
+        await waitFor(() => expect(result.current.isReady).toBe(true));
+
+        vi.mocked(foremanApi.checkSession).mockRejectedValue(rateLimited());
+        await act(() => queryClient.refetchQueries().catch(() => undefined));
+        expect(await screen.findByText(RATE_LIMIT_TOAST)).toBeInTheDocument();
+
+        // The cookie expired meanwhile: the next answer is a plain refusal,
+        // and it is handled exactly as it always was.
+        vi.mocked(foremanApi.checkSession).mockResolvedValue({
+            status: 'error',
+            detail: 'Сесію завершено',
+        });
+        await act(() => queryClient.refetchQueries().catch(() => undefined));
+
+        await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/'));
+        expect(await screen.findByText('Сесію завершено')).toBeInTheDocument();
+    });
+
+    it('waits on the loading state and asks again when the first check is refused', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            vi.mocked(foremanApi.checkSession)
+                .mockRejectedValueOnce(rateLimited())
+                .mockRejectedValueOnce(rateLimited())
+                .mockResolvedValue(DIRECTOR);
+
+            const { result } = renderSession('access_control_panel');
+            await act(() => vi.advanceTimersByTimeAsync(1_000));
+            expect(foremanApi.checkSession).toHaveBeenCalledTimes(1);
+            expect(result.current.isLoading).toBe(true);
+
+            await act(() => vi.advanceTimersByTimeAsync(20_000));
+            expect(foremanApi.checkSession).toHaveBeenCalledTimes(2);
+            expect(result.current.isLoading).toBe(true);
+
+            await act(() => vi.advanceTimersByTimeAsync(20_000));
+            await waitFor(() => expect(result.current.isReady).toBe(true));
+            expect(foremanApi.checkSession).toHaveBeenCalledTimes(3);
+            expect(navigateMock).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('falls back to today’s way out after three refused retries of the first check', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            vi.mocked(foremanApi.checkSession).mockRejectedValue(rateLimited());
+
+            renderSession('access_control_panel');
+            await act(() => vi.advanceTimersByTimeAsync(41_000));
+            expect(foremanApi.checkSession).toHaveBeenCalledTimes(3);
+            expect(navigateMock).not.toHaveBeenCalled();
+
+            await act(() => vi.advanceTimersByTimeAsync(20_000));
+            expect(foremanApi.checkSession).toHaveBeenCalledTimes(4);
+            await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/'));
+            expect(await screen.findByText("Помилка зв'язку з сервером")).toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

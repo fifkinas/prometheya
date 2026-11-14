@@ -1,14 +1,34 @@
 import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { announcePromotionPending } from '@/api/client';
+import { ApiError, announcePromotionPending } from '@/api/client';
 import { foremanApi } from '@/api/foreman.api';
 import type { PrintFor } from '@/features/staff/printTargets';
 import { TELEGRAM_BOT_URL } from '@/features/auth/telegram';
 import { useConfirm, useToast } from '@/components/ui';
 import { foremanKeys } from '@/api/queryKeys';
 import { UI_SETTINGS_DEFAULTS } from '@/features/auth/hooks/useUiSettings';
+
+/** The limiter's answer: «too many requests from this device», never «signed out». */
+const isRateLimited = (error: unknown): boolean =>
+    error instanceof ApiError && error.status === 429;
+
+/** A first check refused by the limiter is asked again this many times… */
+const RATE_LIMIT_RETRIES = 3;
+/** …this far apart, on the loading state, before today's way out. */
+const RATE_LIMIT_RETRY_MS = 20_000;
+
+const RATE_LIMIT_TOAST =
+    'Сервер просить зачекати: забагато запитів з цього пристрою. Сторінка лишається відкритою — спробуйте за хвилину.';
+
+/**
+ * The last good answer the rate-limit toast was shown under (`dataUpdatedAt`).
+ * Module-wide on purpose: the panel and «Розподіл» each mount this hook over
+ * the one shared query, and the person is told once per refusal spell, not
+ * once per hook; the next good answer moves the stamp and re-arms it.
+ */
+let rateLimitToldFor: number | null = null;
 
 /**
  * Cookie-based management gate. The backend decides; this hook only reads
@@ -24,11 +44,20 @@ export function useManagementSession(requiredPermission?: string, refusal?: stri
     const navigate = useNavigate();
     const toast = useToast();
     const confirm = useConfirm();
+    const queryClient = useQueryClient();
 
-    const { data, isLoading, isError } = useQuery({
+    const { data, isLoading, isError, error, dataUpdatedAt } = useQuery({
         queryKey: foremanKeys.session(),
         queryFn: () => foremanApi.checkSession(),
-        retry: false,
+        // No retry, except one case (night smoke, FAIL 3): the very first
+        // check refused by the limiter has nothing to show yet, so it waits
+        // on the loading state and asks again a few times. With an answer
+        // already on screen a 429 is not retried — the effect keeps it.
+        retry: (failureCount, err) =>
+            isRateLimited(err) &&
+            failureCount < RATE_LIMIT_RETRIES &&
+            queryClient.getQueryData(foremanKeys.session()) === undefined,
+        retryDelay: RATE_LIMIT_RETRY_MS,
         // A kiosk left open all shift must not cache its way into looking
         // signed in after the cookie has expired.
         staleTime: 0,
@@ -45,6 +74,19 @@ export function useManagementSession(requiredPermission?: string, refusal?: stri
 
     useEffect(() => {
         if (isLoading || handledRef.current) return;
+
+        // A 429 over a good answer: the person is still signed in, the
+        // screen keeps that answer, and nothing consumes the guard — the next
+        // check, good or bad, is handled as it always was. A first check that
+        // was still refused after its retries has no answer to keep and falls
+        // through to the line below, as before.
+        if (isError && isRateLimited(error) && data) {
+            if (rateLimitToldFor !== dataUpdatedAt) {
+                rateLimitToldFor = dataUpdatedAt;
+                toast.warning(RATE_LIMIT_TOAST, 8000);
+            }
+            return;
+        }
 
         if (isError) {
             handledRef.current = true;
@@ -91,7 +133,18 @@ export function useManagementSession(requiredPermission?: string, refusal?: stri
         };
 
         void reject();
-    }, [data, isLoading, isError, permitted, confirm, toast, navigate, refusal]);
+    }, [
+        data,
+        dataUpdatedAt,
+        error,
+        isLoading,
+        isError,
+        permitted,
+        confirm,
+        toast,
+        navigate,
+        refusal,
+    ]);
 
     return {
         isLoading,
